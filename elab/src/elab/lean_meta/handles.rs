@@ -458,10 +458,10 @@ impl Handles {
         // Drain in reverse creation order so parents release their child handles first, then settle any remaining
         // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
         let mut still_live = Vec::new();
-        for mut entry in self.local_entries.drain(..).rev().flatten() {
-            if entry.is_unused() { continue; }
-            entry.retire(K_DEAD);
-            if !entry.is_unused() && entry.has_fields() { still_live.push(entry); }
+        for entry in self.local_entries.drain(..).rev().flatten() {
+            if let Some(live) = entry.retire_if_used(K_DEAD) {
+                still_live.push(live);
+            }
         }
         while !still_live.is_empty() {
             let before = still_live.len();
@@ -1115,6 +1115,7 @@ pub(super) fn bi_byte(b: BI) -> u64 {
 }
 
 /// The engine term or universe level a live handle `o` stands for: `(kind, id)`.
+#[inline(always)]
 pub(super) fn handle_id(o: Ref) -> R<(usize, u32)> {
     let (k, _) = live(o)?;
     if k != K_EXPR && k != K_LEVEL {

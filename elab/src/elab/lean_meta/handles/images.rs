@@ -6,8 +6,7 @@ pub(super) struct ImageRanges {
     generation: usize,
     exports: Vec<(usize, usize)>,
     ranges: Vec<(usize, usize)>,
-    min_lo: usize,
-    max_hi: usize,
+    /// Cached `(lo, len)` hit and miss intervals: `address.wrapping_sub(lo) < len` is a single branch.
     hit: [(usize, usize); 2],
     miss: [(usize, usize); 2],
 }
@@ -44,13 +43,6 @@ impl ImageRanges {
         } else {
             self.ranges.insert(pos, range);
         }
-        if self.max_hi == 0 {
-            self.min_lo = begin;
-            self.max_hi = end;
-        } else {
-            self.min_lo = self.min_lo.min(begin);
-            self.max_hi = self.max_hi.max(end);
-        }
         self.miss = [(0, 0); 2];
     }
 
@@ -69,48 +61,43 @@ impl ImageRanges {
             }
         }
         self.ranges.truncate(out);
-        if let (Some(first), Some(last)) = (self.ranges.first(), self.ranges.last()) {
-            self.min_lo = first.0;
-            self.max_hi = last.1;
-        } else {
-            self.min_lo = 0;
-            self.max_hi = 0;
-        }
         self.hit = [(0, 0); 2];
         self.miss = [(0, 0); 2];
     }
 
     #[inline(always)]
     pub(super) fn contains(&mut self, address: usize) -> bool {
-        if address < self.min_lo || address >= self.max_hi { return false; }
         let m0 = self.miss[0];
-        if m0.0 <= address && address < m0.1 { return false; }
+        if address.wrapping_sub(m0.0) < m0.1 { return false; }
         let h0 = self.hit[0];
-        if h0.0 <= address && address < h0.1 { return true; }
+        if address.wrapping_sub(h0.0) < h0.1 { return true; }
         self.contains_slow(address)
     }
 
-    #[inline]
+    #[cold]
+    #[inline(never)]
     fn contains_slow(&mut self, address: usize) -> bool {
         let m1 = self.miss[1];
-        if m1.0 <= address && address < m1.1 {
+        if address.wrapping_sub(m1.0) < m1.1 {
             self.miss.swap(0, 1);
             return false;
         }
         let h1 = self.hit[1];
-        if h1.0 <= address && address < h1.1 {
+        if address.wrapping_sub(h1.0) < h1.1 {
             self.hit.swap(0, 1);
             return true;
         }
         let i = self.ranges.partition_point(|r| r.0 <= address);
         if i > 0 && address < self.ranges[i - 1].1 {
+            let r = self.ranges[i - 1];
             self.hit[1] = self.hit[0];
-            self.hit[0] = self.ranges[i - 1];
+            self.hit[0] = (r.0, r.1 - r.0);
             true
         } else {
+            let lo = if i == 0 { 0 } else { self.ranges[i - 1].1 };
+            let hi = self.ranges.get(i).map_or(usize::MAX, |r| r.0);
             self.miss[1] = self.miss[0];
-            self.miss[0] = (if i == 0 { 0 } else { self.ranges[i - 1].1 },
-                self.ranges.get(i).map_or(usize::MAX, |r| r.0));
+            self.miss[0] = (lo, hi - lo);
             false
         }
     }

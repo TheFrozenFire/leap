@@ -8,7 +8,8 @@ use std::cell::Cell;
 pub(super) struct Persistent {
     pages: FxHashMap<usize, [u64; 8]>,
     len: usize,
-    last_miss: Cell<usize>,
+    miss0: Cell<usize>,
+    miss1: Cell<usize>,
 }
 
 impl Default for Persistent {
@@ -16,7 +17,8 @@ impl Default for Persistent {
         Self {
             pages: FxHashMap::default(),
             len: 0,
-            last_miss: Cell::new(usize::MAX),
+            miss0: Cell::new(usize::MAX),
+            miss1: Cell::new(usize::MAX),
         }
     }
 }
@@ -29,12 +31,13 @@ impl Persistent {
         debug_assert_eq!(address & 7, 0);
         if self.pages.is_empty() { return false; }
         let page_key = address >> 12;
-        if page_key == self.last_miss.get() { return false; }
+        if page_key == self.miss0.get() || page_key == self.miss1.get() { return false; }
         let bit = address >> 3 & 511;
         if let Some(page) = self.pages.get(&page_key) {
             page[bit >> 6] & (1 << (bit & 63)) != 0
         } else {
-            self.last_miss.set(page_key);
+            self.miss1.set(self.miss0.get());
+            self.miss0.set(page_key);
             false
         }
     }
@@ -49,8 +52,10 @@ impl Persistent {
         *word |= mask;
         if fresh {
             self.len += 1;
-            if self.last_miss.get() == page_key {
-                self.last_miss.set(usize::MAX);
+            if self.miss0.get() == page_key {
+                self.miss0.set(usize::MAX);
+            } else if self.miss1.get() == page_key {
+                self.miss1.set(usize::MAX);
             }
         }
         fresh

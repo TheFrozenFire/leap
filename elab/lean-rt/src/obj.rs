@@ -1522,39 +1522,68 @@ impl<T> std::hash::Hash for Identity<T> {
 
 /// An owned object held as its raw word, for host code that has not moved to [`Obj`]: the word is the reference its
 /// holder owns, released on drop. New code uses [`Obj`].
+/// The non-null address identity of a Lean object (`Root` / `Ref`), usable as a `HashSet<Root>` lookup key.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ObjId(std::ptr::NonNull<Header>);
+
+impl ObjId {
+    /// Wrap a non-zero object address (without dereferencing it) for set/map lookup.
+    #[inline(always)]
+    pub fn from_addr(addr: usize) -> Option<Self> {
+        std::ptr::NonNull::new(std::ptr::without_provenance_mut(addr)).map(Self)
+    }
+    #[inline(always)]
+    pub fn addr(self) -> usize {
+        self.0.as_ptr() as usize
+    }
+}
+
 #[repr(transparent)]
 #[derive(PartialEq, Eq, Hash)]
-pub struct Root(std::ptr::NonNull<Header>);
+pub struct Root(ObjId);
 
 const _: () = assert!(std::mem::size_of::<Option<Root>>() == 8);
+
+impl std::borrow::Borrow<ObjId> for Root {
+    #[inline(always)]
+    fn borrow(&self) -> &ObjId {
+        &self.0
+    }
+}
 
 impl Root {
     /// Wrap an already-owned non-null Lean object pointer.
     #[inline(always)]
     pub fn adopt(o: O) -> Self {
-        Self(std::ptr::NonNull::new(o).expect("a non-null Lean value"))
+        Self(ObjId(std::ptr::NonNull::new(o).expect("a non-null Lean value")))
     }
     /// The raw pointer of this root.
     #[inline(always)]
     pub fn raw(&self) -> O {
-        self.0.as_ptr()
+        self.0.0.as_ptr()
     }
     /// The address of this root's object.
     #[inline(always)]
     pub fn addr(&self) -> usize {
-        self.0.as_ptr() as usize
+        self.0.addr()
+    }
+    /// The object's non-null address identity.
+    #[inline(always)]
+    pub fn id(&self) -> ObjId {
+        self.0
     }
     /// The object, borrowed while the root holds it.
     #[inline(always)]
     pub fn ref_handle(&self) -> Ref<'_> {
-        Ref(self.0.as_ptr(), std::marker::PhantomData)
+        Ref(self.0.0.as_ptr(), std::marker::PhantomData)
     }
     /// A root of another reference to `o`.
     #[inline(always)]
     pub fn of(o: Ref<'_>) -> Self { Self::adopt(o.to_owned().into_raw()) }
     /// The root's reference, handed over.
     #[inline(always)]
-    pub fn into_object(self) -> O { let o = self.0.as_ptr(); std::mem::forget(self); o }
+    pub fn into_object(self) -> O { let o = self.0.0.as_ptr(); std::mem::forget(self); o }
     /// The root's reference as an [`Obj`].
     #[inline(always)]
     pub fn into_obj(self) -> Obj {
@@ -1563,7 +1592,7 @@ impl Root {
 }
 
 impl std::fmt::Debug for Root {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Root({:p})", self.0) }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Root({:p})", self.0.0) }
 }
 
 impl<T> From<Obj<T>> for Root {
@@ -1573,12 +1602,12 @@ impl<T> From<Obj<T>> for Root {
 
 impl Clone for Root {
     #[inline(always)]
-    fn clone(&self) -> Self { inc(self.0.as_ptr()); Self(self.0) }
+    fn clone(&self) -> Self { inc(self.0.0.as_ptr()); Self(self.0) }
 }
 
 impl Drop for Root {
     #[inline(always)]
-    fn drop(&mut self) { dec(self.0.as_ptr()); }
+    fn drop(&mut self) { dec(self.0.0.as_ptr()); }
 }
 
 /// A persistent object that lives for the rest of the process: a mapped image's, or a static literal. Its count is
@@ -2047,6 +2076,11 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub fn addr(self) -> usize {
         self.0 as usize
+    }
+    /// The object's non-null address identity, usable as a lookup key in `HashSet<Root>`.
+    #[inline(always)]
+    pub fn id(self) -> ObjId {
+        ObjId(std::ptr::NonNull::new(self.0).expect("a non-null Lean value"))
     }
 }
 
@@ -3480,6 +3514,31 @@ impl ExternalEntry {
             self.set_moved();
         }
     }
+    /// Retire the object when others still hold it; otherwise release its fields and object in one check.
+    /// Returns `Some(self)` only when the entry still has holders AND owns projected fields that must be retained.
+    #[inline]
+    pub fn retire_if_used(mut self, kind: usize) -> Option<Self> {
+        if self.is_unused() {
+            for f in self.fields {
+                if !f.is_null() { dec(f); }
+            }
+            if let Some(prior) = self.prior.take() {
+                for f in *prior {
+                    if !f.is_null() { dec(f); }
+                }
+            }
+            let o = self.ptr();
+            std::mem::forget(self);
+            dec(o);
+            return None;
+        }
+        self.retire(kind);
+        if !self.is_unused() && self.has_fields() {
+            Some(self)
+        } else {
+            None
+        }
+    }
     fn uncarry(&mut self) {
         let o = self.ptr();
         // SAFETY: the entry's object; one shared between threads carries nothing (`mark_mt`).
@@ -3819,51 +3878,68 @@ pub struct Shell(Obj);
 
 impl Shell {
     /// A shell of `r`'s shape, a constructor with object fields, an array or a closure.
+    #[inline]
     pub fn of(r: Ref<'_>) -> Shell {
         let o = r.0;
         // SAFETY: a fresh object of `o`'s kind and size, its object fields scalars.
         let copy = unsafe {
-            match r.object_kind() {
-                ObjKind::Ctor(_) => {
-                    let copy = copy_ctor(o);
-                    for i in 0..ctor_num_objs(copy) { dec(ctor_get(copy, i)); ctor_set(copy, i, bx(0)); }
+            match r.heap_tag() {
+                Some(t) if t <= MAX_CTOR_TAG => {
+                    let size = (*o).cs_sz as usize;
+                    let n = ctor_num_objs(o);
+                    let scalar_off = layout::HEADER as usize + n * 8;
+                    let scalar_sz = size - scalar_off;
+                    let copy = alloc_ctor(t, n, scalar_sz);
+                    for i in 0..n { ctor_set(copy, i, bx(0)); }
+                    if scalar_sz > 0 {
+                        ptr::copy_nonoverlapping(o.cast::<u8>().add(scalar_off), copy.cast::<u8>().add(scalar_off), scalar_sz);
+                    }
                     copy
                 }
-                ObjKind::Array => {
+                Some(ARRAY) => {
                     let n = array_size(o);
                     let copy = alloc_array(n, n);
                     for i in 0..n { *array_data(copy).add(i) = bx(0); }
                     copy
                 }
-                ObjKind::Closure => {
+                Some(CLOSURE) => {
                     let copy = alloc_closure(closure_fun(o), closure_arity(o) as u16, closure_fixed(o) as u16);
                     for i in 0..closure_fixed(o) { *closure_args(copy).add(i) = bx(0); }
                     copy
                 }
-                k => misuse(&format!("a shell of {k:?}"), o),
+                _ => misuse(&format!("a shell of {:?}", r.object_kind()), o),
             }
         };
         Shell(Obj(copy, std::marker::PhantomData))
     }
     /// A reference to the shell, for holders that refer to it while it is filled.
+    #[inline(always)]
     pub fn object(&self) -> Obj {
         self.0.clone()
     }
     /// Set object field `i` (a constructor's, an array element, a closure's argument), a scalar until now, to `v`.
+    #[inline(always)]
     pub fn set(&mut self, i: usize, v: Obj) {
         let o = self.0.0;
         // SAFETY: field `i` of the shell, within its size, a scalar so far: no object is released.
         unsafe {
-            let slot = match self.0.borrow().object_kind() {
-                ObjKind::Ctor(_) => { assert!(i < ctor_num_objs(o)); ctor_objs(o).add(i) }
-                ObjKind::Array => { assert!(i < array_size(o)); array_data(o).add(i) }
-                _ => { assert!(i < closure_fixed(o)); closure_args(o).add(i) }
+            let t = tag(o);
+            let slot = if t <= MAX_CTOR_TAG {
+                assert!(i < ctor_num_objs(o));
+                ctor_objs(o).add(i)
+            } else if t == ARRAY {
+                assert!(i < array_size(o));
+                array_data(o).add(i)
+            } else {
+                assert!(i < closure_fixed(o));
+                closure_args(o).add(i)
             };
             assert!(is_scalar(*slot), "a shell's field is set once");
             *slot = v.into_raw();
         }
     }
     /// The filled object.
+    #[inline(always)]
     pub fn finish(self) -> Obj {
         self.0
     }

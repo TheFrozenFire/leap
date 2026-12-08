@@ -3,59 +3,68 @@
 #![forbid(unsafe_code)]
 use super::*;
 use super::super::env::State;
-use std::hash::BuildHasher as _;
+use lean_rt::obj::{ObjId, Root};
 
-/// Address-keyed set of owned Lean objects backed by `hashbrown::HashTable<Obj>` (8 B/bucket, matching
-/// `FxHashSet<State>` without `unsafe`).
+/// LIFO cycle-detection path for `Published::immutable`: a small linear slice for typical tree depths
+/// (1-instruction `pop` and zero hashing), spilling into a reusable hash set only on deep graphs.
 #[derive(Default)]
-struct ObjSet(hashbrown::HashTable<Obj>);
-
-#[inline(always)]
-fn addr_hash(addr: usize) -> u64 {
-    rustc_hash::FxBuildHasher.hash_one(addr)
+struct SmallPath {
+    vec: Vec<usize>,
+    set: rustc_hash::FxHashSet<usize>,
 }
 
-impl ObjSet {
+impl SmallPath {
+    const INLINE_LIMIT: usize = 24;
+
     #[inline(always)]
-    fn len(&self) -> usize { self.0.len() }
-    #[inline(always)]
-    fn is_empty(&self) -> bool { self.0.is_empty() }
-    #[inline(always)]
-    fn clear(&mut self) { self.0.clear(); }
-    #[inline(always)]
-    fn contains_hashed(&self, h: u64, addr: usize) -> bool {
-        self.0.find(h, |o| o.borrow().addr() == addr).is_some()
-    }
-    #[inline(always)]
-    fn contains_addr(&self, addr: usize) -> bool {
-        self.contains_hashed(addr_hash(addr), addr)
-    }
-    #[inline(always)]
-    fn get(&self, addr: usize) -> Option<&Obj> {
-        self.0.find(addr_hash(addr), |o| o.borrow().addr() == addr)
-    }
-    #[inline(always)]
-    fn insert(&mut self, o: Ref<'_>) {
-        let addr = o.addr();
-        let h = addr_hash(addr);
-        if let hashbrown::hash_table::Entry::Vacant(e) = self.0.entry(
-            h,
-            |x| x.borrow().addr() == addr,
-            |x| addr_hash(x.borrow().addr()),
-        ) {
-            e.insert(o.to_owned());
+    fn clear(&mut self) {
+        self.vec.clear();
+        if !self.set.is_empty() {
+            self.set.clear();
         }
     }
+
     #[inline(always)]
-    fn remove_addr(&mut self, addr: usize) -> Option<Obj> {
-        match self.0.find_entry(addr_hash(addr), |x| x.borrow().addr() == addr) {
-            Ok(entry) => Some(entry.remove().0),
-            Err(_) => None,
+    fn push(&mut self, addr: usize) -> bool {
+        if self.set.is_empty() {
+            if self.vec.contains(&addr) {
+                return false;
+            }
+            if self.vec.len() < Self::INLINE_LIMIT {
+                self.vec.push(addr);
+                return true;
+            }
+            self.spill(addr)
+        } else {
+            self.set.insert(addr)
         }
     }
+
+    #[cold]
+    #[inline(never)]
+    fn spill(&mut self, addr: usize) -> bool {
+        self.set.extend(self.vec.drain(..));
+        self.set.insert(addr)
+    }
+
     #[inline(always)]
-    fn retain(&mut self, f: impl FnMut(&mut Obj) -> bool) {
-        self.0.retain(f);
+    fn pop(&mut self, addr: usize) {
+        if self.set.is_empty() {
+            let popped = self.vec.pop();
+            debug_assert_eq!(popped, Some(addr));
+        } else {
+            self.set.remove(&addr);
+        }
+    }
+
+    fn shrink(&mut self) {
+        if self.vec.capacity() > 64 {
+            self.vec.clear();
+            self.vec.shrink_to(64);
+        }
+        if self.set.capacity() > 64 {
+            self.set = rustc_hash::FxHashSet::default();
+        }
     }
 }
 
@@ -67,7 +76,7 @@ pub(crate) struct Objects {
     persistent: super::persistent::Persistent,
     published: Published,
     /// Indexed immutable subgraphs whose values contain no runtime-specific handle or closure, by address.
-    handoff_pure: ObjSet,
+    handoff_pure: FxHashSet<Root>,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
     /// The extension versions whose states the declaration has made lasting, and those states' addresses. Each entry
     /// holds its version's object: a version's states change in place only while that object is exclusive, and the
@@ -84,17 +93,21 @@ impl Drop for Objects {
 /// an owning reference, preventing pointer recycling and exclusive updates while it is recognized.
 #[derive(Default)]
 struct Published {
-    zygote_nodes: ObjSet,
-    nodes: ObjSet,
+    zygote_nodes: FxHashSet<Root>,
+    nodes: FxHashSet<Root>,
     live_after_sweep: usize,
+    path: SmallPath,
+    open: Vec<bool>,
 }
 
 /// Whether `o` is a handle of the declaration's terms.
+#[inline(always)]
 fn local_handle(o: Ref<'_>) -> bool {
     matches!(kind_of(o), Some((K_EXPR | K_LEVEL, HandleSlot::Local(_))))
 }
 
 /// Whether `o` is an environment's extensions object.
+#[inline(always)]
 fn extensions(o: Ref<'_>) -> bool {
     o.external_word().is_some_and(|(k, _)| k == super::super::env::K_EXTS)
 }
@@ -106,89 +119,180 @@ impl Published {
         self.live_after_sweep = 0;
     }
 
+    fn shrink_scratch(&mut self) {
+        self.path.shrink();
+        if self.open.capacity() > 256 {
+            self.open.clear();
+            self.open.shrink_to(256);
+        }
+    }
+
+    #[inline(always)]
+    fn contains_id(&self, id: ObjId) -> bool {
+        self.nodes.contains(&id)
+            || (!self.zygote_nodes.is_empty() && self.zygote_nodes.contains(&id))
+    }
+
     #[inline(always)]
     fn contains(&self, o: Ref<'_>) -> bool {
-        let addr = o.addr();
-        let h = addr_hash(addr);
-        self.nodes.contains_hashed(h, addr)
-            || (!self.zygote_nodes.is_empty() && self.zygote_nodes.contains_hashed(h, addr))
+        self.contains_id(o.id())
     }
 
     #[inline]
     fn get(&self, addr: usize) -> Option<Obj> {
-        self.nodes.get(addr).or_else(|| self.zygote_nodes.get(addr)).cloned()
+        let id = ObjId::from_addr(addr)?;
+        self.nodes.get(&id).or_else(|| self.zygote_nodes.get(&id)).map(|r| r.clone().into_obj())
     }
 
+    #[inline]
     fn retain(&mut self, o: Ref<'_>) {
-        if !self.contains(o) { self.nodes.insert(o); }
+        if !self.contains_id(o.id()) {
+            self.nodes.insert(Root::of(o));
+        }
     }
 
     /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
     /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
     /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
-        let mut pending = vec![(root, previous, false)];
-        let mut path = rustc_hash::FxHashSet::default();
-        let mut open: Vec<bool> = Vec::new();
+        if DELTA {
+            self.immutable_delta(root, previous, images, persistent)
+        } else {
+            self.immutable_fresh(root, images, persistent)
+        }
+    }
+
+    fn immutable_fresh(&mut self, root: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        self.path.clear();
+        self.open.clear();
+        let mut pending: smallvec::SmallVec<[Ref<'_>; 64]> = smallvec::SmallVec::new();
+        pending.push(root);
         let mut root_ok = true;
-        let mark_failed = |open: &mut Vec<bool>, root_ok: &mut bool| {
-            if let Some(top) = open.last_mut() { *top = false; } else { *root_ok = false; }
-        };
-        while let Some((o, prior, visited)) = pending.pop() {
-            if visited {
-                path.remove(&o.addr());
-                let ok = open.pop().expect("open immutability frame");
+        while let Some(o) = pending.pop() {
+            if o.is_scalar() {
+                let closing = pending.pop().expect("open node");
+                self.path.pop(closing.addr());
+                let ok = self.open.pop().expect("open immutability frame");
                 if ok {
-                    if o.is_persistent() {
-                        persistent.insert(o.addr());
+                    if closing.is_persistent() {
+                        persistent.insert(closing.addr());
                     } else {
-                        self.nodes.insert(o);
+                        self.nodes.insert(Root::of(closing));
                     }
+                } else if let Some(top) = self.open.last_mut() {
+                    *top = false;
                 } else {
-                    mark_failed(&mut open, &mut root_ok);
+                    root_ok = false;
                 }
                 continue;
             }
-            // A retained, certified predecessor already owns every immutable edge below it.
-            if DELTA && o.same(prior) { continue; }
+            let addr = o.addr();
             // Check immutable image ranges and already-certified persistent addresses BEFORE reading
             // the count, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
-            if images.contains(o.addr()) || persistent.contains(o.addr()) { continue; }
+            if images.contains(addr) || persistent.contains(addr) { continue; }
             let rc = o.ref_count();
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
             // negative for one shared between threads (as a value published through a shared reference is).
-            if rc != 1 && self.contains(o) { continue; }
-            // Only the certification walk reads these fields. The root owns every visited edge.
+            if rc != 1 && self.contains_id(o.id()) { continue; }
             let fields = match o.graph_node() {
                 lean_rt::obj::GraphNode::Compound(fields) => fields,
                 lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => continue,
                 lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
-                    mark_failed(&mut open, &mut root_ok);
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                     continue;
                 }
                 lean_rt::obj::GraphNode::Task => {
                     let state = o.task_state();
-                    if !(state.completed && state.converted && state.stable) { mark_failed(&mut open, &mut root_ok); }
+                    if !(state.completed && state.converted && state.stable) {
+                        if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    }
                     continue;
                 }
                 lean_rt::obj::GraphNode::External if extensions(o) || local_handle(o) => {
-                    mark_failed(&mut open, &mut root_ok);
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                     continue;
                 }
                 _ => continue,
             };
             if fields.is_empty() { continue; }
             if o.same(root) || rc != 1 {
-                if !path.insert(o.addr()) { return false; }
-                pending.push((o, Ref::scalar(0), true));
-                open.push(true);
+                if !self.path.push(addr) { return false; }
+                pending.push(o);
+                pending.push(Ref::scalar(0));
+                self.open.push(true);
             }
-            let prior_fields = if DELTA { prior.children_slice() } else { &[] };
-            for (index, &field) in fields.iter().enumerate().rev() {
+            for &field in fields.iter().rev() {
                 if !field.is_scalar() {
-                    let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
-                    pending.push((field, old, false));
+                    pending.push(field);
                 }
+            }
+        }
+        root_ok
+    }
+
+    fn immutable_delta(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        if root.same(previous) { return true; }
+        self.path.clear();
+        self.open.clear();
+        let mut pending: smallvec::SmallVec<[(Ref<'_>, Ref<'_>); 64]> = smallvec::SmallVec::new();
+        pending.push((root, previous));
+        let mut root_ok = true;
+        while let Some((o, prior)) = pending.pop() {
+            if o.is_scalar() {
+                let closing = prior;
+                self.path.pop(closing.addr());
+                let ok = self.open.pop().expect("open immutability frame");
+                if ok {
+                    if closing.is_persistent() {
+                        persistent.insert(closing.addr());
+                    } else {
+                        self.nodes.insert(Root::of(closing));
+                    }
+                } else if let Some(top) = self.open.last_mut() {
+                    *top = false;
+                } else {
+                    root_ok = false;
+                }
+                continue;
+            }
+            let addr = o.addr();
+            // Check immutable image ranges and already-certified persistent addresses BEFORE reading
+            // the count, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
+            if images.contains(addr) || persistent.contains(addr) { continue; }
+            let rc = o.ref_count();
+            if rc != 1 && self.contains_id(o.id()) { continue; }
+            let fields = match o.graph_node() {
+                lean_rt::obj::GraphNode::Compound(fields) => fields,
+                lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => continue,
+                lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    continue;
+                }
+                lean_rt::obj::GraphNode::Task => {
+                    let state = o.task_state();
+                    if !(state.completed && state.converted && state.stable) {
+                        if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    }
+                    continue;
+                }
+                lean_rt::obj::GraphNode::External if extensions(o) || local_handle(o) => {
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    continue;
+                }
+                _ => continue,
+            };
+            if fields.is_empty() { continue; }
+            if o.same(root) || rc != 1 {
+                if !self.path.push(addr) { return false; }
+                pending.push((Ref::scalar(0), o));
+                self.open.push(true);
+            }
+            let prior_fields = prior.children_slice();
+            for (index, &field) in fields.iter().enumerate().rev() {
+                if field.is_scalar() { continue; }
+                let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
+                if field.same(old) { continue; }
+                pending.push((field, old));
             }
         }
         root_ok
@@ -204,25 +308,30 @@ impl Published {
     /// Release the indexed nodes only the index still owns, and then those they alone kept. One pass over the index
     /// reads each node's header once.
     fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
-        let mut dead = Vec::new();
+        let mut dead: Vec<ObjId> = Vec::new();
         self.nodes.retain(|node| {
-            let b = node.borrow();
+            let b = node.ref_handle();
             let rc = b.ref_count();
             if rc == 0 {
                 persistent.insert(b.addr());
                 return false;
             }
-            if rc == 1 || rc == -1 { dead.push(b.addr()); }
+            if rc == 1 || rc == -1 { dead.push(node.id()); }
             true
         });
-        let mut children = Vec::new();
-        while let Some(address) = dead.pop() {
-            if let Some(root) = self.nodes.remove_addr(address) {
+        let mut children: Vec<ObjId> = Vec::new();
+        while let Some(id) = dead.pop() {
+            if let Some(root) = self.nodes.take(&id) {
                 // Only indexed children remain alive after the parent is dropped.
                 children.clear();
-                children.extend(root.borrow().children_slice().iter().filter(|c| !c.is_scalar()).map(|c| c.addr()).filter(|&a| self.nodes.contains_addr(a)));
+                children.extend(
+                    root.ref_handle().children_slice().iter()
+                        .filter(|c| !c.is_scalar())
+                        .map(|c| c.id())
+                        .filter(|cid| self.nodes.contains(cid)),
+                );
                 drop(root);
-                dead.extend(children.iter().copied().filter(|&a| self.nodes.get(a).is_some_and(|n| n.borrow().is_sole_reference())));
+                dead.extend(children.iter().copied().filter(|cid| self.nodes.get(cid).is_some_and(|n| n.ref_handle().is_sole_reference())));
             }
         }
         self.live_after_sweep = self.nodes.len();
@@ -260,11 +369,24 @@ struct Node<'s> {
     children: Children<'s>,
 }
 
-/// An object's conversion: in progress, in progress with the shell a cycle refers to, or done.
+/// An object's conversion: in progress, in progress with the shell a cycle refers to, or done (stable or unstable).
 enum Out {
     Pending,
     Shell(lean_rt::obj::Shell),
-    Done(Obj),
+    DoneStable(Obj),
+    DoneUnstable(Obj),
+}
+
+const _: () = assert!(std::mem::size_of::<Out>() == 16);
+
+#[inline(always)]
+fn out_obj(o: Ref<'_>, values: &FxHashMap<usize, Out>) -> Obj {
+    if o.is_scalar() { return o.to_owned(); }
+    match values.get(&o.addr()) {
+        Some(Out::DoneStable(v) | Out::DoneUnstable(v)) => v.clone(),
+        Some(Out::Shell(shell)) => shell.object(),
+        _ => o.to_owned(),
+    }
 }
 
 impl Objects {
@@ -287,11 +409,12 @@ impl Objects {
         self.clear_memo();
         if self.published.nodes.len() >= self.published.live_after_sweep.saturating_mul(2).max(4096) {
             self.handoff_pure.retain(|o| {
-                let rc = o.borrow().ref_count();
+                let rc = o.ref_handle().ref_count();
                 rc == 0 || !matches!(rc, 2 | -2)
             });
         }
         self.published.collect_grown(&mut self.persistent);
+        self.published.shrink_scratch();
         crate::shared::clear_map(&mut self.stable);
     }
 
@@ -302,12 +425,14 @@ impl Objects {
         self.published.collect(&mut self.persistent);
     }
 
-    pub(crate) fn handoff_is_pure(&self, o: Ref<'_>) -> bool { self.handoff_pure.contains_addr(o.addr()) }
+    pub(crate) fn handoff_is_pure(&self, o: Ref<'_>) -> bool { self.handoff_pure.contains(&o.id()) }
 
     /// A published node's reference in the index certifies its lifetime and immutable edges.
     pub(crate) fn handoff_remember_pure(&mut self, o: Ref<'_>) {
         if o.ref_count() == 0 || self.published.contains(o) {
-            self.handoff_pure.insert(o);
+            if !self.handoff_pure.contains(&o.id()) {
+                self.handoff_pure.insert(Root::of(o));
+            }
         }
     }
 
@@ -384,40 +509,36 @@ impl Objects {
         // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps
         // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
         let holder = lean_rt::obj::Holder::default();
-        let mut values: FxHashMap<usize, (Out, bool)> = FxHashMap::default();
+        let mut values: FxHashMap<usize, Out> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
-        let mut stack = vec![(root, previous, false)];
-        let value = |o: Ref<'_>, values: &FxHashMap<usize, (Out, bool)>| -> (Obj, bool) {
-            // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
-            match values.get(&o.addr()) {
-                Some((Out::Done(v), immutable)) => (v.clone(), *immutable),
-                Some((Out::Shell(shell), immutable)) => (shell.object(), *immutable),
-                _ => (o.to_owned(), true),
-            }
-        };
+        let mut stack: smallvec::SmallVec<[(Ref<'_>, Ref<'_>); 64]> = smallvec::SmallVec::new();
+        stack.push((root, previous));
         let result = (|| {
-            while let Some((o, prior, ready)) = stack.pop() {
-                if o.is_scalar() { continue; }
-                let key = o.addr();
-                if !ready {
-                    if let Some((out, _)) = values.get_mut(&key) {
+            while let Some((first, second)) = stack.pop() {
+                if !first.is_scalar() {
+                    let (o, prior) = (first, second);
+                    let key = o.addr();
+                    if let Some(out) = values.get_mut(&key) {
                         // A pending conversion is an ancestor whose immutable shell a cycle needs.
                         if matches!(out, Out::Pending) { *out = Out::Shell(lean_rt::obj::Shell::of(o)); }
                         continue;
                     }
-                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(o) {
+                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains_id(o.id()) {
+                        continue;
+                    }
+                    if o.same(prior) {
+                        let node_kind = o.graph_node();
+                        if !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
+                            // A shared published subtree may still contain mutable cells.
+                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            continue;
+                        }
+                    }
+                    if let Some((_, output)) = self.stable.get(&key) {
+                        values.insert(key, Out::DoneStable(output.clone()));
                         continue;
                     }
                     let node_kind = o.graph_node();
-                    if o.same(prior) && !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
-                        // A shared published subtree may still contain mutable cells.
-                        values.insert(key, (Out::Done(o.to_owned()), false));
-                        continue;
-                    }
-                    if let Some((_, output)) = self.stable.get(&key) {
-                        values.insert(key, (Out::Done(output.clone()), true));
-                        continue;
-                    }
                     let (shape, children) = match node_kind {
                         lean_rt::obj::GraphNode::Compound(fields) if !fields.is_empty() => {
                             (Shape::Compound, Children::Slice(fields))
@@ -437,7 +558,7 @@ impl Objects {
                                     let l = st.lv.persist(Level(id)).expect("a closed level");
                                     level(&mut rt.host, l).erase()
                                 };
-                                values.insert(key, (Out::Done(output), true));
+                                values.insert(key, Out::DoneStable(output));
                                 continue;
                             }
                             let t = case_tag(rt, o)?;
@@ -453,13 +574,13 @@ impl Objects {
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
                             owned.extend(o.promise_task().map(|task| holder.keep(task)));
-                            values.insert(key, (Out::Done(o.to_owned()), false));
+                            values.insert(key, Out::DoneUnstable(o.to_owned()));
                             (Shape::Promise, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::Task => {
                             let state = o.task_state();
                             if !state.completed {
-                                values.insert(key, (Out::Done(o.to_owned()), false));
+                                values.insert(key, Out::DoneUnstable(o.to_owned()));
                                 continue;
                             }
                             let convert = !state.converted;
@@ -471,7 +592,7 @@ impl Objects {
                                 }
                                 let mut owned = smallvec::SmallVec::new();
                                 owned.push(holder.keep(o.task_result_owned().expect("a completed task's result")));
-                                values.insert(key, (Out::Done(o.to_owned()), false));
+                                values.insert(key, Out::DoneUnstable(o.to_owned()));
                                 (Shape::Task { convert }, Children::Owned(owned))
                             }
                         }
@@ -485,30 +606,33 @@ impl Objects {
                             owned.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
                             // Mutable cells keep their identity, including cycles through environments and
                             // promise maps. They and their ancestors are visited on every copy.
-                            values.insert(key, (Out::Done(o.to_owned()), false));
+                            values.insert(key, Out::DoneUnstable(o.to_owned()));
                             (shape, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::External if extensions(o) => (Shape::Extensions, Children::Slice(&[])),
                         _ => (Shape::Plain, Children::Slice(&[])),
                     };
                     if matches!(shape, Shape::Plain) {
-                        values.insert(key, (Out::Done(o.to_owned()), true));
+                        values.insert(key, Out::DoneStable(o.to_owned()));
                         continue;
                     }
-                    values.entry(key).or_insert((Out::Pending, false));
-                    stack.push((o, prior, true));
+                    values.entry(key).or_insert(Out::Pending);
+                    stack.push((Ref::scalar(0), o));
                     let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
                     for (i, &child) in children.as_slice().iter().enumerate().rev() {
+                        if child.is_scalar() { continue; }
                         let old = if child.same(prior) { prior } else { prior_fields.get(i).copied().unwrap_or(Ref::scalar(0)) };
-                        stack.push((child, old, false));
+                        stack.push((child, old));
                     }
                     pending.push((key, Node { shape, children }));
                     continue;
                 }
+                let o = second;
+                let key = o.addr();
                 let (pending_key, node) = pending.pop().expect("an object's children were visited");
                 debug_assert_eq!(key, pending_key);
                 // Mutable cells already have their identity in the value table.
-                let mut shell = match &mut values.get_mut(&key).expect("a visited object").0 {
+                let shell = match values.get_mut(&key).expect("a visited object") {
                     out @ Out::Shell(_) if !matches!(node.shape, Shape::Cell { .. }) => match std::mem::replace(out, Out::Pending) {
                         Out::Shell(shell) => Some(shell),
                         _ => unreachable!(),
@@ -517,56 +641,72 @@ impl Objects {
                 };
                 let mut stable = !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
-                for &child in node.children.as_slice() {
+                let child_slice = node.children.as_slice();
+                for &child in child_slice {
                     if child.is_scalar() { continue; }
-                    if let Some((out, immutable)) = values.get(&child.addr()) {
-                        stable &= *immutable;
-                        unchanged &= matches!(out, Out::Done(v) if child.same(v.borrow()));
+                    if let Some(out) = values.get(&child.addr()) {
+                        match out {
+                            Out::DoneStable(v) => unchanged &= child.same(v.borrow()),
+                            Out::DoneUnstable(v) => {
+                                stable = false;
+                                unchanged &= child.same(v.borrow());
+                            }
+                            Out::Shell(_) | Out::Pending => {
+                                stable = false;
+                                unchanged = false;
+                            }
+                        }
                     }
                 }
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
                 let compound = matches!(node.shape, Shape::Compound);
-                let output = if compound && unchanged && (stable || shell.is_none()) {
-                    o.to_owned()
-                } else {
-                    if shell.is_none() && !unchanged && compound {
-                        shell = Some(lean_rt::obj::Shell::of(o));
-                    }
-                    let children: smallvec::SmallVec<[Obj; 4]> = node.children.as_slice().iter().map(|&child| value(child, &values).0).collect();
-                    match node.shape {
-                        Shape::Native { function, scalar } => {
-                            use lean_rt::typed::Value;
-                            let args = children.into_iter().map(Value::Obj).chain(scalar.map(Value::Scalar)).collect();
-                            rt.call_ir_values(function, args)?
-                        }
-                        Shape::Cell { value, fun } => {
-                            let mut parts = children.into_iter();
-                            let value = value.then(|| parts.next().expect("a cell's value"));
-                            let fun = fun.then(|| parts.next().expect("a cell's function"));
-                            o.escape_cell(value, fun);
-                            o.to_owned()
-                        }
-                        Shape::Task { convert } => {
-                            let result = children.into_iter().next().expect("a task's result");
-                            if convert {
-                                o.convert_task_result(rt.tasks.owner_id(), result, stable);
+                let output = match node.shape {
+                    Shape::Compound if unchanged && (stable || shell.is_none()) => o.to_owned(),
+                    Shape::Compound => {
+                        let mut shell = shell.unwrap_or_else(|| lean_rt::obj::Shell::of(o));
+                        for (i, &child) in child_slice.iter().enumerate() {
+                            let v = if !child.is_scalar() && child.addr() == key {
+                                shell.object()
                             } else {
-                                assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
-                            }
-                            o.to_owned()
+                                out_obj(child, &values)
+                            };
+                            shell.set(i, v);
                         }
-                        Shape::Promise => o.to_owned(),
-                        Shape::Extensions => {
-                            super::super::env::own_extension_version(rt, self, o)?;
-                            o.to_owned()
-                        }
-                        Shape::Compound => {
-                            let mut shell = shell.expect("a changed compound's shell");
-                            for (i, child) in children.into_iter().enumerate() { shell.set(i, child); }
-                            shell.finish()
-                        }
-                        Shape::Plain => unreachable!("an atomic object has no changed children"),
+                        shell.finish()
                     }
+                    Shape::Native { function, scalar } => {
+                        use lean_rt::typed::Value;
+                        let mut args: smallvec::SmallVec<[Value; 5]> = smallvec::SmallVec::with_capacity(child_slice.len() + usize::from(scalar.is_some()));
+                        for &child in child_slice {
+                            args.push(Value::Obj(out_obj(child, &values)));
+                        }
+                        if let Some(s) = scalar {
+                            args.push(Value::Scalar(s));
+                        }
+                        rt.call_ir_values_iter(function, args.into_iter())?
+                    }
+                    Shape::Cell { value, fun } => {
+                        let mut idx = 0;
+                        let v = value.then(|| { let r = out_obj(child_slice[idx], &values); idx += 1; r });
+                        let f = fun.then(|| out_obj(child_slice[idx], &values));
+                        o.escape_cell(v, f);
+                        o.to_owned()
+                    }
+                    Shape::Task { convert } => {
+                        let result = out_obj(child_slice[0], &values);
+                        if convert {
+                            o.convert_task_result(rt.tasks.owner_id(), result, stable);
+                        } else {
+                            assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
+                        }
+                        o.to_owned()
+                    }
+                    Shape::Promise => o.to_owned(),
+                    Shape::Extensions => {
+                        super::super::env::own_extension_version(rt, self, o)?;
+                        o.to_owned()
+                    }
+                    Shape::Plain => unreachable!("an atomic object has no changed children"),
                 };
                 let rc = o.ref_count();
                 let out = output.borrow();
@@ -580,9 +720,15 @@ impl Objects {
                 } else if stable {
                     self.stable.insert(key, (o.to_owned(), output.clone()));
                 }
-                values.insert(key, (Out::Done(output), stable));
+                values.insert(key, if stable { Out::DoneStable(output) } else { Out::DoneUnstable(output) });
             }
-            Ok(value(root, &values))
+            let out = match values.get(&root.addr()) {
+                Some(Out::DoneStable(v)) => (v.clone(), true),
+                Some(Out::DoneUnstable(v)) => (v.clone(), false),
+                Some(Out::Shell(shell)) => (shell.object(), false),
+                _ => (root.to_owned(), true),
+            };
+            Ok(out)
         })();
         drop(values);
         result
@@ -599,14 +745,14 @@ mod tests {
         let mut images = super::super::ImageRanges::default();
         let mut persistent = super::super::persistent::Persistent::default();
         let unique = Obj::ctor(0, [Obj::scalar(0)], 0);
-        let unique_at = unique.borrow().addr();
+        let unique_id = unique.borrow().id();
         let shared = Obj::ctor(0, [unique], 0);
         let root = Obj::ctor(0, [shared.clone()], 0);
 
         assert!(published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(published.nodes.contains_addr(root.borrow().addr()));
-        assert!(published.nodes.contains_addr(shared.borrow().addr()));
-        assert!(!published.nodes.contains_addr(unique_at));
+        assert!(published.nodes.contains(&root.borrow().id()));
+        assert!(published.nodes.contains(&shared.borrow().id()));
+        assert!(!published.nodes.contains(&unique_id));
         assert_eq!(shared.borrow().field(0).ref_count(), 1);
 
         let with_cell = Obj::ctor(0, [Obj::new_cell(Obj::scalar(7))], 0);
@@ -616,11 +762,11 @@ mod tests {
 
         let sibling = Obj::ctor(0, [Obj::scalar(0)], 0);
         sibling.mark_mt();
-        let sibling_at = sibling.borrow().addr();
+        let sibling_id = sibling.borrow().id();
         let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling], 0);
         assert!(!published.immutable::<false>(mutable.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(!published.nodes.contains_addr(mutable.borrow().addr()));
-        assert!(published.nodes.contains_addr(sibling_at));
+        assert!(!published.nodes.contains(&mutable.borrow().id()));
+        assert!(published.nodes.contains(&sibling_id));
         drop((mutable, root, shared));
         published.collect(&mut persistent);
         assert!(published.nodes.is_empty());
@@ -636,14 +782,14 @@ mod tests {
         first.mark_mt();
         assert!(sub.borrow().ref_count() < 0);
         assert!(published.immutable::<false>(first.borrow(), Ref::scalar(0), &mut images, &mut persistent));
-        assert!(published.nodes.contains_addr(sub.borrow().addr()));
+        assert!(published.nodes.contains(&sub.borrow().id()));
         drop(sub);
         // A later root sharing a certified subtree does not walk it again: this one holds a declaration's handle,
         // which would make the root mutable were it walked.
         let handle = lean_rt::obj::ExternalEntry::new(K_EXPR, LOCAL, 0);
         let indexed = Obj::ctor(0, [handle.object().to_owned()], 0);
         indexed.mark_mt();
-        published.nodes.insert(indexed.borrow());
+        published.nodes.insert(Root::of(indexed.borrow()));
         let second = Obj::ctor(0, [indexed], 0);
         second.mark_mt();
         assert!(published.immutable::<false>(second.borrow(), Ref::scalar(0), &mut images, &mut persistent));
@@ -659,13 +805,13 @@ mod tests {
         let mut images = super::super::ImageRanges::default();
         let mut persistent = super::super::persistent::Persistent::default();
         let child = Obj::ctor(0, [Obj::scalar(0)], 0);
-        let address = child.borrow().addr();
+        let child_id = child.borrow().id();
         let prior = Obj::ctor(0, [child, Obj::scalar(0)], 0);
         assert!(published.immutable::<false>(prior.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         let next = Obj::ctor(0, [prior.borrow().field(0).to_owned(), Obj::scalar(1)], 0);
         assert!(published.immutable::<true>(next.borrow(), prior.borrow(), &mut images, &mut persistent));
-        assert!(!published.nodes.contains_addr(address));
-        assert!(published.nodes.contains_addr(next.borrow().addr()));
+        assert!(!published.nodes.contains(&child_id));
+        assert!(published.nodes.contains(&next.borrow().id()));
     }
 
     #[test]

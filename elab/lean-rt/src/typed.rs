@@ -657,7 +657,13 @@ impl<H: Host> crate::interp::Rt<H> {
 
     /// [`Rt::call_values`] of `f`'s IR, not the host's replacement of it.
     pub fn call_ir_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
-        self.values_call(f, values, true)
+        self.values_call_iter(f, values.into_iter(), true)
+    }
+
+    /// [`Rt::call_ir_values`] from a fixed-length iterator without a `Vec` allocation.
+    #[inline]
+    pub fn call_ir_values_iter(&mut self, f: u32, values: impl ExactSizeIterator<Item = Value>) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values, true)
     }
 
     /// Function `f` returning a scalar (`bool`, `u8`, `usize`, …), called with `values`.
@@ -696,9 +702,9 @@ impl<H: Host> crate::interp::Rt<H> {
         if head.ret.is_obj() || !kinds_match {
             return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values_scalar passes", self.name_of(f)));
         }
-        let borrowed: Vec<bool> = head.params.iter().map(|p| p.borrow).collect();
-        let mut words = Vec::with_capacity(values.len());
-        let mut lent = Vec::new();
+        let borrowed: smallvec::SmallVec<[bool; 8]> = head.params.iter().map(|p| p.borrow).collect();
+        let mut words: smallvec::SmallVec<[u64; 8]> = smallvec::SmallVec::with_capacity(values.len());
+        let mut lent: smallvec::SmallVec<[Obj; 8]> = smallvec::SmallVec::new();
         for (v, borrow) in values.into_iter().zip(borrowed) {
             match v {
                 Value::Scalar(w) => words.push(w),
@@ -715,6 +721,11 @@ impl<H: Host> crate::interp::Rt<H> {
     }
 
     fn values_call(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values.into_iter(), ir)
+    }
+
+    fn values_call_iter(&mut self, f: u32, values: impl ExactSizeIterator<Item = Value>, ir: bool) -> crate::interp::R<Obj> {
+        let values: smallvec::SmallVec<[Value; 8]> = values.collect();
         let Some(head) = self.fns[f as usize].head.as_ref() else {
             return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
         };
@@ -726,9 +737,9 @@ impl<H: Host> crate::interp::Rt<H> {
             return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values passes", self.name_of(f)));
         }
         let nullary = head.params.is_empty();
-        let borrowed: Vec<bool> = head.params.iter().map(|p| p.borrow).collect();
-        let mut words = Vec::with_capacity(values.len());
-        let mut lent = Vec::new();
+        let borrowed: smallvec::SmallVec<[bool; 8]> = head.params.iter().map(|p| p.borrow).collect();
+        let mut words: smallvec::SmallVec<[u64; 8]> = smallvec::SmallVec::with_capacity(values.len());
+        let mut lent: smallvec::SmallVec<[Obj; 8]> = smallvec::SmallVec::new();
         for (v, borrow) in values.into_iter().zip(borrowed) {
             match v {
                 Value::Scalar(w) => words.push(w),
