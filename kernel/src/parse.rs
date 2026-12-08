@@ -3374,11 +3374,19 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(input.level_param_ids.len(), 127);
-        // Overflowed parameter (index 129) must still be rejected when not declared in `params`.
+        // Overflowed parameter (index 129) must still be rejected when not declared in `params`:
+        // both when `params` itself contains an overflowed name (early fallback) and when all
+        // declared `params` fit in `0..127` (exercising the `LEVEL_MASK_OVERFLOW` walk branch).
         let cp = input.checkpoint().unwrap();
         let bad = input.env.name("bad_overflow");
         assert!(input
             .declare(Declaration::Axiom { signature: Signature { name: bad, params: vec![params[128]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
+        let cp = input.checkpoint().unwrap();
+        let bad_walk = input.env.name("bad_overflow_walk");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
             .is_err());
         input.rollback(cp).unwrap();
     }
