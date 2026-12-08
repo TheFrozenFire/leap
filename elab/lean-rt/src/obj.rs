@@ -74,6 +74,34 @@ struct CellCtxHeader {
     context: AtomicUsize,
 }
 
+#[repr(C)]
+struct ExternalHeader {
+    header: Header,
+    kind: AtomicUsize,
+    data: AtomicUsize,
+}
+
+#[repr(C)]
+struct ExternalFieldsHeader {
+    base: ExternalHeader,
+    tag: AtomicUsize,
+    fields: [AtomicPtr<Header>; EXTERNAL_FIELD_COUNT],
+}
+
+#[repr(C)]
+struct MpzOurHeader {
+    header: Header,
+    value: BigInt,
+}
+
+#[repr(C)]
+struct MpzGmpHeader {
+    header: Header,
+    _alloc: i32,
+    size: i32,
+    _ptr: usize,
+}
+
 const _: () = {
     assert!(std::mem::size_of::<Header>() == layout::HEADER as usize);
     assert!(std::mem::offset_of!(ArrayHeader, size) == layout::ARRAY_SIZE as usize);
@@ -90,6 +118,14 @@ const _: () = {
     assert!(std::mem::offset_of!(CellValHeader, value) == layout::CELL_VALUE as usize);
     assert!(std::mem::offset_of!(CellFunHeader, fun) == layout::CELL_FUN as usize);
     assert!(std::mem::offset_of!(CellCtxHeader, context) == layout::CELL_CONTEXT as usize);
+    assert!(std::mem::offset_of!(ExternalHeader, kind) == layout::EXTERNAL_KIND as usize);
+    assert!(std::mem::offset_of!(ExternalHeader, data) == layout::EXTERNAL_DATA as usize);
+    assert!(std::mem::size_of::<ExternalHeader>() == 24);
+    assert!(std::mem::offset_of!(ExternalFieldsHeader, tag) == layout::EXTERNAL_TAG as usize);
+    assert!(std::mem::offset_of!(ExternalFieldsHeader, fields) == layout::EXTERNAL_FIELDS as usize);
+    assert!(std::mem::offset_of!(MpzOurHeader, value) == layout::HEADER as usize);
+    assert!(std::mem::offset_of!(MpzGmpHeader, size) == 12);
+    assert!(std::mem::size_of::<MpzGmpHeader>() == 24);
 };
 
 /// A Lean value: an object pointer or a boxed scalar.
@@ -124,10 +160,14 @@ pub fn bx(n: usize) -> O {
 pub fn unbx(o: O) -> usize {
     (o as usize) >> 1
 }
+/// Read the header tag of a live heap object pointer `o`.
+///
+/// # Safety
+/// `o` must be a valid, live, non-scalar Lean heap object pointer.
 #[inline(always)]
-pub unsafe fn tag(o: O) -> u8 {
-    check_live(o, "tag");
-    unsafe { (*o).tag }
+pub(crate) unsafe fn tag(o: O) -> u8 {
+    // SAFETY: caller guarantees `o` is a live non-scalar heap object pointer.
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).tag()
 }
 
 /// Under `rc-check`, the object `LEAN_RT_WATCH` names (an address in hexadecimal): its allocation, reference
@@ -162,6 +202,7 @@ const POISON: i32 = -0x5eadbeef;
 #[cfg(feature = "rc-check")]
 #[inline(always)]
 pub fn is_freed(o: O) -> bool {
+    // SAFETY: under `rc-check`, small cells are poisoned in place instead of recycled, so any previously live `o` remains readable.
     !is_scalar(o) && !o.is_null() && unsafe { (*o).rc.load(Ordering::Relaxed) == POISON }
 }
 
@@ -169,8 +210,9 @@ pub fn is_freed(o: O) -> bool {
 #[inline(always)]
 pub fn check_live(o: O, what: &str) {
     #[cfg(feature = "rc-check")]
-    unsafe {
-        if is_freed(o) {
+    if is_freed(o) {
+        // SAFETY: poisoned cells stay mapped under `rc-check`; `raise(SIGSEGV)` invokes the crash reporter.
+        unsafe {
             eprintln!("rc-check: {what} of a freed object {o:?} (tag {}), in {}:\n{}", (*o).tag, crate::segv::frames(),
                 std::backtrace::Backtrace::force_capture());
             libc::raise(libc::SIGSEGV);
@@ -192,11 +234,6 @@ pub fn report_nonlinear(what: &str) {
         let _ = writeln!(std::io::stderr().lock(), "INTERNAL PANIC: {what} was used non-linearly");
         std::process::exit(1);
     }
-}
-/// `lean_obj_tag`: the constructor index of a boxed scalar or an object.
-#[inline(always)]
-pub fn obj_tag(o: O) -> usize {
-    if is_scalar(o) { unbx(o) } else { unsafe { (*o).tag as usize } }
 }
 
 // Allocation.
@@ -374,15 +411,20 @@ pub fn small_object_reserved() -> usize { with_free(|f| f.reserved + f.permanent
 
 /// Reserved bytes and live bytes, excluding free-list cells and unused chunk tails. Scans the free lists.
 pub fn small_object_memory() -> (usize, usize) {
-    with_free(|f| unsafe {
+    with_free(|f| {
         let chunk_size = CHUNK_LAYOUT.load(Ordering::Relaxed) & !1;
         let mut unused = f.tails + (f.end as usize - f.next as usize) + f.chunks.len() * CHUNK_HEADER;
         for (class, &head) in f.heads.iter().enumerate() {
             let mut cell = head;
             while !cell.is_null() {
-                let chunk = (cell as usize & !(chunk_size - 1)) as *const Chunk;
-                if (*chunk).owner == f.owner { unused += class * 8; }
-                cell = *(cell as *const *mut u8);
+                // SAFETY: every cell on `f.heads` lies in a `chunk_size`-aligned chunk whose `Chunk` header
+                // starts at the aligned base (`owner` is immutable after chunk creation), and its first word holds
+                // the next free-list pointer.
+                unsafe {
+                    let chunk = cell.map_addr(|a| a & !(chunk_size - 1)) as *const Chunk;
+                    if (*chunk).owner == f.owner { unused += class * 8; }
+                    cell = *(cell as *const *mut u8);
+                }
             }
         }
         (f.reserved + f.permanent.reserved, f.reserved - unused + f.permanent.live)
@@ -402,15 +444,18 @@ pub fn release_unused_small_objects() -> usize {
 
 fn release_empty_chunks(f: &mut Free) -> usize {
     if f.chunks.is_empty() { return 0; }
+    // SAFETY: `f` is this thread's exclusive allocator state; every chunk in `f.chunks` was allocated with
+    // `Layout::from_size_align(chunk_size, chunk_size)` and only this owning thread mutates its `Chunk` counters
+    // or deallocates it after unlinking every cell belonging to it from `f.heads`.
     unsafe {
         let chunk_size = f.chunk_size;
-        let current = (f.end as usize).checked_sub(chunk_size);
-        if let Some(base) = current { (*(base as *mut Chunk)).used = f.next as usize - base - CHUNK_HEADER; }
+        let current = if f.end.is_null() { None } else { Some(f.end.sub(chunk_size)) };
+        if let Some(base) = current { (*(base as *mut Chunk)).used = f.next as usize - base as usize - CHUNK_HEADER; }
         for &chunk in &f.chunks { (*chunk).free = 0; }
         for (class, &head) in f.heads.iter().enumerate() {
             let mut cell = head;
             while !cell.is_null() {
-                let chunk = (cell as usize & !(chunk_size - 1)) as *mut Chunk;
+                let chunk = cell.map_addr(|a| a & !(chunk_size - 1)) as *mut Chunk;
                 // A cross-thread free can place another allocator's cells on this free list. Its immutable
                 // owner is readable, but only this thread's chunk counters may be read or modified.
                 if (*chunk).owner == f.owner { (*chunk).free += class * 8; }
@@ -431,7 +476,7 @@ fn release_empty_chunks(f: &mut Free) -> usize {
             let mut cell = *link;
             while !cell.is_null() {
                 let next = *(cell as *const *mut u8);
-                let chunk = (cell as usize & !(chunk_size - 1)) as *mut Chunk;
+                let chunk = cell.map_addr(|a| a & !(chunk_size - 1)) as *mut Chunk;
                 if (*chunk).owner == f.owner && (*chunk).free == (*chunk).used {
                     *link = next;
                     #[cfg(feature = "heap-check")]
@@ -444,7 +489,7 @@ fn release_empty_chunks(f: &mut Free) -> usize {
         }
         f.chunks.retain(|&chunk| {
             if (*chunk).free != (*chunk).used { return true; }
-            if Some(chunk as usize) == current {
+            if current.is_some_and(|base| chunk as usize == base as usize) {
                 f.next = ptr::null_mut();
                 f.end = ptr::null_mut();
             } else {
@@ -502,41 +547,53 @@ pub mod heap_check {
         next ^ cell.rotate_left(17) ^ KEY
     }
 
-    unsafe fn holds_free_marks(cell: *mut u8, class: usize) -> bool {
-        let w = cell as *const usize;
-        unsafe { *w.add(1) == check_word(cell as usize, *w) && (2..class).all(|i| *w.add(i) == FILL) }
+    fn holds_free_marks(words: &[usize], cell: usize) -> bool {
+        words[1] == check_word(cell, words[0]) && words[2..].iter().all(|&w| w == FILL)
     }
 
     #[cold]
-    fn report(what: &str, cell: *mut u8, class: usize) -> ! {
-        let w = cell as *const usize;
-        let words: Vec<String> = (0..class.min(16)).map(|i| format!("{:#018x}", unsafe { *w.add(i) })).collect();
+    fn report(what: &str, cell: *mut u8, class: usize, words: &[usize]) -> ! {
+        let shown: Vec<String> = words.iter().take(16).map(|w| format!("{w:#018x}")).collect();
         eprintln!("heap-check: a free cell of {} bytes at {cell:?} {what}; its words: {}\nin {}:\n{}", 8 * class,
-            words.join(" "), crate::segv::frames(), std::backtrace::Backtrace::force_capture());
+            shown.join(" "), crate::segv::frames(), std::backtrace::Backtrace::force_capture());
         std::process::abort()
     }
 
     /// Before `cell` of `8 * class` bytes joins a free list: it is not free already.
+    ///
+    /// # Safety
+    /// `cell` must be an 8-byte aligned small-allocator cell of `8 * class` readable words.
     pub unsafe fn freeing(cell: *mut u8, class: usize) {
-        if class >= 2 && unsafe { holds_free_marks(cell, class) } {
-            report("is freed again", cell, class);
+        if class < 2 { return; }
+        // SAFETY: caller guarantees `cell` is 8-byte aligned and valid for `class` readable words.
+        let words = unsafe { std::slice::from_raw_parts(cell as *const usize, class) };
+        if holds_free_marks(words, cell as usize) {
+            report("is freed again", cell, class, words);
         }
     }
 
     /// `cell`, of `8 * class` bytes, is free with the link it now holds.
+    ///
+    /// # Safety
+    /// `cell` must be an exclusively owned 8-byte aligned free cell of `8 * class` bytes whose first word is its link.
     pub unsafe fn mark(cell: *mut u8, class: usize) {
         if class < 2 { return; }
-        let w = cell as *mut usize;
-        unsafe {
-            *w.add(1) = check_word(cell as usize, *w);
-            for i in 2..class { *w.add(i) = FILL; }
-        }
+        // SAFETY: caller guarantees exclusive access to `class` words at `cell`.
+        let words = unsafe { std::slice::from_raw_parts_mut(cell as *mut usize, class) };
+        words[1] = check_word(cell as usize, words[0]);
+        words[2..].fill(FILL);
     }
 
     /// `cell`, of `8 * class` bytes, leaves its free list: it holds what freeing it left.
+    ///
+    /// # Safety
+    /// `cell` must be an 8-byte aligned free-list cell of `8 * class` readable words.
     pub unsafe fn taking(cell: *mut u8, class: usize) {
-        if class >= 2 && !unsafe { holds_free_marks(cell, class) } {
-            report("was written after it was freed", cell, class);
+        if class < 2 { return; }
+        // SAFETY: caller guarantees `cell` is 8-byte aligned and valid for `class` readable words.
+        let words = unsafe { std::slice::from_raw_parts(cell as *const usize, class) };
+        if !holds_free_marks(words, cell as usize) {
+            report("was written after it was freed", cell, class, words);
         }
     }
 
@@ -550,60 +607,74 @@ pub mod heap_check {
     }
 
     /// `cell`, of `8 * class` bytes, links to another cell now: its check word follows.
+    ///
+    /// # Safety
+    /// `cell` must be an exclusively owned 8-byte aligned free-list cell of `8 * class` bytes.
     pub unsafe fn relinked(cell: *mut u8, class: usize) {
         if class < 2 { return; }
-        let w = cell as *mut usize;
-        unsafe { *w.add(1) = check_word(cell as usize, *w) }
+        // SAFETY: caller guarantees exclusive access to `class` words at `cell`.
+        let words = unsafe { std::slice::from_raw_parts_mut(cell as *mut usize, class) };
+        words[1] = check_word(cell as usize, words[0]);
     }
 }
 
+/// Allocate an 8-byte aligned cell of at least `sz` bytes (`sz > 0`) from this thread's free lists or the global allocator.
 #[inline(always)]
-pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
+pub(crate) fn raw_alloc(sz: usize) -> O {
+    debug_assert!(sz > 0);
     if sz > SMALL {
-        return unsafe { big_alloc(sz) };
+        return big_alloc(sz);
     }
     let c = (sz + 7) / 8;
-    FREE.with(|f| unsafe {
-        let f = &mut *f.get();
+    with_free(|f| {
         let h = f.heads[c];
         if !h.is_null() {
-            #[cfg(feature = "heap-check")]
-            heap_check::taking(h, c);
-            f.heads[c] = *(h as *mut *mut u8);
+            // SAFETY: `h` is the head of size-class `c`'s free list, exclusively owned by this thread;
+            // its first word holds the next free-list link and its memory is `8 * c` bytes, 8-byte aligned.
+            unsafe {
+                #[cfg(feature = "heap-check")]
+                heap_check::taking(h, c);
+                f.heads[c] = *(h as *mut *mut u8);
+            }
             return h.cast();
         }
         carve(f, 8 * c)
     })
 }
 
-/// Allocate a cache object, counted as ordinary allocation of its kind is.
-unsafe fn permanent_alloc(sz: usize) -> O {
-    if sz > SMALL { return unsafe { big_alloc(sz) }; }
-    FREE.with(|f| unsafe {
-        let f = &mut *f.get();
+/// Allocate a cache object from bump-allocated process-lifetime storage.
+fn permanent_alloc(sz: usize) -> O {
+    debug_assert!(sz > 0);
+    if sz > SMALL { return big_alloc(sz); }
+    with_free(|f| {
         let p = &mut f.permanent;
         let bytes = align8(sz);
-        if p.end as usize - (p.next as usize) < bytes {
-            let chunk = alloc(Layout::from_size_align_unchecked(CHUNK, 8));
-            if chunk.is_null() { panic!("out of memory"); }
-            p.next = chunk;
-            p.end = chunk.add(CHUNK);
-            p.reserved += CHUNK;
+        // SAFETY: `p.next..p.end` is a valid bump slice of an 8-byte aligned `CHUNK`-byte allocation.
+        unsafe {
+            if p.end as usize - (p.next as usize) < bytes {
+                let chunk = alloc(Layout::from_size_align_unchecked(CHUNK, 8));
+                if chunk.is_null() { panic!("out of memory"); }
+                p.next = chunk;
+                p.end = chunk.add(CHUNK);
+                p.reserved += CHUNK;
+            }
+            let object = p.next;
+            p.next = object.add(bytes);
+            p.live += bytes;
+            object.cast()
         }
-        let object = p.next;
-        p.next = object.add(bytes);
-        p.live += bytes;
-        object.cast()
     })
 }
 
 #[cold]
-unsafe fn carve(f: &mut Free, sz: usize) -> O {
+fn carve(f: &mut Free, sz: usize) -> O {
+    if f.chunk_size == 0 {
+        f.chunk_size = CHUNK_LAYOUT.fetch_or(1, std::sync::atomic::Ordering::Relaxed) & !1;
+    }
+    let chunk_size = f.chunk_size;
+    // SAFETY: `f` is exclusively borrowed; new chunks are allocated with power-of-two size/alignment `chunk_size`,
+    // initialized with a `Chunk` header at offset 0, and carved sequentially up to `f.end`.
     unsafe {
-        if f.chunk_size == 0 {
-            f.chunk_size = CHUNK_LAYOUT.fetch_or(1, std::sync::atomic::Ordering::Relaxed) & !1;
-        }
-        let chunk_size = f.chunk_size;
         if (f.end as usize) - (f.next as usize) < sz {
             if !f.next.is_null() {
                 (**f.chunks.last().expect("current small-object chunk")).used =
@@ -627,38 +698,46 @@ unsafe fn carve(f: &mut Free, sz: usize) -> O {
 }
 
 #[cold]
-unsafe fn big_alloc(sz: usize) -> O {
-    unsafe {
-        let p = alloc(Layout::from_size_align_unchecked(sz, 8)).cast::<Header>();
-        if p.is_null() {
-            panic!("out of memory");
-        }
-        p
+fn big_alloc(sz: usize) -> O {
+    let layout = Layout::from_size_align(sz, 8).expect("valid Lean object layout");
+    // SAFETY: `layout` has non-zero size (`sz > SMALL`) and 8-byte alignment.
+    let p = unsafe { alloc(layout).cast::<Header>() };
+    if p.is_null() {
+        panic!("out of memory");
     }
+    p
 }
 
+/// Return a dead cell `o` of allocation size `sz` to its small-object free list or global allocator.
+///
+/// # Safety
+/// `o` must have been allocated by `raw_alloc(sz)` (with the same `sz`), have no remaining live references,
+/// and have already had any owned Rust payload (`BigInt`/finalizer) dropped.
 #[inline(always)]
 unsafe fn raw_free(o: O, sz: usize) {
     #[cfg(feature = "rc-check")]
+    // SAFETY: caller guarantees exclusive dead cell `o`; under `rc-check` cells are poisoned in place rather than freed.
     unsafe {
         let _ = sz;
         (*o).rc.store(POISON, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rc-check"))]
-    unsafe {
-        if sz > SMALL {
-            dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8));
-            return;
-        }
+    if sz > SMALL {
+        let layout = Layout::from_size_align(sz, 8).expect("valid Lean object layout");
+        // SAFETY: `o` was allocated by `big_alloc(sz)` with `layout` and has no remaining references.
+        unsafe { dealloc(o as *mut u8, layout); }
+    } else {
         let c = (sz + 7) / 8;
-        #[cfg(feature = "heap-check")]
-        heap_check::freeing(o as *mut u8, c);
-        FREE.with(|f| {
-            let f = &mut *f.get();
-            *(o as *mut *mut u8) = f.heads[c];
-            #[cfg(feature = "heap-check")]
-            heap_check::mark(o as *mut u8, c);
-            f.heads[c] = o as *mut u8;
+        with_free(|f| {
+            // SAFETY: `o` is a dead `8 * c`-byte small cell pushed onto this thread's free list.
+            unsafe {
+                #[cfg(feature = "heap-check")]
+                heap_check::freeing(o as *mut u8, c);
+                *(o as *mut *mut u8) = f.heads[c];
+                #[cfg(feature = "heap-check")]
+                heap_check::mark(o as *mut u8, c);
+                f.heads[c] = o as *mut u8;
+            }
         });
     }
 }
@@ -667,35 +746,15 @@ fn align8(n: usize) -> usize {
     (n + 7) & !7
 }
 
-/// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
-pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
-    let sz = align8(8 + 8 * num_objs + scalar_sz);
-    count_object();
-    unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
-}
-
-/// A persistent 2-field constructor with one `u64` scalar for process-lifetime, context-independent caches.
-/// Not counted: whether a cache already holds an object depends on what the process did before, and the cache is the
-/// runtime's own, not an allocation of the Lean code it serves.
-pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -> Ref<'static> {
-    let sz = align8(8 + 16 + 8);
-    let o = unsafe {
-        let o = permanent_alloc(sz);
-        init_ctor(o, tag, 2, sz);
-        (*o).rc.store(0, Ordering::Relaxed);
-        ctor_set(o, 0, a.0);
-        ctor_set(o, 1, b.0);
-        *(ctor_scalar(o, 2, 0) as *mut u64) = scalar;
-        o
-    };
-    Ref(o, std::marker::PhantomData)
-}
-
+/// Allocate a constructor cell of `tag`, `num_objs` uninitialized object slots, and `scalar_sz` zeroed scalar bytes.
 #[inline(always)]
-unsafe fn init_ctor(o: O, tag: u8, num_objs: usize, sz: usize) {
+fn alloc_ctor_cell(tag: u8, num_objs: usize, scalar_sz: usize, permanent: bool) -> O {
+    let sz = align8(8 + 8 * num_objs + scalar_sz);
+    let o = if permanent { permanent_alloc(sz) } else { count_object(); raw_alloc(sz) };
+    // SAFETY: `o` is a freshly allocated exclusive cell of `sz` bytes (`sz >= 8 + 8 * num_objs`, 8-byte aligned).
     unsafe {
         (*o).init(tag, num_objs as u8, sz as u16);
-        // The scalar area is whole words, usually few.
+        if permanent { (*o).rc.store(0, Ordering::Relaxed); }
         let w = (o as *mut u64).add(1 + num_objs);
         match (sz - 8 - 8 * num_objs) / 8 {
             0 => {}
@@ -708,23 +767,43 @@ unsafe fn init_ctor(o: O, tag: u8, num_objs: usize, sz: usize) {
         }
         watch(o, "alloc_ctor");
     }
+    o
 }
 
-#[inline(always)]
-pub unsafe fn ctor_objs(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(layout::HEADER as usize) as *mut O }
+/// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
+///
+/// # Safety
+/// The returned constructor's `num_objs` object slots are uninitialized; the caller must initialize all of them
+/// before exposing the object to GC/RC or dropping it.
+pub(crate) unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
+    alloc_ctor_cell(tag, num_objs, scalar_sz, false)
 }
+
+/// A persistent 2-field constructor with one `u64` scalar for process-lifetime, context-independent caches.
+/// Not counted: whether a cache already holds an object depends on what the process did before, and the cache is the
+/// runtime's own, not an allocation of the Lean code it serves.
+pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -> Ref<'static> {
+    let o = alloc_ctor_cell(tag, 2, 8, true);
+    // SAFETY: `o` is a fresh permanent 32-byte constructor cell with 2 object slots and one trailing `u64` scalar.
+    unsafe {
+        let base = o as *mut u8;
+        *(base.add(layout::HEADER as usize) as *mut O) = a.0;
+        *(base.add(layout::HEADER as usize + 8) as *mut O) = b.0;
+        *(base.add(layout::HEADER as usize + 16) as *mut u64) = scalar;
+    }
+    Ref(o, std::marker::PhantomData)
+}
+
+/// Write object field `i` of constructor `o` without dropping the prior value (used by `region.rs` when clearing a root).
+///
+/// # Safety
+/// `o` must be a live constructor with `i < num_objs` and no conflicting Rust references to field `i`.
 #[inline(always)]
-pub unsafe fn ctor_set(o: O, i: usize, v: O) {
+pub(crate) unsafe fn ctor_set(o: O, i: usize, v: O) {
     watch(o, "ctor_set");
     watch(v, "stored by ctor_set");
-    unsafe { *ctor_objs(o).add(i) = v }
-}
-/// The address of byte `off` of the scalar area past the first `n` pointer-sized fields
-/// (the IR's `sproj[n, off]`).
-#[inline(always)]
-pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
-    unsafe { (o as *mut u8).add(8 + 8 * n + off) }
+    // SAFETY: caller guarantees `o` is a live constructor and `i < num_objs`.
+    unsafe { *((o as *mut u8).add(layout::HEADER as usize) as *mut O).add(i) = v }
 }
 
 /// [`empty_array_literal`], borrowed for good.
@@ -735,7 +814,7 @@ pub fn empty_array() -> Ref<'static> {
 
 /// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
 #[inline(always)]
-pub fn empty_array_literal() -> O {
+fn empty_array_literal() -> O {
     static EMPTY: ArrayHeader = ArrayHeader {
         header: Header::new(0, 0, 0, ARRAY),
         size: 0,
@@ -746,35 +825,38 @@ pub fn empty_array_literal() -> O {
 
 /// Allocate an array object with `size` uninitialized slots and room for `cap` elements.
 fn alloc_array_raw(size: usize, cap: usize) -> *mut ArrayHeader {
-    // SAFETY: allocates `24 + 8 * cap` bytes and initializes its `ArrayHeader`.
+    let p = raw_alloc(24 + 8 * cap) as *mut ArrayHeader;
+    // SAFETY: `p` is a fresh 8-byte aligned cell of `24 + 8 * cap` bytes.
     unsafe {
-        let p = raw_alloc(24 + 8 * cap) as *mut ArrayHeader;
         p.write(ArrayHeader { header: Header::new(1, 0, 0, ARRAY), size, capacity: cap });
-        p
     }
+    p
 }
 
 /// Allocate a scalar array object of `elem`-byte elements with `size` elements and room for `cap`.
 fn alloc_sarray_raw(elem: usize, size: usize, cap: usize) -> *mut ArrayHeader {
-    // SAFETY: allocates `24 + elem * cap` bytes and initializes its `ArrayHeader`.
+    let p = raw_alloc(24 + elem * cap) as *mut ArrayHeader;
+    // SAFETY: `p` is a fresh 8-byte aligned cell of `24 + elem * cap` bytes.
     unsafe {
-        let p = raw_alloc(24 + elem * cap) as *mut ArrayHeader;
         p.write(ArrayHeader { header: Header::new(1, 0, elem as u8, SCALAR_ARRAY), size, capacity: cap });
-        p
     }
+    p
 }
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
-pub fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
+fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
     assert!(cap >= s.len() + 1, "string capacity must fit bytes and terminator");
-    unsafe { let o = raw_alloc(32 + cap); init_string(o, s, cap, len_chars); o }
+    let o = raw_alloc(32 + cap);
+    init_string_cell(o, s, cap, len_chars, 1);
+    o
 }
 
 #[inline(always)]
-unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
+fn init_string_cell(o: O, s: &[u8], cap: usize, len_chars: usize, rc: i32) {
+    // SAFETY: callers (`alloc_string_cap` and `cached_string`) pass a freshly allocated exclusive cell of `32 + cap` bytes with `cap >= s.len() + 1`.
     unsafe {
         (o as *mut StringHeader).write(StringHeader {
-            header: Header::new(1, 0, 0, STRING),
+            header: Header::new(rc, 0, 0, STRING),
             size: s.len() + 1,
             capacity: cap,
             length: len_chars,
@@ -785,48 +867,58 @@ unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
     }
 }
 
-pub fn mk_string(s: &str) -> O {
-    alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count())
-}
-
-/// A persistent string in immutable-cache storage.
-pub fn mk_cached_string(s: &str) -> O {
-    unsafe {
-        let cap = s.len() + 1;
-        let o = permanent_alloc(32 + cap);
-        init_string(o, s.as_bytes(), cap, s.chars().count());
-        (*o).rc.store(0, Ordering::Relaxed);
-        o
-    }
-}
-
 /// A persistent string in immutable-cache storage, borrowed for the rest of the process.
 pub fn cached_string(s: &str) -> Ref<'static> {
-    Ref(mk_cached_string(s), std::marker::PhantomData)
+    let cap = s.len() + 1;
+    let o = permanent_alloc(32 + cap);
+    init_string_cell(o, s.as_bytes(), cap, s.chars().count(), 0);
+    Ref(o, std::marker::PhantomData)
 }
 
-/// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
-pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
+/// Allocate a closure header with `fixed` uninitialized argument slots.
+fn alloc_closure_raw(fun: usize, arity: u16, fixed: u16) -> *mut ClosureHeader {
+    let p = raw_alloc(24 + 8 * fixed as usize) as *mut ClosureHeader;
+    // SAFETY: `p` is a fresh 8-byte aligned cell of `24 + 8 * fixed` bytes.
     unsafe {
-        let p = raw_alloc(24 + 8 * fixed as usize) as *mut ClosureHeader;
         p.write(ClosureHeader { header: Header::new(1, 0, 0, CLOSURE), fun, arity, fixed });
-        p.cast()
     }
+    p
 }
+
+/// Read the function id of closure `o` (for `region.rs`).
+///
+/// # Safety
+/// `o` must be a live `CLOSURE` object pointer.
 #[inline(always)]
-pub unsafe fn closure_fun(o: O) -> usize {
-    unsafe { (*(o as *const ClosureHeader)).fun }
+pub(crate) unsafe fn closure_fun(o: O) -> usize {
+    // SAFETY: caller guarantees `o` is a live `CLOSURE`.
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).closure_parts().expect("closure").0.fun
 }
+/// Read the arity of closure `o` (for `region.rs`).
+///
+/// # Safety
+/// `o` must be a live `CLOSURE` object pointer.
 #[inline(always)]
-pub unsafe fn closure_arity(o: O) -> usize {
-    unsafe { (*(o as *const ClosureHeader)).arity as usize }
+pub(crate) unsafe fn closure_arity(o: O) -> usize {
+    // SAFETY: caller guarantees `o` is a live `CLOSURE`.
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).closure_parts().expect("closure").0.arity as usize
 }
+/// Read the fixed-argument count of closure `o` (for `region.rs`).
+///
+/// # Safety
+/// `o` must be a live `CLOSURE` object pointer.
 #[inline(always)]
-pub unsafe fn closure_fixed(o: O) -> usize {
-    unsafe { (*(o as *const ClosureHeader)).fixed as usize }
+pub(crate) unsafe fn closure_fixed(o: O) -> usize {
+    // SAFETY: caller guarantees `o` is a live `CLOSURE`.
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).closure_parts().expect("closure").0.fixed as usize
 }
+/// Pointer to the captured-argument array of closure `o` (for `region.rs`).
+///
+/// # Safety
+/// `o` must be a live `CLOSURE` object pointer.
 #[inline(always)]
-pub unsafe fn closure_args(o: O) -> *mut O {
+pub(crate) unsafe fn closure_args(o: O) -> *mut O {
+    // SAFETY: caller guarantees `o` is a live `CLOSURE`; arguments start at `layout::CLOSURE_ARGS`.
     unsafe { (o as *mut u8).add(layout::CLOSURE_ARGS as usize) as *mut O }
 }
 
@@ -839,9 +931,9 @@ pub const ESCAPED_CONTEXT: usize = usize::MAX;
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
 fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: bool) -> Obj {
     count_object();
-    // SAFETY: allocates and fully initializes a fresh 32-byte cell taking ownership of `v` and `f`.
-    let o = unsafe {
-        let p = raw_alloc(32) as *mut CellCtxHeader;
+    let p = raw_alloc(32) as *mut CellCtxHeader;
+    // SAFETY: `p` is a fresh exclusive 32-byte cell initialized as `CellCtxHeader`, taking ownership of `v` and `f`.
+    unsafe {
         p.write(CellCtxHeader {
             base: CellFunHeader {
                 base: CellValHeader {
@@ -852,9 +944,8 @@ fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: b
             },
             context: AtomicUsize::new(context),
         });
-        p.cast()
-    };
-    Obj(o, std::marker::PhantomData)
+    }
+    Obj(p.cast(), std::marker::PhantomData)
 }
 
 /// A task's result and action are published between schedulers. Pending tasks have shared counts from creation.
@@ -871,15 +962,18 @@ pub enum TaskLocalPublish {
 }
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
-pub fn alloc_external(kind: usize, data: usize) -> O {
+fn alloc_external(kind: usize, data: usize, other: u8) -> O {
     count_object();
+    let p = raw_alloc(std::mem::size_of::<ExternalHeader>()) as *mut ExternalHeader;
+    // SAFETY: `p` is a fresh exclusive 24-byte cell initialized as `ExternalHeader`.
     unsafe {
-        let o = raw_alloc(24);
-        (*o).init(EXTERNAL, 0, 24);
-        *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *mut usize) = kind;
-        *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *mut usize) = data;
-        o
+        p.write(ExternalHeader {
+            header: Header::new(1, 24, other, EXTERNAL),
+            kind: AtomicUsize::new(kind),
+            data: AtomicUsize::new(data),
+        });
     }
+    p.cast()
 }
 
 const EXTERNAL_OWNED: u8 = 1;
@@ -888,29 +982,34 @@ static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
 use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
-pub fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
-    let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
+fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
+    let size = std::mem::size_of::<ExternalFieldsHeader>();
     count_object();
+    let p = raw_alloc(size) as *mut ExternalFieldsHeader;
+    // SAFETY: `p` is a fresh exclusive cell of `size` bytes initialized as `ExternalFieldsHeader`.
     unsafe {
-        let o = raw_alloc(size);
-        (*o).init(EXTERNAL, EXTERNAL_FIELDS, size as u16);
-        *((o as *mut u8).add(8) as *mut usize) = kind;
-        *((o as *mut u8).add(16) as *mut usize) = data;
-        *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = tag + 1;
-        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
-        o
+        p.write(ExternalFieldsHeader {
+            base: ExternalHeader {
+                header: Header::new(1, size as u16, EXTERNAL_FIELDS, EXTERNAL),
+                kind: AtomicUsize::new(kind),
+                data: AtomicUsize::new(data),
+            },
+            tag: AtomicUsize::new(tag + 1),
+            fields: [const { AtomicPtr::new(ptr::null_mut()) }; EXTERNAL_FIELD_COUNT],
+        });
     }
+    p.cast()
 }
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
-pub fn alloc_mpz(v: BigInt) -> O {
+fn alloc_mpz(v: BigInt) -> O {
     count_object();
+    let p = raw_alloc(std::mem::size_of::<MpzOurHeader>()) as *mut MpzOurHeader;
+    // SAFETY: `p` is a fresh exclusive cell of `size_of::<MpzOurHeader>()` bytes.
     unsafe {
-        let o = raw_alloc(8 + std::mem::size_of::<BigInt>());
-        (*o).init(MPZ, MPZ_OURS, 0);
-        ptr::write((o as *mut u8).add(8) as *mut BigInt, v);
-        o
+        p.write(MpzOurHeader { header: Header::new(1, 0, MPZ_OURS, MPZ), value: v });
     }
+    p.cast()
 }
 
 
@@ -965,6 +1064,10 @@ impl<T> PublishedObj<T> {
 
 impl Obj {
     /// Take over an owned reference encoded as a machine word.
+    ///
+    /// # Safety
+    /// `w` must encode either a boxed scalar (odd word) or a valid, live Lean heap object pointer whose ownership
+    /// (one reference count) is transferred to the returned `Obj`.
     #[inline(always)]
     pub unsafe fn from_word(w: u64) -> Obj {
         Obj(std::ptr::with_exposed_provenance_mut(w as usize), std::marker::PhantomData)
@@ -981,19 +1084,34 @@ impl Obj {
         Obj::ctor_of(tag, fields.into_iter(), scalar_sz)
     }
     /// [`Obj::ctor`] with as many object fields as `fields` yields.
+    #[inline(always)]
     pub fn ctor_of(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, scalar_sz: usize) -> Obj {
+        let num_objs = fields.len();
+        assert!(tag <= MAX_CTOR_TAG && num_objs <= u8::MAX as usize, "valid constructor header");
+        let o = alloc_ctor_cell(tag, num_objs, scalar_sz, false);
+        // SAFETY: `o` is a fresh exclusive constructor cell; all `num_objs` slots are written before wrapping in `Obj`.
         unsafe {
-            let o = alloc_ctor(tag, fields.len(), scalar_sz);
-            for (i, v) in fields.enumerate() {
-                ctor_set(o, i, v.into_raw());
+            let slots = std::slice::from_raw_parts_mut((o as *mut u8).add(layout::HEADER as usize) as *mut O, num_objs);
+            let mut written = 0usize;
+            for (slot, v) in slots.iter_mut().zip(fields) {
+                let raw = v.into_raw();
+                watch(raw, "stored by ctor");
+                *slot = raw;
+                written += 1;
             }
-            Obj(o, std::marker::PhantomData)
+            debug_assert_eq!(written, num_objs, "ExactSizeIterator length mismatch");
         }
+        Obj(o, std::marker::PhantomData)
+    }
+    /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
+    #[inline(always)]
+    pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
+        Self::ctor_of(tag, (0..num_objs).map(|i| f(i)), scalar_sz)
     }
     /// A string object for `s`.
     #[inline(always)]
     pub fn string(s: &str) -> Obj {
-        Obj(mk_string(s), std::marker::PhantomData)
+        Obj(alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count()), std::marker::PhantomData)
     }
     /// A big-number object (`MPZ`) holding `v`.
     #[inline(always)]
@@ -1003,15 +1121,13 @@ impl Obj {
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
         let n = items.len();
-        let hdr = alloc_array_raw(n, n);
-        // SAFETY: `hdr` is a fresh exclusive array with room for `n` elements.
-        unsafe {
-            let data = (hdr as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
-            for (i, v) in items.enumerate() {
-                *data.add(i) = v.into_raw();
-            }
+        let mut a = Obj(alloc_array_raw(0, n).cast(), std::marker::PhantomData);
+        let (ah, _, spare) = a.array_parts_mut();
+        for (i, v) in items.enumerate() {
+            spare[i].write(v.into_raw());
+            ah.size = i + 1;
         }
-        Obj(hdr.cast(), std::marker::PhantomData)
+        a
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
@@ -1020,7 +1136,7 @@ impl Obj {
     /// An external object of the host's kind `kind` holding the word `data`, which it does not own: a marker whose
     /// kind and word the host reads back ([`Ref::external_word`]).
     pub fn external_word(kind: usize, data: usize) -> Obj {
-        Obj(alloc_external(kind, data), std::marker::PhantomData)
+        Obj(alloc_external(kind, data, 0), std::marker::PhantomData)
     }
     /// An external object owning a boxed Rust `value` of kind `kind`, dropped when the object is freed.
     /// Each kind has a single finalizer type.
@@ -1033,9 +1149,7 @@ impl Obj {
         let slot = &EXTERNAL_FINALIZERS[kind];
         let old = slot.compare_exchange(0, f as usize, Ordering::Relaxed, Ordering::Relaxed).unwrap_or_else(|old| old);
         assert!(old == 0 || old == f as usize, "external kind finalizer");
-        let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize);
-        // SAFETY: `o` is a fresh exclusive external object just allocated above.
-        unsafe { (*o).other = EXTERNAL_OWNED; }
+        let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize, EXTERNAL_OWNED);
         Obj(o, std::marker::PhantomData)
     }
     /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
@@ -1071,22 +1185,139 @@ impl Obj {
     /// The closure of function `f` of `arity` parameters applied to `fixed`, fewer than `arity`, which it takes over.
     pub fn closure_of(f: u32, arity: usize, fixed: Vec<Obj>) -> Obj {
         assert!(fixed.len() < arity && arity <= u16::MAX as usize, "a closure holds fewer arguments than its function takes");
-        // SAFETY: a fresh closure of `f` with room for its fixed arguments, which it takes.
+        let mut it = fixed.into_iter();
+        Self::closure_from_fn(f, arity as u16, it.len() as u16, |_| it.next().expect("ExactSizeIterator length"))
+    }
+    /// A closure of function `f` of `arity` parameters with `fixed` captured arguments produced by `arg(0..fixed)`.
+    #[inline(always)]
+    pub fn closure_from_fn(f: u32, arity: u16, fixed: u16, mut arg: impl FnMut(usize) -> Obj) -> Obj {
+        assert!(fixed <= arity, "closure fixed arguments exceed arity");
+        let p = alloc_closure_raw(f as usize, arity, fixed);
+        // SAFETY: `p` is a fresh exclusive closure cell with room for `fixed` captured arguments.
         unsafe {
-            let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
-            for (i, a) in fixed.into_iter().enumerate() {
-                *closure_args(c).add(i) = a.into_raw();
+            let slots = std::slice::from_raw_parts_mut((p as *mut u8).add(layout::CLOSURE_ARGS as usize) as *mut O, fixed as usize);
+            for (i, slot) in slots.iter_mut().enumerate() {
+                *slot = arg(i).into_raw();
             }
-            Obj(c, std::marker::PhantomData)
         }
+        Obj(p.cast(), std::marker::PhantomData)
+    }
+    /// Consume a closure `self`, writing its `fixed` captured arguments (with owned references transferred) into `dst`.
+    /// When `self` is exclusive its cell is freed directly without touching child reference counts; when shared each
+    /// capture is retained and `self` is dropped.
+    #[inline(always)]
+    pub fn take_closure_captures(self, dst: &mut [u64]) {
+        let (_, args) = self.borrow().closure_parts().expect("a closure");
+        assert_eq!(dst.len(), args.len(), "closure capture slice length");
+        if self.is_exclusive() {
+            for (slot, &arg) in dst.iter_mut().zip(args) {
+                *slot = arg.addr() as u64;
+            }
+            self.del();
+        } else {
+            for (slot, &arg) in dst.iter_mut().zip(args) {
+                arg.retain_n(1);
+                *slot = arg.addr() as u64;
+            }
+            drop(self);
+        }
+    }
+    /// Append `extra` owned arguments to closure `self`, consuming `self` and producing a new undersaturated closure.
+    #[inline]
+    pub fn extend_closure(self, mut extra: impl ExactSizeIterator<Item = Obj>) -> Obj {
+        let (ch, args) = self.borrow().closure_parts().expect("a closure");
+        let (fun, arity, fixed) = (ch.fun as u32, ch.arity, ch.fixed as usize);
+        let n = extra.len();
+        assert!(fixed + n < arity as usize, "extended closure must remain undersaturated");
+        let unique = self.is_exclusive();
+        let next = Self::closure_from_fn(fun, arity, (fixed + n) as u16, |i| {
+            if i < fixed {
+                let a = args[i];
+                if unique { Obj(a.0, std::marker::PhantomData) } else { a.to_owned() }
+            } else {
+                extra.next().expect("ExactSizeIterator length")
+            }
+        });
+        if unique { self.del(); } else { drop(self); }
+        next
+    }
+    /// Reset a constructor for reuse (IR's `reset[n]`): when exclusive, releases its first `n` object fields
+    /// (replacing them with boxed 0) and returns `self` as the reuse token; otherwise drops `self` and returns scalar 0.
+    #[inline(always)]
+    pub fn reset_ctor(mut self, n: usize) -> Obj {
+        watch(self.0, "reset");
+        if let Some((_, objs)) = self.ctor_fields_mut() {
+            assert!(n <= objs.len(), "reset field count exceeds constructor fields");
+            for slot in &mut objs[..n] {
+                let old = std::mem::replace(slot, bx(0));
+                drop(Obj::<Any>(old, std::marker::PhantomData));
+            }
+            self
+        } else {
+            drop(self);
+            Obj::scalar(0)
+        }
+    }
+    /// Reuse a reset token (IR's `reuse`): allocates a fresh constructor if `self` is a scalar, or reuses `self`'s
+    /// exclusive cell in place, optionally updating its tag and writing `fields` into its object slots.
+    #[inline(always)]
+    pub fn reuse_ctor_of(mut self, cidx: u8, scalar_sz: usize, upd: bool, fields: impl ExactSizeIterator<Item = Obj>) -> Obj {
+        if self.borrow().is_scalar() {
+            return Self::ctor_of(cidx, fields, scalar_sz);
+        }
+        assert!(cidx <= MAX_CTOR_TAG, "valid constructor tag");
+        let Some((h, objs)) = self.ctor_fields_mut() else { misuse("reusing a constructor", self.0); };
+        assert_eq!(objs.len(), fields.len(), "reuse object field count");
+        if upd {
+            h.tag = cidx;
+        }
+        for (slot, v) in objs.iter_mut().zip(fields) {
+            let raw = v.into_raw();
+            watch(raw, "stored by reuse");
+            *slot = raw;
+        }
+        self
+    }
+    /// Take field `i` from a constructor `self` with `n` references while dropping `self` (IR's `TakeProj`):
+    /// returns `Ok(field)` for a constructor (moving the field out without RC traffic when `self` is exclusive),
+    /// or `Err(self)` when `self` is not a constructor (e.g. an external object).
+    #[inline(always)]
+    pub fn take_ctor_field(mut self, i: usize, n: u32) -> Result<Obj, Obj> {
+        let Some((h, fields)) = self.borrow().ctor_header_and_fields() else { return Err(self); };
+        let v = if h.rc.load(Ordering::Relaxed) == 1 {
+            let (_, objs) = self.ctor_fields_mut().expect("exclusive constructor");
+            let old = std::mem::replace(&mut objs[i], bx(0));
+            let v = Obj(old, std::marker::PhantomData);
+            if n > 1 { v.borrow().retain_n(n - 1); }
+            v
+        } else {
+            let v = fields[i];
+            v.retain_n(n);
+            Obj(v.0, std::marker::PhantomData)
+        };
+        drop(self);
+        Ok(v)
+    }
+    /// Free an exclusive object's cell alone without releasing its children (IR's `del` / `lean_del_object`),
+    /// or no-op for a scalar.
+    #[inline(always)]
+    pub fn del(self) {
+        if self.borrow().is_scalar() {
+            return;
+        }
+        assert!(self.is_exclusive(), "deleting a shared object cell");
+        let o = self.into_raw();
+        // SAFETY: `o` is an exclusive non-scalar cell whose ownership was transferred into `del`.
+        unsafe { free_cell(o); }
     }
     /// Replace element `i` of an exclusive array by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
     pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
         if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
-        // SAFETY: element `i` of an exclusive array.
-        Obj(unsafe { std::mem::replace(&mut *((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O).add(i), v.into_raw()) }, std::marker::PhantomData)
+        let (_, init, _) = self.array_parts_mut();
+        let old = std::mem::replace(&mut init[i], v.into_raw());
+        Obj(old, std::marker::PhantomData)
     }
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
     #[inline(always)]
@@ -1109,9 +1340,128 @@ impl Obj {
     pub fn replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
         self.replace_field(i, v.erase())
     }
+    /// Overwrite field `i` of an exclusive constructor with `v` without releasing the prior word (IR's `set`).
+    #[inline(always)]
+    #[track_caller]
+    pub fn set_field_unowned(&mut self, i: usize, v: Obj) {
+        let o = self.0;
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("setting a field", o); };
+        let Some(slot) = objs.get_mut(i) else { misuse("setting a field", o); };
+        let raw = v.into_raw();
+        watch(o, "ctor_set");
+        watch(raw, "stored by ctor_set");
+        *slot = raw;
+    }
+    /// Update the constructor tag of an exclusive constructor (IR's `setTag`).
+    #[inline(always)]
+    #[track_caller]
+    pub fn set_tag(&mut self, tag: u8) {
+        assert!(tag <= MAX_CTOR_TAG, "valid constructor tag");
+        let Some((h, _)) = self.ctor_fields_mut() else { misuse("setting a constructor tag", self.0); };
+        h.tag = tag;
+    }
 }
 
 impl<T> Obj<T> {
+    /// Exclusive mutable access to a heap object's header.
+    #[inline(always)]
+    fn header_mut(&mut self) -> &mut Header {
+        assert!(self.is_exclusive(), "mutating a shared or scalar header");
+        check_live(self.0, "header_mut");
+        // SAFETY: `self` is an exclusive (`rc == 1`), live, non-scalar Lean object.
+        unsafe { &mut *self.0 }
+    }
+    /// Exclusive mutable access to a constructor's `(header, object_fields)`.
+    #[inline(always)]
+    fn ctor_fields_mut(&mut self) -> Option<(&mut Header, &mut [O])> {
+        if !self.is_exclusive() { return None; }
+        check_live(self.0, "ctor_fields_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; header (`0..8`) and object fields
+        // (`8..8 + 8*n`) are disjoint ranges within the allocation.
+        unsafe {
+            let h = &mut *self.0;
+            if h.tag > MAX_CTOR_TAG { return None; }
+            let objs = std::slice::from_raw_parts_mut(base.add(layout::HEADER as usize) as *mut O, h.other as usize);
+            Some((h, objs))
+        }
+    }
+    /// Exclusive mutable access to a constructor's `(header, object_fields, scalar_bytes)`.
+    #[inline(always)]
+    fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
+        if !self.is_exclusive() { return None; }
+        check_live(self.0, "ctor_parts_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; header (`0..8`), object fields
+        // (`8..8 + 8*n`), and scalar bytes (`8 + 8*n..cs_sz`) are disjoint ranges within the allocation.
+        unsafe {
+            let h = &mut *self.0;
+            if h.tag > MAX_CTOR_TAG { return None; }
+            let n = h.other as usize;
+            let scalar_off = layout::HEADER as usize + 8 * n;
+            let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);
+            let objs = std::slice::from_raw_parts_mut(base.add(layout::HEADER as usize) as *mut O, n);
+            let scalars = std::slice::from_raw_parts_mut(base.add(scalar_off), scalar_len);
+            Some((h, objs, scalars))
+        }
+    }
+    /// Exclusive mutable access to an array's `(header, initialized_elems, spare_capacity)`.
+    #[inline(always)]
+    fn array_parts_mut(&mut self) -> (&mut ArrayHeader, &mut [O], &mut [std::mem::MaybeUninit<O>]) {
+        assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar array");
+        check_live(self.0, "array_parts_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive `ARRAY`; `ArrayHeader` (`0..24`), initialized slots (`0..size`), and
+        // spare slots (`size..capacity`) are disjoint ranges within the allocation.
+        unsafe {
+            let ah = &mut *(base as *mut ArrayHeader);
+            assert_eq!(ah.header.tag, ARRAY, "an array");
+            let (len, cap) = (ah.size, ah.capacity);
+            let data = base.add(layout::ARRAY_DATA as usize);
+            let init = std::slice::from_raw_parts_mut(data as *mut O, len);
+            let spare = std::slice::from_raw_parts_mut((data as *mut std::mem::MaybeUninit<O>).add(len), cap - len);
+            (ah, init, spare)
+        }
+    }
+    /// Exclusive mutable access to a string's `(header, capacity_bytes)` where `0..header.size` are initialized.
+    #[inline(always)]
+    fn string_parts_mut(&mut self) -> (&mut StringHeader, &mut [std::mem::MaybeUninit<u8>]) {
+        assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar string");
+        check_live(self.0, "string_parts_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive `STRING`; `StringHeader` (`0..32`) and its `capacity` payload bytes
+        // (`32..32 + capacity`) are disjoint ranges within the allocation.
+        unsafe {
+            let sh = &mut *(base as *mut StringHeader);
+            assert_eq!(sh.header.tag, STRING, "a string");
+            let cap = sh.capacity;
+            let buf = std::slice::from_raw_parts_mut(
+                base.add(layout::STRING_DATA as usize) as *mut std::mem::MaybeUninit<u8>,
+                cap,
+            );
+            (sh, buf)
+        }
+    }
+    /// Exclusive mutable access to a scalar array's `(header, elem_size, capacity_bytes)`.
+    #[inline(always)]
+    fn sarray_parts_mut_bytes(&mut self) -> (&mut ArrayHeader, usize, &mut [std::mem::MaybeUninit<u8>]) {
+        assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar sarray");
+        check_live(self.0, "sarray_parts_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive `SCALAR_ARRAY`; `ArrayHeader` (`0..24`) and its `capacity * elem` payload
+        // bytes (`24..24 + capacity * elem`) are disjoint ranges within the allocation.
+        unsafe {
+            let ah = &mut *(base as *mut ArrayHeader);
+            assert_eq!(ah.header.tag, SCALAR_ARRAY, "a scalar array");
+            let elem = (ah.header.other & !LINEAR_MARK) as usize;
+            let nbytes = ah.capacity * elem;
+            let buf = std::slice::from_raw_parts_mut(
+                base.add(layout::ARRAY_DATA as usize) as *mut std::mem::MaybeUninit<u8>,
+                nbytes,
+            );
+            (ah, elem, buf)
+        }
+    }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
     #[track_caller]
@@ -1122,14 +1472,14 @@ impl<T> Obj<T> {
     #[inline(always)]
     #[track_caller]
     pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
-        if self.borrow().erase().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
-        // SAFETY: field `i` of an exclusive constructor.
-        unsafe {
-            check_live(self.0, "field read");
-            let old = *ctor_objs(self.0).add(i);
-            ctor_set(self.0, i, v.into_raw());
-            Obj(old, std::marker::PhantomData)
-        }
+        let o = self.0;
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("replacing a field", o); };
+        let Some(slot) = objs.get_mut(i) else { misuse("replacing a field", o); };
+        let raw = v.into_raw();
+        watch(o, "ctor_set");
+        watch(raw, "stored by ctor_set");
+        let old = std::mem::replace(slot, raw);
+        Obj(old, std::marker::PhantomData)
     }
     /// Write word `i` (counting the object fields) of an exclusive constructor: a `USize` field.
     #[inline(always)]
@@ -1147,9 +1497,23 @@ impl<T> Obj<T> {
     #[inline(always)]
     #[track_caller]
     pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        if !self.borrow().erase().scalar_in_bounds(n, off, std::mem::size_of::<S>()) || !self.is_exclusive() { misuse("setting a scalar field", self.0); }
-        // SAFETY: the bytes are the scalars of an exclusive constructor.
-        unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
+        if !self.is_exclusive() { misuse("setting a scalar field", self.0); }
+        check_live(self.0, "set_scalar_field");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive (`rc == 1`), live constructor; the bounds check verifies
+        // `[byte_off .. end]` lies within the constructor's scalar area `[8 + 8*other .. cs_sz]`.
+        unsafe {
+            let h = &*self.0;
+            if h.tag > MAX_CTOR_TAG || n < h.other as usize || n > 8192 || off > 65536 {
+                misuse("setting a scalar field", self.0);
+            }
+            let byte_off = layout::HEADER as usize + 8 * n + off;
+            let end = byte_off + std::mem::size_of::<S>();
+            if end > h.cs_sz as usize {
+                misuse("setting a scalar field", self.0);
+            }
+            (base.add(byte_off) as *mut S).write_unaligned(v);
+        }
     }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
@@ -1276,6 +1640,9 @@ impl<T> Obj<T> {
         Obj(self.into_raw(), std::marker::PhantomData)
     }
     /// The same reference as a value of type `U`, which it is.
+    ///
+    /// # Safety
+    /// The underlying Lean value must have the runtime representation of `U`.
     #[inline(always)]
     pub unsafe fn cast<U>(self) -> Obj<U> {
         Obj(self.into_raw(), std::marker::PhantomData)
@@ -1505,9 +1872,11 @@ impl LastingArray {
 
 impl Drop for LastingArray {
     fn drop(&mut self) {
-        let o = self.array.0.0.as_ptr();
-        // SAFETY: the root's array, emptied as its only reference before the root releases it.
-        if unsafe { is_exclusive(o) && { (*(o as *mut ArrayHeader)).size = 0; true } } {
+        if self.array.ref_handle().ref_count() == 1 {
+            // SAFETY: `self.array` is exclusive (`rc == 1`); temporarily wrap it without dropping so we can
+            // clear `size = 0` via `array_parts_mut` before `self.array`'s `Root::drop` frees the empty array.
+            let mut arr = std::mem::ManuallyDrop::new(Obj::<Any>(self.array.0.0.as_ptr(), std::marker::PhantomData));
+            arr.array_parts_mut().0.size = 0;
             for &field in &self.counted { drop(Obj::<Any>(field, std::marker::PhantomData)); }
         }
     }
@@ -1526,46 +1895,68 @@ impl<T> Clone for Ref<'_, T> {
 
 impl<T> Copy for Ref<'_, T> {}
 
+enum MpzRef<'a> {
+    Ours(&'a BigInt),
+    Gmp { size: i32, limbs: &'a [u64] },
+}
+
 impl<'a> Ref<'a> {
-    /// Atomic view of an external object's kind or data word at `offset`.
+    /// Checked `ExternalHeader` view of a live `EXTERNAL` object.
     #[inline(always)]
-    fn external_word_atomic(self, offset: u64) -> &'a AtomicUsize {
-        assert!(self.is_external(), "an external object");
-        // SAFETY: `self` is a live external object whose kind and data words are 8-byte aligned.
-        unsafe { AtomicUsize::from_ptr((self.0 as *mut u8).add(offset as usize) as *mut usize) }
+    fn external_header(self) -> Option<&'a ExternalHeader> {
+        let h = self.header()?;
+        if h.tag != EXTERNAL { return None; }
+        // SAFETY: `self` is a live `EXTERNAL` object with at least `ExternalHeader` (24 bytes).
+        Some(unsafe { &*(self.0 as *const ExternalHeader) })
+    }
+    /// Checked `ExternalFieldsHeader` view of a live `EXTERNAL_FIELDS` object.
+    #[inline(always)]
+    fn external_fields_header(self) -> Option<&'a ExternalFieldsHeader> {
+        let h = self.header()?;
+        if h.tag != EXTERNAL || h.other != EXTERNAL_FIELDS { return None; }
+        // SAFETY: `self` is a live `EXTERNAL_FIELDS` object initialized as `ExternalFieldsHeader`.
+        Some(unsafe { &*(self.0 as *const ExternalFieldsHeader) })
+    }
+    /// Checked `MPZ` view of a live big-number object (either our `BigInt` or GMP's layout).
+    #[inline(always)]
+    fn mpz_parts(self) -> Option<MpzRef<'a>> {
+        let h = self.header()?;
+        if h.tag != MPZ { return None; }
+        // SAFETY: `self` is a live `MPZ` object holding either `MpzOurHeader` (`other == MPZ_OURS`) or
+        // `MpzGmpHeader` followed by `|size|` 64-bit limbs.
+        unsafe {
+            if h.other == MPZ_OURS {
+                Some(MpzRef::Ours(&(*(self.0 as *const MpzOurHeader)).value))
+            } else {
+                let gmp = &*(self.0 as *const MpzGmpHeader);
+                let n = gmp.size.unsigned_abs() as usize;
+                let limbs = std::slice::from_raw_parts((self.0 as *const u8).add(std::mem::size_of::<MpzGmpHeader>()) as *const u64, n);
+                Some(MpzRef::Gmp { size: gmp.size, limbs })
+            }
+        }
     }
     /// Record field `i` of an `EXTERNAL_FIELDS` object (no-op for other externals or shared ones).
     #[inline(always)]
     fn set_external_field_raw(self, i: usize, v: O) {
-        if !self.is_external() || i >= EXTERNAL_FIELD_COUNT || self.ref_count() < 0 { return; }
-        // SAFETY: `self` is a live unshared external object; if marked `EXTERNAL_FIELDS`, slot `i` is in bounds.
-        unsafe {
-            if (*self.0).other == EXTERNAL_FIELDS {
-                *((self.0 as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
-            }
+        if self.ref_count() < 0 { return; }
+        if let Some(ext) = self.external_fields_header() && let Some(slot) = ext.fields.get(i) {
+            slot.store(v, Ordering::Relaxed);
         }
     }
     /// Clear carried fields of an `EXTERNAL_FIELDS` object (and its carried tag when `retire` is true).
     #[inline(always)]
     fn clear_external_fields(self, retire: bool) {
-        if !self.is_external() { return; }
-        // SAFETY: `self` is a live external object; if marked `EXTERNAL_FIELDS`, its tag and field slots are in bounds.
-        unsafe {
-            if (*self.0).other == EXTERNAL_FIELDS {
-                if retire { *((self.0 as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = 0; }
-                for i in 0..EXTERNAL_FIELD_COUNT {
-                    *((self.0 as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0;
-                }
+        if let Some(ext) = self.external_fields_header() {
+            if retire { ext.tag.store(0, Ordering::Relaxed); }
+            for slot in &ext.fields {
+                slot.store(ptr::null_mut(), Ordering::Relaxed);
             }
         }
     }
     /// The kind and word of an external object, `None` for another value.
     #[inline(always)]
     pub fn external_word(self) -> Option<(usize, usize)> {
-        self.is_external().then(|| (
-            self.external_word_atomic(layout::EXTERNAL_KIND).load(Ordering::Acquire),
-            self.external_word_atomic(layout::EXTERNAL_DATA).load(Ordering::Relaxed),
-        ))
+        self.external_header().map(|e| (e.kind.load(Ordering::Acquire), e.data.load(Ordering::Relaxed)))
     }
     /// Checked `Header` view of a live heap object, `None` for a boxed scalar.
     #[inline(always)]
@@ -1575,21 +1966,40 @@ impl<'a> Ref<'a> {
         // SAFETY: a non-scalar `Ref<'a>` points to a live Lean object for `'a`; `Header.rc` is `AtomicI32`.
         Some(unsafe { &*self.0 })
     }
+    /// Unchecked object field `i` of a typed constructor view (`view.rs` / generated `views.rs`).
+    ///
+    /// # Safety
+    /// `self` must be a live constructor with `i < num_objs`.
+    #[inline(always)]
+    pub(crate) unsafe fn ctor_field_unchecked(self, i: usize) -> Ref<'a> {
+        // SAFETY: caller guarantees `self` is a live constructor with `i < num_objs`.
+        let field = unsafe { *((self.0 as *const u8).add(layout::HEADER as usize) as *const O).add(i) };
+        Ref(field, std::marker::PhantomData)
+    }
+    /// Checked constructor object-fields slice, `None` for scalars and non-constructors.
+    #[inline(always)]
+    pub fn ctor_fields(self) -> Option<&'a [Ref<'a>]> {
+        self.ctor_header_and_fields().map(|(_, objs)| objs)
+    }
+    /// Checked constructor `(header, object_fields)`, `None` for scalars and non-constructors.
+    #[inline(always)]
+    fn ctor_header_and_fields(self) -> Option<(&'a Header, &'a [Ref<'a>])> {
+        let h = self.header()?;
+        if h.tag > MAX_CTOR_TAG { return None; }
+        // SAFETY: `self` is a live constructor of `h.other` object fields immediately following `Header`.
+        Some((h, unsafe {
+            std::slice::from_raw_parts((self.0 as *const u8).add(layout::HEADER as usize) as *const Ref<'a>, h.other as usize)
+        }))
+    }
     /// Checked constructor layout: `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
     fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
-        let h = self.header()?;
-        if h.tag > MAX_CTOR_TAG { return None; }
-        let n = h.other as usize;
-        let scalar_off = layout::HEADER as usize + 8 * n;
+        let (h, objs) = self.ctor_header_and_fields()?;
+        let scalar_off = layout::HEADER as usize + 8 * objs.len();
         let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);
-        // SAFETY: `self` is a live constructor of `n` object fields and `scalar_len` trailing scalar bytes.
-        unsafe {
-            let base = self.0 as *const u8;
-            let objs = std::slice::from_raw_parts(base.add(layout::HEADER as usize) as *const Ref<'a>, n);
-            let scalars = std::slice::from_raw_parts(base.add(scalar_off), scalar_len);
-            Some((h, objs, scalars))
-        }
+        // SAFETY: `self` is a live constructor with `scalar_len` trailing scalar bytes at `scalar_off`.
+        let scalars = unsafe { std::slice::from_raw_parts((self.0 as *const u8).add(scalar_off), scalar_len) };
+        Some((h, objs, scalars))
     }
     /// Checked array layout: `(header, elements)`.
     #[inline(always)]
@@ -1647,7 +2057,7 @@ impl<'a> Ref<'a> {
     pub fn graph_node(self) -> GraphNode<'a> {
         let Some(h) = self.header() else { return GraphNode::Leaf; };
         if h.tag <= MAX_CTOR_TAG {
-            GraphNode::Compound(self.ctor_parts().expect("constructor").1)
+            GraphNode::Compound(self.ctor_fields().expect("constructor"))
         } else {
             match h.tag {
                 ARRAY => GraphNode::Compound(self.array_parts().expect("array").1),
@@ -1677,6 +2087,9 @@ impl<'a> Ref<'a> {
         self.children_slice().iter().copied()
     }
     /// Borrow a reference encoded as a machine word for `'a`, during which its owner keeps it.
+    ///
+    /// # Safety
+    /// `w` must encode either a boxed scalar (odd word) or a valid Lean heap object pointer kept alive for `'a`.
     #[inline(always)]
     pub unsafe fn from_word(w: u64) -> Ref<'a> {
         Ref(std::ptr::with_exposed_provenance_mut(w as usize), std::marker::PhantomData)
@@ -1700,13 +2113,8 @@ impl<'a> Ref<'a> {
     /// field it has not recorded.
     #[inline(always)]
     pub fn external_field(self, i: usize) -> Option<Ref<'a>> {
-        if !self.is_external() || i >= crate::native::EXTERNAL_FIELD_COUNT { return None; }
-        // SAFETY: an external's header, and an `EXTERNAL_FIELDS` one's recorded field slots, which hold objects it keeps.
-        unsafe {
-            if (*self.0).other != crate::native::EXTERNAL_FIELDS { return None; }
-            let v = *((self.0 as *const u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *const O);
-            (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
-        }
+        let v = self.external_fields_header()?.fields.get(i)?.load(Ordering::Relaxed);
+        (!v.is_null()).then_some(Ref(v, std::marker::PhantomData))
     }
     /// Record `v`, a persistent object, as field `i` of the `EXTERNAL_FIELDS` external object `self` (no-op for
     /// another object).
@@ -1733,7 +2141,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        let Some((_, objs, _)) = self.ctor_parts() else { misuse("reading a field", self.0); };
+        let Some(objs) = self.ctor_fields() else { misuse("reading a field", self.0); };
         objs.get(i).copied().unwrap_or_else(|| misuse("reading a field", self.0))
     }
     /// Element `i` of an array.
@@ -1800,17 +2208,17 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
-        if !self.scalar_in_bounds(n, off, std::mem::size_of::<S>()) {
+        let Some(h) = self.header() else { misuse("reading a scalar field", self.0); };
+        if h.tag > MAX_CTOR_TAG || n < h.other as usize || n > 8192 || off > 65536 {
             misuse("reading a scalar field", self.0);
         }
-        // SAFETY: `scalar_in_bounds` verified that `[off, off + size_of::<S>())` lies within this constructor's scalars.
-        unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
-    }
-    /// Whether bytes `[off, off + len)` past the first `n` words of a constructor are its scalars: past its object
-    /// fields and within its size.
-    #[inline(always)]
-    pub(crate) fn scalar_in_bounds(self, n: usize, off: usize, len: usize) -> bool {
-        self.ctor_layout().is_some_and(|(objs, bytes)| n >= objs && 8 + 8 * n + off + len <= bytes)
+        let byte_off = layout::HEADER as usize + 8 * n + off;
+        let end = byte_off + std::mem::size_of::<S>();
+        if end > h.cs_sz as usize {
+            misuse("reading a scalar field", self.0);
+        }
+        // SAFETY: `self` is a live constructor and `[byte_off .. end]` lies within its initialized scalar area `[8 + 8*other .. cs_sz]`.
+        unsafe { ((self.0 as *const u8).add(byte_off) as *const S).read_unaligned() }
     }
     /// The scalar bytes of a constructor: those past its object fields, within its size.
     #[track_caller]
@@ -1866,27 +2274,27 @@ impl<'a, T> Ref<'a, T> {
     /// A reference of its own to the value.
     #[inline(always)]
     pub fn to_owned(self) -> Obj<T> {
-        inc_n(self.0, 1);
+        self.retain_n(1);
         Obj(self.0, std::marker::PhantomData)
+    }
+    /// Add `n` references to this live value (no-op for scalars and persistent objects).
+    #[inline(always)]
+    pub fn retain_n(self, n: u32) {
+        if let Some(h) = self.erase().header() {
+            watch(self.0, "inc_n");
+            increase_count(h, n);
+        }
     }
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
-        let (h, objs, _) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
-        let size = h.cs_sz as usize;
-        count_object();
-        // SAFETY: allocates `size` bytes, copies header+payload of constructor `self`, and increments each object field.
-        let r = unsafe {
-            let r = raw_alloc(size);
-            (*r).init(h.tag, h.other, h.cs_sz);
-            let hdr = layout::HEADER as usize;
-            ptr::copy_nonoverlapping(self.0.cast::<u8>().add(hdr), r.cast::<u8>().add(hdr), size - hdr);
-            r
-        };
-        for &f in objs {
-            inc_n(f.0, 1);
+        let (h, objs, scalars) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
+        let mut copy = Obj::ctor_from_fn(h.tag, objs.len(), scalars.len(), |i| objs[i].to_owned());
+        if !scalars.is_empty() {
+            let (_, _, dst_scalars) = copy.ctor_parts_mut().expect("fresh exclusive constructor");
+            dst_scalars[..scalars.len()].copy_from_slice(scalars);
         }
-        Obj(r, std::marker::PhantomData)
+        Obj(copy.into_raw(), std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.
     #[inline(always)]
@@ -1894,6 +2302,9 @@ impl<'a, T> Ref<'a, T> {
         Ref(self.0, std::marker::PhantomData)
     }
     /// The same value as one of type `U`, which it is.
+    ///
+    /// # Safety
+    /// The underlying Lean value must have the runtime representation of `U`.
     #[inline(always)]
     pub unsafe fn cast<U>(self) -> Ref<'a, U> {
         Ref(self.0, std::marker::PhantomData)
@@ -1988,7 +2399,7 @@ impl<'a, T> Ref<'a, T> {
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
     pub fn obj_tag(self) -> usize {
-        obj_tag(self.0)
+        if is_scalar(self.0) { unbx(self.0) } else { self.tag() as usize }
     }
     /// Whether the value is an external object.
     #[inline(always)]
@@ -2034,53 +2445,47 @@ impl<'a, T> Ref<'a, T> {
 
 // Reference counting.
 
+/// Increment the reference count of `o` by `n` (for C ABI shims and internal wrappers; prefers `Ref::retain_n`).
 #[inline(always)]
-pub fn inc_n(o: O, n: u32) {
-    if !is_scalar(o) {
-        check_live(o, "inc");
-        watch(o, "inc_n");
-        unsafe { increase_count(o, n); }
-    }
+pub(crate) fn inc_n(o: O, n: u32) {
+    // SAFETY: callers (`capi.rs` and `obj.rs`) pass a valid Lean scalar or live heap object.
+    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).retain_n(n);
 }
 
 #[inline(always)]
-unsafe fn increase_count(o: O, n: u32) {
-    unsafe {
-        let rc = &(*o).rc;
-        let count = rc.load(Ordering::Relaxed);
-        if count > 0 {
-            // A positive count is owned by this thread.
-            rc.store(count + n as i32, Ordering::Relaxed);
-        } else if count < 0 {
-            rc.fetch_sub(n as i32, Ordering::Relaxed);
-        }
+fn increase_count(h: &Header, n: u32) {
+    let count = h.rc.load(Ordering::Relaxed);
+    if count > 0 {
+        // A positive count is owned by this thread.
+        h.rc.store(count + n as i32, Ordering::Relaxed);
+    } else if count < 0 {
+        h.rc.fetch_sub(n as i32, Ordering::Relaxed);
     }
 }
 
 #[inline(always)]
 fn release_obj(o: O) {
-    if !is_scalar(o) {
-        check_live(o, "dec");
+    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+    if let Some(h) = r.header() {
         watch(o, "dec");
-        unsafe {
-            if release_ref(o) {
-                destroy(o);
-            }
+        if release_ref(h) {
+            // SAFETY: `release_ref` just dropped the final reference to `o`.
+            unsafe { destroy(o); }
         }
     }
 }
 
 /// Release one edge to a heap object and report whether its final owner released it.
 #[inline(always)]
-unsafe fn release_ref(o: O) -> bool {
-    unsafe {
-        let rc = &(*o).rc;
-        let count = rc.load(Ordering::Relaxed);
-        if count <= 0 { return count < 0 && rc.fetch_add(1, Ordering::AcqRel) == -1; }
+fn release_ref(h: &Header) -> bool {
+    let count = h.rc.load(Ordering::Relaxed);
+    if count == 1 { return true; }
+    if count > 1 {
         // A positive count is owned by this thread.
-        rc.store(count - 1, Ordering::Relaxed);
-        count == 1
+        h.rc.store(count - 1, Ordering::Relaxed);
+        return false;
     }
+    count < 0 && h.rc.fetch_add(1, Ordering::AcqRel) == -1
 }
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
@@ -2335,16 +2740,6 @@ fn mark_task_result(r: Ref<'_>, todo: &mut smallvec::SmallVec<[O; 32]>, seen: &m
         todo.push(result);
     }
 }
-/// `lean_is_exclusive`: the only reference, so that it may be updated in place.
-#[inline(always)]
-pub unsafe fn is_exclusive(o: O) -> bool {
-    unsafe { (*o).rc.load(Ordering::Relaxed) == 1 }
-}
-/// `isShared`: more than one reference (persistent objects count as shared).
-#[inline(always)]
-pub unsafe fn is_shared(o: O) -> bool {
-    unsafe { (*o).rc.load(Ordering::Relaxed) != 1 }
-}
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
@@ -2501,27 +2896,21 @@ fn push_borrowable_children(r: Ref<'_>, out: &mut smallvec::SmallVec<[O; 32]>) {
     }
 }
 
-/// The byte size of an object allocated here.
-#[inline(always)]
-fn byte_size(o: O) -> usize {
-    Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).cell_size()
-}
-
 /// Drain objects whose final reference has been released, including work added by finalizers.
-macro_rules! release_ctor_fields {
-    ($o:expr, |$c:ident| $body:expr) => {{
-        let fields = ctor_objs($o);
-        for i in 0..(*$o).other as usize {
-            let $c = *fields.add(i);
-            check_live($c, "release of a field");
-            watch($c, "release as a field");
-            if !is_scalar($c) && !$c.is_null() && release_ref($c) {
-                $body
-            }
+#[inline(always)]
+fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
+    for &c in fields {
+        let raw = c.0;
+        check_live(raw, "release of a field");
+        watch(raw, "release as a field");
+        if !is_scalar(raw) && !raw.is_null() && let Some(h) = c.header() && release_ref(h) {
+            on_dead(raw);
         }
-    }};
+    }
 }
 
+/// # Safety
+/// The final reference to heap object `o` has just been released; no other references to `o` remain.
 unsafe fn destroy(mut o: O) {
     struct Releases {
         pending: Vec<O>,
@@ -2532,115 +2921,94 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
-    // Constructors, strings, scalar arrays, and small arrays have no finalizer: drain them on a fixed stack worklist
-    // without touching TLS `RELEASES` unless the stack fills or an object with a finalizer/cell protocol is reached.
+    // Constructors, strings, scalar arrays, closures, and small arrays have no finalizer: drain them on a fixed
+    // stack worklist without touching TLS `RELEASES` unless the stack fills or an object with a finalizer/cell
+    // protocol is reached.
     let mut stack = [std::ptr::null_mut::<Header>(); 64];
     let mut top = 0usize;
-    unsafe {
-        loop {
-            let tag = (*o).tag;
-            let size = (*o).cs_sz as usize;
-            if tag <= MAX_CTOR_TAG {
-                let objs = (*o).other as usize;
-                if top + objs <= stack.len() + 1 {
-                    let mut next: O = std::ptr::null_mut();
-                    release_ctor_fields!(o, |c| {
-                        if next.is_null() {
-                            next = c;
-                        } else {
-                            stack[top] = c;
-                            top += 1;
-                        }
-                    });
-                    let sz = if size > 0 && size <= SMALL { size } else { byte_size(o) };
-                    raw_free(o, sz);
-                    if !next.is_null() {
-                        o = next;
-                        continue;
-                    }
-                    if top > 0 {
-                        top -= 1;
-                        o = stack[top];
-                        continue;
-                    }
-                    return;
-                }
-            } else if tag == STRING || tag == SCALAR_ARRAY {
-                let sz = byte_size(o);
-                raw_free(o, sz);
-                if top > 0 {
-                    top -= 1;
-                    o = stack[top];
-                    continue;
-                }
-                return;
-            } else if tag == ARRAY {
-                let r = Ref::<Any>(o, std::marker::PhantomData);
-                if let GraphNode::Compound(elems) = r.graph_node()
-                    && top + elems.len() <= stack.len() + 1
-                {
-                    let mut next: O = std::ptr::null_mut();
-                    for &elem in elems {
-                        let c = elem.0;
-                        check_live(c, "release of a field");
-                        watch(c, "release as a field");
-                        if !is_scalar(c) && !c.is_null() && release_ref(c) {
-                            if next.is_null() {
-                                next = c;
-                            } else {
-                                stack[top] = c;
-                                top += 1;
-                            }
-                        }
-                    }
-                    let sz = byte_size(o);
-                    raw_free(o, sz);
-                    if !next.is_null() {
-                        o = next;
-                        continue;
-                    }
-                    if top > 0 {
-                        top -= 1;
-                        o = stack[top];
-                        continue;
-                    }
-                    return;
-                }
+    loop {
+        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+        let Some(h) = r.header() else { break };
+        let tag = h.tag;
+        let size = h.cs_sz as usize;
+        let mut next: O = std::ptr::null_mut();
+        let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
+            if top + fields.len() <= stack.len() + 1 {
+                release_ctor_children(fields, |c| {
+                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
+                });
+                Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
+            } else {
+                None
             }
-            break;
-        }
-    }
-    RELEASES.with(|cell| unsafe {
-        let releases = cell.get();
-        if top > 0 {
-            (*releases).pending.extend_from_slice(&stack[..top]);
-        }
-        if (*releases).draining {
-            (*releases).pending.push(o);
+        } else if tag == STRING || tag == SCALAR_ARRAY {
+            Some(r.cell_size())
+        } else if tag == ARRAY || tag == CLOSURE {
+            if let GraphNode::Compound(elems) = r.graph_node()
+                && top + elems.len() <= stack.len() + 1
+            {
+                release_ctor_children(elems, |c| {
+                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
+                });
+                Some(r.cell_size())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(sz) = free_sz {
+            // SAFETY: `o` has no finalizer, its children have been released, and no remaining references exist.
+            unsafe { raw_free(o, sz); }
+            if !next.is_null() {
+                o = next;
+                continue;
+            }
+            if top > 0 {
+                top -= 1;
+                o = stack[top];
+                continue;
+            }
             return;
         }
-        (*releases).draining = true;
-        loop {
-            let sz = (*o).cs_sz as usize;
-            if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
-                let mut next: O = std::ptr::null_mut();
-                release_ctor_fields!(o, |c| {
-                    if next.is_null() { next = c; } else { (*releases).pending.push(c); }
-                });
-                raw_free(o, sz);
-                if !next.is_null() {
-                    o = next;
-                    continue;
-                }
-            } else {
-                release_children(o, &mut (*releases).pending);
-                // External finalizers may call dec. No borrow of the work list spans this call.
-                free_cell(o);
+        break;
+    }
+    RELEASES.with(|cell| {
+        let releases = cell.get();
+        // SAFETY: `RELEASES` is thread-local; no Rust reference into `RELEASES` is held across `free_cell(o)`
+        // (which may run an external finalizer that reenters `destroy`).
+        unsafe {
+            if top > 0 {
+                (*releases).pending.extend_from_slice(&stack[..top]);
             }
-            let Some(next) = (*releases).pending.pop() else { break; };
-            o = next;
+            if (*releases).draining {
+                (*releases).pending.push(o);
+                return;
+            }
+            (*releases).draining = true;
+            loop {
+                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                if let Some((h, fields)) = r.ctor_header_and_fields() && (h.cs_sz as usize) <= SMALL {
+                    let sz = h.cs_sz as usize;
+                    let mut next: O = std::ptr::null_mut();
+                    release_ctor_children(fields, |c| {
+                        if next.is_null() { next = c; } else { (*releases).pending.push(c); }
+                    });
+                    raw_free(o, sz);
+                    if !next.is_null() {
+                        o = next;
+                        continue;
+                    }
+                } else {
+                    release_children(o, &mut (*releases).pending);
+                    // External finalizers may call dec. No borrow of the work list spans this call.
+                    free_cell(o);
+                }
+                let Some(next) = (*releases).pending.pop() else { break; };
+                o = next;
+            }
+            (*releases).draining = false;
         }
-        (*releases).draining = false;
     })
 }
 
@@ -2651,7 +3019,10 @@ fn release_children(o: O, todo: &mut Vec<O>) {
     fn rel(c: O, todo: &mut Vec<O>) {
         check_live(c, "release of a field");
         watch(c, "release as a field");
-        if !is_scalar(c) && !c.is_null() && unsafe { release_ref(c) } {
+        if !is_scalar(c) && !c.is_null()
+            && let Some(h) = Ref(c, std::marker::PhantomData::<(&Obj, fn() -> Any)>).header()
+            && release_ref(h)
+        {
             todo.push(c);
         }
     }
@@ -2694,22 +3065,32 @@ pub fn take_dropped_promises() -> Vec<usize> {
 }
 
 /// Free the memory of `o` alone (the IR's `del`, and after `destroy` released its children).
-pub unsafe fn free_cell(o: O) {
+///
+/// # Safety
+/// `o` must be an exclusively owned, non-scalar Lean heap object allocated by this allocator whose references have all
+/// ended (or whose children were moved out by `del`); calling `free_cell` frees `o` and runs any `MPZ`/`EXTERNAL`
+/// finalizer once.
+pub(crate) unsafe fn free_cell(o: O) {
+    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+    let h = r.header().expect("freeing a heap object");
+    let tag = h.tag;
+    let other = h.other;
+    let sz = r.cell_size();
+    // SAFETY: caller guarantees `o` is exclusively dead; drop any owned Rust payload before returning the cell of `sz` bytes.
     unsafe {
-        if (*o).tag == MPZ {
-            ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
-        } else if (*o).tag == EXTERNAL {
-            let (kind, data) = Ref(o, std::marker::PhantomData).external_word().expect("an external");
+        if tag == MPZ {
+            ptr::drop_in_place(&mut (*(o as *mut MpzOurHeader)).value);
+        } else if tag == EXTERNAL {
+            let (kind, data) = r.external_word().expect("an external");
             if let Some(class) = crate::capi::c_class(kind) {
                 (class.finalize)(data as *mut std::ffi::c_void);
-            } else if (*o).other == EXTERNAL_OWNED {
+            } else if other == EXTERNAL_OWNED {
                 let finalize = EXTERNAL_FINALIZERS[kind].load(std::sync::atomic::Ordering::Relaxed);
                 assert_ne!(finalize, 0, "owned external finalizer");
                 let finalize: fn(usize) = std::mem::transmute(finalize);
                 finalize(data);
             }
         }
-        let sz = byte_size(o);
         raw_free(o, sz);
     }
 }
@@ -2790,7 +3171,10 @@ mod tests {
         assert_eq!(child.borrow().ref_count(), 1);
     }
 
+    /// # Safety
+    /// `cell` must be an exclusively owned small-allocator cell of `bytes` bytes carved from `f`'s chunk size.
     unsafe fn recycle(f: &mut Free, cell: O, bytes: usize) {
+        // SAFETY: caller guarantees `cell` is an exclusive 8-byte aligned cell of `bytes` bytes.
         unsafe {
             *(cell as *mut *mut u8) = f.heads[bytes / 8];
             f.heads[bytes / 8] = cell as *mut u8;
@@ -2811,6 +3195,7 @@ mod tests {
         let parent = Obj::ctor(0, [shared, leaf], 0);
         let parent_cell = parent.borrow().addr();
         drop(parent);
+        // SAFETY: inspecting this thread's small-object free-list heads immediately after dropping `parent`.
         unsafe {
             let heads = small_lists().0;
             assert_eq!(*heads.add(2) as usize, shared_cell);
@@ -2919,6 +3304,7 @@ mod tests {
     fn empty_chunks_release_without_moving_live_objects_or_leaving_free_list_links() {
         for chunk_size in [1 << 12, CHUNK] {
             let mut f = Free { chunk_size, ..Free::new() };
+            // SAFETY: exercises internal `Free` chunk carving/recycling/reclamation on an isolated test allocator.
             unsafe {
                 let live = carve(&mut f, 24);
                 *(live as *mut u64) = 0x12345678;
@@ -2969,6 +3355,7 @@ mod tests {
     fn a_live_current_chunk_preserves_its_unused_tail_and_free_cells() {
         for chunk_size in [1 << 12, CHUNK] {
             let mut f = Free { chunk_size, ..Free::new() };
+            // SAFETY: exercises internal `Free` chunk carving/recycling/reclamation on an isolated test allocator.
             unsafe {
                 let live = carve(&mut f, 24);
                 let cell = carve(&mut f, 16);
@@ -2988,6 +3375,7 @@ mod tests {
     fn foreign_free_cells_prevent_their_owner_chunk_from_being_reclaimed() {
         for chunk_size in [1 << 12, CHUNK] {
             let (mut owner, mut receiver) = (Free { chunk_size, ..Free::new() }, Free { chunk_size, ..Free::new() });
+            // SAFETY: exercises cross-allocator free cells on two isolated test `Free` instances.
             unsafe {
                 let foreign = carve(&mut owner, 24);
                 let local = carve(&mut owner, 24);
@@ -3012,6 +3400,7 @@ mod tests {
             let mut f = Free { chunk_size, ..Free::new() };
             let mut live = Vec::new();
             let mut random = 37u64;
+            // SAFETY: exercises randomized carving/recycling/reclamation on an isolated test `Free` instance.
             unsafe {
                 for step in 0..40_000u64 {
                     random ^= random << 13;
@@ -3054,7 +3443,7 @@ mod tests {
         // An object already shared, over a child left unshared so that a traversal past it would show.
         let below = Obj::ctor(0, [], 8);
         let shared = Obj::ctor(0, [below], 0);
-        unsafe { (*shared.0).rc.store(-1, Ordering::Relaxed); }
+        shared.borrow().header().unwrap().rc.store(-1, Ordering::Relaxed);
         let plain = Obj::ctor(0, [], 8);
         let root = Obj::ctor(0, [persistent, shared, plain.clone()], 0);
         root.mark_mt();
@@ -3087,6 +3476,7 @@ mod tests {
         for persistent in [false, true] {
             let reference = Obj::new_cell(Obj::string("first"));
             if persistent { reference.mark_persistent(); } else { reference.mark_mt(); }
+            // SAFETY: `reference` holds only string payloads and is shared/persistent before transfer.
             let reader_ref = unsafe { PublishedObj::new(reference.clone()) };
             let start = Barrier::new(2);
             std::thread::scope(|threads| {
@@ -3110,7 +3500,7 @@ mod tests {
             });
             if persistent {
                 // This fixture owns the cell, and its other reader has left.
-                unsafe { (*reference.0).rc.store(1, Ordering::Relaxed); }
+                reference.borrow().header().unwrap().rc.store(1, Ordering::Relaxed);
             }
             drop(reference);
         }
@@ -3136,8 +3526,10 @@ mod tests {
 
     #[test]
     fn an_external_entry_carries_only_the_fields_it_owns() {
-        use crate::layout::{EXTERNAL_FIELDS as FIELDS, EXTERNAL_TAG as TAG};
-        let carried = |o: Ref<'_>| [TAG, FIELDS, FIELDS + 8].map(|off| unsafe { *((o.0 as *mut u8).add(off as usize) as *const usize) });
+        let carried = |o: Ref<'_>| {
+            let ext = o.external_fields_header().expect("EXTERNAL_FIELDS");
+            [ext.tag.load(Ordering::Relaxed), ext.fields[0].load(Ordering::Relaxed) as usize, ext.fields[1].load(Ordering::Relaxed) as usize]
+        };
         let child = Obj::ctor(0, [], 8);
         let mut entry = ExternalEntry::new(7, 1, 2);
         entry.set_field(1, child.clone());
@@ -3173,10 +3565,12 @@ mod tests {
 
     #[test]
     fn a_shared_external_carries_no_fields() {
-        use crate::layout::{EXTERNAL_FIELDS as FIELDS, EXTERNAL_TAG as TAG};
         let child = Obj::ctor(0, [], 8);
         let o = Obj::external_fields(7, 0, 2);
-        let carried = |o: Ref<'_>| [TAG, FIELDS + 8].map(|off| unsafe { *((o.0 as *mut u8).add(off as usize) as *const usize) });
+        let carried = |o: Ref<'_>| {
+            let ext = o.external_fields_header().expect("EXTERNAL_FIELDS");
+            [ext.tag.load(Ordering::Relaxed), ext.fields[1].load(Ordering::Relaxed) as usize]
+        };
         o.borrow().set_external_field_raw(1, child.0);
         assert_eq!(carried(o.borrow()), [3, child.0 as usize]);
         o.mark_mt();
@@ -3217,6 +3611,7 @@ mod tests {
         let root = Obj::ctor(0, [payload], 0);
         root.mark_mt();
         let workers: Vec<_> = (0..THREADS).map(|_| {
+            // SAFETY: `root` holds only `Counter` (no thread-local state) and is marked shared.
             let o = unsafe { PublishedObj::new(root.clone()) };
             std::thread::spawn(move || {
                 let o = o.into_obj();
@@ -3235,6 +3630,7 @@ mod tests {
         for w in workers { w.join().unwrap(); }
         assert_eq!(root.borrow().ref_count(), -1);
         assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // SAFETY: `root` holds only `Counter` (no thread-local state) and is marked shared.
         let last = unsafe { PublishedObj::new(root) };
         std::thread::spawn(move || drop(last)).join().unwrap();
         assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -3344,52 +3740,36 @@ impl Obj<crate::view::Array<Any>> {
 impl<'a> Ref<'a> {
     /// The value of a big number object (a `Nat` or `Int` too large for a scalar), `None` for another value.
     pub fn big_number(self) -> Option<BigInt> {
-        if self.heap_tag() != Some(MPZ) { return None; }
-        // SAFETY: `self` is a live `MPZ` object holding either our `BigInt` or GMP's `__mpz_struct` + limbs.
-        unsafe {
-            if (*self.0).other == MPZ_OURS {
-                return Some((*((self.0 as *mut u8).add(8) as *const BigInt)).clone());
+        match self.mpz_parts()? {
+            MpzRef::Ours(v) => Some(v.clone()),
+            MpzRef::Gmp { size, limbs } => {
+                let mut digits = Vec::with_capacity(limbs.len() * 2);
+                for &l in limbs {
+                    digits.push(l as u32);
+                    digits.push((l >> 32) as u32);
+                }
+                let mag = num_bigint::BigUint::from_slice(&digits);
+                Some(BigInt::from_biguint(if size < 0 { num_bigint::Sign::Minus } else { num_bigint::Sign::Plus }, mag))
             }
-            let p = self.0 as *mut u8;
-            let size = *(p.add(12) as *const i32);
-            let n = size.unsigned_abs() as usize;
-            let limbs = std::slice::from_raw_parts(p.add(24) as *const u64, n);
-            let mut digits = Vec::with_capacity(n * 2);
-            for &l in limbs {
-                digits.push(l as u32);
-                digits.push((l >> 32) as u32);
-            }
-            let mag = num_bigint::BigUint::from_slice(&digits);
-            Some(BigInt::from_biguint(if size < 0 { num_bigint::Sign::Minus } else { num_bigint::Sign::Plus }, mag))
         }
     }
     /// Read the whole value of a nonnegative, one-word big number without allocating.
     #[cold]
     pub(crate) fn mpz_to_u64(self) -> Option<u64> {
-        assert!(self.heap_tag() == Some(MPZ), "a big number");
-        unsafe {
-            let p = self.0.cast::<u8>();
-            if (*self.0).other == MPZ_OURS {
-                return (*p.add(8).cast::<BigInt>()).to_u64();
-            }
-            // GMP stores the signed limb count at byte 12 and the limbs start at byte 24.
-            match *p.add(12).cast::<i32>() {
-                0 => Some(0),
-                1 => Some(*p.add(24).cast::<u64>()),
-                _ => None,
-            }
+        match self.mpz_parts().expect("a big number") {
+            MpzRef::Ours(v) => v.to_u64(),
+            MpzRef::Gmp { size: 0, .. } => Some(0),
+            MpzRef::Gmp { size: 1, limbs } => Some(limbs[0]),
+            MpzRef::Gmp { .. } => None,
         }
     }
     /// The low 64 bits of a nonnegative big number's value.
     #[cold]
     pub(crate) fn mpz_low_u64(self) -> u64 {
-        assert!(self.heap_tag() == Some(MPZ), "a big number");
-        unsafe {
-            let p = self.0.cast::<u8>();
-            if (*self.0).other == MPZ_OURS {
-                return (*p.add(8).cast::<BigInt>()).iter_u64_digits().next().unwrap_or(0);
-            }
-            if *p.add(12).cast::<i32>() == 0 { 0 } else { *p.add(24).cast::<u64>() }
+        match self.mpz_parts().expect("a big number") {
+            MpzRef::Ours(v) => v.iter_u64_digits().next().unwrap_or(0),
+            MpzRef::Gmp { size: 0, .. } => 0,
+            MpzRef::Gmp { limbs, .. } => limbs[0],
         }
     }
     /// Whether this container (`ARRAY`, `SCALAR_ARRAY`, or `STRING`) has its linearity mark set.
@@ -3410,9 +3790,9 @@ impl<T> Obj<T> {
     /// Set the linearity mark on an exclusive container (`ARRAY`, `SCALAR_ARRAY`, or `STRING`).
     #[inline(always)]
     pub(crate) fn set_linear_mark_exclusive(&mut self) {
-        assert!(self.is_exclusive() && matches!(self.borrow().heap_tag(), Some(ARRAY | SCALAR_ARRAY | STRING)), "an exclusive container");
-        // SAFETY: `self` is an exclusive container whose `other` header byte holds `LINEAR_MARK`.
-        unsafe { (*self.0).other |= LINEAR_MARK; }
+        let h = self.header_mut();
+        assert!(matches!(h.tag, ARRAY | SCALAR_ARRAY | STRING), "an exclusive container");
+        h.other |= LINEAR_MARK;
     }
 }
 
@@ -3448,7 +3828,7 @@ impl<T> Obj<crate::view::Array<T>> {
     }
     /// The array, exclusive, with room for `extra` more elements. A shared array is copied, reporting nonlinear use.
     #[inline]
-    pub(crate) fn array_reserve(self, extra: usize) -> Self {
+    pub(crate) fn array_reserve(mut self, extra: usize) -> Self {
         let r = self.borrow().erase();
         let (ah, elems) = r.array_parts().expect("an array");
         let n = ah.size;
@@ -3457,33 +3837,34 @@ impl<T> Obj<crate::view::Array<T>> {
             if extra == 0 || ah.capacity >= n + extra {
                 return self;
             }
-            let a = self.into_raw();
-            let dst = alloc_array_raw(n, (n + extra).max(2 * n + 1));
-            // SAFETY: `a` is exclusive; elements move into `dst` and `a` is freed empty.
-            unsafe {
-                if marked { (*dst).header.other |= LINEAR_MARK; }
-                ptr::copy_nonoverlapping((a as *const u8).add(layout::ARRAY_DATA as usize) as *const O, (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O, n);
-                (*(a as *mut ArrayHeader)).size = 0;
-                free_cell(a);
+            let mut dst = Self::array_with_capacity((n + extra).max(2 * n + 1));
+            {
+                let (src_ah, src_init, _) = self.array_parts_mut();
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
+                if marked { dst_ah.header.other |= LINEAR_MARK; }
+                dst_spare[..n].write_copy_of_slice(src_init);
+                dst_ah.size = n;
+                src_ah.size = 0;
             }
-            Obj(dst.cast(), std::marker::PhantomData)
+            drop(self);
+            dst
         } else {
             if marked {
                 report_nonlinear("array marked by `Array.markLinear`");
             }
             let cap = if extra == 0 { n } else { (n + extra).max(2 * n + 1) };
-            let dst = alloc_array_raw(n, cap);
-            // SAFETY: `dst` is a fresh exclusive array with room for `n` elements.
-            unsafe {
-                if marked { (*dst).header.other |= LINEAR_MARK; }
-                let out = (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
-                for (i, &e) in elems.iter().enumerate() {
-                    inc_n(e.0, 1);
-                    *out.add(i) = e.0;
+            let mut dst = Self::array_with_capacity(cap);
+            {
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
+                if marked { dst_ah.header.other |= LINEAR_MARK; }
+                for (slot, &e) in dst_spare[..n].iter_mut().zip(elems) {
+                    e.retain_n(1);
+                    slot.write(e.0);
                 }
+                dst_ah.size = n;
             }
             drop(self);
-            Obj(dst.cast(), std::marker::PhantomData)
+            dst
         }
     }
     /// Exclusive mutable slice of an array's elements.
@@ -3491,20 +3872,16 @@ impl<T> Obj<crate::view::Array<T>> {
     pub(crate) fn array_slice_mut(&mut self) -> &mut [Obj<T>] {
         let a = std::mem::replace(self, Obj::empty_array()).array_reserve(0);
         *self = a;
-        let n = self.borrow().erase().array_parts().expect("an array").0.size;
-        // SAFETY: `self` is exclusive and `Obj<T>` is `#[repr(transparent)]` over `O`.
-        unsafe { std::slice::from_raw_parts_mut((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut Obj<T>, n) }
+        let (_, init, _) = self.array_parts_mut();
+        // SAFETY: `Obj<T>` is `#[repr(transparent)]` over `O`, and every initialized element of `Array<T>` is an owned `T`.
+        unsafe { std::slice::from_raw_parts_mut(init.as_mut_ptr() as *mut Obj<T>, init.len()) }
     }
     /// Append `v` in place when exclusive.
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {
-        let a = self.array_reserve(1);
-        // SAFETY: `a` is exclusive with room for at least one more element.
-        unsafe {
-            let ah = &mut *(a.0 as *mut ArrayHeader);
-            let n = ah.size;
-            *((a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O).add(n) = v.into_raw();
-            ah.size = n + 1;
-        }
+        let mut a = self.array_reserve(1);
+        let (ah, _, spare) = a.array_parts_mut();
+        spare[0].write(v.into_raw());
+        ah.size += 1;
         a
     }
     /// Remove and return the last element, if any.
@@ -3512,16 +3889,14 @@ impl<T> Obj<crate::view::Array<T>> {
         if self.borrow().erase().array_size() == 0 {
             return (self, None);
         }
-        let a = self.array_reserve(0);
-        // SAFETY: `a` is exclusive and non-empty; ownership of the last slot moves out as size shrinks.
-        let v = unsafe {
-            let ah = &mut *(a.0 as *mut ArrayHeader);
-            let n = ah.size - 1;
-            let raw = *((a.0 as *const u8).add(layout::ARRAY_DATA as usize) as *const O).add(n);
-            ah.size = n;
-            Obj(raw, std::marker::PhantomData)
+        let mut a = self.array_reserve(0);
+        let raw = {
+            let (ah, init, _) = a.array_parts_mut();
+            let raw = init[ah.size - 1];
+            ah.size -= 1;
+            raw
         };
-        (a, Some(v))
+        (a, Some(Obj(raw, std::marker::PhantomData)))
     }
     /// Append all elements from borrowed `values`.
     pub(crate) fn array_extend_from(self, values: Ref<'_, crate::view::Array<T>>) -> Self {
@@ -3530,27 +3905,19 @@ impl<T> Obj<crate::view::Array<T>> {
             return self;
         }
         let aliased = values.0 == self.0;
-        let a = self.array_reserve(len);
-        // SAFETY: `a` is exclusive with room for `len` more elements; if `aliased`, the source
-        // elements were moved into `a[0..offset]`, otherwise `values` is a distinct live array.
-        unsafe {
-            let ah = &mut *(a.0 as *mut ArrayHeader);
-            let offset = ah.size;
-            let base = (a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
-            let target = base.add(offset);
-            if aliased {
-                for i in 0..len {
-                    let elem = *base.add(i);
-                    inc_n(elem, 1);
-                    *target.add(i) = elem;
-                }
-            } else {
-                for (i, &v) in values.array_slice().iter().enumerate() {
-                    *target.add(i) = v.to_owned().into_raw();
-                }
+        let mut a = self.array_reserve(len);
+        let (ah, init, spare) = a.array_parts_mut();
+        if aliased {
+            for (dst, &elem) in spare[..len].iter_mut().zip(init.iter()) {
+                inc_n(elem, 1);
+                dst.write(elem);
             }
-            ah.size = offset + len;
+        } else {
+            for (dst, &v) in spare[..len].iter_mut().zip(values.array_slice()) {
+                dst.write(v.to_owned().into_raw());
+            }
         }
+        ah.size += len;
         a
     }
 }
@@ -3580,7 +3947,7 @@ impl Obj<crate::view::Str> {
         let required = sh.size + reserve;
         let marked = sh.header.other & LINEAR_MARK != 0;
         let tb = t.as_bytes();
-        let (target, old) = if self.is_exclusive() && sh.capacity >= required {
+        let (mut target, old) = if self.is_exclusive() && sh.capacity >= required {
             (self, None)
         } else {
             let cap = if self.is_exclusive() { sh.capacity + required } else {
@@ -3592,17 +3959,15 @@ impl Obj<crate::view::Str> {
             if marked { out.set_linear_mark_exclusive(); }
             (out, Some(self))
         };
-        // SAFETY: `target` is an exclusive `STRING` with capacity >= `sh.size + tb.len()`, and
-        // `old` stays alive until after the copy in case `t` aliases `self`.
-        unsafe {
-            let sh = &mut *(target.0 as *mut StringHeader);
+        {
+            let (sh, buf) = target.string_parts_mut();
             let old_len = sh.size - 1;
-            let dst = (target.0 as *mut u8).add(layout::STRING_DATA as usize + old_len);
-            ptr::copy_nonoverlapping(tb.as_ptr(), dst, tb.len());
-            *dst.add(tb.len()) = 0;
+            buf[old_len..old_len + tb.len()].write_copy_of_slice(tb);
+            buf[old_len + tb.len()].write(0);
             sh.size += tb.len();
             sh.length += n;
         }
+        // Keep `old` alive until after copying in case `t` aliases `self`.
         drop(old);
         target
     }
@@ -3620,34 +3985,54 @@ impl<'a, E: crate::containers::Elem> Ref<'a, crate::containers::ScalarArray<E>> 
 }
 
 impl<E: crate::containers::Elem> Obj<crate::containers::ScalarArray<E>> {
+    /// Exclusive mutable access to a scalar array's `(header, capacity_slots)`.
+    #[inline(always)]
+    fn sarray_parts_mut(&mut self) -> (&mut ArrayHeader, &mut [std::mem::MaybeUninit<E>]) {
+        assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar sarray");
+        check_live(self.0, "sarray_parts_mut");
+        let base = self.0 as *mut u8;
+        // SAFETY: `self` is an exclusive `SCALAR_ARRAY` of `E` (`align_of::<E>() <= 8 == ARRAY_DATA`);
+        // `ArrayHeader` (`0..24`) and its `capacity` `E` slots (`24..24 + capacity * size_of::<E>()`) are disjoint.
+        unsafe {
+            let ah = &mut *(base as *mut ArrayHeader);
+            assert!(ah.header.tag == SCALAR_ARRAY && (ah.header.other & !LINEAR_MARK) as usize == std::mem::size_of::<E>(), "a scalar array of matching element size");
+            let cap = ah.capacity;
+            let elems = std::slice::from_raw_parts_mut(
+                base.add(layout::ARRAY_DATA as usize) as *mut std::mem::MaybeUninit<E>,
+                cap,
+            );
+            (ah, elems)
+        }
+    }
     /// Allocate an empty scalar array with capacity `capacity` elements.
     pub(crate) fn sarray_with_capacity(capacity: usize) -> Self {
         Obj(alloc_sarray_raw(std::mem::size_of::<E>(), 0, capacity).cast(), std::marker::PhantomData)
     }
     /// Allocate a scalar array populated with `values`.
     pub(crate) fn sarray_of_slice(values: &[E]) -> Self {
-        let dst = alloc_sarray_raw(std::mem::size_of::<E>(), values.len(), values.len());
-        // SAFETY: `dst` is a fresh exclusive scalar array sized for `values.len()` elements of `E`.
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E, values.len());
-        }
-        Obj(dst.cast(), std::marker::PhantomData)
+        let mut dst = Self::sarray_with_capacity(values.len());
+        let (ah, buf) = dst.sarray_parts_mut();
+        buf[..values.len()].write_copy_of_slice(values);
+        ah.size = values.len();
+        dst
     }
     fn sarray_copy(self, cap: usize) -> Self {
         let r = self.borrow().erase();
-        let (ah, elem, bytes) = r.sarray_parts().expect("a scalar array");
+        let (ah, _, _) = r.sarray_parts().expect("a scalar array");
         let marked = ah.header.other & LINEAR_MARK != 0;
         if !self.is_exclusive() && marked {
             report_nonlinear("scalar array marked by `markLinear`");
         }
-        let dst = alloc_sarray_raw(elem, ah.size, cap.max(ah.size));
-        // SAFETY: `dst` is a fresh exclusive scalar array with room for `bytes.len()` bytes.
-        unsafe {
-            if marked { (*dst).header.other |= LINEAR_MARK; }
-            ptr::copy_nonoverlapping(bytes.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize), bytes.len());
+        let elems = self.borrow().sarray_slice();
+        let mut dst = Self::sarray_with_capacity(cap.max(elems.len()));
+        {
+            let (dst_ah, buf) = dst.sarray_parts_mut();
+            if marked { dst_ah.header.other |= LINEAR_MARK; }
+            buf[..elems.len()].write_copy_of_slice(elems);
+            dst_ah.size = elems.len();
         }
         drop(self);
-        Obj(dst.cast(), std::marker::PhantomData)
+        dst
     }
     /// Ensure exclusive ownership with room for `extra` more elements.
     pub(crate) fn sarray_reserve(self, extra: usize) -> Self {
@@ -3664,20 +4049,17 @@ impl<E: crate::containers::Elem> Obj<crate::containers::ScalarArray<E>> {
         let placeholder = Obj(bx(0), std::marker::PhantomData);
         let a = std::mem::replace(self, placeholder).sarray_reserve(0);
         *self = a;
-        let n = self.borrow().erase().sarray_parts().expect("a scalar array").0.size;
-        // SAFETY: `self` is exclusive with 8-byte aligned payload of `n` `E`s.
-        unsafe { std::slice::from_raw_parts_mut((self.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E, n) }
+        let (ah, buf) = self.sarray_parts_mut();
+        let n = ah.size;
+        // SAFETY: `buf[..n]` holds `n` initialized elements of `E`.
+        unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut E, n) }
     }
     /// Append `v` in place when exclusive.
     pub(crate) fn sarray_push(self, v: E) -> Self {
-        let a = self.sarray_reserve(1);
-        // SAFETY: `a` is exclusive with room for one more element.
-        unsafe {
-            let ah = &mut *(a.0 as *mut ArrayHeader);
-            let n = ah.size;
-            *((a.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E).add(n) = v;
-            ah.size = n + 1;
-        }
+        let mut a = self.sarray_reserve(1);
+        let (ah, buf) = a.sarray_parts_mut();
+        buf[ah.size].write(v);
+        ah.size += 1;
         a
     }
     /// Copy `len` elements from `src[src_off..]` to `self[dest_off..]`, growing if needed.
@@ -3692,24 +4074,18 @@ impl<E: crate::containers::Elem> Obj<crate::containers::ScalarArray<E>> {
         let doff = dest_off.min(dsz);
         let n = dsz.max(doff + len);
         let aliased = src.0 == self.0;
-        let src_ptr = src.0 as *const u8;
-        let dst = if ah.capacity < n {
+        let mut dst = if ah.capacity < n {
             self.sarray_copy(if exact { n } else { 2 * n })
         } else {
             self.sarray_reserve(0)
         };
-        // SAFETY: `dst` is exclusive with capacity >= `n`; when `aliased`, `dst` already holds all
-        // `dsz == ssz` elements copied from `self`, avoiding UAF if `self` was freed on realloc.
-        unsafe {
-            let dst_base = (dst.0 as *mut u8).add(layout::ARRAY_DATA as usize) as *mut E;
-            let src_elems = if aliased {
-                (dst_base as *const E).add(src_off)
-            } else {
-                (src_ptr.add(layout::ARRAY_DATA as usize) as *const E).add(src_off)
-            };
-            ptr::copy(src_elems, dst_base.add(doff), len);
-            (*(dst.0 as *mut ArrayHeader)).size = n;
+        let (dst_ah, buf) = dst.sarray_parts_mut();
+        if aliased {
+            buf.copy_within(src_off..src_off + len, doff);
+        } else {
+            buf[doff..doff + len].write_copy_of_slice(&src.sarray_slice()[src_off..src_off + len]);
         }
+        dst_ah.size = n;
         dst
     }
 }
@@ -3886,10 +4262,10 @@ impl<'a> Ref<'a> {
         match self.heap_tag() {
             Some(SCALAR_ARRAY) => {
                 let (ah, elem, bytes) = self.sarray_parts().expect("a scalar array");
-                let dst = alloc_sarray_raw(elem, ah.size, ah.size);
-                // SAFETY: `dst` is a fresh exclusive scalar array sized for `bytes.len()` bytes.
-                unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), (dst as *mut u8).add(layout::ARRAY_DATA as usize), bytes.len()); }
-                Obj(dst.cast(), std::marker::PhantomData)
+                let mut dst = Obj::<Any>(alloc_sarray_raw(elem, ah.size, ah.size).cast(), std::marker::PhantomData);
+                let (_, _, buf) = dst.sarray_parts_mut_bytes();
+                buf[..bytes.len()].write_copy_of_slice(bytes);
+                dst
             }
             Some(STRING) => Obj(alloc_string_cap(self.bytes(), self.bytes().len() + 1, self.str_char_count()), std::marker::PhantomData),
             Some(MPZ) => Obj::big_int(self.big_number().expect("a big number")),
@@ -4007,9 +4383,9 @@ impl ExternalEntry {
     pub fn move_to(mut self, kind: usize, data: usize) -> ExternalEntry {
         assert!(self.carries() && self.prior.is_none(), "moving a retired or moved object");
         self.uncarry();
-        let obj = self.object();
-        obj.external_word_atomic(layout::EXTERNAL_DATA).store(data, Ordering::Relaxed);
-        obj.external_word_atomic(layout::EXTERNAL_KIND).store(kind, Ordering::Release);
+        let ext = self.object().external_header().expect("an external");
+        ext.data.store(data, Ordering::Relaxed);
+        ext.kind.store(kind, Ordering::Release);
         let fields = std::mem::replace(&mut self.fields, [std::ptr::null_mut(); EXTERNAL_FIELD_COUNT]);
         let object = self.object;
         // The new entry takes this one's reference over.
@@ -4023,7 +4399,7 @@ impl ExternalEntry {
         if self.carries() {
             let obj = self.object();
             if obj.ref_count() >= 0 { obj.clear_external_fields(true); }
-            obj.external_word_atomic(layout::EXTERNAL_KIND).store(kind, Ordering::Release);
+            obj.external_header().expect("an external").kind.store(kind, Ordering::Release);
             self.set_moved();
         }
     }
@@ -4463,37 +4839,20 @@ impl Shell {
     #[inline]
     pub fn of(r: Ref<'_>) -> Shell {
         let copy = if let Some((h, objs, scalars)) = r.ctor_parts() {
-            let n = objs.len();
-            // SAFETY: allocates a constructor of `r`'s shape with `bx(0)` object slots and `r`'s scalar bytes.
-            unsafe {
-                let copy = alloc_ctor(h.tag, n, scalars.len());
-                for i in 0..n { ctor_set(copy, i, bx(0)); }
-                if !scalars.is_empty() {
-                    ptr::copy_nonoverlapping(scalars.as_ptr(), copy.cast::<u8>().add(layout::HEADER as usize + n * 8), scalars.len());
-                }
-                copy
+            let mut copy = Obj::ctor_from_fn(h.tag, objs.len(), scalars.len(), |_| Obj::scalar(0));
+            if !scalars.is_empty() {
+                let (_, _, dst_scalars) = copy.ctor_parts_mut().expect("fresh exclusive constructor");
+                dst_scalars[..scalars.len()].copy_from_slice(scalars);
             }
+            copy
         } else if let Some((ah, _)) = r.array_parts() {
-            let n = ah.size;
-            let dst = alloc_array_raw(n, n);
-            // SAFETY: fresh exclusive array of `n` scalar `bx(0)` slots.
-            unsafe {
-                let data = (dst as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
-                for i in 0..n { *data.add(i) = bx(0); }
-            }
-            dst.cast()
+            Obj::array((0..ah.size).map(|_| Obj::scalar(0)))
         } else if let Some((ch, _)) = r.closure_parts() {
-            let fixed = ch.fixed as usize;
-            // SAFETY: fresh closure of `r`'s header with `bx(0)` captured-argument slots.
-            unsafe {
-                let copy = alloc_closure(ch.fun, ch.arity, ch.fixed);
-                for i in 0..fixed { *closure_args(copy).add(i) = bx(0); }
-                copy
-            }
+            Obj::closure_from_fn(ch.fun as u32, ch.arity, ch.fixed, |_| Obj::scalar(0))
         } else {
             misuse(&format!("a shell of {:?}", r.object_kind()), r.0)
         };
-        Shell(Obj(copy, std::marker::PhantomData))
+        Shell(copy)
     }
     /// A reference to the shell, for holders that refer to it while it is filled.
     #[inline(always)]

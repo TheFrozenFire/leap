@@ -811,10 +811,11 @@ pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_r
     }
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
-    if let Some(max) = limit.to_machine::<u64>() && max != 0
-        && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max
-    {
-        return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
+    if let Some(max) = limit.to_machine::<u64>() && max != 0 {
+        let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
+        if now.saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max {
+            return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
+        }
     }
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }
@@ -2017,7 +2018,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match msg {
-        Msg::Text => vec![State::adopt(mk_string(text))],
+        Msg::Text => vec![State::from(Obj::string(text))],
         Msg::Instance { args, note, .. } => {
             let mut args: Vec<State> = args.iter().map(|&e| State::from(expr(&mut rt.host, e))).collect();
             let extra: Obj<Opt<Any>> = match note {

@@ -1768,7 +1768,6 @@ impl Meta {
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         crate::units::unit(crate::units::Path::Defeq);
-        self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }
@@ -2374,8 +2373,8 @@ impl Meta {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         let k = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            let t = me.whnf_core(t)?;
-            let s = me.whnf_core(s)?;
+            let t = me.whnf_core_defeq(t)?;
+            let s = me.whnf_core_defeq(s)?;
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
                 LB::False => Step::Diff(t, s),
@@ -2425,12 +2424,29 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core(t)?;
-        let mut s = self.whnf_core(s)?;
+        let mut t = self.whnf_core_defeq(t)?;
+        let mut s = self.whnf_core_defeq(s)?;
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
         loop {
+            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
+                && m1 == m2
+                && self.st.ex.proj_index_eq(j1, j2)
+                && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
+            {
+                return Ok(true);
+            }
+            let t2 = self.whnf_core(t)?;
+            let s2 = self.whnf_core(s)?;
+            if t2 != t || s2 != s {
+                if self.quick(t2, s2)? == LB::True {
+                    return Ok(true);
+                }
+                t = t2;
+                s = s2;
+                continue;
+            }
             match self.delta_step(t, s)? {
                 Step::Cont(a, b) => {
                     t = a;
@@ -2439,7 +2455,11 @@ impl Meta {
                 Step::Eq => return Ok(true),
                 // `tryReduceProjs`, on the terms the last step reached.
                 Step::Unknown => return self.try_reduce_projs(t, s, i),
-                Step::Diff(a, b) => return self.try_reduce_projs(a, b, i),
+                Step::Diff(a, b) => {
+                    let a = self.whnf_core(a)?;
+                    let b = self.whnf_core(b)?;
+                    return self.try_reduce_projs(a, b, i);
+                }
             }
         }
     }
@@ -2861,7 +2881,7 @@ mod tests {
         let fa = m.st.app(f, arg);
         let ga = m.st.app(g, arg);
         assert!(m.is_def_eq(ga, fa).unwrap());
-        assert!(m.caches.delta.keys().all(|&(_, app)| app != fa));
+        assert!(m.syntactic.delta.keys().all(|&(_, app)| app != fa));
     }
 
     #[test]
@@ -3048,8 +3068,9 @@ mod tests {
 }
 
 /// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs
-/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once.
-fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
+/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once. Each pair of
+/// nodes it visits is a unit, as the walk is as long as the terms are deep.
+pub(super) fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
     if a == b {
         return true;
     }
@@ -3069,6 +3090,7 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
         return None;
     }
     *budget -= 1;
+    crate::units::unit(crate::units::Path::Eqv);
     Some(match (st.get(a), st.get(b)) {
         (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
         (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
@@ -3085,7 +3107,11 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
 
 /// `eqv` below the first node, each pair of shared subterms compared once.
 fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
-    if a == b || !seen.insert((a, b)) {
+    if a == b {
+        return true;
+    }
+    crate::units::unit(crate::units::Path::Eqv);
+    if !seen.insert((a, b)) {
         return true;
     }
     match (st.get(a), st.get(b)) {

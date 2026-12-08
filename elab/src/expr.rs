@@ -789,15 +789,11 @@ pub struct Exprs {
     owned: Vec<u64>,
     /// The words of `owned` with a bit set, to clear.
     owned_words: Vec<u32>,
-    /// The current declaration's first uses of persisted terms it did not make.
-    first_uses: usize,
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
     /// Whether `local` may contain a closed term (made before `persist_closed` or before the checkpoint).
     local_has_closed: bool,
-    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
-    closed_made: usize,
 }
 
 impl Exprs {
@@ -844,10 +840,8 @@ impl Exprs {
             checkpoint: (0, 0, 0, 0),
             owned: Vec::new(),
             owned_words: Vec::new(),
-            first_uses: 0,
             closed_persisted: false,
             local_has_closed: false,
-            closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1031,11 +1025,6 @@ impl Exprs {
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
-    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
-    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
-    pub fn made_len(&self) -> usize {
-        self.nodes.len() + self.closed_made
-    }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
@@ -1173,6 +1162,25 @@ impl Exprs {
         }
     }
 
+    /// Look up a free variable node without interning it (free variables are always local).
+    #[inline]
+    pub fn find_fvar(&self, id: u32) -> Option<Expr> {
+        let n = Node::of(E::FVar(id));
+        let (tag_a, b_c) = (u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32));
+        let h = hash_packed(tag_a, b_c, n.d);
+        let entry = self.front[(h >> self.front_shift) as usize];
+        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == n.d {
+            return Some(Expr(entry.res));
+        }
+        self.local.find(h, &n, self.nodes.local()).ok().map(|idx| Expr(self.base_len + idx))
+    }
+
+    /// The id the next local node would receive.
+    #[inline]
+    pub fn next_local_id(&self) -> u32 {
+        self.base_len + self.nodes.len() as u32
+    }
+
     #[inline(always)]
     fn clear_app_front(&mut self) {
         self.app_front_misses = 0;
@@ -1301,7 +1309,6 @@ impl Exprs {
     #[inline(always)]
     fn note_persisted_use(&mut self, idx: usize) {
         if !self.own(idx) {
-            self.first_uses += 1;
             crate::units::unit(crate::units::Path::Store);
         }
     }
@@ -1312,12 +1319,6 @@ impl Exprs {
         if e.0 >= self.persist_start() {
             self.own((e.0 - self.persist_start()) as usize);
         }
-    }
-
-    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
-    /// not make.
-    pub fn made_nodes(&self) -> usize {
-        self.made_len() + self.first_uses
     }
 
     #[inline(always)]
@@ -1465,7 +1466,6 @@ impl Exprs {
                 Expr(self.base_len + idx)
             }
             Insert::PersistedApp(slot) => {
-                self.closed_made += 1;
                 let plen = self.nodes.plen();
                 assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let (f, a) = (Expr(n.a), Expr(n.b));
@@ -1494,7 +1494,6 @@ impl Exprs {
                 Expr(self.base_len + idx)
             }
             Insert::Persisted(slot) => {
-                self.closed_made += 1;
                 let plen = self.nodes.plen();
                 assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let properties = self.compute_properties(lv, &n);
@@ -1735,7 +1734,6 @@ impl Exprs {
     pub fn set_checkpoint(&mut self) {
         self.clear_front();
         self.clear_app_front();
-        self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
         self.local_has_closed = self.checkpoint.0 > 0;
     }
@@ -1744,8 +1742,6 @@ impl Exprs {
         for w in self.owned_words.drain(..) {
             self.owned[w as usize] = 0;
         }
-        self.first_uses = 0;
-        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.local_has_closed = n > 0;
         self.nodes.truncate(n);

@@ -539,14 +539,7 @@ impl<C: Core> Elab<C> {
 
     fn structural_unfold_proof_core(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let (xs, goal) = self.m.forall_telescope(ty);
-        let Some((alpha, lhs, rhs)) = self.match_eq(goal)? else { return Ok(None) };
-        // `tryURefl`.
-        let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs))).unwrap_or(false);
-        if refl {
-            let u = self.m.get_level(alpha)?;
-            let p = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
-            return Ok(Some(self.m.mk_lambda(&xs, p)?));
-        }
+        let Some((_, lhs, rhs)) = self.match_eq(goal)? else { return Ok(None) };
         // `deltaLHS`.
         let (f, args) = self.m.st_ref().app_args(lhs);
         let args = args.to_vec();

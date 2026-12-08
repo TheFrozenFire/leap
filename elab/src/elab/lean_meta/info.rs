@@ -1210,14 +1210,13 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
 /// filled in by the trees `holes` assigns. Lean's trees are the objects its elaborator made; making them anew is the
 /// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
-    let beats = rt.elab().m.heartbeats();
+    let mark = rt.elab().m.import_work_begin();
     let empty = lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?;
     let shell = Shell::of(empty.borrow().erase());
     let mctx = shell.object().downcast::<MetavarContext>().expect("MetavarContext shell");
     drop(empty);
     let r = convert_with(rt, ts, holes, mctx, Some(shell), false);
-    rt.elab().m.heartbeats();
-    lean_rt::obj::set_heartbeats(beats);
+    rt.elab().m.import_work_end(mark);
     r
 }
 

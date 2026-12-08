@@ -257,6 +257,7 @@ pub struct MetaHost<C: Core> {
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks; none for a task begun with
     /// no elaborator (one an initializer starts).
     tasks: Vec<Option<TaskMark>>,
+    const_inits: Vec<Option<crate::meta::ImportMark>>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
@@ -389,6 +390,7 @@ impl<C: Core> Drop for TaskElaboration<C> {
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
 struct TaskCalls<C: Core> {
     tasks: Vec<Option<TaskMark>>,
+    const_inits: Vec<Option<crate::meta::ImportMark>>,
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
     parsing: parser::Parsing<C>,
@@ -434,6 +436,7 @@ impl<C: Core> TaskContext<C> {
             elaboration: TaskElaboration::fork(rt),
             calls: TaskCalls {
                 tasks: Vec::new(),
+                const_inits: Vec::new(),
                 core_depth: h.core_depth,
                 simp_runs: Vec::new(),
                 parsing: Default::default(),
@@ -502,7 +505,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+        fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
@@ -576,6 +579,21 @@ impl<C: Core> Host for MetaHost<C> {
     /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
     /// task's copy's.
     /// A task begun with no elaborator (the runtime's initializers, a program's before its `main`) has none of these.
+    fn constant_init_begin(rt: &mut Rt<Self>) {
+        let mark = rt.host.has_elab().then(|| rt.elab().m.import_work_begin());
+        rt.host.const_inits.push(mark);
+    }
+    fn constant_init_end(rt: &mut Rt<Self>) {
+        if let Some(mark) = rt.host.const_inits.pop().expect("constant init began") {
+            rt.elab().m.import_work_end(mark);
+        }
+    }
+    fn heartbeats(rt: &mut Rt<Self>) -> u64 {
+        if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() }
+    }
+    fn set_heartbeats(rt: &mut Rt<Self>, n: u64) {
+        if rt.host.has_elab() { rt.elab().m.set_heartbeats(n); } else { lean_rt::obj::set_heartbeats(n); }
+    }
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         if !rt.host.has_elab() {
             rt.host.tasks.push(None);
@@ -613,35 +631,38 @@ impl<C: Core> Host for MetaHost<C> {
     /// Lean's interpreter finds a function's IR in the environment it runs in: an `evalConst`'s, else the current
     /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
-        let env = match rt.host.eval_envs.last() {
-            Some(env) => env.clone(),
-            // No module is being elaborated (the runtime's initializers).
-            None if !rt.host.has_elab() => return Ok(false),
-            None => {
-                let module = rt.elab().module;
-                env::environment(rt, module)?
+        let work = |rt: &mut Rt<Self>| -> lean_rt::interp::R<bool> {
+            let env = match rt.host.eval_envs.last() {
+                Some(env) => env.clone(),
+                // No module is being elaborated (the runtime's initializers).
+                None if !rt.host.has_elab() => return Ok(false),
+                None => {
+                    let module = rt.elab().module;
+                    env::environment(rt, module)?
+                }
+            };
+            let n = rt.fns[f as usize].name.to_owned();
+            let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())])?;
+            // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
+            // an earlier module's initializers registered in the build's process, which its later modules call.
+            let found = !d.borrow().is_scalar();
+            let decl = if !found {
+                match env::build_ir_decl(rt, rt.fns[f as usize].name.erase()) {
+                    Some(decl) => decl,
+                    None => return Ok(false),
+                }
+            } else {
+                d.borrow().field(0).to_owned().persist()
+            };
+            let ir = decl.downcast::<lean_rt::views::IrDecl>().map_err(Trap)?;
+            rt.add_ir_decl(ir);
+            rt.refuse_signature_errors();
+            if found {
+                rt.host.exts.resolved_ir.insert(f, decl.addr());
             }
+            Ok(true)
         };
-        let n = rt.fns[f as usize].name.to_owned();
-        let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())])?;
-        // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
-        // an earlier module's initializers registered in the build's process, which its later modules call.
-        let found = !d.borrow().is_scalar();
-        let decl = if !found {
-            match env::build_ir_decl(rt, rt.fns[f as usize].name.erase()) {
-                Some(decl) => decl,
-                None => return Ok(false),
-            }
-        } else {
-            d.borrow().field(0).to_owned().persist()
-        };
-        let ir = decl.downcast::<lean_rt::views::IrDecl>().map_err(Trap)?;
-        rt.add_ir_decl(ir);
-        rt.refuse_signature_errors();
-        if found {
-            rt.host.exts.resolved_ir.insert(f, decl.addr());
-        }
-        Ok(true)
+        if rt.host.has_elab() { env::import_work(rt, work) } else { work(rt) }
     }
     #[inline(always)]
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> lean_rt::interp::R<usize> {
@@ -1840,6 +1861,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         record_exts: None,
         adds_native: None,
         tasks: Vec::new(),
+        const_inits: Vec::new(),
         realization_snapshots: FxHashMap::default(),
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),

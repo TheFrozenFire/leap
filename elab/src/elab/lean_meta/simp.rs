@@ -5,7 +5,7 @@
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
 #![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
-use super::handles::{expr, to_expr};
+use super::handles::to_expr;
 use super::syntax::native_name_ref;
 use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
@@ -301,6 +301,19 @@ fn bases<C: Core, A: lean_rt::verified::Shape, B: lean_rt::verified::Shape, S: l
     for (n, ext) in hashmap_entries(m.borrow()) {
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n.to_owned(), s));
+        }
+    }
+    Ok(v)
+}
+
+/// The built states of all simp sets exported to native indices (`Leap.simpSets`), including `grind` and `norm_cast`.
+fn simp_bases<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Bases<lean::MetaSimpTheorems>> {
+    let sets = lean_rt::calls::simp_sets(rt, Erased)?;
+    let sets = super::io_value(rt, sets, "Leap.simpSets")?;
+    let mut v = Vec::new();
+    for pair in sets.borrow().iter() {
+        if let Some(s) = scoped_state(rt, pair.snd(), env)? {
+            v.push((pair.fst().to_owned(), s));
         }
     }
     Ok(v)
@@ -612,7 +625,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     {
         cb.clone()
     } else {
-        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
+        let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
         rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
         rt.host.simp_closest_cache.clear();
         built
@@ -644,6 +657,28 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
                 rt.elab().add_set_state(&mut ctx, n);
+                // `Leap.localSimpRecords` omits `SimpUnfold` when `SimpUnfoldThms` is present for the same declaration;
+                // mirror any such local `unfold_thms` key that is actually in Lean's `t.to_unfold()`.
+                let candidates: Vec<(Name, u64)> = {
+                    let m = &rt.elab().m;
+                    let names = &m.st_ref().names;
+                    m.info().simp_data.get(&n)
+                        .map(|s| {
+                            s.unfold_thms.keys().copied()
+                                .filter(|u| !ctx.unfold.contains(u))
+                                .map(|u| (u, names.lean_hash(u)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                if !candidates.is_empty() {
+                    let to_unfold = t.to_unfold();
+                    for (u, h) in candidates {
+                        if phm_find(to_unfold, h, |k: Ref<'_, lean::Name>| Ok::<_, ()>(native_name_ref(&mut rt.host, k) == u)).unwrap_or(None).is_some() {
+                            ctx.unfold.insert(u);
+                        }
+                    }
+                }
             } else if !(phm_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
                 return Err(format!("simp set {} with no native index", rt.elab().m.st_ref().names.display(n)));
             }

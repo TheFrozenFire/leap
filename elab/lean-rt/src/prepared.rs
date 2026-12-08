@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 use crate::interp::{Host, Kind, Rt};
 use crate::ir::*;
-use crate::native::{decode_name_obj, encode_name};
+use crate::native::encode_name;
 use crate::prog::*;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -384,10 +384,6 @@ impl<H: Host> Rt<H> {
 
     /// The function of an encoded name, registered if it is new.
     fn fun_by_encoded(&mut self, p: &[u8]) -> u32 {
-        let n = decode_name_obj(p);
-        match self.find_name(n.borrow()) {
-            Some(f) => f,
-            None => self.fun_id_of(n.borrow()),
-        }
+        self.fun_id_encoded(p)
     }
 }

@@ -158,10 +158,15 @@ pub(super) fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Leve
 /// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
 /// metavariable.
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: E) -> R<bool> {
-    if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+    let native = if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        Some(crate::expr::Expr((k >> 32) as u32))
+    } else {
+        super::super::lazy_value::type_term(&mut rt.host, root.erase())
+    };
+    if let Some(root_expr) = native {
         let st = rt.elab().m.st_ref();
         let mut seen = FxHashSet::default();
-        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![crate::expr::Expr((k >> 32) as u32)];
+        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![root_expr];
         while let Some(e) = todo.pop() {
             if !seen.insert(e) { continue; }
             match st.get(e) {

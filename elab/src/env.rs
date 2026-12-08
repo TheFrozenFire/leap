@@ -220,6 +220,11 @@ pub struct Store {
     /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
     /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
     pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
+    /// Roots that currently have at least one alias, mapped to a lower bound on `Expr.0` for any node containing
+    /// that root or any of its aliases.
+    pub aliased_roots: rustc_hash::FxHashMap<u32, u32>,
+    /// Monotonic version incremented whenever `fvar_alias` changes.
+    pub fvar_alias_ver: u64,
 }
 
 impl Store {
@@ -242,6 +247,36 @@ impl Store {
         x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
     }
 
+    /// Record that `alias` stands for `root` and maintain `aliased_roots`.
+    pub fn add_fvar_alias(&mut self, alias: u32, root: u32) {
+        self.fvar_alias.insert(alias, root);
+        let next = self.ex.next_local_id();
+        let e_root = self.ex.find_fvar(root).map_or(next, |e| e.0);
+        let e_alias = self.ex.find_fvar(alias).map_or(next, |e| e.0);
+        let lo = e_root.min(e_alias);
+        self.aliased_roots.entry(root).and_modify(|m| *m = (*m).min(lo)).or_insert(lo);
+        self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
+    }
+    /// Clear all free-variable aliases and their root bounds.
+    pub fn clear_fvar_aliases(&mut self) {
+        if !self.fvar_alias.is_empty() {
+            crate::shared::clear_map(&mut self.fvar_alias);
+            crate::shared::clear_map(&mut self.aliased_roots);
+            self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
+        }
+    }
+    /// A lower bound on `Expr.0` for any node structurally containing `x` or an alias of `x`.
+    /// Returns `u32::MAX` when no existing node can contain `x` (or any alias of it).
+    #[inline]
+    pub fn fvar_lower_bound(&self, x: u32) -> u32 {
+        if !self.fvar_alias.is_empty() {
+            let root = self.fvar_root(x);
+            if let Some(&lo) = self.aliased_roots.get(&root) {
+                return lo;
+            }
+        }
+        self.ex.find_fvar(x).map_or(u32::MAX, |e| e.0)
+    }
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
@@ -254,7 +289,7 @@ impl Store {
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
         let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
-        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
+        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }
     }
 }
 
@@ -271,34 +306,40 @@ impl MapPool {
         c
     }
     pub fn give(&mut self, c: Box<TCache>) {
-        self.free.push(c);
+        if c.slots.len() <= 1 << TCACHE_KEEP_BITS {
+            self.free.push(c);
+        }
     }
 }
 
-const TCACHE_BITS: u32 = 16;
-/// The bits of a new traversal cache, which grows fourfold up to [`TCACHE_BITS`] once one traversal took more entries
-/// than it has slots, so that a pool of caches for small traversals keeps to a few pages.
+/// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
+/// memory afterwards.
+const TCACHE_KEEP_BITS: u32 = 14;
+/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
 const TCACHE_MIN_BITS: u32 = 10;
 
-/// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
+/// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
-/// entries, and a collision replaces the old entry.
+/// entries. The memo is exact: it keeps every entry of the current traversal, so that what a traversal visits, and
+/// the units it counts, depend on the term alone, not on term numbering or earlier traversals (ideas/heartbeats.md,
+/// rule 6). It grows when a key's probe runs past [`TCACHE_PROBE`] slots.
 pub struct TCache {
     slots: Box<[(u64, u32, u32)]>,
     shift: u32,
-    puts: usize,
     generation: u32,
     /// Level lists already substituted in this traversal (universe instantiation).
     pub lists: Vec<(u32, u32)>,
 }
 
+/// The slots a key's probe may take before the cache grows.
+const TCACHE_PROBE: usize = 8;
+
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, puts: 0, generation: 0, lists: Vec::new() })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
         self.lists.clear();
-        self.puts = 0;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));
@@ -313,22 +354,77 @@ impl TCache {
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
         crate::units::unit(crate::units::Path::Traverse);
         let key = (e.0 as u64) | (off as u64) << 32;
-        let (k, v, g) = self.slots[self.slot(key)];
-        (g == self.generation && k == key).then_some(Expr(v))
+        let i = self.slot(key);
+        let (k, v, g) = self.slots[i];
+        if g != self.generation {
+            return None;
+        }
+        if k == key {
+            return Some(Expr(v));
+        }
+        self.get_after(i, key)
+    }
+    /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
+    #[inline(never)]
+    fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
+        let mask = self.slots.len() - 1;
+        for _ in 1..TCACHE_PROBE {
+            i = (i + 1) & mask;
+            let (k, v, g) = self.slots[i];
+            if g != self.generation {
+                return None;
+            }
+            if k == key {
+                return Some(Expr(v));
+            }
+        }
+        None
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
-        self.puts += 1;
-        if self.puts > self.slots.len() && self.shift > 64 - TCACHE_BITS {
-            // Entries of the current traversal are dropped: a cache only.
-            let bits = (64 - self.shift + 2).min(TCACHE_BITS);
-            self.slots = vec![(0, 0, 0); 1 << bits].into_boxed_slice();
-            self.shift = 64 - bits;
-            self.puts = 0;
-        }
         let key = (e.0 as u64) | (off as u64) << 32;
-        let slot = self.slot(key);
-        self.slots[slot] = (key, r.0, self.generation);
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, r.0, self.generation);
+        } else {
+            self.put_after(i, key, r.0);
+        }
+    }
+    /// [`TCache::put`] past a first slot that holds another key: the next free slot within the probe's reach, else
+    /// the cache grows.
+    #[inline(never)]
+    fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
+        let mask = self.slots.len() - 1;
+        for _ in 1..TCACHE_PROBE {
+            i = (i + 1) & mask;
+            let (k, _, g) = self.slots[i];
+            if g != self.generation || k == key {
+                self.slots[i] = (key, v, self.generation);
+                return;
+            }
+        }
+        self.grow();
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, v, self.generation);
+        } else {
+            self.put_after(i, key, v);
+        }
+    }
+    #[inline(never)]
+    fn grow(&mut self) {
+        let bits = 64 - self.shift + 2;
+        let old = std::mem::replace(&mut self.slots, vec![(0, 0, 0); 1 << bits].into_boxed_slice());
+        self.shift = 64 - bits;
+        let generation = self.generation;
+        self.generation = 1;
+        for (k, v, g) in old.iter().copied() {
+            if g == generation {
+                self.put(Expr(k as u32), (k >> 32) as u32, Expr(v));
+            }
+        }
     }
 }
 
@@ -1828,7 +1924,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
-    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }, consts)
 }
 
 /// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
@@ -2227,7 +2323,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
         structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
-    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
+    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }, env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).

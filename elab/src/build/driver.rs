@@ -1216,7 +1216,6 @@ fn command_status(errors: &[String]) -> &'static str {
 /// (`command_status`).
 fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
-    let (nodes, charged) = m.heartbeat_sources();
     let [meta_native, meta_ir] = meta_instructions();
     let units = crate::units::PATHS.iter().zip(crate::units::by_path())
         .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
@@ -1227,7 +1226,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     };
     let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
+        meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
         crate::instr::count(), crate::instr::raw());
 }
 
@@ -3293,7 +3292,7 @@ mod tests {
 
     fn store() -> Store {
         let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(Base::default(), Vec::new(), Vec::new(), Vec::new()),
-            pool: MapPool::default(), fvar_alias: Default::default() };
+            pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 };
         st.set_checkpoint();
         st
     }

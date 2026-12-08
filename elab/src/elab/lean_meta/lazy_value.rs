@@ -63,12 +63,12 @@ pub(in crate::elab::lean_meta) struct LazyValues {
 pub(in crate::elab::lean_meta) fn make<C: Core>(h: &mut H<C>, (m, node): (u32, u32), kind: usize) -> Obj {
     h.exts.lazy_values.made[kind] += 1;
     let artifact_id = h.elab_ref().m.env().mapped_module(m).artifact_id();
-    Obj::<External<LazyValue>>::new_persistent(LazyValue {
+    handles::uncounted(|| Obj::<External<LazyValue>>::new_persistent(LazyValue {
         source: (m, node),
         artifact_id,
         kind: kind as u8,
         built: Default::default(),
-    }).to_owned().erase()
+    }).to_owned().erase())
 }
 
 /// The index of this runtime's mapped module of the root's artifact: the one it was made with when that is still it,
@@ -153,33 +153,39 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
             if let Some(&b) = rt.host.exts.foreign_lazy_types.get(&addr) {
                 return Ok(b);
             }
+            return super::env::import_work(rt, |rt| {
+                let e = decode(&mut rt.host, l);
+                let b = handles::term(&mut rt.host, e).erase().persist();
+                rt.host.exts.foreign_lazy_types.insert(addr, b);
+                Ok(b)
+            });
+        }
+        return super::env::import_work(rt, |rt| {
             let e = decode(&mut rt.host, l);
-            let b = handles::term(&mut rt.host, e).erase().persist();
+            let mut handle = Some(handles::term(&mut rt.host, e).erase());
+            let &(cached_owner, b) = l.built.get_or_init(|| (owner, handle.take().expect("a handle").persist()));
+            if cached_owner == owner {
+                return Ok(b);
+            }
+            let b = handle.take().unwrap_or_else(|| handles::term(&mut rt.host, e).erase()).persist();
             rt.host.exts.foreign_lazy_types.insert(addr, b);
-            return Ok(b);
-        }
-        let e = decode(&mut rt.host, l);
-        let mut handle = Some(handles::term(&mut rt.host, e).erase());
-        let &(cached_owner, b) = l.built.get_or_init(|| (owner, handle.take().expect("a handle").persist()));
-        if cached_owner == owner {
-            return Ok(b);
-        }
-        let b = handle.take().unwrap_or_else(|| handles::term(&mut rt.host, e).erase()).persist();
-        rt.host.exts.foreign_lazy_types.insert(addr, b);
-        return Ok(b);
+            Ok(b)
+        });
     }
     if let Some(&(_, b)) = l.built.get() {
         return Ok(b);
     }
-    let e = decode(&mut rt.host, l);
-    let mut graph = Some(genuine(rt, e)?);
-    // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
-    // meanwhile, stays owned and is dropped here.
-    let &(_, b) = l.built.get_or_init(|| (0, graph.take().expect("a graph").persist()));
-    if graph.is_none() {
-        rt.host.exts.lazy_values.built[l.kind as usize] += 1;
-    }
-    Ok(b)
+    super::env::import_work(rt, |rt| {
+        let e = decode(&mut rt.host, l);
+        let mut graph = Some(genuine(rt, e)?);
+        // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
+        // meanwhile, stays owned and is dropped here.
+        let &(_, b) = l.built.get_or_init(|| (0, graph.take().expect("a graph").persist()));
+        if graph.is_none() {
+            rt.host.exts.lazy_values.built[l.kind as usize] += 1;
+        }
+        Ok(b)
+    })
 }
 
 /// Lean's own object of the closed store term `e`, built with Lean's constructors, so its `Expr.data` is Lean's. The

@@ -671,6 +671,7 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
                 return Ok(false);
             }
         }
+        crate::units::unit(crate::units::Path::Eqv);
         steps += 1;
         if steps >= 16 {
             let set = seen.get_or_insert_with(FxHashSet::default);

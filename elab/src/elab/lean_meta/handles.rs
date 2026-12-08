@@ -176,7 +176,7 @@ pub struct Handles {
     images: ImageRanges,
     /// Recent applications of two engine terms, each with the slot of its result's handle in the local or lasting
     /// table. Clear these rows before removing or replacing those handles.
-    applications: Option<Box<[Application; 256]>>,
+    applications: FxHashMap<(u32, u32), usize>,
     /// The slots of handles by store id: lasting terms', the declaration's terms' (with [`LOCAL`] set). A lasting id
     /// whose term two handles persisted to has the newer one's.
     lasting: FxHashMap<u32, usize>,
@@ -253,20 +253,6 @@ pub struct Handles {
     pub level_data_fn: u32,
 }
 
-#[derive(Clone, Copy)]
-struct Application {
-    fun: u32,
-    arg: u32,
-    persisted: usize,
-    result: usize,
-}
-
-impl Default for Application {
-    fn default() -> Self {
-        Self { fun: 0, arg: 0, persisted: 0, result: usize::MAX }
-    }
-}
-
 #[derive(Clone, Default)]
 struct Aliases {
     exprs: FxHashMap<u32, u32>,
@@ -315,8 +301,8 @@ impl Handles {
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
-        self.applications = None;
-        other.applications = None;
+        self.applications.clear();
+        other.applications.clear();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
@@ -436,7 +422,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
         // Drop host tables that may hold references to local handles before retiring them.
@@ -575,7 +561,7 @@ impl Handles {
         }
     }
     fn collect_unused(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).filter(|&&d| d & LOCAL != 0).map(|&d| d & !LOCAL)
             .filter(|&i| self.local_handle(i).is_some_and(|(_, entry)| entry.is_unused())).collect();
@@ -634,7 +620,7 @@ impl Handles {
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         self.release_retired();
         // The declaration's ids of terms made lasting (`make_lasting`) still find their handles.
@@ -698,7 +684,7 @@ impl Handles {
     /// Index lasting slot `slot`, the handle of `id`.
     fn cache_lasting(&mut self, kind: usize, id: u32, slot: usize) {
         if kind == K_EXPR {
-            if self.lasting.insert(id, slot).is_some() { self.applications = None; }
+            if self.lasting.insert(id, slot).is_some() { self.applications.clear(); }
         } else {
             self.lasting_lv.insert(id, slot);
         }
@@ -836,7 +822,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             let l = retain_lmvars(h, Level(id), &mut retained);
             h.elab_held().m.st().lv.persist(l).expect("the persistent segment is full").0
         };
-        h.hs.applications = None;
+        h.hs.applications.clear();
         // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
         let word = handle_word(k, h.hs.owner, t, id);
         let slot = h.hs.new_slot(true, id, t as usize,
@@ -1174,16 +1160,10 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
         }
         if fk == K_EXPR && ak == K_EXPR {
             let (f_id, a_id) = ((fk_full >> 32) as u32, (ak_full >> 32) as u32);
-            let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
-            // Persisting a local application can change the result of interning the same pair.
-            let persisted = rt.elab().m.st_ref().ex.persisted_len();
-            let d = if let Some(rows) = rt.host.hs.applications.as_deref()
-                && let row = rows[i]
-                && row.result != usize::MAX && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
-            {
-                row.result
+            let d = if let Some(&result) = rt.host.hs.applications.get(&(f_id, a_id)) {
+                result
             } else {
-                app_miss(rt, f_id, a_id, i, persisted)
+                app_miss(rt, f_id, a_id)
             };
             let out = rt.host.hs.handle(d).to_owned();
             drop((f, a));
@@ -1194,11 +1174,13 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
 }
 
 #[inline(never)]
-fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32, i: usize, persisted: usize) -> usize {
+fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32) -> usize {
     let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
     let d = term_slot(&mut rt.host, value);
-    let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
-    rows[i] = Application { fun: f_id, arg: a_id, persisted, result: d };
+    if rt.host.hs.applications.len() >= 16384 {
+        rt.host.hs.applications.clear();
+    }
+    rt.host.hs.applications.insert((f_id, a_id), d);
     d
 }
 

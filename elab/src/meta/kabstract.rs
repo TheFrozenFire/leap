@@ -127,31 +127,31 @@ impl Meta {
             E::App(f, a) => {
                 let f2 = self.kabs_go(f, off, k)?;
                 let a2 = self.kabs_go(a, off, k)?;
-                self.st.app(f2, a2)
+                if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }
             E::Proj(s, i, b) => {
                 let b2 = self.kabs_go(b, off, k)?;
-                self.st.mk(E::Proj(s, i, b2))
+                if b2 == b { e } else { self.st.mk(E::Proj(s, i, b2)) }
             }
             E::MData(kv, b) => {
                 let b2 = self.kabs_go(b, off, k)?;
-                self.st.mk(E::MData(kv, b2))
+                if b2 == b { e } else { self.st.mk(E::MData(kv, b2)) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.kabs_go(t, off, k)?;
                 let v2 = self.kabs_go(v, off, k)?;
                 let b2 = self.kabs_go(b, off + 1, k)?;
-                self.st.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Lam(x, bi, d, b) => {
                 let d2 = self.kabs_go(d, off, k)?;
                 let b2 = self.kabs_go(b, off + 1, k)?;
-                self.st.lam(x, bi, d2, b2)
+                if d2 == d && b2 == b { e } else { self.st.lam(x, bi, d2, b2) }
             }
             E::Pi(x, bi, d, b) => {
                 let d2 = self.kabs_go(d, off, k)?;
                 let b2 = self.kabs_go(b, off + 1, k)?;
-                self.st.pi(x, bi, d2, b2)
+                if d2 == d && b2 == b { e } else { self.st.pi(x, bi, d2, b2) }
             }
             _ => e,
         };
