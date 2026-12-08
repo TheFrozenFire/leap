@@ -2530,14 +2530,26 @@ mod tests {
     #[test]
     fn declaration_end_keeps_referenced_handles_dead_until_their_owner_releases_them() {
         let mut h = Handles::default();
-        let handle = local(&mut h, K_EXPR, 1);
+        let fieldless = local(&mut h, K_EXPR, 1);
+        let with_field = local(&mut h, K_EXPR, 2);
+        let field = Obj::string("projected");
+        let slot = match kind_of(with_field.borrow()) {
+            Some((_, HandleSlot::Local(i))) => i | LOCAL,
+            other => panic!("expected local handle, got {other:?}"),
+        };
+        h.entry_mut(slot).set_field(0, field.clone());
         h.end_declaration();
-        assert!(live(handle.borrow()).is_err());
-        // The caller's reference and the retired entry's, until the caller lets it go.
-        assert_eq!(handle.borrow().ref_count(), 2);
-        drop(handle);
+        assert!(live(fieldless.borrow()).is_err());
+        // A fieldless dead handle carries no borrowed fields, so only the caller's reference stays.
+        assert_eq!(fieldless.borrow().ref_count(), 1);
+        assert!(live(with_field.borrow()).is_err());
+        // A dead handle with projected fields stays retired until the caller lets it go.
+        assert_eq!(with_field.borrow().ref_count(), 2);
+        assert_eq!(field.borrow().ref_count(), 2);
+        drop((fieldless, with_field));
         h.release_retired();
         assert!(h.retired.is_empty());
+        assert_eq!(field.borrow().ref_count(), 1);
     }
 
     /// Lean's own object for `o`, its handles replaced by their constructors' objects, the same for the same object.
