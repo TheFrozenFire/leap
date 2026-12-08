@@ -1286,15 +1286,16 @@ mod tests {
         // (`self.name_keys[idx]`) lookup path for both existing frozen names and newly interned tail names.
         let (snap, lease) = compact.snapshot_for_checking();
         assert!(compact.name_keys().unfrozen_tail().is_empty());
-        assert_eq!(reference.str_name_in(0, "p_0", &mut buf_r, false), compact.str_name_in(0, "p_0", &mut buf_c, false));
-        assert_eq!(reference.num_name_in(0, BigUint::from(0u32), &mut buf_r, false), compact.num_name_in(0, BigUint::from(0u32), &mut buf_c, false));
-        for i in 1200u32..1400 {
-            let pre = if i % 2 == 0 { 0 } else { i - 1 };
+        assert_eq!(reference.str_name_in(0, "a.b 0", &mut buf_r, false), compact.str_name_in(0, "a.b 0", &mut buf_c, false));
+        assert_eq!(reference.num_name_in(0, BigUint::from(u64::MAX), &mut buf_r, false), compact.num_name_in(0, BigUint::from(u64::MAX), &mut buf_c, false));
+        for i in 0u32..200 {
+            let pre = prefixes[i as usize % prefixes.len()];
             let part = format!("post_freeze_{i}");
             let r = reference.str_name_in(pre, &part, &mut buf_r, false);
             let c = compact.str_name_in(pre, &part, &mut buf_c, false);
             assert_eq!(r, c);
             assert_eq!(compact.str_name_in(pre, &part, &mut buf_c, false), c);
+            prefixes.push(r);
             let nr = reference.num_name_in(pre, BigUint::from(i), &mut buf_r, false);
             let nc = compact.num_name_in(pre, BigUint::from(i), &mut buf_c, false);
             assert_eq!(nr, nc);
