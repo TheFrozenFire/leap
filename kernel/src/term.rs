@@ -5,8 +5,10 @@ use crate::arena::{Arena, Interner};
 use rustc_hash::FxHashMap;
 
 pub type Expr = u32;
+#[cfg(test)]
+pub(crate) use crate::scope_backend::Meta;
 pub(crate) use crate::scope_backend::{
-    ALL_VARIABLES, Meta, NodeView, PackedNode, StorageCheckpoint,
+    ALL_VARIABLES, NodeView, PackedNode, StorageCheckpoint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,10 +130,8 @@ pub(crate) struct TermsLease {
 impl Terms {
     /// The frozen prefix of this fork, read while the fork is lent mutably (`check::check_declaration`).
     pub(crate) fn frozen(&self) -> Frozen {
-        Frozen {
-            packed: self.scope.packed.shared_base(),
-            extra: self.scope.extra.shared_base(),
-        }
+        let (packed, extra) = self.scope.frozen_bases();
+        Frozen { packed, extra }
     }
     /// Whether forks of this store are outstanding.
     pub(crate) fn leased(&self) -> bool {

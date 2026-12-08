@@ -65,6 +65,7 @@ pub fn same_indices(a: &[u32], b: &[u32]) -> bool {
     true
 }
 
+#[allow(dead_code)]
 pub fn same(a: &Node, b: &Node) -> bool {
     match (a, b) {
         (Node::Bound(a), Node::Bound(b))

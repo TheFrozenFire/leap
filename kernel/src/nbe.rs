@@ -16,7 +16,7 @@
 //! are fully inferred and compared, and iota and quotient reduction on families
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
-use crate::scope_backend::{MaskTag, PackedKind, WIDE_BIT};
+use crate::scope_backend::PackedKind;
 use crate::table::{Lossy, Probe, Table, pack};
 use crate::native::Op;
 use crate::{
@@ -981,13 +981,8 @@ pub(crate) struct Engine<'a> {
 /// terms and the environment keep the engine's lifetime `'a`.
 #[cold]
 #[inline(never)]
-fn mask_slow(t: &Terms, e: Expr) -> u64 {
-    let p = t.scope.packed[e as usize];
-    match p.decode_meta_tag() {
-        MaskTag::Inline(u) => u64::from(u),
-        MaskTag::AllShort | MaskTag::WideBound(_) => ALL_VARIABLES,
-        MaskTag::WideMask(idx) => t.scope.wide_masks[idx],
-    }
+fn mask_slow(t: &Terms, p: PackedNode) -> u64 {
+    t.scope.mask_from_packed(p)
 }
 
 #[derive(Clone, Copy)]
@@ -1022,24 +1017,24 @@ impl<'v, 'a> View<'v, 'a> {
         let mut e = self.decl(n).ok()?.ty;
         for _ in 0..binders {
             let p = self.packed(e);
-            if p.kind != PackedKind::Pi {
+            if p.kind() != PackedKind::Pi {
                 return None;
             }
-            e = p.b;
+            e = p.binary().1;
         }
         if domain {
             let p = self.packed(e);
-            if p.kind != PackedKind::Pi {
+            if p.kind() != PackedKind::Pi {
                 return None;
             }
-            e = p.a;
+            e = p.binary().0;
         }
         loop {
             let p = self.packed(e);
-            if p.kind != PackedKind::App {
-                return (p.kind == PackedKind::Const).then_some(p.a);
+            if p.kind() != PackedKind::App {
+                return (p.kind() == PackedKind::Const).then_some(p.unary());
             }
-            e = p.a;
+            e = p.binary().0;
         }
     }
 
@@ -1223,7 +1218,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn packed(self, e: Expr) -> &'v PackedNode {
         match self.packed.get(e as usize) {
             Some(p) => p,
-            None => &self.t.scope.packed[e as usize],
+            None => self.t.scope.packed_ref(e),
         }
     }
 
@@ -1231,7 +1226,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn extra(self, idx: u32) -> [u32; 2] {
         match self.extra.get(idx as usize) {
             Some(&pair) => pair,
-            None => self.t.scope.extra[idx as usize],
+            None => self.t.scope.extra_pair(idx),
         }
     }
 
@@ -1244,38 +1239,19 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline(always)]
     fn mask(self, e: Expr) -> u64 {
-        let u = self.packed(e).u;
-        if (u & WIDE_BIT) == 0 {
-            u64::from(u)
-        } else if u == crate::scope_backend::U_ALL {
+        let p = *self.packed(e);
+        if let Some(m) = p.inline_mask() {
+            u64::from(m)
+        } else if p.is_all_short() {
             ALL_VARIABLES
         } else {
-            mask_slow(self.t, e)
+            mask_slow(self.t, p)
         }
     }
 
     #[inline(always)]
     fn view_node(self, e: Expr) -> NodeView {
-        let p = self.packed(e);
-        match p.kind {
-            PackedKind::Bound => NodeView::Bound(p.a),
-            PackedKind::Free => NodeView::Free(p.a),
-            PackedKind::Sort => NodeView::Sort(p.a),
-            PackedKind::Const => NodeView::Const(p.a, p.b == 0),
-            PackedKind::App => NodeView::App(p.a, p.b),
-            PackedKind::Lam => NodeView::Lam(p.a, p.b),
-            PackedKind::Pi => NodeView::Pi(p.a, p.b),
-            PackedKind::Let => {
-                let [v, b] = self.extra(p.b);
-                NodeView::Let(p.a, v, b)
-            }
-            PackedKind::Proj => {
-                let [n, i] = self.extra(p.b);
-                NodeView::Proj(n, i, p.a)
-            }
-            PackedKind::Nat => NodeView::Nat,
-            PackedKind::Str => NodeView::Str,
-        }
+        self.packed(e).decode_view(|idx| self.extra(idx))
     }
 
     /// The universe arguments of constant `e`.
@@ -1285,7 +1261,7 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn str_literal(self, e: Expr) -> &'v str {
-        self.t.str_literal_at(self.packed(e).a)
+        self.t.str_literal_at(self.packed(e).unary())
     }
 
     #[cfg(test)]
@@ -1307,23 +1283,25 @@ impl<'v, 'a> View<'v, 'a> {
     ) -> (Expr, &'b [Expr]) {
         loop {
             let p = self.packed(e);
-            if p.kind != PackedKind::App {
+            if p.kind() != PackedKind::App {
                 return (e, &buf[..n]);
             }
+            let (f, a) = p.binary();
             if n == SPINE {
                 spill.extend_from_slice(buf);
                 loop {
                     let p = self.packed(e);
-                    if p.kind != PackedKind::App {
+                    if p.kind() != PackedKind::App {
                         return (e, spill);
                     }
-                    spill.push(p.b);
-                    e = p.a;
+                    let (f, a) = p.binary();
+                    spill.push(a);
+                    e = f;
                 }
             }
-            buf[n] = p.b;
+            buf[n] = a;
             n += 1;
-            e = p.a;
+            e = f;
         }
     }
 
@@ -1475,15 +1453,15 @@ impl<'v, 'a> View<'v, 'a> {
     #[inline(always)]
     fn is_eager_argument(self, a: Expr) -> bool {
         let p = self.packed(a);
-        if p.kind != PackedKind::App {
+        if p.kind() != PackedKind::App {
             return false;
         }
-        let pf = self.packed(p.a);
-        if pf.kind != PackedKind::App {
+        let pf = self.packed(p.binary().0);
+        if pf.kind() != PackedKind::App {
             return false;
         }
-        let ph = self.packed(pf.a);
-        ph.kind == PackedKind::Const && Some(ph.a) == self.known.eager_reduce
+        let ph = self.packed(pf.binary().0);
+        ph.kind() == PackedKind::Const && Some(ph.unary()) == self.known.eager_reduce
     }
 
     /// Whether `v` is a nonzero literal or `Nat.succ` applied to one argument.
@@ -2043,7 +2021,7 @@ impl<'a> Engine<'a> {
         }
         self.exact_vars(e);
         let vars = self.s.exact_vars.get(&e).expect("cached variable set");
-        if self.view().packed(e).rng <= 64 {
+        if self.view().packed(e).short_bound() <= 64 {
             let mut mask = 0;
             let mut i = 0;
             while i < vars.len() {
@@ -2473,8 +2451,8 @@ impl<'a> Engine<'a> {
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let p = self.view().packed(e);
-        match p.kind {
-            PackedKind::Bound => self.view().lookup(env, p.a),
+        match p.kind() {
+            PackedKind::Bound => self.view().lookup(env, p.unary()),
             PackedKind::App
             | PackedKind::Lam
             | PackedKind::Pi
@@ -2487,13 +2465,13 @@ impl<'a> Engine<'a> {
     #[inline(never)]
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let p = self.view().packed(e);
-        match p.kind {
+        match p.kind() {
             PackedKind::Free => {
-                let i = p.a;
+                let i = p.unary();
                 self.local(i)
             }
             PackedKind::Sort => {
-                let l = p.a;
+                let l = p.unary();
                 if l == 0 {
                     if self.s.prop_val != UNUSED {
                         return Ok(self.s.prop_val);
@@ -2515,7 +2493,7 @@ impl<'a> Engine<'a> {
                 Ok(v)
             }
             PackedKind::Const => {
-                let (n, empty) = (p.a, p.b == 0);
+                let (n, empty) = (p.unary(), p.const_empty_levels());
                 if empty {
                     return Ok(self.constant(n, List(0)));
                 }
@@ -2547,56 +2525,44 @@ impl<'a> Engine<'a> {
     #[cfg(test)]
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let (rng, u) = {
-            let p = self.view().packed(e);
-            (p.rng, p.u)
-        };
-        self.fast_key_env_inline(env, e, rng, u)
+        let p = *self.view().packed(e);
+        self.fast_key_env_inline(env, e, p)
     }
 
     #[inline(always)]
-    fn fast_key_env_inline(&mut self, env: EnvId, e: Expr, rng: u16, u: u32) -> Result<EnvId> {
-        if rng == 0 {
+    fn fast_key_env_inline(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<EnvId> {
+        if p.short_bound() == 0 {
             Ok(self.view().root_of(env))
-        } else if (u & WIDE_BIT) == 0 {
-            self.masked_key(env, u64::from(u))
+        } else if let Some(mask) = p.inline_mask() {
+            self.masked_key(env, u64::from(mask))
         } else {
-            self.fast_key_env_slow(env, e)
+            self.fast_key_env_slow(env, e, p)
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn fast_key_env_slow(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let p = *self.view().packed(e);
-        match p.decode_meta_tag() {
-            MaskTag::Inline(u) => self.masked_key(env, u64::from(u)),
-            MaskTag::WideMask(idx) => {
-                let mask = self.t.scope.wide_masks[idx];
-                self.masked_key(env, mask)
-            }
-            MaskTag::AllShort | MaskTag::WideBound(_) => {
-                let loose = match p.decode_meta_tag() {
-                    MaskTag::WideBound(idx) => self.t.scope.wide_masks[idx],
-                    _ => u64::from(p.rng),
-                };
-                let node = self.s.envs[env.0 as usize];
-                if loose > u64::from(node.len) {
-                    return Err("loose bound variable".into());
-                }
-                let complete = is_dense_frame(node.frame_start)
-                    || (node.frame_start == NONE && {
-                        let base = self.s.envs[node.base.0 as usize];
-                        base.len == 0 || is_dense_frame(base.frame_start)
-                    });
-                if !complete
-                    || (node.len <= 128 && matches!(p.kind, PackedKind::Lam | PackedKind::Pi))
-                {
-                    self.sparse_key(env, e)
-                } else {
-                    Ok(env)
-                }
-            }
+    fn fast_key_env_slow(&mut self, env: EnvId, e: Expr, p: PackedNode) -> Result<EnvId> {
+        let mask = self.t.scope.mask_from_packed(p);
+        if mask != ALL_VARIABLES {
+            return self.masked_key(env, mask);
+        }
+        let loose = self.t.scope.loose_from_packed(p);
+        let node = self.s.envs[env.0 as usize];
+        if loose > u64::from(node.len) {
+            return Err("loose bound variable".into());
+        }
+        let complete = is_dense_frame(node.frame_start)
+            || (node.frame_start == NONE && {
+                let base = self.s.envs[node.base.0 as usize];
+                base.len == 0 || is_dense_frame(base.frame_start)
+            });
+        if !complete
+            || (node.len <= 128 && matches!(p.kind(), PackedKind::Lam | PackedKind::Pi))
+        {
+            self.sparse_key(env, e)
+        } else {
+            Ok(env)
         }
     }
 
@@ -2606,12 +2572,9 @@ impl<'a> Engine<'a> {
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let (flags, rng, u) = {
-            let p = self.view().packed(e);
-            (p.flags, p.rng, p.u)
-        };
-        if (flags >> crate::scope_backend::FREE_SHIFT) != 0 {
-            if rng != 0 {
+        let p = *self.view().packed(e);
+        if p.has_free() {
+            if p.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2623,7 +2586,7 @@ impl<'a> Engine<'a> {
             self.local_eval.insert(key, v);
             return Ok(v);
         }
-        let key = self.fast_key_env_inline(env, e, rng, u)?;
+        let key = self.fast_key_env_inline(env, e, p)?;
         if key.0 >= self.first_trial_env {
             return self.scoped_eval(key, e);
         }
@@ -2642,9 +2605,9 @@ impl<'a> Engine<'a> {
             return v;
         }
         let p = self.view().packed(e);
-        let v = match p.kind {
+        let v = match p.kind() {
             PackedKind::Nat => {
-                let n = self.t.nat_literal_at(p.a).clone();
+                let n = self.t.nat_literal_at(p.unary()).clone();
                 self.nat(n)
             }
             _ => self.push(Val::Str(e)),
@@ -2690,26 +2653,26 @@ impl<'a> Engine<'a> {
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
         let p = self.view().packed(e);
-        match p.kind {
+        match p.kind() {
             PackedKind::App => {
-                let (f, a) = (p.a, p.b);
+                let (f, a) = p.binary();
                 self.eval_app(env, f, a)
             }
             PackedKind::Lam => {
-                let (d, b) = (p.a, p.b);
+                let (d, b) = p.binary();
                 Ok(self.push(Val::Lam(d, env, b)))
             }
             PackedKind::Pi => {
-                let (d, b) = (p.a, p.b);
+                let (d, b) = p.binary();
                 Ok(self.push(Val::Pi(d, env, b)))
             }
             PackedKind::Let => {
-                let [value, body] = self.view().extra(p.b);
+                let [value, body] = self.view().extra(p.extra_index());
                 self.eval_let(env, value, body)
             }
             PackedKind::Proj => {
-                let s = p.a;
-                let [n, i] = self.view().extra(p.b);
+                let s = p.unary();
+                let [n, i] = self.view().extra(p.extra_index());
                 let s = self.eval(env, s)?;
                 self.project(s, n, i)
             }
@@ -2743,8 +2706,8 @@ impl<'a> Engine<'a> {
         buf[0] = first_a;
         let (head, args) = self.view().peel_apps_from(first_f, 1, &mut buf, &mut spill);
         let hp = self.view().packed(head);
-        if hp.kind == PackedKind::Const {
-            let (n, empty) = (hp.a, hp.b == 0);
+        if hp.kind() == PackedKind::Const {
+            let (n, empty) = (hp.unary(), hp.const_empty_levels());
             let levels = if empty {
                 List(0)
             } else {
@@ -2880,10 +2843,10 @@ impl<'a> Engine<'a> {
     ) -> Result<(EnvId, Expr, usize)> {
         while i > 0 {
             let p = self.view().packed(body);
-            if p.kind != PackedKind::Lam {
+            if p.kind() != PackedKind::Lam {
                 break;
             }
-            let b = p.b;
+            let b = p.binary().1;
             i -= 1;
             let a = self.eval(env, args[i])?;
             lenv = self.extend(lenv, a);
@@ -2898,8 +2861,8 @@ impl<'a> Engine<'a> {
             let v = self.eval(env, value)?;
             env = self.extend(env, v);
             let p = self.view().packed(body);
-            if p.kind == PackedKind::Let {
-                let [nv, nb] = self.view().extra(p.b);
+            if p.kind() == PackedKind::Let {
+                let [nv, nb] = self.view().extra(p.extra_index());
                 (value, body) = (nv, nb);
             } else {
                 return self.eval(env, body);
@@ -2959,10 +2922,10 @@ impl<'a> Engine<'a> {
         i += 1;
         while i < args.len() {
             let p = self.view().packed(body);
-            if p.kind != PackedKind::Lam {
+            if p.kind() != PackedKind::Lam {
                 break;
             }
-            let b = p.b;
+            let b = p.binary().1;
             env = self.extend(env, args[i]);
             body = b;
             i += 1;
@@ -3038,8 +3001,9 @@ impl<'a> Engine<'a> {
     fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
         if let Ty::Term(env, e) = t {
             let p = self.view().packed(e);
-            if p.kind == PackedKind::Pi {
-                return Ok(Pi::Term(env, p.a, p.b));
+            if p.kind() == PackedKind::Pi {
+                let (d, b) = p.binary();
+                return Ok(Pi::Term(env, d, b));
             }
         }
         let v = self.ty_value(t)?;
@@ -4503,10 +4467,10 @@ impl<'a> Engine<'a> {
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        let p = self.view().packed(e);
-        match p.kind {
+        let p = *self.view().packed(e);
+        match p.kind() {
             PackedKind::Bound => {
-                let i = p.a;
+                let i = p.unary();
                 let v = self.view().lookup(env, i)?;
                 if check {
                     if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
@@ -4518,12 +4482,12 @@ impl<'a> Engine<'a> {
                 }
             }
             PackedKind::Free => {
-                let i = p.a;
+                let i = p.unary();
                 let v = self.local(i)?;
                 self.value_type(v)
             }
             PackedKind::Sort => {
-                let l = p.a;
+                let l = p.unary();
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 if check && !self.s.u.level_allowed(l, &self.params) {
@@ -4533,7 +4497,7 @@ impl<'a> Engine<'a> {
                 Ok(self.sort(l))
             }
             PackedKind::Const => {
-                let (n, mono) = (p.a, p.b == 0);
+                let (n, mono) = (p.unary(), p.const_empty_levels());
                 let key = pack(if mono { NONE } else { self.s.envs[env.0 as usize].subst }, e);
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
@@ -4564,10 +4528,9 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Str => self.string_type(),
             _ => {
-                let (flags, rng, u) = (p.flags, p.rng, p.u);
                 self.heartbeat()?;
-                let cacheable = (flags >> crate::scope_backend::FREE_SHIFT) == 0;
-                let closed = rng == 0;
+                let cacheable = !p.has_free();
+                let closed = p.short_bound() == 0;
                 if !cacheable && check && closed {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
@@ -4582,7 +4545,7 @@ impl<'a> Engine<'a> {
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && closed && (flags & crate::scope_backend::FLAG_POLY) == 0 {
+                } else if !self.unsafe_ && closed && !p.polymorphic() {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -4590,7 +4553,7 @@ impl<'a> Engine<'a> {
                 if !cacheable {
                     return self.guarded(|en| en.infer_compound(check, env, e));
                 }
-                let key = self.fast_key_env_inline(env, e, rng, u)?;
+                let key = self.fast_key_env_inline(env, e, p)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
@@ -4605,9 +4568,9 @@ impl<'a> Engine<'a> {
 
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         let p = self.view().packed(e);
-        match p.kind {
+        match p.kind() {
             PackedKind::App => {
-                let (first_f, first_a) = (p.a, p.b);
+                let (first_f, first_a) = p.binary();
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
                 buf[0] = first_a;
                 let (mut head, mut args) =
@@ -4625,10 +4588,10 @@ impl<'a> Engine<'a> {
                 if !check {
                     while args_len > 0 {
                         let hp = self.view().packed(head);
-                        if hp.kind != PackedKind::Lam {
+                        if hp.kind() != PackedKind::Lam {
                             break;
                         }
-                        let (dom, body) = (hp.a, hp.b);
+                        let (dom, body) = hp.binary();
                         let arg = args[args_len - 1];
                         let _ = self.eval(head_env, dom)?;
                         let av = if self.view().mask(body) & 1 != 0 {
@@ -4644,11 +4607,8 @@ impl<'a> Engine<'a> {
                     if args.is_empty() {
                         return self.infer(false, head_env, head);
                     }
-                } else if args.len() == 1 && self.view().packed(head).kind == PackedKind::Lam {
-                    let (dom, body) = {
-                        let hp = self.view().packed(head);
-                        (hp.a, hp.b)
-                    };
+                } else if args.len() == 1 && self.view().packed(head).kind() == PackedKind::Lam {
+                    let (dom, body) = self.view().packed(head).binary();
                     // Direct checking of a single beta-redex `(fun x : dom => body) arg`:
                     // checks `dom`, checks `body` under fresh `x : dom`, and checks `arg : dom`.
                     // When the inferred body type `bt` is closed, it cannot mention `x`, so
@@ -4703,8 +4663,8 @@ impl<'a> Engine<'a> {
                             let mut function = e;
                             for _ in 0..args.len() - position - 1 {
                                 let fp = self.view().packed(function);
-                                if fp.kind == PackedKind::App {
-                                    function = fp.a;
+                                if fp.kind() == PackedKind::App {
+                                    function = fp.binary().0;
                                 }
                             }
                             return Err(self.diagnostic(DiagnosticKind::FunExpected {
@@ -4728,7 +4688,7 @@ impl<'a> Engine<'a> {
                 self.ty_value(t)
             }
             PackedKind::Lam => {
-                let (dom, body) = (p.a, p.b);
+                let (dom, body) = p.binary();
                 if check {
                     let dt = self.infer(true, env, dom)?;
                     self.source_sort_level(dt, env, dom)?;
@@ -4744,7 +4704,7 @@ impl<'a> Engine<'a> {
                 Ok(self.push(Val::LamType(dv, env, body)))
             }
             PackedKind::Pi => {
-                let (dom, body) = (p.a, p.b);
+                let (dom, body) = p.binary();
                 let dt = self.infer(check, env, dom)?;
                 let l1 = self.source_sort_level(dt, env, dom)?;
                 let dv = self.eval(env, dom)?;
@@ -4758,8 +4718,8 @@ impl<'a> Engine<'a> {
                 Ok(self.sort(l))
             }
             PackedKind::Let => {
-                let ty = p.a;
-                let [value, body] = self.view().extra(p.b);
+                let ty = p.unary();
+                let [value, body] = self.view().extra(p.extra_index());
                 if check {
                     let tt = self.infer(true, env, ty)?;
                     self.source_sort_level(tt, env, ty)?;
@@ -4778,8 +4738,8 @@ impl<'a> Engine<'a> {
                 self.infer(check, inner, body)
             }
             PackedKind::Proj => {
-                let s = p.a;
-                let [n, i] = self.view().extra(p.b);
+                let s = p.unary();
+                let [n, i] = self.view().extra(p.extra_index());
                 let st = self.infer(check, env, s)?;
                 let sv = self.eval(env, s)?;
                 match self.projection_type(sv, st, n, i, check) {
@@ -5421,10 +5381,10 @@ impl<'a> Engine<'a> {
         let (mut body, mut arity) = (value, 0);
         while arity < 64 {
             let p = self.view().packed(body);
-            if p.kind != PackedKind::Lam {
+            if p.kind() != PackedKind::Lam {
                 break;
             }
-            body = p.b;
+            body = p.binary().1;
             arity += 1;
         }
         let used = self.view().mask(body);
@@ -5434,10 +5394,10 @@ impl<'a> Engine<'a> {
         let (mut ty, mut absent) = (d.ty, 0);
         for i in 0..arity {
             let p = self.view().packed(ty);
-            if p.kind != PackedKind::Pi {
+            if p.kind() != PackedKind::Pi {
                 break;
             }
-            let rest = p.b;
+            let rest = p.binary().1;
             if used >> (arity - 1 - i) & 1 == 0 && self.view().mask(rest) & 1 == 0 {
                 absent |= 1 << i;
             }
@@ -5746,10 +5706,10 @@ impl<'a> Engine<'a> {
         let mut sorts = SmallVec::<[Level; 8]>::new();
         loop {
             let p = self.view().packed(e);
-            if p.kind != PackedKind::Pi {
+            if p.kind() != PackedKind::Pi {
                 break;
             }
-            let (dom, body) = (p.a, p.b);
+            let (dom, body) = p.binary();
             if self.depth + (self.d - saved_d) >= self.depth_limit {
                 return Err(Error::Unsupported(crate::error::Diagnostic::resource(
                     KernelException::DeepRecursion,
@@ -5775,15 +5735,12 @@ impl<'a> Engine<'a> {
     }
 
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
-        let (kind, flags, rng) = {
-            let p = self.view().packed(ty);
-            (p.kind, p.flags, p.rng)
-        };
-        if kind != PackedKind::Pi || (flags >> crate::scope_backend::FREE_SHIFT) != 0 {
+        let p = *self.view().packed(ty);
+        if p.kind() != PackedKind::Pi || p.has_free() {
             let tt = self.infer(true, ROOT, ty)?;
             return self.sort_level(tt);
         }
-        let scope = if !self.unsafe_ && rng == 0 && (flags & crate::scope_backend::FLAG_POLY) == 0 {
+        let scope = if !self.unsafe_ && p.short_bound() == 0 && !p.polymorphic() {
             ANY_SCOPE
         } else {
             self.scope
@@ -5819,8 +5776,8 @@ impl<'a> Engine<'a> {
     }
 
     fn check_value(&mut self, value: Expr, ty: Expr) -> Result<bool> {
-        if self.view().packed(value).kind != PackedKind::Lam
-            || self.view().packed(ty).kind != PackedKind::Pi
+        if self.view().packed(value).kind() != PackedKind::Lam
+            || self.view().packed(ty).kind() != PackedKind::Pi
         {
             let vt = self.infer(true, ROOT, value)?;
             let tv = self.eval(ROOT, ty)?;
@@ -5837,10 +5794,12 @@ impl<'a> Engine<'a> {
                 let (a, body, b, tb) = {
                     let pv = self.view().packed(v);
                     let pt = self.view().packed(t);
-                    if pv.kind != PackedKind::Lam || pt.kind != PackedKind::Pi {
+                    if pv.kind() != PackedKind::Lam || pt.kind() != PackedKind::Pi {
                         break;
                     }
-                    (pv.a, pv.b, pt.a, pt.b)
+                    let (a, body) = pv.binary();
+                    let (b, tb) = pt.binary();
+                    (a, body, b, tb)
                 };
                 if self.depth + (self.d - saved_d) >= self.depth_limit {
                     return Err(Error::Unsupported(crate::error::Diagnostic::resource(

@@ -38,36 +38,19 @@ impl Pools {
 /// If every core table of `input` shares one immutable flat image prefix (a loaded base extended with overlays),
 /// return that image so [`encode`] can copy its unchanged prefix sections as bytes without decoding them.
 fn shared_base_image(input: &Input) -> Option<&Arc<Image>> {
-    let (img, n_packed) = input.t.packed.image_prefix()?;
-    let (e_img, n_extra) = input.t.extra.image_prefix()?;
-    let (la_img, n_level_args) = input.t.level_args.image_prefix()?;
-    let (wm_img, n_wide_masks) = input.t.wide_masks.image_prefix()?;
-    let (nat_img, n_nats) = input.t.nats.image_prefix()?;
-    let (str_img, n_strs) = input.t.strs.image_prefix()?;
+    let img = input.t.scope.image_prefix_all()?;
     let (l_img, n_levels) = input.t.u.levels.image_prefix()?;
     let (nm_img, n_names) = input.env.names().image_prefix()?;
     let (nk_img, n_name_keys) = input.env.name_keys().image_prefix()?;
     let (d_img, n_decls) = input.env.decls().image_prefix()?;
-    if Arc::ptr_eq(img, e_img)
-        && Arc::ptr_eq(img, la_img)
-        && Arc::ptr_eq(img, wm_img)
-        && Arc::ptr_eq(img, nat_img)
-        && Arc::ptr_eq(img, str_img)
-        && Arc::ptr_eq(img, l_img)
+    if Arc::ptr_eq(img, l_img)
         && Arc::ptr_eq(img, nm_img)
         && Arc::ptr_eq(img, nk_img)
         && Arc::ptr_eq(img, d_img)
-        && n_packed == img.records(PACKED_NODES)
-        && n_extra == img.records(EXTRA)
-        && n_level_args == img.records(LEVEL_ARGS)
-        && n_wide_masks == img.records(WIDE_MASKS)
-        && n_nats == img.records(NATS)
-        && n_strs == img.records(STRS)
         && n_levels == img.records(LEVELS)
         && n_names == img.records(NAMES)
         && n_name_keys == img.records(NAMES)
         && n_decls == img.records(DECLS)
-        && input.t.hints.packed.as_ref().is_some_and(|h| Arc::ptr_eq(h.image(), img))
     {
         Some(img)
     } else {
@@ -304,14 +287,14 @@ fn write_packed_nodes<W: Write + Seek>(
     input: &Input,
     base_img: Option<&Arc<Image>>,
 ) -> io::Result<(Vec<u32>, Vec<u32>)> {
-    use crate::scope_backend::{FREE_SAT, PackedKind};
+    use crate::scope_backend::PackedKind;
     let mut free_names = Vec::new();
     let mut free_bounds = Vec::new();
     let nodes_start = match base_img {
         Some(img) => {
             out.put(PACKED_NODES, img.section_bytes(PACKED_NODES))?;
             for pair in img.u32s(FREE_NAMES).chunks_exact(2) {
-                if input.t.scope.free_names.get(&(pair[0], 0, 0)) == Some(pair[1]) {
+                if input.t.scope.is_canonical_free(pair[0], pair[1]) {
                     free_names.extend_from_slice(pair);
                 }
             }
@@ -320,14 +303,12 @@ fn write_packed_nodes<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in nodes_start..input.t.packed.len() {
-        let p = input.t.packed.with_uncached(i, |p| *p);
-        if p.kind == PackedKind::Free
-            && input.t.scope.free_names.get(&(p.a, 0, 0)) == Some(i as u32)
-        {
-            free_names.extend_from_slice(&[p.a, i as u32]);
+    for i in nodes_start..input.t.node_len() {
+        let p = input.t.scope.packed_uncached(i);
+        if p.kind() == PackedKind::Free && input.t.scope.is_canonical_free(p.unary(), i as u32) {
+            free_names.extend_from_slice(&[p.unary(), i as u32]);
         }
-        if p.inline_free() == FREE_SAT {
+        if p.is_free_saturated() {
             let bound = input.t.scope.free_bound_lookup(i as u32).expect("saturated free bound");
             free_bounds.extend_from_slice(&[i as u32, bound]);
         }
@@ -349,8 +330,8 @@ fn write_extra<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in start..input.t.extra.len() {
-        let pair = input.t.extra.with_uncached(i, |&p| p);
+    for i in start..input.t.scope.extra_len() {
+        let pair = input.t.scope.extra_uncached(i);
         out.u32s(EXTRA, &pair)?;
     }
     Ok(())
@@ -369,8 +350,8 @@ fn write_level_args<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in start..input.t.level_args.len() {
-        let word = input.t.level_args.with_uncached(i, |&w| w);
+    for i in start..input.t.scope.level_args_len() {
+        let word = input.t.scope.level_args_uncached(i);
         out.u32s(LEVEL_ARGS, &[word])?;
     }
     Ok(())
@@ -389,8 +370,8 @@ fn write_wide_masks<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in start..input.t.wide_masks.len() {
-        let word = input.t.wide_masks.with_uncached(i, |&w| w);
+    for i in start..input.t.scope.wide_masks_len() {
+        let word = input.t.scope.wide_masks_uncached(i);
         out.u64s(WIDE_MASKS, &[word])?;
     }
     Ok(())
@@ -410,8 +391,8 @@ fn write_nats<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in start..input.t.nats.len() {
-        let rec = input.t.nats.with_uncached(i, |n| pool.bytes(&n.to_bytes_le()));
+    for i in start..input.t.scope.nats_len() {
+        let rec = input.t.scope.with_nat_uncached(i, |n| pool.bytes(&n.to_bytes_le()));
         out.u32s(NATS, &rec)?;
     }
     Ok(())
@@ -431,8 +412,8 @@ fn write_strs<W: Write + Seek>(
         }
         None => 0,
     };
-    for i in start..input.t.strs.len() {
-        let rec = input.t.strs.with_uncached(i, |s| pool.bytes(s.as_bytes()));
+    for i in start..input.t.scope.strs_len() {
+        let rec = input.t.scope.with_str_uncached(i, |s| pool.bytes(s.as_bytes()));
         out.u32s(STRS, &rec)?;
     }
     Ok(())

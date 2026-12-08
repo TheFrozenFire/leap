@@ -2,7 +2,7 @@
 //! malformed record in range.
 use super::*;
 use crate::scope_backend::{
-    ConstLevelsTag, MaskTag, PackedKind, PackedNode, U_ALL, WIDE_BIT,
+    ALL_VARIABLES, ConstLevelsTag, MaskTag, PackedKind, PackedNode,
 };
 
 /// One page-cache decoder per base `from_image` makes: `Site` decodes records of type `T` with `decode` and
@@ -52,18 +52,20 @@ fn words(image: &Image, offset: u32, len: u32) -> &[u32] {
 }
 pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
     let r = record(image, PACKED_NODES, 4, i);
-    let (a, b, u, meta_word) = (r[0], r[1], r[2], r[3]);
-    let kind = PackedKind::from_u8((meta_word & 0xFF) as u8).expect("invalid packed node kind");
-    let flags = ((meta_word >> 8) & 0xFF) as u8;
-    let rng = (meta_word >> 16) as u16;
-    let node = PackedNode { a, b, u, kind, flags, rng };
+    let node = PackedNode::from_raw_words([r[0], r[1], r[2], r[3]])
+        .unwrap_or_else(|msg| panic!("{msg}"));
     match node.decode_meta_tag() {
         MaskTag::Inline(_) | MaskTag::AllShort => {}
         MaskTag::WideMask(idx) => {
             assert!(idx < image.records(WIDE_MASKS), "wide mask index out of bounds");
+            let mask = image.u64s(WIDE_MASKS)[idx];
+            assert!(
+                mask >= (1u64 << 31) && mask != ALL_VARIABLES,
+                "non-canonical wide mask"
+            );
+            assert!(node.short_bound() <= 64, "wide mask short_bound above 64");
         }
         MaskTag::WideBound(idx) => {
-            assert!((u & WIDE_BIT) != 0 && u != U_ALL, "invalid wide bound tag");
             assert!(idx < image.records(WIDE_MASKS), "wide bound index out of bounds");
             assert!(
                 image.u64s(WIDE_MASKS)[idx] >= u64::from(u16::MAX),
@@ -71,13 +73,14 @@ pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
             );
         }
     }
-    match kind {
-        PackedKind::Bound | PackedKind::Free | PackedKind::Sort => {
-            assert_eq!(b, 0, "invalid unary packed node padding");
-        }
+    match node.kind() {
+        PackedKind::Bound | PackedKind::Free | PackedKind::Sort => {}
         PackedKind::App | PackedKind::Lam | PackedKind::Pi => {}
         PackedKind::Let | PackedKind::Proj => {
-            assert!((b as usize) < image.records(EXTRA), "extra payload index out of bounds");
+            assert!(
+                (node.extra_index() as usize) < image.records(EXTRA),
+                "extra payload index out of bounds"
+            );
         }
         PackedKind::Const => match node.decode_const_levels() {
             ConstLevelsTag::Empty | ConstLevelsTag::Single(_) => {}
@@ -92,12 +95,16 @@ pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
             }
         },
         PackedKind::Nat => {
-            assert_eq!(b, 0, "invalid nat packed node padding");
-            assert!((a as usize) < image.records(NATS), "nat literal index out of bounds");
+            assert!(
+                (node.unary() as usize) < image.records(NATS),
+                "nat literal index out of bounds"
+            );
         }
         PackedKind::Str => {
-            assert_eq!(b, 0, "invalid str packed node padding");
-            assert!((a as usize) < image.records(STRS), "str literal index out of bounds");
+            assert!(
+                (node.unary() as usize) < image.records(STRS),
+                "str literal index out of bounds"
+            );
         }
     }
     node

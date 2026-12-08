@@ -6,13 +6,13 @@
 //! Images are trusted local state, not an untrusted input format.
 use crate::{
     env::{Decl, Hints, Identity, Kind, NameKey, Rule},
-    flat::{self, Data, Image, *},
+    flat::{self, Image, *},
     parse::{
         Input,
         artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
     },
     storage::{Decoder, StableHash, table},
-    term::{Node, Univ, level_record},
+    term::{Univ, level_record},
 };
 use num_bigint::BigUint;
 use std::{
@@ -31,7 +31,6 @@ mod encode;
 mod pages;
 #[path = "snapshot/thaw.rs"]
 mod thaw;
-use decode::*;
 use encode::encode;
 use thaw::from_image;
 pub use thaw::{Frozen, freeze, thaw};
@@ -141,8 +140,11 @@ pub fn load_bootstrap_mapped_root(
 
 #[cfg(test)]
 mod tests {
+    use super::decode::*;
     use super::thaw::freeze_within;
     use super::*;
+    use crate::flat::Data;
+    use crate::term::Node;
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]
     fn frozen_is_send_and_sync() {
@@ -175,12 +177,12 @@ mod tests {
     #[test]
     fn a_refused_freeze_seals_nothing() {
         let mut input = fixture();
-        assert!(input.t.scope.packed.freeze());
-        let (fork, lease) = input.t.scope.packed.fork_leased();
+        input.t.freeze();
+        let (fork, lease) = input.t.fork_leased();
         let (_, mut input) = freeze(input).map(|_| ()).unwrap_err();
-        assert!(input.t.packed.base().can_rewind(0) && input.t.extra.base().can_rewind(0));
+        assert!(input.t.packed_base().can_rewind(0) && input.t.extra_base().can_rewind(0));
         drop(fork);
-        input.t.scope.packed.retire(lease);
+        input.t.retire(lease);
         assert!(freeze(input).is_ok());
     }
 
@@ -194,12 +196,12 @@ mod tests {
         let _other = thaw(&frozen, NonZeroUsize::MIN);
         assert!(one.env.name_intern.iter().count() > 0);
         assert!(frozen.name_intern.shared_page_bytes() > 0);
-        let last = one.t.node_len() - 1;
-        let _ = one.t.packed[last];
-        let decoded = one.t.packed.base().pages().unwrap().bytes();
-        assert!(decoded > 0 && frozen.packed.shared_page_bytes() == decoded);
+        let last = (one.t.node_len() - 1) as u32;
+        let _ = *one.t.packed_ref(last);
+        let decoded = one.t.packed_base().pages().unwrap().bytes();
+        assert!(decoded > 0 && frozen.storage.packed_base().shared_page_bytes() == decoded);
         crate::parse::pages::trim(&mut one, 0);
-        assert_eq!(one.t.packed.base().pages().unwrap().bytes(), decoded);
+        assert_eq!(one.t.packed_base().pages().unwrap().bytes(), decoded);
     }
 
     /// Past the budget, a freeze gives the new base fresh image caches; the inputs of the old base keep reading
@@ -210,21 +212,21 @@ mod tests {
         let first = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
         let reader = thaw(&first, NonZeroUsize::MIN);
         let installer = thaw(&first, NonZeroUsize::MIN);
-        let last = installer.t.node_len() - 1;
-        assert_eq!(reader.t.packed[last], installer.t.packed[last]);
-        let decoded = reader.t.packed.base().pages().unwrap();
+        let last = (installer.t.node_len() - 1) as u32;
+        assert_eq!(*reader.t.packed_ref(last), *installer.t.packed_ref(last));
+        let decoded = reader.t.packed_base().pages().unwrap();
         assert!(decoded.bytes() > 0 && decoded.is_shared());
         let second = freeze_within(installer, 0).unwrap_or_else(|(e, _)| panic!("{e}"));
-        let renewed = second.packed.pages().unwrap();
+        let renewed = second.storage.packed_base().pages().unwrap();
         assert!(!renewed.same_cache(decoded));
         assert_eq!(renewed.bytes(), 0);
-        assert!(first.packed.pages().unwrap().same_cache(decoded));
+        assert!(first.storage.packed_base().pages().unwrap().same_cache(decoded));
         let next = thaw(&second, NonZeroUsize::MIN);
-        assert_eq!(next.t.packed[last], reader.t.packed[last]);
+        assert_eq!(*next.t.packed_ref(last), *reader.t.packed_ref(last));
         drop(first);
-        assert!(!reader.t.packed.base().pages().unwrap().is_shared());
+        assert!(!reader.t.packed_base().pages().unwrap().is_shared());
         drop(next);
-        assert!(!second.packed.pages().unwrap().is_shared());
+        assert!(!second.storage.packed_base().pages().unwrap().is_shared());
     }
 
     /// `input` encoded into memory through the base writer, and loaded back.
@@ -541,7 +543,7 @@ mod tests {
         let bytes = frozen.packed().pages().unwrap().bytes();
         assert!(bytes > 0);
         crate::parse::pages::trim(&mut input, bytes);
-        assert_eq!(held, original.t.packed[17]);
+        assert_eq!(held, *original.t.packed_ref(17));
         assert_eq!(input.env.decls().pages().unwrap().bytes(), 0);
         assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
 
@@ -550,8 +552,8 @@ mod tests {
         drop(fork);
         input.t.retire(lease);
         crate::parse::pages::trim(&mut input, 0);
-        assert_eq!(input.t.packed.base().decoded_pages(), 0);
-        assert_eq!(input.t.extra.base().decoded_pages(), 0);
+        assert_eq!(input.t.packed_base().decoded_pages(), 0);
+        assert_eq!(input.t.extra_base().decoded_pages(), 0);
         assert_eq!(input.t.node(Node::Bound(9999)), added_term);
         assert_eq!(input.env.name("extension"), added_name);
         assert_eq!(input.env.get(added_name).unwrap().name, added_name);
@@ -562,7 +564,7 @@ mod tests {
         }
         // A second round includes pages decoded again after eviction.
         crate::parse::pages::trim(&mut input, bytes / 2);
-        let packed = input.t.packed.base().pages().unwrap();
+        let packed = input.t.packed_base().pages().unwrap();
         assert!(packed.bytes() <= bytes / 2);
         assert!(packed.bytes() > 0);
     }
@@ -575,7 +577,7 @@ mod tests {
         let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         assert_eq!(input.t.unpack(id), Node::Str(s.clone()));
         crate::parse::pages::trim(&mut input, s.len() / 2);
-        assert_eq!(input.t.strs.base().decoded_pages(), 0);
+        assert_eq!(input.t.strs_base().decoded_pages(), 0);
         assert_eq!(input.t.unpack(id), Node::Str(s));
     }
 
@@ -583,7 +585,7 @@ mod tests {
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
         let original = fixture();
         let mut loaded = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
-        assert_eq!(loaded.t.packed.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.packed_base().decoded_pages(), 0);
         assert_eq!(original.count, loaded.count);
         for i in 0..original.t.node_len() {
             assert_eq!(original.t.unpack(i as u32), loaded.t.unpack(i as u32));
@@ -689,12 +691,7 @@ mod tests {
             .unwrap()
             .into_inner();
         assert_eq!(reencoded, original);
-        assert_eq!(loaded.t.packed.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.extra.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.level_args.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.wide_masks.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.nats.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.strs.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.decoded_pages_counts(), [0; 6]);
         assert_eq!(loaded.t.u.levels.base().decoded_pages(), 0);
         assert_eq!(loaded.env.names().base().decoded_pages(), 0);
         assert_eq!(loaded.env.name_keys().base().decoded_pages(), 0);
@@ -736,7 +733,7 @@ mod tests {
             let _str0 = input.t.node(Node::Str(Arc::new(String::new())));
             let _str1 = input.t.node(Node::Str(Arc::new("dense-utf8-λ".into())));
             let _free = input.t.free_variable(42).unwrap();
-            let free_sat = input.t.free_variable(100).unwrap();
+            let free_sat = input.t.free_variable(200).unwrap();
             let _app_free_sat = input.t.app(c_empty, free_sat);
 
             // Add a node whose low 32-bit fingerprint collides with base Node::Sort(0).
@@ -779,12 +776,7 @@ mod tests {
         extend(&mut incremental);
 
         let decoded_before = (
-            incremental.t.packed.base().decoded_pages(),
-            incremental.t.extra.base().decoded_pages(),
-            incremental.t.level_args.base().decoded_pages(),
-            incremental.t.wide_masks.base().decoded_pages(),
-            incremental.t.nats.base().decoded_pages(),
-            incremental.t.strs.base().decoded_pages(),
+            incremental.t.decoded_pages_counts(),
             incremental.t.u.levels.base().decoded_pages(),
             incremental.env.names().base().decoded_pages(),
             incremental.env.name_keys().base().decoded_pages(),
@@ -795,12 +787,7 @@ mod tests {
 
         // Prefix byte-copy did not populate any additional decoded page cache on `incremental`.
         let decoded_after = (
-            incremental.t.packed.base().decoded_pages(),
-            incremental.t.extra.base().decoded_pages(),
-            incremental.t.level_args.base().decoded_pages(),
-            incremental.t.wide_masks.base().decoded_pages(),
-            incremental.t.nats.base().decoded_pages(),
-            incremental.t.strs.base().decoded_pages(),
+            incremental.t.decoded_pages_counts(),
             incremental.t.u.levels.base().decoded_pages(),
             incremental.env.names().base().decoded_pages(),
             incremental.env.name_keys().base().decoded_pages(),
@@ -855,7 +842,8 @@ mod tests {
 
     #[test]
     fn malformed_packed_nodes_and_side_indices_are_rejected() {
-        use crate::scope_backend::{PackedKind, WIDE_BIT};
+        use crate::scope_backend::{ALL_VARIABLES, PackedKind};
+        const WIDE_BIT_TEST: u32 = 1 << 31;
         let mut image = Arc::try_unwrap(encoded(&fixture())).ok().expect("fresh image");
         let orig = image.u32s(PACKED_NODES).to_vec();
 
@@ -868,21 +856,57 @@ mod tests {
         // Out-of-bounds EXTRA index on Let.
         let mut bad = orig.clone();
         bad[1] = u32::MAX;
-        bad[3] = PackedKind::Let as u32;
+        bad[3] = u32::from(PackedKind::Let.to_u8());
         image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
 
         // Out-of-bounds WIDE_MASKS index.
         let mut bad = orig.clone();
-        bad[2] = WIDE_BIT | 0x00FF_FFFF;
-        bad[3] = PackedKind::Sort as u32;
+        bad[2] = WIDE_BIT_TEST | 0x00FF_FFFF;
+        bad[3] = u32::from(PackedKind::Sort.to_u8());
         image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
+
+        // Non-canonical WideMask values: below (1 << 31), equal to ALL_VARIABLES, and rng > 64.
+        let orig_wide = image.u64s(WIDE_MASKS).to_vec();
+        for (mask_val, rng_val) in [
+            (0u64, 1u32),
+            ((1u64 << 31) - 1, 31u32),
+            (ALL_VARIABLES, 64u32),
+            (1u64 << 35, 65u32),
+        ] {
+            image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(vec![mask_val]));
+            let mut bad = orig.clone();
+            bad[0] = 0;
+            bad[1] = 0;
+            bad[2] = WIDE_BIT_TEST; // WideMask(0)
+            bad[3] = u32::from(PackedKind::Sort.to_u8()) | (rng_val << 16);
+            image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err(),
+                "expected reject for WideMask({mask_val:#x}, rng={rng_val})"
+            );
+        }
+        // Invalid WideBound tag (rng == u16::MAX with u == U_ALL or without WIDE_BIT) and value < u16::MAX.
+        image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(vec![u64::from(u16::MAX) - 1]));
+        for u_val in [0u32, u32::MAX, WIDE_BIT_TEST] {
+            let mut bad = orig.clone();
+            bad[0] = 0;
+            bad[1] = 0;
+            bad[2] = u_val;
+            bad[3] = u32::from(PackedKind::Sort.to_u8()) | (u32::from(u16::MAX) << 16);
+            image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err(),
+                "expected reject for WideBound(u={u_val:#x})"
+            );
+        }
+        image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(orig_wide));
 
         // Out-of-bounds LEVEL_ARGS offset on Const.
         let mut bad = orig.clone();
         bad[1] = 0x00FF_FFFF;
-        bad[3] = PackedKind::Const as u32;
+        bad[3] = u32::from(PackedKind::Const.to_u8());
         image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
 
@@ -891,10 +915,41 @@ mod tests {
             let mut bad = orig.clone();
             bad[0] = u32::MAX;
             bad[1] = 0;
-            bad[3] = kind as u32;
+            bad[3] = u32::from(kind.to_u8());
             image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
         }
+    }
+
+    #[test]
+    fn freeze_thaw_preserves_unfrozen_saturated_free_nodes() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let sort = input.t.node(Node::Sort(0));
+        // Push unfrozen saturated free nodes (free = 127 and 201) without calling `input.t.freeze()`.
+        let f126 = input.t.free_variable(126).unwrap();
+        let f200 = input.t.free_variable(200).unwrap();
+        let app = input.t.app(sort, f200);
+
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+        let len_after_thaw = thawed.t.node_len();
+
+        assert_eq!(thawed.t.free_at(f126), 127);
+        assert_eq!(thawed.t.free_at(f200), 201);
+        assert_eq!(thawed.t.free_at(app), 201);
+        assert_eq!(thawed.t.meta_at(f126).free, 127);
+        assert_eq!(thawed.t.meta_at(f200).free, 201);
+        assert_eq!(thawed.t.meta_at(app).free, 201);
+        // Inherited `free_names` returns the exact saturated node without reallocating.
+        assert_eq!(thawed.t.free_variable(126), Some(f126));
+        assert_eq!(thawed.t.free_variable(200), Some(f200));
+        assert_eq!(thawed.t.node_len(), len_after_thaw);
+
+        // Encoding the thawed input also preserves all saturated bounds.
+        let reloaded = from_image(encoded(&thawed), NonZeroUsize::MIN).unwrap();
+        assert_eq!(reloaded.t.free_at(f126), 127);
+        assert_eq!(reloaded.t.free_at(f200), 201);
+        assert_eq!(reloaded.t.free_at(app), 201);
     }
 
     #[test]
