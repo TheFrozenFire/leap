@@ -748,7 +748,6 @@ fn align8(n: usize) -> usize {
 
 /// Allocate a constructor cell of `tag`, `num_objs` uninitialized object slots, and `scalar_sz` zeroed scalar bytes.
 #[inline(always)]
-#[inline(always)]
 fn alloc_ctor_cell(tag: u8, num_objs: usize, scalar_sz: usize, permanent: bool) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
     let o = if permanent { permanent_alloc(sz) } else { count_object(); raw_alloc(sz) };
