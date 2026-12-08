@@ -719,6 +719,128 @@ theorem rowsOf_quot {before : List Entry} {d : Decl} {rs : List Row} (h : RowsOf
     obtain ⟨m, _, rfl⟩ := List.mem_map.mp hr
     cases hk
 
+theorem getElem?_append_singleton {α : Type} {L : List α} {x y : α} {i : Nat}
+    (h : (L ++ [x])[i]? = some y) :
+    (i < L.length ∧ L[i]? = some y) ∨ (i = L.length ∧ y = x) := by
+  by_cases hi : i < L.length
+  · left
+    rw [List.getElem?_append_left hi] at h
+    exact ⟨hi, h⟩
+  · right
+    rw [List.getElem?_append_right (by omega)] at h
+    have h0 : i - L.length = 0 := by
+      by_contra hne
+      rw [List.getElem?_eq_none (by simp; omega)] at h
+      cases h
+    rw [h0] at h
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    exact ⟨by omega, h.symm⟩
+
+/-- 1a's invariant is preserved by appending one entry whose layout and checks hold. -/
+theorem inv_append_entry {K0 : K} (h : Model.Inv K0) {d : Decl} {rs : List Row} {ck : Bool}
+    {sp : List Name} (hrows : RowsOf K0.entries d rs)
+    (hchk : ck = true → Checks sp K0.entries d rs) (hsp : sp ⊆ spelledNames) :
+    Model.Inv { K0 with entries := K0.entries ++ [⟨d, rs, ck, sp⟩] } where
+  rows i e hi := by
+    rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
+    · rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+      exact h.rows i e hi
+    · rw [List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+      exact hrows
+  checks i e hi hck := by
+    rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
+    · rw [List.take_append_of_le_length (Nat.le_of_lt hlt)]
+      exact h.checks i e hi hck
+    · rw [List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+      exact hchk hck
+  spelled i e hi := by
+    rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
+    · exact h.spelled i e hi
+    · exact hsp
+  marks := ⟨h.marks.1, fun m hm => by
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    exact Nat.le_trans (h.marks.2 m hm) (Nat.le_succ _)⟩
+
+theorem findRow_append_of_some {A B : List Entry} {n : Name} {r : Row}
+    (h : findRow A n = some r) : findRow (A ++ B) n = some r := by
+  unfold findRow at *
+  rw [allRows, List.flatMap_append, List.find?_append]
+  rw [allRows] at h
+  rw [h]
+  rfl
+
+theorem KM.ownerOf_append_of_mem {k k' : KM} {new : List MEntry}
+    (he : k'.entries = k.entries ++ new) {n : Name}
+    (hn : n ∈ (allRows k.toK.entries).map (·.name)) : k'.ownerOf n = k.ownerOf n := by
+  rw [allRows_toK] at hn
+  obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+  obtain ⟨e, he', hre⟩ := List.mem_flatMap.mp hr
+  unfold KM.ownerOf
+  rw [he, List.find?_append]
+  cases hf : k.entries.find? (fun e => e.rows.any (·.name == r.name)) with
+  | none =>
+    exfalso
+    have := List.find?_eq_none.mp hf e he'
+    simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and] at this
+    exact this r hre rfl
+  | some x => rfl
+
+theorem KM.ownerOf_append_of_not_mem {k k' : KM} {new : List MEntry}
+    (he : k'.entries = k.entries ++ new) {n : Name}
+    (hn : n ∉ (allRows k.toK.entries).map (·.name)) :
+    k'.ownerOf n = (new.find? (fun e => e.rows.any (·.name == n))).bind (·.owner) := by
+  unfold KM.ownerOf
+  rw [he, List.find?_append]
+  have hnone : k.entries.find? (fun e => e.rows.any (·.name == n)) = none := by
+    rw [List.find?_eq_none]
+    intro e he' hany
+    obtain ⟨r, hr, hrn⟩ := List.any_eq_true.mp hany
+    exact hn (by
+      rw [allRows_toK]
+      exact List.mem_map.mpr ⟨r, List.mem_flatMap.mpr ⟨e, he', hr⟩, by simpa using hrn⟩)
+  rw [hnone]
+  rfl
+
+theorem VisibleAt_congr {k k' : KM} {o : Option ModIdx} {n : Name}
+    (hown : k'.ownerOf n = k.ownerOf n) (hv : k'.view = k.view)
+    (ha : k'.artifacts = k.artifacts) :
+    VisibleAt k' o n ↔ VisibleAt k o n := by
+  have hc : ∀ x, closureOfAt k' x = closureOfAt k x := fun x => by
+    simp only [closureOfAt, hv, ha]
+  cases o with
+  | none => exact Iff.rfl
+  | some o => simp only [VisibleAt_some_iff, hown, hc]
+
+theorem ViewOK_congr {k k' : KM} {b : Nat} (he : k'.entries.take b = k.entries.take b)
+    (hr : k'.isRoot = k.isRoot) (ha : k'.artifacts = k.artifacts)
+    {v : Option View} {m : List MaskedDef} : ViewOK k' b v m ↔ ViewOK k b v m := by
+  cases v with
+  | none => exact Iff.rfl
+  | some v => simp only [ViewOK, hr, ha, he]
+
+theorem mem_logical_toK {k : KM} {r : Row} (hr : r ∈ logical k.toK.entries) :
+    ∃ e ∈ k.entries, r ∈ e.rows := by
+  have := (List.mem_filter.mp hr).1
+  rw [← allRows, allRows_toK] at this
+  exact List.mem_flatMap.mp this
+
+theorem KM.toK_getElem? {k : KM} {i : Nat} {e : MEntry} (he : k.entries[i]? = some e) :
+    k.toK.entries[i]? = some e.toEntry := by
+  simp [KM.toK, he]
+
+/-- An installed quotient-kind row is safe, hence logical. -/
+theorem quot_row_logical {k : KM} (h : KM.Inv k) {i : Nat} {e : MEntry}
+    (he : k.entries[i]? = some e) {r : Row} (hr : r ∈ e.rows) {qk : QuotKind} {fam eqName : Name}
+    (hk : r.kind = .quotient qk fam eqName) : r ∈ logical k.toK.entries := by
+  obtain ⟨_, hu, hp, _⟩ := rowsOf_quot (h.base.rows i _ (KM.toK_getElem? he)) hr hk
+  refine List.mem_filter.mpr ⟨?_, by simp [hu, hp]⟩
+  exact List.mem_flatMap.mpr ⟨e.toEntry, List.mem_map_of_mem (List.mem_of_getElem? he), hr⟩
+
+theorem KM.marks_len_le {k : KM} (h : KM.Inv k) : ∀ mk ∈ k.marks, mk.len ≤ k.entries.length := by
+  intro mk hmk
+  have := h.base.marks.2 mk.len (List.mem_map_of_mem hmk)
+  simpa [KM.toK] using this
+
 /-! ### Invariant helpers and preservation theorems -/
 
 /-- `KM.Inv` holds on `KM.init root`.
@@ -825,7 +947,105 @@ Proof idea: `inv_flushed` from 1a gives `base`; all other fields are unchanged o
 `flushed` via `KM.ownerOf_flushed`, `KM.artifactOf_flushed`, `KM.VisibleAt_flushed`. -/
 theorem KM.inv_flushed {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
     KM.Inv k.flushed := by
-  sorry
+  have hb : Model.Inv k.flushed.toK := by
+    rw [KM.toK_flushed]
+    have h0 : Model.Inv { k.toK with failed := false } :=
+      ⟨h.base.rows, h.base.checks, h.base.spelled, h.base.marks⟩
+    have := Model.inv_step h0 (Model.Step.flush rfl hf)
+    exact ⟨this.rows, this.checks, this.spelled, this.marks⟩
+  have hent : ∀ (i : Nat) (e : MEntry), k.flushed.entries[i]? = some e →
+      ∃ e₀ : MEntry, k.entries[i]? = some e₀ ∧ e = { e₀ with checked := true } := by
+    intro i e hi
+    simp only [KM.flushed, List.getElem?_map, Option.map_eq_some_iff] at hi
+    obtain ⟨e₀, he₀, rfl⟩ := hi
+    exact ⟨e₀, he₀, rfl⟩
+  have hmem : ∀ e ∈ k.flushed.entries, ∃ e₀ ∈ k.entries, e = { e₀ with checked := true } := by
+    intro e he
+    simp only [KM.flushed, List.mem_map] at he
+    obtain ⟨e₀, h₀, rfl⟩ := he
+    exact ⟨e₀, h₀, rfl⟩
+  have hmemTake : ∀ b, ∀ e ∈ k.flushed.entries.take b,
+      ∃ e₀ ∈ k.entries.take b, e = { e₀ with checked := true } := by
+    intro b e he
+    simp only [KM.flushed, ← List.map_take, List.mem_map] at he
+    obtain ⟨e₀, h₀, rfl⟩ := he
+    exact ⟨e₀, h₀, rfl⟩
+  have hlen : k.flushed.entries.length = k.entries.length := by simp [KM.flushed]
+  have hallTake : ∀ b, allRows ((k.flushed.entries.take b).map (·.toEntry)) =
+      allRows ((k.entries.take b).map (·.toEntry)) := by
+    intro b
+    simp [KM.flushed, allRows, ← List.map_take, List.flatMap_map]
+  have htoKtake : ∀ i, allRows (k.flushed.toK.entries.take i) = allRows (k.toK.entries.take i) :=
+    fun i => by simpa [KM.toK_entries, List.map_take] using hallTake i
+  have hview : ∀ b v m, ViewOK k.flushed b v m ↔ ViewOK k b v m := by
+    intro b v m
+    cases v with
+    | none => exact Iff.rfl
+    | some v =>
+      simp only [ViewOK, findRow, hallTake]
+      exact Iff.rfl
+  have hrn : ∀ ts o, rowNamesOf ((k.flushed.entries.take ts).filter (·.owner == some o)) =
+      rowNamesOf ((k.entries.take ts).filter (·.owner == some o)) := by
+    intro ts o
+    simp [KM.flushed, rowNamesOf, ← List.map_take, List.filter_map, Function.comp_def,
+      List.flatMap_map]
+  exact {
+    base := hb
+    marksPaired := h.marksPaired
+    rootNoModMarks := h.rootNoModMarks
+    nativesNodup := h.nativesNodup
+    artifactsMono := ⟨h.artifactsMono.1, fun p hp => by rw [hlen]; exact h.artifactsMono.2 p hp⟩
+    artifactsNodup := h.artifactsNodup
+    artifactsClosed := h.artifactsClosed
+    artifactRows := fun p hp => ⟨by rw [hrn]; exact (h.artifactRows p hp).1,
+      fun i e hle hi => by
+        obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+        exact (h.artifactRows p hp).2 i e₀ hle he₀⟩
+    ownersClosed := fun e he o ho => by
+      obtain ⟨e₀, h₀, rfl⟩ := hmem e he
+      exact h.ownersClosed e₀ h₀ o ho
+    viewOK := by rw [hlen]; exact (hview _ _ _).mpr h.viewOK
+    viewNeedsMark := h.viewNeedsMark
+    marksView := h.marksView
+    rootOwned := fun hr e he => by
+      obtain ⟨e₀, h₀, rfl⟩ := hmem e he
+      exact h.rootOwned hr e₀ h₀
+    viewOwned := fun hv e he => by
+      obtain ⟨e₀, h₀, rfl⟩ := hmem e he
+      exact h.viewOwned hv e₀ h₀
+    ownedPrefix := fun i e hi ho j hj e' hj' => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+      obtain ⟨e₁, he₁, rfl⟩ := hent j e' hj'
+      exact h.ownedPrefix i e₀ he₀ ho j hj e₁ he₁
+    modMarksNeedView := h.modMarksNeedView
+    sessionNoneNoMod := h.sessionNoneNoMod
+    marksViewOK := fun mk hmk => ⟨(hview _ _ _).mpr (h.marksViewOK mk hmk).1,
+      fun e he o ho => by
+        obtain ⟨e₀, h₀, rfl⟩ := hmemTake _ e he
+        exact (h.marksViewOK mk hmk).2 e₀ h₀ o ho⟩
+    fixedUnrelocated := fun e he o ho hn r hr fn hfn => by
+      obtain ⟨e₀, h₀, rfl⟩ := hmem e he
+      exact h.fixedUnrelocated e₀ h₀ o ho hn r hr fn hfn
+    quotUnique := fun i₁ e₁ h₁ r₁ hr₁ qk fam eqName hk hne => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i₁ e₁ h₁
+      obtain ⟨⟨eQ, heQ, rQ, hrQ, hn, hkQ, how⟩, huniq⟩ :=
+        h.quotUnique i₁ e₀ he₀ r₁ hr₁ qk fam eqName hk hne
+      refine ⟨⟨{ eQ with checked := true },
+        List.mem_map_of_mem (f := fun e : MEntry => { e with checked := true }) heQ,
+        rQ, hrQ, hn, hkQ, how⟩, ?_⟩
+      intro i₂ e₂ h₂ r₂ hr₂ eq₂ hk₂
+      obtain ⟨e₂', he₂', rfl⟩ := hent i₂ e₂ h₂
+      exact huniq i₂ e₂' he₂' r₂ hr₂ eq₂ hk₂
+    spelledVisible := fun i e hi => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+      intro n hn
+      obtain ⟨a, b, c, d⟩ := h.spelledVisible i e₀ he₀ n hn
+      exact ⟨a, b, by rw [htoKtake]; exact c, (KM.VisibleAt_flushed k _ n).mpr d⟩
+    depsVisible := fun i e hi => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+      intro n hn
+      obtain ⟨a, d⟩ := h.depsVisible i e₀ he₀ n hn
+      exact ⟨by rw [htoKtake]; exact a, (KM.VisibleAt_flushed k _ n).mpr d⟩ }
 
 /-- `KM.Inv` is preserved by `declareNow` / `declareDeferred`.
 Proof idea: lift 1a's `inv_step` for `base`; new entry has `owner := k.view.map (·.module)` so
@@ -837,7 +1057,226 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
     (hchk : ck = true → Checks sp k.toK.entries d rs)
     (hview : DeclareViewOK k d sp rs) :
     KM.Inv { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] } := by
-  sorry
+  obtain ⟨hroot, hspv, hdeps, hnat, hquotv⟩ := hview
+  obtain ⟨_, hfresh⟩ := rowsOf_names hrows
+  have he : ({ k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+      : KM).entries = k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] := rfl
+  have htake : ∀ i, i ≤ k.entries.length →
+      (k.entries ++ [(⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩ : MEntry)]).take i =
+        k.entries.take i := fun i hi => List.take_append_of_le_length hi
+  have hown := fun {n : Name} (hn : n ∈ (allRows k.toK.entries).map (·.name)) =>
+    KM.ownerOf_append_of_mem he hn
+  have hvis : ∀ {o : Option ModIdx} {n : Name}, n ∈ (allRows k.toK.entries).map (·.name) →
+      (VisibleAt { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+        o n ↔ VisibleAt k o n) := fun hn => VisibleAt_congr (hown hn) rfl rfl
+  have htoKtake : ∀ i, i ≤ k.entries.length →
+      allRows (({ k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+        : KM).toK.entries.take i) = allRows (k.toK.entries.take i) := by
+    intro i hi
+    simp only [KM.toK_entries]
+    rw [← List.map_take, ← List.map_take, htake i hi]
+  have hallSub : ∀ i n, n ∈ (allRows (k.toK.entries.take i)).map (·.name) →
+      n ∈ (allRows k.toK.entries).map (·.name) := by
+    intro i n hn
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+    exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨e, List.mem_of_mem_take he, hre⟩)
+  have hartLe := h.artifactsMono.2
+  have hnoMod : ∀ v, k.view = some v → ∀ p ∈ k.artifacts, p.1 ≠ v.module := by
+    intro v hv p hp
+    have hvok := h.viewOK
+    rw [hv] at hvok
+    exact hvok.2.2.1 p hp (hartLe p hp)
+  -- visibility of the new entry's names, from `Visible k`
+  have hvisNew : ∀ n, n ∈ (allRows k.toK.entries).map (·.name) → Visible k n →
+      VisibleAt { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+        (k.view.map (·.module)) n := by
+    intro n hn hv
+    rw [hvis hn]
+    cases hkv : k.view with
+    | none => trivial
+    | some v =>
+      refine VisibleAt_some_iff.mpr fun ow how => ?_
+      rw [closureOfAt_of_view_some hkv, if_pos rfl]
+      unfold Visible at hv
+      rw [hkv, how] at hv
+      exact hv
+  have hvisOwnGen : ∀ (k'' : KM),
+      k''.entries = k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] →
+      k''.view = k.view → ∀ n, n ∈ rs.map (·.name) → VisibleAt k'' (k.view.map (·.module)) n := by
+    intro k'' hke hkv'' n hn
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+    have how0 := KM.ownerOf_append_of_not_mem hke (hfresh r hr)
+    have hany : (⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩ : MEntry).rows.any
+        (·.name == r.name) = true := List.any_eq_true.mpr ⟨r, hr, by simp⟩
+    simp only [List.find?_cons, hany, Option.bind_some] at how0
+    rcases Option.eq_none_or_eq_some k.view with hkv | ⟨v, hkv⟩
+    · rw [hkv]
+      trivial
+    · have hsome : k.view.map (·.module) = some v.module := by rw [hkv]; rfl
+      rw [hsome]
+      refine VisibleAt_some_iff.mpr fun ow how => ?_
+      rw [how0, hsome] at how
+      simp only [Option.some.injEq] at how
+      subst how
+      rw [closureOfAt_of_view_some (hkv''.trans hkv), if_pos rfl]
+      have hvok := h.viewOK
+      rw [hkv] at hvok
+      exact hvok.2.1
+  -- quotient rows already installed are logical and uniquely owned
+  exact {
+    base := by
+      have := inv_append_entry h.base hrows hchk (fun n hn => (hspv n hn).2.1)
+      simpa [KM.toK] using this
+    marksPaired := h.marksPaired
+    rootNoModMarks := h.rootNoModMarks
+    nativesNodup := h.nativesNodup
+    artifactsMono := ⟨h.artifactsMono.1, fun p hp => by
+      simp only [List.length_append, List.length_cons, List.length_nil]
+      exact Nat.le_succ_of_le (hartLe p hp)⟩
+    artifactsNodup := h.artifactsNodup
+    artifactsClosed := h.artifactsClosed
+    artifactRows := fun p hp => ⟨by
+        show p.2.2.rows = rowNamesOf (((k.entries ++ _).take p.2.1).filter _)
+        rw [htake _ (hartLe p hp)]
+        exact (h.artifactRows p hp).1,
+      fun i e hle hi => by
+        rcases getElem?_append_singleton hi with ⟨_, hi⟩ | ⟨_, rfl⟩
+        · exact (h.artifactRows p hp).2 i e hle hi
+        · cases hkv : k.view with
+          | none => simp [hkv]
+          | some v =>
+            simp only [hkv, Option.map_some, ne_eq, Option.some.injEq]
+            exact fun heq => hnoMod v hkv p hp heq.symm⟩
+    ownersClosed := fun e he' o ho => by
+      rcases List.mem_append.mp he' with he' | he'
+      · rcases h.ownersClosed e he' o ho with h1 | h1
+        · exact Or.inl h1
+        · exact Or.inr h1
+      · simp only [List.mem_singleton] at he'
+        subst he'
+        exact Or.inr ho
+    viewOK := by
+      have hvok := h.viewOK
+      cases hkv : k.view with
+      | none => rw [hkv] at hvok; exact hvok
+      | some v =>
+        rw [hkv] at hvok
+        obtain ⟨h1, h2, h3, h4, h5⟩ := hvok
+        refine ⟨h1, h2, fun p hp _ => h3 p hp (hartLe p hp), fun o ho hne => ?_, fun m hm => ?_⟩
+        · obtain ⟨p, hp, hp1, hp2, hp3⟩ := h4 o ho hne
+          exact ⟨p, hp, hp1, by simp only [List.length_append]; omega, hp3⟩
+        · obtain ⟨r, hr, hr'⟩ := h5 m hm
+          refine ⟨r, ?_, hr'⟩
+          simp only [List.take_length, List.map_append] at hr ⊢
+          exact findRow_append_of_some hr
+    viewNeedsMark := h.viewNeedsMark
+    marksView := h.marksView
+    rootOwned := fun hr e he' => by
+      rcases List.mem_append.mp he' with he' | he'
+      · exact h.rootOwned hr e he'
+      · simp only [List.mem_singleton] at he'
+        subst he'
+        show (k.view.map (·.module)).isSome = true
+        rw [Option.isSome_map]
+        exact hroot hr
+    viewOwned := fun hv e he' => by
+      rcases List.mem_append.mp he' with he' | he'
+      · exact h.viewOwned hv e he'
+      · simp only [List.mem_singleton] at he'
+        subst he'
+        show (k.view.map (·.module)).isSome = true
+        rw [Option.isSome_map]
+        exact hv
+    ownedPrefix := fun i e hi ho j hj e' hj' => by
+      rcases getElem?_append_singleton hi with ⟨hlt, hi⟩ | ⟨rfl, rfl⟩
+      · have hj'' : k.entries[j]? = some e' := by
+          rwa [List.getElem?_append_left (by omega)] at hj'
+        exact h.ownedPrefix i e hi ho j hj e' hj''
+      · have hj'' : k.entries[j]? = some e' := by
+          rwa [List.getElem?_append_left hj] at hj'
+        have hv : k.view.isSome := by
+          cases hkv : k.view with
+          | none => simp [hkv] at ho
+          | some v => rfl
+        exact h.viewOwned hv e' (List.mem_of_getElem? hj'')
+    modMarksNeedView := h.modMarksNeedView
+    sessionNoneNoMod := h.sessionNoneNoMod
+    marksViewOK := fun mk hmk => by
+      have hle := KM.marks_len_le h mk hmk
+      obtain ⟨h1, h2⟩ := h.marksViewOK mk hmk
+      have htk : ({ k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+          : KM).entries.take mk.len = k.entries.take mk.len := htake _ hle
+      refine ⟨(ViewOK_congr htk rfl rfl).mpr h1, fun e he' o ho => ?_⟩
+      rw [show (k.entries ++ _).take mk.len = _ from htake _ hle] at he'
+      exact h2 e he' o ho
+    fixedUnrelocated := fun e he' o ho hn r hr fn hfn => by
+      rcases List.mem_append.mp he' with he' | he'
+      · exact h.fixedUnrelocated e he' o ho hn r hr fn hfn
+      · simp only [List.mem_singleton] at he'
+        subst he'
+        cases hkv : k.view with
+        | none => simp [hkv] at ho
+        | some v =>
+          simp only [hkv, Option.map_some, Option.some.injEq] at ho
+          subst ho
+          exact hnat v hkv hn r hr fn hfn
+    quotUnique := by
+      intro i₁ e₁ h₁ r₁ hr₁ qk fam eqName hk hne
+      -- facts about the new row, if `e₁` or `e₂` is the new entry
+      have hnewQ : ∀ r ∈ rs, ∀ eq', r.kind = .quotient qk fam eq' →
+          ¬ ∃ r' ∈ logical k.toK.entries, ∃ eq'', r'.kind = .quotient qk fam eq'' :=
+        fun r hr eq' hk' => ((rowsOf_quot hrows hr hk').2.2.2 hne).2
+      rcases getElem?_append_singleton h₁ with ⟨hlt, h₁'⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨⟨eQ, heQ, rQ, hrQ, hn, hkQ, how⟩, huniq⟩ :=
+          h.quotUnique i₁ e₁ h₁' r₁ hr₁ qk fam eqName hk hne
+        refine ⟨⟨eQ, List.mem_append_left _ heQ, rQ, hrQ, hn, hkQ, how⟩, ?_⟩
+        intro i₂ e₂ h₂ r₂ hr₂ eq₂ hk₂
+        rcases getElem?_append_singleton h₂ with ⟨_, h₂'⟩ | ⟨rfl, rfl⟩
+        · exact huniq i₂ e₂ h₂' r₂ hr₂ eq₂ hk₂
+        · exact absurd ⟨r₁, quot_row_logical h h₁' hr₁ hk, eqName, hk⟩ (hnewQ r₂ hr₂ eq₂ hk₂)
+      · obtain ⟨hrs, _, _, hex⟩ := rowsOf_quot hrows hr₁ hk
+        obtain ⟨⟨rQ, hrQ, hrQn, hrQk⟩, hnot⟩ := hex hne
+        obtain ⟨eQ, heQ, hrQe⟩ := mem_logical_toK hrQ
+        refine ⟨⟨eQ, List.mem_append_left _ heQ, rQ, hrQe, hrQn, hrQk, ?_⟩, ?_⟩
+        · show k.view.map (·.module) = eQ.owner
+          rw [← hquotv r₁ hr₁ qk fam eqName hk hne, ← hrQn]
+          exact KM.ownerOf_of_mem h heQ hrQe
+        · intro i₂ e₂ h₂ r₂ hr₂ eq₂ hk₂
+          rcases getElem?_append_singleton h₂ with ⟨_, h₂'⟩ | ⟨hi₂, rfl⟩
+          · exact absurd ⟨r₂, quot_row_logical h h₂' hr₂ hk₂, eq₂, hk₂⟩ hnot
+          · refine ⟨hi₂.symm, ?_⟩
+            rw [hrs] at hr₂
+            exact (List.mem_singleton.mp hr₂).symm
+    spelledVisible := fun i e hi => by
+      intro n hn
+      rcases getElem?_append_singleton hi with ⟨hlt, hi'⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨a, b, c, dv⟩ := h.spelledVisible i e hi' n hn
+        refine ⟨a, b, by rw [htoKtake i (Nat.le_of_lt hlt)]; exact c, ?_⟩
+        exact (hvis (hallSub i n c)).mpr dv
+      · obtain ⟨a, b, c, dv⟩ := hspv n hn
+        refine ⟨a, b, ?_, hvisNew n c dv⟩
+        rw [htoKtake _ (Nat.le_refl _)]
+        simpa [List.take_of_length_le, KM.toK] using c
+    depsVisible := fun i e hi => by
+      intro n hn
+      rcases getElem?_append_singleton hi with ⟨hlt, hi'⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨a, dv⟩ := h.depsVisible i e hi' n hn
+        refine ⟨by rw [htoKtake i (Nat.le_of_lt hlt)]; exact a, ?_⟩
+        rcases a with a | a
+        · exact (hvis (hallSub i n a)).mpr dv
+        · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          have hmem : r.name ∈ (allRows k.toK.entries).map (·.name) := by
+            rw [allRows_toK]
+            exact List.mem_map_of_mem
+              (List.mem_flatMap.mpr ⟨e, List.mem_of_getElem? hi', hr⟩)
+          exact (hvis hmem).mpr dv
+      · rw [htoKtake _ (Nat.le_refl _)]
+        rcases hdeps n hn with ⟨a, dv⟩ | a
+        · exact ⟨Or.inl (by simpa [List.take_of_length_le, KM.toK] using a), hvisNew n a dv⟩
+        · exact ⟨Or.inr a, hvisOwnGen
+            { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
+            rfl rfl n a⟩ }
 
 /-- `KM.Inv` is preserved by truncating to an open mark `mk` (shared by `rollback`,
 `rollbackModule`, and `commitModuleRefused`).
