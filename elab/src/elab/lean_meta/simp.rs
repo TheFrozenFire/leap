@@ -791,7 +791,7 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_
     {
         cb.clone()
     } else {
-        let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
+        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
         rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
         built
     };
