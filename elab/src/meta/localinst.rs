@@ -598,6 +598,24 @@ mod tests {
         assert_eq!(m.get_instances(ty).unwrap().len(), 0);
         assert_eq!(m.info.instances.len(), 0);
     }
+
+    #[test]
+    fn restore_entries_unchanged_preserves_local_instance_lparams() {
+        let (mut m, ty, class) = test_class();
+        m.initialize_instance_view();
+        let local = m.n("localInst");
+        m.env.push(Const { name: local, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        m.set_instance_scope(&Rc::new(vec![InstanceScopeEvent {
+            after: m.info.instance_record_count(),
+            action: InstanceScopeAction::Local(local, 1000),
+        }]));
+        assert!(m.local.base < m.info.instances.len());
+        let last = (m.info.instances.len() - 1) as u32;
+        assert_eq!(m.instance_lparams(last), Some(0));
+        let saved = m.save_entries();
+        m.restore_entries(saved);
+        assert_eq!(m.instance_lparams(last), Some(0));
+    }
 }
 
 /// State of an active top-level simp-only overlay: saved simp tables until a non-overlay mutation promotes it to a
@@ -676,12 +694,15 @@ impl Meta {
         self.active_ns = saved.active;
         self.local_insts = saved.local_insts;
         self.erased_insts = saved.erased;
-        self.truncate_instance_lparams(self.local.base);
         if !inst_unchanged {
+            self.truncate_instance_lparams(self.local.base);
             self.prepare_instance_indexes();
             self.invalidate_instance_scope();
-        } else if gen_changed {
-            self.environment_generation += 1;
+        } else {
+            self.prepare_instance_lparams();
+            if gen_changed {
+                self.environment_generation += 1;
+            }
         }
         self.synth.view = saved.view;
     }
