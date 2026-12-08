@@ -78,8 +78,6 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
 
 The interface changes of this file are the argument `hprov` on `block_supported`, `blockPred`, `extendBlock` and `extendPred` with their lemmas, the new `extendPred_provenance`, the model-level `OrientedRuleRhs` placed in `Model/Pred.lean` (next to `RowReadsT`, taking `coord : Name → Option (RoleCoord (ζ := ζ))` and aliased by `Leap.Statement.OrientedRuleRhs`), and the two exported provenance corollaries (`Provenance.former_extra`, `Provenance.recursor_rules_oriented`) in `Model/Inductive.lean`.
 
-Before milestone 1c merges into the trunk (where `BlockRows := False`), `Model/Inductive.lean` stubs `Pred.Provenance P` as `∀ {ι : IndSig} (η : Head P.ζ (.inductive ι)), η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map P.pre.sigs).position → False`: `provenance_seed`, `extendPred_provenance`, `Provenance.former_extra`, and `Provenance.recursor_rules_oriented` all prove with zero `sorry` (`RowReadsT` gives `P.ρ.indDecor η = some _` while `RolesBound` forces `none` on the seed head), and milestone 1c replaces `False` with `Nonempty (Installed P η)`.
-
 ## 4. What is derived from it
 
 Each is a lemma with hypothesis `(i : Installed P η)`, proved by unfolding `blockOf`, `blockSig`, `blockDecor`, `blockBind` at `i.P₀` and mapping along `i.ext`.
