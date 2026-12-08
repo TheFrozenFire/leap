@@ -421,9 +421,56 @@ theorem cone_rename_eq {sp : List Name} {before before' : List Entry}
     (hsibFwd : ∀ r ∈ cone sp before d rs, ∀ n ∈ indBlockSiblings before r.name,
       φ.f n ∈ indBlockSiblings before' (φ.f r.name))
     (hsibBack : ∀ r ∈ cone sp before d rs, ∀ n' ∈ indBlockSiblings before' (φ.f r.name),
-      ∃ n ∈ indBlockSiblings before r.name, n' = φ.f n) :
+      ∃ n ∈ indBlockSiblings before r.name, n' = φ.f n ∧
+        ∀ r' ∈ logical before', r'.name = n' → ∃ r₀ ∈ logical before, r₀.name = n) :
     ∀ r', r' ∈ cone sp before' (d.rename φ) (rs.map (·.rename φ)) ↔
       ∃ r ∈ cone sp before d rs, r' = r.rename φ := by
-  sorry
+  have hback' : ∀ n, n ∈ GClosure.iter (logical before) (·.name)
+        (fun r => r.refs ++ indBlockSiblings before r.name) (logical before).length
+        (d.mentions ++ sp ++ rs.flatMap Row.refs) →
+      ∀ r' ∈ logical before', r'.name = φ.f n → (∃ r₀ ∈ logical before, r₀.name = n) →
+        ∃ r ∈ cone sp before d rs, r' = r.rename φ := by
+    intro n hnS r' hr' hn' hex
+    obtain ⟨r, hr, hrn, rfl⟩ := hback n hex r' hr' hn'
+    exact ⟨r, mem_cone_iff.mpr ⟨hr, hrn ▸ hnS⟩, rfl⟩
+  intro r'
+  constructor
+  · intro hr'
+    obtain ⟨hr'L, hr'S⟩ := mem_cone_iff.mp hr'
+    refine GClosure.iter_ind (logical before') (·.name)
+      (fun r => r.refs ++ indBlockSiblings before' r.name)
+      (P := fun n' => ∀ r' ∈ logical before', r'.name = n' →
+        ∃ r ∈ cone sp before d rs, r' = r.rename φ) _ _ ?_ ?_ r'.name hr'S r' hr'L rfl
+    · intro n' hn' r'' hr'' hn''
+      simp only [List.mem_append, List.mem_flatMap, List.mem_map] at hn'
+      rw [Decl.mentions_rename] at hn'
+      have hseed : ∀ n, n ∈ d.mentions ++ sp ++ rs.flatMap Row.refs → n' = φ.f n →
+          ∃ r ∈ cone sp before d rs, r'' = r.rename φ := by
+        intro n hn hnn
+        subst hnn
+        exact hback' n (GClosure.subset_iter _ _ _ _ _ n hn) r'' hr'' hn''
+          (hseedBack n hn r'' hr'' hn'')
+      rcases hn' with (hn' | hn') | ⟨rr, ⟨r₀, hr₀, rfl⟩, hn'⟩
+      · obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hn'
+        exact hseed n (List.mem_append_left _ (List.mem_append_left _ hn)) rfl
+      · exact hseed n' (List.mem_append_left _ (List.mem_append_right _ hn'))
+          (φ.fixed n' (hsp hn')).symm
+      · rw [Row.refs_rename] at hn'
+        obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hn'
+        exact hseed n (List.mem_append_right _ (List.mem_flatMap.mpr ⟨r₀, hr₀, hn⟩)) rfl
+    · intro x' hx' hPx y' hy' r'' hr'' hn''
+      obtain ⟨x, hx, rfl⟩ := hPx x' hx' rfl
+      have hxS := (mem_cone_iff.mp hx).2
+      rcases List.mem_append.mp hy' with hy' | hy'
+      · rw [Row.refs_rename] at hy'
+        obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hy'
+        exact hback' n (GClosure.closed _ _ _ (mem_cone_iff.mp hx).1 hxS
+            (List.mem_append_left _ hn)) r'' hr'' hn''
+          (hrefBack x hx n hn r'' hr'' hn'')
+      · obtain ⟨n, hn, rfl, hex⟩ := hsibBack x hx y' hy'
+        exact hback' n (GClosure.closed _ _ _ (mem_cone_iff.mp hx).1 hxS
+            (List.mem_append_right _ hn)) r'' hr'' hn'' (hex r'' hr'' hn'')
+  · rintro ⟨r, hr, rfl⟩
+    exact cone_rename_subset hsp hrows hsibFwd r hr
 
 end Model
