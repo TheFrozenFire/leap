@@ -264,6 +264,7 @@ pub(super) fn restore_artifact_from(
     cx.artifacts.set(k, *hash, artifact.header.origin);
     if load_entries && !super::recovery::in_lane() {
         let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+        crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
         if warmed {
             cx.e.m.root_kernels.close();
         }

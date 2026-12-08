@@ -3130,9 +3130,10 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let entries = compact_entries(rt, &module, entries_root.ref_handle())?;
-    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
-    let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
+    let mut terms = handles::TermCompactor::default();
+    let entries = compact_entries(rt, &mut terms, &module, entries_root.ref_handle())?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &mut terms, &format!("{module}#cold"), r.ref_handle())).transpose()?;
+    let ir = compact_entries(rt, &mut terms, &format!("{module}#ir"), ir_root.ref_handle())?;
     Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
 }
 
@@ -3147,9 +3148,10 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let entries = compact_entries(rt, module, entries_root.ref_handle())?;
-    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
-    let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
+    let mut terms = handles::TermCompactor::default();
+    let entries = compact_entries(rt, &mut terms, module, entries_root.ref_handle())?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &mut terms, &format!("{module}#cold"), r.ref_handle())).transpose()?;
+    let ir = compact_entries(rt, &mut terms, &format!("{module}#ir"), ir_root.ref_handle())?;
     Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
 }
 
@@ -3257,9 +3259,10 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State(entries_root), cold_root.map(env::State), env::State(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let entries = compact_entries(rt, name, entries_root.ref_handle())?;
-    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
-    let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
+    let mut terms = handles::TermCompactor::default();
+    let entries = compact_entries(rt, &mut terms, name, entries_root.ref_handle())?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &mut terms, &format!("{name}#cold"), r.ref_handle())).transpose()?;
+    let ir = compact_entries(rt, &mut terms, &format!("{name}#ir"), ir_root.ref_handle())?;
     Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
@@ -3393,11 +3396,11 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: Ref<'_>, levels: [R
 }
 
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
-fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: Ref<'_>) -> Result<lean_rt::region::Compacted, String> {
+fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, terms: &mut handles::TermCompactor, module: &str, root: Ref<'_>) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
     // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
     let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-    lean_rt::region::compact(root, base, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t))
+    lean_rt::region::compact(root, base, &mut |o| terms.materialize(rt, o).map_err(|Trap(t)| t))
         .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 

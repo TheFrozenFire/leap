@@ -1525,6 +1525,299 @@ pub fn native_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Exp
     native_term(rt, o.erase())?.downcast().or_else(trap)
 }
 
+/// Memoized direct materializer of store `Expr`/`Level` handles into plain Lean objects for region compaction,
+/// avoiding per-node `proj` handle allocations and sharing identical store terms across a module's compacted regions.
+#[derive(Default)]
+pub struct TermCompactor {
+    exprs: FxHashMap<Expr, Obj>,
+    levels: FxHashMap<Level, Obj>,
+    level_lists: FxHashMap<crate::level::Levels, (Obj, u64, u64)>,
+}
+
+impl TermCompactor {
+    #[inline]
+    fn level_obj_data(o: Ref) -> u64 {
+        if o.is_scalar() { 2221 } else { o.scalar_field::<u64>(o.num_objs(), 0) }
+    }
+
+    #[inline]
+    fn expr_obj_data(o: Ref) -> u64 {
+        o.scalar_field::<u64>(o.num_objs(), 0)
+    }
+
+    pub fn materialize<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<Obj> {
+        let _meter = super::meters::enter(super::meters::Kind::Terms);
+        let o = super::lazy_value::resolve(rt, o)?;
+        if !o.is_external() {
+            return Ok(o.to_owned());
+        }
+        let (k, d) = live(o)?;
+        let id = rt.host.hs.slot(d).id;
+        match k {
+            K_EXPR => self.expr(rt, Expr(id)),
+            K_LEVEL => self.level(rt, Level(id)),
+            _ => trap(format!("an external object of kind {k} as a term")),
+        }
+    }
+
+    fn level<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Level) -> R<Obj> {
+        use lean_rt::name::mix_hash;
+        if root == crate::level::LevelStore::ZERO {
+            return Ok(Obj::scalar(0));
+        }
+        if let Some(cached) = self.levels.get(&root) {
+            return Ok(cached.clone());
+        }
+        let mut stack = vec![(root, false)];
+        while let Some((x, ready)) = stack.pop() {
+            if x == crate::level::LevelStore::ZERO || self.levels.contains_key(&x) {
+                continue;
+            }
+            let node = rt.elab().m.st_ref().lv.get(x);
+            if !ready {
+                stack.push((x, true));
+                match node {
+                    LNode::Succ(u) => stack.push((u, false)),
+                    LNode::Max(u, v) | LNode::IMax(u, v) => {
+                        stack.push((v, false));
+                        stack.push((u, false));
+                    }
+                    LNode::Zero | LNode::Param(_) | LNode::MVar(_) => {}
+                }
+                continue;
+            }
+            let get_lv = |levels: &FxHashMap<Level, Obj>, u: Level| -> Obj {
+                if u == crate::level::LevelStore::ZERO { Obj::scalar(0) } else { levels[&u].clone() }
+            };
+            let obj = match node {
+                LNode::Zero => Obj::scalar(0),
+                LNode::Succ(u) => {
+                    let u_obj = get_lv(&self.levels, u);
+                    let ud = Self::level_obj_data(u_obj.borrow());
+                    let depth = (ud >> 40) + 1;
+                    if depth >= 1 << 24 { return trap("universe level depth is too big"); }
+                    let data = (mix_hash(2243, ud as u32 as u64) as u32 as u64) | (depth << 40) | (ud & (3 << 32));
+                    let mut c = Obj::ctor(1, [u_obj], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+                LNode::Max(u, v) | LNode::IMax(u, v) => {
+                    let u_obj = get_lv(&self.levels, u);
+                    let v_obj = get_lv(&self.levels, v);
+                    let ud = Self::level_obj_data(u_obj.borrow());
+                    let vd = Self::level_obj_data(v_obj.borrow());
+                    let depth = (ud >> 40).max(vd >> 40) + 1;
+                    if depth >= 1 << 24 { return trap("universe level depth is too big"); }
+                    let imax = matches!(node, LNode::IMax(..));
+                    let seed = if imax { 2267 } else { 2251 };
+                    let data = (mix_hash(seed, mix_hash(ud as u32 as u64, vd as u32 as u64)) as u32 as u64)
+                        | (depth << 40) | ((ud | vd) & (3 << 32));
+                    let mut c = Obj::ctor(if imax { 3 } else { 2 }, [u_obj, v_obj], 8);
+                    c.set_scalar_field(2, 0, data);
+                    c
+                }
+                LNode::Param(n) => {
+                    let name = lean_name_owned(&mut rt.host, n);
+                    let data = (mix_hash(2239, name.borrow().hash()) as u32 as u64) | (1 << 33);
+                    let mut c = Obj::ctor(4, [name.erase()], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+                LNode::MVar(m) => {
+                    let name = lmvar_name(&mut rt.host, m);
+                    let data = (mix_hash(2237, mix_hash(0, name.borrow().hash())) as u32 as u64) | (1 << 32);
+                    let mut c = Obj::ctor(5, [name.erase()], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+            };
+            self.levels.insert(x, obj);
+        }
+        Ok(self.levels[&root].clone())
+    }
+
+    fn level_list<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, us: crate::level::Levels) -> R<(Obj, u64, u64)> {
+        use lean_rt::name::mix_hash;
+        if let Some((list, h, f)) = self.level_lists.get(&us) {
+            return Ok((list.clone(), *h, *f));
+        }
+        let raw: smallvec::SmallVec<[Level; 4]> = rt.elab().m.st_ref().lv.list_get(us).into();
+        let mut objs: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::with_capacity(raw.len());
+        let mut hash = 7u64;
+        let mut flags = 0u64;
+        for u in raw {
+            let u_obj = self.level(rt, u)?;
+            let d = Self::level_obj_data(u_obj.borrow());
+            hash = mix_hash(hash, d as u32 as u64);
+            flags |= d;
+            objs.push(u_obj);
+        }
+        let mut list = Obj::scalar(0);
+        for u_obj in objs.into_iter().rev() {
+            list = Obj::ctor(1, [u_obj, list], 0);
+        }
+        self.level_lists.insert(us, (list.clone(), hash, flags));
+        Ok((list, hash, flags))
+    }
+
+    fn expr<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Expr) -> R<Obj> {
+        use lean_rt::name::mix_hash;
+        if let Some(cached) = self.exprs.get(&root) {
+            return Ok(cached.clone());
+        }
+        let mut stack = vec![(root, false)];
+        while let Some((x, ready)) = stack.pop() {
+            if self.exprs.contains_key(&x) {
+                continue;
+            }
+            let node = rt.elab().m.st_ref().get(x);
+            if !ready {
+                stack.push((x, true));
+                match node {
+                    E::App(f, a) => { stack.push((a, false)); stack.push((f, false)); }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((b, false)); stack.push((t, false)); }
+                    E::Let(_, t, v, b, _) => { stack.push((b, false)); stack.push((v, false)); stack.push((t, false)); }
+                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            let obj = match node {
+                E::BVar(i) => {
+                    if i < (1 << 20) - 1 {
+                        let data = (mix_hash(7, i as u64) as u32 as u64) | (((i as u64) + 1) << 44);
+                        let mut c = Obj::ctor(0, [Obj::scalar(i as usize)], 8);
+                        c.set_scalar_field(1, 0, data);
+                        c
+                    } else {
+                        rt.call_values(rt.host.hs.expr_ctor[tags::BVAR], vec![lean_rt::typed::Value::Obj(Obj::scalar(i as usize))])?
+                    }
+                }
+                E::FVar(fv) => {
+                    let n = fvar_name(&mut rt.host, fv);
+                    let data = (mix_hash(13, mix_hash(0, n.borrow().hash())) as u32 as u64) | (1 << 40);
+                    let mut c = Obj::ctor(1, [n.erase()], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+                E::MVar(mv) => {
+                    let n = mvar_name(&mut rt.host, mv);
+                    let data = (mix_hash(17, mix_hash(0, n.borrow().hash())) as u32 as u64) | (1 << 41);
+                    let mut c = Obj::ctor(2, [n.erase()], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+                E::Sort(l) => {
+                    let u = self.level(rt, l)?;
+                    let ud = Self::level_obj_data(u.borrow());
+                    let data = (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10);
+                    let mut c = Obj::ctor(3, [u], 8);
+                    c.set_scalar_field(1, 0, data);
+                    c
+                }
+                E::Const(n, us) => {
+                    let n_obj = lean_name_owned(&mut rt.host, n);
+                    let (us_obj, us_hash, us_flags) = self.level_list(rt, us)?;
+                    let hash = mix_hash(5, mix_hash(n_obj.borrow().hash(), us_hash));
+                    let data = (hash as u32 as u64) | ((us_flags & (3 << 32)) << 10);
+                    let mut c = Obj::ctor(4, [n_obj.erase(), us_obj], 8);
+                    c.set_scalar_field(2, 0, data);
+                    c
+                }
+                E::App(f, a) => {
+                    let f_obj = self.exprs[&f].clone();
+                    let a_obj = self.exprs[&a].clone();
+                    let data = lean_rt::prog::expr_app_data(Self::expr_obj_data(f_obj.borrow()), Self::expr_obj_data(a_obj.borrow()));
+                    let mut c = Obj::ctor(5, [f_obj, a_obj], 8);
+                    c.set_scalar_field(2, 0, data);
+                    c
+                }
+                E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
+                    let tag = if matches!(node, E::Lam(..)) { 6 } else { 7 };
+                    let n_obj = name_obj(&mut rt.host, n);
+                    let t_obj = self.exprs[&t].clone();
+                    let b_obj = self.exprs[&b].clone();
+                    let td = Self::expr_obj_data(t_obj.borrow());
+                    let bd = Self::expr_obj_data(b_obj.borrow());
+                    let depth = ((td >> 32) & 255).max((bd >> 32) & 255) + 1;
+                    let range = (td >> 44).max((bd >> 44).saturating_sub(1));
+                    let flags = td | bd;
+                    let hash = mix_hash(depth, mix_hash(td as u32 as u64, bd as u32 as u64));
+                    let data = (hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44);
+                    let mut c = Obj::ctor(tag, [n_obj, t_obj, b_obj], 9);
+                    c.set_scalar_field(3, 0, data);
+                    c.set_scalar_field(3, 8, bi_byte(bi) as u8);
+                    c
+                }
+                E::Let(n, t, v, b, nd) => {
+                    let n_obj = name_obj(&mut rt.host, n);
+                    let t_obj = self.exprs[&t].clone();
+                    let v_obj = self.exprs[&v].clone();
+                    let b_obj = self.exprs[&b].clone();
+                    let td = Self::expr_obj_data(t_obj.borrow());
+                    let vd = Self::expr_obj_data(v_obj.borrow());
+                    let bd = Self::expr_obj_data(b_obj.borrow());
+                    let depth = ((td >> 32) & 255).max((vd >> 32) & 255).max((bd >> 32) & 255) + 1;
+                    let range = (td >> 44).max(vd >> 44).max((bd >> 44).saturating_sub(1));
+                    let flags = td | vd | bd;
+                    let hash = mix_hash(depth, mix_hash(td as u32 as u64, mix_hash(vd as u32 as u64, bd as u32 as u64)));
+                    let data = (hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44);
+                    let mut c = Obj::ctor(8, [n_obj, t_obj, v_obj, b_obj], 9);
+                    c.set_scalar_field(4, 0, data);
+                    c.set_scalar_field(4, 8, nd as u8);
+                    c
+                }
+                E::Nat(_) | E::BigNat(_) | E::Str(_) => {
+                    let lit = literal(&mut rt.host, x, node);
+                    rt.call_values(rt.host.hs.expr_ctor[tags::LIT], vec![lean_rt::typed::Value::Obj(lit)])?
+                }
+                E::MData(kv, y) => {
+                    let kv_obj = kvmap(&mut rt.host, kv);
+                    let y_obj = self.exprs[&y].clone();
+                    let yd = Self::expr_obj_data(y_obj.borrow());
+                    let depth = ((yd >> 32) & 255) + 1;
+                    let h = mix_hash(depth, yd as u32 as u64) as u32 as u64;
+                    let data = h | (depth.min(255) << 32) | (yd & !((255u64 << 32) | 0xffff_ffff));
+                    let mut c = Obj::ctor(10, [kv_obj, y_obj], 8);
+                    c.set_scalar_field(2, 0, data);
+                    c
+                }
+                E::Proj(s, idx, y) => {
+                    let s_obj = lean_name_owned(&mut rt.host, s);
+                    let idx_obj = projection_index(&mut rt.host, idx);
+                    let y_obj = self.exprs[&y].clone();
+                    match idx {
+                        ProjIndex::Small(i) => {
+                            let yd = Self::expr_obj_data(y_obj.borrow());
+                            let depth = ((yd >> 32) & 255) + 1;
+                            let h = mix_hash(
+                                depth,
+                                mix_hash(s_obj.borrow().hash(), mix_hash(i as u64, yd as u32 as u64)),
+                            ) as u32 as u64;
+                            let data = h | (depth.min(255) << 32) | (yd & !((255u64 << 32) | 0xffff_ffff));
+                            let mut c = Obj::ctor(11, [s_obj.erase(), idx_obj, y_obj], 8);
+                            c.set_scalar_field(3, 0, data);
+                            c
+                        }
+                        ProjIndex::Big(_) => {
+                            rt.call_values(
+                                rt.host.hs.expr_ctor[tags::PROJ],
+                                vec![
+                                    lean_rt::typed::Value::Obj(s_obj.erase()),
+                                    lean_rt::typed::Value::Obj(idx_obj),
+                                    lean_rt::typed::Value::Obj(y_obj),
+                                ],
+                            )?
+                        }
+                    }
+                }
+            };
+            self.exprs.insert(x, obj);
+        }
+        Ok(self.exprs[&root].clone())
+    }
+}
+
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (_, d) = live(o)?;

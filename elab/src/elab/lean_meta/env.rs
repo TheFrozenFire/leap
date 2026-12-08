@@ -1058,6 +1058,7 @@ pub struct Exts {
     simple_scoped_decode: Option<usize>,
     /// Persistent extension indices verified to export empty arrays when the module has not modified them.
     unmodified_export_empty: rustc_hash::FxHashSet<usize>,
+    warmed_unmodified_pexts: usize,
     /// Precomputed `super::artifact_module(&name)` flag per dependency image index.
     is_artifact_module: Vec<bool>,
     /// Native `Name` -> image index / `ModuleId` caches for zero-allocation `enter_module_names`,
@@ -4429,7 +4430,11 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     let empty = Obj::<lean_rt::view::Array<Any>>::array_of(std::iter::empty());
     let pexts = pexts.borrow();
     let n = pexts.array_size();
-    for k in 0..n {
+    let start = rt.host.exts.warmed_unmodified_pexts;
+    if n <= start {
+        return Ok(());
+    }
+    for k in start..n {
         let p_ref = pexts.array_get(k);
         let ext = p_ref.field(0);
         let i = ext_idx(ext);
@@ -4449,6 +4454,7 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             rt.host.exts.unmodified_export_empty.insert(i);
         }
     }
+    rt.host.exts.warmed_unmodified_pexts = n;
     Ok(())
 }
 
@@ -6175,7 +6181,12 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     // imported entries via `getModuleEntries` as stock does. Only `classExtension` and `Match.Extension` fold
     // imported entries into their state in `addImportedFn`.
     let source_map = if super::file_build() {
-        matches!(name.as_str(), "Lean.classExtension" | "Lean.Meta.Match.Extension.extension")
+        matches!(
+            name.as_str(),
+            "Lean.classExtension"
+                | "Lean.Meta.Match.Extension.extension"
+                | "_private.Lean.Namespace.0.Lean.namespacesExt"
+        )
     } else {
         replay_map
     };
@@ -6714,21 +6725,26 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let pexts = pexts.borrow();
     for k in 0..pexts.array_size() {
         let p = pexts.array_get(k);
-        let ext_name = p.field(1);
-        let name = name_text(ext_name);
-        // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
-        // an extension and activating namespaces never populate this list.
         let ext = p.field(0);
         let i = ext_idx(ext);
-        if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
+        let ext_name = p.field(1);
+        let name: std::rc::Rc<str> = match persistent_ext_name(rt, i)? {
+            Some(n) => n,
+            None => std::rc::Rc::from(name_text(ext_name)),
+        };
+        let name_str: &str = &name;
+        let carried = rt.host.exts.carried.contains(&i);
+        // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
+        // an extension and activating namespaces never populate this list.
+        if !carried && !by_extension.contains_key(name_str) && scoped_descr(rt, i)?.is_some() {
             continue;
         }
         // The entries exported at each level: an array each, owned.
-        let parts: [Obj; 3] = if name == EXPORTED_AXIOMS {
+        let parts: [Obj; 3] = if name_str == EXPORTED_AXIOMS {
             let es = exported_axioms(rt, module, consts, is_module)?;
             [es.clone(), es.clone(), es]
-        } else if extra_uses != name && decoded(rt, &name)? {
-            let Some(entries) = by_extension.remove(&name) else {
+        } else if extra_uses != name_str && decoded(rt, name_str)? {
+            let Some(entries) = by_extension.remove(name_str) else {
                 continue;
             };
             let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter().map(State::into_obj));
@@ -6738,8 +6754,8 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         } else {
-            let unmodified = !rt.host.exts.carried.contains(&i)
-                && !by_extension.contains_key(&name)
+            let unmodified = !carried
+                && !by_extension.contains_key(name_str)
                 && exts_ver.is_some_and(|v| !may_have_modified_ext_state(rt, ext, v).unwrap_or(true));
             if unmodified && rt.host.exts.unmodified_export_empty.contains(&i) {
                 continue;
@@ -6763,17 +6779,17 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
                 [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
             }
         };
-        if !is_module && name == "Lean.IR.declMapExt" {
+        if !is_module && name_str == "Lean.IR.declMapExt" {
             let [_, _, ir] = parts;
             if ir.borrow().array_size() > 0 {
-                legacy_ir.push((name, Obj::ctor(0, [ext_name.to_owned(), ir], 0)));
+                legacy_ir.push((name_str.to_owned(), Obj::ctor(0, [ext_name.to_owned(), ir], 0)));
             }
             continue;
         }
-        let dst = if is_cold_entry_ext(&name) { &mut cold_levels } else { &mut levels };
+        let dst = if is_cold_entry_ext(name_str) { &mut cold_levels } else { &mut levels };
         for (level, es) in dst.iter_mut().zip(parts) {
             if es.borrow().array_size() > 0 {
-                level.push((name.clone(), Obj::ctor(0, [ext_name.to_owned(), es], 0)));
+                level.push((name_str.to_owned(), Obj::ctor(0, [ext_name.to_owned(), es], 0)));
             }
         }
     }

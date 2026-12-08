@@ -129,6 +129,7 @@ pub(in crate::elab::lean_meta) const WARMED_BUILD_EXTENSIONS: &[&str] = &[
 const WARMED_SOURCE_MAP_EXTENSIONS: &[&str] = &[
     "Lean.classExtension",
     "Lean.Meta.Match.Extension.extension",
+    "_private.Lean.Namespace.0.Lean.namespacesExt",
 ];
 
 pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
@@ -140,6 +141,10 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
     "Lean.Elab.Command.commandElabAttribute",
     "Lean.Elab.Tactic.tacticElabAttribute",
     "Lean.Elab.Term.termElabAttribute",
+    "Lean.Meta.Simp.simprocSEvalExtension",
+    "Lean.Meta.Simp.simprocExtension",
+    "Lean.PrettyPrinter.parenthesizerAttribute",
+    "Lean.PrettyPrinter.formatterAttribute",
 ];
 
 /// For each extension in [`WARMED_SCOPED_EXTENSIONS`], the longest prefix of its imported dependency-image entries
@@ -276,6 +281,11 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     for o in &roots { o.ref_handle().lasting(); }
     for o in roots {
         drop(realize::imported_state(rt, o.ref_handle(), Ref::scalar(0))?);
+    }
+    if do_finalize {
+        if let Some(imports) = rt.host.exts.scoped_imports.get_mut(&i) {
+            imports.published_layer = Some(layer);
+        }
     }
     Ok(())
 }

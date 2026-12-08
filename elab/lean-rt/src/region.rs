@@ -500,11 +500,8 @@ impl Compactor {
         // point into themselves. `self.at` takes each object's image address as it is written.
         let mut replaced: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
         let mut ref_values: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
-        // The offset and length of the first object written with each hash of its bytes, and of the others with that
-        // hash and other bytes (a part is below 4 GiB).
-        let mut shared: rustc_hash::FxHashMap<u64, (u32, u32)> = rustc_hash::FxHashMap::default();
-        let mut colliding: rustc_hash::FxHashMap<u64, Vec<(u32, u32)>> = rustc_hash::FxHashMap::default();
-        let mut b: Vec<u8> = Vec::with_capacity(64);
+        // Offset and padded byte length of each unique object written to `out`, keyed by content hash.
+        let mut shared: hashbrown::HashTable<(u32, u32)> = hashbrown::HashTable::with_capacity(256);
         let mut out = Vec::with_capacity(4096);
         out.resize(HEADER + 8, 0);
         let mut has_closures = false;
@@ -513,6 +510,15 @@ impl Compactor {
         let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
         let mut todo: Vec<(O, bool)> = Vec::with_capacity(256);
         todo.push((root, false));
+        #[inline(always)]
+        fn hash_words(bytes: &[u8]) -> u64 {
+            let mut h: u64 = 0;
+            for chunk in bytes.chunks_exact(8) {
+                let w = u64::from_ne_bytes(chunk.try_into().unwrap());
+                h = (h.rotate_left(5) ^ w).wrapping_mul(0x517cc1b727220a95);
+            }
+            h
+        }
         while let Some((mut o, children_done)) = todo.pop() {
             // A reference's address is known before its value is written (its second visit).
             if is_scalar(o) {
@@ -560,14 +566,45 @@ impl Compactor {
                 }
                 let t = tag(o);
                 if !children_done {
-                    self.at.insert(o as usize, Self::IN_PROGRESS);
-                    todo.push((o, true));
                     match t {
                         _ if t <= MAX_CTOR_TAG => {
+                            let n = ctor_num_objs(o);
                             let fields = (o as *const O).add(1);
-                            todo.extend((0..ctor_num_objs(o)).map(|i| (*fields.add(i), false)));
+                            let mut has_child = false;
+                            for i in 0..n {
+                                let child = *fields.add(i);
+                                if !is_scalar(child) {
+                                    if !has_child {
+                                        has_child = true;
+                                        self.at.insert(o as usize, Self::IN_PROGRESS);
+                                        todo.push((o, true));
+                                    }
+                                    todo.push((child, false));
+                                }
+                            }
+                            if has_child {
+                                continue;
+                            }
                         }
-                        ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
+                        ARRAY => {
+                            let n = array_size(o);
+                            let data = array_data(o);
+                            let mut has_child = false;
+                            for i in 0..n {
+                                let child = *data.add(i);
+                                if !is_scalar(child) {
+                                    if !has_child {
+                                        has_child = true;
+                                        self.at.insert(o as usize, Self::IN_PROGRESS);
+                                        todo.push((o, true));
+                                    }
+                                    todo.push((child, false));
+                                }
+                            }
+                            if has_child {
+                                continue;
+                            }
+                        }
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
                             has_mutable_cells = true;
@@ -590,20 +627,35 @@ impl Compactor {
                                 // Its offset before its value's, which may point back to it.
                                 self.at.insert(o as usize, part_base + out.len());
                                 out.resize(out.len() + 16, 0);
+                            } else {
+                                self.at.insert(o as usize, Self::IN_PROGRESS);
                             }
-                            todo.push((v, false));
+                            todo.push((o, true));
+                            if !is_scalar(v) {
+                                todo.push((v, false));
+                            }
+                            continue;
                         }
                         CLOSURE => {
                             let Some(name_of) = closure_name.as_mut() else { return Err(fail("a closure".into())) };
                             let name = name_of(closure_fun(o));
                             has_closures = true;
                             fun_names.insert(o as usize, name);
-                            todo.push((name, false));
-                            todo.extend((0..closure_fixed(o)).map(|i| (*closure_args(o).add(i), false)));
+                            self.at.insert(o as usize, Self::IN_PROGRESS);
+                            todo.push((o, true));
+                            if !is_scalar(name) {
+                                todo.push((name, false));
+                            }
+                            for i in 0..closure_fixed(o) {
+                                let arg = *closure_args(o).add(i);
+                                if !is_scalar(arg) {
+                                    todo.push((arg, false));
+                                }
+                            }
+                            continue;
                         }
                         _ => return Err(fail(format!("an object with tag {t}"))),
                     }
-                    continue;
                 }
                 let ptr = |x: O| -> u64 {
                     if is_scalar(x) {
@@ -633,118 +685,116 @@ impl Compactor {
                     put(&mut out[off..off + 16], 8, p);
                     continue;
                 }
+                let off = out.len();
+                if t == MPZ {
+                    let v = mpz_value(o);
+                    let limbs = mpz_limbs(&v);
+                    let size = 24 + 8 * limbs.len();
+                    let padded = (size + 7) & !7;
+                    out.resize(off + padded, 0);
+                    let b = &mut out[off..off + padded];
+                    header(b, 0, 0);
+                    let n = limbs.len() as i32;
+                    b[8..12].copy_from_slice(&n.to_le_bytes());
+                    let signed = if v.sign() == num_bigint::Sign::Minus { -n } else { n };
+                    b[12..16].copy_from_slice(&signed.to_le_bytes());
+                    put(b, 16, (part_base + off + 24) as u64);
+                    for (i, l) in limbs.iter().enumerate() {
+                        put(b, 24 + 8 * i, *l);
+                    }
+                    self.at.insert(o as usize, part_base + off);
+                    continue;
+                }
                 let size = match t {
                     _ if t <= MAX_CTOR_TAG => (*o).cs_sz as usize,
                     ARRAY => 24 + 8 * array_size(o),
                     SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
                     STRING => 32 + str_size(o),
-                    MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
                     THUNK | TASK => 24,
                     CLOSURE => 24 + 8 * closure_fixed(o),
                     _ => unreachable!("visited above"),
                 };
-                b.clear();
-                b.resize((size + 7) & !7, 0);
-                let off = out.len();
+                let padded = (size + 7) & !7;
+                out.resize(off + padded, 0);
                 match t {
                     _ if t <= MAX_CTOR_TAG => {
                         let n = ctor_num_objs(o);
                         let fields = (o as *const O).add(1);
-                        header(&mut b, (*o).cs_sz, (*o).other);
+                        let b = &mut out[off..off + padded];
+                        header(b, (*o).cs_sz, (*o).other);
                         let scalar = 8 + 8 * n;
                         b[scalar..size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
                         for i in 0..n {
-                            put(&mut b, 8 + 8 * i, ptr(*fields.add(i)));
+                            put(b, 8 + 8 * i, ptr(*fields.add(i)));
                         }
                     }
                     ARRAY => {
-                        header(&mut b, 0, 0);
                         let n = array_size(o);
-                        put(&mut b, 8, n as u64);
-                        put(&mut b, 16, n as u64);
+                        let data = array_data(o);
+                        let b = &mut out[off..off + padded];
+                        header(b, 0, 0);
+                        put(b, 8, n as u64);
+                        put(b, 16, n as u64);
                         for i in 0..n {
-                            put(&mut b, 24 + 8 * i, ptr(array_get(o, i)));
+                            put(b, 24 + 8 * i, ptr(*data.add(i)));
                         }
                     }
                     SCALAR_ARRAY => {
-                        header(&mut b, 0, other(o));
                         let n = array_size(o);
                         let bytes = sarray_elem(o) * n;
-                        put(&mut b, 8, n as u64);
-                        put(&mut b, 16, n as u64);
+                        let b = &mut out[off..off + padded];
+                        header(b, 0, other(o));
+                        put(b, 8, n as u64);
+                        put(b, 16, n as u64);
                         b[24..24 + bytes].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(24), bytes));
                     }
                     STRING => {
-                        header(&mut b, 0, 0);
                         let n = str_size(o);
-                        put(&mut b, 8, n as u64);
-                        put(&mut b, 16, n as u64);
-                        put(&mut b, 24, str_len(o) as u64);
+                        let b = &mut out[off..off + padded];
+                        header(b, 0, 0);
+                        put(b, 8, n as u64);
+                        put(b, 16, n as u64);
+                        put(b, 24, str_len(o) as u64);
                         b[32..32 + n].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(32), n));
                     }
-                    MPZ => {
-                        header(&mut b, 0, 0);
-                        let v = mpz_value(o);
-                        let limbs = mpz_limbs(&v);
-                        let n = limbs.len() as i32;
-                        b[8..12].copy_from_slice(&n.to_le_bytes());
-                        let signed = if v.sign() == num_bigint::Sign::Minus { -n } else { n };
-                        b[12..16].copy_from_slice(&signed.to_le_bytes());
-                        put(&mut b, 16, (part_base + off + 24) as u64);
-                        for (i, l) in limbs.iter().enumerate() {
-                            put(&mut b, 24 + 8 * i, *l);
-                        }
-                    }
                     THUNK | TASK => {
-                        header(&mut b, 24, 0);
                         let value = if t == THUNK { thunk_value(o) } else { task_result(o) };
-                        put(&mut b, 8, ptr(value));
+                        let p = ptr(value);
+                        let b = &mut out[off..off + padded];
+                        header(b, 24, 0);
+                        put(b, 8, p);
                     }
                     CLOSURE => {
-                        header(&mut b, 0, 0);
-                        put(&mut b, crate::layout::CLOSURE_FUN as usize, ptr(fun_names[&(o as usize)]));
+                        let fun_p = ptr(fun_names[&(o as usize)]);
                         let (arity, fixed) = (closure_arity(o) as u16, closure_fixed(o) as u16);
+                        let args = closure_args(o);
+                        let b = &mut out[off..off + padded];
+                        header(b, 0, 0);
+                        put(b, crate::layout::CLOSURE_FUN as usize, fun_p);
                         b[crate::layout::CLOSURE_ARITY as usize..][..2].copy_from_slice(&arity.to_le_bytes());
                         b[crate::layout::CLOSURE_FIXED as usize..][..2].copy_from_slice(&fixed.to_le_bytes());
                         for i in 0..fixed as usize {
-                            put(&mut b, crate::layout::CLOSURE_ARGS as usize + 8 * i, ptr(*closure_args(o).add(i)));
+                            put(b, crate::layout::CLOSURE_ARGS as usize + 8 * i, ptr(*args.add(i)));
                         }
                     }
                     _ => unreachable!("sized above"),
                 }
-                if t == MPZ {
-                    self.at.insert(o as usize, part_base + off);
-                    out.extend_from_slice(&b);
-                    continue;
-                }
-                let key = {
-                    let mut h: u64 = 0;
-                    for chunk in b.chunks_exact(8) {
-                        let w = u64::from_ne_bytes(chunk.try_into().unwrap());
-                        h = (h.rotate_left(5) ^ w).wrapping_mul(0x517cc1b727220a95);
+                let blen = padded as u32;
+                let off32 = u32::try_from(off).map_err(|_| fail("a part of 4 GiB or more".into()))?;
+                let key = hash_words(&out[off..off + padded]);
+                match shared.entry(
+                    key,
+                    |&(c, len)| len == blen && out[c as usize..(c + len) as usize] == out[off..off + padded],
+                    |&(c, len)| hash_words(&out[c as usize..(c + len) as usize]),
+                ) {
+                    hashbrown::hash_table::Entry::Occupied(e) => {
+                        let same = e.get().0 as usize;
+                        out.truncate(off);
+                        self.at.insert(o as usize, part_base + same);
                     }
-                    h
-                };
-                let entry = (u32::try_from(off).map_err(|_| fail("a part of 4 GiB or more".into()))?, b.len() as u32);
-                let equal = |&(c, len): &(u32, u32)| len == entry.1 && out[c as usize..(c + len) as usize] == b[..];
-                let same = match shared.get(&key) {
-                    None => {
-                        shared.insert(key, entry);
-                        None
-                    }
-                    Some(first) if equal(first) => Some(first.0 as usize),
-                    Some(_) => {
-                        let others = colliding.entry(key).or_default();
-                        let same = others.iter().find(|c| equal(c)).map(|c| c.0 as usize);
-                        if same.is_none() { others.push(entry); }
-                        same
-                    }
-                };
-                match same {
-                    Some(same) => { self.at.insert(o as usize, part_base + same); }
-                    None => {
+                    hashbrown::hash_table::Entry::Vacant(e) => {
+                        e.insert((off32, blen));
                         self.at.insert(o as usize, part_base + off);
-                        out.extend_from_slice(&b);
                     }
                 }
             }
