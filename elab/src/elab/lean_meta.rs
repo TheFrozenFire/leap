@@ -530,6 +530,7 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
+    fn check_global_constant(rt: &mut Rt<Self>, value: Ref<'_>) -> bool { env::check_global_constant(rt, value) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]
     fn est_return<T>(rt: &mut Rt<Self>, r: Obj<lean_rt::view::IoResult<T>>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<T>>> {

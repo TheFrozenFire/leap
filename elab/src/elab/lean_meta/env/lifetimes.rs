@@ -250,7 +250,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
         .map(|im| im.states.keys().copied().collect())
         .unwrap_or_default();
-    let fin = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, do_finalize, |_, m, private| {
+    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, do_finalize, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
     let fin_state = do_finalize.then_some(fin);
@@ -778,6 +778,7 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
             imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
+            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }
@@ -982,7 +983,7 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
                     Ok(table.get(m, private).expect("test entries").get())
                 }).unwrap();
                 let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));

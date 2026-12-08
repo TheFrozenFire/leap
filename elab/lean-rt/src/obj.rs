@@ -835,10 +835,39 @@ pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A cell whose contents may be read outside the native context that created it.
 pub const ESCAPED_CONTEXT: usize = usize::MAX;
 
+thread_local! {
+    /// Monotonic counter bumped whenever the current thread allocates a cell, reads a shared/persistent cell,
+    /// forces a thunk, reads a task or promise, initializes a global constant, or mints/returns a local handle
+    /// or extension version handle. Used to certify pure immutable fold outputs in O(1).
+    static IMPURE_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+static GLOBAL_HAS_IMPURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[inline(always)]
+pub fn impure_epoch() -> u64 {
+    IMPURE_EPOCH.with(|c| c.get())
+}
+
+#[inline(always)]
+pub fn mark_impure() {
+    IMPURE_EPOCH.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+#[inline(always)]
+pub fn global_has_impure() -> bool {
+    GLOBAL_HAS_IMPURE.load(Ordering::Relaxed)
+}
+
+pub fn mark_global_impure() {
+    GLOBAL_HAS_IMPURE.store(true, Ordering::Relaxed);
+}
+
 /// A one-field cell: `ST.Ref`, `Thunk`, `Task` or `Promise` (value, optional function/action, native context).
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
 fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: bool) -> Obj {
     count_object();
+    mark_impure();
     // SAFETY: allocates and fully initializes a fresh 32-byte cell taking ownership of `v` and `f`.
     let o = unsafe {
         let p = raw_alloc(32) as *mut CellCtxHeader;
@@ -3976,6 +4005,7 @@ impl<'a> Ref<'a> {
     }
     #[cold]
     fn read_shared_ref_cell(self, take: bool) -> Obj {
+        mark_impure();
         let payload = self.cell_val_atomic();
         loop {
             // Taking the cell's reference keeps the object alive until we can duplicate it.
@@ -4000,6 +4030,7 @@ impl<'a> Ref<'a> {
     }
     /// Atomically replace a full shared `REF` cell's value, transferring the previous reference to the caller.
     pub fn swap_shared_ref(self, value: Obj) -> Obj {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
         let v = value.into_raw();
         mark_mt(v);
@@ -4113,6 +4144,7 @@ impl<'a> Ref<'a> {
     }
     /// The task a promise resolves, owned, when it has one.
     pub fn promise_task(self) -> Option<Obj> {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
         let t = self.cell_val_atomic().load(Ordering::Relaxed);
         (!t.is_null()).then(|| Ref(t, std::marker::PhantomData).to_owned())
@@ -4120,6 +4152,7 @@ impl<'a> Ref<'a> {
     /// The task a promise resolves, borrowed for as long as the promise lives.
     #[inline(always)]
     pub fn promise_task_ref(self) -> Ref<'a> {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
         Ref(self.cell_val_atomic().load(Ordering::Relaxed), std::marker::PhantomData)
     }
