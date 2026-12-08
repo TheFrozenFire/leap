@@ -224,7 +224,7 @@ vm_prune_worktrees() {
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
       ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
-    case $p in /home/agent/code/leap | /home/agent/validate/tree) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+    case $p in /home/agent/code/leap | /home/agent/validate/tree | /home/agent/land) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
   done
   [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
     { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }

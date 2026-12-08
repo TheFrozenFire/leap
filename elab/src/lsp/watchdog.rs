@@ -209,7 +209,7 @@ impl Watchdog {
         ));
 
         let exe = std::env::current_exe()?;
-        let parent = unsafe { libc::getpid() };
+        let parent = std::process::id() as libc::pid_t;
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())

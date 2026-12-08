@@ -64,6 +64,7 @@ impl Meta {
     }
 
     fn take_in_view(&mut self, layer: RecordLayer, t: Take, visible: bool) -> bool {
+        self.promote_simp_only();
         let depth = self.overlay_entries.len();
         let journaled = self.entry_journals.last().is_some_and(|j| j.depth == depth);
         if layer != MODULE_LAYER {

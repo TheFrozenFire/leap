@@ -269,7 +269,7 @@ impl<'a, const CACHE: bool> Subst<'a, CACHE> {
 }
 
 /// `instantiateLevelParams e ps us` on the lists `ps` and `us`.
-fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref<List<lean::Name>>, us: Ref<List<lean::Level>>) -> R<Obj<lean::Expr>> {
+pub(super) fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref<List<lean::Name>>, us: Ref<List<lean::Level>>) -> R<Obj<lean::Expr>> {
     if ps.is_scalar() || us.is_scalar() || (expr_flags(rt, e)? >> 43) & 1 == 0 {
         return Ok(e.to_owned());
     }

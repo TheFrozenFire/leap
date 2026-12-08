@@ -35,17 +35,11 @@ pub(crate) fn is_cancelled() -> bool {
 /// setting `FD_CLOEXEC` on the protocol handle so neither stray stdout writes nor child processes
 /// can corrupt or hold open the LSP wire stream.
 pub(crate) fn take_protocol_stdout() -> io::Result<BufWriter<File>> {
-    use std::os::unix::io::FromRawFd;
-    let dup_fd = unsafe { libc::dup(1) };
-    if dup_fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    unsafe {
-        libc::fcntl(dup_fd, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::dup2(2, 1);
-    }
-    let file = unsafe { File::from_raw_fd(dup_fd) };
-    Ok(BufWriter::new(file))
+    use std::os::fd::AsFd;
+    let dup = std::io::stdout().as_fd().try_clone_to_owned()?;
+    // SAFETY: redirects fd 1 to fd 2 after duplicating fd 1 above.
+    unsafe { libc::dup2(2, 1); }
+    Ok(BufWriter::new(File::from(dup)))
 }
 
 /// Entry point for `lean --server`, `lake serve`, and `leap serve`.

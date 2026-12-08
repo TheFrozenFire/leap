@@ -50,15 +50,21 @@ fn probe(name: &str) -> bool {
     true
 }
 
-/// Ensure the template of the base `spec` in this process's environment is bound and listening, starting it when
-/// none runs (`on_start` tells, before it loads). Returns the abstract socket name for the watchdog to connect to.
-pub(crate) fn ensure(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<String, String> {
+/// Ensure the template of the base `spec` with the given toolchain and source search path overrides is bound and
+/// listening, starting it when none runs (`on_start` tells, before it loads). Returns the abstract socket name for
+/// the watchdog to connect to.
+pub(crate) fn ensure(
+    spec: BaseSpec,
+    toolchain_override: Option<&std::path::Path>,
+    src_search_override: Option<&str>,
+    on_start: &mut dyn FnMut(),
+) -> Result<String, String> {
     let watchdog: u32 = std::env::var(WATCHDOG).map_err(|_| format!("{WATCHDOG} is not set"))?.parse()
         .map_err(|e| format!("{WATCHDOG}: {e}"))?;
     let template = Template {
         spec,
-        toolchain: std::env::var("LEAP_TOOLCHAIN").ok(),
-        src_search_path: std::env::var("LEAN_SRC_PATH").ok(),
+        toolchain: toolchain_override.map(|p| p.to_string_lossy().into_owned()).or_else(|| std::env::var("LEAP_TOOLCHAIN").ok()),
+        src_search_path: src_search_override.map(str::to_owned).or_else(|| std::env::var("LEAN_SRC_PATH").ok()),
         watchdog,
     };
     let name = template.socket();
@@ -67,11 +73,18 @@ pub(crate) fn ensure(spec: BaseSpec, on_start: &mut dyn FnMut()) -> Result<Strin
     }
     on_start();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = std::process::Command::new(exe)
-        .arg("lsp-template")
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("lsp-template")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit());
+    if let Some(tc) = toolchain_override {
+        cmd.env("LEAP_TOOLCHAIN", tc).env_remove("LEAP_LEAN_PATH");
+    }
+    if let Some(src) = src_search_override {
+        cmd.env("LEAN_SRC_PATH", src);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("start the language server's template: {e}"))?;
     child.stdin.take().expect("the template's input").write_all(&serde_json::to_vec(&template).expect("serialize a template"))

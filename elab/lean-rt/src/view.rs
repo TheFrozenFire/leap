@@ -74,15 +74,15 @@ impl<'a, T> Ref<'a, T> {
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
-    pub(crate) unsafe fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
+    pub(crate) fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
         checked(self.erase(), cidx, size);
-        unsafe { *(ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as *const usize) }
+        self.erase().scalar_field::<usize>(i, 0)
     }
     /// The scalar at byte `off` past the first `n` words of a value built by constructor `cidx`.
     #[inline(always)]
-    pub(crate) unsafe fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
+    pub(crate) fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
         checked(self.erase(), cidx, size);
-        unsafe { (ctor_scalar(std::ptr::with_exposed_provenance_mut(self.addr()), n, off) as *const S).read_unaligned() }
+        self.erase().scalar_field::<S>(n, off)
     }
     /// The constructor index of a value of a hosted type (the interpreter's `case`).
     #[inline(always)]
@@ -99,56 +99,19 @@ impl<'a, T> Ref<'a, T> {
     }
     /// [`Ref::scalar_at`] of a value of a hosted type.
     #[inline(always)]
-    pub(crate) unsafe fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
+    pub(crate) fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
         if self.is_external() {
             return H::ext_sproj(rt, self.erase(), n, off).map(S::from_word);
         }
-        Ok(unsafe { self.scalar_at(cidx, size, n, off) })
+        Ok(self.scalar_at(cidx, size, n, off))
     }
 }
 
 impl<T> Obj<T> {
-    /// The same object as an untyped handle, in place.
-    #[inline(always)]
-    fn untyped(&mut self) -> &mut Obj {
-        // `Obj<T>` is `repr(transparent)` over the object pointer for every `T`.
-        unsafe { &mut *(self as *mut Obj<T> as *mut Obj) }
-    }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline(always)]
     pub(crate) fn unshared_obj(self) -> Obj<T> {
         self.unshared()
-    }
-    /// Replace object field `i` of an exclusive constructor by `v`, giving back the old value.
-    #[inline(always)]
-    pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
-        self.untyped().replace(i, v)
-    }
-    /// Run `f` on object field `i` of an exclusive constructor and store what it gives.
-    #[inline(always)]
-    pub(crate) fn update_field(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
-        self.untyped().update(i, f)
-    }
-    /// Run `f` on object field `i` of an exclusive constructor and store the value it gives. On its error the field
-    /// holds a boxed 0, which only a caller that drops the whole value may allow.
-    #[inline(always)]
-    pub(crate) fn try_update_field<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
-        self.untyped().try_update(i, f)
-    }
-    /// Replace object field `i` of an exclusive constructor, releasing the old value.
-    #[inline(always)]
-    pub(crate) fn set_field(&mut self, i: usize, v: Obj) {
-        self.untyped().set(i, v)
-    }
-    /// Write `USize` word `i` of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) fn set_usize_at(&mut self, i: usize, v: usize) {
-        self.untyped().set_usize_field(i, v)
-    }
-    /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        self.untyped().set_scalar_field(n, off, v)
     }
 }
 
@@ -196,9 +159,7 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [Ref<'a, T>] {
-        let o: O = std::ptr::with_exposed_provenance_mut(self.addr());
-        // SAFETY: `Ref<'a, T>` is `#[repr(transparent)]` over `O`, and each element of `Array<T>` is a `T`.
-        unsafe { std::slice::from_raw_parts(array_data(o) as *const Ref<'a, T>, array_size(o)) }
+        self.array_slice()
     }
 }
 
@@ -504,7 +465,7 @@ impl<'a, E, S, T> Ref<'a, crate::views::EstOut<E, S, T>> {
     /// The exception of an `error` result.
     #[inline(always)]
     pub fn error(self) -> Option<Ref<'a>> {
-        if self.tag() == 1 { Some(unsafe { self.obj_field(1, 1, 0) }) } else { None }
+        if self.tag() == 1 { Some(self.erase().field(0)) } else { None }
     }
 }
 
@@ -562,15 +523,31 @@ pub struct ProdMut<A, B>(Obj<Prod<A, B>>);
 impl<A, B> ProdMut<A, B> {
     pub fn get(&self) -> Ref<'_, Prod<A, B>> { self.0.borrow() }
     pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
-    pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
-    pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    #[inline(always)]
+    fn replace_at<X>(&mut self, i: usize, v: Obj<X>) -> Obj<X> {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
+        unsafe { self.0.replace_field(i, v.erase()).cast() }
+    }
+    #[inline(always)]
+    fn update_at<X>(&mut self, i: usize, f: impl FnOnce(Obj<X>) -> Obj<X>) {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
+        self.0.update_field(i, |old| f(unsafe { old.cast() }).erase());
+    }
+    #[inline(always)]
+    fn try_update_at<X, E>(mut self, i: usize, f: impl FnOnce(Obj<X>) -> Result<Obj<X>, E>) -> Result<Self, E> {
+        // SAFETY: field `i` of `Prod<A, B>` holds type `X`; on `Err`, `self` is dropped whole.
+        self.0.try_update_field(i, |old| f(unsafe { old.cast() }).map(Obj::erase))?;
+        Ok(self)
+    }
+    pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { self.replace_at(0, v) }
+    pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { self.update_at(0, f) }
     pub fn set_fst(&mut self, v: Obj<A>) { self.0.set_field(0, v.erase()) }
-    pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
-    pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { self.replace_at(1, v) }
+    pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { self.update_at(1, f) }
     /// The first component, given to `f`, which gives the new value or an error, which drops the whole pair.
-    pub fn try_update_fst<E>(mut self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_fst<E>(self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { self.try_update_at(0, f) }
     /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
-    pub fn try_update_snd<E>(mut self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_snd<E>(self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { self.try_update_at(1, f) }
     pub fn set_snd(&mut self, v: Obj<B>) { self.0.set_field(1, v.erase()) }
 }
 

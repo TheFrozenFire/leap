@@ -31,6 +31,16 @@ pub(super) fn smart_unfolding(core: Ref<'_, lean::CoreContext>) -> bool {
     SMART_UNFOLDING.with(|key| bool_in(core.to_cold().options(), key.borrow(), true))
 }
 
+pub(super) fn smart_unfolding_cached<C: Core>(rt: &mut Rt<MetaHost<C>>, core: Ref<'_, lean::CoreContext>) -> bool {
+    let opts = core.to_cold().options();
+    if let Some((cached, val)) = &rt.host.smart_unfolding_cache && cached.borrow().same(opts) {
+        return *val;
+    }
+    let val = SMART_UNFOLDING.with(|key| bool_in(opts, key.borrow(), true));
+    rt.host.smart_unfolding_cache = Some((opts.to_owned(), val));
+    val
+}
+
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
 pub(in crate::elab) struct SavedOptions(Option<(Obj<lean::Options>, usize, u64)>);
 
