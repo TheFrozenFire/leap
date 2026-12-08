@@ -52,7 +52,7 @@ This is the clause `BlockLayoutPos` has for the block's own seeds (`Layout.lean:
 
 ## 3. A literal's expansion reads no primary
 
-`Term.UniformOccs` (`Layout.lean:205-226`) accepts every literal. A literal is read through the rows of its support names: `Roles.litN` reads `Nat.zero` and `Nat.succ`, and `Roles.litS` reads `String.ofList`, `List.nil`, `List.cons`, `Char`, `Char.ofNat` and those two, each at fixed levels and applied to nothing (`Model/Reads.lean:66-97`). If the block declares a type under one of these names, the literal's reading mentions that primary without its universe parameters and parameters, which is the occurrence the predicate exists to exclude, and N2's lemma is false for it: none of these names is reserved, so nothing gives the others their usual types. The two rules gain a premise:
+`Term.UniformOccs` (`Layout.lean:205-226`) accepts every literal. A literal is read through the rows of its support names: `Roles.litN` reads `Nat.zero` and `Nat.succ`, and `Roles.litS` reads `String.ofList`, `List.nil`, `List.cons`, `Char`, `Char.ofNat` and those two, each at fixed levels and applied to nothing (`Model/Reads.lean:66-97`). If the block declares a type under one of these names, the literal's reading mentions that primary without its universe parameters and parameters, which is the occurrence the predicate exists to exclude, and N2's lemma is false for it: none of the seven string/char/list names is reserved (`Model/Reserved.lean:69-77`), and `BlockLayoutPos` does not assume `ReservedOK`, so nothing gives the others their usual types. The two rules gain a premise:
 
 ```lean
   | natLit {d k} : (∀ n ∈ natLiteralNames, n ∉ primaryNames) →
