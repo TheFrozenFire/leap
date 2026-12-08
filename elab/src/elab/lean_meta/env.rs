@@ -296,22 +296,6 @@ pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
         )
 }
 
-/// Verified Lean core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
-/// and whose imported entries are only ever read through `getModuleEntries` / `declaration_entry` (both overridden
-/// natively), so `build_state` in file builds can skip `collect_project_entries` (avoiding cold-entries mmaps) and
-/// `lean_entries`.
-/// Extensions whose `addImportedFn` ignores imported entries (`fun _ => {}`) and whose `.exported`
-/// (`level == 0`) entries are empty (docs/ranges are only read via `.server`/`.private` or `single_module_decl_entries`).
-fn ignores_imported_entries(name: &str) -> bool {
-    matches!(
-        name,
-        "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
-            | "_private.Lean.DocString.Extension.0.Lean.versoModuleDocExt"
-            | "Lean.declRangeExt"
-            | "Lean.docStringExt"
-            | "Lean.versoDocStringExt"
-    )
-}
 
 /// Compact stored descriptor for an unmapped `Section::Ir` (without holding `decls` strings).
 #[derive(Clone)]
@@ -1043,8 +1027,6 @@ pub struct Exts {
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
     build_warm_triggers: FxHashMap<String, usize>,
-    /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
-    empty_import_states: FxHashMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
     /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
@@ -6148,23 +6130,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let ctx = Obj::ctor(0, [env_root.clone().into_obj(), opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
     let from_records = super::file_build() && decoded(rt, &name)?;
-    if super::file_build() && ignores_imported_entries(&name) {
-        if from_records {
-            rt.host.exts.applied.insert(i, (p.clone(), 0));
-        }
-        let payload = if let Some(cached) = rt.host.exts.empty_import_states.get(&i) {
-            cached.clone()
-        } else {
-            let add = p.ref_handle().field(2).to_owned();
-            let empty = Persistent::empty_array().get().to_owned();
-            let out = rt.apply_obj(add, [empty, ctx.clone(), Obj::scalar(0)])?;
-            let st = State::from(est_value_obj(rt, out, &format!("the state of {name}"))?);
-            if !crate::build::recovery::in_lane() { st.ref_handle().lasting(); }
-            rt.host.exts.empty_import_states.insert(i, st.clone());
-            st
-        };
-        return Ok(ImportState { entries: Some(State::of(Persistent::empty_array().get())), payload, scoped_layer: None });
-    }
     // A build module's entries are those it exported when it ended, as an image module's are its `.olean`'s.
     let exported = super::file_build();
     let project_entries = if exported { collect_project_entries(rt, &name) } else { Vec::new() };
@@ -6298,9 +6263,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     }
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
     let payload = State::from(st);
-    if (scoped.is_some() || source_map) && super::file_build() {
-        return Ok(ImportState { entries: Some(State::of(Persistent::empty_array().get())), payload, scoped_layer });
-    }
     let lean = State::from(lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?);
     if !rt.host.exts.ordered_entries[&(module.0, i, EntrySource::Declarations)].immutable {
         let whole = State::from(Obj::ctor(0, [lean.into_obj(), payload.into_obj()], 0));

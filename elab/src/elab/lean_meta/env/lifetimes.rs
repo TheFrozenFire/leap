@@ -759,7 +759,7 @@ impl Exts {
             {
                 self.import_plan.low_water += 1;
             }
-            self.import_plan.low_water
+            self.import_plan.low_water.min(reader)
         } else {
             reader
         };
