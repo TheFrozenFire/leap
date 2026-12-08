@@ -2939,7 +2939,7 @@ pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
 /// build regions are only released with `MADV_DONTNEED`.
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
-    let (added, prepared) = meta.rt.absorb_with(learned, |rt, name| env::unique_build_ir_decl(rt, name));
+    let (added, prepared) = meta.rt.absorb(learned);
     (added, prepared, meta.rt.absorb_slots(slots))
 }
 
@@ -3263,6 +3263,17 @@ const NO_LAKE_SETTINGS: &str = r#"{"settings":[],"package":null}"#;
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`). Its options are the frontend's over Lake's `settings`, when it has
 /// them (`options::prepare_import`).
+/// Pre-warm Lake's `file_setup` options in the build zygote for the most common module `settings` JSON
+/// so forked lanes hit the `prepare_import` fast path and retain zygote-warmed `dependency_states`.
+pub fn warm_import_settings<C: Core>(e: &mut Elab<C>, settings: Option<&str>) {
+    let settings = settings.unwrap_or(NO_LAKE_SETTINGS);
+    let Some(mut meta) = Meta::enter(e) else { return };
+    if !file_build() { return; }
+    if let Err(Trap(t)) = options::prepare_import(&mut meta.rt, settings) {
+        eprintln!("warming import settings: {t}");
+    }
+}
+
 pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
     let module = e.module;
     e.deprecated_syntax = None;

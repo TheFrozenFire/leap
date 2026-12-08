@@ -536,7 +536,7 @@ impl Artifact {
     pub fn section(&self, section: Section) -> Result<&[u8], String> {
         let e = self.entry(section)?;
         // Its caller reads it whole: one request for its pages, as the mapping reads no further than a fault.
-        if e.len > 0 {
+        if e.len >= 64 * 1024 {
             let start = e.offset - e.offset % PAGE;
             self.map.advise_range(memmap2::Advice::WillNeed, start, e.offset + e.len - start).map_err(|err| err.to_string())?;
         }

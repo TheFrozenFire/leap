@@ -6593,15 +6593,6 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.diagnostic_env = None;
     rt.host.exts.library_search = None;
     rt.host.exts.module_error = missing;
-    if rt.host.exts.lane_mode && rt.has_absorbed_build_fns() {
-        let mut imported = vec![false; rt.host.exts.module_names.names.len()];
-        for &(id, _) in project.iter().chain(&compact_order) {
-            if let Some(slot) = imported.get_mut(id.0 as usize) {
-                *slot = true;
-            }
-        }
-        rt.retain_absorbed_ir_owners(|owner| imported.get(owner as usize).copied().unwrap_or(false));
-    }
     let same_order = *rt.host.exts.order == compact_order;
     // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
     // file build's imported realization contexts are the module's, which a sibling does not use.
@@ -7486,24 +7477,6 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
-/// Look up an IR declaration `n` from a settled build module ONLY when exactly one settled module owns `n`
-/// (safe to absorb into the zygote's `rt.fns` for downstream lanes; collisions are evicted in `ir_owners` insert).
-pub(super) fn unique_build_ir_decl<C: Core>(
-    rt: &mut Rt<H<C>>,
-    n: Ref<'_, lean::Name>,
-) -> Option<(Ref<'static, lean_rt::views::IrDecl>, u32)> {
-    let key = ir_name_key_str(&name_text(n.erase()));
-    let owners = rt.host.exts.ir_owners.get(key)?;
-    let slice = owners.as_slice();
-    if slice.len() != 1 {
-        return None;
-    }
-    let id = slice[0];
-    ensure_module_ir_by_id(rt, id);
-    let decl = find_ir_decl_in_module(rt, id, n.erase())?;
-    Some((decl.downcast::<lean_rt::views::IrDecl>().ok()?, id.0))
-}
-
 pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'static>> {
     if let Some(&d) = rt.host.exts.build_ir_cache.get(&NameKey::of(n)) {
         return Some(d);
@@ -7540,11 +7513,6 @@ fn index_ir_decls_owners<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, part: &[(u16,
     for k in 0..decls.array_size() {
         let name = name_text(decls.array_get(k).field(0));
         rt.host.exts.ir_owners.insert(&name, id);
-        if !rt.host.exts.lane_mode
-            && rt.host.exts.ir_owners.get(ir_name_key_str(&name)).is_some_and(|o| o.as_slice().len() > 1)
-        {
-            rt.clear_absorbed_ir(&name);
-        }
     }
     rt.host.exts.owners_revision += 1;
 }
@@ -7863,11 +7831,6 @@ fn install_pending_ir<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, pending: Pending
                 if !decls.is_empty() {
                     for name in &decls {
                         rt.host.exts.ir_owners.insert(name, id);
-                        if !rt.host.exts.lane_mode
-                            && rt.host.exts.ir_owners.get(ir_name_key_str(name)).is_some_and(|o| o.as_slice().len() > 1)
-                        {
-                            rt.clear_absorbed_ir(name);
-                        }
                     }
                     rt.host.exts.owners_revision += 1;
                 }

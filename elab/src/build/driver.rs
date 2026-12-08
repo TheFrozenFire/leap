@@ -590,6 +590,18 @@ fn build_with(
     let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
+        // Pre-warm the most common module `settings` JSON (e.g. Mathlib's) BEFORE warming `dependency_states`
+        // so forked lanes match `file_setup` and keep all zygote-warmed dependency extension states.
+        {
+            let mut counts: FxHashMap<Option<&str>, usize> = FxHashMap::default();
+            for &k in &order {
+                let s = settings.get(&layout.names[k]).map(|raw| raw.get());
+                *counts.entry(s).or_default() += 1;
+            }
+            if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
+                crate::elab::lean_meta::warm_import_settings(&mut cx.e, common);
+            }
+        }
         // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
         crate::elab::lean_meta::plan_build_warm_layers(&cx.e, &planned_modules);
         let mut entered_target = None;
