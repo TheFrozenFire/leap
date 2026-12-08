@@ -97,7 +97,6 @@ impl ReductionCheckpoint {
             envs,
             frame_values,
             frame_ids,
-            pruned_cache: _,
             exact_vars,
             sparse_envs,
             sparse_keys,
@@ -215,7 +214,7 @@ impl ReductionCheckpoint {
             let f = self.envs[id.0 as usize];
             let start = f.frame_start() as usize;
             let end = start + f.presence.count_ones() as usize;
-            frame_hash(f.subst, f.presence, &s.frame_values[start..end])
+            frame_hash(f.subst(), f.presence, &s.frame_values[start..end])
         });
         s.vals.truncate(self.vals.len());
         s.vals.copy_from_slice(&self.vals);
@@ -225,7 +224,6 @@ impl ReductionCheckpoint {
         s.envs.copy_from_slice(&self.envs);
         s.frame_values.truncate(self.frame_values);
         s.frame_ids = self.frame_ids;
-        s.pruned_cache.clear();
         s.exact_vars = self.exact_vars;
         s.sparse_envs = self.sparse_envs;
         s.sparse_keys = self.sparse_keys;
@@ -287,7 +285,7 @@ impl Engine<'_> {
         let expr = |e: Expr| (e as usize) < terms.storage.packed;
         let level = |l: Level| (l as usize) < s.u.levels.len();
         let list = |l: List| (l.0 as usize) < s.lists.len();
-        let subst = |k: u32| k == NONE || (k as usize) < s.substs.len();
+        let subst = |k: u32| k == ENV_SUBST_NONE || (k as usize) < s.substs.len();
         for slot in &s.vals {
             assert!(slot.red >= STUCK || value(V(slot.red)));
             assert!(slot.whnf_or_domain == NONE || value(V(slot.whnf_or_domain)));
@@ -310,16 +308,17 @@ impl Engine<'_> {
             });
         }
         for n in &s.envs {
-            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            assert!(env(n.parent) && env(n.pruned()) && env(n.pruned_before()) && subst(n.subst()));
             if n.is_cons() {
                 assert!(env(n.base_env()));
                 assert!(value(n.value));
             } else if n.is_dense() {
-                assert_eq!(n.link & ENV_PRUNED, 0);
+                assert_eq!(n.pruned_pair & ENV_KIND_MASK, ENV_KIND_DENSE);
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
-                assert!((n.len as usize) <= s.frame_values.len() - start);
+                assert!((n.len() as usize) <= s.frame_values.len() - start);
             } else {
+                assert_eq!(n.pruned_pair & ENV_KIND_MASK, ENV_KIND_PRUNED);
                 let start = n.frame_start() as usize;
                 assert!(start <= s.frame_values.len());
                 assert!(n.presence.count_ones() as usize <= s.frame_values.len() - start);

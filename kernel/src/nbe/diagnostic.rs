@@ -128,7 +128,7 @@ pub(super) fn source_binder(failure: Failure, binder: Expr) -> Failure {
 /// application whose typing failed. Missing pruned cells are unmentioned.
 #[cold]
 pub(super) fn diagnostic_expr(engine: &mut Engine<'_>, env: EnvId, e: Expr) -> Result<Expr> {
-    let len = engine.s.envs[env.0 as usize].len;
+    let len = engine.s.envs[env.0 as usize].len();
     engine.exact_vars(e);
     let variables = engine.s.exact_vars[&e].clone();
     if variables.last().is_some_and(|&i| i >= len) {
@@ -148,8 +148,8 @@ pub(super) fn diagnostic_expr(engine: &mut Engine<'_>, env: EnvId, e: Expr) -> R
         };
         values.push(term);
     }
-    let subst = engine.s.envs[env.0 as usize].subst;
-    let e = if subst == NONE {
+    let subst = engine.s.envs[env.0 as usize].subst();
+    let e = if subst == ENV_SUBST_NONE {
         e
     } else {
         let params = engine.s.substs[subst as usize].params.clone();
