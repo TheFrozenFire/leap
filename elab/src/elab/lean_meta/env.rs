@@ -5422,6 +5422,57 @@ pub(super) fn differing_extension_states<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'
     Ok(indices.iter().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect())
 }
 
+/// The extension states of the four elaborator-attribute extensions (`termElabAttribute`, `macroAttribute`,
+/// `commandElabAttribute`, `tacticElabAttribute`) in `env_obj` when it is an ordinary version with no retired records.
+/// Returns `None` for non-ordinary/frozen/scoped environments so callers fall back to a per-conversion cache.
+pub(super) fn elaborator_exts_key<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>) -> R<Option<[Option<State>; 4]>> {
+    const NAMES: [&str; 4] = [
+        "Lean.Elab.Term.termElabAttribute",
+        "Lean.Elab.macroAttribute",
+        "Lean.Elab.Command.commandElabAttribute",
+        "Lean.Elab.Tactic.tacticElabAttribute",
+    ];
+    let indices = match rt.host.info_elab_ext_indices {
+        Some(ix) => ix,
+        None => {
+            let r = lean_rt::calls::pexts_ref(rt)?;
+            let pexts = r.borrow().get_owned().erase();
+            let pexts = pexts.borrow();
+            let mut found = [None; 4];
+            for k in 0..pexts.array_size() {
+                let p = pexts.array_get(k);
+                let name = name_text(p.field(1));
+                for (slot, target) in found.iter_mut().zip(NAMES.iter()) {
+                    if slot.is_none() && name == *target {
+                        *slot = Some(ext_idx(p.field(0)));
+                    }
+                }
+            }
+            let [Some(a), Some(b), Some(c), Some(d)] = found else { return Ok(None); };
+            let ix = [a, b, c, d];
+            rt.host.info_elab_ext_indices = Some(ix);
+            ix
+        }
+    };
+    let env = Env::resolve(rt, env_obj)?;
+    let exts = env.exts();
+    if lean_states(exts) || !rt.host.exts.retired.is_empty() {
+        return Ok(None);
+    }
+    let v = exts_version(exts)?;
+    if v & (1 << 63) != 0
+        || rt.host.exts.checked_views.contains_key(&v)
+        || rt.host.exts.frozen_lsp_versions.contains(&v)
+        || realize::extension_scope(rt, v) != 0
+    {
+        return Ok(None);
+    }
+    sync_version(rt, v)?;
+    let at = |index: usize| realize::version_state(rt, v, index)
+        .or_else(|| rt.host.exts.base.get(&index).cloned());
+    Ok(Some([at(indices[0]), at(indices[1]), at(indices[2]), at(indices[3])]))
+}
+
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {

@@ -178,6 +178,16 @@ fn name_of_parts(parts: &[&str]) -> Obj<lean::Name> {
     n
 }
 
+fn body_info_name_obj<C: Core>(rt: &mut Rt<H<C>>) -> Obj<lean::Name> {
+    if let Some(n) = &rt.host.info_body_name {
+        return n.clone();
+    }
+    let n = name_of_parts(&["Lean", "Elab", "Term", "BodyInfo"]);
+    n.mark_persistent();
+    rt.host.info_body_name = Some(n.clone());
+    n
+}
+
 fn is_name_path(mut cur: Ref<'_, lean::Name>, parts: &[&[u8]]) -> bool {
     for &part in parts.iter().rev() {
         match cur.view() {
@@ -262,9 +272,16 @@ impl Conv {
     }
 
     fn levels<C: Core>(&mut self, rt: &mut Rt<H<C>>, us: crate::level::Levels) -> R<Obj<List<lean::Level>>> {
-        let us = rt.elab().m.st_ref().lv.list_get(us).to_vec();
-        let us = us.into_iter().map(|u| self.level(rt, u)).collect::<R<Vec<_>>>()?;
-        Ok(Obj::list_of(us.into_iter()))
+        let slice = rt.elab().m.st_ref().lv.list_get(us);
+        if slice.is_empty() {
+            return Ok(Obj::list_of(std::iter::empty()));
+        }
+        let us: smallvec::SmallVec<[Level; 4]> = slice.iter().copied().collect();
+        let mut out: smallvec::SmallVec<[Obj<lean::Level>; 4]> = smallvec::SmallVec::with_capacity(us.len());
+        for u in us {
+            out.push(self.level(rt, u)?);
+        }
+        Ok(Obj::list_of(out.into_iter()))
     }
 
     /// `e`, its metavariables instantiated first by the caller, as a Lean term: children first, with an explicit
@@ -276,7 +293,9 @@ impl Conv {
         if let Some(o) = self.exprs.get(&e.0) {
             return Ok(o.clone());
         }
-        let mut stack = vec![(e, false)];
+        use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_mvar, mk_sort};
+        use super::terms::{mk_bvar, mk_mdata, mk_proj};
+        let mut stack: smallvec::SmallVec<[(Expr, bool); 16]> = smallvec::smallvec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
             if self.exprs.contains_key(&x.0) {
                 continue;
@@ -288,32 +307,72 @@ impl Conv {
             }
             let n = rt.elab().m.st_ref().get(x);
             if !ready {
-                stack.push((x, true));
-                match n {
-                    E::App(f, a) => stack.extend([(a, false), (f, false)]),
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
-                    E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
-                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
-                    _ => {}
+                let leaf = match n {
+                    E::BVar(j) => Some(mk_bvar(rt, j as usize)?),
+                    E::FVar(i) => Some(mk_fvar(self.fvar(rt, i))),
+                    E::MVar(m) => Some(mk_mvar(self.mvar(rt, m))),
+                    E::Sort(l) => {
+                        let l = self.level(rt, l)?;
+                        Some(mk_sort(rt, l)?)
+                    }
+                    E::Const(c, us) => {
+                        let c = syntax::lean_name_owned(&mut rt.host, c);
+                        let us = self.levels(rt, us)?;
+                        Some(mk_const(rt, c, us)?)
+                    }
+                    E::Nat(k) => {
+                        let l = typed(handles::literal(&mut rt.host, x, n))?;
+                        let data = lean_rt::name::mix_hash(3, k) as u32 as u64;
+                        Some(Obj::<lean::Expr>::lit_impl(data, l))
+                    }
+                    E::BigNat(i) => {
+                        let k = rt.elab().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
+                        let l = typed(handles::literal(&mut rt.host, x, n))?;
+                        let data = lean_rt::name::mix_hash(3, k) as u32 as u64;
+                        Some(Obj::<lean::Expr>::lit_impl(data, l))
+                    }
+                    E::Str(i) => {
+                        let sh = lean_rt::name::string_hash(rt.elab().m.st_ref().ex.strs[i as usize].as_bytes());
+                        let l = typed(handles::literal(&mut rt.host, x, n))?;
+                        let data = lean_rt::name::mix_hash(3, sh) as u32 as u64;
+                        Some(Obj::<lean::Expr>::lit_impl(data, l))
+                    }
+                    E::App(f, a) => {
+                        stack.push((x, true));
+                        if !self.exprs.contains_key(&a.0) { stack.push((a, false)); }
+                        if !self.exprs.contains_key(&f.0) { stack.push((f, false)); }
+                        None
+                    }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                        stack.push((x, true));
+                        if !self.exprs.contains_key(&b.0) { stack.push((b, false)); }
+                        if !self.exprs.contains_key(&t.0) { stack.push((t, false)); }
+                        None
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        stack.push((x, true));
+                        if !self.exprs.contains_key(&b.0) { stack.push((b, false)); }
+                        if !self.exprs.contains_key(&v.0) { stack.push((v, false)); }
+                        if !self.exprs.contains_key(&t.0) { stack.push((t, false)); }
+                        None
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        stack.push((x, true));
+                        if !self.exprs.contains_key(&y.0) { stack.push((y, false)); }
+                        None
+                    }
+                };
+                if let Some(o) = leaf {
+                    if lasting {
+                        rt.host.info_lasting_exprs.insert(x.0, o.clone());
+                    }
+                    self.exprs.insert(x.0, o);
                 }
                 continue;
             }
-            use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_mvar, mk_sort};
-            use super::terms::{mk_bvar, mk_mdata, mk_proj};
             let kid = |s: &Self, k: Expr| s.exprs[&k.0].clone();
             let name = |rt: &mut Rt<H<C>>, n| syntax::lean_name_owned(&mut rt.host, n);
             let o = match n {
-                E::BVar(j) => mk_bvar(rt, j as usize)?,
-                E::FVar(i) => mk_fvar(self.fvar(rt, i)),
-                E::MVar(m) => mk_mvar(self.mvar(rt, m)),
-                E::Sort(l) => {
-                    let l = self.level(rt, l)?;
-                    mk_sort(rt, l)?
-                }
-                E::Const(c, us) => {
-                    let (c, us) = (name(rt, c), self.levels(rt, us)?);
-                    mk_const(rt, c, us)?
-                }
                 E::App(f, a) => mk_app(rt, kid(self, f), kid(self, a))?,
                 E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
                     let (y, bi) = (name(rt, y), handles::bi_byte(bi) as u8);
@@ -322,10 +381,6 @@ impl Conv {
                 E::Let(y, t, v, b, nondep) => {
                     let y = name(rt, y);
                     mk_let(rt, y, kid(self, t), kid(self, v), kid(self, b), nondep)?
-                }
-                E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                    let l = typed(handles::literal(&mut rt.host, x, n))?;
-                    lean_rt::calls::expr_lit(rt, l)?
                 }
                 E::MData(kv, y) => {
                     let kv = typed(handles::kvmap(&mut rt.host, kv))?;
@@ -336,6 +391,7 @@ impl Conv {
                     let index = handles::projection_index(&mut rt.host, j);
                     mk_proj(rt, s, typed(index)?, kid(self, y))?
                 }
+                _ => unreachable!("leaf expr handled on first visit"),
             };
             if lasting {
                 rt.host.info_lasting_exprs.insert(x.0, o.clone());
@@ -392,9 +448,12 @@ impl Conv {
         if self.live {
             return super::state::lean_lctx(rt, c);
         }
-        let mut suffix = Vec::new();
-        let mut prefix = c;
         let lookup = if raw { &self.raw_lctxs } else { &self.lctxs };
+        if let Some(l) = lookup.get(&c.0) {
+            return Ok(l.clone());
+        }
+        let mut suffix: smallvec::SmallVec<[(Ctx, u32); 16]> = smallvec::SmallVec::new();
+        let mut prefix = c;
         while !lookup.contains_key(&prefix.0) {
             let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break };
             suffix.push((prefix, x));
@@ -433,22 +492,29 @@ impl Conv {
         if let Some(o) = self.stxs.get(&key) {
             return o.clone();
         }
-        let inp = rt.host.source.clone();
-        let info = || parser::encode_info(inp.borrow(), s.1);
         let o = match &*s.0 {
             Node::Missing => Obj::<lean::Syntax>::missing(),
             Node::Node(k, args) => {
-                let xs: Vec<_> = args.iter().map(|a| self.syntax(rt, a)).collect();
-                Obj::<lean::Syntax>::node(info(), syntax::lean_name_owned(&mut rt.host, *k), Obj::array_of(xs.into_iter()))
+                let mut xs: smallvec::SmallVec<[Obj<lean::Syntax>; 8]> = smallvec::SmallVec::with_capacity(args.len());
+                for a in args {
+                    xs.push(self.syntax(rt, a));
+                }
+                let info = parser::encode_info(rt.host.source.borrow(), s.1);
+                Obj::<lean::Syntax>::node(info, syntax::lean_name_owned(&mut rt.host, *k), Obj::array_of(xs.into_iter()))
             }
-            Node::Atom(v) => Obj::<lean::Syntax>::atom(info(), Obj::string_of(v)),
+            Node::Atom(v) => {
+                let info = parser::encode_info(rt.host.source.borrow(), s.1);
+                Obj::<lean::Syntax>::atom(info, Obj::string_of(v))
+            }
             Node::Ident(n, pre) => {
                 let (a, b) = match s.1 {
                     crate::syntax::Info::Orig { pos, end, .. } => (pos, end),
                     _ => (0, 0),
                 };
+                let info = parser::encode_info(rt.host.source.borrow(), s.1);
+                let sub = parser::substring(rt.host.source.borrow(), a, b);
                 let val = syntax::lean_name_owned(&mut rt.host, *n);
-                Obj::<lean::Syntax>::ident(info(), parser::substring(inp.borrow(), a, b), val, parser::encode_preresolved(&mut rt.host, pre))
+                Obj::<lean::Syntax>::ident(info, sub, val, parser::encode_preresolved(&mut rt.host, pre))
             }
         };
         self.stxs.insert(key, o.clone());
@@ -465,6 +531,24 @@ impl Conv {
         };
         if let Some(o) = self.elaborators.get(&(cat, kind.0)) {
             return Ok(o.clone());
+        }
+        if let Some(key) = env::elaborator_exts_key(rt, self.env.borrow())? {
+            if rt.host.info_elaborators_key.as_ref() != Some(&key) {
+                rt.host.info_elaborators.clear();
+                rt.host.info_elaborators_key = Some(key);
+            }
+            if let Some(o) = rt.host.info_elaborators.get(&(cat, kind.0)) {
+                let o = o.clone();
+                self.elaborators.insert((cat, kind.0), o.clone());
+                return Ok(o);
+            }
+            let k = syntax::lean_name_owned(&mut rt.host, kind);
+            let category = Obj::<lean_rt::view::Nat>::small(cat as usize);
+            let o = lean_rt::calls::elaborator_of(rt, self.env.clone(), category.borrow(), k.borrow())?;
+            o.mark_persistent();
+            rt.host.info_elaborators.insert((cat, kind.0), o.clone());
+            self.elaborators.insert((cat, kind.0), o.clone());
+            return Ok(o);
         }
         let k = syntax::lean_name_owned(&mut rt.host, kind);
         let category = Obj::<lean_rt::view::Nat>::small(cat as usize);
@@ -506,7 +590,11 @@ impl Conv {
                 let el = self.elaborator(rt, *elaborator)?;
                 let stx = self.syntax(rt, stx);
                 let goals = |s: &Self, rt: &mut Rt<H<C>>, gs: &[u32]| -> Obj<List<lean::MVarId>> {
-                    Obj::list_of(gs.iter().map(|&m| s.mvar(rt, m)).collect::<Vec<_>>().into_iter())
+                    let mut out: smallvec::SmallVec<[Obj<lean::MVarId>; 4]> = smallvec::SmallVec::with_capacity(gs.len());
+                    for &m in gs {
+                        out.push(s.mvar(rt, m));
+                    }
+                    Obj::list_of(out.into_iter())
                 };
                 let goals_before = goals(self, rt, &before.goals);
                 let goals_after = goals(self, rt, &after.goals);
@@ -588,7 +676,7 @@ impl Conv {
             Info::Body { stx, value } => {
                 let stx = self.syntax(rt, stx);
                 let value = self.opt_term(rt, *value)?;
-                let dyn_val = Obj::pair(name_of_parts(&["Lean", "Elab", "Term", "BodyInfo"]), value.erase());
+                let dyn_val = Obj::pair(body_info_name_obj(rt), value.erase());
                 Obj::<lean::Info>::of_custom_info(Obj::<lean::CustomInfo>::new(stx, dyn_val.erase()))
             }
             Info::AsyncBody { stx } => {

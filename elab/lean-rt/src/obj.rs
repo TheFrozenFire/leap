@@ -2445,7 +2445,7 @@ unsafe fn destroy(mut o: O) {
         };
     }
     // Non-finalizer objects cannot re-enter `destroy`: drain them on a fixed stack without touching TLS `RELEASES`.
-    const STACK_CAP: usize = 32;
+    const STACK_CAP: usize = 64;
     let mut stack = [std::mem::MaybeUninit::<O>::uninit(); STACK_CAP];
     let mut sp = 0usize;
     unsafe {
@@ -2495,6 +2495,16 @@ unsafe fn destroy(mut o: O) {
                     }
                 }
                 raw_free(o, align8(24 + 8 * (*(o as *const ArrayHeader)).capacity));
+            } else if tag == EXTERNAL && (*o).other != EXTERNAL_OWNED {
+                let kind = (*((o as *const u8).add(layout::EXTERNAL_KIND as usize) as *const AtomicUsize)).load(Ordering::Acquire);
+                if crate::capi::c_class(kind).is_none() {
+                    raw_free(o, (*o).cs_sz as usize);
+                } else {
+                    break;
+                }
+            } else if tag == MPZ {
+                ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
+                raw_free(o, align8(8 + std::mem::size_of::<BigInt>()));
             } else {
                 break;
             }

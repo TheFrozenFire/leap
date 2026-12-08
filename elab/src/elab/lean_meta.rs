@@ -164,6 +164,10 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// Cached persistent empty `MetavarContext` for info tree conversion.
     info_empty_mctx: Option<Obj<lean_rt::views::MetavarContext>>,
+    info_body_name: Option<Obj<lean_rt::views::Name>>,
+    info_elab_ext_indices: Option<[usize; 4]>,
+    info_elaborators_key: Option<[Option<env::State>; 4]>,
+    info_elaborators: FxHashMap<(u8, u32), Obj<lean_rt::views::Name>>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
@@ -1797,6 +1801,10 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         term_fns: None,
         info_epoch: 0,
         info_empty_mctx: None,
+        info_body_name: None,
+        info_elab_ext_indices: None,
+        info_elaborators_key: None,
+        info_elaborators: FxHashMap::default(),
         info_conv: None,
         frozen_mctxs: Default::default(),
         info_projection: None,
@@ -3292,6 +3300,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
+    rt.host.info_elaborators_key = None;
+    rt.host.info_elaborators.clear();
     let source = persistent_source(text);
     rt.host.source = source.clone();
     let r = set_source_file(rt, file, source)
