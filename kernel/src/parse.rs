@@ -871,6 +871,8 @@ impl Input {
         self.level_masks = NodeMemo::default();
         self.param_mask_table = Vec::new();
         self.param_mask_ids = FxHashMap::default();
+        self.expr_param_ok = NodeMemo::default();
+        self.stream_memo.param_ok = Vec::new();
         self.t.clear_hints();
         self.env.drop_intern_for_checking();
     }
@@ -3784,11 +3786,10 @@ mod tests {
             assert!(!input.params_within_fast(shared, &[]));
             assert_eq!(read_mask(&input, shared), 0);
 
-            // After `release_ingest_tables` empties `param_mask_table`, `params_within_fast`
-            // must re-seed sentinel slot 0 and still reject disallowed universe parameters.
+            // After `release_ingest_tables` empties `param_mask_table` and the param memos,
+            // `params_within_fast` must re-seed sentinel slot 0 and still reject disallowed
+            // universe parameters.
             input.release_ingest_tables();
-            input.expr_param_ok = NodeMemo::default();
-            input.stream_memo.param_ok.clear();
             assert!(!input.params_within_fast(shared, &[v]));
             assert!(!input.params_within_fast(shared, &[]));
             assert!(input.params_within_fast(shared, &[u]));
