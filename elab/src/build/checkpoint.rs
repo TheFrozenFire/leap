@@ -629,8 +629,8 @@ impl<'a> Zygote<'a> {
         let mut restaged_heap = false;
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
+            self.restage_kernel(remaining);
             if remaining > 1 {
-                self.restage_kernel();
                 restaged_heap |= self.restage_simp();
                 restaged_heap |= self.restage_inst();
             }
@@ -729,10 +729,11 @@ impl<'a> Zygote<'a> {
     /// Once the kernel sections its kernel worker replayed since its image pass [`restage_threshold`], replace the
     /// worker by one that maps an image of all it installed ([`crate::kernel::worker::BuildKernel::restage`]): the
     /// lanes forked after take their kernel workers from it. A restage that fails leaves the worker as it was.
-    fn restage_kernel(&mut self) {
+    fn restage_kernel(&mut self, remaining: usize) {
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        let Some(threshold) = restage_threshold(remaining) else { return };
         let replayed = kernel.replayed_since_image();
-        if replayed < restage_threshold() { return; }
+        if replayed < threshold { return; }
         self.restages += 1;
         let image = self.root.join(format!("kernel-{}.image", self.restages));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
@@ -1531,9 +1532,15 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
 /// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
-/// modules, or by default 32 MiB.
-fn restage_threshold() -> u64 {
-    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(32 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+/// modules, or by default 32 MiB when more than one module remains unpublished.
+fn restage_threshold(remaining: usize) -> Option<u64> {
+    if let Ok(v) = std::env::var("LEAP_KERNEL_RESTAGE_BYTES") {
+        Some(v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+    } else if remaining > 1 {
+        Some(32 << 20)
+    } else {
+        None
+    }
 }
 
 /// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file

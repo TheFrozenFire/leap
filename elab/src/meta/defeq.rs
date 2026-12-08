@@ -245,16 +245,23 @@ impl Meta {
 
     pub fn checkpoint_defeq(&mut self, may_postpone: bool, f: impl FnOnce(&mut Self) -> R<bool>) -> R<bool> {
         let saved = self.save();
-        self.dq.transient.clear();
-        let postponed = self.take_postponed();
+        if !self.dq.transient.is_empty() {
+            self.dq.transient.clear();
+        }
+        let mut postponed = std::mem::take(&mut self.postponed);
         let r = f(self);
         match r {
             Ok(true) => match self.process_postponed_cfg(may_postpone) {
                 Ok(true) => {
-                    let mut newp = std::mem::take(&mut self.postponed);
-                    let mut all = postponed;
-                    all.append(&mut newp);
-                    self.postponed = all;
+                    if self.postponed.is_empty() {
+                        self.postponed = postponed;
+                    } else if !postponed.is_empty() {
+                        drop(saved);
+                        let mut newp = self.postponed.take_vec();
+                        let mut all = postponed.take_vec();
+                        all.append(&mut newp);
+                        self.postponed = super::PostponedList::from_vec(all);
+                    }
                     Ok(true)
                 }
                 Ok(false) => {

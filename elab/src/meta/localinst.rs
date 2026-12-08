@@ -392,7 +392,11 @@ impl Meta {
         self.user_names = user_names;
         self.massign.truncate(nm);
         self.lmvars.truncate(nl);
-        self.lassign.truncate(nl);
+        if self.lassign.len() > nl {
+            self.lassign.truncate(nl);
+            self.assign_epoch += 1;
+            self.last_lassign_change = self.assign_epoch;
+        }
         self.undone.0.forget_from(nm as u32);
         self.undone.1.forget_from(nl as u32);
         self.bump_epoch();

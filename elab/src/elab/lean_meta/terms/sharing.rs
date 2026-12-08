@@ -133,7 +133,17 @@ fn shared_key<'a, C: Core>(rt: &mut Rt<H<C>>, set: Ref<'a, AlphaSet>, hash: u64,
     Ok((!key.same(dummy.borrow())).then_some(key))
 }
 
+#[inline]
 fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
+    let r = e.erase();
+    if !r.is_external() {
+        let t = r.obj_tag();
+        return Ok(if t <= 4 || t == 9 {
+            r.scalar_field::<u64>(r.num_objs(), 0) as u32 as u64
+        } else {
+            (r.addr() >> 3) as u64
+        });
+    }
     Ok(if matches!(e.view(rt)?, ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Sort(_) | ExprView::Const(_) | ExprView::Lit(_)) {
         expr_data(rt, e)? as u32 as u64
     } else { (e.addr() >> 3) as u64 })
@@ -141,6 +151,40 @@ fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
 
 fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
     use lean_rt::name::mix_hash;
+    let r = e.erase();
+    if !r.is_external() {
+        let ch = |rt: &mut Rt<H<C>>, f: Ref<'_>| -> R<u64> {
+            if !f.is_external() {
+                let t = f.obj_tag();
+                Ok(if t <= 4 || t == 9 {
+                    f.scalar_field::<u64>(f.num_objs(), 0) as u32 as u64
+                } else {
+                    (f.addr() >> 3) as u64
+                })
+            } else {
+                child_hash(rt, f.downcast().map_err(Trap)?)
+            }
+        };
+        return Ok(match r.obj_tag() {
+            5 => mix_hash(ch(rt, r.field(0))?, ch(rt, r.field(1))?),
+            6 | 7 => mix_hash(ch(rt, r.field(1))?, ch(rt, r.field(2))?),
+            8 => mix_hash(
+                if r.scalar_field::<u8>(4, 8) != 0 { 17 } else { 19 },
+                mix_hash(ch(rt, r.field(2))?, ch(rt, r.field(3))?),
+            ),
+            10 => mix_hash(13, ch(rt, r.field(1))?),
+            11 => {
+                if let Some(idx) = r.field(1).downcast::<Nat>().map_err(Trap)?.to_machine::<u64>() {
+                    let nh = r.field(0).downcast::<lean::Name>().map_err(Trap)?.hash();
+                    mix_hash(mix_hash(nh, idx), ch(rt, r.field(2))?)
+                } else {
+                    let f = fns(rt).sharing.hash;
+                    return rt.call_fn_ir(f, (e,));
+                }
+            }
+            _ => r.scalar_field::<u64>(r.num_objs(), 0) as u32 as u64,
+        });
+    }
     macro_rules! hash {
         ($value:expr) => {{
             let child = $value?;
@@ -251,9 +295,39 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
         let state = S::found(state, e, form.clone());
         return Ok(Ok((form, state)));
     }
-    let hash = alpha_hash_of(rt, term)?;
-    if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
-        return Ok(Ok((term.to_owned(), state)));
+    let skip_lookup = if composite
+        && let Some((k_full, d)) = term.erase().external_word()
+        && k_full & 0xff == super::super::handles::K_EXPR
+    {
+        let eid = crate::expr::Expr((k_full >> 32) as u32);
+        let node = rt.elab().m.st_ref().get(eid);
+        let hs = &rt.host.hs;
+        let r = term.erase();
+        match node {
+            crate::expr::E::App(f, a) => {
+                (!hs.has_projected_field(r, d, 0) && !hs.has_expr_handle(f))
+                    || (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(a))
+            }
+            crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => {
+                (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(t))
+                    || (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(b))
+            }
+            crate::expr::E::Let(_, _, v, b, _) => {
+                (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(v))
+                    || (!hs.has_projected_field(r, d, 3) && !hs.has_expr_handle(b))
+            }
+            crate::expr::E::MData(_, b) => !hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(b),
+            crate::expr::E::Proj(_, _, b) => !hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(b),
+            _ => false,
+        }
+    } else {
+        false
+    };
+    if !skip_lookup {
+        let hash = alpha_hash_of(rt, term)?;
+        if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
+            return Ok(Ok((term.to_owned(), state)));
+        }
     }
     macro_rules! child {
         ($old:expr) => {{

@@ -1313,8 +1313,8 @@ shared_commit() {
   exec {fd}>&-
   shared_gc
   # Pre-pack the stateless CI shard archives for this generation in the background.
-  if [ -x "$REMOTE_DIR/../gate/stateless-archives.sh" ]; then
-    ( "$REMOTE_DIR/../gate/stateless-archives.sh" "$new" >/dev/null 2>&1 & )
+  if [ -x "$HOME/code/leap/bench/gate/stateless-archives.sh" ]; then
+    ( "$HOME/code/leap/bench/gate/stateless-archives.sh" "$new" >/dev/null 2>&1 & )
   fi
 }
 

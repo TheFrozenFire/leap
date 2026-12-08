@@ -58,6 +58,10 @@ pub struct ToKernel {
     exprs: ExprMemo,
     local_levels: FxHashMap<Level, kt::Level>,
     local_exprs: FxHashMap<Expr, kt::Expr>,
+    /// Generation-stamped dense memo for local declaration terms (`e.0 - local_base < LOCAL_DENSE_LIMIT`).
+    local_dense: Vec<(u32, kt::Expr)>,
+    local_gen: u32,
+    local_base: u32,
     log: Vec<Logged>,
     /// Constants declared under another name; while there are any, every term is the declaration's own (a lasting
     /// term may mention a renamed constant).
@@ -76,8 +80,22 @@ pub struct ToKernel {
 pub struct Checkpoint(usize);
 
 impl ToKernel {
+    const LOCAL_DENSE_LIMIT: usize = 1 << 20;
+
     pub fn new() -> ToKernel {
-        ToKernel::default()
+        ToKernel { local_gen: 1, ..ToKernel::default() }
+    }
+
+    #[inline]
+    fn bump_local_gen(&mut self) {
+        self.local_gen = self.local_gen.wrapping_add(1);
+        if self.local_gen == 0 {
+            self.local_dense.clear();
+            self.local_gen = 1;
+        } else if self.local_dense.len() > 65536 {
+            self.local_dense.truncate(65536);
+            self.local_dense.shrink_to(65536);
+        }
     }
 
     /// Forget the declaration's own terms and levels, and the renames.
@@ -85,12 +103,14 @@ impl ToKernel {
         crate::shared::clear_map(&mut self.local_exprs);
         crate::shared::clear_map(&mut self.local_levels);
         crate::shared::clear_map(&mut self.rename);
+        self.bump_local_gen();
         self.view_terms.clear();
     }
     /// Declare `from` as `to` from now on. Terms converted before keep their handles.
     pub fn rename(&mut self, from: Name, to: Name) {
         self.rename.insert(from, to);
         self.local_exprs.clear();
+        self.bump_local_gen();
         self.view_terms.clear();
     }
 
@@ -151,26 +171,52 @@ impl ToKernel {
         h
     }
 
+    #[inline(always)]
+    fn local_dense_idx(st: &Store, e: Expr) -> Option<usize> {
+        let base = st.ex.base_len();
+        let off = e.0.checked_sub(base)? as usize;
+        (off < crate::expr::LOCAL_CAP && off < Self::LOCAL_DENSE_LIMIT).then_some(off)
+    }
+
     #[inline]
     fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
-        if self.rename.is_empty() && st.ex.is_lasting(e) {
-            self.exprs.get(e).or_else(|| {
-                if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
-            })
-        } else if self.local_exprs.is_empty() {
-            None
-        } else {
-            self.local_exprs.get(&e).copied()
+        if self.rename.is_empty() {
+            if st.ex.is_lasting(e) {
+                return self.exprs.get(e).or_else(|| {
+                    if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
+                });
+            }
+            if self.local_gen != 0 && self.local_base == st.ex.base_len() && let Some(idx) = Self::local_dense_idx(st, e) {
+                if let Some(&(g, h)) = self.local_dense.get(idx) && g == self.local_gen {
+                    return Some(h);
+                }
+                return None;
+            }
         }
+        if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
     }
     #[inline]
     fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
-        if self.rename.is_empty() && st.ex.is_lasting(e) && (self.view_terms.is_empty() || !self.view_terms.contains(&e)) {
-            self.exprs.insert(e, h);
-            self.log.push(Logged::Expr(e));
-        } else {
-            self.local_exprs.insert(e, h);
+        if self.rename.is_empty() {
+            if st.ex.is_lasting(e) && (self.view_terms.is_empty() || !self.view_terms.contains(&e)) {
+                self.exprs.insert(e, h);
+                self.log.push(Logged::Expr(e));
+                return;
+            }
+            if !st.ex.is_lasting(e) && let Some(idx) = Self::local_dense_idx(st, e) {
+                let base = st.ex.base_len();
+                if self.local_gen == 0 || self.local_base != base {
+                    self.bump_local_gen();
+                    self.local_base = base;
+                }
+                if idx >= self.local_dense.len() {
+                    self.local_dense.resize(idx + 1, (0, 0));
+                }
+                self.local_dense[idx] = (self.local_gen, h);
+                return;
+            }
         }
+        self.local_exprs.insert(e, h);
     }
 
     /// The kernel's constant of our `c` (renamed) in the module's view, and whether the view decides it.
@@ -186,6 +232,7 @@ impl ToKernel {
             self.exprs = ExprMemo::default();
             self.log.retain(|l| !matches!(l, Logged::Expr(_)));
             self.local_exprs.clear();
+            self.bump_local_gen();
             self.view_terms.clear();
         }
         if let Some(h) = self.get(st, e) {
@@ -194,52 +241,100 @@ impl ToKernel {
         // Children first, iteratively, to bound the native stack.
         let mut stack: smallvec::SmallVec<[(Expr, bool); 64]> = smallvec::smallvec![(e, false)];
         while let Some((x, done)) = stack.pop() {
-            if self.get(st, x).is_some() {
+            if !done && self.get(st, x).is_some() {
                 continue;
             }
             let node = st.get(x);
-            if !done {
-                let mark = stack.len();
-                stack.push((x, true));
-                match node {
-                    E::App(f, a) => {
-                        if self.get(st, f).is_none() { stack.push((f, false)); }
-                        if self.get(st, a).is_none() { stack.push((a, false)); }
+            let mut view = false;
+            let n = match node {
+                E::App(f, a) => {
+                    match (self.get(st, f), self.get(st, a)) {
+                        (Some(hf), Some(ha)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&f) || self.view_terms.contains(&a);
+                            }
+                            Node::App(hf, ha)
+                        }
+                        (hf, ha) => {
+                            stack.push((x, true));
+                            if hf.is_none() { stack.push((f, false)); }
+                            if ha.is_none() { stack.push((a, false)); }
+                            continue;
+                        }
                     }
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                        if self.get(st, t).is_none() { stack.push((t, false)); }
-                        if self.get(st, b).is_none() { stack.push((b, false)); }
-                    }
-                    E::Let(_, t, v, b, _) => {
-                        if self.get(st, t).is_none() { stack.push((t, false)); }
-                        if self.get(st, v).is_none() { stack.push((v, false)); }
-                        if self.get(st, b).is_none() { stack.push((b, false)); }
-                    }
-                    E::Proj(_, _, y) | E::MData(_, y) => {
-                        if self.get(st, y).is_none() { stack.push((y, false)); }
-                    }
-                    _ => {}
                 }
-                if stack.len() > mark + 1 {
+                E::Lam(_, _, t, b) => {
+                    match (self.get(st, t), self.get(st, b)) {
+                        (Some(ht), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&b);
+                            }
+                            Node::Lam(ht, hb)
+                        }
+                        (ht, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::Pi(_, _, t, b) => {
+                    match (self.get(st, t), self.get(st, b)) {
+                        (Some(ht), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&b);
+                            }
+                            Node::Pi(ht, hb)
+                        }
+                        (ht, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::Let(_, t, v, b, _) => {
+                    match (self.get(st, t), self.get(st, v), self.get(st, b)) {
+                        (Some(ht), Some(hv), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&v) || self.view_terms.contains(&b);
+                            }
+                            Node::Let(ht, hv, hb)
+                        }
+                        (ht, hv, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hv.is_none() { stack.push((v, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::MData(_, y) => {
+                    if let Some(hy) = self.get(st, y) {
+                        self.put(st, x, hy);
+                        continue;
+                    }
+                    stack.push((x, true));
+                    stack.push((y, false));
                     continue;
                 }
-                stack.pop();
-            }
-            let at = |me: &Self, c: Expr| me.get(st, c).expect("child converted first");
-            // The kernel sees through metadata (the borrowed annotations): the annotated term.
-            if let E::MData(_, y) = node {
-                let h = at(self, y);
-                self.put(st, x, h);
-                continue;
-            }
-            let mut view = !self.view_terms.is_empty() && match node {
-                E::App(f, a) => self.view_terms.contains(&f) || self.view_terms.contains(&a),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.view_terms.contains(&t) || self.view_terms.contains(&b),
-                E::Let(_, t, v, b, _) => self.view_terms.contains(&t) || self.view_terms.contains(&v) || self.view_terms.contains(&b),
-                E::Proj(_, _, y) => self.view_terms.contains(&y),
-                _ => false,
-            };
-            let n = match node {
+                E::Proj(s, i, y) => {
+                    if let Some(hy) = self.get(st, y) {
+                        if !self.view_terms.is_empty() {
+                            view = self.view_terms.contains(&y);
+                        }
+                        let (s, repeated) = self.constant(st, k, s);
+                        view |= repeated;
+                        Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), hy)
+                    } else {
+                        stack.push((x, true));
+                        stack.push((y, false));
+                        continue;
+                    }
+                }
                 E::BVar(i) => Node::Bound(i),
                 E::Sort(l) => Node::Sort(self.level(st, k, l)),
                 E::Const(c, us) => {
@@ -252,20 +347,10 @@ impl ToKernel {
                     }
                     Node::Const(c, kt::universe_args(&k_us))
                 }
-                E::App(f, a) => Node::App(at(self, f), at(self, a)),
-                E::Lam(_, _, t, b) => Node::Lam(at(self, t), at(self, b)),
-                E::Pi(_, _, t, b) => Node::Pi(at(self, t), at(self, b)),
-                E::Let(_, t, v, b, _) => Node::Let(at(self, t), at(self, v), at(self, b)),
-                E::Proj(s, i, y) => {
-                    let (s, repeated) = self.constant(st, k, s);
-                    view |= repeated;
-                    Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), at(self, y))
-                }
                 E::Nat(n) => Node::Nat(std::sync::Arc::new(n.into())),
                 E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
                 E::Str(i) => Node::Str(std::sync::Arc::new(st.ex.strs[i as usize].to_string())),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in a term for the kernel"),
-                E::MData(..) => unreachable!("metadata seen through"),
             };
             let h = k.node(n);
             if view {
@@ -418,6 +503,13 @@ impl ToKernel {
         let mut ours: FxHashMap<kt::Expr, Expr> = FxHashMap::default();
         for (&x, &h) in &self.local_exprs {
             ours.entry(h).or_insert(x);
+        }
+        if self.local_gen != 0 {
+            for (idx, &(g, h)) in self.local_dense.iter().enumerate() {
+                if g == self.local_gen {
+                    ours.entry(h).or_insert(Expr(self.local_base + idx as u32));
+                }
+            }
         }
         for (i, page) in self.exprs.pages.iter().enumerate() {
             for (j, h) in page.iter().flat_map(|p| p.iter().enumerate()) {
