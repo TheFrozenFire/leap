@@ -95,8 +95,7 @@ impl<T> Obj<Array<T>> {
     /// The elements of the array, made exclusive, to update in place.
     #[inline]
     pub fn make_mut(&mut self) -> &mut [Obj<T>] {
-        // SAFETY: the boxed zero holds the place, unread, while the array is made exclusive (which cannot unwind).
-        let a = std::mem::replace(self, unsafe { Obj::scalar(0).cast() }).reserve(0);
+        let a = std::mem::replace(self, Obj::empty()).reserve(0);
         *self = a;
         let o: O = std::ptr::with_exposed_provenance_mut(self.borrow().addr());
         // SAFETY: the array is exclusive and owned by `self`, and `Obj<T>` is `#[repr(transparent)]` over `O`.
@@ -205,8 +204,7 @@ impl<T> Obj<Array<T>> {
     }
     /// An array of `items`, which it takes over.
     pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
-        // SAFETY: an array of `T`s.
-        unsafe { Obj::array(items.map(Obj::erase)).cast() }
+        Obj::array_typed(items)
     }
 }
 
@@ -509,8 +507,7 @@ impl<'a> Ref<'a, Int> {
 impl Obj<Int> {
     pub fn of_i64(x: i64) -> Self {
         match i32::try_from(x) {
-            // SAFETY: a small `Int` is its `i32` value boxed.
-            Ok(x) => unsafe { Obj::scalar(x as u32 as usize).cast() },
+            Ok(x) => Obj::scalar(x as u32 as usize).downcast().expect("a small Int"),
             Err(_) => Self::of_int(num_bigint::BigInt::from(x)),
         }
     }
@@ -518,8 +515,7 @@ impl Obj<Int> {
         use num_traits::ToPrimitive;
         match v.to_i32() {
             Some(x) => Self::of_i64(x as i64),
-            // SAFETY: a big `Int` is a big-number object of its value.
-            None => unsafe { Obj::from_word(alloc_mpz(v) as u64).cast() },
+            None => Obj::big_int(v).downcast().expect("a big Int"),
         }
     }
 }
@@ -556,6 +552,15 @@ impl crate::verified::Shape for Float {
     }
 }
 
+impl crate::verified::Shape for Float32 {
+    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 12 => Ok(()),
+            c => Err(format!("a boxed Float32: {c}")),
+        }
+    }
+}
+
 impl<'a> Ref<'a, Float> {
     #[inline(always)]
     pub fn value(self) -> f64 {
@@ -568,8 +573,7 @@ impl Obj<Float> {
     pub fn boxed(x: f64) -> Self {
         let mut o = Obj::ctor::<0>(0, [], 8);
         o.set_scalar_field(0, 0, x);
-        // SAFETY: a constructor of no object fields holding `x` in its 8 scalar bytes is a boxed float.
-        unsafe { o.cast() }
+        o.downcast().expect("a boxed Float")
     }
 }
 
@@ -577,8 +581,7 @@ impl Obj<Float32> {
     pub fn boxed(x: f32) -> Self {
         let mut o = Obj::ctor::<0>(0, [], 4);
         o.set_scalar_field(0, 0, x);
-        // SAFETY: a constructor of no object fields holding `x` in its 4 scalar bytes is a boxed `Float32`.
-        unsafe { o.cast() }
+        o.downcast().expect("a boxed Float32")
     }
 }
 

@@ -66,8 +66,7 @@ pub fn hash(n: Ref<'_, Name>) -> u64 {
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
 #[inline(always)]
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
-    // SAFETY: the caller lends two names.
-    unsafe { quick_cmp(a.cast(), b.cast()) }
+    quick_cmp(a.downcast::<Name>().expect("a Lean.Name"), b.downcast::<Name>().expect("a Lean.Name"))
 }
 
 /// Lean's `Name.beq`.
@@ -313,16 +312,14 @@ pub fn anonymous() -> Ref<'static, Name> {
 /// `Name.str p s` in immutable-cache storage.
 pub fn cached_name_str(p: Ref<'static, Name>, s: &str) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), string_hash(s.as_bytes()));
-    // SAFETY: a `Name.str` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(1, p.erase(), cached_string(s), h).cast() }
+    cached_ctor_u64(1, p.erase(), cached_string(s), h).downcast().expect("a cached Name.str")
 }
 
 /// `Name.num p k` in immutable-cache storage.
 pub fn cached_name_num(p: Ref<'static, Name>, k: usize) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), k as u64);
     let num = if k <= usize::MAX >> 1 { Ref::scalar(k) } else { Obj::<Nat>::of_u64(k as u64).persist().erase() };
-    // SAFETY: a `Name.num` constructor in permanent immutable-cache storage.
-    unsafe { cached_ctor_u64(2, p.erase(), num, h).cast() }
+    cached_ctor_u64(2, p.erase(), num, h).downcast().expect("a cached Name.num")
 }
 
 #[cfg(test)]

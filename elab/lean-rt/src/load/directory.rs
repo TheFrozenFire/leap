@@ -240,7 +240,10 @@ impl Cache {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
             if source.is_scalar() { return Ok(None); }
             // SAFETY: validated locations of a mapped image's `Name` and `IrDecl`, without faulting their pages.
-            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = unsafe { (name.cast(), source.cast()) };
+            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = (
+                name.downcast().expect("IR decl name"),
+                source.downcast().expect("IR decl"),
+            );
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
