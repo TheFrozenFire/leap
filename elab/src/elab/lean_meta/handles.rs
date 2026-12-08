@@ -1570,6 +1570,9 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
     if let Some(&v) = h.hs.level_data_cache.get(&root.0) {
         return Ok(v);
     }
+    if h.hs.level_data_cache.len() >= 4096 {
+        h.hs.level_data_cache.clear();
+    }
     let mut stack: smallvec::SmallVec<[(Level, bool); 16]> = smallvec::smallvec![(root, false)];
     while let Some((l, ready)) = stack.pop() {
         if h.hs.level_data_cache.contains_key(&l.0) {
@@ -1589,18 +1592,12 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
                     } else {
                         (mix_hash(2239, nh) as u32 as u64) | (1 << 33)
                     };
-                    if h.hs.level_data_cache.len() >= 4096 {
-                        h.hs.level_data_cache.clear();
-                    }
                     h.hs.level_data_cache.insert(l.0, v);
                     continue;
                 }
                 LNode::MVar(m) => {
                     let mh = lmvar_name_hash(h, m);
                     let v = (mix_hash(2237, mix_hash(0, mh)) as u32 as u64) | (1 << 32);
-                    if h.hs.level_data_cache.len() >= 4096 {
-                        h.hs.level_data_cache.clear();
-                    }
                     h.hs.level_data_cache.insert(l.0, v);
                     continue;
                 }
@@ -1643,9 +1640,6 @@ fn level_data_native<C: Core>(h: &mut MetaHost<C>, root: Level) -> R<u64> {
             }
             _ => unreachable!("level leaf already resolved"),
         };
-        if h.hs.level_data_cache.len() >= 4096 {
-            h.hs.level_data_cache.clear();
-        }
         h.hs.level_data_cache.insert(l.0, v);
     }
     Ok(h.hs.level_data_cache[&root.0])
