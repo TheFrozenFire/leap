@@ -458,10 +458,10 @@ impl Handles {
         // Drain in reverse creation order so parents release their child handles first, then settle any remaining
         // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
         let mut still_live = Vec::new();
-        for mut entry in self.local_entries.drain(..).rev().flatten() {
-            if entry.is_unused() { continue; }
-            entry.retire(K_DEAD);
-            if !entry.is_unused() { still_live.push(entry); }
+        for entry in self.local_entries.drain(..).rev().flatten() {
+            if let Some(live) = entry.retire_if_used(K_DEAD) {
+                still_live.push(live);
+            }
         }
         while !still_live.is_empty() {
             let before = still_live.len();
@@ -615,7 +615,7 @@ impl Handles {
     /// Release the retired handles nothing holds any more, once their number has doubled since the last sweep.
     /// Releasing one can leave another so, for the next sweep.
     fn sweep_retired(&mut self) {
-        if self.retired.len() < self.retired_live.saturating_mul(2).max(4096) { return; }
+        if self.retired.len() < self.retired_live.saturating_mul(2).max(256) { return; }
         self.release_retired();
     }
     /// Release the retired handles nothing holds any more, looping until cascading field drops settle.
@@ -626,6 +626,10 @@ impl Handles {
             if self.retired.len() == before { break; }
         }
         self.retired_live = self.retired.len();
+        let cap_target = self.retired_live.saturating_mul(2).max(256);
+        if self.retired.capacity() > cap_target.saturating_mul(2) {
+            self.retired.shrink_to(cap_target);
+        }
     }
     fn allocation(&mut self) {
         if self.until_collection == 0 {
@@ -708,11 +712,11 @@ impl Handles {
     }
     #[cfg(test)]
     pub(super) fn local_count(&self) -> usize { self.local_slots.len() }
+    #[inline(always)]
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
     }
     /// The handle of live slot `d`.
-    #[inline(always)]
     #[inline(always)]
     fn handle(&self, d: usize) -> Ref<'_> {
         self.entry(d).object()
@@ -924,8 +928,21 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
 /// The handle of store term `e`, a Lean `Expr`.
 #[inline]
 pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
-    let d = term_slot(h, e);
-    h.hs.entry(d).object_as::<lean_rt::views::Expr>().to_owned()
+    let _meter = super::meters::enter(super::meters::Kind::Terms);
+    let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
+    if lasting {
+        let d = match h.hs.lasting.get(&e.0) {
+            Some(&d) => d,
+            None => expr_uncached(h, e, true),
+        };
+        h.hs.entries[d].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned()
+    } else {
+        let d = match h.hs.local.get(&e.0) {
+            Some(&d) => d,
+            None => expr_uncached(h, e, false),
+        };
+        h.hs.local_entries[d & !LOCAL].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned()
+    }
 }
 
 /// The slot of the handle of store term `e`.
@@ -1098,6 +1115,7 @@ pub(super) fn bi_byte(b: BI) -> u64 {
 }
 
 /// The engine term or universe level a live handle `o` stands for: `(kind, id)`.
+#[inline(always)]
 pub(super) fn handle_id(o: Ref) -> R<(usize, u32)> {
     let (k, _) = live(o)?;
     if k != K_EXPR && k != K_LEVEL {
@@ -1135,7 +1153,7 @@ fn live(o: Ref) -> R<(usize, usize)> {
 /// handle shares the store's immutable term and its cached fields, including unchanged application spines.
 /// Non-handle external views (lazy value roots) stay verbatim in the Lean `Expr.app` object so `(Expr.app f a)` keeps
 /// `f` and `a`'s pointer identity.
-#[inline]
+#[inline(always)]
 pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     if let Some((fk_full, _)) = f.borrow().external_word()
         && let Some((ak_full, _)) = a.borrow().external_word()
@@ -1165,7 +1183,6 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
     rt.expr_app_obj(f, a)
 }
 
-#[cold]
 #[inline(never)]
 fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32, i: usize, persisted: usize) -> usize {
     let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
@@ -1209,6 +1226,12 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
     }
+    proj_other(rt, o, i, k)
+}
+
+#[cold]
+#[inline(never)]
+fn proj_other<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k: usize) -> R<Ref<'a>> {
     if k == super::lazy_value::K_LAZY_EXPR {
         let resolved = super::lazy_value::resolve(rt, o)?;
         let Some((rk_full, rd)) = resolved.external_word() else { return Ok(resolved.field(i)) };
@@ -1418,7 +1441,19 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
+#[inline]
 pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    let Some((k_full, d)) = o.external_word() else {
+        return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
+    };
+    if k_full & 0xff == K_EXPR && let Some(v) = rt.host.hs.slot(d).data {
+        return Ok(v);
+    }
+    expr_data_slow(rt, o)
+}
+
+#[inline(never)]
+fn expr_data_slow<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let o = super::lazy_value::resolve(rt, o)?;
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
@@ -2509,14 +2544,26 @@ mod tests {
     #[test]
     fn declaration_end_keeps_referenced_handles_dead_until_their_owner_releases_them() {
         let mut h = Handles::default();
-        let handle = local(&mut h, K_EXPR, 1);
+        let fieldless = local(&mut h, K_EXPR, 1);
+        let with_field = local(&mut h, K_EXPR, 2);
+        let field = Obj::string("projected");
+        let slot = match kind_of(with_field.borrow()) {
+            Some((_, HandleSlot::Local(i))) => i | LOCAL,
+            other => panic!("expected local handle, got {other:?}"),
+        };
+        h.entry_mut(slot).set_field(0, field.clone());
         h.end_declaration();
-        assert!(live(handle.borrow()).is_err());
-        // The caller's reference and the retired entry's, until the caller lets it go.
-        assert_eq!(handle.borrow().ref_count(), 2);
-        drop(handle);
+        assert!(live(fieldless.borrow()).is_err());
+        // A fieldless dead handle carries no borrowed fields, so only the caller's reference stays.
+        assert_eq!(fieldless.borrow().ref_count(), 1);
+        assert!(live(with_field.borrow()).is_err());
+        // A dead handle with projected fields stays retired until the caller lets it go.
+        assert_eq!(with_field.borrow().ref_count(), 2);
+        assert_eq!(field.borrow().ref_count(), 2);
+        drop((fieldless, with_field));
         h.release_retired();
         assert!(h.retired.is_empty());
+        assert_eq!(field.borrow().ref_count(), 1);
     }
 
     /// Lean's own object for `o`, its handles replaced by their constructors' objects, the same for the same object.
