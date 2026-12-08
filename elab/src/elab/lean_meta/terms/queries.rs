@@ -8,11 +8,22 @@ use lean_rt::views::{AssocListView, TreeImpl, TreeImplView};
 /// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
 /// from the tree.
 fn name_tree_value<'a, V>(mut tree: Ref<'a, TreeImpl<lean::Name, V>>, key: Ref<lean::Name>) -> Option<Ref<'a, V>> {
+    let hk = key.hash();
     while let TreeImplView::Inner(n) = tree.view() {
-        match key.quick_cmp(n.k()) {
-            std::cmp::Ordering::Less => tree = n.l(),
-            std::cmp::Ordering::Greater => tree = n.r(),
-            std::cmp::Ordering::Equal => return Some(n.v()),
+        let k = n.k();
+        let hb = k.hash();
+        if hk < hb {
+            tree = n.l();
+        } else if hk > hb {
+            tree = n.r();
+        } else if key.same(k) {
+            return Some(n.v());
+        } else {
+            match lean_rt::name::quick_cmp_same_hash(key, k) {
+                std::cmp::Ordering::Less => tree = n.l(),
+                std::cmp::Ordering::Greater => tree = n.r(),
+                std::cmp::Ordering::Equal => return Some(n.v()),
+            }
         }
     }
     None

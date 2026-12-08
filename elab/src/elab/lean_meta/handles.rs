@@ -2170,7 +2170,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         }
         tags::CONST => {
             let n = native_name_ref(h, f(0));
-            let mut us = Vec::new();
+            let mut us = smallvec::SmallVec::<[Level; 4]>::new();
             let mut l = f(1);
             while !l.is_scalar() {
                 us.push(to_level(h, l.field(0))?);

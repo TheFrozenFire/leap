@@ -54,14 +54,10 @@ pub fn append(prefix: Ref<'_, Name>, suffix: Ref<'_, Name>) -> Obj<Name> {
     result
 }
 
-/// Lean's `Name.hash` of `n`.
+/// Lean's `Name.hash` of `n` (both `Name.str` and `Name.num` store their cached 64-bit hash after 2 object fields).
 #[inline(always)]
 pub fn hash(n: Ref<'_, Name>) -> u64 {
-    match n.view() {
-        NameView::Anonymous => 1723,
-        NameView::Str(x) => x.hash(),
-        NameView::Num(x) => x.hash(),
-    }
+    if n.is_scalar() { 1723 } else { n.erase().scalar_field::<u64>(2, 0) }
 }
 
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
@@ -107,12 +103,11 @@ fn nat_cmp(x: Ref<'_, Nat>, y: Ref<'_, Nat>) -> std::cmp::Ordering {
     }
 }
 
-/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
-pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
+/// Structural suffix-to-prefix tie-breaker for `Name.quickCmp` when `hash(a) == hash(b)`.
+#[cold]
+#[inline(never)]
+pub fn quick_cmp_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
-    if a.same(b) { return Equal; }
-    let cmp = hash(a).cmp(&hash(b));
-    if cmp != Equal { return cmp; }
     loop {
         if a.same(b) { return Equal; }
         let (cmp, pa, pb) = match (a.view(), b.view()) {
@@ -126,6 +121,16 @@ pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Orderi
         if cmp != Equal { return cmp; }
         (a, b) = (pa, pb);
     }
+}
+
+/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
+#[inline(always)]
+pub fn quick_cmp(a: Ref<'_, Name>, b: Ref<'_, Name>) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    if a.same(b) { return Equal; }
+    let cmp = hash(a).cmp(&hash(b));
+    if cmp != Equal { return cmp; }
+    quick_cmp_same_hash(a, b)
 }
 
 /// Lean's `Name.cmp`: equal constructor kinds compare their prefixes before their components.
