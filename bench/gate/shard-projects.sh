@@ -7,6 +7,7 @@
 set -uo pipefail
 out=$1
 shift
+mkdir -p "$out"
 status=0
 pids=()
 for p in comppoly compstark aeneas; do
