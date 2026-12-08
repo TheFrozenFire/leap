@@ -5,6 +5,7 @@
 //! The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
+#![deny(unsafe_code)]
 use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
@@ -15,6 +16,7 @@ use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
 pub mod report;
+#[allow(unsafe_code)]
 pub mod worker;
 
 /// A lasting memo entry, logged for rollback.

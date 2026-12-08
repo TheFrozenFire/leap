@@ -650,80 +650,55 @@ impl<T: Copy> Slab<T> {
     }
 }
 
-const CHUNK_BASE: usize = 64;
 const CHUNK_SLOTS: usize = 26;
 
-/// Append-only fixed-address arena for persisted pool values, allowing `&self` appends without
-/// invalidating `&T` references to earlier elements.
-struct ChunkedArena<T> {
-    chunks: [std::cell::Cell<*mut std::mem::MaybeUninit<T>>; CHUNK_SLOTS],
+/// Append-only fixed-address arena allowing `&self` appends without invalidating `&T` references to earlier elements.
+pub(crate) struct ChunkedArena<T, const BASE: usize = 64> {
+    chunks: [std::cell::OnceCell<Box<[std::cell::OnceCell<T>]>>; CHUNK_SLOTS],
     len: std::cell::Cell<usize>,
 }
 
-impl<T> ChunkedArena<T> {
-    fn new() -> Self {
+impl<T, const BASE: usize> Default for ChunkedArena<T, BASE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T, const BASE: usize> ChunkedArena<T, BASE> {
+    pub(crate) fn new() -> Self {
+        const { assert!(BASE.is_power_of_two()) };
         Self {
-            chunks: [const { std::cell::Cell::new(std::ptr::null_mut()) }; CHUNK_SLOTS],
+            chunks: [const { std::cell::OnceCell::new() }; CHUNK_SLOTS],
             len: std::cell::Cell::new(0),
         }
     }
     #[inline]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len.get()
     }
     #[inline]
     fn chunk_pos(idx: usize) -> (usize, usize) {
-        let shifted = idx + CHUNK_BASE;
-        let c = (usize::BITS - 1 - shifted.leading_zeros()) as usize - 6;
-        let off = shifted - (CHUNK_BASE << c);
+        let shifted = idx + BASE;
+        let c = (usize::BITS - 1 - shifted.leading_zeros()) as usize - BASE.trailing_zeros() as usize;
+        let off = shifted - (BASE << c);
         (c, off)
     }
-    fn push_shared(&self, val: T) -> usize {
+    pub(crate) fn push_shared(&self, val: T) -> usize {
         let idx = self.len.get();
         let (c, off) = Self::chunk_pos(idx);
-        let mut ptr = self.chunks[c].get();
-        if ptr.is_null() {
-            let cap = CHUNK_BASE << c;
-            ptr = if std::mem::size_of::<T>() == 0 {
-                std::ptr::NonNull::dangling().as_ptr()
-            } else {
-                let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(cap).expect("arena layout");
-                let raw = unsafe { std::alloc::alloc(layout).cast::<std::mem::MaybeUninit<T>>() };
-                if raw.is_null() { std::alloc::handle_alloc_error(layout); }
-                raw
-            };
-            self.chunks[c].set(ptr);
-        }
-        // SAFETY: `off < (CHUNK_BASE << c)` and `idx == self.len`, so this slot is uninitialized and unaliased.
-        unsafe { (*ptr.add(off)).write(val); }
+        let chunk = self.chunks[c].get_or_init(|| {
+            let cap = BASE << c;
+            (0..cap).map(|_| std::cell::OnceCell::new()).collect()
+        });
+        assert!(chunk[off].set(val).is_ok(), "arena slot already initialized");
         self.len.set(idx + 1);
         idx
     }
     #[inline]
-    fn get(&self, idx: usize) -> &T {
+    pub(crate) fn get(&self, idx: usize) -> &T {
         assert!(idx < self.len.get(), "persisted pool index out of bounds");
         let (c, off) = Self::chunk_pos(idx);
-        // SAFETY: `idx < self.len`, so the slot was initialized and is never moved or mutated.
-        unsafe { (*self.chunks[c].get().add(off)).assume_init_ref() }
-    }
-}
-
-impl<T> Drop for ChunkedArena<T> {
-    fn drop(&mut self) {
-        let len = self.len.get();
-        for idx in 0..len {
-            let (c, off) = Self::chunk_pos(idx);
-            unsafe { (*self.chunks[c].get().add(off)).assume_init_drop(); }
-        }
-        if std::mem::size_of::<T>() != 0 {
-            for (c, cell) in self.chunks.iter().enumerate() {
-                let ptr = cell.get();
-                if !ptr.is_null() {
-                    let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(CHUNK_BASE << c).expect("arena layout");
-                    unsafe { std::alloc::dealloc(ptr.cast(), layout); }
-                }
-            }
-        }
+        self.chunks[c].get().expect("arena chunk")[off].get().expect("arena slot")
     }
 }
 
@@ -986,48 +961,41 @@ impl Exprs {
     }
     #[inline(always)]
     pub fn node(&self, e: Expr) -> Node {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { *self.base_nodes.get_unchecked(e.0 as usize) }
+        if let Some(&n) = self.base_nodes.get(e.0 as usize) {
+            n
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).unpack()
         }
     }
     #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).view() }
+        if let Some(n) = self.base_nodes.get(e.0 as usize) {
+            n.view()
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).view()
         }
     }
     #[inline]
     pub(crate) fn app_children(&self, e: Expr) -> Option<(Expr, Expr)> {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).application() }
+        if let Some(n) = self.base_nodes.get(e.0 as usize) {
+            n.application()
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).application()
         }
     }
     #[inline(always)]
     fn same_term_packed(&self, e: Expr, tag_a: u64, b_c: u64, d: u32) -> bool {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).same_packed(tag_a, b_c, d) }
+        if let Some(b) = self.base_nodes.get(e.0 as usize) {
+            b.same_packed(tag_a, b_c, d)
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).same_packed(tag_a, b_c, d)
         }
     }
     #[inline(always)]
     pub fn properties(&self, e: Expr) -> Properties {
-        if e.0 < self.base_len {
-            let id = e.0 as usize;
-            // SAFETY: both slices have one entry per base node.
-            let short = unsafe { *self.base_properties.get_unchecked(id) };
+        if let Some(&short) = self.base_properties.get(e.0 as usize) {
             if short == u16::MAX {
-                return Properties(unsafe { self.base_info.get_unchecked(id).data });
+                return Properties(self.base_info[e.0 as usize].data);
             }
             Properties(u32::from(short))
         } else {
