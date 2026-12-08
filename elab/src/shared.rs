@@ -356,6 +356,170 @@ impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + 
     }
 }
 
+#[inline(always)]
+fn name_bit_has(bits: &[u64], n: crate::name::Name) -> bool {
+    let idx = n.0 as usize;
+    let w = idx >> 6;
+    w < bits.len() && (bits[w] & (1u64 << (idx & 63))) != 0
+}
+
+#[inline]
+fn name_bit_set(bits: &mut Rc<Vec<u64>>, n: crate::name::Name) {
+    let idx = n.0 as usize;
+    let w = idx >> 6;
+    let bit = 1u64 << (idx & 63);
+    if w < bits.len() && (bits[w] & bit) != 0 {
+        return;
+    }
+    let v = Rc::make_mut(bits);
+    if w >= v.len() {
+        v.resize(w + 1, 0);
+    }
+    v[w] |= bit;
+}
+
+fn name_bits_from(keys: impl Iterator<Item = crate::name::Name>) -> Rc<Vec<u64>> {
+    let mut v: Vec<u64> = Vec::new();
+    for n in keys {
+        let idx = n.0 as usize;
+        let w = idx >> 6;
+        if w >= v.len() {
+            v.resize(w + 1, 0);
+        }
+        v[w] |= 1u64 << (idx & 63);
+    }
+    Rc::new(v)
+}
+
+/// A [`LayeredMap`] keyed by [`Name`] with a conservative dense bitset pre-filter (~75 KiB for 600K names),
+/// rejecting the common ~98% miss probes in one bit test without hashing or probing the underlying `FxHashMap`.
+#[derive(Clone)]
+pub struct NameBitMap<V> {
+    map: LayeredMap<crate::name::Name, V>,
+    bits: Rc<Vec<u64>>,
+}
+
+impl<V: Clone> Default for NameBitMap<V> {
+    fn default() -> Self {
+        Self { map: LayeredMap::default(), bits: Rc::new(Vec::new()) }
+    }
+}
+
+impl<V: Clone> From<rustc_hash::FxHashMap<crate::name::Name, V>> for NameBitMap<V> {
+    fn from(base: rustc_hash::FxHashMap<crate::name::Name, V>) -> Self {
+        let bits = name_bits_from(base.keys().copied());
+        Self { map: LayeredMap::from(base), bits }
+    }
+}
+
+impl<V: Clone> NameBitMap<V> {
+    pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) { self.map.census_layers() }
+    pub fn reserve_imported(&mut self) { self.map.reserve_imported(); }
+    pub fn freeze_for_lane(&mut self) { self.map.freeze_for_lane(); }
+    #[inline(always)]
+    pub fn get(&self, key: &crate::name::Name) -> Option<&V> {
+        if !name_bit_has(&self.bits, *key) {
+            return None;
+        }
+        self.map.get(key)
+    }
+    #[inline(always)]
+    pub fn contains_key(&self, key: &crate::name::Name) -> bool {
+        name_bit_has(&self.bits, *key) && self.map.contains_key(key)
+    }
+    pub fn insert(&mut self, key: crate::name::Name, value: V) -> Option<V> {
+        name_bit_set(&mut self.bits, key);
+        self.map.insert(key, value)
+    }
+    pub fn remove(&mut self, key: &crate::name::Name) -> Option<V> {
+        if !name_bit_has(&self.bits, *key) {
+            return None;
+        }
+        self.map.remove(key)
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &crate::name::Name> { self.map.keys() }
+    pub fn len(&self) -> usize { self.map.len() }
+}
+
+impl<V: Clone> std::ops::Index<&crate::name::Name> for NameBitMap<V> {
+    type Output = V;
+    fn index(&self, key: &crate::name::Name) -> &V { self.get(key).expect("environment metadata key") }
+}
+
+impl<V: Clone + serde::Serialize> serde::Serialize for NameBitMap<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.map.serialize(serializer)
+    }
+}
+
+impl<'de, V: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for NameBitMap<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashMap::<crate::name::Name, V>::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// A [`LayeredSet`] of [`Name`]s with a conservative dense bitset pre-filter.
+#[derive(Clone, Default)]
+pub struct NameBitSet {
+    set: LayeredSet<crate::name::Name>,
+    bits: Rc<Vec<u64>>,
+}
+
+impl From<rustc_hash::FxHashSet<crate::name::Name>> for NameBitSet {
+    fn from(s: rustc_hash::FxHashSet<crate::name::Name>) -> Self {
+        let bits = name_bits_from(s.iter().copied());
+        Self { set: LayeredSet::from(s), bits }
+    }
+}
+
+impl NameBitSet {
+    pub fn freeze_for_lane(&mut self) { self.set.freeze_for_lane(); }
+    pub fn identity(&self) -> LayeredSetIdentity<crate::name::Name> { self.set.identity() }
+    pub fn same_identity(&self, id: &LayeredSetIdentity<crate::name::Name>) -> bool { self.set.same_identity(id) }
+    pub fn reserve_imported(&mut self) { self.set.reserve_imported(); }
+    pub fn insert(&mut self, key: crate::name::Name) -> bool {
+        name_bit_set(&mut self.bits, key);
+        self.set.insert(key)
+    }
+    pub fn remove(&mut self, key: &crate::name::Name) -> bool {
+        if !name_bit_has(&self.bits, *key) {
+            return false;
+        }
+        self.set.remove(key)
+    }
+    #[inline(always)]
+    pub fn contains(&self, key: &crate::name::Name) -> bool {
+        name_bit_has(&self.bits, *key) && self.set.contains(key)
+    }
+    pub fn len(&self) -> usize { self.set.len() }
+    pub fn is_empty(&self) -> bool { self.set.is_empty() }
+    pub fn iter(&self) -> impl Iterator<Item = &crate::name::Name> { self.set.iter() }
+}
+
+impl<'a> IntoIterator for &'a NameBitSet {
+    type Item = &'a crate::name::Name;
+    type IntoIter = Box<dyn Iterator<Item = &'a crate::name::Name> + 'a>;
+    fn into_iter(self) -> Self::IntoIter { Box::new(self.iter()) }
+}
+
+impl std::iter::Extend<crate::name::Name> for NameBitSet {
+    fn extend<I: IntoIterator<Item = crate::name::Name>>(&mut self, keys: I) {
+        for key in keys { self.insert(key); }
+    }
+}
+
+impl serde::Serialize for NameBitSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.set.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NameBitSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashSet::<crate::name::Name>::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

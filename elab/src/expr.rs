@@ -1720,6 +1720,8 @@ impl Exprs {
     }
 
     /// The first term id made after the checkpoint, and the numbers of big numbers and strings at it.
+    #[inline(always)]
+    pub fn base_len(&self) -> u32 { self.base_len }
     pub fn checkpoint_lens(&self) -> (u32, u32, u32) {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }

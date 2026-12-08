@@ -301,7 +301,8 @@ fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>) -> 
         ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
     }
     reserve!(big_lits);
-    for set in [&mut info.aux_recursors, &mut info.no_confusion, &mut info.elab_as_elim, &mut info.elab_without_expected_type,
+    info.aux_recursors.reserve_imported();
+    for set in [&mut info.no_confusion, &mut info.elab_as_elim, &mut info.elab_without_expected_type,
         &mut info.coe_decls, &mut info.protected, &mut info.defeq, &mut info.wf_rec, &mut info.partial_fixpoint]
     {
         set.reserve_imported();
