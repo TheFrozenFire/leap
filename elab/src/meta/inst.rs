@@ -201,7 +201,7 @@ impl Meta {
             },
             // These heads cannot become lambdas. Walking the shared prefixes keeps the same left-to-right
             // instantiation order while memoizing each prefix instead of flattening it at every occurrence.
-            E::App(f, a) if matches!(self.st.get(self.st.app_fn(e)), E::Const(..) | E::FVar(_) | E::BVar(_)) => {
+            E::App(f, a) if !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
                 let f2 = self.imv(f, cache);
                 let a2 = self.imv(a, cache);
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }

@@ -135,6 +135,7 @@ impl Node {
         self
     }
 
+    #[inline(always)]
     pub fn of(e: E) -> Node {
         let n = |tag, a, b, c, d| Node { tag, a, b, c, d };
         match e {
@@ -156,6 +157,7 @@ impl Node {
         }
     }
     #[inline]
+    #[inline(always)]
     pub fn view(&self) -> E { NodeFields::view(self) }
 }
 
@@ -193,6 +195,7 @@ trait NodeFields {
     }
 
     #[inline]
+    #[inline(always)]
     fn view(&self) -> E {
         let bi = || BI::of_code((self.tag() >> 8) as u8);
         match self.tag() & 0xff {
@@ -779,6 +782,8 @@ pub struct Exprs {
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
+    /// Whether `local` may contain a closed term (made before `persist_closed` or before the checkpoint).
+    local_has_closed: bool,
     /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
     closed_made: usize,
 }
@@ -829,6 +834,7 @@ impl Exprs {
             owned_words: Vec::new(),
             first_uses: 0,
             closed_persisted: false,
+            local_has_closed: false,
             closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
@@ -1331,81 +1337,173 @@ impl Exprs {
 
     #[inline(never)]
     fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
-        let slot = if n.tag == T_APP {
+        enum Insert {
+            LocalApp(usize),
+            PersistedApp(usize),
+            Local(usize),
+            Persisted(usize),
+        }
+        let persist_start = self.persist_start();
+        let insert = if n.tag == T_APP {
             let (f, a) = (Expr(n.a), Expr(n.b));
-            if f.0 < self.base_len && a.0 < self.base_len
-                && let Some(e) = self.base_find_app(f.0, a.0, h)
-            {
-                return e;
-            }
-            let persist_start = self.persist_start();
-            let f_local = f.0 >= self.base_len && f.0 < persist_start;
-            let a_local = a.0 >= self.base_len && a.0 < persist_start;
-            if self.nodes.plen() > 0 && !f_local && !a_local && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
-                self.note_persisted_use(idx as usize);
-                return Expr(persist_start + idx);
-            }
-            match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
-                Ok(idx) => return Expr(self.base_len + idx),
-                Err(slot) => slot,
+            let ck = self.base_len + self.checkpoint.0 as u32;
+            let closed = (f.0 < ck || f.0 >= persist_start) && (a.0 < ck || a.0 >= persist_start);
+            if !closed {
+                match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
+                    Ok(idx) => return Expr(self.base_len + idx),
+                    Err(slot) => Insert::LocalApp(slot),
+                }
+            } else {
+                if f.0 < self.base_len && a.0 < self.base_len
+                    && let Some(e) = self.base_find_app(f.0, a.0, h)
+                {
+                    return e;
+                }
+                if self.closed_persisted {
+                    let pslot = if self.nodes.plen() > 0 {
+                        let persisted = self.nodes.persisted();
+                        if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find_app(h, f.0, a.0, persisted)) {
+                            self.note_persisted_use(idx as usize);
+                            return Expr(persist_start + idx);
+                        }
+                        match self.pindex.get_mut().find_or_slot_app(h, f.0, a.0, persisted) {
+                            Ok(idx) => {
+                                self.note_persisted_use(idx as usize);
+                                return Expr(persist_start + idx);
+                            }
+                            Err(slot) => slot,
+                        }
+                    } else {
+                        self.pindex.get_mut().open.table.home(h)
+                    };
+                    if self.local_has_closed
+                        && let Ok(idx) = self.local.find_app(h, f.0, a.0, self.nodes.local())
+                    {
+                        return Expr(self.base_len + idx);
+                    }
+                    Insert::PersistedApp(pslot)
+                } else {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
+                        self.note_persisted_use(idx as usize);
+                        return Expr(persist_start + idx);
+                    }
+                    match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
+                        Ok(idx) => return Expr(self.base_len + idx),
+                        Err(slot) => Insert::LocalApp(slot),
+                    }
+                }
             }
         } else {
-            if self.may_be_base(&n)
-                && let Some(e) = self.base_find(&n, h)
-            {
-                return e;
-            }
-            if self.nodes.plen() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
-                self.note_persisted_use(idx as usize);
-                return Expr(self.persist_start() + idx);
-            }
-            match self.local.find(h, &n, self.nodes.local()) {
-                Ok(idx) => return Expr(self.base_len + idx),
-                Err(slot) => slot,
+            let closed = self.is_closed(lv, &n);
+            if !closed {
+                match self.local.find(h, &n, self.nodes.local()) {
+                    Ok(idx) => return Expr(self.base_len + idx),
+                    Err(slot) => Insert::Local(slot),
+                }
+            } else {
+                if self.may_be_base(&n)
+                    && let Some(e) = self.base_find(&n, h)
+                {
+                    return e;
+                }
+                if self.closed_persisted {
+                    let pslot = if self.nodes.plen() > 0 {
+                        let persisted = self.nodes.persisted();
+                        if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find(h, &n, persisted)) {
+                            self.note_persisted_use(idx as usize);
+                            return Expr(persist_start + idx);
+                        }
+                        match self.pindex.get_mut().find_or_slot(h, &n, persisted) {
+                            Ok(idx) => {
+                                self.note_persisted_use(idx as usize);
+                                return Expr(persist_start + idx);
+                            }
+                            Err(slot) => slot,
+                        }
+                    } else {
+                        self.pindex.get_mut().open.table.home(h)
+                    };
+                    if self.local_has_closed
+                        && let Ok(idx) = self.local.find(h, &n, self.nodes.local())
+                    {
+                        return Expr(self.base_len + idx);
+                    }
+                    Insert::Persisted(pslot)
+                } else {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_mut(h, &n) {
+                        self.note_persisted_use(idx as usize);
+                        return Expr(persist_start + idx);
+                    }
+                    match self.local.find(h, &n, self.nodes.local()) {
+                        Ok(idx) => return Expr(self.base_len + idx),
+                        Err(slot) => Insert::Local(slot),
+                    }
+                }
             }
         };
         crate::units::unit(crate::units::Path::Store);
-        if n.tag == T_APP {
-            let (f, a) = (Expr(n.a), Expr(n.b));
-            if self.closed_persisted {
-                let persist_start = self.persist_start();
-                let ck = self.base_len + self.checkpoint.0 as u32;
-                if (f.0 < ck || f.0 >= persist_start) && (a.0 < ck || a.0 >= persist_start) {
-                    self.closed_made += 1;
-                    let e = self.intern_persisted_app(f, a, h).expect("persistent expr segment full");
-                    self.note_persisted_by_declaration(e);
-                    return e;
+        match insert {
+            Insert::LocalApp(slot) => {
+                if !self.closed_persisted {
+                    self.local_has_closed = true;
                 }
+                let (f, a) = (Expr(n.a), Expr(n.b));
+                let (x, y) = (self.properties(f), self.properties(a));
+                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let (head, k) = self.app_head(f);
+                let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
+                let idx = self.nodes.len() as u32;
+                self.nodes.push(packed);
+                self.properties.push(properties);
+                self.local_hashes.push(h);
+                debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+                self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
+                Expr(self.base_len + idx)
             }
-            let (x, y) = (self.properties(f), self.properties(a));
-            let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
-            let (head, k) = self.app_head(f);
-            let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
-            let idx = self.nodes.len() as u32;
-            self.nodes.push(packed);
-            self.properties.push(properties);
-            self.local_hashes.push(h);
-            debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
-            self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
-            return Expr(self.base_len + idx);
+            Insert::PersistedApp(slot) => {
+                self.closed_made += 1;
+                let plen = self.nodes.plen.get();
+                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let (f, a) = (Expr(n.a), Expr(n.b));
+                let (x, y) = (self.properties(f), self.properties(a));
+                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let (head, k) = self.app_head(f);
+                let idx = plen as u32;
+                self.nodes.persist(StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 });
+                self.properties.persist(properties);
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
+                let e = Expr(persist_start + idx);
+                self.note_persisted_by_declaration(e);
+                e
+            }
+            Insert::Local(slot) => {
+                if !self.closed_persisted {
+                    self.local_has_closed = true;
+                }
+                let properties = self.compute_properties(lv, &n);
+                let idx = self.nodes.len() as u32;
+                self.nodes.push(StoredNode::pack(self.cache_spine(n)));
+                self.properties.push(properties);
+                self.local_hashes.push(h);
+                debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+                self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
+                Expr(self.base_len + idx)
+            }
+            Insert::Persisted(slot) => {
+                self.closed_made += 1;
+                let plen = self.nodes.plen.get();
+                assert!(plen < self.nodes.persistent_capacity, "persistent expr segment full");
+                let properties = self.compute_properties(lv, &n);
+                let idx = plen as u32;
+                self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
+                self.properties.persist(properties);
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
+                let e = Expr(persist_start + idx);
+                self.note_persisted_by_declaration(e);
+                e
+            }
         }
-        if self.closed_persisted && self.is_closed(lv, &n) {
-            self.closed_made += 1;
-            let e = self.intern_persisted(lv, n).expect("persistent expr segment full");
-            // Made and counted by the declaration: its later uses of it are not first uses.
-            self.note_persisted_by_declaration(e);
-            return e;
-        }
-        let properties = self.compute_properties(lv, &n);
-        let idx = self.nodes.len() as u32;
-        self.nodes.push(StoredNode::pack(self.cache_spine(n)));
-        self.properties.push(properties);
-        self.local_hashes.push(h);
-        debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
-        self.local.insert(slot, h, idx, self.local_hashes.iter().copied());
-        Expr(self.base_len + idx)
     }
-
     /// Whether a child of `n` is a term of the current declaration (so `n` is not persisted).
     #[inline]
     fn has_local_child(&self, n: &Node) -> bool {
@@ -1630,6 +1728,7 @@ impl Exprs {
         self.clear_app_front();
         self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
+        self.local_has_closed = self.checkpoint.0 > 0;
     }
     /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
     pub fn rewind(&mut self) {
@@ -1639,6 +1738,7 @@ impl Exprs {
         self.first_uses = 0;
         self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
+        self.local_has_closed = n > 0;
         self.nodes.truncate(n);
         self.properties.truncate(n);
         self.local_hashes.truncate(n);
@@ -1747,6 +1847,16 @@ impl PersistedIndex {
         }
         let from = self.open.from;
         self.open.table.find(h, n, &persisted[from..]).map(|i| i + from as u32)
+    }
+    #[inline]
+    fn find_or_slot_app(&self, h: u32, f: u32, a: u32, persisted: &[StoredNode]) -> Result<u32, usize> {
+        if !self.closed.is_empty() && self.may_hold(h)
+            && let Some(i) = self.closed.iter().find_map(|run| run.find_app(h, f, a, persisted))
+        {
+            return Ok(i);
+        }
+        let from = self.open.from;
+        self.open.table.find_app(h, f, a, &persisted[from..]).map(|i| i + from as u32)
     }
     /// Take the term just persisted at `idx` (hash `h`) into the open run at `slot`, closing the run once it is full.
     fn insert(&mut self, slot: usize, h: u32, idx: u32, persisted: &[StoredNode]) {

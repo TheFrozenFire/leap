@@ -474,7 +474,7 @@ impl<C: Core> TaskContext<C> {
             m.adopt_snapshot(&origin, &snap);
             snap
         });
-        next.exchange(rt);
+        next.exchange(rt, finished);
         if let Some(world) = target {
             rt.elab().m.goto(&origin, &world);
         }
@@ -491,7 +491,7 @@ impl<C: Core> TaskContext<C> {
     }
 
     /// Exchange the running task's context with this one, except the world.
-    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>) {
+    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>, finished: bool) {
         use std::mem::swap;
         let h = &mut rt.host;
         let c = &mut self.calls;
@@ -509,7 +509,7 @@ impl<C: Core> TaskContext<C> {
         let el = h.elab_held();
         el.swap_task_term(&mut e.term);
         el.m.swap_task_registers(&mut e.registers);
-        el.m.switch_task_caches(&mut e.registers);
+        el.m.switch_task_caches(&mut e.registers, finished);
     }
 }
 

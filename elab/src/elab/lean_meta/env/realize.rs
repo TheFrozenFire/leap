@@ -73,6 +73,8 @@ struct Context {
     /// The `const2ModIdx` of the context's module, materialized once (`context_const2modidx`): Lean code borrows its
     /// fields as long as the context lives.
     const2modidx: std::cell::OnceCell<State>,
+    /// The 4 import layer IDs computed once for this context's immutable view, reused even across non-query scopes.
+    cached_layers: std::cell::Cell<Option<[usize; 4]>>,
     _slot: ContextSlot,
 }
 
@@ -580,7 +582,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
     let epoch = env.epoch();
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, extensions_loaded: true, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), _slot }))
+        epoch, template, extensions_loaded: true, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), cached_layers: std::cell::Cell::new(None), _slot }))
 }
 
 /// A new context in a free slot of the registry, which holds it weakly.
@@ -650,7 +652,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
-        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), _slot });
+        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), cached_layers: std::cell::Cell::new(None), _slot });
     let env = root_environment(rt, &context, opts)?;
     rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
     if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
@@ -768,6 +770,13 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     elab.begin_command_records();
     let outer = rt.host.replace_elab(&mut elab);
     let mut view = query.then(|| ctx.query_view.borrow_mut().take()).flatten().unwrap_or_else(|| ctx.view.clone());
+    if !view.layers_ready && let Some([dep, ent, sdep, sent]) = ctx.cached_layers.get() {
+        view.dependency_layer = dep;
+        view.entries_layer = ent;
+        view.scoped_dependency_layer = sdep;
+        view.scoped_entries_layer = sent;
+        view.layers_ready = true;
+    }
     view.swap(&mut rt.host.exts);
     let revision = super::super::record_revision();
     let records = super::super::RECORDS.with(|r| r.replace(ctx.records.clone()));
@@ -779,7 +788,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let mut names = super::super::handles::Handles::default();
     rt.host.hs.swap_context(&mut names);
     let fns = rt.host.sync.f;
-    let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::new(fns));
+    let (mvars, lmvars) = (rt.elab().m.num_mvars(), rt.elab().m.num_lmvars());
+    let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::for_isolated_scope(fns, mvars, lmvars));
     let reducibility = std::mem::take(&mut rt.host.reducibility);
     let grind = std::mem::take(&mut rt.host.grind_simprocs);
     let command = std::mem::replace(&mut rt.host.command, false);
@@ -813,6 +823,14 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
         rt.host.exts.applied = Default::default();
     }
     view.swap(&mut rt.host.exts);
+    if view.layers_ready && ctx.cached_layers.get().is_none() {
+        ctx.cached_layers.set(Some([
+            view.dependency_layer,
+            view.entries_layer,
+            view.scoped_dependency_layer,
+            view.scoped_entries_layer,
+        ]));
+    }
     if keep { *ctx.query_view.borrow_mut() = Some(view); }
     rt.host.restore_elab(outer);
     rt.elab().m.restore_realization(elab.m);

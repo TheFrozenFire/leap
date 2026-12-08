@@ -25,7 +25,7 @@ changes nothing.
 
 check: exits 1 when commit HEAD's sites differ from its table (naming the sites added, removed or changed), or when its
 table's sites differ from BASE's and the table has no `# reason:` line naming ideas/heartbeats.md that BASE's lacks (BASE
-and HEAD commits of the working directory's repository). Land and the merge queue run it; changes to the table go
+and HEAD commits of the working directory's repository). Land runs it; changes to the table go
 through the orchestrator.
 seed: writes the table's site lines from the working tree, keeping its `#` lines.
 """
