@@ -1104,12 +1104,11 @@ impl Input {
                 let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let us = match heap {
-                    Some(v) => v.into(),
-                    None if count == 0 => crate::expr_ast::UniverseArgs::new(Vec::new()),
-                    None => stack[..count].to_vec().into(),
+                let us_slice: &[Level] = match &heap {
+                    Some(v) => v.as_slice(),
+                    None => &stack[..count],
                 };
-                let e = self.t.import_node_with_hints(Node::Const(n, us), use_hints);
+                let e = self.t.import_const_with_hints(n, us_slice, use_hints);
                 if self.recording_deps && self.env.contains_decl(n) {
                     self.stream_memo.set_deps_ok(e);
                 }
