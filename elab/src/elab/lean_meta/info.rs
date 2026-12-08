@@ -63,9 +63,6 @@ pub struct Conv {
     lean_exprs: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
     lean_mctxs: FxHashMap<usize, (Obj<MetavarContext>, Obj<MetavarContext>)>,
     lean_lctxs: FxHashMap<usize, (Obj<lean::LocalContext>, Obj<lean::LocalContext>)>,
-    /// Cached frozen local declarations keyed by `(old_decl.addr(), target_idx)`: avoids refreezing shared decls
-    /// across incremental `LocalContext` snapshots, and keeps both old and frozen addresses alive during `Conv`.
-    lean_decls: FxHashMap<(usize, usize), (Obj<lean::LocalDecl>, Obj<lean::FVarId>, Obj<lean::LocalDecl>, bool)>,
     /// The engine's metavariables and universe metavariables the conversion's objects mention, which its
     /// metavariable context declares.
     mvars: Vec<u32>,
@@ -163,7 +160,7 @@ impl Conv {
             raw_lctxs: Default::default(), tactic_history: History::default(),
             tactic_contexts: Default::default(), pending_contexts: Vec::new(), last_projection: None,
             tactic_roots: None,
-            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(), lean_decls: Default::default(),
+            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
             holes: Vec::new(), insts: Default::default(),
         }
@@ -1352,28 +1349,21 @@ fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, l: Ref<'_, lean::LocalContext>) ->
                 continue;
             };
             let idx = frozen.len();
-            let dkey = (d.addr(), idx);
-            if let Some((_, id, decl, unchanged)) = c.lean_decls.get(&dkey) {
-                if !*unchanged || pos != idx {
-                    all_unchanged = false;
-                }
-                frozen.push((id.clone(), decl.clone()));
-                continue;
-            }
-            let (new_id, decl, unchanged) = match d.view() {
+            match d.view() {
                 lean::LocalDeclView::Cdecl(v) => {
                     let old_id = v.fvar_id();
                     let old_ty = v.type_();
                     let new_id = c.lean_var_id(rt, old_id, false);
                     let new_ty = c.lean_expr(rt, old_ty)?;
-                    let same_idx = v.index_().small() == Some(idx);
+                    let same_idx = v.index_().small() == Some(idx) && pos == idx;
                     if same_idx && new_id.borrow().same(old_id) && new_ty.borrow().same(old_ty) {
-                        (new_id, d.to_owned(), true)
+                        frozen.push((new_id, d.to_owned()));
                     } else {
+                        all_unchanged = false;
                         let decl = Obj::<lean::LocalDecl>::cdecl(
                             Obj::small(idx), new_id.clone(), v.user_name().to_owned(), new_ty, v.bi(), v.kind(),
                         );
-                        (new_id, decl, false)
+                        frozen.push((new_id, decl));
                     }
                 }
                 lean::LocalDeclView::Ldecl(v) => {
@@ -1383,22 +1373,18 @@ fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, l: Ref<'_, lean::LocalContext>) ->
                     let new_id = c.lean_var_id(rt, old_id, false);
                     let new_ty = c.lean_expr(rt, old_ty)?;
                     let new_val = c.lean_expr(rt, old_val)?;
-                    let same_idx = v.index_().small() == Some(idx);
+                    let same_idx = v.index_().small() == Some(idx) && pos == idx;
                     if same_idx && new_id.borrow().same(old_id) && new_ty.borrow().same(old_ty) && new_val.borrow().same(old_val) {
-                        (new_id, d.to_owned(), true)
+                        frozen.push((new_id, d.to_owned()));
                     } else {
+                        all_unchanged = false;
                         let decl = Obj::<lean::LocalDecl>::ldecl(
                             Obj::small(idx), new_id.clone(), v.user_name().to_owned(), new_ty, new_val, v.nondep(), v.kind(),
                         );
-                        (new_id, decl, false)
+                        frozen.push((new_id, decl));
                     }
                 }
-            };
-            if !unchanged || pos != idx {
-                all_unchanged = false;
             }
-            c.lean_decls.insert(dkey, (d.to_owned(), new_id.clone(), decl.clone(), unchanged));
-            frozen.push((new_id, decl));
         }
         let r = if all_unchanged {
             l.to_owned()
