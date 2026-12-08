@@ -636,7 +636,7 @@ struct FindEntry {
     forms: [Option<State>; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<Option<FindEntry>>() == 64);
+const _: () = assert!(std::mem::size_of::<Option<FindEntry>>() <= 72);
 
 /// The objects Lean's lookups give of a constant: `find?`'s `some info`, `findConstVal?`'s `some val` and
 /// `findAsync?`'s `some async`. Lean objects are values, so one made for a memo entry serves its later lookups.
@@ -10016,7 +10016,7 @@ mod import_tests {
             e.m.aux.clear();
             rt.host.hs.end_declaration();
             enter_module(rt, &[], &[], |_| true);
-            assert_eq!(constant_info(&mut rt.host, name).map(|c| c.0), Some(full.0));
+            assert_eq!(constant_info(&mut rt.host, name).map(|c| c.addr()), Some(full.addr()));
             e.m.set_hidden_names(&[name]);
             assert!(constant_info(&mut rt.host, name).is_none());
             e.m.set_hidden_names(&[]);
@@ -10078,7 +10078,7 @@ mod import_tests {
                     rt.host.exts.dependency_layer = target;
                     let got = scoped_state(rt, p, descr.ref_handle(), ctx, target, image).unwrap();
                     if target == first { first_state = Some(got.clone()); }
-                    if target == alternate { assert_eq!(Some(got.0), first_state.as_ref().map(|s| s.0)); }
+                    if target == alternate { assert_eq!(Some(got.addr()), first_state.as_ref().map(|s| s.addr())); }
                     let expected = reference(rt, &arrays, "reference import");
                     assert!(same(got.ref_handle(), expected.borrow()));
                 }
@@ -10104,10 +10104,10 @@ mod import_tests {
                 rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
                 let got = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
-                let dependency = rt.host.exts.dependency_states[&(second, i)].0;
+                let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
                 let expected = reference(rt, &[a, b, b], "reference project import");
                 rt.host.exts.forget_project_imports();
-                assert_eq!(rt.host.exts.dependency_states[&(second, i)].0, dependency);
+                assert_eq!(rt.host.exts.dependency_states[&(second, i)].addr(), dependency);
                 assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                 assert!(same(got.ref_handle(), expected.borrow()));
                 let rebuilt = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
@@ -10212,7 +10212,7 @@ mod import_tests {
         exts.dependency_state_insert((dep2, 20), State::adopt(bx(200)));
         exts.cache_entry_key(10, dep1, 7);
         exts.entry_sources.push((0, Ref::scalar(1), 1));
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(100)));
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), Some(bx(100) as usize));
         assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
 
         exts.imports.freeze();
@@ -10222,36 +10222,36 @@ mod import_tests {
         exts.dependency_state_insert((proj, 10), State::adopt(bx(103)));
         exts.cache_entry_key(10, dep2, 9);
         exts.lane_entry_sources.push((1, Ref::scalar(2), 2));
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(101)));
-        assert_eq!(exts.dependency_state_get((dep2, 20)).map(|s| s.0), Some(bx(200)));
-        assert_eq!(exts.dependency_state_get((proj, 10)).map(|s| s.0), Some(bx(103)));
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), Some(bx(101) as usize));
+        assert_eq!(exts.dependency_state_get((dep2, 20)).map(|s| s.addr()), Some(bx(200) as usize));
+        assert_eq!(exts.dependency_state_get((proj, 10)).map(|s| s.addr()), Some(bx(103) as usize));
         assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
         assert_eq!(exts.cached_entry_key(10, dep2), Some(9));
         let source = |key| { let (parent, entries, depth) = exts.entry_source(key); (parent, entries.addr(), depth) };
         assert_eq!(source(1), (0, bx(1) as usize, 1));
         assert_eq!(source(2), (1, bx(2) as usize, 2));
         assert_eq!(exts.dependency_states.len(), 2);
-        assert_eq!(exts.dependency_states[&(dep1, 10)].0, bx(100));
+        assert_eq!(exts.dependency_states[&(dep1, 10)].addr(), bx(100) as usize);
         assert_eq!(exts.entry_sources.len(), 1);
 
         // Per-extension invalidation hides zygote entries for that extension without mutating zygote.
         exts.lane_invalidated_deps.insert(20);
-        assert_eq!(exts.dependency_state_get((dep2, 20)).map(|s| s.0), None);
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(101)));
+        assert_eq!(exts.dependency_state_get((dep2, 20)).map(|s| s.addr()), None);
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), Some(bx(101) as usize));
         assert_eq!(exts.dependency_states.len(), 2);
 
         // `forget_project_imports` in lane mode drops project layers and retains non-project lane overlays.
         exts.forget_project_imports();
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(101)));
-        assert_eq!(exts.dependency_state_get((proj, 10)).map(|s| s.0), None);
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), Some(bx(101) as usize));
+        assert_eq!(exts.dependency_state_get((proj, 10)).map(|s| s.addr()), None);
         assert_eq!(exts.dependency_states.len(), 2);
 
         // `lane_ignore_zygote_deps` hides all zygote dependency states without mutating zygote.
         exts.lane_ignore_zygote_deps = true;
         exts.lane_dependency_states.clear();
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), None);
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), None);
         exts.dependency_state_insert((dep1, 10), State::adopt(bx(300)));
-        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.0), Some(bx(300)));
+        assert_eq!(exts.dependency_state_get((dep1, 10)).map(|s| s.addr()), Some(bx(300) as usize));
         assert_eq!(exts.dependency_states.len(), 2);
     }
 

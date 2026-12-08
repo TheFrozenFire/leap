@@ -1866,7 +1866,7 @@ impl<C: Core> Meta<C> {
         log_meta("resolve_and_inits");
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
-            rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension()));
+            rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
