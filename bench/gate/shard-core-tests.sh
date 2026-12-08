@@ -29,15 +29,21 @@ part() {
   for f in summary.json build/status.jsonl; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/core/$name/"; done
 }
 # The Init and Std set stays on the VM (/tmp/gate-core/set): copying it back would cost the CI minutes.
+# Lean tests read the published deps/lean (independent of /tmp/gate-core/set), so they run alongside core -> lean:
+# 8 lanes for core/lean + 2x4 lanes for tests saturate a 16-vCPU xlarge gate VM without memory pressure (~5-6 GiB peak).
 rm -f "$out/timing-core-tests.txt"
 cpus=$(nproc 2>/dev/null || echo 8)
-test_lanes=$(( cpus / 2 > 1 ? cpus / 2 : 1 ))
-timed core part core core $(cat "$here/core-roots.txt")
-if [ -s /tmp/gate-core/set/modules.txt ]; then
-  timed lean part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
-fi
+test_lanes=$(( cpus >= 16 ? 4 : cpus >= 8 ? 2 : 1 ))
 mkdir -p "$out/tests"
 pids=()
+(
+  timed core part core core $(cat "$here/core-roots.txt")
+  if [ -s /tmp/gate-core/set/modules.txt ]; then
+    timed lean part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
+  fi
+  exit "$status"
+) &
+pids+=($!)
 for k in 0 1; do
   LEAP_BUILD_LANES=$test_lanes timed "tests-$k" python3 -B bench/lean-tests/run.py build "$out/tests" "$k/2" $(cat "$here/tests.txt") > "$out/tests/shard-$k.log" 2>&1 &
   pids+=($!)
