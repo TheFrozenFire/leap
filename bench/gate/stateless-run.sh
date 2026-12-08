@@ -409,7 +409,7 @@ EOF
 
   # 7. Run the shard command
   t0=$(now_ms)
-  local env_lines="export REMOTE_SHARED_GENERATION=$gen"$'\n'
+  local env_lines="export REMOTE_SHARED_GENERATION=$gen CARGO_INCREMENTAL=0"$'\n'
   local kv
   for kv in "${extra_envs[@]}"; do
     env_lines+="export ${kv%%=*}=$(printf '%q' "${kv#*=}")"$'\n'
