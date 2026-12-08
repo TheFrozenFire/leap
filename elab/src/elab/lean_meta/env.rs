@@ -5990,7 +5990,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
             }
         } else if next == key
-            || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.planned)
+            || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
         {
             super::simp::trie::lazy::seal(rt)?;

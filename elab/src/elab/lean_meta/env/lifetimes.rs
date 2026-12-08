@@ -84,6 +84,7 @@ pub(super) struct ScopedPlan {
 }
 
 impl ScopedPlan {
+    pub(super) fn is_planned(&self) -> bool { self.planned }
     pub(super) fn checkpoint(&self, key: usize, depth: usize) -> bool {
         if self.planned { self.checkpoints.contains(&key) } else { depth % 32 == 0 }
     }
