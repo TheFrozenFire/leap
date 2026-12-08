@@ -99,6 +99,19 @@ impl Engine<'_> {
         })))
     }
 
+    #[cold]
+    #[inline(never)]
+    pub(super) fn replace_invalid_proj(&mut self, env: EnvId, e: Expr) {
+        let state = self.diagnostic_state();
+        if let Some(Failure::Diagnostic(diagnostic)) = self.failure.as_mut()
+            && let DiagnosticKind::InvalidProj { expr, .. } = &mut diagnostic.kind
+        {
+            *expr = DiagnosticExpr::Source(env, e);
+            diagnostic.state = state;
+            diagnostic.binders.clear();
+        }
+    }
+
     /// Record a binder after its depth has been unwound, without touching syntax.
     #[cold]
     #[inline(never)]

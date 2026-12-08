@@ -4822,14 +4822,7 @@ impl<'a> Engine<'a> {
                 match self.projection_type(sv, st, n, i, check) {
                     Ok(v) => Ok(v),
                     Err(Fail) => {
-                        let state = self.diagnostic_state();
-                        if let Some(Failure::Diagnostic(diagnostic)) = self.failure.as_mut()
-                            && let DiagnosticKind::InvalidProj { expr, .. } = &mut diagnostic.kind
-                        {
-                            *expr = DiagnosticExpr::Source(env, e);
-                            diagnostic.state = state;
-                            diagnostic.binders.clear();
-                        }
+                        self.replace_invalid_proj(env, e);
                         Err(Fail)
                     }
                 }
