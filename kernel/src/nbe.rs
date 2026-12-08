@@ -5452,7 +5452,6 @@ impl<'a> Engine<'a> {
                                 Pi::Value(_) => unreachable!(),
                             };
                             if idx == 1 {
-                                idx = 0;
                                 let a = args[0];
                                 if check {
                                     let dom_v = self.pi_domain(pi)?;
