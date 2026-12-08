@@ -371,6 +371,47 @@ def ArtifactsCertified (secOfHash : Digest → Option ASection) (k : KM) : Prop 
       art.rows.length = σ.rowCount ∧
       FixedPreserving σ ownFn
 
+/-! ### Proof helpers for Lemma D -/
+
+theorem KM.artifactOf_some {k : KM} {idx : ModIdx} {art : Installed}
+    (h : k.artifactOf idx = some art) : ∃ ts, (idx, ts, art) ∈ k.artifacts := by
+  unfold KM.artifactOf at h
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨p, hp, rfl⟩ := h
+  have hp1 : p.1 = idx := by
+    simpa using List.find?_some (p := fun p : ModIdx × Nat × Installed => p.1 == idx) hp
+  obtain ⟨a, b, c⟩ := p
+  simp only at hp1
+  subst hp1
+  exact ⟨b, List.mem_of_find?_eq_some hp⟩
+
+theorem KM.artifactOf_of_mem {k : KM} (hnd : (k.artifacts.map Prod.fst).Nodup) {idx : ModIdx}
+    {ts : Nat} {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
+    k.artifactOf idx = some art := by
+  unfold KM.artifactOf
+  cases hf : k.artifacts.find? (fun p => p.1 == idx) with
+  | none =>
+    exfalso
+    have := List.find?_eq_none.mp hf _ hp
+    simp at this
+  | some q =>
+    have hq := List.mem_of_find?_eq_some hf
+    have hq1 : q.1 = idx := by
+      simpa using List.find?_some (p := fun p : ModIdx × Nat × Installed => p.1 == idx) hf
+    have := List.inj_on_of_nodup_map hnd hq hp hq1
+    subst this
+    rfl
+
+theorem forall₂_align {α β γ : Type} {R : α → γ → Prop} {S : β → γ → Prop} :
+    ∀ {l₁ : List α} {l₃ : List γ} {l₂ : List β}, List.Forall₂ R l₁ l₃ → List.Forall₂ S l₂ l₃ →
+      ∀ x ∈ l₁, ∃ z y, R x z ∧ y ∈ l₂ ∧ S y z
+  | _, _, _, .nil, _, x, hx => by cases hx
+  | _, _, _, .cons hxz hrest, .cons hyz hrest2, x, hx => by
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨_, _, hxz, List.mem_cons_self .., hyz⟩
+    · obtain ⟨z, y, h1, h2, h3⟩ := forall₂_align hrest hrest2 x hx
+      exact ⟨z, y, h1, List.mem_cons_of_mem _ h2, h3⟩
+
 /-- For a matched module `(idxW, artW)` in `k_W` and `(idxR, artR)` in `k_R` with the same hash,
 every module in `artW`'s transitive closure matches a unique module in `artR`'s transitive closure
 with the same `(name, hash)` and equal row counts.
@@ -391,7 +432,41 @@ theorem closure_modules_correspond {secOfHash : Digest → Option ASection} {kW 
         aW.name = aR.name ∧
         aW.hash = aR.hash ∧
         aW.rows.length = aR.rows.length := by
-  sorry
+  intro mW hmW
+  refine closureReach_ind (P := fun mW => ∃ mR aW aR,
+      mR ∈ closureReach kR.artifacts ([idxR]) ∧ kW.artifactOf mW = some aW ∧
+      kR.artifactOf mR = some aR ∧ aW.name = aR.name ∧ aW.hash = aR.hash ∧
+      aW.rows.length = aR.rows.length) ?_ ?_ mW hmW
+  · intro x hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    subst hx
+    obtain ⟨tsW, hmemW⟩ := KM.artifactOf_some hArtW
+    obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some hArtR
+    obtain ⟨σW, hσW, hnW, _, _, _, _, _, hlW, _⟩ := hCertW _ _ _ hmemW
+    obtain ⟨σR, hσR, hnR, _, _, _, _, _, hlR, _⟩ := hCertR _ _ _ hmemR
+    rw [hHash, hσR] at hσW
+    cases hσW
+    exact ⟨idxR, artW, artR, closureReach_self _ _ (List.mem_singleton_self _), hArtW, hArtR,
+      hnW.trans hnR.symm, hHash, hlW.trans hlR.symm⟩
+  · rintro m ts art d hart ⟨mR, aW, aR, hmR, haW, haR, _, hh, _⟩ hd
+    rw [KM.artifactOf_of_mem hW.artifactsNodup.1 hart] at haW
+    cases haW
+    obtain ⟨tsR, hmemR⟩ := KM.artifactOf_some haR
+    obtain ⟨σW, hσW, _, hdirW, _, _, _, _, _, _⟩ := hCertW _ _ _ hart
+    obtain ⟨σR, hσR, _, hdirR, _, _, _, _, _, _⟩ := hCertR _ _ _ hmemR
+    rw [hh, hσR] at hσW
+    cases hσW
+    obtain ⟨z, dR, ⟨dart, hdart, hdn, hdh⟩, hdR, ⟨dartR, hdartR, hdnR, hdhR⟩⟩ :=
+      forall₂_align hdirW hdirR d hd
+    obtain ⟨tsd, hmemd⟩ := KM.artifactOf_some hdart
+    obtain ⟨tsdR, hmemdR⟩ := KM.artifactOf_some hdartR
+    obtain ⟨σd, hσd, _, _, _, _, _, _, hld, _⟩ := hCertW _ _ _ hmemd
+    obtain ⟨σdR, hσdR, _, _, _, _, _, _, hldR, _⟩ := hCertR _ _ _ hmemdR
+    have hhash : dart.hash = dartR.hash := hdh.trans hdhR.symm
+    rw [hhash, hσdR] at hσd
+    cases hσd
+    exact ⟨dR, dart, dartR, closureReach_closed hmR hmemR hdR, hdart, hdartR,
+      hdn.trans hdnR.symm, hhash, hld.trans hldR.symm⟩
 
 /-- For any two matched closures (e.g., from `RefsInstalled` on `σ_M`'s direct imports), matching
 modules by logical name yields a canonical list of matched artifact pairs with distinct indices on
@@ -486,6 +561,10 @@ theorem import_renaming_exists {secOfHash : Digest → Option ASection} {kW kR :
         ∀ r ∈ e.rows, r.rename φ ∈ allRows kR.toK.entries) ∧
       ownRowsW.map (·.rename φ) = new_R.flatMap (·.rows) ∧
       (∀ e ∈ ownEntriesW, RecStable φ e.rows) := by
-  sorry
+  intro ownEntriesW ownRowsW
+  obtain ⟨hpb, _, hφ, hrec⟩ := deps_correspond hW hR hCertW hCertR hSec hRefs hReal
+  obtain ⟨φ, hext, hrs⟩ := renaming_of_partial hpb (rs := ownRowsW) hrec
+  obtain ⟨h1, h2⟩ := hφ φ hext
+  refine ⟨φ, h1, h2, fun e he r hr => hrs r (List.mem_flatMap.mpr ⟨e, he, hr⟩)⟩
 
 end Model
