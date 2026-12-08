@@ -2106,9 +2106,9 @@ mod tests {
     fn every_operation_of_lean_init_is_native() {
         let mut input = init();
         assert_eq!(native(&mut input), OPERATIONS);
-        let nodes = input.t.nodes.len();
+        let nodes = input.t.node_len();
         native(&mut input);
-        assert_eq!(input.t.nodes.len(), nodes, "the schema terms are removed");
+        assert_eq!(input.t.node_len(), nodes, "the schema terms are removed");
     }
 
     /// A verdict records those of the operations its schemas build on, and is not checked again.

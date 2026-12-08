@@ -34,7 +34,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - Test what you changed before landing on the modules it touches. Don't run full boards yourself; validation and the nightly run them centrally.
 - When a change is meant to move speed or memory, show it with a same-VM A/B of base and candidate, alternated over at least two rounds. Wall time and memory are the measures; instruction counts are diagnostics.
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong.
-- Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
+- A landing costs CI time, so make each one carry real work: land a finished, measured piece rather than each small step, and keep working on your branch while a landing runs. Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
 - A deviation from stock in the gate (`bench/lean-tests/deviations.tsv`) needs the orchestrator: propose it with its reason.
 - Changes under `kernel/` need the kernel-proof coordinator's accept before landing (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`; see `kernel/AGENTS.md`, "Changing the kernel"). Never touch `kernel/verification`.
 - Land and move on: when a CI batch fails, the infra worker finds whose change failed which tests. You hear only of a failure your own change causes: your land event's `ciVerdict` names the failing tests and the `bench/gate/rerun.sh` commands that run them again. Fix, push and land again.
