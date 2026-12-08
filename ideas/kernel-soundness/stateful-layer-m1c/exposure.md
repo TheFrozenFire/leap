@@ -551,23 +551,30 @@ theorem reads_openAtDepth_iff {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.
     Reads E .all ρ ps hnd Ξ (fun _ => none) (dexprToTerm priv d) e ↔
       Reads E .all ρ ps hnd Ξ (localMapT xs n) ((openAtDepth 0 xs (dexprToOpen d)).close priv) e
 
+/-- Closing does not depend on the private names for a term without a private head. -/
+theorem OpenTerm.close_congr {priv₁ priv₂ : Nat → Name} {x : OpenTerm}
+    (h : ∀ a, OpenTerm.mentions [SessionHead.priv a] x = false) : x.close priv₁ = x.close priv₂
+
 /-- `specOpen` transports typed `Reads P.E` (on a closed container-scope `DExpr` opened at
 `P_K ++ fieldIds_K`) to `Reads (defAuxEnv …)` at `syn.P ++ fieldIds_b`.
 Proof: convert `hrK` to `φ = fun _ => none` via `reads_openAtDepth_iff`, apply `reads_copyLevels`
 and `reads_instTerms` (`ReadsTheory.lean:1301, 1734`, using `hty` and `EntryReadsT` for `absParams`),
 open back via `reads_openAtDepth_iff`, transport across `specOpen_lvlMapEq_copyLevels_instTerms` via
-`reads_lvlMapEq_exists`, and lift along `pubToDefAux` via `Reads.map`. -/
+`reads_lvlMapEq_exists`, and lift along `pubToDefAux` via `Reads.map`. Every tree is closed with `bev.priv`, hypotheses and
+conclusion alike, which is also how `EntryReadsT` closes the parameter trees; a caller whose reading of a
+container tree is closed with other private names (the container's own installing step) rewrites it by
+`OpenTerm.close_congr`, since a row's tree has no private head. -/
 theorem specOpen_reads {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) {kLevels : List Name} (hndK : kLevels.Nodup)
     (hkl : kLevels.length = (bev.entry a).J.nlevels)
     (hus : List.Forall₂ (ULevel.Denotes syn.universes)
       ((syn.registry[a]).key.rawLevels.map ULevel.ofRaw)
-      (List.ofFn fun j => (bev.entry a).us (j.cast hkl.symm)))
+      (List.ofFn fun j => (bev.entry a).us (j.cast hkl)))
     {k : Nat} {Δ_K : Ctx P.ζ (bev.entry a).J.nlevels (bev.entry a).J.nparams ((bev.entry a).J.nparams + k)}
     (hΔ_K : TeleWF P.E (fun _ => True) (P.E.get (bev.entry a).η).block.params Δ_K)
     {d : DExpr SessionHead}
     (hd_cl : (dexprToOpen d).ClosedAt ((bev.entry a).J.nparams + k))
-    (hd_lvl : Term.LevelsIn kLevels (dexprToTerm (fun _ => .anonymous) d))
+    (hd_lvl : Term.LevelsIn kLevels (dexprToTerm bev.priv d))
     {e_K T_K : Expr P.ζ kLevels.length ((bev.entry a).J.nparams + k)}
     {P_K fieldIds_K fieldIds_b : List Nat} (hPK : P_K.length = (bev.entry a).J.nparams)
     (hfk : fieldIds_K.length = k) (hfb : fieldIds_b.length = k)
@@ -580,7 +587,7 @@ theorem specOpen_reads {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (hrK : Reads P.E .all P.ρ kLevels hndK
       (LocalTele.ofCtx (hkl ▸ ((P.E.get (bev.entry a).η).block.params ++ Δ_K)))
       (localMapT (P_K ++ fieldIds_K) ((bev.entry a).J.nparams + k))
-      ((openAtDepth 0 (P_K ++ fieldIds_K) (dexprToOpen d)).close fun _ => .anonymous) e_K)
+      ((openAtDepth 0 (P_K ++ fieldIds_K) (dexprToOpen d)).close bev.priv) e_K)
     (hty : P.E[hkl ▸ ((P.E.get (bev.entry a).η).block.params ++ Δ_K)] ⊢ e_K : T_K) :
     let e := bev.entry a
     let prePub := famAxPrefix P.ζ syn.universes.length b.types.length
