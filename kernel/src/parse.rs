@@ -366,7 +366,6 @@ pub struct Input {
     param_mask_ids: FxHashMap<u128, u16>,
     expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u16)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -506,7 +505,6 @@ impl Input {
             param_mask_ids: FxHashMap::default(),
             expr_param_ok: NodeMemo::default(),
             param_todo: Vec::new(),
-            param_marked: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
@@ -776,7 +774,6 @@ impl Input {
         // Release ingest-only scratch tables before spawning checking workers.
         self.expr_param_ok = NodeMemo::default();
         self.param_todo = Vec::new();
-        self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
         self.stream_memo.param_ok = Vec::new();
         self.stream_memo.deps_ok = Vec::new();
@@ -1658,7 +1655,6 @@ impl Input {
             }
         }
         self.param_todo.clear();
-        self.param_marked.clear();
         self.param_todo.push(root);
         let mut ok = true;
         let mut overflow = false;
@@ -1677,7 +1673,6 @@ impl Input {
                         break;
                     }
                     param_ok[idx] = mask_id;
-                    self.param_marked.push((e, prev));
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1744,9 +1739,7 @@ impl Input {
                 }
             }
             if !ok || overflow {
-                for &(e, prev) in self.param_marked.iter().rev() {
-                    self.stream_memo.param_ok[e as usize] = prev;
-                }
+                self.stream_memo.param_ok.clear();
                 if overflow {
                     return crate::inductive::params_within(&self.t, root, params);
                 }
@@ -1764,7 +1757,6 @@ impl Input {
                 continue;
             }
             self.expr_param_ok.replace(idx, mask_id);
-            self.param_marked.push((e, prev));
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1810,9 +1802,7 @@ impl Input {
             }
         }
         if !ok || overflow {
-            for &(e, prev) in self.param_marked.iter().rev() {
-                self.expr_param_ok.replace(e as usize, prev);
-            }
+            self.expr_param_ok.clear();
             if overflow {
                 return crate::inductive::params_within(&self.t, root, params);
             }
