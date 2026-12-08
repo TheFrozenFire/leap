@@ -254,6 +254,17 @@ fn never_zero_native_subst<C: Core>(
     }
 }
 
+/// Native store expression of a constant's raw type whether already materialized (`K_EXPR`) or lazy (`TYPE`),
+/// so fast-path peeling does not depend on whether an earlier module or parser warmup materialized the constant.
+fn native_const_type<C: Core>(rt: &mut Rt<H<C>>, ty: E) -> Option<crate::expr::Expr> {
+    let raw = ty.erase();
+    if let Some((k, _)) = raw.external_word() && k & 0xff == super::super::handles::K_EXPR {
+        Some(crate::expr::Expr((k >> 32) as u32))
+    } else {
+        super::super::lazy_value::type_term(&mut rt.host, raw)
+    }
+}
+
 /// Fast path for `isArrowProp` on a constant's raw type `ty` (before level instantiation) with `lparams` and `us`.
 /// Returns `Ok(Some(res))` when decided without allocating an instantiated type, or `Ok(None)` to fall back.
 fn arrow_prop_const_fast<C: Core>(
@@ -264,8 +275,7 @@ fn arrow_prop_const_fast<C: Core>(
     mut arity: usize,
 ) -> R<Option<Obj<lean::LBool>>> {
     use lean::LBool;
-    if let Some((k, _)) = ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
-        let mut cur = crate::expr::Expr((k >> 32) as u32);
+    if let Some(mut cur) = native_const_type(rt, ty) {
         let st = rt.elab().m.st_ref();
         loop {
             match st.get(cur) {
@@ -307,8 +317,7 @@ fn arrow_proposition_const_fast<C: Core>(
     ctx: MetaArgs<'_>,
 ) -> R<Option<Io<lean::LBool>>> {
     use lean::LBool;
-    if let Some((k, _)) = ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
-        let mut cur = crate::expr::Expr((k >> 32) as u32);
+    if let Some(mut cur) = native_const_type(rt, ty) {
         let mut binders: smallvec::SmallVec<[crate::expr::Expr; 16]> = smallvec::SmallVec::new();
         {
             let st = rt.elab().m.st_ref();
@@ -664,9 +673,8 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, mut e: E, ctx: MetaArgs<'_>) -> R<Io<
                         let cv = super::levels::constant_val(info.borrow());
                         let raw_ty = cv.type_();
                         let lparams = cv.level_params();
-                        // Fast native peel on raw K_EXPR constant type before any level instantiation.
-                        if let Some((k, _)) = raw_ty.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
-                            let mut cur = crate::expr::Expr((k >> 32) as u32);
+                        // Fast native peel on raw K_EXPR or lazy TYPE constant type before any level instantiation.
+                        if let Some(mut cur) = native_const_type(rt, raw_ty) {
                             let mut i = 0usize;
                             let mut peeled = true;
                             {
