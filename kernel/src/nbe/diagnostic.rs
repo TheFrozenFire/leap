@@ -89,38 +89,38 @@ impl Engine<'_> {
     }
 
     #[cold]
-    pub(super) fn diagnostic(&self, kind: DiagnosticKind) -> Failure {
-        Failure::Diagnostic(Box::new(PendingDiagnostic {
+    #[inline(never)]
+    pub(super) fn diagnostic(&mut self, kind: DiagnosticKind) -> Fail {
+        let state = self.diagnostic_state();
+        self.fail(Failure::Diagnostic(Box::new(PendingDiagnostic {
             kind,
-            state: self.diagnostic_state(),
+            state,
             binders: Vec::new(),
-        }))
+        })))
     }
 
     /// Record a binder after its depth has been unwound, without touching syntax.
     #[cold]
-    pub(super) fn binder_failure(&self, failure: Failure, dom: V) -> Failure {
-        let mut diagnostic = match failure {
-            Failure::Diagnostic(diagnostic) => diagnostic,
-            Failure::Error(error) => return Failure::Error(error),
-        };
-        diagnostic.binders.push((self.diagnostic_state(), dom, None));
-        Failure::Diagnostic(diagnostic)
+    #[inline(never)]
+    pub(super) fn binder_failure(&mut self, dom: V) -> Fail {
+        let state = self.diagnostic_state();
+        if let Some(Failure::Diagnostic(diagnostic)) = self.failure.as_mut() {
+            diagnostic.binders.push((state, dom, None));
+        }
+        Fail
     }
-}
 
-/// Attach the exact source node to the binder just unwound by `under`.
-#[cold]
-pub(super) fn source_binder(failure: Failure, binder: Expr) -> Failure {
-    match failure {
-        Failure::Diagnostic(mut diagnostic) => {
+    /// Attach the exact source node to the binder just unwound by `under`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn source_binder(&mut self, binder: Expr) -> Fail {
+        if let Some(Failure::Diagnostic(diagnostic)) = self.failure.as_mut() {
             let len = diagnostic.binders.len();
             if len > 0 {
                 diagnostic.binders[len - 1].2 = Some(binder);
             }
-            Failure::Diagnostic(diagnostic)
         }
-        Failure::Error(error) => Failure::Error(error),
+        Fail
     }
 }
 
@@ -132,14 +132,14 @@ pub(super) fn diagnostic_expr(engine: &mut Engine<'_>, env: EnvId, e: Expr) -> R
     engine.exact_vars(e);
     let variables = engine.s.exact_vars[&e].clone();
     if variables.last().is_some_and(|&i| i >= len) {
-        return Err("loose bound variable".into());
+        return Err(engine.fail("loose bound variable"));
     }
     let mut mentioned = variables.len();
     let mut values = Vec::with_capacity(len as usize);
     for i in (0..len).rev() {
         let term = if mentioned > 0 && variables[mentioned - 1] == i {
             mentioned -= 1;
-            let value = engine.view().lookup(env, i)?;
+            let value = engine.lookup(env, i)?;
             engine.quote(value)?
         } else {
             // This slot is absent from the source expression, including
@@ -294,12 +294,12 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
         for (state, domain, binder) in pending.binders {
             engine.restore_diagnostic_state(state);
             result = match result {
-                Err(failure) => {
-                    let failure = engine.binder_failure(failure, domain);
-                    Err(match binder {
-                        Some(binder) => source_binder(failure, binder),
-                        None => failure,
-                    })
+                Err(Fail) => {
+                    engine.binder_failure(domain);
+                    if let Some(binder) = binder {
+                        engine.source_binder(binder);
+                    }
+                    Err(Fail)
                 }
                 Ok(mut error) => {
                     if error.local_context_mut().is_some() {
@@ -317,7 +317,7 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
                                 );
                                 Ok(error)
                             }
-                            Err(failure) => Err(failure),
+                            Err(Fail) => Err(Fail),
                         }
                     } else {
                         Ok(error)
@@ -328,7 +328,7 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
         engine.restore_diagnostic_state(saved);
         match result {
             Ok(error) => return error,
-            Err(next) => failure = next,
+            Err(Fail) => failure = engine.take_failure(),
         }
     }
 }
@@ -336,7 +336,8 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
 pub(super) fn verdict<T>(engine: &mut Engine<'_>, result: Result<T>) -> crate::check::Result<T> {
     match result {
         Ok(value) => Ok(value),
-        Err(failure) => {
+        Err(Fail) => {
+            let failure = engine.take_failure();
             // A check stopped for a missing native verdict runs again from the start (`check::check_declaration`,
             // `Input::query`), which drops this error unread: it gets no diagnostic.
             if engine.wanted().is_some() {
