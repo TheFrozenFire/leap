@@ -345,6 +345,7 @@ abstracted parameter at depth `0` then opening `P` at depth `0`. -/
 theorem abstractParam_copyLevels_instTerms
     {kLevels : List Name} {ls : List RawUniv}
     {np_c cb : Nat} {absParams : List (DExpr SessionHead)} {P : List OpenBinderT}
+    (hps : absParams.length = np_c)
     (habs_cl : ∀ p ∈ absParams, (dexprToOpen p).ClosedAt P.length)
     {arg q arg_c q_c : DExpr SessionHead}
     (habs : DExpr.abstractParam np_c cb 0 arg = some q)
