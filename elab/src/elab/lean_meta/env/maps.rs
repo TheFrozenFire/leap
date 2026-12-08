@@ -47,7 +47,7 @@ fn class_entry<C: Core, T>(
     map: usize,
     f: impl FnOnce(Option<Ref<'_>>) -> T,
 ) -> R<Option<T>> {
-    let checked = super::Env::of(env)?;
+    let checked = super::Env::resolve(rt, env)?;
     if !checked.engine() {
         return Ok(None);
     }

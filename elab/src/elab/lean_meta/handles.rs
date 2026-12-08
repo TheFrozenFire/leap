@@ -461,7 +461,7 @@ impl Handles {
         for mut entry in self.local_entries.drain(..).rev().flatten() {
             if entry.is_unused() { continue; }
             entry.retire(K_DEAD);
-            if !entry.is_unused() { still_live.push(entry); }
+            if !entry.is_unused() && entry.has_fields() { still_live.push(entry); }
         }
         while !still_live.is_empty() {
             let before = still_live.len();
@@ -615,7 +615,7 @@ impl Handles {
     /// Release the retired handles nothing holds any more, once their number has doubled since the last sweep.
     /// Releasing one can leave another so, for the next sweep.
     fn sweep_retired(&mut self) {
-        if self.retired.len() < self.retired_live.saturating_mul(2).max(4096) { return; }
+        if self.retired.len() < self.retired_live.saturating_mul(2).max(256) { return; }
         self.release_retired();
     }
     /// Release the retired handles nothing holds any more, looping until cascading field drops settle.
@@ -626,6 +626,10 @@ impl Handles {
             if self.retired.len() == before { break; }
         }
         self.retired_live = self.retired.len();
+        let cap_target = self.retired_live.saturating_mul(2).max(256);
+        if self.retired.capacity() > cap_target.saturating_mul(2) {
+            self.retired.shrink_to(cap_target);
+        }
     }
     fn allocation(&mut self) {
         if self.until_collection == 0 {
@@ -1209,6 +1213,12 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
     }
+    proj_other(rt, o, i, k)
+}
+
+#[cold]
+#[inline(never)]
+fn proj_other<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k: usize) -> R<Ref<'a>> {
     if k == super::lazy_value::K_LAZY_EXPR {
         let resolved = super::lazy_value::resolve(rt, o)?;
         let Some((rk_full, rd)) = resolved.external_word() else { return Ok(resolved.field(i)) };

@@ -696,6 +696,7 @@ pub(super) fn context_record_ids<C: Core>(rt: &Rt<H<C>>, id: usize, module: &str
         .unwrap_or_default()
 }
 
+#[inline(always)]
 pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, false, f)
@@ -704,12 +705,15 @@ pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnc
 /// [`with_scope`] for a lookup in the environment `env` (borrowed): entering another context, the lookup starts from
 /// the extension states the context's earlier lookups built, and leaves those it builds for the next one, unless it
 /// logged records.
+#[inline(always)]
 pub(super) fn with_query_scope<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let id = env.scope();
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, true, f)
 }
 
+#[cold]
+#[inline(never)]
 fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let ctx = rt.host.exts.realizations.context(id);
     let core = rt.elab().m.fork_realization(&ctx.native);
@@ -790,6 +794,7 @@ pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: Ref<'_>, f: 
     with_scope(rt, constants_data(consts) >> SCOPE_BITS, f)
 }
 
+#[inline(always)]
 pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_scope(rt, env.scope(), f)
 }

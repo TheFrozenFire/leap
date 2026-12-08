@@ -1522,27 +1522,31 @@ impl<T> std::hash::Hash for Identity<T> {
 
 /// An owned object held as its raw word, for host code that has not moved to [`Obj`]: the word is the reference its
 /// holder owns, released on drop. New code uses [`Obj`].
+#[repr(transparent)]
 #[derive(PartialEq, Eq, Hash)]
-pub struct Root(pub O);
+pub struct Root(std::ptr::NonNull<Header>);
 
-impl std::borrow::Borrow<O> for Root {
-    fn borrow(&self) -> &O { &self.0 }
-}
+const _: () = assert!(std::mem::size_of::<Option<Root>>() == 8);
 
 impl Root {
+    /// Wrap an already-owned non-null Lean object pointer.
+    #[inline(always)]
+    pub fn from_raw(o: O) -> Self {
+        Self(std::ptr::NonNull::new(o).expect("a non-null Lean value"))
+    }
     /// The object, borrowed while the root holds it.
-    #[inline]
+    #[inline(always)]
     pub fn ref_handle(&self) -> Ref<'_> {
-        Ref(self.0, std::marker::PhantomData)
+        Ref(self.0.as_ptr(), std::marker::PhantomData)
     }
     /// A root of another reference to `o`.
-    #[inline]
-    pub fn of(o: Ref<'_>) -> Self { Self(o.to_owned().into_raw()) }
+    #[inline(always)]
+    pub fn of(o: Ref<'_>) -> Self { Self::from_raw(o.to_owned().into_raw()) }
     /// The root's reference, handed over.
-    #[inline]
-    pub fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    #[inline(always)]
+    pub fn into_object(self) -> O { let o = self.0.as_ptr(); std::mem::forget(self); o }
     /// The root's reference as an [`Obj`].
-    #[inline]
+    #[inline(always)]
     pub fn into_obj(self) -> Obj {
         Obj(self.into_object(), std::marker::PhantomData)
     }
@@ -1553,17 +1557,18 @@ impl std::fmt::Debug for Root {
 }
 
 impl From<Obj> for Root {
-    fn from(o: Obj) -> Self { Self(o.into_raw()) }
+    #[inline(always)]
+    fn from(o: Obj) -> Self { Self::from_raw(o.into_raw()) }
 }
 
 impl Clone for Root {
-    #[inline]
-    fn clone(&self) -> Self { inc(self.0); Self(self.0) }
+    #[inline(always)]
+    fn clone(&self) -> Self { inc(self.0.as_ptr()); Self(self.0) }
 }
 
 impl Drop for Root {
-    #[inline]
-    fn drop(&mut self) { dec(self.0); }
+    #[inline(always)]
+    fn drop(&mut self) { dec(self.0.as_ptr()); }
 }
 
 /// A persistent object that lives for the rest of the process: a mapped image's, or a static literal. Its count is
@@ -1794,22 +1799,22 @@ impl<'a> Ref<'a> {
     #[track_caller]
     pub fn array_size(self) -> usize {
         // A scalar array keeps its size where an array does.
-        match self.object_kind() {
-            ObjKind::Array | ObjKind::ScalarArray => unsafe { array_size(self.0) },
+        match self.heap_tag() {
+            Some(ARRAY | SCALAR_ARRAY) => unsafe { array_size(self.0) },
             _ => misuse("reading an array's size", self.0),
         }
     }
     #[inline(always)]
     #[track_caller]
     pub fn str(self) -> &'a str {
-        if self.object_kind() != ObjKind::String { misuse("reading a string", self.0); }
+        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
         unsafe { str_ref(self.0) }
     }
     /// The bytes of a string, without the terminator.
     #[inline(always)]
     #[track_caller]
     pub fn bytes(self) -> &'a [u8] {
-        if self.object_kind() != ObjKind::String { misuse("reading a string", self.0); }
+        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
         unsafe { str_bytes(self.0) }
     }
     /// The object fields of a constructor.
@@ -1841,7 +1846,7 @@ impl<'a> Ref<'a> {
     /// A scalar array's element size and its elements' bytes.
     #[track_caller]
     pub fn scalar_array(self) -> (usize, &'a [u8]) {
-        if self.object_kind() != ObjKind::ScalarArray { misuse("reading a scalar array", self.0); }
+        if self.heap_tag() != Some(SCALAR_ARRAY) { misuse("reading a scalar array", self.0); }
         // SAFETY: a scalar array's elements, its size of them, each of its element size.
         unsafe {
             let elem = sarray_elem(self.0);
@@ -1857,18 +1862,18 @@ impl<'a> Ref<'a> {
     /// Whether the value is a constructor object.
     #[inline(always)]
     fn is_ctor(self) -> bool {
-        self.ctor_layout().is_some()
+        self.heap_tag().is_some_and(|t| t <= MAX_CTOR_TAG)
     }
     /// The size of an array; none for another value.
     #[inline(always)]
     pub(crate) fn array_len(self) -> Option<usize> {
-        (self.object_kind() == ObjKind::Array).then(|| self.array_size())
+        (self.heap_tag() == Some(ARRAY)).then(|| self.array_size())
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
     #[track_caller]
     pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
-        if !matches!(self.object_kind(), ObjKind::Thunk | ObjKind::Task | ObjKind::Ref | ObjKind::Promise) { misuse("reading a cell", self.0); }
+        if !matches!(self.heap_tag(), Some(THUNK | TASK | REF | PROMISE)) { misuse("reading a cell", self.0); }
         unsafe {
             let value = match tag(self.0) {
                 THUNK => thunk_value(self.0),
@@ -1953,11 +1958,16 @@ impl<'a, T> Ref<'a, T> {
         crate::verified::Shapes::check::<U>(self.0)?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
+    /// The raw header tag of a heap object, `None` for a scalar.
+    #[inline(always)]
+    fn heap_tag(self) -> Option<u8> {
+        if is_scalar(self.0) { None } else { Some(unsafe { tag(self.0) }) }
+    }
     /// What the value is: a boxed scalar or the kind of object, read from its header.
     #[inline(always)]
     pub fn object_kind(self) -> ObjKind {
-        if is_scalar(self.0) { return ObjKind::Scalar; }
-        match unsafe { tag(self.0) } {
+        let Some(t) = self.heap_tag() else { return ObjKind::Scalar };
+        match t {
             t if t <= MAX_CTOR_TAG => ObjKind::Ctor(t),
             PROMISE => ObjKind::Promise,
             CLOSURE => ObjKind::Closure,
@@ -1989,7 +1999,7 @@ impl<'a, T> Ref<'a, T> {
     /// Whether the value is an external object.
     #[inline(always)]
     pub fn is_external(self) -> bool {
-        self.object_kind() == ObjKind::External
+        self.heap_tag() == Some(EXTERNAL)
     }
     /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
     #[inline(always)]
@@ -3378,6 +3388,11 @@ impl ExternalEntry {
     pub fn is_unused(&self) -> bool {
         self.object().is_sole_reference()
     }
+    /// Whether the entry owns any projected fields (current or prior) that borrows might still read.
+    #[inline(always)]
+    pub fn has_fields(&self) -> bool {
+        self.prior.is_some() || self.fields.iter().any(|f| !f.is_null())
+    }
     /// Field `i` of `object`, the entry's, once set: borrowed as long as the object.
     #[inline(always)]
     pub fn field_of<'a>(&self, object: Ref<'a>, i: usize) -> Option<Ref<'a>> {
@@ -3725,7 +3740,7 @@ impl<'a> Ref<'a> {
     }
     /// Resolve a promise's result once; return whether a foreign scheduler must be woken, or `None` if resolved.
     pub fn task_try_publish(self, value: Obj) -> Option<bool> {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        assert!(self.heap_tag() == Some(TASK), "a task");
         let v = value.into_raw();
         let published = unsafe {
             let slot = AtomicPtr::from_ptr(cell_val(self.0));
@@ -3742,25 +3757,25 @@ impl<'a> Ref<'a> {
     }
     /// Mark a local task's result as converted to a lasting host value.
     pub fn task_mark_result_converted(self) {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        assert!(self.heap_tag() == Some(TASK), "a task");
         unsafe { task_context(self.0).expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release); }
     }
     /// Mark a pending task as observed by a foreign runtime.
     pub fn task_observe(self) {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        assert!(self.heap_tag() == Some(TASK), "a task");
         unsafe {
             let _ = AtomicPtr::from_ptr(cell_val(self.0)).compare_exchange(ptr::null_mut(), OBSERVED_PENDING_TASK, Ordering::AcqRel, Ordering::Acquire);
         }
     }
     /// Whether this pending task has been observed by a foreign runtime.
     pub fn task_has_foreign_observer(self) -> bool {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        assert!(self.heap_tag() == Some(TASK), "a task");
         unsafe { AtomicPtr::from_ptr(cell_val(self.0)).load(Ordering::Acquire) == OBSERVED_PENDING_TASK }
     }
     /// Replace the result of the completed, unconverted task of runtime `owner` (its only writer) with its conversion
     /// `value`, stable or not: the result is lent only as owned copies ([`Ref::task_result_owned`]).
     pub fn convert_task_result(self, owner: usize, value: Obj, stable: bool) {
-        assert!(matches!(self.object_kind(), ObjKind::Task), "a task");
+        assert!(self.heap_tag() == Some(TASK), "a task");
         assert_eq!(self.task_owner(), owner, "a task result is converted on its owning runtime");
         assert!(!self.task_state().converted, "a task result is converted once");
         let v = value.into_raw();
@@ -3883,7 +3898,7 @@ impl Obj {
 impl Ref<'_> {
     /// Set the unshared cell's value to `value` (`ST.Ref.set`); what it held was lent only as owned copies.
     pub fn set_cell(self, value: Obj) {
-        assert!(matches!(self.object_kind(), ObjKind::Ref) && self.ref_count() > 0, "an unshared cell");
+        assert!(self.heap_tag() == Some(REF) && self.ref_count() > 0, "an unshared cell");
         // SAFETY: an unshared cell's value slot, written on its thread.
         unsafe {
             let old = std::mem::replace(&mut *cell_val(self.0), value.into_raw());
@@ -3892,13 +3907,13 @@ impl Ref<'_> {
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
-        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk | ObjKind::Promise | ObjKind::Task), "a cell");
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK | PROMISE | TASK)), "a cell");
         // SAFETY: a cell's context word.
         unsafe { cell_context(self.0) }
     }
     /// Set a cell's context to `context`.
     pub fn set_cell_context(self, context: usize) {
-        assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk), "a cell");
+        assert!(matches!(self.heap_tag(), Some(REF | THUNK)), "a cell");
         // SAFETY: a cell's context word, written on its thread.
         unsafe { set_cell_context(self.0, context) };
     }

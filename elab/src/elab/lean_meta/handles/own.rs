@@ -231,9 +231,7 @@ impl Published {
 enum Shape {
     Plain,
     Native { function: u32, scalar: Option<u64> },
-    Ctor,
-    Array,
-    Closure,
+    Compound,
     /// A cell, with whether it has a value and a function.
     Cell { value: bool, fun: bool },
     Task { convert: bool },
@@ -241,9 +239,24 @@ enum Shape {
     Extensions,
 }
 
+enum Children<'s> {
+    Slice(&'s [Ref<'s>]),
+    Owned(smallvec::SmallVec<[Ref<'s>; 4]>),
+}
+
+impl<'s> Children<'s> {
+    #[inline(always)]
+    fn as_slice(&self) -> &[Ref<'s>] {
+        match self {
+            Self::Slice(s) => s,
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
 struct Node<'s> {
     shape: Shape,
-    children: smallvec::SmallVec<[Ref<'s>; 4]>,
+    children: Children<'s>,
 }
 
 /// An object's conversion: in progress, in progress with the shell a cycle refers to, or done.
@@ -394,7 +407,8 @@ impl Objects {
                     if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(o) {
                         continue;
                     }
-                    if o.same(prior) && !matches!(o.object_kind(), ObjKind::Task | ObjKind::Promise) {
+                    let node_kind = o.graph_node();
+                    if o.same(prior) && !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
                         // A shared published subtree may still contain mutable cells.
                         values.insert(key, (Out::Done(o.to_owned()), false));
                         continue;
@@ -403,9 +417,11 @@ impl Objects {
                         values.insert(key, (Out::Done(output.clone()), true));
                         continue;
                     }
-                    let mut children: smallvec::SmallVec<[Ref; 4]> = smallvec::SmallVec::new();
-                    let shape = match o.object_kind() {
-                        ObjKind::External if local_handle(o) => {
+                    let (shape, children) = match node_kind {
+                        lean_rt::obj::GraphNode::Compound(fields) if !fields.is_empty() => {
+                            (Shape::Compound, Children::Slice(fields))
+                        }
+                        lean_rt::obj::GraphNode::External if local_handle(o) => {
                             let (kind, id) = handle_id(o)?;
                             let st = rt.elab().m.st();
                             let closed = if kind == K_EXPR {
@@ -426,30 +442,20 @@ impl Objects {
                             let t = case_tag(rt, o)?;
                             let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
                                 else { [0, 1, 2, 2, 1, 1][t] };
-                            for i in 0..n { children.push(proj(rt, o, i)?); }
+                            let mut owned = smallvec::SmallVec::with_capacity(n);
+                            for i in 0..n { owned.push(proj(rt, o, i)?); }
                             let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
                                 .then(|| sproj(rt, o, n, 8)).transpose()?;
                             let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
-                            Shape::Native { function, scalar }
+                            (Shape::Native { function, scalar }, Children::Owned(owned))
                         }
-                        ObjKind::Ctor(_) if o.num_objs() > 0 => {
-                            children.extend_from_slice(o.children_slice());
-                            Shape::Ctor
-                        }
-                        ObjKind::Array => {
-                            children.extend_from_slice(o.children_slice());
-                            Shape::Array
-                        }
-                        ObjKind::Closure => {
-                            children.extend_from_slice(o.children_slice());
-                            Shape::Closure
-                        }
-                        ObjKind::Promise => {
-                            children.extend(o.promise_task().map(|task| holder.keep(task)));
+                        lean_rt::obj::GraphNode::Promise => {
+                            let mut owned = smallvec::SmallVec::new();
+                            owned.extend(o.promise_task().map(|task| holder.keep(task)));
                             values.insert(key, (Out::Done(o.to_owned()), false));
-                            Shape::Promise
+                            (Shape::Promise, Children::Owned(owned))
                         }
-                        ObjKind::Task => {
+                        lean_rt::obj::GraphNode::Task => {
                             let state = o.task_state();
                             if !state.completed {
                                 values.insert(key, (Out::Done(o.to_owned()), false));
@@ -457,28 +463,32 @@ impl Objects {
                             }
                             let convert = !state.converted;
                             if !convert && state.stable {
-                                Shape::Plain
+                                (Shape::Plain, Children::Slice(&[]))
                             } else {
                                 if convert {
                                     assert_eq!(state.owner, rt.tasks.owner_id(), "an unpublished task belongs to this runtime");
                                 }
-                                children.push(holder.keep(o.task_result_owned().expect("a completed task's result")));
+                                let mut owned = smallvec::SmallVec::new();
+                                owned.push(holder.keep(o.task_result_owned().expect("a completed task's result")));
                                 values.insert(key, (Out::Done(o.to_owned()), false));
-                                Shape::Task { convert }
+                                (Shape::Task { convert }, Children::Owned(owned))
                             }
                         }
-                        ObjKind::Ref | ObjKind::Thunk if o.ref_count() <= 0 => Shape::Plain,
-                        ObjKind::Ref | ObjKind::Thunk => {
+                        lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if o.ref_count() <= 0 => {
+                            (Shape::Plain, Children::Slice(&[]))
+                        }
+                        lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
                             let (value, fun) = o.cell_contents().expect("an unshared cell");
                             let shape = Shape::Cell { value: value.is_some(), fun: fun.is_some() };
-                            children.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
+                            let mut owned = smallvec::SmallVec::new();
+                            owned.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
                             // Mutable cells keep their identity, including cycles through environments and
                             // promise maps. They and their ancestors are visited on every copy.
                             values.insert(key, (Out::Done(o.to_owned()), false));
-                            shape
+                            (shape, Children::Owned(owned))
                         }
-                        ObjKind::External if extensions(o) => Shape::Extensions,
-                        _ => Shape::Plain,
+                        lean_rt::obj::GraphNode::External if extensions(o) => (Shape::Extensions, Children::Slice(&[])),
+                        _ => (Shape::Plain, Children::Slice(&[])),
                     };
                     if matches!(shape, Shape::Plain) {
                         values.insert(key, (Out::Done(o.to_owned()), true));
@@ -486,8 +496,8 @@ impl Objects {
                     }
                     values.entry(key).or_insert((Out::Pending, false));
                     stack.push((o, prior, true));
-                    let prior_fields = prior.children_slice();
-                    for (i, &child) in children.iter().enumerate().rev() {
+                    let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
+                    for (i, &child) in children.as_slice().iter().enumerate().rev() {
                         let old = if child.same(prior) { prior } else { prior_fields.get(i).copied().unwrap_or(Ref::scalar(0)) };
                         stack.push((child, old, false));
                     }
@@ -506,7 +516,7 @@ impl Objects {
                 };
                 let mut stable = !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
-                for &child in &node.children {
+                for &child in node.children.as_slice() {
                     if child.is_scalar() { continue; }
                     if let Some((out, immutable)) = values.get(&child.addr()) {
                         stable &= *immutable;
@@ -514,14 +524,14 @@ impl Objects {
                     }
                 }
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
-                let compound = matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure);
+                let compound = matches!(node.shape, Shape::Compound);
                 let output = if compound && unchanged && (stable || shell.is_none()) {
                     o.to_owned()
                 } else {
                     if shell.is_none() && !unchanged && compound {
                         shell = Some(lean_rt::obj::Shell::of(o));
                     }
-                    let children: smallvec::SmallVec<[Obj; 4]> = node.children.iter().map(|&child| value(child, &values).0).collect();
+                    let children: smallvec::SmallVec<[Obj; 4]> = node.children.as_slice().iter().map(|&child| value(child, &values).0).collect();
                     match node.shape {
                         Shape::Native { function, scalar } => {
                             use lean_rt::typed::Value;
@@ -549,7 +559,7 @@ impl Objects {
                             super::super::env::own_extension_version(rt, self, o)?;
                             o.to_owned()
                         }
-                        Shape::Ctor | Shape::Array | Shape::Closure => {
+                        Shape::Compound => {
                             let mut shell = shell.expect("a changed compound's shell");
                             for (i, child) in children.into_iter().enumerate() { shell.set(i, child); }
                             shell.finish()
