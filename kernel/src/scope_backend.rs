@@ -415,7 +415,7 @@ pub(crate) struct Storage {
     pub free_bounds: Arena<[u32; 2]>,
     /// Lazy O(1) paged direct-index mirror of `free_bounds`'s unfrozen tail (`base_len..len`),
     /// allocating zero bytes unless a node with `free >= FREE_SAT` is constructed.
-    free_pages: Vec<Option<Box<[u32; FREE_PAGE_LEN]>>>,
+    pub(crate) free_pages: Vec<Option<Box<[u32; FREE_PAGE_LEN]>>>,
     pub hints: TermHints,
     pub free_names: Cache,
     pub subst_cache: Cache,
