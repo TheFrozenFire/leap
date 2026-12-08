@@ -214,17 +214,29 @@ fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool
 }
 /// Whether one of `exprs` mentions one of `names` ([`has_occ`]).
 fn has_occ_any(t: &Terms, env: &Environment, exprs: &[Expr], names: &[Name]) -> bool {
-    for &e in exprs {
-        if has_occ(t, env, e, names) {
-            return true;
-        }
+    if exprs.is_empty() {
+        return false;
     }
-    false
+    let mut todo = exprs.to_vec();
+    let mut seen = FxHashSet::default();
+    has_occ_walk(t, env, &mut todo, &mut seen, names)
 }
 
 fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
+    has_occ_walk(t, env, &mut todo, &mut seen, names)
+}
+
+fn has_occ_walk(
+    t: &Terms,
+    env: &Environment,
+    todo: &mut Vec<Expr>,
+    seen: &mut FxHashSet<Expr>,
+    names: &[Name],
+) -> bool {
+    let nat_lit = literal_has_occ(env, &NAT_LITERAL_NAMES, names);
+    let str_lit = literal_has_occ(env, &STRING_LITERAL_NAMES, names);
     while let Some(e) = todo.pop() {
         if !seen.insert(e) {
             continue;
@@ -235,10 +247,10 @@ fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
             {
                 return true;
             }
-            crate::term::NodeView::Nat if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => {
+            crate::term::NodeView::Nat if nat_lit => {
                 return true;
             }
-            crate::term::NodeView::Str if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => {
+            crate::term::NodeView::Str if str_lit => {
                 return true;
             }
             crate::term::NodeView::App(a, b)
@@ -983,6 +995,8 @@ fn check_ctor_params(
     Ok(())
 }
 fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Result<()> {
+    let mut seen = FxHashSet::default();
+    let mut todo = Vec::new();
     for d in inds
         .iter()
         .map(|i| &i.d)
@@ -992,7 +1006,7 @@ fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Res
             return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names()[d.name as usize]).into());
         }
         input.reject_copy_name(d.name)?;
-        reject_nested_names(input, d.name, d.ty)?;
+        reject_nested_names(input, d.name, d.ty, &mut seen, &mut todo)?;
     }
     Ok(())
 }
@@ -1080,9 +1094,15 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     })
 }
 /// Reject references to the reserved names of nested auxiliaries in `e`.
-fn reject_nested_names(input: &Input, name: Name, e: Expr) -> Result<()> {
-    let mut todo = vec![e];
-    let mut seen = FxHashSet::default();
+fn reject_nested_names(
+    input: &Input,
+    name: Name,
+    e: Expr,
+    seen: &mut FxHashSet<Expr>,
+    todo: &mut Vec<Expr>,
+) -> Result<()> {
+    todo.clear();
+    todo.push(e);
     while let Some(e) = todo.pop() {
         if !seen.insert(e) {
             continue;
@@ -1397,21 +1417,19 @@ fn check_type_formers(
 }
 /// Whether a binder of a constructor's type mentions the block's types.
 fn has_recursive_ctor(t: &Terms, env: &Environment, ctors: &[Ctor], names: &[Name]) -> bool {
+    let mut todo = Vec::new();
     for c in ctors {
-        if has_recursive_binder(t, env, c.d.ty, names) {
-            return true;
+        let mut ty = c.d.ty;
+        while let crate::term::NodeView::Pi(a, b) = t.view_node(ty) {
+            todo.push(a);
+            ty = b;
         }
     }
-    false
-}
-fn has_recursive_binder(t: &Terms, env: &Environment, mut ty: Expr, names: &[Name]) -> bool {
-    while let crate::term::NodeView::Pi(a, b) = t.view_node(ty) {
-        if has_occ(t, env, a, names) {
-            return true;
-        }
-        ty = b;
+    if todo.is_empty() {
+        return false;
     }
-    false
+    let mut seen = FxHashSet::default();
+    has_occ_walk(t, env, &mut todo, &mut seen, names)
 }
 /// Declare the block's inductive types, after checking each one's
 /// constructor list against the constructor records.
@@ -2327,6 +2345,7 @@ struct Nested {
     np: usize,
     unsafe_: bool,
     inds: Vec<Ind>,
+    ind_names: Vec<Name>,
     ctors: Vec<Ctor>,
     mapping: Vec<(Name, Expr)>,
     ctor_mapping: Vec<(Name, Name, Name)>,
@@ -2399,6 +2418,7 @@ impl Nested {
             np,
             unsafe_,
             inds: inds.to_vec(),
+            ind_names: inds.iter().map(|i| i.d.name).collect(),
             ctors: ctors.to_vec(),
             mapping: Vec::new(),
             ctor_mapping: Vec::new(),
@@ -3079,8 +3099,7 @@ impl Nested {
             && let Kind::Inductive { params, all, .. } = &d.kind
         {
             let np = *params;
-            let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
-            if args.len() >= np && has_occ_any(&input.t, &input.env, &args[..np], &names) {
+            if args.len() >= np && has_occ_any(&input.t, &input.env, &args[..np], &self.ind_names) {
                 if args[..np].iter().any(|&a| input.t.short_bound_at(a) > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names()[n as usize]).into());
                 }
@@ -3168,6 +3187,7 @@ impl Nested {
         for (idx, &cn) in cs.iter().enumerate() {
             auxctors.push(self.add_auxiliary_ctor(input, j, aux, idx, cn, us, params)?);
         }
+        self.ind_names.push(aux);
         self.inds.push(Ind {
             d: Decl {
                 name: aux,
@@ -3500,6 +3520,116 @@ fn generate_auxiliary(
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, auxrecnames, error))?;
     Ok((recursive, reflexive, result, index_levels, restored))
 }
+/// Conservative read-only check for whether `Nested::new` + `replace_ctors`
+/// can find a nested occurrence (`nnested > 0`) or fail before `generate`
+/// (syntactic parameter arity or mismatched export `numNested`).
+/// Returning `false` guarantees `Nested::replace_ctors` would leave `mapping`
+/// empty with no error, so `generate_nested` can call `generate` directly.
+fn may_have_nested(
+    input: &Input,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    records: &BlockRecords,
+) -> bool {
+    if let BlockRecords::Export(_) = records
+        && inds.iter().any(|i| i.nested != 0)
+    {
+        return true;
+    }
+    let np = inds[0].params;
+    if pi_arity(&input.t, inds[0].d.ty) < np {
+        return true;
+    }
+    let mut bodies = Vec::with_capacity(ctors.len());
+    for c in ctors {
+        let mut ty = c.d.ty;
+        for _ in 0..np {
+            let crate::term::NodeView::Pi(_, b) = input.t.view_node(ty) else {
+                return true;
+            };
+            ty = b;
+        }
+        bodies.push(ty);
+    }
+    let names: Vec<Name> = inds.iter().map(|i| i.d.name).collect();
+    let nat_lit = literal_has_occ(&input.env, &NAT_LITERAL_NAMES, &names);
+    let str_lit = literal_has_occ(&input.env, &STRING_LITERAL_NAMES, &names);
+    let mut mentions: FxHashMap<Expr, bool> = FxHashMap::default();
+    let mut todo: Vec<(Expr, bool)> = Vec::new();
+    for body in bodies {
+        todo.push((body, false));
+        while let Some((e, done)) = todo.pop() {
+            if !done {
+                if mentions.contains_key(&e) {
+                    continue;
+                }
+                match input.t.view_node(e) {
+                    crate::term::NodeView::Const(n, _) => {
+                        mentions.insert(e, names.contains(&n));
+                    }
+                    crate::term::NodeView::Nat => {
+                        mentions.insert(e, nat_lit);
+                    }
+                    crate::term::NodeView::Str => {
+                        mentions.insert(e, str_lit);
+                    }
+                    crate::term::NodeView::App(a, b)
+                    | crate::term::NodeView::Pi(a, b)
+                    | crate::term::NodeView::Lam(a, b) => {
+                        todo.push((e, true));
+                        todo.push((b, false));
+                        todo.push((a, false));
+                    }
+                    crate::term::NodeView::Let(a, b, c) => {
+                        todo.push((e, true));
+                        todo.push((c, false));
+                        todo.push((b, false));
+                        todo.push((a, false));
+                    }
+                    crate::term::NodeView::Proj(_, _, a) => {
+                        todo.push((e, true));
+                        todo.push((a, false));
+                    }
+                    _ => {
+                        mentions.insert(e, false);
+                    }
+                }
+            } else {
+                if mentions.contains_key(&e) {
+                    continue;
+                }
+                let m = match input.t.view_node(e) {
+                    crate::term::NodeView::App(a, b) => {
+                        let m = mentions[&a] || mentions[&b];
+                        if m {
+                            let (f, args) = input.t.spine(e);
+                            if let crate::term::NodeView::Const(n, _) = input.t.view_node(f)
+                                && let Some(d) = input.env.decls().get(&n)
+                                && let Kind::Inductive { params: k_np, .. } = d.kind
+                                && k_np > 0
+                                && args.len() >= k_np
+                                && args[..k_np].iter().any(|arg| mentions[arg])
+                            {
+                                return true;
+                            }
+                        }
+                        m
+                    }
+                    crate::term::NodeView::Pi(a, b) | crate::term::NodeView::Lam(a, b) => {
+                        mentions[&a] || mentions[&b]
+                    }
+                    crate::term::NodeView::Let(a, b, c) => {
+                        mentions[&a] || mentions[&b] || mentions[&c]
+                    }
+                    crate::term::NodeView::Proj(n, _, a) => names.contains(&n) || mentions[&a],
+                    _ => unreachable!("only compound nodes are pushed with done=true"),
+                };
+                mentions.insert(e, m);
+            }
+        }
+    }
+    false
+}
 fn generate_nested(
     input: &mut Input,
     checks: &mut Store,
@@ -3508,6 +3638,11 @@ fn generate_nested(
     recnames: &[Name],
     records: &BlockRecords,
 ) -> Result<(Vec<Decl>, bool, bool, usize, Level, Vec<Level>)> {
+    if !may_have_nested(input, inds, ctors, records) {
+        let (generated, recursive, reflexive, result, index_levels) =
+            generate(input, checks, inds, ctors, recnames)?;
+        return Ok((generated, recursive, reflexive, 0, result, index_levels));
+    }
     let mut nested = Nested::new(input, checks, inds, ctors)?;
     nested.replace_ctors(input)?;
     nested.group_order(input)?;
@@ -5446,5 +5581,256 @@ mod group_order_tests {
             .to_string();
         assert!(err.contains("cycle"), "{err}");
         assert!(!input.env.contains_decl(p));
+    }
+
+    #[test]
+    fn may_have_nested_distinguishes_ordinary_nested_and_malformed_blocks() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let prop = input.t.node(Node::Sort(0));
+        let l1 = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(l1));
+        let b0 = input.t.node(Node::Bound(0));
+        let b1 = input.t.node(Node::Bound(1));
+
+        // Declare container `Box (α : Type) : Type` (1 param) and `Pair (α β : Type) : Type` (2 params).
+        let box_n = input.env.name("Box");
+        let box_mk = input.env.str_name(box_n, "mk");
+        let box_ty = input.t.node(Node::Pi(type0, type0));
+        let box_c = input.t.constant(box_n, &[]);
+        let box_b0 = input.t.app(box_c, b0);
+        let box_b1 = input.t.app(box_c, b1);
+        let box_mk_inner = input.t.node(Node::Pi(b0, box_b1));
+        let box_mk_ty = input.t.node(Node::Pi(type0, box_mk_inner));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 1,
+                types: vec![Inductive {
+                    signature: Signature { name: box_n, params: vec![], ty: box_ty },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: box_mk, params: vec![], ty: box_mk_ty },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+
+        let pair_n = input.env.name("Pair");
+        let pair_mk = input.env.str_name(pair_n, "mk");
+        let pair_ty_inner = input.t.node(Node::Pi(type0, type0));
+        let pair_ty = input.t.node(Node::Pi(type0, pair_ty_inner));
+        let pair_c = input.t.constant(pair_n, &[]);
+        let b2 = input.t.node(Node::Bound(2));
+        let b3 = input.t.node(Node::Bound(3));
+        let pair_ret = input.t.apps(pair_c, &[b3, b2]);
+        let pair_mk_3 = input.t.node(Node::Pi(b1, pair_ret));
+        let pair_mk_2 = input.t.node(Node::Pi(b1, pair_mk_3));
+        let pair_mk_1 = input.t.node(Node::Pi(type0, pair_mk_2));
+        let pair_mk_ty = input.t.node(Node::Pi(type0, pair_mk_1));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 2,
+                types: vec![Inductive {
+                    signature: Signature { name: pair_n, params: vec![], ty: pair_ty },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: pair_mk, params: vec![], ty: pair_mk_ty },
+                        fields: 2,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+
+        // Candidate inductive `T (α : Type) : Type`.
+        let t_n = input.env.name("T");
+        let t_mk = input.env.str_name(t_n, "mk");
+        let t_c = input.t.constant(t_n, &[]);
+        let t_b0 = input.t.app(t_c, b0);
+        let t_b1 = input.t.app(t_c, b1);
+
+        let make_block = |ind_ty: Expr, np: usize, nested_flag: usize, ctor_ty: Expr| {
+            let ind = Ind {
+                d: Decl {
+                    name: t_n,
+                    params: vec![],
+                    ty: ind_ty,
+                    kind: Kind::Axiom,
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                },
+                params: np,
+                indices: 0,
+                ctors: vec![t_mk],
+                nested: nested_flag,
+                recursive: false,
+                reflexive: false,
+                all: vec![t_n],
+            };
+            let ctor = Ctor {
+                d: Decl {
+                    name: t_mk,
+                    params: vec![],
+                    ty: ctor_ty,
+                    kind: Kind::Axiom,
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                },
+                induct: t_n,
+                index: 0,
+                params: np,
+                fields: 1,
+            };
+            (vec![ind], vec![ctor])
+        };
+
+        // Ordinary recursive inductive with `Box α` (mentions param, not `T`) and direct `T α` field -> false.
+        let t_b2 = input.t.app(t_c, b2);
+        let ord_2 = input.t.node(Node::Pi(t_b1, t_b2));
+        let ord_1 = input.t.node(Node::Pi(box_b0, ord_2));
+        let ord_ctor_ty = input.t.node(Node::Pi(type0, ord_1));
+        let (inds, ctors) = make_block(box_ty, 1, 0, ord_ctor_ty);
+        assert!(!may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+
+        // Nested in 1-param container `Box (T α)` -> true.
+        let box_t = input.t.app(box_c, t_b0);
+        let nested_box_inner = input.t.node(Node::Pi(box_t, t_b1));
+        let nested_box_ty = input.t.node(Node::Pi(type0, nested_box_inner));
+        let (inds, ctors) = make_block(box_ty, 1, 0, nested_box_ty);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+
+        // Nested in first or second param of 2-param container `Pair (T α) α` and `Pair α (T α)` -> true.
+        let pair_first = input.t.apps(pair_c, &[t_b0, b0]);
+        let ctor_first_inner = input.t.node(Node::Pi(pair_first, t_b1));
+        let ctor_first = input.t.node(Node::Pi(type0, ctor_first_inner));
+        let (inds, ctors) = make_block(box_ty, 1, 0, ctor_first);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+
+        let pair_second = input.t.apps(pair_c, &[b0, t_b0]);
+        let ctor_second_inner = input.t.node(Node::Pi(pair_second, t_b1));
+        let ctor_second = input.t.node(Node::Pi(type0, ctor_second_inner));
+        let (inds, ctors) = make_block(box_ty, 1, 0, ctor_second);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+
+        // Insufficient syntactic `pi_arity` on `inds[0]` or `ctor` -> true (fall back to `Nested`).
+        let (inds, ctors) = make_block(prop, 1, 0, ord_ctor_ty);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+        let (inds, ctors) = make_block(box_ty, 1, 0, t_c);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Generated));
+
+        // Export with mismatched `nested != 0` -> true (fall back to `Nested`).
+        let (inds, ctors) = make_block(box_ty, 1, 1, ord_ctor_ty);
+        assert!(may_have_nested(&input, &inds, &ctors, &BlockRecords::Export(vec![])));
+    }
+
+    #[test]
+    fn dependencies_check_resolves_direct_transitive_and_rejects_outside() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let prop = input.t.node(Node::Sort(0));
+        let l1 = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(l1));
+
+        // Declare `Leaf : Prop`, `Mid : Prop := Leaf`, `Outside : Prop`.
+        let leaf = input.env.name("Leaf");
+        let mid = input.env.name("Mid");
+        let outside = input.env.name("Outside");
+        for n in [leaf, outside] {
+            input
+                .declare(Declaration::Axiom {
+                    signature: Signature { name: n, params: vec![], ty: prop },
+                    unsafe_: false,
+                })
+                .unwrap();
+        }
+        let leaf_c = input.t.constant(leaf, &[]);
+        let mid_c = input.t.constant(mid, &[]);
+        let outside_c = input.t.constant(outside, &[]);
+        input
+            .declare(Declaration::Definition {
+                signature: Signature { name: mid, params: vec![], ty: prop },
+                value: leaf_c,
+                hints: crate::env::Hints::Abbrev,
+                safety: crate::declaration::Safety::Safe,
+            })
+            .and_then(|()| input.flush())
+            .unwrap();
+
+        // Declare inductive `D : Type` with ctor `D.mk : Mid -> D`.
+        let d_n = input.env.name("D");
+        let d_mk = input.env.str_name(d_n, "mk");
+        let d_rec = input.env.str_name(d_n, "rec");
+        let d_c = input.t.constant(d_n, &[]);
+        let mk_ty = input.t.node(Node::Pi(mid_c, d_c));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: d_n, params: vec![], ty: type0 },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: d_mk, params: vec![], ty: mk_ty },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .and_then(|()| input.flush())
+            .unwrap();
+
+        let ind = Ind {
+            d: input.env.get(d_n).unwrap().clone(),
+            params: 0,
+            indices: 0,
+            ctors: vec![d_mk],
+            nested: 0,
+            recursive: false,
+            reflexive: false,
+            all: vec![d_n],
+        };
+        let ctor = Ctor {
+            d: input.env.get(d_mk).unwrap().clone(),
+            induct: d_n,
+            index: 0,
+            params: 0,
+            fields: 1,
+        };
+        let known = input.context().known();
+        let make_rec = |ty: Expr| Decl {
+            name: d_rec,
+            params: vec![],
+            ty,
+            kind: Kind::Recursor {
+                params: 0,
+                indices: 0,
+                motives: 1,
+                minors: 1,
+                rules: vec![],
+                k: false,
+                induct: d_n,
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        };
+
+        // Resolves purely at block names (`D`).
+        dependencies::check(&input, known, &[ind.clone()], &[ctor.clone()], &[make_rec(d_c)]).unwrap();
+        // Resolves at direct dependency (`Mid`) without needing transitive expansion.
+        dependencies::check(&input, known, &[ind.clone()], &[ctor.clone()], &[make_rec(mid_c)]).unwrap();
+        // Resolves at transitive dependency (`Leaf`, reachable via `Mid`'s value).
+        dependencies::check(&input, known, &[ind.clone()], &[ctor.clone()], &[make_rec(leaf_c)]).unwrap();
+        // Rejects `Outside` outside the block dependency closure.
+        let err = dependencies::check(&input, known, &[ind], &[ctor], &[make_rec(outside_c)])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Outside") && err.contains("outside its block dependency closure"), "{err}");
     }
 }
