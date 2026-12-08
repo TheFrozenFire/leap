@@ -3705,13 +3705,6 @@ pub(crate) fn install_module_entries<C: Core>(
             }
             content = *h.finalize().as_bytes();
         }
-        if env::can_zygote_pack(&meta.rt)
-            && entries_immutable != Some(false)
-            && let Some(region) = env::zygote_pack_append(&artifact.file, offset, len, &entries_hash)
-        {
-            env::install_module_entries(&mut meta.rt, module, region, content, true, pending_cold, has_cold_split, pending_ir);
-            return Ok(());
-        }
         let pending_entries = env::PendingModuleEntries {
             path: artifact.path.clone(),
             offset,

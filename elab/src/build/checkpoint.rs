@@ -774,7 +774,7 @@ impl<'a> Zygote<'a> {
         }
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &fresh_learned, &slots);
         self.prepared_since_ir_release += prepared;
-        if self.prepared_since_ir_release >= 256 {
+        if self.prepared_since_ir_release >= 64 {
             self.prepared_since_ir_release = 0;
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
         }

@@ -291,7 +291,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
 pub(in crate::elab::lean_meta) fn plan_build_warm_layers<C: Core>(
     rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32],
 ) {
-    const MAX_BUILD_LAYERS: usize = 6;
+    const MAX_BUILD_LAYERS: usize = 4;
     if targets.len() < 32 {
         return;
     }
