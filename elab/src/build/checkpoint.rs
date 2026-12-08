@@ -591,7 +591,7 @@ impl<'a> Zygote<'a> {
             if install == Install::Installed {
                 let m = &self.layout.names[k];
                 // Its parser entries, read once here for the processes forked next.
-                let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+                let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
                 let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
                 self.cx.ps.compile_module(&mut src, &self.cx.export, m);
                 let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
@@ -732,7 +732,7 @@ impl<'a> Zygote<'a> {
             let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "parsers")) else { continue };
             if !self.parser_reports.insert(m.to_string()) { continue; }
             let report = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
             let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
             read += self.cx.ps.read_reported(&mut src, &report);
         }

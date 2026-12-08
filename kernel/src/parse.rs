@@ -259,7 +259,7 @@ const CHECKED_UNOWNED: u32 = u32::MAX - 2;
 #[derive(Default)]
 struct StreamMemo {
     /// Flat per-expression universe-parameter mask id during monotonic whole-stream import.
-    param_ok: Vec<u8>,
+    param_ok: Vec<u16>,
     /// Packed 1-bit-per-node dependency-checked bitset. Bit `e` is set only when every
     /// `Const` and `Proj` typeName under node `e` is installed in the environment and every
     /// `Nat` or `Str` literal under `e` has passed its literal-support check. Because
@@ -360,12 +360,12 @@ pub struct Input {
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
     level_param_ids: FxHashMap<Name, u8>,
-    level_masks: NodeMemo<Option<u64>>,
-    param_mask_table: Vec<u64>,
-    param_mask_ids: FxHashMap<u64, u8>,
-    expr_param_ok: NodeMemo<u8>,
+    level_masks: NodeMemo<Option<u128>>,
+    param_mask_table: Vec<u128>,
+    param_mask_ids: FxHashMap<u128, u16>,
+    expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u8)>,
+    param_marked: Vec<(Expr, u16)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -543,7 +543,7 @@ impl Input {
     /// The number of interned expressions and universe levels.
     #[inline]
     pub fn term_counts(&self) -> (usize, usize) {
-        self.t.checkpoint()
+        (self.t.node_len(), self.t.u.levels.len())
     }
     /// The number of declaration groups submitted.
     #[inline]
@@ -752,18 +752,19 @@ impl Input {
                 self.exprs.len(),
                 self.exprs.sparse.len()
             );
+            let (packed_alloc, side_alloc) = self.t.allocation_counts();
             eprintln!(
-                "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
-                self.t.nodes.len(),
+                "interned objects: nodes {}, levels {}, names {}, declarations {}; packed bytes {}",
+                self.t.node_len(),
                 self.t.u.levels.len(),
                 self.env.names().len(),
                 self.env.decls().len(),
-                std::mem::size_of::<Node>()
+                std::mem::size_of::<crate::term::PackedNode>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, metadata {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
-                self.t.nodes.allocation_counts(),
-                self.t.meta.allocation_counts(),
+                "arena capacities (base / private): packed {:?}, side {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
+                packed_alloc,
+                side_alloc,
                 self.t.hints.heads.allocation_counts(),
                 self.t.hints.previous.allocation_counts()
             );
@@ -806,13 +807,13 @@ impl Input {
         if let Some(v) = self.commit_term(record)? {
             // The record's scratch expressions go and its levels stay: the rows it installs keep levels it interned
             // (an inductive's result and index levels), and terms of the export's own records.
-            let (nodes, _) = self.t.checkpoint();
+            let cp = self.t.checkpoint();
             self.env.log_writes();
             let r = self.record(v);
             let written = self.env.take_writes();
             r?;
-            self.t.rewind_nodes(nodes);
-            self.check_kept_handles(&written, nodes);
+            self.t.rewind_nodes(cp.storage);
+            self.check_kept_handles(&written, cp.storage.packed);
         }
         Ok(())
     }
@@ -1613,12 +1614,12 @@ impl Input {
         }
     }
 
-    fn level_param_bit(&mut self, name: Name) -> Option<u64> {
+    fn level_param_bit(&mut self, name: Name) -> Option<u128> {
         level_param_bit_in(&mut self.level_param_ids, name)
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
-        let mut decl_mask = 0u64;
+        let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
                 return crate::inductive::params_within(&self.t, root, params);
@@ -1627,8 +1628,8 @@ impl Input {
         }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
-        } else if self.param_mask_table.len() < 256 {
-            let id = self.param_mask_table.len() as u8;
+        } else if self.param_mask_table.len() < 65_536 {
+            let id = self.param_mask_table.len() as u16;
             self.param_mask_table.push(decl_mask);
             self.param_mask_ids.insert(decl_mask, id);
             id
@@ -1676,7 +1677,7 @@ impl Input {
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
-                            if lm & (1u64 << 63) != 0 {
+                            if lm & LEVEL_MASK_OVERFLOW != 0 {
                                 overflow = true;
                                 break 'walk;
                             }
@@ -1763,7 +1764,7 @@ impl Input {
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
-                    if lm & (1u64 << 63) != 0 {
+                    if lm & LEVEL_MASK_OVERFLOW != 0 {
                         overflow = true;
                         break;
                     }
@@ -2589,15 +2590,18 @@ struct Batch {
     store_budget: usize,
 }
 
+/// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
+const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
+
 /// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
 /// (then the first is `true`): the outcome of the first level that decides.
 fn check_level_masks(
-    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u64,
+    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
 ) -> (bool, bool) {
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
-        if lm & (1u64 << 63) != 0 {
+        if lm & LEVEL_MASK_OVERFLOW != 0 {
             return (true, true);
         }
         if lm & !decl_mask != 0 {
@@ -2609,23 +2613,23 @@ fn check_level_masks(
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
-/// once 63 are given.
-fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u64> {
+/// once 127 are given.
+fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u128> {
     if let Some(&bit) = ids.get(&name) {
-        return Some(1u64 << bit);
+        return Some(1u128 << bit);
     }
     let next = ids.len();
-    if next >= 63 {
+    if next >= 127 {
         return None;
     }
     let bit = next as u8;
     ids.insert(name, bit);
-    Some(1u64 << bit)
+    Some(1u128 << bit)
 }
 
-/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 63: one without a bit), memoized
+/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 127: one without a bit), memoized
 /// in `masks` for `l` and the levels it is made of, and for no other level.
-fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u64 {
+fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u128 {
     masks.cover(levels.len());
     if let Some(mask) = masks.get(l as usize) {
         return mask;
@@ -2638,7 +2642,7 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
         }
         let mask = match levels[x as usize] {
             Univ::Zero => Some(0),
-            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(1u64 << 63)),
+            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(LEVEL_MASK_OVERFLOW)),
             Univ::Succ(a) => {
                 let ma = masks.get(a as usize);
                 if ma.is_none() {
@@ -2997,7 +3001,7 @@ fn worker_loop(
     jobs: &[Job],
     order: &[usize],
     ranges: &mut impl Ranges,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     progress: &mut Progress,
     covered: &mut Coverage,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
@@ -3027,7 +3031,7 @@ struct WorkerState<'a, R> {
     env: &'a Environment,
     jobs: &'a [Job],
     order: &'a [usize],
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
@@ -3088,7 +3092,7 @@ fn check_positions(
     order: &[usize],
     (start, end): (usize, usize),
     covered: &mut Coverage,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let mut position = start;
@@ -3112,7 +3116,7 @@ fn check_one(
     env: &Environment,
     store: Store,
     job: &Job,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     let (mut t, mut store, r) = check_job(t, env, store, job);
@@ -3166,7 +3170,7 @@ struct RecheckState<'a> {
     batch: &'a Batch,
     seen: &'a [bool],
     before: usize,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// The cold re-check, run under [`catch_worker`]: check again, in submission order, each job before `before` that no
@@ -3330,6 +3334,59 @@ mod tests {
         let sort_succ_u = input.t.node(Node::Sort(succ_u));
         assert!(axiom(&mut input, "u_in", vec![u], sort_succ_u).is_ok());
         refused(&mut input, "u_out", vec![w], sort_succ_u);
+    }
+
+    #[test]
+    fn universe_masks_handle_127_params_over_256_subsets_and_overflow_fallback() {
+        use crate::declaration::{Declaration, Signature};
+        let mut input = input_with(1);
+        let params: Vec<Name> = (0..130).map(|i| input.env.name(&format!("up_{i}"))).collect();
+        let sorts: Vec<Expr> = params
+            .iter()
+            .map(|&p| {
+                let l = input.t.level(Univ::Param(p));
+                input.t.node(Node::Sort(l))
+            })
+            .collect();
+        // Exercise >256 distinct subsets within the 127-bit mask capacity.
+        for mask in 1u32..=270 {
+            let mut ps = Vec::new();
+            let mut ty = sorts[0];
+            for bit in 0..9 {
+                if (mask & (1 << bit)) != 0 {
+                    ps.push(params[bit]);
+                    ty = sorts[bit];
+                }
+            }
+            let name = input.env.name(&format!("sub_{mask}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: ps, ty }, unsafe_: false })
+                .unwrap();
+        }
+        assert!(input.param_mask_table.len() > 256);
+        // Exercise parameters 64..127 (inside u128 mask) and 127..130 (overflow fallback to inductive::params_within).
+        for i in 9..130 {
+            let name = input.env.name(&format!("p_{i}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: vec![params[i]], ty: sorts[i] }, unsafe_: false })
+                .unwrap();
+        }
+        assert_eq!(input.level_param_ids.len(), 127);
+        // Overflowed parameter (index 129) must still be rejected when not declared in `params`:
+        // both when `params` itself contains an overflowed name (early fallback) and when all
+        // declared `params` fit in `0..127` (exercising the `LEVEL_MASK_OVERFLOW` walk branch).
+        let cp = input.checkpoint().unwrap();
+        let bad = input.env.name("bad_overflow");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad, params: vec![params[128]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
+        let cp = input.checkpoint().unwrap();
+        let bad_walk = input.env.name("bad_overflow_walk");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
     }
 
     /// The axiom `name : ty`.
@@ -3513,7 +3570,7 @@ mod tests {
         assert_eq!(store.recorded_verdicts().get(&add), Some(&true));
         // An engine.
         let env = Environment::new();
-        let engine = crate::nbe::Engine::new(Terms::new(), None, None, &env, &with_string, recorded(&without_string), vec![], false, false);
+        let engine = crate::nbe::Engine::new(Terms::new(), None, &env, &with_string, recorded(&without_string), vec![], false, false);
         let (_, store) = engine.into_parts();
         assert!(store.recorded_verdicts().is_empty());
         // The pooled stores and the base.
@@ -4161,8 +4218,10 @@ mod tests {
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
             ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
             ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
-            ("scope_backend.rs", "fork_leased", "fork_leased", 5), ("scope_backend.rs", "retire", "retire", 5),
-            ("term.rs", "fork_leased", "fork_leased", 4), ("term.rs", "frozen", "shared_base", 2),
+            ("scope_backend.rs", "fork_leased", "fork_leased", 10),
+            ("scope_backend.rs", "frozen_bases", "shared_base", 2),
+            ("scope_backend.rs", "retire", "retire", 10),
+            ("term.rs", "fork_leased", "fork_leased", 4),
             ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
             ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
@@ -4392,7 +4451,7 @@ mod tests {
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            fork, Some(frozen.nodes()), Some(frozen.meta()),
+            fork, Some(&frozen),
             &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
@@ -4424,7 +4483,7 @@ mod tests {
     #[should_panic(expected = "the row of A holds a term or level its record's rewind discards")]
     fn a_written_row_naming_a_discarded_term_fails_the_kept_handle_check() {
         let mut input = Input::new(NonZeroUsize::MIN);
-        let (nodes, _) = input.t.checkpoint();
+        let nodes = input.t.node_len();
         let five = (0..5).fold(0, |l, _| input.t.succ(l));
         let ty = input.t.node(Node::Sort(five));
         let a = input.env.name("A");

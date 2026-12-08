@@ -117,7 +117,7 @@ impl<T> Obj<T> {
     /// The constructor itself when exclusive, else a copy sharing its fields.
     #[inline(always)]
     pub(crate) fn unshared_obj(self) -> Obj<T> {
-        unsafe { self.erase().unshared().cast() }
+        self.unshared()
     }
     /// Replace object field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
@@ -157,8 +157,7 @@ impl<T> Obj<Array<T>> {
     /// field holds while its array is rebuilt.
     #[inline(always)]
     pub fn empty() -> Obj<Array<T>> {
-        // SAFETY: the literal is persistent, so the handle owns no count, and an empty array is an `Array T`.
-        unsafe { Persistent::empty_array().get().to_owned().cast() }
+        Obj::empty_array()
     }
     /// Replace element `i` of the array, made exclusive, by `v`, giving back the old value.
     #[inline]
@@ -206,8 +205,7 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {
-        // SAFETY: a typed `Array<T>` header holds its element count.
-        unsafe { array_size(std::ptr::with_exposed_provenance_mut(self.addr())) }
+        self.erase().array_size()
     }
     #[inline(always)]
     pub fn is_empty(self) -> bool {
@@ -225,7 +223,7 @@ impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     fn at(self, i: usize) -> Ref<'a, T> {
         // SAFETY: an in-bounds element of the typed array, a `T` it holds while borrowed.
-        unsafe { Ref::from_word(array_get(std::ptr::with_exposed_provenance_mut(self.addr()), i) as u64).cast() }
+        unsafe { self.erase().array_get(i).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -280,18 +278,15 @@ impl<'a> Ref<'a> {
 impl<'a> ClosureView<'a> {
     /// The function's index in the runtime's function table.
     pub fn fun_id(self) -> u32 {
-        // SAFETY: a closure's header.
-        unsafe { closure_fun(std::ptr::with_exposed_provenance_mut(self.0.addr())) as u32 }
+        self.0.closure_info().expect("a closure").0
     }
     /// How many arguments the function takes.
     pub fn arity(self) -> usize {
-        // SAFETY: a closure's header.
-        unsafe { closure_arity(std::ptr::with_exposed_provenance_mut(self.0.addr())) }
+        self.0.closure_info().expect("a closure").1
     }
     /// How many of them the closure holds.
     pub fn fixed(self) -> usize {
-        // SAFETY: a closure's header.
-        unsafe { closure_fixed(std::ptr::with_exposed_provenance_mut(self.0.addr())) }
+        self.0.closure_info().expect("a closure").2
     }
     /// Its `i`th held argument, borrowed with the closure.
     pub fn arg(self, i: usize) -> Option<Ref<'a>> {
@@ -330,7 +325,7 @@ impl<'a> Ref<'a, Nat> {
     pub fn to_u64_wrapping(self) -> u64 {
         match self.small() {
             Some(value) => value as u64,
-            None => unsafe { mpz_low_u64(std::ptr::with_exposed_provenance_mut(self.addr())) },
+            None => self.erase().mpz_low_u64(),
         }
     }
 
@@ -339,7 +334,7 @@ impl<'a> Ref<'a, Nat> {
     pub fn to_machine<T: TryFrom<u64>>(self) -> Option<T> {
         let value = match self.small() {
             Some(value) => value as u64,
-            None => unsafe { mpz_to_u64(std::ptr::with_exposed_provenance_mut(self.addr())) }?,
+            None => self.erase().mpz_to_u64()?,
         };
         T::try_from(value).ok()
     }
@@ -394,14 +389,12 @@ mod nat_tests {
 impl<'a> Ref<'a, Str> {
     #[inline(always)]
     pub fn as_str(self) -> &'a str {
-        // SAFETY: a typed `Str` holds valid UTF-8 bytes alive while borrowed.
-        unsafe { str_ref(std::ptr::with_exposed_provenance_mut(self.addr())) }
+        self.erase().str()
     }
     /// The string's bytes, without the terminator.
     #[inline(always)]
     pub fn bytes(self) -> &'a [u8] {
-        // SAFETY: a typed `Str` holds its bytes alive while borrowed.
-        unsafe { str_bytes(std::ptr::with_exposed_provenance_mut(self.addr())) }
+        self.erase().bytes()
     }
 }
 
@@ -424,14 +417,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
     #[inline(always)]
     pub fn get_owned(self) -> Obj<T> {
         // SAFETY: a `StRef<T>` cell holds values of type `T`.
-        unsafe { Obj::from_word(read_ref(std::ptr::with_exposed_provenance_mut(self.addr()), false) as u64).cast() }
+        unsafe { self.erase().read_ref_cell(false).cast() }
     }
 
     /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         // SAFETY: a local `StRef<T>` cell holds values of type `T`.
-        unsafe { Ref::from_word(*cell_val(std::ptr::with_exposed_provenance_mut(self.addr())) as u64).cast() }
+        unsafe { self.erase().local_ref_borrow().cast() }
     }
 
     /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).
@@ -490,16 +483,14 @@ impl<'a, T> Ref<'a, StRef<T>> {
 impl<T> Obj<StRef<T>> {
     /// A new cell holding `v`, of no native context: the cells host code makes for Lean code's own state.
     pub fn unattached(v: Obj<T>) -> Self {
-        // SAFETY: a new `REF` cell holding a `T`.
-        unsafe { Obj::new_cell(v.erase()).cast() }
+        Obj::st_ref_unattached(v)
     }
 }
 
 impl<H: Host> Rt<H> {
     /// A new cell holding `v`, in the host's current cell context (`ST.Ref.mk`).
     pub fn new_ref<T>(&mut self, v: Obj<T>) -> Obj<StRef<T>> {
-        // SAFETY: a new `REF` cell holding a `T`.
-        unsafe { crate::prims::sys::cell(self, REF, v.erase(), Obj::scalar(0)).cast() }
+        Obj::st_ref_in(v, *H::cell_context(self))
     }
 }
 
@@ -528,13 +519,13 @@ impl<E, S, T> Obj<crate::views::EstOut<E, S, T>> {
             let field = cell.replace(0, Obj::scalar(0));
             if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
         } else {
-            let field = if tag == 0 {
-                self.borrow().ok().expect("ok result").to_owned().erase()
+            let result = if tag == 0 {
+                Ok(self.borrow().ok().expect("ok result").to_owned())
             } else {
-                self.borrow().error().expect("error result").to_owned()
+                Err(self.borrow().error().expect("error result").to_owned())
             };
             drop(self);
-            if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
+            result
         }
     }
     /// An `error` result, as a result of an action of any value.
@@ -547,16 +538,16 @@ impl<E, S, T> Obj<crate::views::EstOut<E, S, T>> {
 
 impl<T> Obj<Opt<T>> {
     pub fn none() -> Self {
-        unsafe { Obj::scalar(0).cast() }
+        Obj::opt_none()
     }
     pub fn some(v: Obj<T>) -> Self {
-        unsafe { Obj::ctor(1, [v.erase()], 0).cast() }
+        Obj::opt_some(v)
     }
 }
 
 impl<A, B> Obj<Prod<A, B>> {
     pub fn pair(a: Obj<A>, b: Obj<B>) -> Self {
-        unsafe { Obj::ctor(0, [a.erase(), b.erase()], 0).cast() }
+        Obj::pair_typed(a, b)
     }
 
     /// The exclusive pair cell, sharing its fields only when this pair was shared.
@@ -585,25 +576,32 @@ impl<A, B> ProdMut<A, B> {
 
 impl<T> Obj<List<T>> {
     pub fn list_of(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Self {
-        unsafe { Obj::list(items.map(Obj::erase)).cast() }
+        Obj::list_typed(items)
     }
     /// `head :: tail`.
     pub fn cons(head: Obj<T>, tail: Self) -> Self {
-        unsafe { Obj::ctor(1, [head.erase(), tail.erase()], 0).cast() }
+        Obj::cons_typed(head, tail)
     }
 }
 
 impl Obj<Nat> {
     pub fn small(n: usize) -> Self {
         assert!(n <= usize::MAX >> 1, "a small natural number");
-        unsafe { Obj::scalar(n).cast() }
+        Obj::scalar(n).downcast().expect("a small Nat")
     }
     /// A total `Nat` conversion; values above the scalar range use an mpz object.
     pub fn of_u64(n: u64) -> Self {
-        unsafe { Obj::from_word(crate::prims::num::mk_nat_u64(n) as u64).cast() }
+        if n <= crate::prims::num::MAX_SMALL_NAT {
+            Self::small(n as usize)
+        } else {
+            Obj::big_int(num_bigint::BigInt::from(n)).downcast().expect("a Nat")
+        }
     }
     pub fn of_big(n: num_bigint::BigInt) -> Self {
-        unsafe { Obj::from_word(crate::prims::num::mk_nat(n) as u64).cast() }
+        match num_traits::ToPrimitive::to_u64(&n) {
+            Some(x) if x <= crate::prims::num::MAX_SMALL_NAT => Self::small(x as usize),
+            _ => Obj::big_int(n).downcast().expect("a Nat"),
+        }
     }
 }
 
@@ -654,7 +652,7 @@ impl<'a> Ref<'a, crate::views::Name> {
 
 impl Obj<Bool> {
     pub fn bool_of(b: bool) -> Self {
-        unsafe { Obj::scalar(b as usize).cast() }
+        Obj::scalar(b as usize).downcast().expect("a Bool")
     }
 }
 
@@ -667,7 +665,7 @@ impl<'a> Ref<'a, Bool> {
 
 impl Obj<Str> {
     pub fn string_of(s: &str) -> Self {
-        unsafe { Obj::string(s).cast() }
+        Obj::string(s).downcast().expect("a Str")
     }
 }
 
