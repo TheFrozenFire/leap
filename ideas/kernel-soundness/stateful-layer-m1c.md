@@ -578,6 +578,12 @@ def OpenTermH.isWhnfShape {Hd : Type} : OpenTermH Hd → Bool
   | .pi _ _ | .sort _ | .free _ | .bound _ | .lam _ _ | .natLit _ | .strLit _ => true
   | _ => false
 
+/-- Built from `.pi`, `.sort` and variables alone. -/
+def OpenTermH.Simple {Hd : Type} : OpenTermH Hd → Prop
+  | .bound _ | .free _ | .sort _ => True
+  | .pi d b => d.Simple ∧ b.Simple
+  | _ => False
+
 /-- Syntactic opening of a former type's telescope: a `Π` is peeled keeping any `Simple` domain
 unchanged (non-simple domains may have gadgets stripped by `unannotated` or convert up to `defeq`,
 certified by `FormerReadsT`); any non-WHNF-shape term may be replaced by its `Checker::whnf` reduct. -/
