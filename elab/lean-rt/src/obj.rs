@@ -3494,16 +3494,16 @@ impl ExternalEntry {
     pub fn retire_if_used(mut self, kind: usize) -> Option<Self> {
         if self.is_unused() {
             for f in self.fields {
-                if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
+                if !f.is_null() { drop(Obj::<Any>(f, std::marker::PhantomData)); }
             }
             if let Some(prior) = self.prior.take() {
                 for f in *prior {
-                    if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
+                    if !f.is_null() { drop(Obj::<Any>(f, std::marker::PhantomData)); }
                 }
             }
             let o = self.ptr();
             std::mem::forget(self);
-            drop(Obj(o, std::marker::PhantomData));
+            drop(Obj::<Any>(o, std::marker::PhantomData));
             return None;
         }
         self.retire(kind);
@@ -3528,18 +3528,18 @@ impl Drop for ExternalEntry {
         if self.is_unused() {
             // Sole reference: no other thread or Lean code holds `self.ptr()`, and freeing it does not read fields.
             for f in self.fields {
-                if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
+                if !f.is_null() { drop(Obj::<Any>(f, std::marker::PhantomData)); }
             }
             if let Some(prior) = self.prior.take() {
                 for f in *prior {
-                    if !f.is_null() { drop(Obj(f, std::marker::PhantomData)); }
+                    if !f.is_null() { drop(Obj::<Any>(f, std::marker::PhantomData)); }
                 }
             }
         } else {
             self.uncarry();
         }
         // Otherwise the fields stay: borrows of them may last as long as the object, which others hold.
-        drop(Obj(self.ptr(), std::marker::PhantomData));
+        drop(Obj::<Any>(self.ptr(), std::marker::PhantomData));
     }
 }
 
@@ -3573,7 +3573,7 @@ impl<'a> Ref<'a> {
             set_cell_context(self.0, ESCAPED_CONTEXT);
             for (slot, new) in [cell_val(self.0), cell_fun(self.0)].into_iter().zip([value, fun]) {
                 let old = std::mem::replace(&mut *slot, new.map_or(std::ptr::null_mut(), Obj::into_raw));
-                if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
+                if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
             }
         }
     }
@@ -3626,7 +3626,7 @@ impl<'a> Ref<'a> {
             let p = cell_val(self.0);
             let old = *p;
             *p = value.into_raw();
-            if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
+            if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
         }
     }
     /// Replace a full local `REF` cell's value, returning the previous reference.
@@ -3789,7 +3789,7 @@ impl<'a> Ref<'a> {
         match res {
             Ok(_) => TaskLocalPublish::Published,
             Err(current) if current == OBSERVED_PENDING_TASK => TaskLocalPublish::Observed(Obj(v, std::marker::PhantomData)),
-            Err(_) => { drop(Obj(v, std::marker::PhantomData)); TaskLocalPublish::AlreadyResolved }
+            Err(_) => { drop(Obj::<Any>(v, std::marker::PhantomData)); TaskLocalPublish::AlreadyResolved }
         }
     }
     /// Resolve a promise's result once; return whether a foreign scheduler must be woken, or `None` if resolved.
@@ -3806,7 +3806,7 @@ impl<'a> Ref<'a> {
                 }
             }
         };
-        if published.is_none() { drop(Obj(v, std::marker::PhantomData)); }
+        if published.is_none() { drop(Obj::<Any>(v, std::marker::PhantomData)); }
         published
     }
     /// Mark a local task's result as converted to a lasting host value.
@@ -3840,7 +3840,7 @@ impl<'a> Ref<'a> {
             assert!(slot.compare_exchange(old, v, Ordering::AcqRel, Ordering::Acquire).is_ok(), "an unpublished task has one writer");
             let flags = CONVERTED_TASK_RESULT | if stable { STABLE_TASK_RESULT } else { 0 };
             task_context(self.0).unwrap().fetch_or(flags, Ordering::Release);
-            drop(Obj(old, std::marker::PhantomData));
+            drop(Obj::<Any>(old, std::marker::PhantomData));
         }
     }
 }
@@ -3973,7 +3973,7 @@ impl Ref<'_> {
         // SAFETY: an unshared cell's value slot, written on its thread.
         unsafe {
             let old = std::mem::replace(&mut *cell_val(self.0), value.into_raw());
-            if !old.is_null() { drop(Obj(old, std::marker::PhantomData)); }
+            if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
         }
     }
     /// A cell's context (`set_cell_context`).
