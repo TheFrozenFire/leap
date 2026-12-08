@@ -1,4 +1,5 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+#![deny(unsafe_code)]
 pub mod ac;
 pub mod app;
 mod app_builder;
@@ -55,6 +56,7 @@ pub mod native_macros;
 pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
+#[allow(unsafe_code)]
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
@@ -3219,19 +3221,6 @@ impl<C: Core> Elab<C> {
 /// Return the pages of memory this process has freed to the system (mimalloc's `mi_collect(true)`), those of the
 /// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
 /// works on its pages, which a process that then mostly waits does not.
-fn allocator_ctl(after_fork: bool) {
-    unsafe extern "C" {
-        fn mi_collect(force: bool);
-        fn leap_allocator_after_fork();
-    }
-    // SAFETY: both FFI calls take no pointers; `mi_collect` releases unreferenced pages and
-    // `leap_allocator_after_fork` switches the forked child's default mimalloc heap so post-fork
-    // allocations do not CoW-dirty inherited template/zygote partial slabs.
-    unsafe {
-        if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
-    }
-}
+pub(crate) fn return_freed_memory() { crate::kernel::worker::collect_pages(); }
 
-pub(crate) fn return_freed_memory() { allocator_ctl(false); }
-
-pub(crate) fn allocator_after_fork() { allocator_ctl(true); }
+pub(crate) fn allocator_after_fork() { crate::kernel::worker::allocator_after_fork(); }

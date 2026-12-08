@@ -2,6 +2,7 @@
 //! typed constructors from the records' fields, for the meta layer's states of the extensions whose module states take
 //! the current module's records (`env::catch_up`) and for what the module exports. Lean code's records come with their
 //! entries (`newRecords`).
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use crate::core::Core;
@@ -528,7 +529,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
 fn carry_local<C: Core>(rt: &mut Rt<H<C>>, out: Obj<lean_rt::view::Prod<Any, Nat>>) -> R<()> {
     let out = out.borrow();
     let index = out.snd().small().ok_or_else(|| Trap("a local entry's extension index".into()))?;
-    super::env::carry(rt, out.fst().raw(), &[index])
+    super::env::carry(rt, super::env::Env::of(out.fst())?, &[index])
 }
 
 /// Apply a native simp entry to Lean's local extension state without appending a module record.
