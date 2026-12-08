@@ -1292,6 +1292,12 @@ impl<'v, 'a> View<'v, 'a> {
         self.t.str_literal_at(self.packed(e).a)
     }
 
+    #[cfg(test)]
+    #[inline(always)]
+    fn has_free(self, e: Expr) -> bool {
+        self.packed(e).has_free()
+    }
+
     #[inline(always)]
     fn free(self, e: Expr) -> u32 {
         self.t.free_from_packed(e, *self.packed(e))
