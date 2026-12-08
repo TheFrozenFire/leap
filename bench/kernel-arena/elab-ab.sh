@@ -5,15 +5,15 @@
 #   bench/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
-# into a per-side isolated LEAP_BUILD_CACHE):
+# into per-side isolated LEAP_BUILD_CACHE and HOME/.cache/leap directories):
 #   1. comppoly (41 modules): heavy kernel-check/memory modules (BF64.Basic, BF128Ghash certificate,
 #      Montgomery Native64x8) plus the 4 CompPoly guard modules.
 #   2. mathlib (29 modules): multi-domain Mathlib slice from bench/mathlib-slices/check-files.txt
 #      sitting directly above deps/comppoly (Algebra, Analysis/Complex, RingTheory, Topology).
 #
-# Per suite, runs one measured cold build per binary (capturing the cold dependency-snapshot / ingest path),
-# one short `--startup-only` warm-up pass so driver caches settle before round 1, and ROUNDS alternating
-# measured rounds. Each measured build records total user instructions (`perf stat -e instructions:u,task-clock`),
+# Per suite, runs one measured cold build per binary (capturing the cold dependency-snapshot / ingest /
+# cache-population path with symmetric empty caches per side), one unmeasured full warm build so two-stage
+# driver/learned caches settle before round 1, and ROUNDS alternating measured rounds. Each measured build records total user instructions (`perf stat -e instructions:u,task-clock`),
 # kernel check-phase instructions summed from per-module `status.jsonl` (`instructions.check`), cgroup peak
 # anonymous memory (`bench/cgroup-anon-peak.py`), kernel-worker peak PSS (max PSS of `name == "exe"` in
 # `memory-samples.jsonl`), peak RSS (`/usr/bin/time`), and wall time.
@@ -153,15 +153,17 @@ run_one() {
   fi
 
   local rc=0
+  local side_home="$work/home-$side"
   PEAK="$peak_out" SAMPLER="$sampler" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+    RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
     LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
-     perf stat -x, -e instructions:u,task-clock -o "$1" -- /usr/bin/time -f "TIME %e %M" -o "$2" "${@:3}"
+     perf stat -x, -e instructions:u,task-clock -o "$1" -- env HOME="$3" /usr/bin/time -f "TIME %e %M" -o "$2" "${@:4}"
      status=$?
      kill $sampler 2>/dev/null || true
      wait $sampler 2>/dev/null || true
-     exit $status' _ "$perf_out" "$time_out" "${cmd[@]}" \
+     exit $status' _ "$perf_out" "$time_out" "$side_home" "${cmd[@]}" \
     > "$log_out" 2>&1 || rc=$?
 
   echo "$rc" > "${prefix}.exit"
@@ -178,31 +180,17 @@ run_one() {
   rm -rf "$d"
 }
 
-# Build native lib & run one measured cold build per binary/suite into a per-side isolated
-# LEAP_BUILD_CACHE (preventing cache.rs's PROJECT retention keep:2 from evicting the other binary's
-# snapshots on alternating rounds, and capturing the cold dependency-snapshot / ingest path),
-# followed by a short `--startup-only` pass so all driver caches settle before measured round 1.
+# Build native lib & run one measured cold build + one unmeasured full warm build per binary/suite
+# into per-side isolated LEAP_BUILD_CACHE and HOME/.cache/leap directories (preventing cache.rs's
+# PROJECT retention keep:2 and shared ~/.cache/leap/{startup,region-packs,learned,native/precompiled}
+# from leaking across base/cand, and settling two-stage startup/learned caches before measured round 1).
 for side in base cand; do
-  mkdir -p "$work/cache-$side"
+  mkdir -p "$work/cache-$side" "$work/home-$side/.cache"
+  [ -d "$HOME/.elan" ] && ln -sfn "$HOME/.elan" "$work/home-$side/.elan"
   LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
   for suite in comppoly mathlib; do
     run_one "$suite" "$side" cold
-    warm2="$work/warm2-${suite}-${side}"
-    rm -rf "$warm2"
-    if [ "$suite" = comppoly ]; then
-      LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
-        taskset -c 0-7 "$work/bin/$side" build "$proj_checkout" "$deps" \
-          "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" \
-          "$s/parse/stock/comppoly/export.jsonl" "$warm2" --startup-only "${comppoly_modules[@]}" \
-          > "$out/warm2-${suite}-${side}.log" 2>&1
-    else
-      LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
-        taskset -c 0-7 "$work/bin/$side" build "$ml_inputs/source" "$deps" \
-          "$ml_inputs/modules" "$ml_inputs/meta" "$ml_inputs/parse.jsonl" "$warm2" \
-          --startup-only --lake-workspace "$proj_checkout" "${mathlib_modules[@]}" \
-          > "$out/warm2-${suite}-${side}.log" 2>&1
-    fi
-    rm -rf "$warm2"
+    run_one "$suite" "$side" warm
   done
 done
 
