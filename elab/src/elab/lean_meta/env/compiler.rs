@@ -11,14 +11,34 @@ struct Index {
 
 /// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
 #[derive(Default)]
-pub(super) struct Entries(FxHashMap<(usize, bool), Index>);
+pub(super) struct Entries {
+    by_array: FxHashMap<(usize, bool), Index>,
+    mod_key: Option<Name>,
+    by_mod: FxHashMap<(usize, usize), (Option<State>, Option<State>)>,
+}
 
 impl Entries {
+    pub(super) fn clear_module_cache(&mut self) {
+        self.mod_key = None;
+        self.by_mod.clear();
+    }
+
     fn find(&mut self, array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
-        if array.array_size() == 0 { return None; }
-        let index = self.0.entry((array.addr(), signature)).or_insert_with(|| {
+        let len = array.array_size();
+        if len == 0 { return None; }
+        if len <= 8 {
+            for i in 0..len {
+                let entry = array.array_get(i);
+                let sig = if signature { entry } else { entry.field(0) };
+                if lean_rt::name::name_quick_cmp(sig.field(0), name).is_eq() {
+                    return Some(entry.to_owned());
+                }
+            }
+            return None;
+        }
+        let index = self.by_array.entry((array.addr(), signature)).or_insert_with(|| {
             let mut names = NameMap::default();
-            for i in 0..array.array_size() {
+            for i in 0..len {
                 let entry = array.array_get(i);
                 let sig = if signature { entry } else { entry.field(0) };
                 names.insert(NameKey::from_any(sig.field(0)), i);
@@ -51,10 +71,29 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let imported_entry = |rt: &mut Rt<H<C>>| -> R<Obj> {
         if let Some(module) = lean_module_idx(rt, name)? {
             let current = rt.elab().module;
-            let found = if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
-                ir_arr
-                    .and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig))
-                    .or_else(|| exp_arr.and_then(|arr| rt.host.exts.compiler_entries.find(arr, name, sig)))
+            let ei = ext_idx(env_ext);
+            if rt.host.exts.compiler_entries.mod_key != Some(current) {
+                rt.host.exts.compiler_entries.by_mod.clear();
+                rt.host.exts.compiler_entries.mod_key = Some(current);
+            }
+            let cached = rt.host.exts.compiler_entries.by_mod.get(&(ei, module)).cloned();
+            let pair = if let Some(pair) = cached {
+                Some(pair)
+            } else if let Some((ir_arr, exp_arr)) = single_module_imported_entries(rt, current, env_ext, module)? {
+                let dedup_exp = match (ir_arr, exp_arr) {
+                    (Some(a), Some(b)) if a.same(b) => None,
+                    (_, b) => b,
+                };
+                let pair = (ir_arr.map(State::of), dedup_exp.map(State::of));
+                rt.host.exts.compiler_entries.by_mod.insert((ei, module), pair.clone());
+                Some(pair)
+            } else {
+                None
+            };
+            let found = if let Some((ir_arr, exp_arr)) = pair {
+                ir_arr.as_ref()
+                    .and_then(|arr| rt.host.exts.compiler_entries.find(arr.ref_handle(), name, sig))
+                    .or_else(|| exp_arr.as_ref().and_then(|arr| rt.host.exts.compiler_entries.find(arr.ref_handle(), name, sig)))
             } else {
                 let ir = ir_state(rt, current, env_ext)?;
                 match module_entry(rt, ir.ref_handle(), module, name, sig) {

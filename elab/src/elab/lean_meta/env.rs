@@ -6639,6 +6639,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.imported_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6717,6 +6718,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.imported_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.ir_states.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.server_states.clear();
@@ -6778,6 +6780,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.import_built = None;
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
     rt.host.exts.retired.clear();
     rt.host.exts.retired_views.clear();
     rt.host.exts.discarded.clear();
@@ -8886,6 +8889,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, nam
         let ei = ext_idx(ext.field(0));
         if rt.host.exts.decl_entries_mod != Some(module) {
             rt.host.exts.decl_entries_cache.clear();
+    rt.host.exts.compiler_entries.clear_module_cache();
             rt.host.exts.decl_entries_mod = Some(module);
         }
         if let Some(cached) = rt.host.exts.decl_entries_cache.get(&(ei, i)) {
