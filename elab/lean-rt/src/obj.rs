@@ -1078,34 +1078,6 @@ pub fn alloc_mpz(v: BigInt) -> O {
         o
     }
 }
-/// Read the whole value of a nonnegative, one-word big number without allocating.
-#[cold]
-pub(crate) unsafe fn mpz_to_u64(o: O) -> Option<u64> {
-    unsafe {
-        let p = o.cast::<u8>();
-        if (*o).other == MPZ_OURS {
-            return (*p.add(8).cast::<BigInt>()).to_u64();
-        }
-        // GMP stores the signed limb count at byte 12 and the limbs start at byte 24.
-        match *p.add(12).cast::<i32>() {
-            0 => Some(0),
-            1 => Some(*p.add(24).cast::<u64>()),
-            _ => None,
-        }
-    }
-}
-
-/// The low 64 bits of a nonnegative big number's value.
-#[cold]
-pub(crate) unsafe fn mpz_low_u64(o: O) -> u64 {
-    unsafe {
-        let p = o.cast::<u8>();
-        if (*o).other == MPZ_OURS {
-            return (*p.add(8).cast::<BigInt>()).iter_u64_digits().next().unwrap_or(0);
-        }
-        if *p.add(12).cast::<i32>() == 0 { 0 } else { *p.add(24).cast::<u64>() }
-    }
-}
 
 /// The value of a big number, from either layout.
 pub unsafe fn mpz_value(o: O) -> BigInt {
@@ -1215,6 +1187,11 @@ impl Obj {
     pub fn string(s: &str) -> Obj {
         Obj(mk_string(s), std::marker::PhantomData)
     }
+    /// A big-number object (`MPZ`) holding `v`.
+    #[inline(always)]
+    pub fn big_int(v: BigInt) -> Obj {
+        Obj(alloc_mpz(v), std::marker::PhantomData)
+    }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
         unsafe {
@@ -1303,18 +1280,6 @@ impl Obj {
             }
             Obj(c, std::marker::PhantomData)
         }
-    }
-    /// The constructor itself when exclusive, else a copy sharing its fields.
-    #[inline]
-    #[track_caller]
-    pub fn unshared(self) -> Obj {
-        if !self.borrow().is_ctor() { misuse("making a constructor exclusive", self.0); }
-        if self.is_exclusive() {
-            return self;
-        }
-        let copy = unsafe { copy_ctor(self.0) };
-        drop(self);
-        Obj(copy, std::marker::PhantomData)
     }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
@@ -1462,6 +1427,18 @@ impl<T> Obj<T> {
     #[inline(always)]
     pub fn is_exclusive(&self) -> bool {
         self.borrow().ref_count() == 1
+    }
+    /// The constructor itself when exclusive, else a copy sharing its fields.
+    #[inline]
+    #[track_caller]
+    pub fn unshared(self) -> Obj<T> {
+        if !self.borrow().erase().is_ctor() { misuse("making a constructor exclusive", self.0); }
+        if self.is_exclusive() {
+            return self;
+        }
+        let copy = unsafe { copy_ctor(self.0) };
+        drop(self);
+        Obj(copy, std::marker::PhantomData)
     }
     /// The same reference, its Lean type forgotten.
     #[inline(always)]
@@ -2679,13 +2656,10 @@ mod tests {
         check("array", || Obj::array([Obj::scalar(1), Obj::scalar(2), Obj::scalar(3)].into_iter()));
         check("string", || Obj::string("cell size"));
         check("closure", || Obj::closure(0, 3));
-        // SAFETY: each allocation is a fresh object with scalar fields, which the `Obj` owns.
-        unsafe {
-            check("scalar array", || Obj::from_raw(alloc_sarray(1, 0, 10)));
-            check("ref", || Obj::from_raw(alloc_cell(REF, bx(0), bx(0))));
-            check("thunk", || Obj::from_raw(alloc_cell(THUNK, bx(0), bx(0))));
-            check("big number", || Obj::from_raw(alloc_mpz(BigInt::from(1u128 << 100))));
-        }
+        check("scalar array", || Obj::<crate::containers::ByteArray>::empty_with_capacity(10).erase());
+        check("ref", || Obj::new_cell(Obj::scalar(0)));
+        check("thunk", || Obj::new_thunk_in(Obj::scalar(0), 0));
+        check("big number", || Obj::big_int(BigInt::from(1u128 << 100)));
     }
 
     #[test]
@@ -2693,38 +2667,32 @@ mod tests {
         let child = Obj::ctor(0, [], 0);
         let parent = Obj::ctor(0, [child.clone()], 0);
         let original = parent.clone();
-        let original_raw = original.borrow().raw();
-        let child_raw = child.borrow().raw();
+        let original_addr = original.borrow().addr();
         let copy = parent.unshared();
-        unsafe {
-            assert_eq!((*original_raw).rc, 1);
-            assert_eq!((*child_raw).rc, 3);
-        }
-        assert_ne!(copy.borrow().raw(), original_raw);
+        assert_eq!(original.borrow().ref_count(), 1);
+        assert_eq!(child.borrow().ref_count(), 3);
+        assert_ne!(copy.borrow().addr(), original_addr);
         assert!(copy.is_exclusive());
         drop(copy);
-        unsafe { assert_eq!((*child_raw).rc, 2) };
+        assert_eq!(child.borrow().ref_count(), 2);
         drop(original);
-        unsafe { assert_eq!((*child_raw).rc, 1) };
+        assert_eq!(child.borrow().ref_count(), 1);
     }
 
     #[test]
     fn borrowed_constructor_copy_keeps_the_source_count_and_owns_its_fields() {
         let child = Obj::ctor(0, [], 0);
         let parent = Obj::ctor(0, [child.clone()], 0);
-        let original_raw = parent.borrow().raw();
-        let child_raw = child.borrow().raw();
+        let original_addr = parent.borrow().addr();
         let copy = parent.borrow().copy_ctor();
-        unsafe {
-            assert_eq!((*original_raw).rc, 1);
-            assert_eq!((*child_raw).rc, 3);
-        }
-        assert_ne!(copy.borrow().raw(), original_raw);
+        assert_eq!(parent.borrow().ref_count(), 1);
+        assert_eq!(child.borrow().ref_count(), 3);
+        assert_ne!(copy.borrow().addr(), original_addr);
         assert!(copy.is_exclusive());
         drop(copy);
-        unsafe { assert_eq!((*child_raw).rc, 2) };
+        assert_eq!(child.borrow().ref_count(), 2);
         drop(parent);
-        unsafe { assert_eq!((*child_raw).rc, 1) };
+        assert_eq!(child.borrow().ref_count(), 1);
     }
 
     unsafe fn recycle(f: &mut Free, cell: O, bytes: usize) {
@@ -2737,67 +2705,46 @@ mod tests {
     #[cfg(not(feature = "rc-check"))]
     #[test]
     fn a_constructor_releases_fields_and_recycles_its_cell() {
+        let shared = Obj::ctor(0, [], 8);
+        let leaf = Obj::ctor(1, [], 0);
+        // A constructor whose fields outlive it: the shared one loses a reference, the scalar is untouched.
+        let direct = Obj::ctor(0, [shared.clone(), Obj::scalar(3)], 0);
+        drop(direct);
+        assert_eq!(shared.borrow().ref_count(), 1);
+        // One whose fields die with it: all three cells go back to their free lists.
+        let (shared_cell, leaf_cell) = (shared.borrow().addr(), leaf.borrow().addr());
+        let parent = Obj::ctor(0, [shared, leaf], 0);
+        let parent_cell = parent.borrow().addr();
+        drop(parent);
         unsafe {
-            let shared = alloc_ctor(0, 0, 8);
-            inc(shared);
-            let leaf = alloc_ctor(1, 0, 0);
-            // A constructor whose fields outlive it: the shared one loses a reference, the scalar is untouched.
-            let direct = alloc_ctor(0, 2, 0);
-            ctor_set(direct, 0, shared);
-            ctor_set(direct, 1, bx(3));
-            dec(direct);
-            assert_eq!(ref_count(shared), 1);
-            // One whose fields die with it: all three cells go back to their free lists.
-            let parent = alloc_ctor(0, 2, 0);
-            ctor_set(parent, 0, shared);
-            ctor_set(parent, 1, leaf);
-            let (shared_cell, leaf_cell, parent_cell) = (shared as *mut u8, leaf as *mut u8, parent as *mut u8);
-            dec(parent);
             let heads = small_lists().0;
-            assert_eq!(*heads.add(2), shared_cell);
-            assert_eq!(*heads.add(1), leaf_cell);
-            assert_eq!(*heads.add(3), parent_cell);
+            assert_eq!(*heads.add(2) as usize, shared_cell);
+            assert_eq!(*heads.add(1) as usize, leaf_cell);
+            assert_eq!(*heads.add(3) as usize, parent_cell);
         }
     }
 
     #[test]
     fn aliased_fields_release_each_reference_to_the_child() {
-        unsafe {
-            for n in [2, 7] {
-                for keep_child in [false, true] {
-                    for parent_tag in [0, CLOSURE, ARRAY] {
-                        let witness = alloc_ctor(0, 0, 0);
-                        inc(witness);
-                        let child = alloc_closure(0, 2, 1);
-                        *closure_args(child) = witness;
-                        inc_n(child, (n - 1) as u32 + u32::from(keep_child));
-
-                        let parent = match parent_tag {
-                            CLOSURE => {
-                                let p = alloc_closure(0, n as u16 + 1, n as u16);
-                                for i in 0..n { *closure_args(p).add(i) = child; }
-                                p
-                            }
-                            ARRAY => {
-                                let p = alloc_array(n, n);
-                                for i in 0..n { *array_data(p).add(i) = child; }
-                                p
-                            }
-                            _ => {
-                                let p = alloc_ctor(0, n, 0);
-                                for i in 0..n { ctor_set(p, i, child); }
-                                p
-                            }
-                        };
-                        dec(parent);
-                        if keep_child {
-                            assert_eq!(ref_count(child), 1);
-                            assert_eq!(ref_count(witness), 2);
-                            dec(child);
-                        }
-                        assert_eq!(ref_count(witness), 1);
-                        dec(witness);
+        for n in [2, 7] {
+            for keep_child in [false, true] {
+                for parent_tag in [0, CLOSURE, ARRAY] {
+                    let witness = Obj::ctor(0, [], 0);
+                    let child = Obj::closure_of(0, 2, vec![witness.clone()]);
+                    let parent = match parent_tag {
+                        CLOSURE => Obj::closure_of(0, n + 1, (0..n).map(|_| child.clone()).collect()),
+                        ARRAY => Obj::array((0..n).map(|_| child.clone())),
+                        _ => Obj::ctor_of(0, (0..n).map(|_| child.clone()), 0),
+                    };
+                    let kept = if keep_child { Some(child) } else { drop(child); None };
+                    drop(parent);
+                    if let Some(child) = kept {
+                        assert_eq!(child.borrow().ref_count(), 1);
+                        assert_eq!(witness.borrow().ref_count(), 2);
+                        drop(child);
                     }
+                    assert_eq!(witness.borrow().ref_count(), 1);
+                    drop(witness);
                 }
             }
         }
@@ -2806,25 +2753,23 @@ mod tests {
     #[cfg(not(feature = "rc-check"))]
     #[test]
     fn external_finalizers_release_owned_roots_while_other_children_are_pending() {
-        type Payload = (O, std::rc::Rc<std::cell::Cell<usize>>);
-        unsafe fn finalize(data: usize) {
-            let (root, count) = *unsafe { Box::from_raw(data as *mut Payload) };
-            count.set(count.get() + 1);
-            dec(root);
-        }
-        let count = std::rc::Rc::new(std::cell::Cell::new(0));
-        let mut root = bx(0);
-        unsafe {
-            for _ in 0..32 {
-                let pair = alloc_ctor(0, 2, 0);
-                for (index, child) in [bx(0), root].into_iter().enumerate() {
-                    let payload: Box<Payload> = Box::new((child, count.clone()));
-                    ctor_set(pair, index, alloc_external_owned(241, Box::into_raw(payload) as usize, finalize));
-                }
-                root = pair;
+        struct Payload(Obj, std::rc::Rc<std::cell::Cell<usize>>);
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                self.1.set(self.1.get() + 1);
             }
         }
-        dec(root);
+        impl crate::containers::ExternalKind for Payload {
+            const KIND: usize = 241;
+        }
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut root = Obj::scalar(0);
+        for _ in 0..32 {
+            let left = Obj::<crate::containers::External<Payload>>::new(Payload(Obj::scalar(0), count.clone())).erase();
+            let right = Obj::<crate::containers::External<Payload>>::new(Payload(root, count.clone())).erase();
+            root = Obj::ctor(0, [left, right], 0);
+        }
+        drop(root);
         assert_eq!(count.get(), 64);
     }
 
@@ -2911,24 +2856,18 @@ mod tests {
     #[cfg(feature = "heap-check")]
     #[test]
     fn freed_cells_keep_their_marks_through_reuse_and_chunk_release() {
-        unsafe {
-            let make = |i: usize| {
-                let o = alloc_ctor(0, i % 6, 8 * (i % 3));
-                for j in 0..i % 6 { ctor_set(o, j, bx(j)); }
-                o
-            };
-            let mut kept = Vec::new();
-            for round in 0..3 {
-                for i in 0..20_000 {
-                    let o = make(i);
-                    if i % 7 == 0 { kept.push(o) } else { dec(o) }
-                }
-                if round == 1 { FREE.with(|f| release_empty_chunks(&mut *f.get())); }
+        let make = |i: usize| Obj::ctor_of(0, (0..i % 6).map(Obj::scalar), 8 * (i % 3));
+        let mut kept = Vec::new();
+        for round in 0..3 {
+            for i in 0..20_000 {
+                let o = make(i);
+                if i % 7 == 0 { kept.push(o); }
             }
-            for o in kept { dec(o); }
-            FREE.with(|f| release_empty_chunks(&mut *f.get()));
-            for i in 0..20_000 { dec(make(i)); }
+            if round == 1 { FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) }); }
         }
+        drop(kept);
+        FREE.with(|f| unsafe { release_empty_chunks(&mut *f.get()) });
+        for i in 0..20_000 { drop(make(i)); }
     }
 
     #[test]
@@ -3015,100 +2954,89 @@ mod tests {
 
     #[test]
     fn marking_shares_a_graph_and_stops_at_persistent_and_shared_objects() {
-        unsafe {
-            let persistent = alloc_ctor(0, 0, 8);
-            mark_persistent(persistent);
-            // An object already shared, over a child left unshared so that a traversal past it would show.
-            let below = alloc_ctor(0, 0, 8);
-            let shared = alloc_ctor(0, 1, 0);
-            ctor_set(shared, 0, below);
-            (*shared).rc = -1;
-            let plain = alloc_ctor(0, 0, 8);
-            inc(plain);
-            let root = alloc_ctor(0, 3, 0);
-            ctor_set(root, 0, persistent);
-            ctor_set(root, 1, shared);
-            ctor_set(root, 2, plain);
-            mark_mt(root);
-            assert_eq!((ref_count(root), ref_count(plain), ref_count(persistent), ref_count(shared), ref_count(below)), (-1, -2, 0, -1, 1));
-            assert!(is_mt(root) && is_shared(root) && !is_exclusive(root));
-            inc(root);
-            assert_eq!(ref_count(root), -2);
-            dec(root);
-            assert_eq!(ref_count(root), -1);
-            dec(plain);
-            assert_eq!(ref_count(plain), -1);
-            // The last release frees the graph; `below` goes with `shared`.
-            dec(root);
-        }
+        let persistent = Obj::ctor(0, [], 8);
+        persistent.mark_persistent();
+        // An object already shared, over a child left unshared so that a traversal past it would show.
+        let below = Obj::ctor(0, [], 8);
+        let shared = Obj::ctor(0, [below], 0);
+        unsafe { (*shared.0).rc = -1; }
+        let plain = Obj::ctor(0, [], 8);
+        let root = Obj::ctor(0, [persistent, shared, plain.clone()], 0);
+        root.mark_mt();
+        let r = root.borrow();
+        let (p, s, pl) = (r.field(0), r.field(1), r.field(2));
+        assert_eq!((r.ref_count(), pl.ref_count(), p.ref_count(), s.ref_count(), s.field(0).ref_count()), (-1, -2, 0, -1, 1));
+        assert!(r.is_mt() && r.is_shared() && !root.is_exclusive());
+        let extra = root.clone();
+        assert_eq!(root.borrow().ref_count(), -2);
+        drop(extra);
+        assert_eq!(root.borrow().ref_count(), -1);
+        drop(plain);
+        assert_eq!(root.borrow().field(2).ref_count(), -1);
+        // The last release frees the graph; `below` goes with `shared`.
+        drop(root);
     }
 
     #[test]
     fn marking_a_promise_keeps_its_pending_task_shared() {
-        unsafe {
-            let task = alloc_cell(TASK, std::ptr::null_mut(), bx(0));
-            (*task).rc = -1;
-            let promise = alloc_cell(PROMISE, task, bx(0));
-            mark_mt(promise);
-            assert_eq!((ref_count(promise), ref_count(task)), (-1, -1));
-            dec(promise);
-        }
+        let task = Obj::pending_task(Obj::scalar(0), 1);
+        let promise = Obj::new_cell_in(PROMISE, task, Obj::scalar(0), 0);
+        promise.mark_mt();
+        assert_eq!((promise.borrow().ref_count(), promise.borrow().promise_task_ref().ref_count()), (-1, -1));
+        drop(promise);
     }
 
     #[test]
     fn reference_payloads_are_retained_through_parallel_updates() {
         use std::sync::Barrier;
         for persistent in [false, true] {
-            let reference = unsafe { alloc_cell(REF, mk_string("first"), bx(0)) };
-            if persistent { mark_persistent(reference); } else { mark_mt(reference); }
-            let address = reference as usize;
+            let reference = Obj::new_cell(Obj::string("first"));
+            if persistent { reference.mark_persistent(); } else { reference.mark_mt(); }
+            let reader_ref = unsafe { PublishedObj::new(reference.clone()) };
             let start = Barrier::new(2);
             std::thread::scope(|threads| {
-                threads.spawn(|| unsafe {
-                    start.wait();
+                let start_ref = &start;
+                threads.spawn(move || {
+                    let reader = reader_ref.into_obj();
+                    start_ref.wait();
                     for _ in 0..200 {
-                        let value = Obj::from_raw(read_ref(address as O, false));
-                        assert!(matches!(str_ref(value.borrow().raw()), "first" | "second" | "third"));
+                        let value = reader.borrow().read_ref_cell(false);
+                        assert!(matches!(value.borrow().str(), "first" | "second" | "third"));
                     }
                 });
                 start.wait();
                 for _ in 0..200 {
-                    unsafe {
-                        let previous = Obj::from_raw(read_ref(reference, true));
-                        assert!(matches!(str_ref(previous.borrow().raw()), "first" | "third"));
-                        put_shared_ref(reference, mk_string("second"));
-                        let previous = Ref::from_raw(reference).swap_shared_ref(Obj::string("third"));
-                        assert_eq!(previous.borrow().str(), "second");
-                    }
+                    let previous = reference.borrow().read_ref_cell(true);
+                    assert!(matches!(previous.borrow().str(), "first" | "third"));
+                    reference.borrow().put_shared_ref(Obj::string("second"));
+                    let previous = reference.borrow().swap_shared_ref(Obj::string("third"));
+                    assert_eq!(previous.borrow().str(), "second");
                 }
             });
             if persistent {
                 // This fixture owns the cell, and its other reader has left.
-                unsafe { (*reference).rc = 1; }
+                unsafe { (*reference.0).rc = 1; }
             }
-            dec(reference);
+            drop(reference);
         }
     }
 
     #[test]
     fn a_foreign_free_cell_is_not_subtracted_from_the_receivers_reservation() {
-        let value = mk_string("freed on another thread");
-        mark_mt(value);
-        let address = value as usize;
+        let value = PublishedObj::pure(Obj::string("freed on another thread")).unwrap();
         std::thread::spawn(move || {
-            dec(address as O);
+            drop(value);
             assert_eq!(small_object_memory(), (0, 0));
         }).join().unwrap();
     }
 
     #[test]
     fn marking_a_shared_object_persistent_keeps_its_atomic_count() {
-        unsafe {
-            let shared = alloc_ctor(0, 0, 8);
-            mark_mt(shared);
-            mark_persistent(shared);
-            assert_eq!(ref_count(shared), -2);
-        }
+        let shared = Obj::ctor(0, [], 8);
+        shared.mark_mt();
+        shared.mark_persistent();
+        assert_eq!(shared.borrow().ref_count(), -2);
+        std::mem::forget(shared);
     }
 
     #[test]
@@ -3151,76 +3079,72 @@ mod tests {
     #[test]
     fn a_shared_external_carries_no_fields() {
         use crate::layout::{EXTERNAL_FIELDS as FIELDS, EXTERNAL_TAG as TAG};
+        let child = Obj::ctor(0, [], 8);
+        let o = Obj::external_fields(7, 0, 2);
         unsafe {
-            let child = alloc_ctor(0, 0, 8);
-            let o = alloc_external_fields(7, 0, 2);
-            set_external_field(o, 1, child);
+            set_external_field(o.0, 1, child.0);
             let carried = |o: O| [TAG, FIELDS + 8].map(|off| *((o as *mut u8).add(off as usize) as *const usize));
-            assert_eq!(carried(o), [3, child as usize]);
-            mark_mt(o);
-            assert_eq!(carried(o), [0, 0]);
-            set_external_field(o, 1, child);
-            assert_eq!(carried(o), [0, 0]);
-            dec(o);
-            dec(child);
+            assert_eq!(carried(o.0), [3, child.0 as usize]);
+            o.mark_mt();
+            assert_eq!(carried(o.0), [0, 0]);
+            set_external_field(o.0, 1, child.0);
+            assert_eq!(carried(o.0), [0, 0]);
         }
     }
 
     #[test]
     fn a_sole_reference_is_one_reference_shared_or_not() {
-        unsafe {
-            let o = alloc_ctor(0, 0, 8);
-            assert!(sole_reference(o));
-            inc(o);
-            assert!(!sole_reference(o));
-            mark_mt(o);
-            assert!(!sole_reference(o));
-            dec(o);
-            assert!(sole_reference(o));
-            dec(o);
-        }
+        let o = Obj::ctor(0, [], 8);
+        assert!(o.borrow().is_sole_reference());
+        let extra = o.clone();
+        assert!(!o.borrow().is_sole_reference());
+        o.mark_mt();
+        assert!(!o.borrow().is_sole_reference());
+        drop(extra);
+        assert!(o.borrow().is_sole_reference());
+        drop(o);
     }
 
     static FINALIZED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    unsafe fn count_finalized(_: usize) {
-        FINALIZED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
 
     #[test]
     fn shared_counts_change_atomically_and_any_thread_frees_on_the_last_release() {
         const THREADS: usize = 8;
         const ROUNDS: usize = 100_000;
-        struct Shared(O);
-        unsafe impl Send for Shared {}
-        unsafe {
-            let payload = alloc_external_owned(201, 0, count_finalized);
-            let root = alloc_ctor(0, 1, 0);
-            ctor_set(root, 0, payload);
-            mark_mt(root);
-            let workers: Vec<_> = (0..THREADS).map(|_| {
-                inc(root);
-                let o = Shared(root);
-                std::thread::spawn(move || {
-                    let o = o;
-                    let copy = copy_ctor(o.0);
-                    assert_eq!(ctor_get(copy, 0), ctor_get(o.0, 0));
-                    dec(copy);
-                    for _ in 0..ROUNDS {
-                        inc_n(o.0, 2);
-                        dec(o.0);
-                        dec(o.0);
-                    }
-                    dec(o.0);
-                })
-            }).collect();
-            for w in workers { w.join().unwrap(); }
-            assert_eq!(ref_count(root), -1);
-            assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 0);
-            let last = Shared(root);
-            std::thread::spawn(move || { let last = last; dec(last.0) }).join().unwrap();
-            assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 1);
+        struct Counter;
+        impl Drop for Counter {
+            fn drop(&mut self) {
+                FINALIZED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
+        impl crate::containers::ExternalKind for Counter {
+            const KIND: usize = 201;
+        }
+        let payload = Obj::<crate::containers::External<Counter>>::new(Counter).erase();
+        let root = Obj::ctor(0, [payload], 0);
+        root.mark_mt();
+        let workers: Vec<_> = (0..THREADS).map(|_| {
+            let o = unsafe { PublishedObj::new(root.clone()) };
+            std::thread::spawn(move || {
+                let o = o.into_obj();
+                let copy = o.borrow().copy_ctor();
+                assert!(copy.borrow().field(0).same(o.borrow().field(0)));
+                drop(copy);
+                for _ in 0..ROUNDS {
+                    let a = o.clone();
+                    let b = o.clone();
+                    drop(a);
+                    drop(b);
+                }
+                drop(o);
+            })
+        }).collect();
+        for w in workers { w.join().unwrap(); }
+        assert_eq!(root.borrow().ref_count(), -1);
+        assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let last = unsafe { PublishedObj::new(root) };
+        std::thread::spawn(move || drop(last)).join().unwrap();
+        assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// An erased value read or written as what it is not stops with a message naming the access, instead of reading
@@ -3331,6 +3255,92 @@ impl<'a> Ref<'a> {
         if is_scalar(self.0) { return None; }
         // SAFETY: a heap object's header gives its kind; a big number object holds its value in either layout.
         unsafe { (tag(self.0) == MPZ).then(|| mpz_value(self.0)) }
+    }
+    /// Read the whole value of a nonnegative, one-word big number without allocating.
+    #[cold]
+    pub(crate) fn mpz_to_u64(self) -> Option<u64> {
+        assert!(self.heap_tag() == Some(MPZ), "a big number");
+        unsafe {
+            let p = self.0.cast::<u8>();
+            if (*self.0).other == MPZ_OURS {
+                return (*p.add(8).cast::<BigInt>()).to_u64();
+            }
+            // GMP stores the signed limb count at byte 12 and the limbs start at byte 24.
+            match *p.add(12).cast::<i32>() {
+                0 => Some(0),
+                1 => Some(*p.add(24).cast::<u64>()),
+                _ => None,
+            }
+        }
+    }
+    /// The low 64 bits of a nonnegative big number's value.
+    #[cold]
+    pub(crate) fn mpz_low_u64(self) -> u64 {
+        assert!(self.heap_tag() == Some(MPZ), "a big number");
+        unsafe {
+            let p = self.0.cast::<u8>();
+            if (*self.0).other == MPZ_OURS {
+                return (*p.add(8).cast::<BigInt>()).iter_u64_digits().next().unwrap_or(0);
+            }
+            if *p.add(12).cast::<i32>() == 0 { 0 } else { *p.add(24).cast::<u64>() }
+        }
+    }
+    /// A closure's `(fun_id, arity, fixed)` if this value is a closure.
+    #[inline(always)]
+    pub fn closure_info(self) -> Option<(u32, usize, usize)> {
+        if self.heap_tag() != Some(CLOSURE) { return None; }
+        // SAFETY: a closure's header.
+        unsafe { Some((closure_fun(self.0) as u32, closure_arity(self.0), closure_fixed(self.0))) }
+    }
+}
+
+/// Sound-by-construction typed constructors for core built-in Lean layouts.
+impl Obj {
+    /// The persistent empty `Array T` literal (`#[]`).
+    #[inline(always)]
+    pub(crate) fn empty_array<T>() -> Obj<crate::view::Array<T>> {
+        let o = Persistent::empty_array().get().to_owned();
+        Obj(o.into_raw(), std::marker::PhantomData)
+    }
+    /// An `Array T` built from `items`.
+    pub(crate) fn array_typed<T>(items: impl ExactSizeIterator<Item = Obj<T>>) -> Obj<crate::view::Array<T>> {
+        Obj(Obj::array(items.map(Obj::erase)).into_raw(), std::marker::PhantomData)
+    }
+    /// `Option.none`.
+    #[inline(always)]
+    pub(crate) fn opt_none<T>() -> Obj<crate::view::Opt<T>> {
+        Obj(bx(0), std::marker::PhantomData)
+    }
+    /// `Option.some v`.
+    #[inline(always)]
+    pub(crate) fn opt_some<T>(v: Obj<T>) -> Obj<crate::view::Opt<T>> {
+        Obj(Obj::ctor(1, [v.erase()], 0).into_raw(), std::marker::PhantomData)
+    }
+    /// `Prod.mk a b`.
+    #[inline(always)]
+    pub(crate) fn pair_typed<A, B>(a: Obj<A>, b: Obj<B>) -> Obj<crate::view::Prod<A, B>> {
+        Obj(Obj::ctor(0, [a.erase(), b.erase()], 0).into_raw(), std::marker::PhantomData)
+    }
+    /// `List T` from `items`.
+    pub(crate) fn list_typed<T>(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Obj<crate::view::List<T>> {
+        Obj(Obj::list(items.map(Obj::erase)).into_raw(), std::marker::PhantomData)
+    }
+    /// `List.cons head tail`.
+    #[inline(always)]
+    pub(crate) fn cons_typed<T>(head: Obj<T>, tail: Obj<crate::view::List<T>>) -> Obj<crate::view::List<T>> {
+        Obj(Obj::ctor(1, [head.erase(), tail.erase()], 0).into_raw(), std::marker::PhantomData)
+    }
+    /// An unattached `ST.Ref σ T` cell holding `v`.
+    pub(crate) fn st_ref_unattached<T>(v: Obj<T>) -> Obj<crate::view::StRef<T>> {
+        Obj(Obj::new_cell(v.erase()).into_raw(), std::marker::PhantomData)
+    }
+    /// An `ST.Ref σ T` cell holding `v` in native `context`.
+    pub(crate) fn st_ref_in<T>(v: Obj<T>, context: usize) -> Obj<crate::view::StRef<T>> {
+        Obj(Obj::new_cell_in(REF, v.erase(), Obj::scalar(0), context).into_raw(), std::marker::PhantomData)
+    }
+    /// An `IO.Promise` cell holding its pending result task in native `context`.
+    pub(crate) fn promise_in(task: Obj, context: usize) -> Obj<crate::tasks::Promise> {
+        Obj(Obj::new_cell_in(PROMISE, task, Obj::scalar(0), context).into_raw(), std::marker::PhantomData)
     }
 }
 

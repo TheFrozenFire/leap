@@ -849,7 +849,7 @@ fn unchanged(input: &Input) -> (usize, usize, usize, usize) {
     (
         input.count,
         input.env.decls().len(),
-        input.t.nodes.len(),
+        input.t.node_len(),
         input.t.u.levels.len(),
     )
 }
@@ -1047,7 +1047,7 @@ fn snapshot_duplicate_comparison_walks_unshared_terms_and_retains_erased_source(
     let mut loaded = crate::snapshot::load_bootstrap_mapped(backing(0), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
     assert_eq!(loaded.env.name("D"), i.env.name("D"));
     assert_eq!(loaded.env.decls().len(), i.env.decls().len());
-    assert_eq!(loaded.t.nodes.len(), i.t.nodes.len());
+    assert_eq!(loaded.t.node_len(), i.t.node_len());
     assert!(crate::snapshot::load_bootstrap_mapped(backing(4), &sections, TOOLCHAIN, NonZeroUsize::MIN).is_err());
     let b0 = loaded.t.node(Node::Bound(0));
     let prop = loaded.t.node(Node::Sort(0));
