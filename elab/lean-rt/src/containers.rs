@@ -234,7 +234,8 @@ impl Container for Str {
 unsafe fn copy_string(s: O, capacity: usize) -> O {
     // SAFETY: the caller's string is read whole and its reference released after the copy is made.
     unsafe {
-        let r = alloc_string_cap(str_bytes(s), capacity, str_len(s));
+        let s_ref = Ref::from_word(s as u64);
+        let r = alloc_string_cap(s_ref.bytes(), capacity, s_ref.str_char_count());
         carry_linear_mark(s, r);
         drop(Obj::from_word(s as u64));
         r
@@ -269,7 +270,7 @@ pub unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
         ptr::copy_nonoverlapping(t.as_ptr(), p.add(32 + size - 1), t.len());
         *p.add(32 + size - 1 + t.len()) = 0;
         *(p.add(8) as *mut usize) = size + t.len();
-        *(p.add(24) as *mut usize) = str_len(r) + n;
+        *(p.add(24) as *mut usize) = Ref::from_word(r as u64).str_char_count() + n;
         r
     }
 }
@@ -279,8 +280,7 @@ impl<'a> Ref<'a, Str> {
     #[inline(always)]
     pub fn char_count(self) -> usize {
         checked(self.erase(), STRING);
-        // SAFETY: a string records its character count in its header.
-        unsafe { str_len(std::ptr::with_exposed_provenance_mut(self.addr())) }
+        self.erase().str_char_count()
     }
 }
 

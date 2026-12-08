@@ -813,10 +813,6 @@ pub unsafe fn str_size(o: O) -> usize {
 pub unsafe fn str_cap(o: O) -> usize {
     unsafe { *((o as *mut u8).add(layout::STRING_CAPACITY as usize) as *const usize) }
 }
-#[inline(always)]
-pub unsafe fn str_len(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(layout::STRING_LENGTH as usize) as *const usize) }
-}
 
 /// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
 pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
@@ -1743,6 +1739,14 @@ impl<'a> Ref<'a> {
     pub fn bytes(self) -> &'a [u8] {
         if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
         unsafe { str_bytes(self.0) }
+    }
+    /// The Unicode character count recorded in a string's header.
+    #[inline(always)]
+    #[track_caller]
+    pub fn str_char_count(self) -> usize {
+        if self.heap_tag() != Some(STRING) { misuse("reading a string", self.0); }
+        // SAFETY: `self` is a live `STRING` object whose header records its character count.
+        unsafe { *((self.0 as *mut u8).add(layout::STRING_LENGTH as usize) as *const usize) }
     }
     /// The object fields of a constructor.
     #[inline(always)]
@@ -3294,7 +3298,7 @@ impl<'a> Ref<'a> {
                     std::ptr::copy_nonoverlapping(sarray_data(o), sarray_data(copy), elem * n);
                     copy
                 }
-                Some(STRING) => alloc_string_cap(str_bytes(o), str_size(o), str_len(o)),
+                Some(STRING) => alloc_string_cap(self.bytes(), self.bytes().len() + 1, self.str_char_count()),
                 Some(MPZ) => alloc_mpz(self.big_number().expect("a big number")),
                 _ => misuse("copying a value that is not a string, scalar array or big number", o),
             }

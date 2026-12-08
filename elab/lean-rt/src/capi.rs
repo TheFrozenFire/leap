@@ -128,8 +128,9 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
     // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `t` is copied first, as it may be `s`.
     unsafe {
-        let b = str_bytes(t).to_vec();
-        crate::containers::append_bytes(s, &b, str_len(t), b.len())
+        let t = Ref::from_word(t as u64);
+        let b = t.bytes().to_vec();
+        crate::containers::append_bytes(s, &b, t.str_char_count(), b.len())
     }
 }
 

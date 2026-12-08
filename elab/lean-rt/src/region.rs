@@ -798,10 +798,11 @@ impl Compactor {
                     }
                     STRING => {
                         header(&mut b, 0, 0);
+                        let r_o = Ref::from_word(o as u64);
                         let n = str_size(o);
                         put(&mut b, 8, n as u64);
                         put(&mut b, 16, n as u64);
-                        put(&mut b, 24, str_len(o) as u64);
+                        put(&mut b, 24, r_o.str_char_count() as u64);
                         b[32..32 + n].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(32), n));
                     }
                     MPZ => {

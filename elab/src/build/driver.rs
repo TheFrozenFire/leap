@@ -3206,12 +3206,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
-            #[cfg(target_os = "linux")]
-            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
-                || unsafe { libc::getppid() } != parent
-            {
-                leap_sys::process::exit_now(1)
-            }
+            super::recovery::die_with_parent(parent);
             // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
             use std::os::fd::AsFd;
