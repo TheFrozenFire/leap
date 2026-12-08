@@ -2213,55 +2213,58 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         root_h.rc.store(-root_count, Ordering::Relaxed);
         return;
     }
-    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::smallvec![o];
+    let mut todo: smallvec::SmallVec<[O; 32]> = smallvec::SmallVec::new();
     let mut seen_tasks = rustc_hash::FxHashSet::default();
+    let mut cur = o;
     let mut first = true;
-    while let Some(o) = todo.pop() {
-        if is_scalar(o) || o.is_null() {
-            continue;
-        }
-        if first {
-            first = false;
-        } else if max != 0 {
-            let addr = o as usize;
-            if addr >= min && addr < max {
-                if addr < span_lo || addr >= span_hi {
-                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                }
-                if span_imm {
-                    continue;
-                }
-            }
-        }
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        let h = r.header().expect("heap object");
-        let count = h.rc.load(Ordering::Relaxed);
-        if count <= 0 {
-            if observe_tasks {
-                match h.tag {
-                    TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                    PROMISE => {
-                        let v = r.cell_val_atomic().load(Ordering::Relaxed);
-                        if !is_scalar(v) && !v.is_null() { todo.push(v); }
+    loop {
+        let o = cur;
+        if !is_scalar(o) && !o.is_null() {
+            let mut skip = false;
+            if first {
+                first = false;
+            } else if max != 0 {
+                let addr = o as usize;
+                if addr >= min && addr < max {
+                    if addr < span_lo || addr >= span_hi {
+                        let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+                        (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
                     }
-                    _ => {}
+                    skip = span_imm;
                 }
             }
-            continue;
-        }
-        let tag = h.tag;
-        if tag <= MAX_CTOR_TAG {
-            if h.other != 0 {
-                for &c in r.ctor_parts().expect("constructor").1 {
-                    if !is_scalar(c.0) && !c.0.is_null() {
-                        todo.push(c.0);
+            if !skip {
+                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                let h = r.header().expect("heap object");
+                let count = h.rc.load(Ordering::Relaxed);
+                if count <= 0 {
+                    if observe_tasks {
+                        match h.tag {
+                            TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
+                            PROMISE => {
+                                let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                                if !is_scalar(v) && !v.is_null() { todo.push(v); }
+                            }
+                            _ => {}
+                        }
                     }
-                }
-            }
-            h.rc.store(-count, Ordering::Relaxed);
-            continue;
-        }
+                } else {
+                    let tag = h.tag;
+                    if tag <= MAX_CTOR_TAG {
+                        let mut next: O = ptr::null_mut();
+                        if h.other != 0 {
+                            for &c in r.ctor_parts().expect("constructor").1 {
+                                if !is_scalar(c.0) && !c.0.is_null() {
+                                    if next.is_null() { next = c.0; } else { todo.push(c.0); }
+                                }
+                            }
+                        }
+                        h.rc.store(-count, Ordering::Relaxed);
+                        if !next.is_null() {
+                            cur = next;
+                            continue;
+                        }
+                    } else {
         match tag {
             ARRAY => {
                 for &c in r.array_parts().expect("array").1 {
@@ -2290,7 +2293,13 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
             EXTERNAL => r.clear_external_fields(true),
             _ => push_borrowable_children(r, &mut todo),
         }
-        h.rc.store(-count, Ordering::Relaxed);
+                        h.rc.store(-count, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        let Some(next) = todo.pop() else { break; };
+        cur = next;
     }
 }
 

@@ -2601,7 +2601,11 @@ impl<H: Host> Rt<H> {
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let value = unsafe { Ref::from_word(rd!(reference) as u64) }.read_ref_cell(take).into_raw();
+                        let r = unsafe { Ref::from_word(rd!(reference) as u64) };
+                        let value = r.read_ref_cell(take).into_raw();
+                        if take && (r.is_shared_cell() || r.cell_context() == crate::obj::ESCAPED_CONTEXT) {
+                            self.taken.insert(r.addr(), value as usize);
+                        }
                         wr!(x, value as u64);
                         continue;
                     }
