@@ -1040,6 +1040,10 @@ pub struct Exts {
     build_warm_triggers: FxHashMap<String, usize>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
+    ir_decl_map_ext_idx: Option<usize>,
+    regular_init_ext_idx: Option<usize>,
+    not_regular_init_key: Option<Option<State>>,
+    not_regular_init: rustc_hash::FxHashSet<u32>,
     /// Cached record-target bucket (`records::ext_record_bucket`) per persistent extension index.
     ext_record_buckets: FxHashMap<usize, u8>,
     /// Per-module cache of `(ext_idx, module_idx) -> entries array` for `declaration_entry`, avoiding
@@ -7205,6 +7209,8 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
     rt.host.exts.base.clear();
+    rt.host.exts.not_regular_init_key = None;
+    rt.host.exts.not_regular_init.clear();
     rt.host.exts.initial.clear();
     rt.host.exts.applied.clear();
     // A constant's form (a hidden body is an axiom's) depends on the module.
@@ -8899,6 +8905,56 @@ lean_rt::prim! {
             return rt.fallback_fn((Erased, inst, ext, exts));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
+        if let Some(ver) = exts.external::<Version>() {
+            let v = ver.get().index;
+            let i = ext_idx(ext);
+            let fast = (|| {
+                let ex = &rt.host.exts;
+                if v & (1 << 63) != 0
+                    || (v != 0 && !ex.checked_views.is_empty() && ex.checked_views.contains_key(&v))
+                    || (v != 0 && !ex.frozen_lsp_versions.is_empty() && ex.frozen_lsp_versions.contains(&v))
+                {
+                    return None;
+                }
+                if v != 0 {
+                    let scope = ex.version_scopes[v - 1];
+                    let active = ex.realizations.active();
+                    if let Some(s) = ex.versions[v - 1].get(&i) {
+                        if scope == active
+                            && ex.version_records[v - 1].earliest < super::record_revision()
+                            && ex.version_records[v - 1].of(i) < super::record_revision()
+                        {
+                            return None;
+                        }
+                        return Some(s.ref_handle().to_owned());
+                    }
+                    if scope != 0 && scope != active {
+                        return None;
+                    }
+                }
+                if ex.scope_seen.get(&i).copied().unwrap_or(0) != ex.scope_log.len() {
+                    return None;
+                }
+                None
+            })();
+            if let Some(obj) = fast {
+                return Ok(obj);
+            }
+            if v == 0 || (v & (1 << 63) == 0
+                && !rt.host.exts.checked_views.contains_key(&v)
+                && !rt.host.exts.frozen_lsp_versions.contains(&v)
+                && !rt.host.exts.versions[v - 1].contains_key(&i)
+                && (rt.host.exts.version_scopes[v - 1] == 0
+                    || rt.host.exts.version_scopes[v - 1] == rt.host.exts.realizations.active()))
+            {
+                if rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0) == rt.host.exts.scope_log.len()
+                    && !pending_records(rt, i)
+                    && let Some(s) = rt.host.exts.base.get(&i)
+                {
+                    return Ok(s.ref_handle().to_owned());
+                }
+            }
+        }
         Ok(state_from_array(rt, ext, exts)?.into_obj())
     }
 }
@@ -9163,17 +9219,22 @@ fn with_persistent_state_fast<C: Core, T>(
     let i = ext_idx(ext_base);
     {
         let exts = &rt.host.exts;
-        if !exts.checked_views.is_empty() || !exts.frozen_lsp_versions.is_empty() || v & (1 << 63) != 0 {
+        if v & (1 << 63) != 0
+            || (v != 0 && !exts.checked_views.is_empty() && exts.checked_views.contains_key(&v))
+            || (v != 0 && !exts.frozen_lsp_versions.is_empty() && exts.frozen_lsp_versions.contains(&v))
+        {
             return None;
         }
         if v != 0 {
-            let now = super::record_revision();
             let scope = exts.version_scopes[v - 1];
             let active = exts.realizations.active();
-            if scope == active && exts.version_records[v - 1].earliest < now {
-                return None;
-            }
             if let Some(s) = exts.versions[v - 1].get(&i) {
+                if scope == active
+                    && exts.version_records[v - 1].earliest < super::record_revision()
+                    && exts.version_records[v - 1].of(i) < super::record_revision()
+                {
+                    return None;
+                }
                 let r = s.ref_handle().field(1);
                 return Some(f(if simple { r.field(1) } else { r }));
             }
@@ -9954,26 +10015,106 @@ fn except_error(msg: &str) -> Obj {
     Obj::ctor(0, [Obj::string(msg)], 0)
 }
 
+fn pext_idx_by_name<C: Core>(rt: &mut Rt<H<C>>, target: &str) -> R<Option<usize>> {
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let pexts = r.borrow().get_owned().erase();
+    let pexts = pexts.borrow();
+    for k in 0..pexts.array_size() {
+        let p = pexts.array_get(k);
+        if name_text(p.field(1)) == target {
+            return Ok(Some(ext_idx(p.field(0))));
+        }
+    }
+    Ok(None)
+}
+
+fn ordinary_ext_state<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>, idx: usize) -> R<Option<Option<State>>> {
+    let env = Env::resolve(rt, env_obj)?;
+    let exts = env.exts();
+    if lean_states(exts) || !rt.host.exts.retired.is_empty() {
+        return Ok(None);
+    }
+    let v = exts_version(exts)?;
+    if v & (1 << 63) != 0
+        || rt.host.exts.checked_views.contains_key(&v)
+        || rt.host.exts.frozen_lsp_versions.contains(&v)
+        || realize::extension_scope(rt, v) != 0
+    {
+        return Ok(None);
+    }
+    sync_version(rt, v)?;
+    Ok(Some(realize::version_state(rt, v, idx).or_else(|| rt.host.exts.base.get(&idx).cloned())))
+}
+
+fn same_ir_decl_map<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, module_env: Ref<'_>) -> R<bool> {
+    if env.same(module_env) {
+        return Ok(true);
+    }
+    let idx = match rt.host.exts.ir_decl_map_ext_idx {
+        Some(i) => i,
+        None => {
+            let Some(i) = pext_idx_by_name(rt, "Lean.IR.declMapExt")? else { return Ok(false); };
+            rt.host.exts.ir_decl_map_ext_idx = Some(i);
+            i
+        }
+    };
+    let Some(s_env) = ordinary_ext_state(rt, env, idx)? else { return Ok(false); };
+    let Some(s_mod) = ordinary_ext_state(rt, module_env, idx)? else { return Ok(false); };
+    Ok(s_env == s_mod)
+}
+
+fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: Ref<'_, lean::Name>) -> R<bool> {
+    let idx = match rt.host.exts.regular_init_ext_idx {
+        Some(i) => Some(i),
+        None => {
+            let found = pext_idx_by_name(rt, "Lean.regularInitAttr")?;
+            if let Some(i) = found { rt.host.exts.regular_init_ext_idx = Some(i); }
+            found
+        }
+    };
+    if let Some(idx) = idx && let Some(key) = ordinary_ext_state(rt, env, idx)? {
+        if rt.host.exts.not_regular_init_key.as_ref() != Some(&key) {
+            rt.host.exts.not_regular_init.clear();
+            rt.host.exts.not_regular_init_key = Some(key);
+        }
+        if rt.host.exts.not_regular_init.contains(&f) {
+            return Ok(false);
+        }
+        let is_init = regular_init_fn(rt, env, n)?;
+        if !is_init {
+            rt.host.exts.not_regular_init.insert(f);
+        }
+        return Ok(is_init);
+    }
+    regular_init_fn(rt, env, n)
+}
+
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Obj> {
     let module = rt.elab().module;
     let module_env = environment(rt, module)?;
-    let direct = super::file_build() && env.same(module_env.ref_handle())
+    let direct = super::file_build()
+        && same_ir_decl_map(rt, env, module_env.ref_handle())?
         && (rt.host.exts.lane_mode || rt.find_name(n).is_none_or(|f| !rt.host.exts.resolved_ir.contains_key(&f)));
-    let scoped = if direct {
-        let n = n.to_owned().persist();
-        let f = rt.fun_id_of(n);
-        if rt.fns[f as usize].head.is_none() {
-            <H<C> as lean_rt::interp::Host>::resolve(rt, f)?;
+    let f = if direct {
+        match rt.find_name(n) {
+            Some(f) if rt.fns[f as usize].head.is_some() => f,
+            _ => {
+                let n = n.to_owned().persist();
+                let f = rt.fun_id_of(n);
+                if rt.fns[f as usize].head.is_none() {
+                    <H<C> as lean_rt::interp::Host>::resolve(rt, f)?;
+                }
+                f
+            }
         }
-        n
     } else {
         let dep = lean_rt::calls::ir_get_sorry_dep(rt, env.to_owned(), n.to_owned())?;
         if let Some(culprit) = dep.borrow().get() {
             return Ok(except_error(&format!("cannot evaluate code because '{}' uses 'sorry' and/or contains errors", culprit.to_string())));
         }
-        load_reachable(rt, env, n)?
+        let scoped = load_reachable(rt, env, n)?;
+        rt.fun_id_of(scoped)
     };
-    let f = rt.fun_id_of(scoped);
     if rt.fns[f as usize].head.is_none() {
         return Ok(except_error(&format!("unknown declaration '{}' (no IR)", n.to_string())));
     }
@@ -9981,7 +10122,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         return Ok(except_error(&format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors")));
     }
     let v = match rt.arity(f).expect("a function with IR") {
-        0 if !rt.inits.contains_key(&f) && regular_init_fn(rt, env, n)? => {
+        0 if !rt.inits.contains_key(&f) && is_regular_init_cached(rt, env, f, n)? => {
             return Ok(except_error(&format!("cannot evaluate `[init]` declaration '{}' in the same module", n.to_string())));
         }
         0 => {

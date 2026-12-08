@@ -187,10 +187,11 @@ impl Published {
                 continue;
             }
             let addr = o.addr();
-            // Check immutable image ranges and already-certified persistent addresses BEFORE reading
-            // the count, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
-            if images.contains(addr) || persistent.contains(addr) { continue; }
+            // Check immutable image ranges BEFORE reading the count, so unfaulted `Section::Entries` / `Section::Ir`
+            // pages are never faulted in. Only `rc == 0` heap objects can be in `persistent`.
+            if images.contains(addr) { continue; }
             let rc = o.ref_count();
+            if rc == 0 && persistent.contains(addr) { continue; }
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
             // negative for one shared between threads (as a value published through a shared reference is).
             if rc != 1 && self.contains_id(o.id()) { continue; }
@@ -256,10 +257,11 @@ impl Published {
                 continue;
             }
             let addr = o.addr();
-            // Check immutable image ranges and already-certified persistent addresses BEFORE reading
-            // the count, so unfaulted `Section::Entries` / `Section::Ir` pages are never faulted in.
-            if images.contains(addr) || persistent.contains(addr) { continue; }
+            // Check immutable image ranges BEFORE reading the count, so unfaulted `Section::Entries` / `Section::Ir`
+            // pages are never faulted in. Only `rc == 0` heap objects can be in `persistent`.
+            if images.contains(addr) { continue; }
             let rc = o.ref_count();
+            if rc == 0 && persistent.contains(addr) { continue; }
             if rc != 1 && self.contains_id(o.id()) { continue; }
             let fields = match o.graph_node() {
                 lean_rt::obj::GraphNode::Compound(fields) => fields,
@@ -282,6 +284,19 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            if prior.is_scalar() {
+                if o.same(root) || rc != 1 {
+                    if !self.path.push(addr) { return false; }
+                    pending.push((Ref::scalar(0), o));
+                    self.open.push(true);
+                }
+                for &field in fields.iter().rev() {
+                    if !field.is_scalar() {
+                        pending.push((field, Ref::scalar(0)));
+                    }
+                }
+                continue;
+            }
             let prior_fields = prior.children_slice();
             if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
                 continue;
@@ -291,13 +306,21 @@ impl Published {
                 pending.push((Ref::scalar(0), o));
                 self.open.push(true);
             }
+            let same_tag = o.tag() == prior.tag();
             for (index, &field) in fields.iter().enumerate().rev() {
                 if field.is_scalar() { continue; }
                 if field.same(prior) { continue; }
                 let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                 if field.same(old) { continue; }
                 if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
-                pending.push((field, if old.is_scalar() { prior } else { old }));
+                let next_prior = if !old.is_scalar() {
+                    old
+                } else if same_tag {
+                    prior
+                } else {
+                    Ref::scalar(0)
+                };
+                pending.push((field, next_prior));
             }
         }
         root_ok
