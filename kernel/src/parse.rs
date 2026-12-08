@@ -688,6 +688,7 @@ impl Input {
         if monotonic_deps && let Some(size) = size {
             let nodes = usize::try_from(size / 54).unwrap_or(0);
             self.stream_memo.deps_ok.reserve(nodes / 64 + 1);
+            self.stream_memo.param_ok.reserve(nodes);
         }
         let read_result = crate::ingest::blocks(input, |bytes| {
             let mut rest = bytes;
@@ -1619,6 +1620,9 @@ impl Input {
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
+        if !self.t.polymorphic_at(root) {
+            return true;
+        }
         let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
@@ -1643,13 +1647,17 @@ impl Input {
                 self.stream_memo.param_ok.resize(nodes_len, 0);
             }
             let root_id = self.stream_memo.param_ok[root as usize];
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id == mask_id
+                || (root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         } else {
             self.expr_param_ok.cover(nodes_len);
             let root_id = self.expr_param_ok.get(root as usize);
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id == mask_id
+                || (root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         }
@@ -1659,20 +1667,40 @@ impl Input {
         let mut ok = true;
         let mut overflow = false;
         let view = self.t.unfrozen_view();
-        let mask_table = &self.param_mask_table;
+        let mut last_prev: u16 = 0;
+        let mut last_inter_id: u16 = mask_id;
+        let mut last_leaf_mask: u128 = decl_mask;
+        let mut last_leaf_id: u16 = mask_id;
         if flat {
             let param_ok = &mut self.stream_memo.param_ok;
             'walk: while let Some(mut e) = self.param_todo.pop() {
                 loop {
                     let idx = e as usize;
-                    if !view.polymorphic_at(e) {
-                        break;
-                    }
                     let prev = param_ok[idx];
-                    if prev != 0 && (mask_table[prev as usize] & !decl_mask) == 0 {
+                    if prev == mask_id
+                        || (prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+                    {
                         break;
                     }
-                    param_ok[idx] = mask_id;
+                    // When `e` already passed under `prev`, passing under `decl_mask`
+                    // proves `used(e) ⊆ prev ∩ decl_mask`, shrinking the cached bound
+                    // monotonically so shared subtrees stop ping-ponging across decls.
+                    let store_id = if prev == 0 {
+                        mask_id
+                    } else if prev == last_prev {
+                        last_inter_id
+                    } else {
+                        let inter = self.param_mask_table[prev as usize] & decl_mask;
+                        let id = if inter != 0 {
+                            intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                        } else {
+                            mask_id
+                        };
+                        last_prev = prev;
+                        last_inter_id = id;
+                        id
+                    };
+                    param_ok[idx] = store_id;
                     self.param_marked.push((e, prev));
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
@@ -1685,11 +1713,22 @@ impl Input {
                                 ok = false;
                                 break 'walk;
                             }
+                            if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                                let leaf_id = if lm == last_leaf_mask {
+                                    last_leaf_id
+                                } else {
+                                    let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                                    last_leaf_mask = lm;
+                                    last_leaf_id = id;
+                                    id
+                                };
+                                param_ok[idx] = leaf_id;
+                            }
                             break;
                         }
                         crate::term::NodeView::Const(_, empty) => {
                             if !empty {
-                                let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                                let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                                     check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                                 });
                                 if levels_overflow {
@@ -1699,6 +1738,17 @@ impl Input {
                                 if !levels_ok {
                                     ok = false;
                                     break 'walk;
+                                }
+                                if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                                    let leaf_id = if const_mask == last_leaf_mask {
+                                        last_leaf_id
+                                    } else {
+                                        let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                        last_leaf_mask = const_mask;
+                                        last_leaf_id = id;
+                                        id
+                                    };
+                                    param_ok[idx] = leaf_id;
                                 }
                             }
                             break;
@@ -1752,14 +1802,28 @@ impl Input {
         }
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !view.polymorphic_at(e) {
-                continue;
-            }
             let prev = self.expr_param_ok.get(idx);
-            if prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0 {
+            if prev == mask_id
+                || (prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+            {
                 continue;
             }
-            self.expr_param_ok.replace(idx, mask_id);
+            let store_id = if prev == 0 {
+                mask_id
+            } else if prev == last_prev {
+                last_inter_id
+            } else {
+                let inter = self.param_mask_table[prev as usize] & decl_mask;
+                let id = if inter != 0 {
+                    intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                } else {
+                    mask_id
+                };
+                last_prev = prev;
+                last_inter_id = id;
+                id
+            };
+            self.expr_param_ok.replace(idx, store_id);
             self.param_marked.push((e, prev));
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
@@ -1772,10 +1836,21 @@ impl Input {
                         ok = false;
                         break;
                     }
+                    if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                        let leaf_id = if lm == last_leaf_mask {
+                            last_leaf_id
+                        } else {
+                            let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                            last_leaf_mask = lm;
+                            last_leaf_id = id;
+                            id
+                        };
+                        self.expr_param_ok.replace(idx, leaf_id);
+                    }
                 }
                 crate::term::NodeView::Const(_, empty) => {
                     if !empty {
-                        let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                        let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                             check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                         });
                         if levels_overflow {
@@ -1785,6 +1860,17 @@ impl Input {
                         if !levels_ok {
                             ok = false;
                             break;
+                        }
+                        if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                            let leaf_id = if const_mask == last_leaf_mask {
+                                last_leaf_id
+                            } else {
+                                let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                last_leaf_mask = const_mask;
+                                last_leaf_id = id;
+                                id
+                            };
+                            self.expr_param_ok.replace(idx, leaf_id);
                         }
                     }
                 }
@@ -2593,23 +2679,44 @@ struct Batch {
 /// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
 const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
 
-/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
-/// (then the first is `true`): the outcome of the first level that decides.
+#[inline]
+fn intern_param_mask(
+    table: &mut Vec<u128>,
+    ids: &mut FxHashMap<u128, u16>,
+    mask: u128,
+    fallback: u16,
+) -> u16 {
+    if let Some(&id) = ids.get(&mask) {
+        id
+    } else if table.len() < 65_536 {
+        let id = table.len() as u16;
+        table.push(mask);
+        ids.insert(mask, id);
+        id
+    } else {
+        fallback
+    }
+}
+
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, whether one of their masks overflowed
+/// (then the first is `true`), and the union of their parameter masks when all pass.
 fn check_level_masks(
     us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
-) -> (bool, bool) {
+) -> (bool, bool, u128) {
+    let mut combined = 0u128;
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
         if lm & LEVEL_MASK_OVERFLOW != 0 {
-            return (true, true);
+            return (true, true, 0);
         }
         if lm & !decl_mask != 0 {
-            return (false, false);
+            return (false, false, 0);
         }
+        combined |= lm;
         i += 1;
     }
-    (true, false)
+    (true, false, combined)
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
@@ -3387,6 +3494,51 @@ mod tests {
             .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
             .is_err());
         input.rollback(cp).unwrap();
+    }
+
+    #[test]
+    fn params_within_fast_shrinks_shared_masks_and_rolls_back_on_error() {
+        for flat in [false, true] {
+            let mut input = input_with(1);
+            input.recording_deps = flat;
+            let u = input.env.name("u");
+            let v = input.env.name("v");
+            let w = input.env.name("w");
+            let lu = input.t.level(Univ::Param(u));
+            let su = input.t.node(Node::Sort(lu));
+            let prop = input.t.node(Node::Sort(0));
+            let shared = input.t.node(Node::Pi(su, prop));
+
+            // Check under [u, v]: `su` records exact `{u}`, `shared` records `{u, v}`.
+            assert!(input.params_within_fast(shared, &[u, v]));
+            let read_mask = |inp: &Input, e: Expr| {
+                let id = if flat {
+                    inp.stream_memo.param_ok[e as usize]
+                } else {
+                    inp.expr_param_ok.get(e as usize)
+                };
+                inp.param_mask_table[id as usize]
+            };
+            let bu = 1u128 << input.level_param_ids[&u];
+            let bv = 1u128 << input.level_param_ids[&v];
+            assert_eq!(read_mask(&input, su), bu);
+            assert_eq!(read_mask(&input, shared), bu | bv);
+
+            // Check under [u, w]: intersection shrinks `shared` to exact `{u}`.
+            assert!(input.params_within_fast(shared, &[u, w]));
+            assert_eq!(read_mask(&input, shared), bu);
+
+            // Disjoint failing check under [v] must return false and preserve `{u}` cache.
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert_eq!(read_mask(&input, shared), bu);
+            assert_eq!(read_mask(&input, su), bu);
+
+            // Subsequent check under [u] passes directly from cached `{u}`.
+            assert!(input.params_within_fast(shared, &[u]));
+            // Empty params must reject polymorphic expression.
+            assert!(!input.params_within_fast(shared, &[]));
+            assert_eq!(read_mask(&input, shared), bu);
+        }
     }
 
     /// The axiom `name : ty`.
