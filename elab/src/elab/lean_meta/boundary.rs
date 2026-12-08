@@ -1914,9 +1914,9 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match msg {
-        Msg::Text => vec![State(mk_string(text))],
+        Msg::Text => vec![State::adopt(mk_string(text))],
         Msg::Instance { args, note, .. } => {
-            let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
+            let mut args: Vec<State> = args.iter().map(|&e| State::from(expr(&mut rt.host, e))).collect();
             let extra: Obj<Opt<Any>> = match note {
                 None => Obj::none(),
                 Some(crate::meta::InstanceNote::Text(s)) => Obj::some(lean_rt::calls::instance_note_of_string(rt, Obj::string_of(s))?.erase()),
@@ -1926,7 +1926,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                     Obj::some(lean_rt::calls::numeral_instance_note(rt, Obj::string_of(v), ty)?.erase())
                 }
             };
-            args.push(State(extra.into_raw()));
+            args.push(State::from(extra));
             args
         }
         Msg::PatternCount { expected, patterns } => {
@@ -1990,7 +1990,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             fixed.extend(args.iter().map(|&x| State::from(expr(&mut rt.host, x))));
             fixed
         }
-        Msg::Data { data, .. } => vec![State(native_msg(rt, data)?.into_raw())],
+        Msg::Data { data, .. } => vec![State::from(native_msg(rt, data)?)],
     };
     meta_action(rt, lean, &mut args)
 }
@@ -2012,7 +2012,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
         let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(super::messages::error_text(rt, msg).to_owned()))?;
         data.push(message.data(rt)?);
     }
-    let mut args = vec![State(Obj::array_of(data.into_iter()).into_raw())];
+    let mut args = vec![State::from(Obj::array_of(data.into_iter()))];
     meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
@@ -2023,12 +2023,12 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
     if let Some(cause) = observed_structure(rt, msg)? {
         let reference = rt.elab().get_ref().clone();
         cause.bind(rt, &reference)?;
-        let arguments = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
+        let arguments = roots.iter().map(|&e| State::from(expr(&mut rt.host, e))).collect();
         return Ok(Action::Rewrite { cause: cause.clone(), function, arguments });
     }
     let text = super::messages::error_text(rt, msg);
     let mut args = vec![throw_action(rt, text, &crate::meta::Msg::Text)?];
-    args.extend(roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())));
+    args.extend(roots.iter().map(|&e| State::from(expr(&mut rt.host, e))));
     meta_action(rt, function, &mut args).map(Action::Throw)
 }
 
@@ -2037,7 +2037,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     use crate::meta::SuggestionReplacement;
     let k = match observed_structure(rt, message)? {
         Some(data) => {
-            let data = State(data.data(rt)?.into_raw());
+            let data = State::from(data.data(rt)?);
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
         None => {
@@ -2063,8 +2063,8 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
             suggestion.without_diff, pre_info)?);
     }
     let reference = super::syntax::to_lean_owned(&mut rt.host, &hint.reference).erase();
-    let mut args = vec![k, State(reference.into_raw()), State(native_msg(rt, &hint.text)?.into_raw()),
-        State(Obj::array_of(suggestions.into_iter()).into_raw())];
+    let mut args = vec![k, State::from(reference), State::from(native_msg(rt, &hint.text)?),
+        State::from(Obj::array_of(suggestions.into_iter()))];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
@@ -2121,7 +2121,7 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     // The function's arguments before its five `MetaM` ones: its erased ones, then those `fixed` gives.
     let erased = (arity - 5).checked_sub(fixed.len()).expect("MetaM function arguments");
     let args = std::iter::repeat_with(|| Obj::scalar(0)).take(erased).chain(fixed.drain(..).map(super::env::State::into_obj)).collect();
-    Ok(super::env::State(lean_rt::obj::Obj::closure_of(f, arity, args).into_raw()))
+    Ok(super::env::State::from(lean_rt::obj::Obj::closure_of(f, arity, args)))
 }
 
 /// [`ex_result`] at the erased object type.

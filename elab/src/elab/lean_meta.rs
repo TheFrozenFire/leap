@@ -2143,7 +2143,7 @@ impl<C: Core> Meta<C> {
         log_meta("resolve_and_inits");
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
-            rt.host.macro_extension = Some(env::State(attr.borrow().ext().ext().to_env_extension().to_owned().into_raw()));
+            rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
@@ -2456,7 +2456,6 @@ impl<C: Core> Meta<C> {
         let tr = |Trap(t)| format!("meta layer: {t}");
         let module_n = rt.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
-        let env0 = env0_root.0;
         let epoch0 = rt.host.exts.newest_epoch();
         let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
@@ -2573,7 +2572,7 @@ impl<C: Core> Meta<C> {
             Some(t) => Obj::some(boundary::lean_expr(&mut rt.host, t)),
         };
         let elab_fn = closure(rt, f).map_err(tr)?;
-        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
+        let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
         let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
         boundary::end_term_state_roots(rt, roots);
@@ -2614,7 +2613,7 @@ impl<C: Core> Meta<C> {
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
-        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
+        let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover;
         let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
@@ -3362,9 +3361,9 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
     let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
-    let entries_root = env::State(entries_raw);
-    let cold_root = cold_raw.map(env::State);
-    let ir_root = env::State(ir_raw);
+    let entries_root = env::State::adopt(entries_raw);
+    let cold_root = cold_raw.map(env::State::adopt);
+    let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, &module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
@@ -3379,9 +3378,9 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
     let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::stand_in_export(rt, module)?;
-    let entries_root = env::State(entries_raw);
-    let cold_root = cold_raw.map(env::State);
-    let ir_root = env::State(ir_raw);
+    let entries_root = env::State::adopt(entries_raw);
+    let cold_root = cold_raw.map(env::State::adopt);
+    let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
@@ -3491,7 +3490,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
     let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.erase()), ir_root.map(|r| r.erase()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
-    let (entries_root, cold_root, ir_root) = (env::State(entries_root), cold_root.map(env::State), env::State(ir_root));
+    let (entries_root, cold_root, ir_root) = (env::State::adopt(entries_root), cold_root.map(env::State::adopt), env::State::adopt(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;

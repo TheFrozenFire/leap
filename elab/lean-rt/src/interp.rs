@@ -1187,11 +1187,25 @@ impl<H: Host> Rt<H> {
 
     /// Argument `i` of the running function's arguments `args`, borrowed while they are, when its declaration passes
     /// it as an object: what a primitive of positional arguments (a specialization's) reads.
+    #[inline(always)]
     pub fn object_arg<'a>(&self, args: &'a [u64], i: usize) -> Option<Ref<'a>> {
+        self.object_args(args, [i]).map(|[r]| r)
+    }
+
+    /// Arguments at `indices` of the running function's `args`, borrowed while they are, when the declaration passes
+    /// each as an object (resolving the current function's signature once).
+    #[inline(always)]
+    pub fn object_args<'a, const N: usize>(&self, args: &'a [u64], indices: [usize; N]) -> Option<[Ref<'a>; N]> {
         let h = self.fns[self.current() as usize].head.as_ref()?;
-        let (p, &a) = (h.params.get(i)?, args.get(i)?);
-        // SAFETY: an object argument of the running call, alive while its arguments are.
-        p.ty.is_obj().then(|| unsafe { <Ref<'a> as crate::typed::Param>::take(a) })
+        let params = &h.params;
+        let mut out = [Ref::scalar(0); N];
+        for (slot, i) in out.iter_mut().zip(indices) {
+            let (p, &a) = (params.get(i)?, args.get(i)?);
+            if !p.ty.is_obj() { return None; }
+            // SAFETY: an object argument of the running call, alive while its arguments are.
+            *slot = unsafe { <Ref<'a> as crate::typed::Param>::take(a) };
+        }
+        Some(out)
     }
 
     /// Release the arguments `args` of function `f` that its declaration takes owned.
@@ -1956,6 +1970,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// The function currently running a primitive (the innermost frame).
+    #[inline(always)]
     pub fn current(&self) -> u32 {
         *self.frames.last().unwrap()
     }

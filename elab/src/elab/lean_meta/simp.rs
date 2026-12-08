@@ -1177,7 +1177,7 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let c = rt.elab().m.lctx();
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false })?;
-        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
+        let env0 = env::State::of(spec.borrow().env());
         let config = lean_config(&ctx.cfg);
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),

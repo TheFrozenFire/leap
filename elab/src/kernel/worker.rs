@@ -3655,7 +3655,8 @@ mod tests {
         }
         let outp = run(perm_reqs);
         let mut outp = outp.as_slice();
-        for _ in 0..8 { assert!(receive::<Response>(&mut outp).unwrap().result.unwrap().is_empty()); }
+        for _ in 0..7 { assert!(receive::<Response>(&mut outp).unwrap().result.unwrap().is_empty()); }
+        assert!(outp.is_empty());
         let perm_order = vec![order[0], order[2], order[1]];
         let img_perm_ext = dir.join("perm-ext.image");
         write_bootstrap_image(&img_perm_ext, &bootstrap(5), Some((&dir.join("perm-prefix.image"), &perm_order))).unwrap();
