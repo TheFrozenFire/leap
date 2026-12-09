@@ -194,71 +194,19 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
       | .DefEq a b => a.val < arenaLen s.t.scope.nodes ∧ b.val < arenaLen s.t.scope.nodes)
     (hcall : parse.query.Input.query_loop s params q n st = .ok (r, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
-    (∀ res, r = .Ok (.Term res) → res.val < arenaLen s'.t.scope.nodes) := by
-  sorry
-
-/-! ### Top-level query entry points (`whnf_under`, `infer_under`, `is_def_eq_under`) -/
-
-/-- Uniform 3.4 simulation theorem for `whnf_under`: internal `flush` failure poisons (`RepFailed`);
-post-flush refusal leaves `Rep` intact (`k.flushed`); `.Ok res` denotes a term satisfying
-`Model.Answers k.flushed.entries (.whnf ps tm n.val) (.term resTm)`. -/
-theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Uniform 3.4 simulation theorem for `infer_under`. -/
-theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Uniform 3.4 simulation theorem for `is_def_eq_under`. -/
-theorem is_def_eq_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ eq, r = .Ok eq →
-        ∃ ps ta tb,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
-          Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+    (∀ res, r = .Ok (.Term res) → res.val < arenaLen s'.t.scope.nodes) ∧
+    (∀ ans, r = .Ok ans → ∀ (mq : Model.Query) (mans : Model.QueryAnswer),
+      (match q, mq with
+        | .Whnf e, .whnf ps' tm m => ps' = ps ∧ DenotesTerm s e tm ∧ m = n.val
+        | .Infer e, .infer ps' tm m => ps' = ps ∧ DenotesTerm s e tm ∧ m = n.val
+        | .DefEq a b, .defEq ps' ta tb m =>
+            ps' = ps ∧ DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
+        | _, _ => False) →
+      (match ans, mans with
+        | .Term e, .term tm => DenotesTerm s' e tm
+        | .DefEq b, .flag b' => b = b'
+        | _, _ => False) →
+      Model.Answers k.entries mq mans) := by
   sorry
 
 /-! ### Read-only inspections (`get_decl`, `name_key`, `get_level`, `get_node`) -/
