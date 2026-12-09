@@ -801,6 +801,46 @@ def LawfulTotalHasher {K S H : Type} (hashI : core.hash.Hash K)
   (∀ s : S, ∃ h : H, bhI.build_hasher s = Result.ok h) ∧
   (∀ (k : K) (h : H), ∃ h' : H, hashI.hash bhI.HasherInst k h = Result.ok h')
 
+/-- Total preorder predicate on an `Ordering`-valued comparator. -/
+def TotalPreorder {K : Type} (cmp : K → K → Ordering) : Prop :=
+  (∀ a, cmp a a = .eq) ∧
+  (∀ a b, cmp a b = .lt ↔ cmp b a = .gt) ∧
+  (∀ a b c, cmp a b ≠ .gt → cmp b c ≠ .gt → cmp a c ≠ .gt)
+
+/-- Lawfulness of a Rust `Ord` instance against a total preorder `cmp`: every comparison method
+on the `Ord` dictionary and its `PartialOrd` parent (`cmp`, `partial_cmp`, `lt`, `le`, `gt`, `ge`)
+returns the matching result of `cmp`. -/
+def LawfulRustOrd {K : Type} (ord : core.cmp.Ord K) (cmp : K → K → Ordering) : Prop :=
+  TotalPreorder cmp ∧
+  ∀ a b : K,
+    ord.cmp a b = Result.ok (cmp a b) ∧
+    ord.partialOrdInst.partial_cmp a b = Result.ok (some (cmp a b)) ∧
+    ord.partialOrdInst.lt a b = Result.ok (cmp a b == .lt) ∧
+    ord.partialOrdInst.le a b = Result.ok (cmp a b != .gt) ∧
+    ord.partialOrdInst.gt a b = Result.ok (cmp a b == .gt) ∧
+    ord.partialOrdInst.ge a b = Result.ok (cmp a b != .lt)
+
+/-- `core::slice::sort_unstable_by_key`: for any pure total key closure and lawful `Ord K` instance
+over a total preorder `cmp`, a returning sort produces a permutation of the input slice pairwise
+non-descending under `cmp ∘ key` (no stability assumed). -/
+def SortUnstableByKeyLaw : Prop :=
+  ∀ {T K F : Type} (fnInst : core.ops.function.FnMut F T K) (ordInst : core.cmp.Ord K)
+    (cmp : K → K → Ordering) (key : T → K) (f : F) (s out : Slice T),
+    LawfulRustOrd ordInst cmp →
+    (∀ x : T, fnInst.call_mut f x = Result.ok (key x, f)) →
+    _root_.core.slice.Slice.sort_unstable_by_key fnInst ordInst s f = Result.ok out →
+    out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp (key a) (key b) ≠ .gt)
+
+/-- `core::slice::sort_unstable_by`: for any pure total-preorder comparator closure `f`, a returning
+sort produces a permutation of the input slice pairwise non-descending under `cmp`. -/
+def SortUnstableByLaw : Prop :=
+  ∀ {T F : Type} (fnInst : core.ops.function.FnMut F (T × T) Ordering)
+    (cmp : T → T → Ordering) (f : F) (s out : Slice T),
+    TotalPreorder cmp →
+    (∀ a b : T, fnInst.call_mut f (a, b) = Result.ok (cmp a b, f)) →
+    _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
+    out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
+
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
 implementations (`ideas/kernel-end-statement.md` §5).
 
@@ -935,6 +975,10 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
   sizeOfTotal : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n
   /-- Assumes `core::mem::size_of::<usize>()` is `8`, the 64-bit target. -/
   sizeOfUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize
+  /-- Assumes `slice::sort_unstable_by_key` sorts into a permutation, non-descending by key. -/
+  sortUnstableByKeyLaw : SortUnstableByKeyLaw
+  /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
+  sortUnstableByLaw : SortUnstableByLaw
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
