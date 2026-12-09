@@ -1,4 +1,4 @@
-import Layered.Nbe.EnvIndex
+import Layered.Nbe.IdIndex
 import Layered.Nbe.SpineNeutralBE
 import Layered.Nbe.LevelPrimitiveBE
 import Layered.Nbe.Judgments
@@ -732,7 +732,7 @@ private theorem extend_index_match {envs parent value handle}
 /-- Helper for the three `cons`-pushing exit paths of `nbe.Engine.extend`. -/
 private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.EnvId}
     {value : nbe.V} {len : U32} {p1 : nbe.EnvNode} {bn : Rd.EnvCore} {σ : CEnv} {a : CVal}
-    {ei : nbe.env_index.EnvIndex} {slot : Usize} {hash : U32} {r : nbe.EnvId}
+    {ei : nbe.env_index.IdIndex nbe.EnvId} {slot : Usize} {hash : U32} {r : nbe.EnvId}
     (hp1Get : e.s.envs.val[parent.val]? = some p1)
     (hi3Val : i3.val = e.s.envs.val.length)
     (hi3Bound : i3.val < U32.max)
@@ -743,7 +743,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
        bn.len.val < p1.len.val ∧ (bn.len = 0#u32 ∨ bn.frame_start ≠ nbe.NONE)))
     (hch : EnvChainOK (EngineRd e))
     (hext0 : ExtendedOK (EngineRd e))
-    (hready : EnvIndexReady ei)
+    (hready : IdIndexReady ei)
     (hsub : ∀ handle, EnvIndexHas ei handle → EnvIndexHas e.s.extended handle)
     (hvac : ei.slots.val[slot.val]? = some 0#u32)
     (henv : EnvRep (EngineRd e) parent σ)
@@ -753,10 +753,10 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
       let envs ← alloc.vec.Vec.push e.s.envs
         { p1 with parent := parent, value := value, len := len, frame_start := nbe.NONE,
                   base := base_id, presence := i5 ||| 1#u64, pruned := nbe.ROOT, pruned_before := nbe.ROOT }
-      let ei1 ← nbe.env_index.EnvIndex.insert_at ei slot hash i3
+      let ei1 ← nbe.env_index.IdIndex.insert_at ei slot hash i3
       ok (i3, { e with s := { e.s with envs := envs, extended := ei1 } })) = ok (r, e')) :
     StoreExtends (EngineRd e) (EngineRd e') ∧
-    EnvIndexReady e'.s.extended ∧
+    IdIndexReady e'.s.extended ∧
     e'.s.envs.val.length ≤ U32.max ∧
     EnvChainOK (EngineRd e') ∧
     ExtendedOK (EngineRd e') ∧
@@ -788,7 +788,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     rw [eq] at hi3Val
     change 0 = e.s.envs.val.length at hi3Val
     omega
-  obtain ⟨hready1, hentries⟩ := env_index_insert_spec hready hvac live hei1
+  obtain ⟨hready1, hentries⟩ := id_index_insert_spec envIdCodec hready hvac live hei1
   have henvsExt : ∀ e0 x, (EngineRd e).envAt e0 = some x →
       (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }).envAt e0 = some x := by
     intro e0 x hx
@@ -902,10 +902,10 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
 
 /-- `nbe.Engine.extend` interns `(parent, value)` into `s.envs`, creating either
 a `cons` node or a dense-collapsed frame, while preserving `StoreExtends`,
-`EnvIndexReady`, `EnvChainOK`, `ExtendedOK`, and reading as `σ.push a`. -/
+`IdIndexReady`, `EnvChainOK`, `ExtendedOK`, and reading as `σ.push a`. -/
 theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     {σ : CEnv} {a : CVal}
-    (hready : EnvIndexReady e.s.extended)
+    (hready : IdIndexReady e.s.extended)
     (envBound : e.s.envs.val.length ≤ U32.max)
     (hch : EnvChainOK (EngineRd e))
     (hext0 : ExtendedOK (EngineRd e))
@@ -913,7 +913,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     (ha : ReadsVal (EngineRd e) value a)
     (h : nbe.Engine.extend e parent value = ok (r, e')) :
     StoreExtends (EngineRd e) (EngineRd e') ∧
-    EnvIndexReady e'.s.extended ∧
+    IdIndexReady e'.s.extended ∧
     e'.s.envs.val.length ≤ U32.max ∧
     EnvChainOK (EngineRd e') ∧
     ExtendedOK (EngineRd e') ∧
@@ -937,7 +937,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
   unfold nbe.Engine.extend at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, ei⟩, hprobe, h⟩ := bind_eq_ok h
-  obtain ⟨hready1, hsub, hres⟩ := env_index_probe_spec _ _ hready hprobe
+  obtain ⟨hready1, hsub, hres⟩ := id_index_probe_spec envIdCodec _ _ hready hprobe
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1161,7 +1161,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                 obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 rw [hs1Ext] at hei1
-                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hi3Live hei1
+                obtain ⟨hready2, hentries⟩ := id_index_insert_spec envIdCodec hready1 hres hi3Live hei1
                 have he'Eq : ({ e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } } : nbe.Engine) =
                     { e with s := { e.s with envs := envs1, frame_values := v2, extended := ei1 } } := by
                   rw [hs1Eq]
@@ -1470,7 +1470,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                 obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 rw [hs1Ext] at hei1
-                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hi3Live hei1
+                obtain ⟨hready2, hentries⟩ := id_index_insert_spec envIdCodec hready1 hres hi3Live hei1
                 have he'Eq : ({ e with s := { s1 with envs := envs1, extended := ei1 } } : nbe.Engine) =
                     { e with s := { e.s with envs := envs1, frame_values := s1.frame_values, extended := ei1 } } := by
                   rw [hs1Eq]
