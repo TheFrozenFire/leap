@@ -4,15 +4,15 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 
 ## Per-Milestone Summary
 
-| Milestone | Total | Provable now (incl. internal chains) | Blocked on `c34cd01426` re-extraction | Blocked on 1c export | S | M | L |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| M2 | 112 | 0 | 112 | 0 | 63 | 45 | 4 |
-| M3 | 107 | 5 | 100 | 8 | 36 | 71 | 0 |
-| M4 | 24 | 1 | 21 | 0 | 8 | 16 | 0 |
-| M5 | 67 | 18 | 42 | 0 | 30 | 37 | 0 |
-| M6 | 63 | 0 | 63 | 0 | 27 | 34 | 2 |
-| M6d | 7 | 1 | 1 | 0 | 1 | 6 | 0 |
-| **Total** | **380** | **25** | **339** | **8** | **165** | **209** | **6** |
+| Milestone | Total | Provable now | `c34cd01426` re-extraction | 1c export | Other sorry | S / M / L |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
+| M3 | 107 | 5 | 100 | 1 | 1 | 36 / 71 / 0 |
+| M4 | 24 | 1 | 21 | 0 | 2 | 8 / 16 / 0 |
+| M5 | 65 | 16 | 42 | 0 | 7 | 30 / 35 / 0 |
+| M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
+| M6d | 7 | 1 | 1 | 0 | 5 | 1 / 6 / 0 |
+| **Total** | **378** | **23** | **339** | **1** | **15** | **165 / 207 / 6** |
 
 ## Complete Inventory
 
@@ -380,9 +380,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/StepSim.lean` | `readable_restored_of_marks` | M5 | none (provable now) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `execToConcurrent_trace_sim` | M5 | other sorry (`execToConcurrent_step_sim`, `readable_restored_of_marks`, `meaningAt_frozen_after_drop`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `kernel_sound_assembled` | M5 | other sorry (`execToConcurrent_trace_sim`, `AnswerSim.kernel_sound_of_trace_sim`) | S |
-| `src/LeapRefinement/Statement/AnswerSim.lean` | `rowMatchesE_of_pred` | M5 | other sorry (`flagged_row_of_rowsOf`; provable now) | M |
-| `src/LeapRefinement/Statement/AnswerSim.lean` | `inspectAnswerHolds_getDecl_of_model` | M5 | other sorry (`rowMatchesE_of_pred`, `allRows_subset_of_noRollback`; provable now) | M |
-| `src/LeapRefinement/Statement/AnswerSim.lean` | `kernel_sound_of_trace_sim` | M5 | other sorry (`queryAnswerHolds_of_modelEventSim`, `inspectAnswerHolds_getDecl_of_model`; provable now) | M |
+| `src/LeapRefinement/Statement/AnswerSim.lean` | `kernel_sound_of_trace_sim` | M5 | none (provable now) | M |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `singleLaneSerial_nil` | M5 | none (provable now) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `bodyEval_to_inner_replay` | M5 | none (provable now) | M |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `singleLaneSerial_snoc` | M5 | other sorry (`bodyEval_to_inner_replay`; provable now) | M |
