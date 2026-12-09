@@ -61,7 +61,7 @@ theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_are
 with the same cells. -/
 theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw)
     {a a' : verified_arena.Arena α} (hwf : Leap.Refinement.Terms.ArenaWF a)
-    (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    (hbound : arenaLen a ≤ Usize.max) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     Leap.Refinement.Terms.ArenaWF a' ∧ arenaLen a' = arenaLen a ∧ arenaCell a' = arenaCell a := by
   sorry
 
