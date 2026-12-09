@@ -246,7 +246,8 @@ impl Meta {
         if !has_outs && !self.opts.trace_meta.any_enabled() && !self.opts.trace_profiler
             && self.opts.canon_instances && self.cache_settings().is_some()
             && !self.st.ex.has_any_mvar(key_ty)
-            && let Some(sc) = self.synth.subgoal_cache.get(&key).cloned()
+            && !self.expr_has_binder(key_ty)
+            && let Some(sc) = self.synth.subgoal_cache.get(&(key.0, key.1.clone(), key_ty, key.3, key.4)).cloned()
         {
             match sc {
                 None => {
@@ -1033,6 +1034,27 @@ impl Meta {
         Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)]))
     }
 
+    fn expr_has_binder(&self, e: Expr) -> bool {
+        let mut stack: SmallVec<[Expr; 16]> = SmallVec::new();
+        let mut seen: rustc_hash::FxHashSet<Expr> = Default::default();
+        stack.push(e);
+        while let Some(cur) = stack.pop() {
+            if !seen.insert(cur) {
+                continue;
+            }
+            match self.st.get(cur) {
+                E::Lam(..) | E::Pi(..) | E::Let(..) => return true,
+                E::App(f, a) => {
+                    stack.push(f);
+                    stack.push(a);
+                }
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn all_fvars_below(&self, e: Expr, limit: usize) -> bool {
         if !self.st.has_fvar(e) {
             return true;
@@ -1180,7 +1202,7 @@ impl Meta {
             let skey: SynthKey = (
                 self.synth.view,
                 key_insts,
-                self.synth_alpha_key(mt),
+                mt,
                 self.synth.pending_depth,
                 self.synth_cache_flags(),
             );
@@ -1213,57 +1235,26 @@ impl Meta {
                         }
                     }
                 }
-            } else if let Some(hit) = self.synth.cache.get(&skey).cloned() {
-                match hit {
-                    None => {
-                        self.lctx = saved;
-                        s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new(), subgoal_cache_key: None, subgoal_xkey: None });
-                        return Ok(());
-                    }
-                    Some(c) if c.num_mvars == 0 && c.lparams.is_empty() => {
-                        let expr = self.fvars_in_context(self.lctx, c.expr);
-                        if self.all_fvars_in_ctx(expr, self.lctx) {
-                            let ty = self.infer(expr)?;
-                            let akey = self.synth_alpha_key(ty);
-                            let ans = Rc::new(Answer {
-                                res: Cached { expr, num_mvars: 0, lparams: Vec::new() },
-                                ty,
-                                key: akey,
-                                size: 1,
-                            });
-                            self.synth.subgoal_cache.insert(skey, Some(ans.clone()));
-                            self.lctx = saved;
-                            if let Waiter::Consumer(cn) = &w {
-                                s.rstack.push((cn.clone(), ans.clone()));
-                            }
-                            s.table.insert(key, Entry { waiters: vec![w], answers: vec![ans], subgoal_cache_key: None, subgoal_xkey: None });
-                            return Ok(());
-                        }
-                    }
-                    _ => {}
-                }
-            } else {
-                let xk = self.xkey(mt, own_insts.as_deref().unwrap_or(&skey.1));
-                if let Some(k) = &xk
-                    && let Some(xc) = self.xcache_get_sized(k)
-                {
-                    match xc {
+            } else if !self.expr_has_binder(mt) {
+                let akey_mt = self.synth_alpha_key(mt);
+                let top_key = (skey.0, skey.1.clone(), akey_mt, skey.3, skey.4);
+                if let Some(hit) = self.synth.cache.get(&top_key).cloned() {
+                    match hit {
                         None => {
-                            self.synth.subgoal_cache.insert(skey, None);
                             self.lctx = saved;
                             s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new(), subgoal_cache_key: None, subgoal_xkey: None });
                             return Ok(());
                         }
-                        Some((c, size)) if c.num_mvars == 0 && c.lparams.is_empty() => {
+                        Some(c) if c.num_mvars == 0 && c.lparams.is_empty() => {
                             let expr = self.fvars_in_context(self.lctx, c.expr);
-                            if self.all_fvars_in_ctx(expr, self.lctx) && !self.instance_check_may_assign(expr) {
+                            if self.all_fvars_in_ctx(expr, self.lctx) {
                                 let ty = self.infer(expr)?;
                                 let akey = self.synth_alpha_key(ty);
                                 let ans = Rc::new(Answer {
                                     res: Cached { expr, num_mvars: 0, lparams: Vec::new() },
                                     ty,
                                     key: akey,
-                                    size,
+                                    size: 1,
                                 });
                                 self.synth.subgoal_cache.insert(skey, Some(ans.clone()));
                                 self.lctx = saved;
@@ -1276,8 +1267,43 @@ impl Meta {
                         }
                         _ => {}
                     }
+                } else {
+                    let xk = self.xkey(mt, own_insts.as_deref().unwrap_or(&skey.1));
+                    if let Some(k) = &xk
+                        && let Some(xc) = self.xcache_get_sized(k)
+                    {
+                        match xc {
+                            None => {
+                                self.synth.subgoal_cache.insert(skey, None);
+                                self.lctx = saved;
+                                s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new(), subgoal_cache_key: None, subgoal_xkey: None });
+                                return Ok(());
+                            }
+                            Some((c, size)) if c.num_mvars == 0 && c.lparams.is_empty() => {
+                                let expr = self.fvars_in_context(self.lctx, c.expr);
+                                if self.all_fvars_in_ctx(expr, self.lctx) && !self.instance_check_may_assign(expr) {
+                                    let ty = self.infer(expr)?;
+                                    let akey = self.synth_alpha_key(ty);
+                                    let ans = Rc::new(Answer {
+                                        res: Cached { expr, num_mvars: 0, lparams: Vec::new() },
+                                        ty,
+                                        key: akey,
+                                        size,
+                                    });
+                                    self.synth.subgoal_cache.insert(skey, Some(ans.clone()));
+                                    self.lctx = saved;
+                                    if let Waiter::Consumer(cn) = &w {
+                                        s.rstack.push((cn.clone(), ans.clone()));
+                                    }
+                                    s.table.insert(key, Entry { waiters: vec![w], answers: vec![ans], subgoal_cache_key: None, subgoal_xkey: None });
+                                    return Ok(());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    subgoal_xkey = xk;
                 }
-                subgoal_xkey = xk;
             }
             subgoal_cache_key = Some(skey);
         }
