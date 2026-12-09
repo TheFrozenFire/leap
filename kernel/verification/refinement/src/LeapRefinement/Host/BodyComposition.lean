@@ -600,6 +600,486 @@ def MBodyRecovers {I : Type} {In Out : I → Type}
 theorem Body.MatchesCore.eval_self {α : Type} (b : Body α) : b.MatchesCore (b.eval b.entry) :=
   fun _ _ _ => Iff.rfl
 
+/-! #### Counted runs, local steps and the call-stack machine's steps -/
+
+/-- Returning runs of a step function, with their number of non-final steps. -/
+private inductive RunsN {F α : Type} (step : F → Core Generated.signature (Sum α F)) :
+    F → Cursor Generated.signature → α → Cursor Generated.signature → Nat → Prop where
+  | done {f q a rest} (h : step f q = ok (.inl a, rest)) : RunsN step f q a rest 0
+  | more {f g q mid a rest n} (h : step f q = ok (.inr g, mid)) (tail : RunsN step g mid a rest n) :
+      RunsN step f q a rest (n + 1)
+
+private theorem repeat_done {F α : Type} {step : F → Core Generated.signature (Sum α F)}
+    {f : F} {q rest : Cursor Generated.signature} {a : α}
+    (h : step f q = ok (.inl a, rest)) : repeatCore step f q = ok (a, rest) := by
+  rw [repeatCore, h, bind_ok]
+  rfl
+
+private theorem repeat_more {F α : Type} {step : F → Core Generated.signature (Sum α F)}
+    {f g : F} {q mid : Cursor Generated.signature}
+    (h : step f q = ok (.inr g, mid)) : repeatCore step f q = repeatCore step g mid := by
+  rw [repeatCore, h, bind_ok]
+  rfl
+
+private theorem RunsN.repeat {F α : Type} {step : F → Core Generated.signature (Sum α F)}
+    {f : F} {q rest : Cursor Generated.signature} {a : α} {n : Nat}
+    (run : RunsN step f q a rest n) : repeatCore step f q = ok (a, rest) := by
+  induction run with
+  | done h => exact repeat_done h
+  | more h _ ih => exact (repeat_more h).trans ih
+
+private theorem runsN_of_repeat {F α : Type} (step : F → Core Generated.signature (Sum α F)) :
+    ∀ f q a rest, repeatCore step f q = ok (a, rest) → ∃ n, RunsN step f q a rest n := by
+  partial_induct repeatCore
+  intro loop ih f q a rest run
+  obtain ⟨⟨op, mid⟩, h, run⟩ := bind_eq_ok run
+  cases op with
+  | inl out => cases Result.ok_injective run; exact ⟨0, .done h⟩
+  | inr g =>
+    obtain ⟨n, tail⟩ := ih g mid a rest run
+    exact ⟨n + 1, .more h tail⟩
+
+private theorem bindCore_ok {α β : Type} {f : Core Generated.signature α}
+    {g : α → Core Generated.signature β} {q mid : Cursor Generated.signature} {v : α}
+    (h : f q = ok (v, mid)) : bindCore f g q = g v mid := by
+  rw [bindCore, h, bind_ok]
+  rfl
+
+section LocalSteps
+
+variable {I : Type} {In Out : I → Type} {α : Type}
+  {callCore : ∀ i, In i → Core Generated.signature (Out i)} {m : MBody I In Out α} {f : m.Frame}
+
+private theorem stepWith_reduce {f' : m.Frame} (hn : m.next f = .reduce f')
+    (q : Cursor Generated.signature) : m.stepWith callCore f q = ok (.inr f', q) := by
+  rw [MBody.stepWith, hn]
+  rfl
+
+private theorem stepWith_read {site : Generated.Site} {arg : Generated.Arg site}
+    {resume : Generated.Reply site → m.Frame} (hn : m.next f = .read site arg resume)
+    (q : Cursor Generated.signature) :
+    m.stepWith callCore f q =
+      bindCore (takeReply site arg) (fun r => pureCore (.inr (resume r))) q := by
+  rw [MBody.stepWith, hn]
+
+private theorem stepWith_call {j : I} {arg : In j} {resume : Out j → m.Frame}
+    (hn : m.next f = .call j arg resume) (q : Cursor Generated.signature) :
+    m.stepWith callCore f q =
+      bindCore (callCore j arg) (fun out => pureCore (.inr (resume out))) q := by
+  rw [MBody.stepWith, hn]
+
+private theorem stepWith_done {v : α} (hn : m.next f = .done v) (q : Cursor Generated.signature) :
+    m.stepWith callCore f q = ok (.inl v, q) := by
+  rw [MBody.stepWith, hn]
+  rfl
+
+private theorem stepWith_fail {e : Aeneas.Std.Error} (hn : m.next f = .fail e)
+    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+  intro h
+  simp [MBody.stepWith, hn] at h
+
+private theorem stepWith_diverge (hn : m.next f = .diverge)
+    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+  intro h
+  simp [MBody.stepWith, hn] at h
+
+private theorem stepWith_unwind {e : Aeneas.Std.Error} (hn : m.next f = .unwind e)
+    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+  intro h
+  simp [MBody.stepWith, hn] at h
+
+private theorem stepWith_abort {e : Aeneas.Std.Error} (hn : m.next f = .abort e)
+    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+  intro h
+  simp [MBody.stepWith, hn] at h
+
+end LocalSteps
+
+section MachineSteps
+
+variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody I In Out (Out i)}
+
+/-- Returning `v` to the continuation stack `cont`. -/
+private def Cont.ret {i₀ : I} : {c : I} → Cont bodies i₀ c → Out c → Next (CallFrame bodies i₀) (Out i₀)
+  | _, .nil, v => .done v
+  | _, .cons resume tail, v => .reduce ⟨_, _, resume v, tail⟩
+
+/-- The machine's transition at a frame of member `c` at `x` under the stack `k`. -/
+private def mnextOf {i₀ c : I} (x : In c) (k : Cont bodies i₀ c) :
+    MNext I In Out (bodies c x).Frame (Out c) → Next (CallFrame bodies i₀) (Out i₀)
+  | .reduce f' => .reduce ⟨c, x, f', k⟩
+  | .read site a resume => .read site a fun reply => ⟨c, x, resume reply, k⟩
+  | .call j a resume => .reduce ⟨j, a, (bodies j a).entry, .cons resume k⟩
+  | .done v => k.ret v
+  | .fail e => .fail e
+  | .diverge => .diverge
+  | .unwind e => .unwind e
+  | .abort e => .abort e
+
+variable {i₀ : I} {x₀ : In i₀} {c : I} {x : In c} {f : (bodies c x).Frame} {k : Cont bodies i₀ c}
+
+private theorem mutual_next :
+    (Body.mutual bodies i₀ x₀).next ⟨c, x, f, k⟩ = mnextOf x k ((bodies c x).next f) := by
+  cases hn : (bodies c x).next f <;> rcases k with _ | ⟨resume, tail⟩ <;>
+    simp [Body.mutual, hn, mnextOf, Cont.ret]
+
+private theorem mstep_reduce {f' : (bodies c x).Frame} (hn : (bodies c x).next f = .reduce f')
+    (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+    (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q = ok (.inr ⟨c, x, f', k⟩, q) := by
+  unfold Body.step
+  rw [mutual_next, hn]
+  rfl
+
+private theorem mstep_read {site : Generated.Site} {a : Generated.Arg site}
+    {resume : Generated.Reply site → (bodies c x).Frame} (hn : (bodies c x).next f = .read site a resume)
+    (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+    (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q =
+      bindCore (takeReply site a) (fun r => pureCore (.inr ⟨c, x, resume r, k⟩)) q := by
+  unfold Body.step
+  rw [mutual_next, hn]
+  rfl
+
+private theorem mstep_call {j : I} {a : In j} {resume : Out j → (bodies c x).Frame}
+    (hn : (bodies c x).next f = .call j a resume) (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+    (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q =
+      ok (.inr ⟨j, a, (bodies j a).entry, .cons resume k⟩, q) := by
+  unfold Body.step
+  rw [mutual_next, hn]
+  rfl
+
+private theorem mstep_done_nil {x : In i₀} {f : (bodies i₀ x).Frame} {v : Out i₀}
+    (hn : (bodies i₀ x).next f = .done v) (q : Cursor Generated.signature) :
+    (Body.mutual bodies i₀ x₀).step ⟨i₀, x, f, .nil⟩ q = ok (.inl v, q) := by
+  unfold Body.step
+  rw [mutual_next, hn]
+  rfl
+
+private theorem mstep_done_cons {v : Out c} (hn : (bodies c x).next f = .done v) {caller : I}
+    {arg : In caller} (resume : Out c → (bodies caller arg).Frame) (tail : Cont bodies i₀ caller)
+    (q : Cursor Generated.signature) :
+    (Body.mutual bodies i₀ x₀).step ⟨c, x, f, .cons resume tail⟩ q =
+      ok (.inr ⟨caller, arg, resume v, tail⟩, q) := by
+  unfold Body.step
+  rw [mutual_next, hn]
+  rfl
+
+private theorem mstep_fail {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .fail e)
+    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+  intro h
+  unfold Body.step at h
+  rw [mutual_next, hn] at h
+  simp [mnextOf] at h
+
+private theorem mstep_diverge (hn : (bodies c x).next f = .diverge)
+    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+  intro h
+  unfold Body.step at h
+  rw [mutual_next, hn] at h
+  simp [mnextOf] at h
+
+private theorem mstep_unwind {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .unwind e)
+    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+  intro h
+  unfold Body.step at h
+  rw [mutual_next, hn] at h
+  simp [mnextOf] at h
+
+private theorem mstep_abort {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .abort e)
+    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+  intro h
+  unfold Body.step at h
+  rw [mutual_next, hn] at h
+  simp [mnextOf] at h
+
+end MachineSteps
+
+/-! #### Sequential composition of local bodies -/
+
+section LocalBind
+
+variable {I : Type} {In Out : I → Type} {α β : Type}
+  {callCore : ∀ i, In i → Core Generated.signature (Out i)}
+  {b : MBody I In Out α} {g : α → MBody I In Out β}
+
+private def mbindFirst (g : α → MBody I In Out β) : Sum α b.Frame → (b.bind g).Frame
+  | .inl a => .inr ⟨a, (g a).entry⟩
+  | .inr f => .inl f
+
+private def mbindNext (g : α → MBody I In Out β) (a : α) : Sum β (g a).Frame → Sum β (b.bind g).Frame
+  | .inl v => .inl v
+  | .inr f => .inr (.inr ⟨a, f⟩)
+
+private theorem mbind_first_ok {f : b.Frame} {q cursor : Cursor Generated.signature}
+    {op' : Sum β (b.bind g).Frame} (h : (b.bind g).stepWith callCore (.inl f) q = ok (op', cursor)) :
+    ∃ op, b.stepWith callCore f q = ok (op, cursor) ∧ op' = .inr (mbindFirst g op) := by
+  have hb : (b.bind g).next (.inl f) =
+      (b.next f).translate .inl fun a => .reduce (.inr ⟨a, (g a).entry⟩) := rfl
+  cases hn : b.next f with
+  | reduce f' =>
+    rw [hn] at hb
+    cases Result.ok_injective ((stepWith_reduce hb q).symm.trans h)
+    exact ⟨.inr f', stepWith_reduce hn q, rfl⟩
+  | read site arg resume =>
+    rw [hn] at hb
+    obtain ⟨⟨v, rest⟩, hv, e⟩ := bind_eq_ok ((stepWith_read hb q).symm.trans h)
+    cases Result.ok_injective e
+    exact ⟨.inr (resume v), (stepWith_read hn q).trans (bindCore_ok hv), rfl⟩
+  | call j arg resume =>
+    rw [hn] at hb
+    obtain ⟨⟨v, rest⟩, hv, e⟩ := bind_eq_ok ((stepWith_call hb q).symm.trans h)
+    cases Result.ok_injective e
+    exact ⟨.inr (resume v), (stepWith_call hn q).trans (bindCore_ok hv), rfl⟩
+  | done v =>
+    rw [hn] at hb
+    cases Result.ok_injective ((stepWith_reduce hb q).symm.trans h)
+    exact ⟨.inl v, stepWith_done hn q, rfl⟩
+  | fail e => rw [hn] at hb; exact absurd h (stepWith_fail hb)
+  | diverge => rw [hn] at hb; exact absurd h (stepWith_diverge hb)
+  | unwind e => rw [hn] at hb; exact absurd h (stepWith_unwind hb)
+  | abort e => rw [hn] at hb; exact absurd h (stepWith_abort hb)
+
+private theorem mbind_next_ok {a : α} {f : (g a).Frame} {q cursor : Cursor Generated.signature}
+    {op' : Sum β (b.bind g).Frame} (h : (b.bind g).stepWith callCore (.inr ⟨a, f⟩) q = ok (op', cursor)) :
+    ∃ op, (g a).stepWith callCore f q = ok (op, cursor) ∧ op' = mbindNext g a op := by
+  have hb : (b.bind g).next (.inr ⟨a, f⟩) =
+      ((g a).next f).translate (fun f' => .inr ⟨a, f'⟩) .done := rfl
+  cases hn : (g a).next f with
+  | reduce f' =>
+    rw [hn] at hb
+    cases Result.ok_injective ((stepWith_reduce hb q).symm.trans h)
+    exact ⟨.inr f', stepWith_reduce hn q, rfl⟩
+  | read site arg resume =>
+    rw [hn] at hb
+    obtain ⟨⟨v, rest⟩, hv, e⟩ := bind_eq_ok ((stepWith_read hb q).symm.trans h)
+    cases Result.ok_injective e
+    exact ⟨.inr (resume v), (stepWith_read hn q).trans (bindCore_ok hv), rfl⟩
+  | call j arg resume =>
+    rw [hn] at hb
+    obtain ⟨⟨v, rest⟩, hv, e⟩ := bind_eq_ok ((stepWith_call hb q).symm.trans h)
+    cases Result.ok_injective e
+    exact ⟨.inr (resume v), (stepWith_call hn q).trans (bindCore_ok hv), rfl⟩
+  | done v =>
+    rw [hn] at hb
+    cases Result.ok_injective ((stepWith_done hb q).symm.trans h)
+    exact ⟨.inl v, stepWith_done hn q, rfl⟩
+  | fail e => rw [hn] at hb; exact absurd h (stepWith_fail hb)
+  | diverge => rw [hn] at hb; exact absurd h (stepWith_diverge hb)
+  | unwind e => rw [hn] at hb; exact absurd h (stepWith_unwind hb)
+  | abort e => rw [hn] at hb; exact absurd h (stepWith_abort hb)
+
+private theorem RunsN.split_mbind {fr : (b.bind g).Frame} {q rest : Cursor Generated.signature}
+    {value : β} {n : Nat} (run : RunsN ((b.bind g).stepWith callCore) fr q value rest n) :
+    match fr with
+    | .inl f => ∃ a mid, b.evalWith callCore f q = ok (a, mid) ∧
+        (g a).evalWith callCore (g a).entry mid = ok (value, rest)
+    | .inr ⟨a, f⟩ => (g a).evalWith callCore f q = ok (value, rest) := by
+  induction run with
+  | @done fr q value rest step =>
+    rcases fr with f | ⟨a, f⟩
+    · obtain ⟨op, _, e⟩ := mbind_first_ok step
+      cases e
+    · obtain ⟨op, current, e⟩ := mbind_next_ok step
+      rcases op with out | f'
+      · cases e
+        exact repeat_done current
+      · cases e
+  | @more fr next q mid value rest n step later ih =>
+    rcases fr with f | ⟨a, f⟩
+    · obtain ⟨op, current, e⟩ := mbind_first_ok step
+      cases e
+      rcases op with a | f'
+      · exact ⟨a, _, repeat_done current, ih⟩
+      · obtain ⟨a, mid', first, second⟩ := ih
+        exact ⟨a, mid', (repeat_more current).trans first, second⟩
+    · obtain ⟨op, current, e⟩ := mbind_next_ok step
+      rcases op with out | f'
+      · cases e
+      · cases e
+        exact (repeat_more current).trans ih
+
+end LocalBind
+
+/-! #### The call stack -/
+
+section Stack
+
+variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody I In Out (Out i)}
+
+/-- The stack `k` of a callee's machine (from member `c` up to `j`) placed above `base`
+(from `j` up to `i₀`). -/
+private def Cont.append {i₀ j : I} (base : Cont bodies i₀ j) :
+    {c : I} → Cont bodies j c → Cont bodies i₀ c
+  | _, .nil => base
+  | _, .cons resume tail => .cons resume (Cont.append base tail)
+
+/-- After a callee run returns `w` with cursor `mid`, `base` takes `n` more steps to return
+`out` with cursor `rest`. -/
+private def Cont.Pops {i₀ : I} (x₀ : In i₀) : {j : I} → Cont bodies i₀ j → Out j →
+    Cursor Generated.signature → Out i₀ → Cursor Generated.signature → Nat → Prop
+  | _, .nil, w, mid, out, rest, _ => w = out ∧ mid = rest
+  | _, .cons resume tail, w, mid, out, rest, n =>
+    RunsN (Body.mutual bodies i₀ x₀).step ⟨_, _, resume w, tail⟩ mid out rest n
+
+/-- A run of the machine above `base` splits into a run of the callee's own machine and the
+rest of the run of `base`. -/
+private theorem RunsN.unlift {i₀ j : I} {x₀ : In i₀} (a : In j) (base : Cont bodies i₀ j) :
+    ∀ n c (x : In c) (f : (bodies c x).Frame) (k : Cont bodies j c) q out rest,
+      RunsN (Body.mutual bodies i₀ x₀).step ⟨c, x, f, base.append k⟩ q out rest n →
+      ∃ w mid n₁ n₂, RunsN (Body.mutual bodies j a).step ⟨c, x, f, k⟩ q w mid n₁ ∧
+        base.Pops x₀ w mid out rest n₂ ∧ n₁ + n₂ ≤ n := by
+  intro n
+  induction n with
+  | zero =>
+    intro c x f k q out rest run
+    cases run with
+    | done h =>
+      cases hn : (bodies c x).next f with
+      | reduce f' => cases Result.ok_injective ((mstep_reduce hn _ _).symm.trans h)
+      | read site arg resume =>
+        obtain ⟨_, _, e⟩ := bind_eq_ok ((mstep_read hn _ _).symm.trans h)
+        cases Result.ok_injective e
+      | call j' a' resume => cases Result.ok_injective ((mstep_call hn _ _).symm.trans h)
+      | done v =>
+        cases k with
+        | nil =>
+          cases base with
+          | nil =>
+            cases Result.ok_injective ((mstep_done_nil hn _).symm.trans h)
+            exact ⟨_, _, 0, 0, .done (mstep_done_nil hn _), ⟨rfl, rfl⟩, le_rfl⟩
+          | cons r t => cases Result.ok_injective ((mstep_done_cons hn r t _).symm.trans h)
+        | cons r k' =>
+          cases Result.ok_injective ((mstep_done_cons hn r (base.append k') _).symm.trans h)
+      | fail e => exact absurd h (mstep_fail hn)
+      | diverge => exact absurd h (mstep_diverge hn)
+      | unwind e => exact absurd h (mstep_unwind hn)
+      | abort e => exact absurd h (mstep_abort hn)
+  | succ n ih =>
+    intro c x f k q out rest run
+    cases run with
+    | more h tail =>
+      cases hn : (bodies c x).next f with
+      | reduce f' =>
+        cases Result.ok_injective ((mstep_reduce hn _ _).symm.trans h)
+        obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ := ih _ _ _ _ _ _ _ tail
+        exact ⟨w, mid, n₁ + 1, n₂, .more (mstep_reduce hn _ _) small, pops, by omega⟩
+      | read site arg resume =>
+        obtain ⟨⟨v, cursor⟩, hv, e⟩ := bind_eq_ok ((mstep_read hn _ _).symm.trans h)
+        cases Result.ok_injective e
+        obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ := ih _ _ _ _ _ _ _ tail
+        exact ⟨w, mid, n₁ + 1, n₂, .more ((mstep_read hn _ _).trans (bindCore_ok hv)) small,
+          pops, by omega⟩
+      | call j' a' resume =>
+        cases Result.ok_injective ((mstep_call hn _ _).symm.trans h)
+        obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ :=
+          ih j' a' _ (.cons resume k) _ _ _ tail
+        exact ⟨w, mid, n₁ + 1, n₂, .more (mstep_call hn _ _) small, pops, by omega⟩
+      | done v =>
+        cases k with
+        | nil =>
+          cases base with
+          | nil => cases Result.ok_injective ((mstep_done_nil hn _).symm.trans h)
+          | cons r t =>
+            cases Result.ok_injective ((mstep_done_cons hn r t _).symm.trans h)
+            exact ⟨_, _, 0, n, .done (mstep_done_nil hn _), tail, by omega⟩
+        | cons r k' =>
+          cases Result.ok_injective ((mstep_done_cons hn r (base.append k') _).symm.trans h)
+          obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ := ih _ _ _ k' _ _ _ tail
+          exact ⟨w, mid, n₁ + 1, n₂, .more (mstep_done_cons hn r k' _) small, pops, by omega⟩
+      | fail e => exact absurd h (mstep_fail hn)
+      | diverge => exact absurd h (mstep_diverge hn)
+      | unwind e => exact absurd h (mstep_unwind hn)
+      | abort e => exact absurd h (mstep_abort hn)
+
+variable {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)}
+
+/-- The machine of member `j` at `a` as a call oracle, answering only where its run recovers
+`target j a`. -/
+private noncomputable def guarded (bodies : ∀ i, In i → MBody I In Out (Out i))
+    (P : ReplyAt Generated.signature → Prop) (target : ∀ i, In i → Result (Out i)) (j : I) (a : In j)
+    (q : Cursor Generated.signature) : Result (Out j × Cursor Generated.signature) := by
+  classical
+  exact if h : ∃ p : Out j × Cursor Generated.signature,
+      (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok p ∧
+        ∃ used, q = used ++ p.2 ∧ (AllReplies P used → target j a = ok p.1)
+    then ok (Classical.choose h) else .div
+
+private theorem guarded_recovers (j : I) (a : In j) :
+    RecoversOn P (target j a) (guarded bodies P target j a) := by
+  intro q w rest h
+  unfold guarded at h
+  split at h
+  · rename_i hp
+    have spec := (Classical.choose_spec hp).2
+    rw [Result.ok_injective h] at spec
+    exact spec
+  · exact (div_not_ok h).elim
+
+private theorem guarded_eq {j : I} {a : In j} {q mid : Cursor Generated.signature} {w : Out j}
+    (run : (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok (w, mid))
+    (cond : ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w)) :
+    guarded bodies P target j a q = ok (w, mid) := by
+  unfold guarded
+  split
+  · rename_i hp
+    rw [← Result.ok_injective (run.symm.trans (Classical.choose_spec hp).1)]
+  · rename_i hp
+    exact absurd ⟨(w, mid), run, cond⟩ hp
+
+/-- A machine run of member `i` at `x` with an empty stack is a local run of its body, with
+group-internal calls answered by `guarded`, as long as runs shorter than `n` recover. -/
+private theorem walk (i : I) (x : In i) (n : Nat)
+    (outer : ∀ j (a : In j) q w mid n₁, n₁ < n →
+      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n₁ →
+      ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w)) :
+    ∀ m, m ≤ n → ∀ (f : (bodies i x).Frame) q out rest,
+      RunsN (Body.mutual bodies i x).step ⟨i, x, f, .nil⟩ q out rest m →
+      (bodies i x).evalWith (guarded bodies P target) f q = ok (out, rest) := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+  intro hm f q out rest run
+  cases hn : (bodies i x).next f with
+  | reduce f' =>
+    cases run with
+    | done h => cases Result.ok_injective ((mstep_reduce hn _ _).symm.trans h)
+    | more h tail =>
+      cases Result.ok_injective ((mstep_reduce hn _ _).symm.trans h)
+      exact (repeat_more (stepWith_reduce hn _)).trans (ih _ (by omega) (by omega) _ _ _ _ tail)
+  | read site arg resume =>
+    cases run with
+    | done h =>
+      obtain ⟨_, _, e⟩ := bind_eq_ok ((mstep_read hn _ _).symm.trans h)
+      cases Result.ok_injective e
+    | more h tail =>
+      obtain ⟨⟨v, cursor⟩, hv, e⟩ := bind_eq_ok ((mstep_read hn _ _).symm.trans h)
+      cases Result.ok_injective e
+      exact (repeat_more ((stepWith_read hn _).trans (bindCore_ok hv))).trans
+        (ih _ (by omega) (by omega) _ _ _ _ tail)
+  | call j a resume =>
+    cases run with
+    | done h => cases Result.ok_injective ((mstep_call hn _ _).symm.trans h)
+    | @more _ _ _ _ _ _ m' h tail =>
+      cases Result.ok_injective ((mstep_call hn _ _).symm.trans h)
+      obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ :=
+        RunsN.unlift a (.cons resume .nil) _ j a _ .nil _ _ _ tail
+      have called : guarded bodies P target j a q = ok (w, mid) :=
+        guarded_eq small.repeat (outer j a _ _ _ n₁ (by omega) small)
+      exact (repeat_more ((stepWith_call hn _).trans (bindCore_ok called))).trans
+        (ih n₂ (by omega) (by omega) _ _ _ _ pops)
+  | done v =>
+    cases run with
+    | done h =>
+      cases Result.ok_injective ((mstep_done_nil hn _).symm.trans h)
+      exact repeat_done (stepWith_done hn _)
+    | more h tail => cases Result.ok_injective ((mstep_done_nil hn _).symm.trans h)
+  | fail e => cases run <;> exact absurd ‹_› (mstep_fail hn)
+  | diverge => cases run <;> exact absurd ‹_› (mstep_diverge hn)
+  | unwind e => cases run <;> exact absurd ‹_› (mstep_unwind hn)
+  | abort e => cases run <;> exact absurd ‹_› (mstep_abort hn)
+
+end Stack
+
+
 theorem MBodyRecovers.of_eq {I : Type} {In Out : I → Type}
     {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
     {o₁ o₂ : Result α} {m : MBody I In Out α}
@@ -611,7 +1091,16 @@ theorem MBodyRecovers.ofBody {I : Type} {In Out : I → Type}
     {original : Result α} {b : Body α} {core : Core Generated.signature α}
     (agrees : b.MatchesCore core) (h : RecoversOn P original core) :
     MBodyRecovers P target original (MBody.ofBody b) := by
-  sorry
+  intro callCore _ q x rest run
+  have same : (MBody.ofBody (I := I) (In := In) (Out := Out) b).stepWith callCore = b.step := by
+    funext f q
+    have hb : (MBody.ofBody (I := I) (In := In) (Out := Out) b).next f = (b.next f).toMNext := rfl
+    unfold MBody.stepWith Body.step
+    rw [hb]
+    cases b.next f <;> rfl
+  unfold MBody.evalWith at run
+  rw [same] at run
+  exact h q x rest ((agrees q x rest).1 run)
 
 theorem MBodyRecovers.lift {I : Type} {In Out : I → Type}
     {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
@@ -631,7 +1120,24 @@ theorem MBodyRecovers.call {I : Type} {In Out : I → Type}
     {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)}
     (j : I) (arg : In j) :
     MBodyRecovers P target (target j arg) (MBody.call j arg) := by
-  sorry
+  intro callCore recovers q x rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  have first := stepWith_call (callCore := callCore) (m := MBody.call j arg) (f := none) rfl q
+  cases steps with
+  | done h =>
+    obtain ⟨_, _, e⟩ := bind_eq_ok (first.symm.trans h)
+    cases Result.ok_injective e
+  | more h tail =>
+    obtain ⟨⟨v, mid⟩, hv, e⟩ := bind_eq_ok (first.symm.trans h)
+    cases Result.ok_injective e
+    cases tail with
+    | done h' =>
+      cases Result.ok_injective
+        ((stepWith_done (callCore := callCore) (m := MBody.call j arg) (f := some v) rfl _).symm.trans h')
+      exact recovers j arg _ _ _ hv
+    | more h' _ =>
+      cases Result.ok_injective
+        ((stepWith_done (callCore := callCore) (m := MBody.call j arg) (f := some v) rfl _).symm.trans h')
 
 theorem MBodyRecovers.bind {I : Type} {In Out : I → Type}
     {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α β : Type}
@@ -639,7 +1145,11 @@ theorem MBodyRecovers.bind {I : Type} {In Out : I → Type}
     {b : MBody I In Out α} {g : α → MBody I In Out β}
     (hb : MBodyRecovers P target first b) (hg : ∀ a, MBodyRecovers P target (next a) (g a)) :
     MBodyRecovers P target (first >>= next) (b.bind g) := by
-  sorry
+  intro callCore recovers q y rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  obtain ⟨a, mid, front, back⟩ := steps.split_mbind
+  exact RecoversOn.bind (hb callCore recovers) (fun a => hg a callCore recovers) q y rest
+    (by rw [bindCore_ok front]; exact back)
 
 /-- Main recovery theorem for the explicit call-stack machine: if every member's local `MBody`
 recovers `target i x` under per-reply predicate `P`, then the compiled `Body.mutual` recovers
@@ -652,7 +1162,19 @@ theorem Body.mutual_recovers {I : Type} {In Out : I → Type}
     (i₀ : I) (x₀ : In i₀) :
     RecoversOn P (target i₀ x₀)
       ((Body.mutual bodies i₀ x₀).eval (Body.mutual bodies i₀ x₀).entry) := by
-  sorry
+  have main : ∀ n j (a : In j) q w mid,
+      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n →
+      ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w) := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro j a q w mid run
+      exact hrec j a (guarded bodies P target) (fun j' a' => guarded_recovers j' a') q w mid
+        (walk j a n (fun j' a' q' w' mid' n₁ lt small => ih n₁ lt j' a' q' w' mid' small)
+          n le_rfl _ q w mid run)
+  intro q out rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  exact main n i₀ x₀ q out rest steps
 
 /-- A local `MBody` paired with its `sourceCall`-recovery proof against `target`. -/
 structure MBodyImpl {I : Type} {In Out : I → Type}
