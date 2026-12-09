@@ -259,54 +259,6 @@ theorem VWorld.mono {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Pr
     exact ⟨B, hB, ⟨cfootprint_of_vext hM.footBool hext, cfootprint_of_vext hM.footFf hext,
       cfootprint_of_vext hM.footTt hext, hM.bool, hM.ff, hM.tt⟩⟩
 
-/-- Under `VState`, all declarations in `v.en.env` are closed in `v.en.t.scope`, so `VExt`
-preserves `VWorld` with no extra `CRowEdge` side condition. -/
-theorem VState.vworld_mono {G : Ghost} {Δ : Layered.Nbe.Ctx} {v w : native.Verifier}
-    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
-    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl) (hext : VExt v w) :
-    VWorld w g K₀ L P Bl := by
-  sorry
-
-/-- Convert a `Metalean.Ctx` (no `let` bindings) into a `LocalTele`. -/
-def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → LocalTele ζ ℓ k k
-  | 0, .nil => .nil
-  | _ + 1, .snoc Γ A => (localTeleOfCtx Γ).snocVar A
-
-/-- Map the `i`-th placeholder ID `ps[i]` to `Var i : Var ps.length` (`0` = outermost). -/
-def placeholderMap : (ps : List U32) → U32 → Option (Var ps.length)
-  | List.nil, _ => none
-  | p :: ps, q =>
-      if q = p then some ⟨0, by simp⟩
-      else (placeholderMap ps q).map fun v => ⟨v.val + 1, by simp⟩
-
-/-- Physical handle `e : U32` in `t.scope` reads as open expression `E_e : Expr L.ζ 0 ps.length`
-under placeholder list `ps` and telescope `Γ`, with no loose bound variables (`∀ i, Avoids ... e i`)
-and all its constants inside `CFootprint` of `K₀`. -/
-def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
-    (ps : List U32) (Γ : Metalean.Ctx L.ζ 0 0 ps.length) (e : U32) (E_e : Expr L.ζ 0 ps.length) : Prop :=
-  ps.Nodup ∧
-  (∀ p ∈ ps, p.val < v.next.val) ∧
-  (∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) e i) ∧
-  (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
-    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
-  ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
-    (localTeleOfCtx Γ) (placeholderMap ps) e E_e
-
-/-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
-distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
-under the prefix `ps.take i`. -/
-inductive VTeles (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop) :
-    (ctx : List (U32 × U32)) → Metalean.Ctx L.ζ 0 0 ctx.length → Prop where
-  | nil : VTeles L v g K₀ List.nil .nil
-  | snoc {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
-      {p dom : U32} {D : Expr L.ζ 0 ctx.length} :
-      VTeles L v g K₀ ctx Γ →
-      p ∉ ctx.map Prod.fst →
-      p.val < v.next.val →
-      VRead L v g K₀ (ctx.map Prod.fst) (by simpa using Γ) dom (by simpa using D) →
-      VTeles L v g K₀ (ctx ++ [(p, dom)]) (by simpa [List.length_append] using Γ.snoc D)
-
-
 private theorem avoids_vext {v w : native.Verifier} (hext : VExt v w) {e : U32} {i : Nat}
     (h : Avoids (natFreeWorld v.en.t v.en.env v.en.known) e i) :
     Avoids (natFreeWorld w.en.t w.en.env w.en.known) e i := by
@@ -383,6 +335,132 @@ private theorem cTermNames_of_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet 
     intro n m Ξ φ t hd
     cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
     exact .letBody ‹_› (ih (by assumption))
+
+/-- A name `CTermNames` finds in an extension of a store, below a handle the store decodes, it
+finds in the store itself. -/
+private theorem cTermNames_of_raw {nodes nodes' : Nat → Option expr_ast.Node}
+    (hn : ∀ i x, nodes i = some x → nodes' i = some x) {e c : U32}
+    (hc : CTermNames (fun x => nodes' x.val) e c) :
+    ∀ {raw : RawTerm}, RawTermDenotes nodes e raw → CTermNames (fun x => nodes x.val) e c := by
+  induction hc with
+  | const hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .const ‹_›
+  | projOwner hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projOwner ‹_›
+  | projRecv hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projRecv ‹_› (ih (by assumption))
+  | appL hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appL ‹_› (ih (by assumption))
+  | appR hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appR ‹_› (ih (by assumption))
+  | lamDom hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamDom ‹_› (ih (by assumption))
+  | lamBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamBody ‹_› (ih (by assumption))
+  | piDom hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piDom ‹_› (ih (by assumption))
+  | piBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piBody ‹_› (ih (by assumption))
+  | letTy hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letTy ‹_› (ih (by assumption))
+  | letVal hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letVal ‹_› (ih (by assumption))
+  | letBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letBody ‹_› (ih (by assumption))
+
+/-- Under `VState`, all declarations in `v.en.env` are closed in `v.en.t.scope`, so `VExt`
+preserves `VWorld` with no extra `CRowEdge` side condition. -/
+theorem VState.vworld_mono {G : Ghost} {Δ : Layered.Nbe.Ctx} {v w : native.Verifier}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl) (hext : VExt v w) :
+    VWorld w g K₀ L P Bl := by
+  refine hW.mono hext fun n m he => ?_
+  have hd := natFreeWorld_decl_vext hext
+  have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
+  have back : ∀ {e c : U32}, e.val < termLen v.en.t.scope →
+      CTermNames (natFreeWorld w.en.t w.en.env w.en.known).node e c →
+      CTermNames (natFreeWorld v.en.t v.en.env v.en.known).node e c := fun hlt hc => by
+    obtain ⟨raw, hraw⟩ := hst.storeOK.decodes _ hlt
+    exact cTermNames_of_raw hn hc hraw
+  cases he with
+  | ty hd' ht =>
+    rw [hd] at hd'
+    exact .ty hd' (back (hst.declsIn _ _ hd').1 ht)
+  | defVal hd' hs hk ht =>
+    rw [hd] at hd'
+    exact .defVal hd' hs hk (back ((hst.declsIn _ _ hd').2.1 _ _ hk) ht)
+  | recRuleCtor hd' hk hr => exact .recRuleCtor (hd ▸ hd') hk hr
+  | recRuleRhs hd' hk hr ht =>
+    rw [hd] at hd'
+    exact .recRuleRhs hd' hk hr (back ((hst.declsIn _ _ hd').2.2 _ _ _ _ _ _ _ _ hk hr) ht)
+  | ctorInduct hd' hk => exact .ctorInduct (hd ▸ hd') hk
+  | recInduct hd' hk => exact .recInduct (hd ▸ hd') hk
+  | indCtor hd' hk hc => exact .indCtor (hd ▸ hd') hk hc
+  | indAll hd' hk hm => exact .indAll (hd ▸ hd') hk hm
+
+/-- Convert a `Metalean.Ctx` (no `let` bindings) into a `LocalTele`. -/
+def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → LocalTele ζ ℓ k k
+  | 0, .nil => .nil
+  | _ + 1, .snoc Γ A => (localTeleOfCtx Γ).snocVar A
+
+/-- Map the `i`-th placeholder ID `ps[i]` to `Var i : Var ps.length` (`0` = outermost). -/
+def placeholderMap : (ps : List U32) → U32 → Option (Var ps.length)
+  | List.nil, _ => none
+  | p :: ps, q =>
+      if q = p then some ⟨0, by simp⟩
+      else (placeholderMap ps q).map fun v => ⟨v.val + 1, by simp⟩
+
+/-- Physical handle `e : U32` in `t.scope` reads as open expression `E_e : Expr L.ζ 0 ps.length`
+under placeholder list `ps` and telescope `Γ`, with no loose bound variables (`∀ i, Avoids ... e i`)
+and all its constants inside `CFootprint` of `K₀`. -/
+def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (ps : List U32) (Γ : Metalean.Ctx L.ζ 0 0 ps.length) (e : U32) (E_e : Expr L.ζ 0 ps.length) : Prop :=
+  ps.Nodup ∧
+  (∀ p ∈ ps, p.val < v.next.val) ∧
+  (∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) e i) ∧
+  (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
+    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
+  ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
+    (localTeleOfCtx Γ) (placeholderMap ps) e E_e
+
+/-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
+distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
+under the prefix `ps.take i`. -/
+inductive VTeles (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop) :
+    (ctx : List (U32 × U32)) → Metalean.Ctx L.ζ 0 0 ctx.length → Prop where
+  | nil : VTeles L v g K₀ List.nil .nil
+  | snoc {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
+      {p dom : U32} {D : Expr L.ζ 0 ctx.length} :
+      VTeles L v g K₀ ctx Γ →
+      p ∉ ctx.map Prod.fst →
+      p.val < v.next.val →
+      VRead L v g K₀ (ctx.map Prod.fst) (by simpa using Γ) dom (by simpa using D) →
+      VTeles L v g K₀ (ctx ++ [(p, dom)]) (by simpa [List.length_append] using Γ.snoc D)
+
 
 theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
