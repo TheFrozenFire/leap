@@ -2,6 +2,7 @@ import Layered.Sim.RepModel
 import Layered.Terms.Store
 import Layered.Check.InstantiationInvariant
 import Layered.Check.NameTables
+import Layered.Check.Instantiate
 
 /-!
 # Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas (Milestone 2, `stateful-layer-frame.md` §§1–2)
@@ -442,6 +443,137 @@ theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opti
 
 /-! ### Exhaustive term-store mutator physical frame lemmas (`stateful-layer-frame.md` §2) -/
 
+section Frames
+open Leap.Refinement.Fixpoint
+
+private theorem prefix_of_extends_ph {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+    (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (h : ArenaExtends a b) :
+    a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val := by
+  rw [List.prefix_iff_eq_take]
+  apply List.ext_getElem?
+  intro i
+  by_cases hi : i < (a.base.values.val ++ a.tail.val).length
+  · rw [List.getElem?_take, if_pos hi]
+    have hx := List.getElem?_eq_getElem hi
+    rw [hx]
+    have hc := h i _ (by rw [arenaCell_eq_append ha]; exact hx)
+    rw [arenaCell_eq_append hb] at hc
+    exact hc.symm
+  · rw [List.getElem?_eq_none (Nat.le_of_not_lt hi), List.getElem?_take, if_neg hi]
+
+private theorem termsPrefix_of_extend_ph {t t' : term.Terms} (hw : TermStoreWF t.scope)
+    (hw' : TermStoreWF t'.scope) (hx : TermArenasExtend t.scope t'.scope)
+    (hl : InMemoryArenaWF t.u.levels) (hl' : InMemoryArenaWF t'.u.levels)
+    (hlx : ArenaExtends t.u.levels t'.u.levels) : TermsPrefix t t' :=
+  ⟨prefix_of_extends_ph hw.packed hw'.packed hx.packed, prefix_of_extends_ph hw.extra hw'.extra hx.extra,
+    prefix_of_extends_ph hw.level_args hw'.level_args hx.level_args,
+    prefix_of_extends_ph hw.wide_masks hw'.wide_masks hx.wide_masks,
+    prefix_of_extends_ph hw.nats hw'.nats hx.nats, prefix_of_extends_ph hw.strs hw'.strs hx.strs,
+    prefix_of_extends_ph hw.free_bounds hw'.free_bounds hx.free_bounds,
+    prefix_of_extends_ph hl hl' hlx⟩
+
+private theorem nodeNamesIn_of_same_ph {N : Nat} {old nd : expr_ast.Node} (h : NodeSame old nd)
+    (hn : NodeNamesIn N nd) : NodeNamesIn N old := by
+  cases old <;> cases nd <;> simp_all [NodeSame, NodeNamesIn]
+
+private theorem termCell_some_of_lt_ph {L : verified_arena.Arena level_ast.Univ}
+    {sc : scope_backend.Storage} (hok : StoreOK L sc) {k : Nat} (hk : k < termLen sc) :
+    ∃ x, termCell sc k = some x := by
+  have hb := hok.terms.store.packedBound
+  have hk32 : k < 2 ^ UScalarTy.U32.numBits := by
+    have : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max, U32.numBits, UScalarTy.numBits]
+    have : termLen sc = arenaLen sc.packed := rfl
+    omega
+  have hval : (UScalar.ofNatCore k hk32 : U32).val = k := UScalar.ofNatCore_val_eq hk32
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes (UScalar.ofNatCore k hk32) (by rw [hval]; exact hk)
+  have key : ∀ (e : U32) r, RawTermDenotes (termCell sc) e r → ∃ x, termCell sc e.val = some x :=
+    fun e r h => by cases h <;> exact ⟨_, by assumption⟩
+  have := key _ _ hraw
+  rwa [hval] at this
+
+/-- A single node push keeps every cell's names in range when the pushed node's are. -/
+private theorem node_push_names_ph {L : verified_arena.Arena level_ast.Univ}
+    {sc sc' : scope_backend.Storage} {N : Nat} {nd : expr_ast.Node} {i : U32}
+    (hok : StoreOK L sc) (hspec : NodeSpec sc nd (some i, sc'))
+    (hn : ∀ k x, termCell sc k = some x → NodeNamesIn N x) (hnd : NodeNamesIn N nd) :
+    ∀ k x, termCell sc' k = some x → NodeNamesIn N x := by
+  obtain ⟨hwf', hx, ⟨old, hold, hsame⟩, hnew⟩ := hspec
+  intro k x hk
+  by_cases hlt : k < termLen sc
+  · obtain ⟨y, hy⟩ := termCell_some_of_lt_ph hok hlt
+    rw [hx.cells k y hy] at hk
+    cases hk
+    exact hn k _ hy
+  · have hk' := termCell_some_lt hwf'.packed hk
+    have hki := hnew k (by omega) hk'
+    rw [hki, hold] at hk
+    cases hk
+    exact nodeNamesIn_of_same_ph hsame hnd
+
+/-- `verified_level_store.intern` adds no level cell other than the interned node. -/
+private theorem intern_cells_ph {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32}
+    {node : level_ast.Univ} {o : Option U32} (hw : LevelArenaWF source)
+    (h : verified_level_store.intern source hints node = .ok (o, source', hints')) :
+    ∀ i x, arenaCell source' i = some x → x = node ∨ arenaCell source i = some x := by
+  unfold verified_level_store.intern at h
+  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+  have hlen' := arena_len_spec hw.mem hlen
+  obtain ⟨bf, hbf, h⟩ := bind_eq_ok h
+  cases bf with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact fun i x hx => .inr hx
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨o0, _, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases Result.ok_injective h
+      cases o0 with
+      | none => simp at hs
+      | some hit =>
+        simp only [lift, bind_ok] at hs
+        obtain ⟨o1, _, hs⟩ := bind_eq_ok hs
+        cases o1 with
+        | none => simp at hs
+        | some old =>
+          simp only [Aeneas.Std.bind_assoc] at hs
+          obtain ⟨bs, _, hs⟩ := bind_eq_ok hs
+          cases bs with
+          | false => simp at hs
+          | true =>
+            simp only [↓reduceIte, bind_ok] at hs
+            cases Result.ok_injective hs
+            exact fun i x hx => .inr hx
+    | inl _ =>
+      dsimp only at h
+      split at h
+      · cases Result.ok_injective h
+        exact fun i x hx => .inr hx
+      · simp only [lift, bind_ok] at h
+        split at h
+        · cases Result.ok_injective h
+          exact fun i x hx => .inr hx
+        · rename_i hneMax _
+          obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
+          obtain ⟨hints1, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          have hbound : arenaLen source < Usize.max := by
+            rw [← hlen']
+            have hmax : core.num.Usize.MAX.val = Usize.max := by simp [core.num.Usize.MAX]
+            have hle : len.val ≤ Usize.max := by scalar_tac
+            have hne : len.val ≠ Usize.max := fun heq =>
+              hneMax (UScalar.eq_of_val_eq (heq.trans hmax.symm))
+            omega
+          obtain ⟨-, -, -, hcases⟩ := level_arena_push_spec hw.mem hbound hpush
+          intro i x hx
+          rcases hcases i x hx with ⟨_, rfl⟩ | hold
+          · exact .inl rfl
+          · exact .inr hold
+
 /-- `Terms.level` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `UnivNamesIn`. -/
 theorem terms_level_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {u : level_ast.Univ} {l : U32}
@@ -449,7 +581,22 @@ theorem terms_level_phys_frame {t t' : term.Terms}
     (hu : UnivNamesIn (arenaLen names) u)
     (hcall : term.Terms.level t u = .ok (l, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ l.val < arenaLen t'.u.levels := by
-  sorry
+  obtain ⟨-, hok, hw, hinst, hx, hc⟩ := terms_level_ok ht.store ht.levels ht.inst hcall
+  unfold term.Terms.level at hcall
+  obtain ⟨⟨i, u'⟩, hu', hcall⟩ := bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hcells : ∀ j x, arenaCell u'.levels j = some x → x = u ∨ arenaCell t.u.levels j = some x := by
+    unfold term.Universes.level at hu'
+    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := bind_eq_ok hu'
+    obtain ⟨i1, _, hu'⟩ := bind_eq_ok hu'
+    cases Result.ok_injective hu'
+    exact intern_cells_ph ht.levels hint
+  refine ⟨⟨hok, hw, hinst⟩, ⟨fun j x hj => ?_, hn.nodes⟩,
+    termsPrefix_of_extend_ph ht.store.terms.store ht.store.terms.store (TermArenasExtend.refl _)
+      ht.levels.mem hw.mem hx, arenaCell_some_lt hw.mem hc⟩
+  rcases hcells j x hj with rfl | hold
+  · exact hu
+  · exact hn.levels j x hold
 
 /-- `Terms.node` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `NodeNamesIn`. -/
 theorem terms_node_phys_frame {t t' : term.Terms}
@@ -458,7 +605,14 @@ theorem terms_node_phys_frame {t t' : term.Terms}
     (hnd : NodeNamesIn (arenaLen names) nd)
     (hcall : term.Terms.node t nd = .ok (e, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hok', hx, hu, ⟨old, hold, -⟩⟩ := terms_node_store_ok ht.store hcall
+  obtain ⟨-, hspec⟩ := terms_node_spec ht.store.terms.store hcall
+  have hs : ScopeOnly t t' := terms_node_scope hcall
+  refine ⟨⟨hok', by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    ⟨by rw [hu]; exact hn.levels, node_push_names_ph ht.store hspec hn.nodes hnd⟩,
+    termsPrefix_of_extend_ph ht.store.terms.store hok'.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _),
+    termCell_some_lt hok'.terms.store.packed hold⟩
 
 /-- `Terms.constant` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `n < names.len`. -/
 theorem terms_constant_phys_frame {t t' : term.Terms}
@@ -466,7 +620,9 @@ theorem terms_constant_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (hname : n.val < arenaLen names)
     (hcall : term.Terms.constant t n us = .ok (e, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
-  sorry
+  unfold term.Terms.constant at hcall
+  obtain ⟨ua, -, hcall⟩ := bind_eq_ok hcall
+  exact terms_node_phys_frame ht hn (nd := .Const n ua) hname hcall
 
 /-- `Terms.app` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
 theorem terms_app_phys_frame {t t' : term.Terms}
@@ -474,7 +630,8 @@ theorem terms_app_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.app t f a = .ok (e, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
-  sorry
+  unfold term.Terms.app at hcall
+  exact terms_node_phys_frame ht hn (nd := .App f a) trivial hcall
 
 /-- `Storage.free_variable` preserves `StoreOK`, `TermNamesIn`, and `arenaVals` prefix. -/
 theorem storage_free_variable_phys_frame {t : term.Terms} {s' : scope_backend.Storage}
@@ -570,5 +727,7 @@ theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpo
     TermArenasEq t'.scope t₀.scope ∧
     arenaVals t'.u.levels = arenaVals t₀.u.levels := by
   sorry
+
+end Frames
 
 end Layered.Stateful
