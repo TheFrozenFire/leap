@@ -1942,13 +1942,33 @@ impl<C: Core> Elab<C> {
         }
         if let Some(c) = self.mk_ctor_idx(ind)? {
             let n = c.name;
+            let lparams = c.lparams.clone();
+            let decl_type = c.ty;
             self.add_derived(c, index_export, &["completionBlackList", "protected"])?;
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
-            // A single constructor's `@[macro_inline]`.
-            if matches!(self.m.env_get(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. }) if ctors.len() == 1) {
+            let num_ctors = match self.m.env_get(ind).map(|c| &c.kind) {
+                Some(crate::env::Kind::Induct { ctors, .. }) => ctors.len(),
+                _ => 0,
+            };
+            if num_ctors == 1 {
+                // A single constructor's `@[macro_inline]`.
                 self.set_inline(n, 2);
+            } else if num_ctors > 1 && !self.is_runtime_builtin_type(ind) {
+                let get_obj_tag = self.m.n("getObjTagNat");
+                if self.m.find(get_obj_tag).is_some() {
+                    let impl_c = self.mk_ctor_idx_impl(ind, &lparams, decl_type)?;
+                    let impl_name = impl_c.name;
+                    self.add_derived(impl_c, index_export, &["completionBlackList", "protected"])?;
+                    if self.marked_meta.contains(&ind) {
+                        self.mark_meta(impl_name);
+                    }
+                    // `InlineAttributeKind.alwaysInline` = 4.
+                    self.set_inline(impl_name, 4);
+                    self.compile_later(&[impl_name]);
+                    self.set_implemented_by(n, impl_name);
+                }
             }
             self.compile_later(&[n]);
             // `mkCtorIdx`'s `enableRealizationsForConst`.
