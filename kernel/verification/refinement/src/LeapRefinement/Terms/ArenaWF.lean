@@ -89,7 +89,7 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     refine ⟨f i.val, hf i hi, Leap.Host.Transfer.pages_get_of_decode inst hlay (by rw [hl]; exact hi)
       (hrep i hi) (fun idx _ h2 => by rw [him]; exact hf idx (by rw [hl] at h2; omega))
       (by rw [him]; exact hbytes)⟩
-  refine ⟨by simp [alloc.vec.Vec.new], fun h => by cases h, fun fl hfl => ?_⟩
+  refine ⟨by simp [alloc.vec.Vec.new], (by intro h; cases h), fun fl hfl => ?_⟩
   cases hfl
   refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
     fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
