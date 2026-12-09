@@ -202,16 +202,15 @@ end Prefix
 
 /-! ### 2. Readings of an exit telescope and its indices -/
 
-/-- The written recursive field `ev.recFields[r]` of any member's constructor exits recursively
+/-- A written recursive field `g` of any member's constructor exits recursively
 in the syntax, and the exit's binders and indices are `Reads` of the walked binder and index
 trees (generalization of the primary-constructor extraction in `PrimaryExchange`). -/
 theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (j : Fin (b.types.length + syn.registry.length)) (cExp : Fin (ctorsOfT syn.outss j.val))
-    (r : Fin (bev.ctor j cExp).recFields.length) :
+    (g : Fin (bev.ctor j cExp).nf) (hrec : (bev.ctor j cExp).isRec g = true) :
     let ev := bev.ctor j cExp
-    let g := ev.recFields[r]
-    let arityR := ev.recArity r
-    let t' := ev.recTargetFin r
+    let arityR := (ev.recExitAux g hrec).arity
+    let t' := (ev.recExitAux g hrec).target
     ∃ tSyn idxSyn,
       syn.exits j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩ = .recursive tSyn idxSyn ∧
       (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).length = arityR ∧
@@ -221,24 +220,24 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
           (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
-            teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele r) i.val i.isLt.le))
+            teleTake ev.Φ g.val g.isLt.le ++ teleTake ((ev.recExitAux g hrec).tele) i.val i.isLt.le))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).take i.val).map Prod.fst)
             (bev.fe.np + g.val + i.val))
           (OpenTerm.close bev.priv ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩)[i.val]'hi).2)
-          (teleAt (ev.recTele r) i)) ∧
+          (teleAt ((ev.recExitAux g hrec).tele) i)) ∧
       (∀ (i : Fin (bev.fe.nidx t')) (hi : i.val < idxSyn.length),
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
           (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
-            teleTake ev.Φ g.val g.isLt.le ++ ev.recTele r))
+            teleTake ev.Φ g.val g.isLt.le ++ (ev.recExitAux g hrec).tele))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)
             (bev.fe.np + g.val + arityR))
-          (OpenTerm.close bev.priv (idxSyn[i.val]'hi)) (ev.recIndices r i)) := by
-  intro ev g arityR t'
-  have hrecG : ev.isRec g = true := ev.recFields_get_isRec r
+          (OpenTerm.close bev.priv (idxSyn[i.val]'hi)) ((ev.recExitAux g hrec).idx i)) := by
+  intro ev arityR t'
+  have hrecG : ev.isRec g = true := hrec
   have hExRead := bev.reads.2.2.1 j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
   dsimp only at hExRead
   cases hs : syn.exits j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩ with
@@ -254,22 +253,22 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     | recursive a0 Δ0 t0 κ0 _ _ =>
       simp only [ev, he] at hExRead
       have h1 : arityR = a0 := by
-        dsimp only [arityR, CtorEv.recArity, CtorEv.recExit, CtorEv.recExitAux, g]
+        dsimp only [arityR, CtorEv.recExitAux]
         split
         · rename_i hE; rw [he] at hE; cases hE
         · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
       have h2 : t' = t0 := by
-        dsimp only [t', CtorEv.recTargetFin, CtorEv.recExit, CtorEv.recExitAux, g]
+        dsimp only [t', CtorEv.recExitAux]
         split
         · rename_i hE; rw [he] at hE; cases hE
         · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
-      have h3 : HEq (ev.recTele r) Δ0 := by
-        dsimp only [CtorEv.recTele, CtorEv.recExit, CtorEv.recExitAux, g]
+      have h3 : HEq ((ev.recExitAux g hrec).tele) Δ0 := by
+        dsimp only [CtorEv.recExitAux]
         split
         · rename_i hE; rw [he] at hE; cases hE
         · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
-      have h4 : HEq (ev.recIndices r) κ0 := by
-        dsimp only [CtorEv.recIndices, CtorEv.recExit, CtorEv.recExitAux, g]
+      have h4 : HEq ((ev.recExitAux g hrec).idx) κ0 := by
+        dsimp only [CtorEv.recExitAux]
         split
         · rename_i hE; rw [he] at hE; cases hE
         · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
@@ -501,9 +500,10 @@ exit telescope are binder-wise convertible at `.noRec`. -/
 theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (r : Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields.length)
+    (g : Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).nf)
+    (hrec : (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).isRec g = true)
     (r_ord : Ren (bev.fe.np + ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).ordBefore
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val).length)
+        (g).val).length)
       (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
         ((blockSig P b syn bev).auxCtors a c).ctorNrecFields))
     (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[
@@ -511,21 +511,20 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
         (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c] ⊢[.noRec]
       (fun v => .var (r_ord v)) ⊣
       (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le).map
+        (g).val
+        (g).isLt.le).map
         (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl))
     (hag : ∀ v, ((toPubPrefix (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
-          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
-          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le v).subst
+          (g).val
+          (g).isLt.le v).subst
           (fun w => (.var (auxToPosRen
             (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq
-              ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt
+              (g).isLt
               (bev.dims_aux_nf a c)))
             (Nat.add_assoc _ _ _).symm ((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c) w) :
               Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _))) =
         .var (r_ord v)) :
     let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
-    let g := ev.recFields[r]
     let ρ_g : Ren (bev.fe.np + g.val)
         (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
           ((blockSig P b syn bev).auxCtors a c).ctorNrecFields) :=
@@ -534,11 +533,11 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     Layered.Check.TeleEquivNoRec P.E (blockOf P b syn bev)
       ((blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
         (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c)
-      (Ctx.substN (fun v => .var (r_ord v)) (ev.recArity r)
-        ((collapseTele P ev g.val g.isLt.le (ev.recTele r)).map
+      (Ctx.substN (fun v => .var (r_ord v)) ((ev.recExitAux g hrec).arity)
+        ((collapseTele P ev g.val g.isLt.le ((ev.recExitAux g hrec).tele)).map
           (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl)))
-      (Ctx.substN (fun v => .var (ρ_g v)) (ev.recArity r) (extMapCtx P b syn bev (ev.recTele r))) := by
-  intro ev g ρ_g
+      (Ctx.substN (fun v => .var (ρ_g v)) ((ev.recExitAux g hrec).arity) (extMapCtx P b syn bev ((ev.recExitAux g hrec).tele))) := by
+  intro ev ρ_g
   let I := blockOf P b syn bev
   let E₁ := P.E.snoc (.inductive I)
   let stepSig : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev)) := .step .refl
@@ -548,8 +547,8 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
   let Γ_F := I.params.map stepSig ++ E₁.allFieldTele .here Level.param .var (.inr a) c
   let j := Fin.natAdd b.types.length a
   let cExp := c.cast (bev.dims_aux_ctors a)
-  let arity := ev.recArity r
-  let Δ := ev.recTele r
+  let arity := (ev.recExitAux g hrec).arity
+  let Δ := (ev.recExitAux g hrec).tele
   let σ₁ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (r_ord v)
   let σ₂ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (ρ_g v)
   have hΓF : E₁[Γ_F] ⊢[.noRec] ok := auxField_ctxWF_noRec P b syn bev hlay a c
@@ -565,9 +564,9 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
           obtain ⟨u, hu⟩ := ht
           exact .snoc (ih h') ⟨u, trivial, by simpa [Tele.nil_append] using hu⟩
     exact hgo hΓF
-  have hrecG : ev.isRec g = true := ev.recFields_get_isRec r
+  have hrecG : ev.isRec g = true := hrec
   have ⟨hΔ, _⟩ := recExit_spec ev g hrecG
-  obtain ⟨tSyn, idxSyn, hsRec, hArgsLen, htSynVal, hArgsRd, hIdxRd⟩ := recExit_reads_zc P b syn bev j cExp r
+  obtain ⟨tSyn, idxSyn, hsRec, hArgsLen, htSynVal, hArgsRd, hIdxRd⟩ := recExit_reads_zc P b syn bev j cExp g hrec
   have hWalk := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j cExp
     ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
   have ⟨hArgsCl, _⟩ := fieldWalk_closedAt P b syn hlay j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
@@ -784,9 +783,10 @@ theorem teleIdxEqNoRec_of_conv_zc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig
 theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (r : Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields.length)
+    (g : Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).nf)
+    (hrec : (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).isRec g = true)
     (r_ord : Ren (bev.fe.np + ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).ordBefore
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val).length)
+        (g).val).length)
       (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
         ((blockSig P b syn bev).auxCtors a c).ctorNrecFields))
     (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[
@@ -794,41 +794,40 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
         (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c] ⊢[.noRec]
       (fun v => .var (r_ord v)) ⊣
       (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
-        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le).map
+        (g).val
+        (g).isLt.le).map
         (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl))
     (hag : ∀ v, ((toPubPrefix (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
-          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
-          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le v).subst
+          (g).val
+          (g).isLt.le v).subst
           (fun w => (.var (auxToPosRen
             (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq
-              ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt
+              (g).isLt
               (bev.dims_aux_nf a c)))
             (Nat.add_assoc _ _ _).symm ((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c) w) :
               Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _))) =
         .var (r_ord v)) :
     let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
-    let g := ev.recFields[r]
     let ρ_g : Ren (bev.fe.np + g.val)
         (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
           ((blockSig P b syn bev).auxCtors a c).ctorNrecFields) :=
       auxToPosRen (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq g.isLt (bev.dims_aux_nf a c)))
         (Nat.add_assoc _ _ _).symm ((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c)
-    ∀ i : Fin (bev.fe.nidx (ev.recTargetFin r)),
+    ∀ i : Fin (bev.fe.nidx ((ev.recExitAux g hrec).target)),
       ∃ T, DefeqNoRec P.E (blockOf P b syn bev)
         ((blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
           (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c ++
-          Ctx.substN (fun v => .var (r_ord v)) (ev.recArity r)
-            ((collapseTele P ev g.val g.isLt.le (ev.recTele r)).map
+          Ctx.substN (fun v => .var (r_ord v)) ((ev.recExitAux g hrec).arity)
+            ((collapseTele P ev g.val g.isLt.le ((ev.recExitAux g hrec).tele)).map
               (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl)))
-        ((extMap P b syn bev (ev.recIndices r i)).subst
-          (Subst.liftN (fun v => .var (ρ_g v)) (ev.recArity r)))
-        ((((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) (ev.recIndices r i)).subst
-            ((collapseSubst P ev g.val g.isLt.le).liftN (ev.recArity r))).map
+        ((extMap P b syn bev ((ev.recExitAux g hrec).idx i)).subst
+          (Subst.liftN (fun v => .var (ρ_g v)) ((ev.recExitAux g hrec).arity)))
+        ((((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) ((ev.recExitAux g hrec).idx i)).subst
+            ((collapseSubst P ev g.val g.isLt.le).liftN ((ev.recExitAux g hrec).arity))).map
             (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl)).subst
-          (Subst.liftN (fun v => .var (r_ord v)) (ev.recArity r)))
+          (Subst.liftN (fun v => .var (r_ord v)) ((ev.recExitAux g hrec).arity)))
         T := by
-  intro ev g ρ_g i
+  intro ev ρ_g i
   let I := blockOf P b syn bev
   let E₁ := P.E.snoc (.inductive I)
   let stepSig : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev)) := .step .refl
@@ -838,9 +837,9 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
   let Γ_F := I.params.map stepSig ++ E₁.allFieldTele .here Level.param .var (.inr a) c
   let j := Fin.natAdd b.types.length a
   let cExp := c.cast (bev.dims_aux_ctors a)
-  let arity := ev.recArity r
-  let t' := ev.recTargetFin r
-  let Δ := ev.recTele r
+  let arity := (ev.recExitAux g hrec).arity
+  let t' := (ev.recExitAux g hrec).target
+  let Δ := (ev.recExitAux g hrec).tele
   let σ₁ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (r_ord v)
   let σ₂ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (ρ_g v)
   have hΓF : E₁[Γ_F] ⊢[.noRec] ok := auxField_ctxWF_noRec P b syn bev hlay a c
@@ -856,9 +855,9 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
           obtain ⟨u, hu⟩ := ht
           exact .snoc (ih h') ⟨u, trivial, by simpa [Tele.nil_append] using hu⟩
     exact hgo hΓF
-  have hrecG : ev.isRec g = true := ev.recFields_get_isRec r
+  have hrecG : ev.isRec g = true := hrec
   have ⟨hΔ, hconv⟩ := recExit_spec ev g hrecG
-  obtain ⟨tSyn, idxSyn, hsRec, hArgsLen, htSynVal, hArgsRd, hIdxRd⟩ := recExit_reads_zc P b syn bev j cExp r
+  obtain ⟨tSyn, idxSyn, hsRec, hArgsLen, htSynVal, hArgsRd, hIdxRd⟩ := recExit_reads_zc P b syn bev j cExp g hrec
   have hWalk := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j cExp
     ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
   have ⟨_, hTailCl⟩ := fieldWalk_closedAt P b syn hlay j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
@@ -866,7 +865,7 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
   have hTailExit := hWalk.2.1; rw [hsRec] at hTailExit
   obtain ⟨hdTail, _, hTailSp, hIdxLen, hIdxClean⟩ := hTailExit
   have hStage := aux_stagePrefix_substWF P b syn bev hlay a c g
-  have hTE := aux_exit_teleEquiv_zc P b syn bev hlay a c r r_ord hσ hag
+  have hTE := aux_exit_teleEquiv_zc P b syn bev hlay a c g hrec r_ord hσ hag
   -- contexts and substitutions
   have hcolWF := collapse_teleWF P ev g.val g.isLt.le hΔ
   have hcolMap : TeleWFR E₁ .noRec (fun _ => True) ((ordCtx P ev g.val g.isLt.le).map stepSig)
@@ -917,7 +916,7 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
     (bev.fe.exp_to_tele_teleWF hΔ).appendCtxWF (bev.fe.exp_to_tele_ctxWF (ev.ctxWF_prefix g.val g.isLt.le))
   have ⟨uBody, hBody⟩ := pi_body_sort (bev.fe.exp_to_tele hconv.right)
   have ⟨hArgs_tele, _⟩ := famAx_apps_inv P.wf bev.fe hΓΔ_exp_wf t'
-    (paramVars bev.fe.np (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))) (ev.recIndices r) hBody
+    (paramVars bev.fe.np (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))) ((ev.recExitAux g hrec).idx) hBody
   have hiExpTy := bev.fe.tele_to_exp (hArgs_tele (Fin.natAdd bev.fe.np i))
   simp only [Fin.append_right] at hiExpTy
   have hclean := clean_extMap_eq_collapse_at P b syn bev hlay (j := j) (c := cExp) g.val g.isLt.le
@@ -927,7 +926,7 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
       (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst) (bev.fe.np + g.val + arity))
     (φ₂ := ordLocalMap ev g.val g.isLt.le arity (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
       (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst))
-    (t := OpenTerm.close bev.priv tI) (e := ev.recIndices r i)
+    (t := OpenTerm.close bev.priv tI) (e := (ev.recExitAux g hrec).idx i)
     hΓ hΔ hρ hσc
     (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
     htI_cl hFrCol
