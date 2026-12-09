@@ -916,4 +916,140 @@ theorem write_names_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
       obtain ⟨e, he⟩ := write_names_loop_frame hs _ _ _ _ _ _ hs2
       cases he
 
+/-! ### Extending hints -/
+
+theorem cast_u32_of_lt {n : Usize} (h : n.val < 2 ^ 32) : (UScalar.cast .U32 n).val = n.val := by
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (by simpa [UScalarTy.numBits] using h)
+
+theorem checked_add_expect_val {a b z : U32} {m : Str}
+    (h : core.option.Option.expect (U32.checked_add a b) m = Result.ok z) : z.val = a.val + b.val := by
+  have hadd := U32.checked_add_bv_spec a b
+  cases hca : U32.checked_add a b with
+  | none => rw [hca] at h; simp [core.option.Option.expect] at h
+  | some z' =>
+    rw [hca] at h hadd
+    simp [core.option.Option.expect] at h
+    subst h
+    exact hadd.2.1
+
+/-- `write_hint_bucket`'s loop over a bucket with no old pairs: eight bytes per remaining entry to
+`HINTS`, and the counter advanced by the bucket's size. -/
+theorem hint_bucket_loop0_count (hs : SinkFollows wi si abs) {new : Slice (U32 × U64 × U32)}
+    {inp : parse.Input} {written : U32} (hlen : new.val.length < 2 ^ 32) :
+    ∀ (out : flat.writer.Writer W) (iter : core.slice.iter.Iter (U32 × U64 × U32)) (w' : U32) out'
+      (done : List (List U8)) (cur : List U8), WriterAt abs out done cur →
+      snapshot.encode.write_hint_bucket_loop0 wi si new out inp written iter = Result.ok (.Ok w', out') →
+      ∃ done' cur', WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (flat.HINTS.val - 1)).length =
+          (secView done cur (flat.HINTS.val - 1)).length + 8 * (sliceRest iter).length ∧
+        w'.val = written.val + new.val.length := by
+  partial_induct snapshot.encode.write_hint_bucket_loop0
+  intro f ih out iter w' out' done cur hx h
+  obtain ⟨⟨o, iter1⟩, hnx, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnx
+  simp only [uncurry_apply_pair] at h
+  obtain ⟨s, hs0, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho; simp at ho
+    simp only [lift, Std.bind_ok] at hs0
+    obtain ⟨i2, hi2, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    simp only at h
+    have hh := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+    obtain ⟨rfl, rfl⟩ := hh
+    refine ⟨done, cur, hx, fun _ _ => rfl, by rw [hnil]; simp, ?_⟩
+    rw [checked_add_expect_val hi2, cast_u32_of_lt (by simpa [Slice.len] using hlen)]
+    simp [Slice.len]
+  | some t =>
+    have hcons : sliceRest iter = t :: sliceRest iter1 := by
+      rw [hrest]
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho; simp at ho
+      | cons y ys => rw [hr] at ho; simp at ho; subst ho; rfl
+    obtain ⟨k, hash, id⟩ := t
+    simp only [uncurry_apply_pair, lift, Std.bind_ok] at hs0
+    obtain ⟨⟨r, out1⟩, hw, hs0⟩ := bind_eq_ok hs0
+    simp only [uncurry_apply_pair] at hs0
+    cases r with
+    | Err e =>
+      simp only at hs0
+      cases Result.ok_injective hs0
+      simp only at h
+      cases Result.ok_injective h
+    | Ok u =>
+      simp only at hs0
+      cases Result.ok_injective hs0
+      simp only [uncurry_apply_pair] at h
+      cases u
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+      obtain ⟨d2, c2, hx2, ho2, hn2, hw2⟩ := ih _ _ _ _ _ _ hx1 h
+      refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_, hw2⟩
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, leBytes32_length, hcons, List.length_cons]
+      simp [Array.to_slice, Array.make]
+      omega
+
+/-- `write_hint_bucket`'s tail loop over the new entries left after the old pairs: eight bytes per
+entry from `nj` on, and the counter advanced by one per entry. -/
+theorem hint_bucket_tail_count (hs : SinkFollows wi si abs) {new : Slice (U32 × U64 × U32)}
+    {inp : parse.Input} {old_pairs oi : Usize} :
+    ∀ (k : Nat) (out : flat.writer.Writer W) (written : U32) (nj : Usize) (w' : U32) out'
+      (done : List (List U8)) (cur : List U8), new.val.length - nj.val = k → WriterAt abs out done cur →
+      snapshot.encode.write_hint_bucket_loop1_loop0 wi si new out inp written old_pairs oi nj =
+        Result.ok (.inr (out', w')) →
+      ∃ done' cur', WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (flat.HINTS.val - 1)).length =
+          (secView done cur (flat.HINTS.val - 1)).length + 8 * (w'.val - written.val) ∧
+        written.val ≤ w'.val
+  | 0, out, written, nj, w', out', done, cur, hk, hx, h => by
+    unfold snapshot.encode.write_hint_bucket_loop1_loop0 at h
+    have hn : ¬ nj < Slice.len new := by
+      intro hlt
+      have : nj.val < new.val.length := by simpa [Slice.len] using hlt
+      omega
+    simp only [hn, ↓reduceIte] at h
+    have hh := Result.ok_injective h
+    simp only [Sum.inr.injEq, Prod.mk.injEq] at hh
+    obtain ⟨rfl, rfl⟩ := hh
+    exact ⟨done, cur, hx, fun _ _ => rfl, by simp, le_refl _⟩
+  | k + 1, out, written, nj, w', out', done, cur, hk, hx, h => by
+    unfold snapshot.encode.write_hint_bucket_loop1_loop0 at h
+    have hlt : nj < Slice.len new := by
+      have : nj.val < new.val.length := by omega
+      simpa [Slice.len] using this
+    simp only [hlt, ↓reduceIte, lift, Std.bind_ok] at h
+    obtain ⟨⟨_, hash, _⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨⟨_, _, nid⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Err e => simp only at h; cases Result.ok_injective h
+    | Ok u =>
+      simp only at h
+      obtain ⟨written1, hw1, h⟩ := bind_eq_ok h
+      have hw1v := checked_add_expect_val hw1
+      have hnj : (Usize.wrapping_add nj 1#usize).val = nj.val + 1 :=
+        Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+          have hl : new.val.length ≤ Usize.max := new.property
+          have h1 : (1#usize : Usize).val = 1 := rfl
+          omega)
+      cases u
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+      obtain ⟨d2, c2, hx2, ho2, hn2, hle2⟩ :=
+        hint_bucket_tail_count hs k _ _ _ _ _ _ _ (by rw [hnj]; omega) hx1 h
+      have h1v : (1#u32 : U32).val = 1 := rfl
+      refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_, by omega⟩
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, leBytes32_length]
+      simp [Array.to_slice, Array.make]
+      omega
+
 end Layered.Check
