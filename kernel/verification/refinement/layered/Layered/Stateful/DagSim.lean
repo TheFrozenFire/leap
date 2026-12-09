@@ -277,15 +277,19 @@ theorem checkpointCore_to_checkpoint_after_flush {inp inp' : parse.Input}
             parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp') := by
   sorry
 
-/-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`). -/
+/-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),
+parameterized over an arbitrary 10-bit `PtrEqReplies` record `r` via `Layered.Check.encodeReply r`
+(covering runs that answer two `Arc::ptr_eq` calls on equal images differently; the extracted
+`snapshot.encode.encode` call is included by `Layered.Check.encode_eq_some_reply`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
   ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec Std.U8)
-    (hreg : reg.val.length ≤ Usize.max) (ioErr : IoError) (buf : ByteBuf),
+    (hreg : reg.val.length ≤ Usize.max) (r : Layered.Check.PtrEqReplies)
+    (ioErr : IoError) (buf : ByteBuf),
     parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
     parse.artifact.io.bootstrap.encode_bootstrap_registry
       inp (abiSections secs hsecs) (abiDigest tc) = .ok (.Ok reg) ∧
-    snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+    Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       inp (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
     bytes = buf.bytes
 

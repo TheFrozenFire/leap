@@ -1,5 +1,6 @@
 import Model.Native.Ops
 import LeapRefinement.Terms.Store
+import Layered.Terms.MetaCell
 import Layered.Nbe.Physical.InitEngine
 import Layered.Nbe.Sound.DerivesSound
 
@@ -59,9 +60,22 @@ noncomputable def natFreeWorld (t : term.Terms) (ev : env.Environment) (kn : nbe
 noncomputable def withTerms (L : LogicalWorld) (t : term.Terms) : LogicalWorld :=
   { L with nodes := termCell t.scope }
 
-/-- Physical invariant of a `native.Verifier` engine in a closed nat-free checking frame. -/
+/-- Every declaration term handle (`d.ty`, `Definition.value`, `Recursor.rule.rhs`) in `ev`
+is already allocated below `termLen t.scope`, so extending `t.scope` adds no new `CRowEdge`. -/
+def DeclsTermsIn (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) : Prop :=
+  ∀ n d, (natFreeWorld t ev kn).decl n = some d →
+    d.ty.val < termLen t.scope ∧
+    (∀ val hints, d.kind = .Definition val hints → val.val < termLen t.scope) ∧
+    (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
+      r ∈ rules.val → r.rhs.val < termLen t.scope)
+
+/-- Physical invariant of a `native.Verifier` engine in a closed nat-free checking frame:
+carries `Inv`, `Layered.Terms.TermStoreOK` (for packed metadata & `abstract_free`),
+`DeclsTermsIn` (so `t.scope` growth adds no `CRowEdge`), empty overlays, and levels `0`/`1`. -/
 structure VState (G : Ghost) (Δ : Layered.Nbe.Ctx) (v : native.Verifier) : Prop where
   inv : Inv (natFreeWorld v.en.t v.en.env v.en.known) G Δ v.en
+  storeOK : Layered.Terms.TermStoreOK v.en.t.u.levels v.en.t.scope
+  declsIn : DeclsTermsIn v.en.t v.en.env v.en.known
   closed : Δ.params = List.nil ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
     Δ.depth = 0 ∧ Δ.context = 0
   emptySlices : v.en.packed.val = List.nil ∧ v.en.extra.val = List.nil ∧ v.en.locals.val = List.nil
@@ -169,10 +183,8 @@ structure VWorld (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
   srcLevels : L.srcLevels = arenaCell v.en.t.u.levels
   agrees : WorldAgreesC (natFreeWorld v.en.t v.en.env v.en.known) g K₀ (withTerms L v.en.t)
   peano : PeanoMatch v g K₀ L P
-  bools : match v.boolean, Bl with
-    | none, none => True
-    | some (b, ff, tt), some B => BoolsMatch v g K₀ L b ff tt B
-    | _, _ => False
+  bools : ∀ b ff tt, v.boolean = some (b, ff, tt) →
+    ∃ B, Bl = some B ∧ BoolsMatch v g K₀ L b ff tt B
 
 theorem VWorld.mono {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -193,18 +205,11 @@ theorem VWorld.mono {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Pr
       succ := by rw [hext.succEq]; exact hW.peano.succ
       litEq := hW.peano.litEq }
   bools := by
-    have hb := hW.bools
-    rw [hext.boolEq]
-    cases hv : v.boolean with
-    | none => rw [hv] at hb; cases Bl <;> exact hb
-    | some t =>
-      rcases t with ⟨b, ff, tt⟩
-      rw [hv] at hb
-      cases Bl with
-      | none => exact hb
-      | some B =>
-        exact ⟨cfootprint_of_vext hb.footBool hext, cfootprint_of_vext hb.footFf hext,
-          cfootprint_of_vext hb.footTt hext, hb.bool, hb.ff, hb.tt⟩
+    intro b ff tt hbw
+    rw [hext.boolEq] at hbw
+    obtain ⟨B, hB, hM⟩ := hW.bools b ff tt hbw
+    exact ⟨B, hB, ⟨cfootprint_of_vext hM.footBool hext, cfootprint_of_vext hM.footFf hext,
+      cfootprint_of_vext hM.footTt hext, hM.bool, hM.ff, hM.tt⟩⟩
 
 /-- Under `VState`, all declarations in `v.en.env` are closed in `v.en.t.scope`, so `VExt`
 preserves `VWorld` with no extra `CRowEdge` side condition. -/
@@ -227,11 +232,13 @@ def placeholderMap : (ps : List U32) → U32 → Option (Var ps.length)
       else (placeholderMap ps q).map fun v => ⟨v.val + 1, by simp⟩
 
 /-- Physical handle `e : U32` in `t.scope` reads as open expression `E_e : Expr L.ζ 0 ps.length`
-under placeholder list `ps` and telescope `Γ`, with all its constants inside `CFootprint` of `K₀`. -/
+under placeholder list `ps` and telescope `Γ`, with no loose bound variables (`∀ i, Avoids ... e i`)
+and all its constants inside `CFootprint` of `K₀`. -/
 def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
     (ps : List U32) (Γ : Metalean.Ctx L.ζ 0 0 ps.length) (e : U32) (E_e : Expr L.ζ 0 ps.length) : Prop :=
   ps.Nodup ∧
   (∀ p ∈ ps, p.val < v.next.val) ∧
+  (∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) e i) ∧
   (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
     CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
   ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil

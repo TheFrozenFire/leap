@@ -8,11 +8,11 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
 | M3 | 105 | 0 | 103 | 1 | 1 | 33 / 72 / 0 |
-| M4 | 95 | 0 | 22 | 0 | 73 | 68 / 27 / 0 |
+| M4 | 111 | 0 | 22 | 0 | 89 | 81 / 30 / 0 |
 | M5 | 76 | 0 | 67 | 0 | 9 | 43 / 33 / 0 |
 | M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
 | M6d | 6 | 0 | 1 | 0 | 5 | 1 / 5 / 0 |
-| **Total** | **457** | **0** | **368** | **1** | **88** | **235 / 216 / 6** |
+| **Total** | **473** | **0** | **368** | **1** | **104** | **248 / 219 / 6** |
 
 ## Complete Inventory
 
@@ -445,9 +445,12 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_rec_builders` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_entry_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_entry_branch_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_step_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_step_branch_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_recursion_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
-| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_mod_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_mod_unfold_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_mod_branch_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_modulo_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/FixOps.lean` | `v_fix_builders` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_recursion_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
@@ -475,3 +478,16 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Native/Sound.lean` | `closure_of_in_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
 | `layered/Layered/Stateful/Native/Sound.lean` | `verifier_init_state_world` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Sound.lean` | `native_verify_verifiedClosed` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_infer_full_safe_names` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_checkValue_full_safe_names` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_infer_full` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_checkValue_full` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_level` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_isProp` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `ctermNames_in_mentions` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `keepClosed_of_coneRefsClosed` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `univDenotes_iff_lvlDenotes` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `exprDenotes_iff_reads` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `exprProjTeleOK_iff_projTeleOK` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `rowReadsT_to_rowReadsAsC` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `constCheckEv_of_derives` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
