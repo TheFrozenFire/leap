@@ -267,6 +267,125 @@ theorem engine_check_value_terms_frame {en en' : nbe.Engine} {val ty : U32}
     (h : nbe.Engine.check_value en val ty = .ok (r, en')) : en'.t = en.t := by
   exact (Kernel.nbe.Engine.check_value.terms_kept _ _ _ _ h).2
 
+/-! ### Replacing the engine's terms by a prefix extension -/
+
+section TermsUpdate
+open Leap.Refinement.Fixpoint
+
+theorem termLen_le_of_prefix {t t' : term.Terms} (hw : TermStoreWF t.scope) (hw' : TermStoreWF t'.scope)
+    (hpre : TermsPrefix t t') : termLen t.scope ≤ termLen t'.scope := by
+  have := hpre.packed.length_le
+  simp only [arenaVals, List.length_append] at this
+  simp only [termLen, arenaLen, hw.packed.baseLen, hw'.packed.baseLen]
+  omega
+
+theorem DiagExprSourceIn.mono {de : nbe.diagnostic.DiagnosticExpr} {sc sc' : scope_backend.Storage}
+    (h : DiagExprSourceIn de sc) (hle : termLen sc ≤ termLen sc') : DiagExprSourceIn de sc' := by
+  cases de <;> simp only [DiagExprSourceIn] at h ⊢ <;> omega
+
+theorem FailureExprPhysOK.mono {f : nbe.Failure} {sc sc' : scope_backend.Storage}
+    (h : FailureExprPhysOK f sc) (hle : termLen sc ≤ termLen sc') : FailureExprPhysOK f sc' := by
+  cases f with
+  | Error _ => exact h
+  | Diagnostic pd =>
+    simp only [FailureExprPhysOK] at h ⊢
+    revert h
+    cases pd.kind with
+    | Mismatch m => exact fun h => ⟨by have := h.1; omega, by have := h.2; omega⟩
+    | FunExpected de err => exact fun h => ⟨h.1.mono hle, h.2⟩
+    | InvalidProj de err => exact fun h => ⟨h.1.mono hle, h.2⟩
+    | TypeExpected de => exact fun h => DiagExprSourceIn.mono h hle
+    | AppTypeMismatch de _ _ => exact fun h => DiagExprSourceIn.mono h hle
+    | LetTypeMismatch e _ _ => exact fun h => by simp only [DiagKindExprPhysOK] at h ⊢; omega
+    | ExprTypeMismatch _ _ => exact fun h => h
+
+/-- Replacing the engine's terms by a physically sound prefix extension keeps the name-blind invariant. -/
+theorem EngineTermsPhysOK.withTerms {en : nbe.Engine} {t' : term.Terms} (hp : EngineTermsPhysOK en)
+    (ht' : TermsPhysOK t') (hpre : TermsPrefix en.t t') : EngineTermsPhysOK { en with t := t' } := by
+  have hle := termLen_le_of_prefix hp.terms.store.terms.store ht'.store.terms.store hpre
+  refine ⟨ht', fun i slot e hi hs => ?_, fun q hq => ?_, ⟨hp.frozen.1.trans hpre.packed,
+    hp.frozen.2.trans hpre.extra⟩, fun f hf => (hp.failureExpr f hf).mono hle⟩
+  · have := hp.storeStr i slot e hi hs; simp only; omega
+  · obtain ⟨h1, h2⟩ := hp.locals q hq
+    exact ⟨by simp only; omega, fun v hv => by have := h2 v hv; simp only; omega⟩
+
+/-- Replacing the engine's terms keeps the name-bounded companion when the new terms are name-bounded. -/
+theorem EngineNamesOK.withTerms {rows : U32 → Option env.Decl} {en : nbe.Engine} {t' : term.Terms}
+    (hp : EngineNamesOK rows en) (hn : TermNamesIn t' en.env.names) :
+    EngineNamesOK rows { en with t := t' } :=
+  ⟨hn, hp.storeNames, hp.envRows, hp.envNames, hp.keys, hp.known, hp.ctxNames, hp.params, hp.failureNames⟩
+
+/-- `Engine::export_level` writes the store level `l` into the terms. -/
+private theorem export_level_frame :
+    ∀ (en : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
+      nbe.Engine.export_level en l = .ok out → TermsPhysOK en.t →
+      TermsPhysOK out.2.t ∧ TermsPrefix en.t out.2.t ∧ out.1.val < arenaLen out.2.t.u.levels ∧
+        out.2 = { en with t := out.2.t } ∧
+        ∀ names : verified_arena.Arena (alloc.sync.Arc Str), TermNamesIn en.t names →
+          (∀ i u, arenaCell en.s.u.levels i = some u → UnivNamesIn (arenaLen names) u) →
+          TermNamesIn out.2.t names := by
+  partial_induct nbe.Engine.export_level
+  intro loop ih en l out h ht
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
+  simp only [lift] at hi
+  cases Result.ok_injective hi
+  have hcell : arenaCell en.s.u.levels l.val = some u := by
+    have := arenaCell_of_index (α := level_ast.Univ) hu
+    rwa [cast_usize_val] at this
+  cases u with
+  | Zero =>
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ht', hpre, hb, hn⟩ := terms_level_terms_frame ht hl
+    exact ⟨ht', hpre, hb, rfl, fun names hnames _ => hn names hnames trivial⟩
+  | Param p =>
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ht', hpre, hb, hn⟩ := terms_level_terms_frame ht hl
+    exact ⟨ht', hpre, hb, rfl, fun names hnames hs => hn names hnames (hs _ _ hcell)⟩
+  | Succ a =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨ht1, hpre1, -, he1, hn1⟩ := ih _ _ _ h1 ht
+    dsimp only at ht1 hpre1 he1 hn1
+    obtain ⟨⟨i2, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ht', hpre, hb, hn⟩ := terms_level_terms_frame ht1 hl
+    refine ⟨ht', hpre1.trans hpre, hb, by rw [he1], fun names hnames hs => ?_⟩
+    have hs1 : ∀ i u, arenaCell en1.s.u.levels i = some u → UnivNamesIn (arenaLen names) u := by
+      rw [he1]; exact hs
+    exact hn names (hn1 names hnames hs) trivial
+  | Max a b =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨ht1, hpre1, -, he1, hn1⟩ := ih _ _ _ h1 ht
+    dsimp only at ht1 hpre1 he1 hn1
+    obtain ⟨⟨i2, en2⟩, h2, h⟩ := bind_eq_ok h
+    obtain ⟨ht2, hpre2, -, he2, hn2⟩ := ih _ _ _ h2 ht1
+    dsimp only at ht2 hpre2 he2 hn2
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ht', hpre, hb, hn⟩ := terms_level_terms_frame ht2 hl
+    refine ⟨ht', (hpre1.trans hpre2).trans hpre, hb, by rw [he2, he1], fun names hnames hs => ?_⟩
+    have hs1 : ∀ i u, arenaCell en1.s.u.levels i = some u → UnivNamesIn (arenaLen names) u := by
+      rw [he1]; exact hs
+    exact hn names (hn2 names (hn1 names hnames hs) hs1) trivial
+  | IMax a b =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨ht1, hpre1, -, he1, hn1⟩ := ih _ _ _ h1 ht
+    dsimp only at ht1 hpre1 he1 hn1
+    obtain ⟨⟨i2, en2⟩, h2, h⟩ := bind_eq_ok h
+    obtain ⟨ht2, hpre2, -, he2, hn2⟩ := ih _ _ _ h2 ht1
+    dsimp only at ht2 hpre2 he2 hn2
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ht', hpre, hb, hn⟩ := terms_level_terms_frame ht2 hl
+    refine ⟨ht', (hpre1.trans hpre2).trans hpre, hb, by rw [he2, he1], fun names hnames hs => ?_⟩
+    have hs1 : ∀ i u, arenaCell en1.s.u.levels i = some u → UnivNamesIn (arenaLen names) u := by
+      rw [he1]; exact hs
+    exact hn names (hn2 names (hn1 names hnames hs) hs1) trivial
+
+end TermsUpdate
+
 /-! ### Steps 2–4: Name-blind (`EngineTermsPhysOK`) and full (`EnginePhysOK`) frames for
 `export_level`, `quote`, core evaluator, and `diagnostic::verdict` -/
 
@@ -275,7 +394,10 @@ theorem export_level_terms_phys_frame {en en' : nbe.Engine} {l l' : U32}
     (hp : EngineTermsPhysOK en)
     (h : nbe.Engine.export_level en l = .ok (l', en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧ l'.val < arenaLen en'.t.u.levels := by
-  sorry
+  obtain ⟨ht', hpre, hb, he, -⟩ := export_level_frame en l (l', en') h hp.terms
+  dsimp only at ht' hpre hb he
+  refine ⟨?_, hpre, hb⟩
+  rw [he]; exact hp.withTerms ht' hpre
 
 /-- Step 2 (full): `Engine.export_level` preserves `EnginePhysOK` and `TermsPrefix`.
 Proof idea: structural recursion on `en.s.u.levels[l]`, using `StoreNamesOK.lvlNames` +
@@ -284,7 +406,11 @@ theorem export_level_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.E
     {l l' : U32} (hp : EnginePhysOK rows en)
     (h : nbe.Engine.export_level en l = .ok (l', en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ l'.val < arenaLen en'.t.u.levels := by
-  sorry
+  obtain ⟨ht', hpre, hb, he, hn⟩ := export_level_frame en l (l', en') h hp.terms.terms
+  dsimp only at ht' hpre hb he hn
+  refine ⟨?_, hpre, hb⟩
+  rw [he]
+  exact ⟨hp.terms.withTerms ht' hpre, hp.names.withTerms (hn _ hp.names.tNames hp.names.storeNames.lvlNames)⟩
 
 /-- Step 3 (name-blind half): `Engine.quote` preserves `EngineTermsPhysOK`, `TermsPrefix`,
 and `FailureExprPhysOK` on `Err`. -/

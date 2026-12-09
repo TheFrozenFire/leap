@@ -95,7 +95,7 @@ theorem abstract_free_ok {t t' : term.Terms} {e var depth r : U32} (hok : StoreO
       subst hs; exact hc
     obtain ⟨⟨o, s⟩, hcl, h⟩ := bind_eq_ok h
     unfold scope_backend.Storage.close at hcl
-    obtain ⟨hst, hxs, hres⟩ := close_atom_ok target var _ _ _ _ hcl hok1 hcellT
+    obtain ⟨hst, hxs, -, hres⟩ := close_atom_ok target var _ _ _ _ hcl hok1 hcellT
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     cases o with
