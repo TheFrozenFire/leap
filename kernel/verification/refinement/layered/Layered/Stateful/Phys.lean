@@ -1005,7 +1005,16 @@ theorem terms_abstract_range_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_range t e lo hi = .ok (res, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hst, hx, hu, hns, hres⟩ := abstract_range_ok ht.store hcall
+  have hs : ScopeOnly t t' := abstract_range_scope hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  have hr := hres raw hraw
+  refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termNamesIn_of_allCellNames (by rw [hu]; exact hn.levels) (hns _ (allCellNames_of_termNamesIn hn)),
+    termsPrefix_of_extend_ph ht.store.terms.store hst.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hst.terms.store.packed hxc
 
 /-- `Terms.subst_many` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e` and all
 `values` are in range (`stateful-layer-frame.md` §2 `set_arguments` bound). -/
