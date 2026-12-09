@@ -14,8 +14,10 @@ What is not followed, because it does not compute:
 * proofs, and theorems (a `Factors` proof names the source function its core replaces);
 * types other than propositions (a core's type indexes it by the source it implements, `Implementation call f`), and
   the parameter arguments of a constructor, projection or recursor application, which are those types' indices;
-* the source of an `Equation` and the `original` of an `ArmEquation`: those fields are the specification the core is
-  proved against, not part of the core.
+* the source of an `Equation` and the `original` of an `ArmEquation` where the record is built: those fields are the
+  specification the core is proved against, not part of the core. Reading them back, by their projection or a
+  primitive projection, is refused in every definition that is not a predicate: a specification predicate may name the
+  source, a core may not touch it.
 
 Propositions are followed: a `Decidable` instance of a proposition naming a refused symbol is data a core could branch
 on. `gen-host-graph.py` emits the command, with its `REFUSED` set, at the end of every module it generates.
@@ -40,6 +42,10 @@ def specificationArgs (env : Environment) : Std.HashMap Name Nat := Id.run do
     let some index := (getStructureFields env struct).idxOf? field | continue
     out := out.insert ctor (info.numParams + index)
   return out
+
+/-- The projections that read a specification field back. -/
+def specificationProjections : NameSet :=
+  specificationFields.foldl (fun s (struct, field) => s.insert (struct ++ field)) {}
 
 /-- How many leading arguments of an application of `n` are its inductive type's parameters. -/
 def parameterArgs (env : Environment) (n : Name) : Nat :=
@@ -80,7 +86,11 @@ partial def namedConstants (e : Expr) : MetaM NameSet := do
       visit t; visit v
       withLetDecl n t v fun x => visit (b.instantiate1 x)
     | .mdata _ b => visit b
-    | .proj _ _ b => visit b
+    | .proj s i b =>
+      for (struct, field) in specificationFields do
+        if struct == s && (getStructureFields env s)[i]? == some field then
+          found.modify (·.insert (struct ++ field))
+      visit b
     | _ => pure ()
   visit e
   found.get
@@ -139,7 +149,10 @@ elab "refuse_in_cores " "[" names:ident,* "]" " with " "[" extra:ident,* "]" : c
   for id in extra.getElems do
     roots := roots.push (← liftCoreM (realizeGlobalConstNoOverload id))
   for n in roots do
-    if let some path ← liftTermElabM (reachesRefused refused n) then
+    let some ci := (← getEnv).find? n | throwError "unknown root {n}"
+    let predicate ← liftTermElabM <| forallTelescopeReducing ci.type fun _ body => pure body.isProp
+    let forRoot := if predicate then refused else specificationFields.foldl (fun s (st, f) => s.insert (st ++ f)) refused
+    if let some path ← liftTermElabM (reachesRefused forRoot n) then
       throwError "{n} reaches the refused symbol {path.getLast!}: {path}"
   logInfo m!"{roots.size} definitions reach no refused symbol"
 
