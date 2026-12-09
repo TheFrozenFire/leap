@@ -184,7 +184,7 @@ impl<T> Cache<T> {
     fn decoded_pages(&self) -> usize {
         let residents = self.residents.lock().unwrap();
         let pages = residents.active.len() + residents.probation.len();
-        drop(residents);
+        unlock(residents);
         pages
     }
 }
