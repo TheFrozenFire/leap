@@ -89,6 +89,7 @@ structure TwoLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : Concurrent
   lanesNe : lane₀ ≠ lane₁
   tls₀ : ThreadLocal σ.p
   tls₁ : ThreadLocal σ.p
+  tls₀Init : tls₀.limits = ScopedLimits.initial σ.p
   lane₀Reg : σ.now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀
   lane₁Reg : σ.now.cells.heap.read ⟨.lane, lane₁, .threadLocal⟩ = some tls₁
   openEmpty : OpenPublic σ.log = []
@@ -137,7 +138,7 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩,
-      lane₀, lane₁, by decide, tls₀, tls₁, ?_, ?_, rfl, rfl,
+      lane₀, lane₁, by decide, tls₀, tls₁, rfl, ?_, ?_, rfl, rfl,
       fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩⟩
   · have hne : lane₀ ≠ lane₁ := by decide
     simp [σ, r, heap, Heap.read, Heap.setEntry_other _ _ _ _ _ (Or.inr hne), Heap.setEntry_here]
@@ -450,12 +451,45 @@ theorem step_node_type {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       parse.Input.get_node inp₄ eType = Result.ok (.«Sort» l1) := by
   sorry
 
+/-- Concrete reachability chain for the good run up to `declare` (`newInput(1) → strName "D" →
+level (Succ 0) → node (Sort 0) → node (Sort l1)`), pinning all internal memos, stores, verdicts,
+and spelling state to the actual fresh `Input::new(1)` trajectory. -/
+def ReachedGoodPreDeclare {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
+    (inp : parse.Input) (nD l1 eProp eType : U32) : Prop :=
+  ∃ threads inp₀ inp₁ inp₂ inp₃,
+    IsOneThread threads ∧
+    QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀ ∧
+    QuietEntryEval h tls₀ (.strName 0 0#u32 "D")
+      ⟨inp₀, by have : ("D" : String).toUTF8.size = 1 := by decide; rw [this]; scalar_tac⟩
+      nD inp₁ ∧
+    QuietEntryEval h tls₀ (.level 0 (.Succ 0#u32)) inp₁ l1 inp₂ ∧
+    QuietEntryEval h tls₀ (.node 0 (.«Sort» 0#u32)) inp₂ eProp inp₃ ∧
+    QuietEntryEval h tls₀ (.node 0 (.«Sort» l1)) inp₃ eType inp
+
+/-- Concrete reachability chain for the bad run up to `declare` (`newInput(1) → strName "D" →
+node (Sort 0)`), pinning all internal memos, stores, verdicts, and spelling state to the actual
+fresh `Input::new(1)` trajectory. -/
+def ReachedBadPreDeclare {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
+    (inp : parse.Input) (nD eProp : U32) : Prop :=
+  ∃ threads inp₀ inp₁,
+    IsOneThread threads ∧
+    QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀ ∧
+    QuietEntryEval h tls₀ (.strName 0 0#u32 "D")
+      ⟨inp₀, by have : ("D" : String).toUTF8.size = 1 := by decide; rw [this]; scalar_tac⟩
+      nD inp₁ ∧
+    QuietEntryEval h tls₀ (.node 0 (.«Sort» 0#u32)) inp₁ eProp inp
+
 /-- Step 6 (`declare` of `def D : ty := Prop`): accepts the deferred definition onto `inp'.jobs`
-with `.Ok ()` on a `QuietCursorOK` cursor, recording the exact single `parse.Job` (`name = nD`,
-`params = []`, `ty = ty`, `value = some eProp`, `theorem = false`) and preserving the nodes/levels. -/
+with `.Ok ()` on a `QuietCursorOK` cursor (with initial unlimited `tls₀.limits`), starting from a
+state reached by either the good or bad witness chain and recording the concrete single `parse.Job`
+(including `kind = .Definition eProp .Abbrev`, `unsafe_ = false`, `partial = false`, non-live
+context, and initial unlimited limits). -/
 theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp : parse.Input} {nD ty eProp u : U32}
+    (htls : tls₀.limits = ScopedLimits.initial p)
+    (hreach : (u ≠ 0#u32 ∧ ReachedGoodPreDeclare h tls₀ inp nD u eProp ty) ∨
+      (u = 0#u32 ∧ ty = eProp ∧ ReachedBadPreDeclare h tls₀ inp nD eProp))
     (hcore : WitnessCore inp) (hjobs : inp.jobs.val = [])
     (hne : nD ≠ 0#u32)
     (hname : parse.Input.name_key inp nD = Result.ok (.Str 0#u32 strD))
@@ -473,8 +507,13 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
       job.decl.«name» = nD ∧
       job.decl.params.val = [] ∧
       job.decl.ty = ty ∧
+      job.decl.kind = .Definition eProp .Abbrev ∧
+      job.decl.unsafe_ = false ∧
+      job.decl.«partial» = false ∧
       job.value = some eProp ∧
       job.theorem = false ∧
+      job.context ≠ synthetic.Context.LIVE ∧
+      DeclaringReply tls₀ job.limits ∧
       parse.Input.get_level inp' 0#u32 = Result.ok .Zero ∧
       (u = 0#u32 ∨ parse.Input.get_level inp' u = Result.ok (.Succ 0#u32)) ∧
       parse.Input.get_node inp' eProp = Result.ok (.«Sort» 0#u32) ∧
@@ -482,15 +521,25 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
   sorry
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): returns `.Ok ()` via `sessionEntryCode (.flush 0)`,
-dispatching one cursor worker (`workers = 1`) whose `workerEntryCode (.cursor cap)` checks
-`Prop : Type` cleanly on `qW` and returns `val` through `Handle::wait`. -/
+starting from the concrete good-run state produced by `step_declare_def` (with initial unlimited
+`tls₀.limits` and non-live job context), dispatching one cursor worker (`workers = 1`) whose
+`workerEntryCode (.cursor cap)` checks `Prop : Type` cleanly on `qW` and returns `val` through
+`Handle::wait`. -/
 theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
-    {inp₅ : parse.Input} {job : parse.Job} {nD l1 eProp eType : U32}
+    {inp₄ inp₅ : parse.Input} {job : parse.Job} {nD l1 eProp eType : U32}
+    (htls : tls₀.limits = ScopedLimits.initial p)
+    (hreach : ReachedGoodPreDeclare h tls₀ inp₄ nD l1 eProp eType)
+    (hdecl : QuietEntryEval h tls₀
+      (.declare 0 (.Definition ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eType⟩ eProp .Abbrev .Safe))
+      inp₄ (.Ok ()) inp₅)
     (hcore : WitnessCore inp₅)
     (hjobs : inp₅.jobs.val = [job])
     (hjob : job.decl.«name» = nD ∧ job.decl.params.val = [] ∧
-      job.decl.ty = eType ∧ job.value = some eProp ∧ job.theorem = false)
+      job.decl.ty = eType ∧ job.decl.kind = .Definition eProp .Abbrev ∧
+      job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
+      job.value = some eProp ∧ job.theorem = false ∧
+      job.context ≠ synthetic.Context.LIVE ∧ DeclaringReply tls₀ job.limits)
     (hzero : parse.Input.get_level inp₅ 0#u32 = Result.ok .Zero)
     (hl1 : parse.Input.get_level inp₅ l1 = Result.ok (.Succ 0#u32))
     (hprop : parse.Input.get_node inp₅ eProp = Result.ok (.«Sort» 0#u32))
@@ -510,16 +559,25 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   sorry
 
 /-- Step 7b (`flush` on `def D : Prop := Prop`): returns `.Err err` via
-`sessionEntryCode (.flush 0)`, dispatching one cursor worker (`workers = 1`) whose
-`workerEntryCode (.cursor cap)` rejects `Prop : Prop` on `qW` and returns a normal `.Ok val`
-failure outcome through `Handle::wait`. -/
+`sessionEntryCode (.flush 0)`, starting from the concrete bad-run state produced by
+`step_declare_def` (with initial unlimited `tls₀.limits` and non-live job context), dispatching one
+cursor worker (`workers = 1`) whose `workerEntryCode (.cursor cap)` rejects `Prop : Prop` on `qW`
+and returns a normal `.Ok val` failure outcome through `Handle::wait`. -/
 theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
-    {inp₃ : parse.Input} {job : parse.Job} {nD eProp : U32}
+    {inp₂ inp₃ : parse.Input} {job : parse.Job} {nD eProp : U32}
+    (htls : tls₀.limits = ScopedLimits.initial p)
+    (hreach : ReachedBadPreDeclare h tls₀ inp₂ nD eProp)
+    (hdecl : QuietEntryEval h tls₀
+      (.declare 0 (.Definition ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eProp⟩ eProp .Abbrev .Safe))
+      inp₂ (.Ok ()) inp₃)
     (hcore : WitnessCore inp₃)
     (hjobs : inp₃.jobs.val = [job])
     (hjob : job.decl.«name» = nD ∧ job.decl.params.val = [] ∧
-      job.decl.ty = eProp ∧ job.value = some eProp ∧ job.theorem = false)
+      job.decl.ty = eProp ∧ job.decl.kind = .Definition eProp .Abbrev ∧
+      job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
+      job.value = some eProp ∧ job.theorem = false ∧
+      job.context ≠ synthetic.Context.LIVE ∧ DeclaringReply tls₀ job.limits)
     (hzero : parse.Input.get_level inp₃ 0#u32 = Result.ok .Zero)
     (hprop : parse.Input.get_node inp₃ eProp = Result.ok (.«Sort» 0#u32)) :
     ∃ (err : KernelError) (inp₄ : parse.Input) (cap : parse.Input.dispatch_batch.closure_1.closure)
