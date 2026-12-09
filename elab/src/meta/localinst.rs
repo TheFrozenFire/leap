@@ -67,14 +67,16 @@ impl Meta {
         // A scope that differs only in opening namespaces without scoped instances (a declaration's own namespace)
         // has the same instance index: the namespaces change, and the caches across declarations stay.
         let same_index = self.instance_index_events(scope) == self.instance_index_events(&self.local.scope);
-        self.local.scope.clone_from(scope);
+        let prev_scope = std::mem::replace(&mut self.local.scope, scope.clone());
         if same_index {
             self.active_ns = scope_namespaces(scope);
             self.environment_generation += 1;
             self.synth.clear_scope_caches();
             return;
         }
-        self.rebuild_instance_view();
+        let keep_xcache = scope.iter().filter(|e| !matches!(e.action, InstanceScopeAction::Open(_)))
+            .eq(prev_scope.iter().filter(|e| !matches!(e.action, InstanceScopeAction::Open(_))));
+        self.rebuild_instance_view_inner(keep_xcache);
         self.synth.change_view(&**scope);
     }
 
@@ -128,12 +130,18 @@ impl Meta {
         }
     }
 
-    fn invalidate_instance_scope(&mut self) {
+    fn invalidate_instance_scope_inner(&mut self, clear_xcache: bool) {
         self.environment_generation += 1;
         self.entries_changed();
         self.synth.clear_scope_caches();
-        self.xcache.clear_answers();
+        if clear_xcache {
+            self.xcache.clear_answers();
+        }
         self.xcands.clear();
+    }
+
+    fn invalidate_instance_scope(&mut self) {
+        self.invalidate_instance_scope_inner(true);
     }
 
     pub(super) fn index_instance_registration(&mut self, index: u32) {
@@ -156,7 +164,11 @@ impl Meta {
     }
 
     pub(super) fn rebuild_instance_view(&mut self) {
-        self.invalidate_instance_scope();
+        self.rebuild_instance_view_inner(false);
+    }
+
+    fn rebuild_instance_view_inner(&mut self, keep_xcache: bool) {
+        self.invalidate_instance_scope_inner(!keep_xcache);
         self.clear_local_instance_suffix();
         self.local_insts.clear();
         self.erased_insts.clear();
@@ -253,7 +265,7 @@ impl Meta {
                 }
                 InstanceScopeAction::Open(_) => {}
                 InstanceScopeAction::Local(name, priority) => {
-                    self.invalidate_instance_scope();
+                    self.invalidate_instance_scope_inner(!keep_xcache);
                     self.local_insts.push((*name, *priority));
                     self.push_local_instance_entry(*name, *priority);
                 }
@@ -266,7 +278,7 @@ impl Meta {
         for index in pending {
             self.apply_instance_registration(index, &mut scoped);
         }
-        self.invalidate_instance_scope();
+        self.invalidate_instance_scope_inner(!keep_xcache);
     }
 
     fn apply_instance_view_change(&mut self, change: &InstanceViewChange) {
@@ -627,13 +639,14 @@ pub(crate) struct LightSaved {
     pub(crate) simp: Option<crate::info::SimpSaved>,
     pub(crate) red: Option<(crate::info::Reducibility, u64)>,
     pub(crate) hints: Option<Option<Rc<super::unification_hint::Overlay>>>,
+    pub(crate) xcache: Option<super::xcache::XCache>,
 }
 
 /// State of an active top-level lightweight overlay: saved deltas until a non-overlay mutation promotes it to a
 /// full pre-overlay snapshot.
 pub(crate) enum SimpOnlyOverlay {
     Saved(LightSaved),
-    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>),
+    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>, Option<super::xcache::XCache>),
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
@@ -685,7 +698,7 @@ impl Meta {
         if let Some(hints) = &mut saved.hints {
             std::mem::swap(&mut self.hint_overlay, hints);
         }
-        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints));
+        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints, saved.xcache));
     }
 
     /// Save the environment's entries, before records that last only until `restore_entries`.
@@ -704,11 +717,15 @@ impl Meta {
 
     /// Go back to the entries `save_entries` saved, its local instances in force again.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
-        let inst_unchanged = self.synth.view == saved.view
-            && self.info.red.version() == saved.info.red.version()
+        let xcache_unchanged = self.info.red.version() == saved.info.red.version()
             && self.info.instances.len() == saved.info.instances.len()
-            && self.info.added_len() == saved.info.added_len()
+            && self.info.default_instance_record_count() == saved.info.default_instance_record_count()
+            && self.info.unification_hints.version() == saved.info.unification_hints.version()
             && self.info.classes.len() == saved.info.classes.len()
+            && self.local.scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_)))
+                .eq(saved.local.scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_))));
+        let inst_unchanged = xcache_unchanged
+            && self.synth.view == saved.view
             && self.local.base == saved.local.base
             && self.local.local_count == saved.local.local_count
             && Rc::ptr_eq(&self.local.scope, &saved.local.scope)
@@ -726,7 +743,7 @@ impl Meta {
         if !inst_unchanged {
             self.truncate_instance_lparams(self.local.base);
             self.prepare_instance_indexes();
-            self.invalidate_instance_scope();
+            self.invalidate_instance_scope_inner(!xcache_unchanged);
         } else {
             self.prepare_instance_lparams();
             if gen_changed {

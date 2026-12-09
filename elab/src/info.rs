@@ -1686,11 +1686,17 @@ pub type UnificationHintScopes = std::rc::Rc<Vec<UnificationHintScope>>;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct UnificationHints {
     pub(crate) entries: im::Vector<UnificationHintEntry>,
+    #[serde(skip)]
+    version: u64,
 }
 
 impl UnificationHints {
     fn push(&mut self, entry: UnificationHintEntry) {
         self.entries.push_back(entry);
+        self.version = red_version();
+    }
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 }
 
@@ -1754,6 +1760,7 @@ pub struct Info {
     pub instances: crate::shared::AppendVec<InstEntry>,
     /// Total instance records loaded or added (matches `instances.len()` outside local-only appends).
     instance_records: usize,
+    default_instance_records: usize,
     /// Discrimination tree keys for scoped instances and live-module registrations (unscoped imported
     /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
     inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,

@@ -43,6 +43,7 @@ impl<C: Core> Elab<C> {
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let mark = self.aux_restore.len();
+            let saved_xcache = self.m.stash_xcache();
             let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
             let made: Vec<(Name, crate::info::Red)> = self.aux_restore.get(mark..).unwrap_or_default().iter()
@@ -53,8 +54,11 @@ impl<C: Core> Elab<C> {
                 })
                 .collect();
             self.m.info_mut().red = outer;
+            self.m.restore_xcache(saved_xcache);
             for (n, v) in made {
+                let red_before = self.m.info().red.version();
                 self.m.info_mut().red.insert(n, v);
+                self.m.note_aux_reducibility(n, red_before);
             }
             result
         } else {

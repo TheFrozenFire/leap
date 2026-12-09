@@ -279,7 +279,7 @@ impl Meta {
         let xk = if self.opts.trace_profiler || self.cache_settings().is_none() {
             None
         } else {
-            self.xkey(key_ty, own_insts.as_deref().unwrap_or(&key.1))
+            self.xkey(key_ty, own_insts.as_deref().unwrap_or(&key.1), !self.st.ex.has_any_mvar(ty))
         };
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
@@ -335,7 +335,7 @@ impl Meta {
         if let Some(v) = cache_val {
             if let Some(k) = xk
                 && !searched_hidden
-                && !nested
+                && (k.alpha || !nested)
             {
                 self.xcache_put(k, &v);
             }
@@ -1044,7 +1044,7 @@ impl Meta {
         Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)]))
     }
 
-    fn expr_has_binder(&mut self, e: Expr) -> bool {
+    pub(super) fn expr_has_binder(&mut self, e: Expr) -> bool {
         if let Some(&b) = self.synth.has_binder.get(&e) {
             return b;
         }
@@ -1313,7 +1313,7 @@ impl Meta {
                         _ => {}
                     }
                 } else {
-                    let xk = self.xkey(mt, own_insts.as_deref().unwrap_or(&skey.1));
+                    let xk = self.xkey(mt, own_insts.as_deref().unwrap_or(&skey.1), false);
                     if let Some(k) = &xk
                         && let Some(xc) = self.xcache_get_sized(k)
                     {

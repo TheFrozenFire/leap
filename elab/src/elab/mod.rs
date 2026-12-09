@@ -1112,25 +1112,29 @@ impl<C: Core> Elab<C> {
 
     /// Swap an auxiliary declaration's cached registration with its saved value.
     fn exchange_aux(&mut self, r: &mut decl::AuxRestore) {
-        let info = self.m.info_mut();
         match r {
             decl::AuxRestore::Matcher(n, value) => {
+                let info = self.m.info_mut();
                 *value = match value.take() {
                     Some(value) => info.matchers.insert(*n, value),
                     None => info.matchers.remove(n),
                 };
             }
             decl::AuxRestore::Sparse(n, value) => {
+                let info = self.m.info_mut();
                 *value = match value.take() {
                     Some(value) => info.sparse_cases_on.insert(*n, value),
                     None => info.sparse_cases_on.remove(n),
                 };
             }
             decl::AuxRestore::Red(n, value) => {
+                let n = *n;
+                let prev = self.m.info().red.version();
                 *value = match value.take() {
-                    Some(value) => info.red.insert(*n, value),
-                    None => info.red.remove(n),
+                    Some(value) => self.m.info_mut().red.insert(n, value),
+                    None => self.m.info_mut().red.remove(&n),
                 };
+                self.m.note_aux_reducibility(n, prev);
             }
         }
     }

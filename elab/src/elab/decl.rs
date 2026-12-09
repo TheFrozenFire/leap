@@ -474,7 +474,9 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(AuxRestore::Matcher(name, prev));
         }
         if let Some(r) = red {
+            let red_before = self.m.info().red.version();
             let prev = self.m.info_mut().red.insert(name, r);
+            self.m.note_aux_reducibility(name, red_before);
             self.note_aux_registration(AuxRestore::Red(name, prev));
         }
     }

@@ -534,7 +534,9 @@ impl<C: Core> Elab<C> {
                 matches!(a.arg(1).head_token(&self.m.st_ref().names).as_str(), "reducible" | "semireducible" | "instance_reducible" | "implicit_reducible")
             });
             if p.kind != DeclKind::Theorem && !overridden {
+                let red_before = self.m.info().red.version();
                 let prev = self.m.info_mut().red.insert(p.name, crate::info::Red::Irreducible);
+                self.m.note_aux_reducibility(p.name, red_before);
                 self.note_aux_registration(super::super::decl::AuxRestore::Red(p.name, prev));
             }
         }

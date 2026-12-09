@@ -63,15 +63,15 @@ pub struct XCache {
     /// environment had when it was stored.
     map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found, u32)>,
     /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
-    pub(super) red_version: u64,
+    pub(crate) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
     inst_prefixes: LayeredSet,
-    /// The serialized local instances of the contexts met in this declaration (see `xkey`).
-    inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
-    /// The shapes of the terms keys met in this declaration (`None`: a term no key writes).
-    shaped: FxHashMap<Expr, Option<Shaped>>,
+    /// The serialized local instances of the contexts met in this declaration (see `xkey`), exact (`[0]`) and alpha (`[1]`).
+    inst_blocks: [FxHashMap<Vec<u32>, Rc<InstBlock>>; 2],
+    /// The shapes of the terms keys met in this declaration (`None`: a term no key writes), exact (`[0]`) and alpha (`[1]`).
+    shaped: [FxHashMap<Expr, Option<Shaped>>; 2],
     /// The declaration `inst_blocks` and `shaped` belong to, by its set of looked-up constants, and the first term
     /// made after the checkpoint then (a term before it is written by its id).
     blocks_of: (super::Found, u32),
@@ -93,6 +93,9 @@ pub struct XCache {
 type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>, i64);
 
 impl XCache {
+    pub(super) fn with_red_version(red_version: u64) -> Self {
+        Self { red_version, ..Self::default() }
+    }
     /// Whether namespace `ns` has scoped instances.
     pub(super) fn has_scoped(&self, ns: &Name) -> bool {
         self.scoped.contains(ns)
@@ -101,7 +104,7 @@ impl XCache {
     /// at `index` was added, which no search they came from could have observed. A change to that constant's
     /// reducibility leaves them valid, as stock's persistent tier keeps an entry whose logged declaration changes are
     /// all about declarations added after it (`Environment.checkDeclChangeLog`).
-    pub(super) fn keep_older_than(&mut self, index: usize) {
+    pub(crate) fn keep_older_than(&mut self, index: usize) {
         self.map.retain(|_, (_, _, consts)| *consts as usize <= index);
     }
     /// Drop the answers kept for later declarations.
@@ -110,8 +113,8 @@ impl XCache {
         self.shapes.clear();
         self.shape_info.clear();
         self.shape_generation += 1;
-        self.inst_blocks.clear();
-        self.shaped.clear();
+        for b in &mut self.inst_blocks { b.clear(); }
+        for s in &mut self.shaped { s.clear(); }
     }
 }
 
@@ -128,6 +131,7 @@ struct XAnswer {
 pub struct XKey {
     /// The generation of the shapes `toks` names.
     generation: u32,
+    pub(super) alpha: bool,
     toks: Vec<u32>,
     vars: Vec<(bool, u32)>,
     lvars: Vec<u32>,
@@ -225,36 +229,55 @@ impl Meta {
         inst
     }
 
-    pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32]) -> Option<XKey> {
+    pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32], alpha_ok: bool) -> Option<XKey> {
+        // Stock 4.36 persists and normalizes `.noMVars` top-level queries (no expression/level metavariables before
+        // out-param erasure, and no let-bound fvars) with `BEq` (alpha-equivalence, ignoring binder names/info and fvar
+        // BinderInfo). Match that tier with alpha keys, and keep exact binder keys for queries stock does not normalize.
+        if alpha_ok {
+            if let Some(k) = self.xkey_mode(key_ty, insts, true) {
+                return Some(k);
+            }
+        }
+        self.xkey_mode(key_ty, insts, false)
+    }
+
+    fn xkey_mode(&mut self, key_ty: Expr, insts: &[u32], alpha: bool) -> Option<XKey> {
         // The local instances and the variables they mention, the same for every problem in this context, then
         // the goal and the variables it adds.
         // The key is the tree's tokens with each term written by its shape (`Shaped`); `extra` counts the tokens the
         // tree has more (or fewer), for its size limit.
         let checkpoint = self.st.ex.checkpoint_lens().0;
         if !Rc::ptr_eq(&self.xcache.blocks_of.0, &self.found) || self.xcache.blocks_of.1 != checkpoint {
-            self.xcache.inst_blocks.clear();
-            self.xcache.shaped.clear();
+            for b in &mut self.xcache.inst_blocks { b.clear(); }
+            for s in &mut self.xcache.shaped { s.clear(); }
             self.xcache.blocks_of = (self.found.clone(), checkpoint);
         }
-        let (mut toks, mut vars, mut lvars, mut extra) = match self.xcache.inst_blocks.get(insts) {
+        let slot = alpha as usize;
+        let (mut toks, mut vars, mut lvars, mut extra) = match self.xcache.inst_blocks[slot].get(insts) {
             Some(b) => (b.0.clone(), b.1.clone(), b.2.clone(), b.3),
             None => {
                 let mut toks = Vec::with_capacity(64);
                 let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
                 let mut lvars: Vec<u32> = Vec::new();
                 let mut extra = 0;
-                self.ser_vars(0, &mut toks, &mut vars, &mut lvars, &mut extra)?;
+                self.ser_vars(0, &mut toks, &mut vars, &mut lvars, &mut extra, alpha)?;
+                if alpha && (!lvars.is_empty() || vars.iter().any(|v| !v.0)) {
+                    return None;
+                }
                 // Types with metavariables may change; others are fixed for the declaration.
                 if lvars.is_empty() && vars.iter().all(|v| v.0) {
-                    self.xcache.inst_blocks.insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone(), extra)));
+                    self.xcache.inst_blocks[slot].insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone(), extra)));
                 }
                 (toks, vars, lvars, extra)
             }
         };
         toks.push(u32::MAX - 2);
         let from = vars.len();
-        self.ser_key(key_ty, &mut toks, &mut vars, &mut lvars, &mut extra)?;
-        self.ser_vars(from, &mut toks, &mut vars, &mut lvars, &mut extra)?;
+        self.ser_key(key_ty, &mut toks, &mut vars, &mut lvars, &mut extra, alpha)?;
+        self.ser_vars(from, &mut toks, &mut vars, &mut lvars, &mut extra, alpha)?;
+        if alpha && (!lvars.is_empty() || vars.iter().any(|v| !v.0)) {
+            return None;
+        }
         toks.push(u32::MAX);
         for &u in &lvars {
             toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
@@ -278,10 +301,9 @@ impl Meta {
         // is not answered by one that was not.
         toks.extend([self.opts.synth_max_size as u32, (self.opts.synth_max_size >> 32) as u32]);
         toks.push(self.opts.trace_meta.enabled(super::trace::Class::Synth) as u32);
-        // Of the open namespaces only those with scoped instances change answers.
+        // Of the open namespaces only those with scoped instances change answers; order breaks priority ties.
         let scoped = &self.xcache.scoped;
-        let mut active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
-        active.sort();
+        let active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
         toks.push(active.len() as u32);
         toks.extend(active);
         toks.push(self.local_insts.len() as u32);
@@ -291,12 +313,13 @@ impl Meta {
         toks.push(self.erased_insts.len() as u32);
         toks.extend(self.erased_insts.iter().map(|n| n.0));
         toks.push(self.public_scope() as u32);
-        Some(XKey { generation: self.xcache.shape_generation, toks, vars, lvars })
+        toks.push(alpha as u32);
+        Some(XKey { generation: self.xcache.shape_generation, alpha, toks, vars, lvars })
     }
 
     /// The types (and values, kinds and depths) of the variables from `vars[from]` on, adding the variables
     /// they mention.
-    fn ser_vars(&mut self, from: usize, toks: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64) -> Option<()> {
+    fn ser_vars(&mut self, from: usize, toks: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64, alpha: bool) -> Option<()> {
         let mut k = from;
         while k < vars.len() {
             let (fv, i) = vars[k];
@@ -304,14 +327,25 @@ impl Meta {
             if fv {
                 let d = &self.fvars[i as usize];
                 let (ty, val, bi) = (d.ty, d.val, d.bi);
+                if alpha && val.is_some() {
+                    return None;
+                }
                 let ty = self.instantiate_mvars(ty);
+                if alpha && self.st.ex.has_any_mvar(ty) {
+                    return None;
+                }
                 let val = val.map(|v| self.instantiate_mvars(v));
-                toks.push(bi_code(bi));
-                self.ser_key(ty, toks, vars, lvars, extra)?;
+                if !alpha {
+                    toks.push(bi_code(bi));
+                }
+                self.ser_key(ty, toks, vars, lvars, extra, alpha)?;
                 if let Some(v) = val {
-                    self.ser_key(v, toks, vars, lvars, extra)?;
+                    self.ser_key(v, toks, vars, lvars, extra, alpha)?;
                 }
             } else {
+                if alpha {
+                    return None;
+                }
                 let ty = self.mvar_ty(i);
                 let d = &self.mvars[i as usize];
                 let (kind, depth) = (d.kind, d.depth);
@@ -321,7 +355,7 @@ impl Meta {
                 if self.assignment(i).is_some() || self.dassign.contains_key(&i) {
                     return None;
                 }
-                self.ser_key(ty, toks, vars, lvars, extra)?;
+                self.ser_key(ty, toks, vars, lvars, extra, alpha)?;
             }
             k += 1;
         }
@@ -393,8 +427,8 @@ impl Meta {
     /// `e` in a key: its shape, then the numbers in `vars` and `lvars` of its variables and universe metavariables
     /// (adding those not there); `None` where `ser` gives `None` for the tree, its size limit counting the `extra`
     /// tokens of the trees written before it.
-    fn ser_key(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64) -> Option<()> {
-        let s = self.shape(e)?.0;
+    fn ser_key(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, extra: &mut i64, alpha: bool) -> Option<()> {
+        let s = self.shape(e, alpha)?.0;
         let info = &self.xcache.shape_info[s.id as usize];
         // `ser` refuses a subterm it starts past the limit: the last one starts last.
         if out.len() as i64 + *extra + info.last as i64 > MAX_KEY_TOKENS as i64 {
@@ -415,28 +449,29 @@ impl Meta {
 
     /// The shape of `e` (see `Shaped`), and whether it is the same under every assignment of the universe
     /// metavariables now unassigned (the tree instantiates them); `None` where `ser` gives `None`.
-    fn shape(&mut self, e: Expr) -> Option<(Shaped, bool)> {
-        match self.xcache.shaped.get(&e) {
+    fn shape(&mut self, e: Expr, alpha: bool) -> Option<(Shaped, bool)> {
+        let slot = alpha as usize;
+        match self.xcache.shaped[slot].get(&e) {
             Some(None) => return None,
             Some(Some(s)) if s.lvars.iter().flat_map(|v| v.iter()).all(|&u| self.lassign[u as usize].is_none()) => {
                 return Some((s.clone(), true));
             }
             _ => {}
         }
-        let r = self.shape_of(e);
+        let r = self.shape_of(e, alpha);
         match &r {
             None => {
-                self.xcache.shaped.insert(e, None);
+                self.xcache.shaped[slot].insert(e, None);
             }
             Some((s, true)) => {
-                self.xcache.shaped.insert(e, Some(s.clone()));
+                self.xcache.shaped[slot].insert(e, Some(s.clone()));
             }
             Some((_, false)) => {}
         }
         r
     }
 
-    fn shape_of(&mut self, e: Expr) -> Option<(Shaped, bool)> {
+    fn shape_of(&mut self, e: Expr, alpha: bool) -> Option<(Shaped, bool)> {
         let mut toks = std::mem::take(&mut self.xcache.shape_toks);
         toks.clear();
         let leaf = |toks: Vec<u32>, vars: Option<Rc<[(bool, u32)]>>, lvars: Option<Rc<[u32]>>, clean: bool, me: &mut Self| {
@@ -445,7 +480,7 @@ impl Meta {
             me.xcache.shape_toks = toks;
             Some((Shaped { id, vars, lvars }, clean))
         };
-        if self.st.ex.is_before_checkpoint(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) {
+        if self.st.ex.is_before_checkpoint(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) && (!alpha || !self.expr_has_binder(e)) {
             toks.extend([14, e.0]);
             return leaf(toks, None, None, true, self);
         }
@@ -488,9 +523,9 @@ impl Meta {
                 return leaf(toks, None, (!lv.is_empty()).then(|| lv.into()), clean, self);
             }
             E::App(f, a) => (5, [0; 2], smallvec::smallvec![f, a]),
-            E::Lam(x, bi, t, b) => (6, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
-            E::Pi(x, bi, t, b) => (7, [x.0, bi_code(bi)], smallvec::smallvec![t, b]),
-            E::Let(x, t, v, b, nd) => (8, [x.0, nd as u32], smallvec::smallvec![t, v, b]),
+            E::Lam(x, bi, t, b) => (6, if alpha { [0, 0] } else { [x.0, bi_code(bi)] }, smallvec::smallvec![t, b]),
+            E::Pi(x, bi, t, b) => (7, if alpha { [0, 0] } else { [x.0, bi_code(bi)] }, smallvec::smallvec![t, b]),
+            E::Let(x, t, v, b, nd) => (8, if alpha { [0, nd as u32] } else { [x.0, nd as u32] }, smallvec::smallvec![t, v, b]),
             E::Proj(s, i, x) if let Some(i) = i.small() => (12, [s.0, i], smallvec::smallvec![x]),
             E::Proj(..) | E::BigNat(_) | E::Str(_) | E::MData(..) => {
                 self.xcache.shape_toks = toks;
@@ -501,7 +536,7 @@ impl Meta {
         let mut shaped: smallvec::SmallVec<[Shaped; 3]> = smallvec::SmallVec::new();
         let mut clean = true;
         for &k in &kids {
-            let (s, c) = self.shape(k)?;
+            let (s, c) = self.shape(k, alpha)?;
             clean &= c;
             shaped.push(s);
         }
@@ -785,8 +820,8 @@ impl XCache {
         self.inst_prefixes.freeze_for_lane();
         self.scoped.freeze_for_lane();
     }
-    pub(super) fn environment(&self) -> Self {
-        Self { inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
+    pub(crate) fn environment(&self) -> Self {
+        Self { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
     }
 }
 
@@ -807,9 +842,9 @@ mod tests {
         let v = m.new_lmvar();
         let fresh = m.st.cnst(class, &[u, v]);
 
-        let forward = m.xkey(forward, &[]).unwrap();
-        let reversed = m.xkey(reversed, &[]).unwrap();
-        let fresh = m.xkey(fresh, &[]).unwrap();
+        let forward = m.xkey(forward, &[], false).unwrap();
+        let reversed = m.xkey(reversed, &[], false).unwrap();
+        let fresh = m.xkey(fresh, &[], false).unwrap();
         assert_ne!(forward.toks, reversed.toks);
         assert_eq!(forward.toks, fresh.toks);
     }
@@ -828,9 +863,9 @@ mod tests {
         let goal = m.st.cnst(class, &[u]);
         let expr = m.st.cnst(instance, &[max, imax]);
 
-        let key = m.xkey(goal, &[]).unwrap();
+        let key = m.xkey(goal, &[], true).unwrap();
         m.xcache_put(key, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
-        let key = m.xkey(goal, &[]).unwrap();
+        let key = m.xkey(goal, &[], true).unwrap();
 
         assert_eq!(m.xcache_get(&key).flatten().unwrap().expr, expr);
     }
@@ -842,9 +877,9 @@ mod tests {
         let (a, b, instance) = (m.n("A"), m.n("B"), m.n("instance"));
         let (goal_a, goal_b) = (m.st.cnst(a, &[]), m.st.cnst(b, &[]));
         let expr = m.st.cnst(instance, &[]);
-        let key_a = m.xkey(goal_a, &[]).unwrap();
+        let key_a = m.xkey(goal_a, &[], true).unwrap();
         m.xcache.clear_answers();
-        let key_b = m.xkey(goal_b, &[]).unwrap();
+        let key_b = m.xkey(goal_b, &[], true).unwrap();
         m.xcache_put(key_a, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
         assert!(m.xcache_get(&key_b).is_none());
     }
@@ -920,7 +955,7 @@ mod tests {
                     let (mut t, mut vs, mut ls) = (vec![7], vars0.to_vec(), lvars0.to_vec());
                     m.ser(e, &mut t, &mut vs, &mut ls, MAX_KEY_TOKENS).unwrap();
                     let (mut k, mut kvs, mut kls, mut extra) = (vec![7], vars0.to_vec(), lvars0.to_vec(), 0);
-                    m.ser_key(e, &mut k, &mut kvs, &mut kls, &mut extra).unwrap();
+                    m.ser_key(e, &mut k, &mut kvs, &mut kls, &mut extra, false).unwrap();
                     assert_eq!((&vs, &ls), (&kvs, &kls));
                     assert_eq!(t.len() as i64, k.len() as i64 + extra);
                     trees.push(t);
