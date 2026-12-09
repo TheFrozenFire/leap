@@ -4,7 +4,8 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
-# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version).
+# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version);
+# LEAN_TOOLCHAINS the toolchains it installs besides (lib.sh's: the version branches').
 # SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch, CACHED_PACKAGES the Lake packages
 # whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
@@ -62,6 +63,9 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/$LEAN_ELAN ] || $H/.elan/bin/elan toolchain install $LEAN_TOOLCHAIN
+for t in $LEAN_TOOLCHAINS; do
+  [ -d $H/.elan/toolchains/leanprover--lean4---v${t#leanprover/lean4:v} ] || $H/.elan/bin/elan toolchain install $t
+done
 # The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
 # can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
 [ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml

@@ -164,10 +164,10 @@ stateless_refresh() {
     fi
   fi
   gen=$(shared_generation)
-  if [ -x "$repo/bench/gate/stateless-archives.sh" ] && [ -d "$GENERATIONS/$gen" ] && [ ! -f "$R/stateless/gen-$gen/.ready" ] &&
+  if [ -x "$repo/bench/gate/stateless-archives.sh" ] && [ -d "$GENERATIONS/$gen" ] && [ ! -f "$SR/stateless/gen-$gen/.ready" ] &&
     ! systemctl --user is-active -q stateless-archives; then
     systemd-run --user --unit=stateless-archives --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
-      "$repo/bench/gate/stateless-archives.sh" "$gen" || true
+      "$repo/bench/gate/stateless-archives.sh" "$(git -C "$repo" rev-parse origin/main)" "$gen" || true
   fi
 }
 

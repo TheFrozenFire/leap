@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
-# bench/gate/stateless-archives.sh [GEN|native]: pre-pack zstd tar archives of each CI shard's minimal data slice from
-# shared-data generation GEN (default: current shared_generation), and pack ~/.cache/leap/native/objects when updated.
-# Stored under $R/stateless/gen-GEN/{core-tests,projects}.tar.zst and $R/stateless/native-objects.tar.zst.
+# bench/gate/stateless-archives.sh SHA GEN | native: pre-pack zstd tar archives of each CI shard's minimal data slice
+# from generation GEN of the shared-data series revision SHA reads (lib.sh's shared_series), with SHA's artifact
+# toolchain set, and pack ~/.cache/leap/native/objects when updated. Stored under the series' state directory,
+# $SR/stateless/gen-GEN/{core-tests,projects}.tar.zst, and main's $R/stateless/native-objects.tar.zst.
 {
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 REPO=${STATELESS_REPO:-$HOME/code/leap}
-R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
-GENERATIONS=$HOME/code/leap-scratch/generations
-STATE=$R/stateless
+source "$HERE/../remote/lib.sh"
+NATIVE_STATE=$R/stateless
 NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
-mkdir -p "$STATE" "$NATIVE_OBJECTS"
+mkdir -p "$NATIVE_STATE" "$NATIVE_OBJECTS"
 
 pack_native() {
-  exec {nfd}>> "$STATE/native.lock"
+  exec {nfd}>> "$NATIVE_STATE/native.lock"
   flock "$nfd"
   local sig
   sig="$(find "$NATIVE_OBJECTS" -maxdepth 1 -name '*.o' -printf '%T@\n' 2>/dev/null | awk 'END {print NR, m} $1 > m {m = $1}')"
-  if [ "$(cat "$STATE/native-objects.sig" 2>/dev/null || true)" = "$sig" ] && [ -s "$STATE/native-objects.tar.zst" ]; then
+  if [ "$(cat "$NATIVE_STATE/native-objects.sig" 2>/dev/null || true)" = "$sig" ] && [ -s "$NATIVE_STATE/native-objects.tar.zst" ]; then
     exec {nfd}>&-
     return 0
   fi
-  local tmp="$STATE/native-objects.tar.zst.tmp.$$"
+  local tmp="$NATIVE_STATE/native-objects.tar.zst.tmp.$$"
   tar -C / -cf - home/agent/.cache/leap/native/objects | zstd -T4 -1 -q -o "$tmp"
-  mv "$tmp" "$STATE/native-objects.tar.zst"
-  printf '%s\n' "$sig" > "$STATE/native-objects.sig"
-  echo "stateless-archives: packed native-objects.tar.zst ($(ls -lh "$STATE/native-objects.tar.zst" | awk '{print $5}'))" >&2
+  mv "$tmp" "$NATIVE_STATE/native-objects.tar.zst"
+  printf '%s\n' "$sig" > "$NATIVE_STATE/native-objects.sig"
+  echo "stateless-archives: packed native-objects.tar.zst ($(ls -lh "$NATIVE_STATE/native-objects.tar.zst" | awk '{print $5}'))" >&2
   exec {nfd}>&-
 }
 
@@ -35,7 +35,11 @@ if [ "${1:-}" = "native" ]; then
   exit 0
 fi
 
-gen=${1:-$(cat "$R/shared-generation" 2>/dev/null || echo 0)}
+[ $# = 2 ] || { echo "usage: stateless-archives.sh SHA GEN | native" >&2; exit 2; }
+shared_series "$REPO" "$1"
+head_sha=$SHARED_REV gen=$2
+STATE=$SR/stateless
+mkdir -p "$STATE"
 [ -d "$GENERATIONS/$gen" ] || { echo "stateless-archives: generation $gen not found in $GENERATIONS" >&2; exit 1; }
 
 pack_native
@@ -50,7 +54,6 @@ if [ -f "$dir/.ready" ]; then
 fi
 
 src=$GENERATIONS/$gen
-head_sha=$(git -C "$REPO" rev-parse origin/main 2>/dev/null || git -C "$REPO" rev-parse HEAD)
 lmkey=$(python3 -B "$HERE/../remote/leapmeta-key.py" dir "$head_sha")
 if [ ! -s "$src/deps/leap/$lmkey/format" ]; then
   # Fall back to the newest complete leapmeta set in this generation.

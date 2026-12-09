@@ -19,8 +19,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 REPO=${STATELESS_REPO:-$HOME/code/leap}
-R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
-GENERATIONS=$HOME/code/leap-scratch/generations
+source "$HERE/../remote/lib.sh"
 STATE=$R/stateless
 NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
 SNAP=leap-ci-base
@@ -49,10 +48,11 @@ done
 }
 cmd=("$@")
 
-sha=$(git -C "$REPO" rev-parse --verify "$sha^{commit}")
-if [ -z "$gen" ]; then
-  gen=$(cat "$R/shared-generation" 2>/dev/null || echo 0)
-fi
+# The shared-data series SHA reads (its Lean version), whose generation GEN (default: its current one) the shard gets.
+shared_series "$REPO" "$sha"
+sha=$SHARED_REV
+GEN_STATE=$SR/stateless
+[ -n "$gen" ] || gen=$(shared_generation)
 src=$GENERATIONS/$gen
 [ -d "$src" ] || { echo "stateless-run.sh: generation $gen not found ($src)" >&2; exit 1; }
 
@@ -61,7 +61,7 @@ lmkey=$(python3 -B "$HERE/../remote/leapmeta-key.py" dir "$sha")
 # Prefer generation's deps/leap/$lmkey, fall back to live working copy (e.g. land just refreshed it pre-publish)
 lm_root=$src
 if [ ! -s "$src/deps/leap/$lmkey/format" ] && [ -s "$HOME/code/leap-scratch/deps/leap/$lmkey/format" ]; then
-  lm_root=$HOME/code/leap-scratch
+  lm_root=$SHARED
 fi
 
 # Ensure base snapshot exists (does not rebuild if already ready; watch-main refreshes it on key changes).
@@ -71,7 +71,7 @@ fi
 
 # Ensure pre-packed archives exist for CI profiles (and native-objects.tar.zst for profiles that run native.sh).
 case $profile in
-  core-tests|projects) "$HERE/stateless-archives.sh" "$gen" ;;
+  core-tests|projects) "$HERE/stateless-archives.sh" "$sha" "$gen" ;;
   snap-rebuild) ;;
   *) "$HERE/stateless-archives.sh" native ;;
 esac
@@ -288,14 +288,14 @@ EOF
     local ssh_data=(ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm")
     case $profile in
       core-tests)
-        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$STATE/gen-$gen/core-tests.tar.zst"
-        if [ "$(cat "$STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
+        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$GEN_STATE/gen-$gen/core-tests.tar.zst"
+        if [ "$(cat "$GEN_STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
           tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         fi
         ;;
       projects)
-        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$STATE/gen-$gen/projects.tar.zst"
-        if [ "$(cat "$STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
+        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$GEN_STATE/gen-$gen/projects.tar.zst"
+        if [ "$(cat "$GEN_STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
           tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         fi
         # If candidate's core-id needs deps/by-core/<core>/P, stream it too.

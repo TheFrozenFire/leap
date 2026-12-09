@@ -190,9 +190,14 @@ pub(crate) struct Stack {
 
 impl Stack {
     pub(crate) fn new() -> Stack {
-        let cap = 1usize << 27;
-        // SAFETY: anonymous private no-reserve mapping of `cap * 8` bytes; checked against `MAP_FAILED` below.
-        let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) };
+        let cap = if cfg!(miri) { 1usize << 16 } else { 1usize << 27 };
+        let flags = if cfg!(miri) {
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS
+        } else {
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE
+        };
+        // SAFETY: anonymous private mapping of `cap * 8` bytes; checked against `MAP_FAILED` below.
+        let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, flags, -1, 0) };
         assert!(base != libc::MAP_FAILED, "reserving the interpreter's stack");
         Stack { base: base as *mut u64, top: 0, cap }
     }
@@ -204,6 +209,7 @@ impl Stack {
     pub(crate) fn release(&mut self) {
         self.top = 0;
         if !self.base.is_null() {
+            #[cfg(not(miri))]
             // SAFETY: `self.base..self.base + self.cap * 8` is our exclusive `mmap` reservation with no live frames (`top == 0`).
             unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
         }
@@ -2623,18 +2629,18 @@ impl<H: Host> Rt<H> {
                         Some(h) => h.tag as usize,
                     };
                     let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
-                    if e == 0 {
+                    if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {:x} in {}", r.addr(), self.name_of(self.current())));
                     }
-                    pc = e as *const Op;
+                    jump!(e);
                 }
                 Op::CaseU { y, t, len } => {
                     let tg = fval!(y) as usize;
                     let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
-                    if e == 0 {
+                    if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
-                    pc = e as *const Op;
+                    jump!(e);
                 }
                 Op::Ret { y } => {
                     return_value!(fval!(y));
@@ -2756,9 +2762,9 @@ impl<H: Host> Rt<H> {
                         }
                     };
                     wr!(x, value);
-                    let next = if value <= 1 { table_at!(t as usize + value as usize) } else { 0 };
-                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = next as *const Op;
+                    let next = if value <= 1 { table_at!(t as usize + value as usize) } else { NONE };
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    jump!(next);
                 }
                 Op::TailSelf { a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
@@ -2811,8 +2817,8 @@ impl<H: Host> Rt<H> {
                     let value = ref_at!(y).is_shared() as u64;
                     wr!(x, value);
                     let next = table_at!(t as usize + value as usize);
-                    if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
-                    pc = next as *const Op;
+                    if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
+                    jump!(next);
                 }
                 Op::Set { x, i, y } => {
                     let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
@@ -4473,7 +4479,7 @@ mod tests {
                 Op::Fap { x: 0, f: leaf, a: 0, n: 1 },
                 Op::Ret { y: 0 },
             ], args: vec![0, 1], tables: vec![], nvars: 4, np: 2, erased: false };
-            program.tables = case_targets(&program.ops, [5, 1]);
+            program.tables = vec![5, 1];
             let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);
@@ -4619,7 +4625,7 @@ mod tests {
             ], vec![0]);
             let old = rt.fns[f as usize].code.unwrap();
             let mut program = Prog { tables: vec![], ops: old.ops.clone(), args: old.args.clone(), nvars: old.nvars, np: old.np, erased: old.erased };
-            program.tables = case_targets(&program.ops, [5, 1]);
+            program.tables = vec![5, 1];
             let p = Box::leak(Box::new(program));
             rt.fns[f as usize].code = Some(p);
             rt.entry[f as usize] = Entry::Ir(p);

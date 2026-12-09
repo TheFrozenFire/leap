@@ -17,6 +17,7 @@ base_key() {
   {
     echo "v1"
     cat "$REPO/elab/lean-meta/lean-toolchain"
+    bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh"
     for f in elab/Cargo.lock elab/Cargo.toml elab/lean-rt/Cargo.toml elab/lean-native/Cargo.toml elab/leap-sys/Cargo.toml kernel/Cargo.toml; do
       [ ! -f "$REPO/$f" ] || cat "$REPO/$f"
     done
@@ -52,6 +53,7 @@ fi
 
 LEAN_TOOLCHAIN=$(cat "$REPO/elab/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
+LEAN_TOOLCHAINS=$(bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh")
 HEAD_SHA=$(git -C "$REPO" rev-parse origin/main 2>/dev/null || git -C "$REPO" rev-parse HEAD)
 
 vm=
@@ -106,7 +108,7 @@ Host $vm
 EOF
 
 echo "stateless-base: running vm-setup.sh on $vm"
-ssh -F "$ssh_cfg" "$vm" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN bash -s" < "$HERE/../remote/vm-setup.sh"
+ssh -F "$ssh_cfg" "$vm" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' bash -s" < "$HERE/../remote/vm-setup.sh"
 
 echo "stateless-base: cloning origin/main into /home/agent/land"
 ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
