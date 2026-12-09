@@ -3,6 +3,7 @@ import Layered.Terms.Store
 import Layered.Check.InstantiationInvariant
 import Layered.Check.NameTables
 import Layered.Check.Instantiate
+import Layered.Terms.Substitute
 
 /-!
 # Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas (Milestone 2, `stateful-layer-frame.md` §§1–2)
@@ -1079,7 +1080,19 @@ theorem terms_subst_many_phys_frame {t t' : term.Terms}
     (hvals : ∀ v ∈ values.val, v.val < termLen t.scope)
     (hcall : term.Terms.subst_many t e values = .ok (res, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨te, hte⟩ := ht.store.terms.decodes e he
+  obtain ⟨args, hargs⟩ := forall₂_of_forall_ph (R := RawTermDenotes (termCell t.scope)) values.val
+    (fun v hv => ht.store.terms.decodes v (hvals v hv))
+  obtain ⟨hsc, hst, hx, hr⟩ := terms_subst_many_ok ht.store hte hargs hcall
+  have hns := terms_subst_many_names (N := arenaLen names) ht.store hte hargs
+    (allCellNames_of_termNamesIn hn) hcall
+  have hu : t'.u = t.u := by rw [hsc]
+  refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hsc hx⟩,
+    termNamesIn_of_allCellNames (by rw [hu]; exact hn.levels) hns,
+    termsPrefix_of_extend_ph ht.store.terms.store hst.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hst.terms.store.packed hxc
 
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
 and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound). -/
