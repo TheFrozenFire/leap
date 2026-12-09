@@ -18,8 +18,8 @@ concurrent host layer (`LeapRefinement.Host.Concurrent`) to `Leap.Statement.kern
    so concurrent out-of-return-order `checkpoint` draws on distinct inputs remain sound), drop
    persistence (`input_absent_after_drop`, `meaningAt_frozen_after_drop`), framing across
    `HostFrameBetween`, and `OwnsActiveCheckpoint ↔ inp.transaction = some cp.owner`.
-3. Per-step `StepGraph` simulation decomposed across all 17 `Call` arms (all 11 `InspectOp`s and
-   both `ViewCallOp`s).
+3. Per-step `StepGraph` simulation for the pure `Call` arms (all 11 `InspectOp`s and both
+   `ViewCallOp`s); the effectful arms are simulated on `σ.replay` in §4.
 4. Concurrent `ExecToConcurrent` bridge decomposed along the three `Host/` seams:
    - Pure arms (`bodyEq_pure_to_sourceEq`);
    - Seam A (`draw` / `Host.CheckpointLog` / `Host.Checkpoint`): `ConcurrentDrawTracking`,
@@ -502,56 +502,6 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hcall : match ev.call with | .releaseMem _ | .takeRelease _ => True | _ => False)
-    (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
-    (hstep : StepGraph st ev) :
-    StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
-
-theorem stepGraph_sim_declare {st : HostState} {ev : CallEvent}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
-    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
-    {iid : InputId} {d : declaration.Declaration}
-    (hcall : ev.call = .declare iid d)
-    (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
-    (hstep : StepGraph st ev) :
-    StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
-
-theorem stepGraph_sim_flush {st : HostState} {ev : CallEvent}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
-    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
-    {iid : InputId}
-    (hcall : ev.call = .flush iid)
-    (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
-    (hstep : StepGraph st ev) :
-    StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
-
-/-- Checkpoint/commit/rollback step simulation: takes per-input strictness (`ctr iid < cp.owner.val`)
-and cross-input freshness (`∀ oid < st.nextTokenEvent, ownerOf oid ≠ cp.owner`), matching both
-serial and concurrent executions. -/
-theorem stepGraph_sim_checkpoint {st : HostState} {ev : CallEvent}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
-    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
-    (hcall : match ev.call with
-      | .checkpoint _ | .commitCp _ _ | .rollbackCp _ _ => True
-      | _ => False)
-    (hown : match ev.call, ev.ret with
-      | .checkpoint iid, .Ok tid =>
-          ∀ cp, ev.post.tokens tid = some cp →
-            ctr iid < cp.owner.val ∧ ∀ oid, oid < st.nextTokenEvent → ownerOf oid ≠ cp.owner
-      | _, _ => True)
-    (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
-    (hstep : StepGraph st ev) :
-    StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
-
-theorem stepGraph_sim_query {st : HostState} {ev : CallEvent}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
-    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
-    (hcall : match ev.call with
-      | .whnfUnder .. | .inferUnder .. | .defEqUnder .. => True
-      | _ => False)
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
