@@ -33,6 +33,19 @@ theorem u32_max_le_usize_max : U32.max ≤ Usize.max := by
 def Found (sc : scope_backend.Storage) (node : expr_ast.Node) (id : U32) : Prop :=
   ∃ old, termCell sc id.val = some old ∧ NodeSame old node
 
+/-- A write leaves the free-name table, the abstraction, substitution and block caches and the
+substitution arguments alone. -/
+def KeepsCaches (s s' : scope_backend.Storage) : Prop :=
+  s'.free_names = s.free_names ∧ s'.subst_cache = s.subst_cache ∧
+    s'.abstract_cache = s.abstract_cache ∧ s'.block_cache = s.block_cache ∧ s'.values = s.values
+
+theorem KeepsCaches.refl (s : scope_backend.Storage) : KeepsCaches s s := ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem KeepsCaches.trans {a b c : scope_backend.Storage} (h1 : KeepsCaches a b)
+    (h2 : KeepsCaches b c) : KeepsCaches a c :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
+    h2.2.2.2.2.trans h1.2.2.2.2⟩
+
 /-- The node a packed cell decodes to, reading its payload from the side arenas of `sc`. -/
 noncomputable def packedTerm (sc : scope_backend.Storage) (p : scope_backend.PackedNode) :
     Option expr_ast.Node :=
@@ -174,6 +187,24 @@ theorem record_free_bound_arenas {s s' : scope_backend.Storage} {index free : U3
     | (unfold scope_backend.Storage.record_free_bound_grow at h
        unwind h
        all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))
+
+theorem record_free_bound_caches {s s' : scope_backend.Storage} {index free : U32}
+    (h : scope_backend.Storage.record_free_bound s index free = ok s') : KeepsCaches s s' := by
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact KeepsCaches.refl _)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; exact KeepsCaches.refl _))
+
+theorem keeps_rec {sc S S1 S' : scope_backend.Storage} {index free : U32}
+    (hrec : scope_backend.Storage.record_free_bound S index free = ok S1) (h0 : KeepsCaches sc S)
+    (h1 : KeepsCaches S1 S') : KeepsCaches sc S' :=
+  h0.trans ((record_free_bound_caches hrec).trans h1)
+
+theorem and_keep {a b c d e k : Prop} (h : a ∧ b ∧ c ∧ d ∧ e) (hk : k) : a ∧ b ∧ c ∧ d ∧ e ∧ k :=
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2, hk⟩
 
 /-- A side arena that a write either left alone or pushed one value onto. -/
 structure SideStep {α : Type} [ArenaRecord α] (x y : verified_arena.Arena α) : Prop where
@@ -394,7 +425,7 @@ other return leaves the store alone. -/
 def PushResult (sc : scope_backend.Storage) (node : expr_ast.Node) :
     Option (Option U32) × scope_backend.Storage → Prop
   | (some (some i), s') => TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧
-      termLen s' = termLen sc + 1 ∧ i.val = termLen sc
+      termLen s' = termLen sc + 1 ∧ i.val = termLen sc ∧ KeepsCaches sc s'
   | (_, s') => s' = sc
 
 theorem u32_wide_sub_one : U32.wrapping_sub 2147483648#u32 1#u32 = 2147483647#u32 := by rfl
@@ -486,7 +517,12 @@ macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
   subst hc
   first
   | (simp only [PushResult]; done)
-  | (simp only [PushResult]; commit_close $hwf $dec)))
+  | (simp only [PushResult]
+     refine and_keep ?_ ?_
+     · commit_close $hwf $dec
+     · first
+       | exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+       | (refine keeps_rec ‹_› ?_ ?_ <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩))))
 
 set_option maxHeartbeats 8000000 in
 -- the inline binary write has some forty returning paths, each closed by the same commit argument
@@ -657,7 +693,7 @@ theorem nodeSpec_of_push {sc s' : scope_backend.Storage} {node : expr_ast.Node} 
     (h : PushResult sc node (some o, s')) : NodeSpec sc node (o, s') := by
   cases o with
   | none => exact h
-  | some i => exact nodeSpec_of_fresh h
+  | some i => exact nodeSpec_of_fresh ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩
 
 theorem packedKind_eq_true {k k' : scope_backend.PackedKind}
     (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = ok true) : k = k' := by
@@ -987,7 +1023,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
     {mt : scope_backend.Meta} {i : U32} (hwf : TermStoreWF sc)
     (h : scope_backend.Storage.pack_and_push sc node mt = ok (some i, s')) :
     TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧ termLen s' = termLen sc + 1 ∧
-      i.val = termLen sc := by
+      i.val = termLen sc ∧ KeepsCaches sc s' := by
   unfold scope_backend.Storage.pack_and_push at h
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -1372,9 +1408,11 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
         cases Result.ok_injective h
         obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas hrec
         obtain ⟨r1, r2, r3, r4⟩ := arenas_transfer hp he hl hw hn hs hf hcommit
-        exact ⟨r1, r2, r3, r4, by simp only [termLen]; exact hival⟩
+        exact ⟨r1, r2, r3, r4, by simp only [termLen]; exact hival,
+          keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _)⟩
       · cases Result.ok_injective h
-        exact ⟨hcommit.1, hcommit.2.1, hcommit.2.2.1, hcommit.2.2.2, by simp only [termLen]; exact hival⟩
+        exact ⟨hcommit.1, hcommit.2.1, hcommit.2.2.1, hcommit.2.2.2, by simp only [termLen]; exact hival,
+          ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- `matches_hint`: an accepted hint holds a node `NodeSame` to the requested one. -/
 theorem matches_hint_true {sc : scope_backend.Storage} {id : U32} {node : expr_ast.Node} {leaf : Bool}
@@ -1494,7 +1532,9 @@ theorem push_node_slow_spec {sc : scope_backend.Storage} {node : expr_ast.Node} 
     obtain ⟨o', s'⟩ := r
     cases o' with
     | none => exact pack_and_push_none h
-    | some i => exact nodeSpec_of_fresh (pack_and_push_spec hwf h)
+    | some i =>
+      have hk := pack_and_push_spec hwf h
+      exact nodeSpec_of_fresh ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1, hk.2.2.2.2.1⟩
 
 theorem nodeSpec_transfer {sc S S' : scope_backend.Storage} {node : expr_ast.Node} {i : U32}
     (hp : S'.packed = S.packed) (he : S'.extra = S.extra) (hl : S'.level_args = S.level_args)
@@ -1587,6 +1627,88 @@ theorem storage_node_spec {sc : scope_backend.Storage} {node : expr_ast.Node} {l
             exact node_tail (nodeSpec_of_push hp) h
     · cases Result.ok_injective h
       rfl
+
+/-- `push_node_slow` leaves the caches alone. -/
+theorem push_node_slow_keeps {sc : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.push_node_slow sc node leaf = ok r) : KeepsCaches sc r.2 := by
+  unfold scope_backend.Storage.push_node_slow at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact .refl _
+  | some mt =>
+    obtain ⟨o', s'⟩ := r
+    cases o' with
+    | none => rw [pack_and_push_none h]; exact .refl _
+    | some i => exact (pack_and_push_spec hwf h).2.2.2.2.2
+
+/-- `Storage::node` on a node other than a free variable leaves the free-name table, the caches and
+the substitution arguments alone. -/
+theorem storage_node_keeps {sc : scope_backend.Storage} {node : expr_ast.Node} {leaf uh : Bool}
+    {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc) (hnf : ∀ v, node ≠ .Free v)
+    (h : scope_backend.Storage.node sc node leaf uh = ok r) : KeepsCaches sc r.2 := by
+  unfold scope_backend.Storage.node at h
+  split at h
+  · rename_i var; exact absurd rfl (hnf var)
+  · obtain ⟨len, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨hash, -, h⟩ := bind_eq_ok h
+      obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+      cases sm with
+      | inr p =>
+        cases Result.ok_injective h
+        rcases ite_ok hsm with ⟨-, hsm⟩ | ⟨-, hsm⟩
+        · obtain ⟨ib, -, hsm⟩ := bind_eq_ok hsm
+          obtain ⟨o, -, hsm⟩ := bind_eq_ok hsm
+          cases o with
+          | none => cases Result.ok_injective hsm
+          | some id => cases Sum.inr.inj (Result.ok_injective hsm); exact .refl _
+        · cases Result.ok_injective hsm
+      | inl _ =>
+        dsimp only at h
+        obtain ⟨⟨o, self1⟩, hti, h⟩ := bind_eq_ok h
+        have hp := try_push_inline_spec hwf hti
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        have htail : ∀ {self2 : scope_backend.Storage} {index : U32}, KeepsCaches sc self2 →
+            (if uh = true then
+              do
+              let i1 ← lift (UScalar.cast .U32 hash)
+              let th ← scope_backend.TermHints.insert self2.hints i1 index
+              ok (some index, { self2 with hints := th })
+            else ok (some index, self2)) = ok r → KeepsCaches sc r.2 := by
+          intro self2 index hk h
+          split at h
+          · simp only [lift, bind_ok] at h
+            obtain ⟨th, -, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact hk.trans ⟨rfl, rfl, rfl, rfl, rfl⟩
+          · cases Result.ok_injective h; exact hk
+        cases o with
+        | none =>
+          cases (hp : self1 = sc)
+          obtain ⟨⟨o1, self2⟩, hslow, hs1⟩ := bind_eq_ok hs1
+          have hk := push_node_slow_keeps hwf hslow
+          cases o1 with
+          | none =>
+            cases Result.ok_injective hs1
+            cases Result.ok_injective h
+            exact hk
+          | some val =>
+            cases Result.ok_injective hs1
+            exact htail hk h
+        | some res =>
+          cases res with
+          | none =>
+            cases (hp : self1 = sc)
+            cases Result.ok_injective hs1
+            cases Result.ok_injective h
+            exact .refl _
+          | some val =>
+            cases Result.ok_injective hs1
+            exact htail hp.2.2.2.2.2 h
+    · cases Result.ok_injective h
+      exact .refl _
 
 /-- `Terms::node` (`term.rs`): `Storage::construct` writes the node through `Storage::node`
 when its universe levels precede the level arena's end. -/
