@@ -484,4 +484,173 @@ theorem replaceQueueAt_agree (hA : ∀ hd, Q hd → c₁ hd = c₂ hd)
 
 end ReplaceAgree
 
+/-! ### Two container catalogues over nested row lists agree on what both query -/
+
+section CatalogueAgree
+
+/-- The names a catalogue queries. -/
+def catalogueQueried (containers : List (Name × ContainerAt SessionHead Name))
+    (seeds : List (List (DExpr SessionHead))) : List Name :=
+  (seeds.flatten ++ containers.flatMap fun (_, ci) => ci.siblingCtors.flatten).flatMap DExpr.constNames
+
+theorem dexprHeadsIn_of_constNames {Q : Name → Prop} :
+    ∀ (e : DExpr SessionHead), (∀ n ∈ DExpr.constNames e, Q n) →
+      DExprHeadsIn (fun hd => match hd with | .name n => Q n | .priv _ => True) e
+  | .const (.name n) _, h => h n (by simp [DExpr.constNames])
+  | .const (.priv _) _, _ => trivial
+  | .bound _, _ | .sort _, _ | .natLit _, _ | .strLit _, _ => trivial
+  | .app f a, h => ⟨dexprHeadsIn_of_constNames f fun n hn => h n (by simp [DExpr.constNames, hn]),
+      dexprHeadsIn_of_constNames a fun n hn => h n (by simp [DExpr.constNames, hn])⟩
+  | .lam t b, h => ⟨dexprHeadsIn_of_constNames t fun n hn => h n (by simp [DExpr.constNames, hn]),
+      dexprHeadsIn_of_constNames b fun n hn => h n (by simp [DExpr.constNames, hn])⟩
+  | .pi t b, h => ⟨dexprHeadsIn_of_constNames t fun n hn => h n (by simp [DExpr.constNames, hn]),
+      dexprHeadsIn_of_constNames b fun n hn => h n (by simp [DExpr.constNames, hn])⟩
+  | .letE t v b, h => ⟨dexprHeadsIn_of_constNames t fun n hn => h n (by simp [DExpr.constNames, hn]),
+      dexprHeadsIn_of_constNames v fun n hn => h n (by simp [DExpr.constNames, hn]),
+      dexprHeadsIn_of_constNames b fun n hn => h n (by simp [DExpr.constNames, hn])⟩
+  | .proj _ _ s, h => dexprHeadsIn_of_constNames s fun n hn => h n (by simp [DExpr.constNames, hn])
+
+theorem find?_fst_eq_some {containers : List (Name × ContainerAt SessionHead Name)}
+    (hnd : (containers.map Prod.fst).Nodup) {n : Name} {ci : ContainerAt SessionHead Name}
+    (hmem : (n, ci) ∈ containers) : (containers.find? (·.1 == n)).map Prod.snd = some ci := by
+  induction containers with
+  | nil => cases hmem
+  | cons x xs ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hmem with rfl | hmem
+    · rw [List.find?_cons_of_pos (by simp)]; rfl
+    · have hne : x.1 ≠ n := fun h => hnd.1 (h ▸ List.mem_map_of_mem hmem)
+      rw [List.find?_cons_of_neg (by simpa using hne)]
+      exact ih hnd.2 hmem
+
+theorem find?_fst_none {containers : List (Name × ContainerAt SessionHead Name)} {n : Name}
+    (h : n ∉ containers.map Prod.fst) : (containers.find? (·.1 == n)).map Prod.snd = none := by
+  induction containers with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    rw [List.find?_cons_of_neg (by simpa using Ne.symm h.1)]
+    exact ih h.2
+
+theorem find?_fst_mem {containers : List (Name × ContainerAt SessionHead Name)} {n : Name}
+    {ci : ContainerAt SessionHead Name}
+    (h : (containers.find? (·.1 == n)).map Prod.snd = some ci) : (n, ci) ∈ containers := by
+  induction containers with
+  | nil => cases h
+  | cons x xs ih =>
+    by_cases hx : x.1 = n
+    · rw [List.find?_cons_of_pos (by simpa using hx)] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      obtain ⟨xn, xci⟩ := x
+      simp only at hx h; subst hx h
+      exact List.mem_cons_self
+    · rw [List.find?_cons_of_neg (by simpa using hx)] at h
+      exact List.mem_cons_of_mem _ (ih h)
+
+theorem row_eq_of_name {rows : List Row} (hnd : (rows.map (·.name)).Nodup) {r₁ r₂ : Row}
+    (h₁ : r₁ ∈ rows) (h₂ : r₂ ∈ rows) (hnm : r₁.name = r₂.name) : r₁ = r₂ :=
+  row_eq_of_name_eq_nodup hnd h₁ h₂ hnm
+
+/-- Two catalogue entries at one name, over nested row lists with distinct names, are equal. -/
+theorem catalogue_entry_eq {rows₁ rows₂ : List Row} (hsub : ∀ r ∈ rows₁, r ∈ rows₂)
+    (hnd : (rows₂.map (·.name)).Nodup)
+    (hallnd : ∀ r ∈ rows₂, ∀ np ni cs rec refl nst all res idx,
+      r.kind = .former np ni cs rec refl nst all res idx → all.Nodup)
+    {prim₁ prim₂ : List Name} {cont₁ cont₂ : List (Name × ContainerAt SessionHead Name)}
+    {seeds₁ seeds₂ : List (List (DExpr SessionHead))}
+    (h₁ : ContainerCatalogueT rows₁ prim₁ cont₁ seeds₁) (h₂ : ContainerCatalogueT rows₂ prim₂ cont₂ seeds₂)
+    {n : Name} {ci₁ ci₂ : ContainerAt SessionHead Name}
+    (hm₁ : (n, ci₁) ∈ cont₁) (hm₂ : (n, ci₂) ∈ cont₂) : ci₁ = ci₂ := by
+  have hc₁ := h₁.2.2.1 _ hm₁
+  have hc₂ := h₂.2.2.1 _ hm₂
+  dsimp only at hc₁ hc₂
+  obtain ⟨ho₁, hso₁, hsc₁, hlp₁, hsi₁, hself₁, ⟨r₁, hr₁, hn₁, hp₁, _, _, ni₁, cs₁, rc₁, rf₁, nst₁, res₁, id₁, hk₁⟩,
+    hsib₁⟩ := hc₁
+  obtain ⟨ho₂, hso₂, hsc₂, hlp₂, hsi₂, hself₂, ⟨r₂, hr₂, hn₂, hp₂, _, _, ni₂, cs₂, rc₂, rf₂, nst₂, res₂, id₂, hk₂⟩,
+    hsib₂⟩ := hc₂
+  have hrr : r₁ = r₂ := row_eq_of_name hnd (hsub _ hr₁) hr₂ (hn₁.trans hn₂.symm)
+  subst hrr
+  rw [hk₁] at hk₂
+  simp only [Kind.former.injEq] at hk₂
+  obtain ⟨hnp, -, -, -, -, -, hocc, -, -⟩ := hk₂
+  have hlev : ci₁.levelParams = ci₂.levelParams := hp₁.symm.trans hp₂
+  have hallNd := hallnd _ (hsub _ hr₁) _ _ _ _ _ _ _ _ _ hk₁
+  have hsort : ci₁.sortIdx = ci₂.sortIdx := by
+    have e₁ := List.getElem?_eq_some_iff.mp hself₁
+    have e₂ := List.getElem?_eq_some_iff.mp hself₂
+    obtain ⟨l₁, g₁⟩ := e₁
+    obtain ⟨l₂, g₂⟩ := e₂
+    have : ci₁.siblingOccs[ci₁.sortIdx] = ci₁.siblingOccs[ci₂.sortIdx]'(by rw [hocc]; exact l₂) := by
+      rw [g₁]; simp only [hocc]; exact g₂.symm
+    exact (List.Nodup.getElem_inj_iff hallNd).mp this
+  have hns : ci₁.nsorts = ci₂.nsorts := by rw [← hso₁, ← hso₂, hocc]
+  have hctors : ci₁.siblingCtors = ci₂.siblingCtors := by
+    apply List.ext_getElem (by rw [hsc₁, hsc₂, hns])
+    intro j hj₁ hj₂
+    obtain ⟨hsb₁, hct₁, rs₁, hrs₁, hrsn₁, _, _, _, ni₁', cs₁', _, _, _, _, _, hrk₁, hcl₁, hcs₁⟩ :=
+      hsib₁ ⟨j, by omega⟩
+    obtain ⟨hsb₂, hct₂, rs₂, hrs₂, hrsn₂, _, _, _, ni₂', cs₂', _, _, _, _, _, hrk₂, hcl₂, hcs₂⟩ :=
+      hsib₂ ⟨j, by omega⟩
+    have hsibEq : rs₁ = rs₂ := row_eq_of_name hnd (hsub _ hrs₁) hrs₂ (by
+      rw [hrsn₁, hrsn₂]; simp only [hocc])
+    subst hsibEq
+    rw [hrk₁] at hrk₂
+    simp only [Kind.former.injEq] at hrk₂
+    obtain ⟨-, -, hcsEq, -⟩ := hrk₂
+    subst hcsEq
+    apply List.ext_getElem (by rw [← hcl₁, ← hcl₂])
+    intro k hk₁' hk₂'
+    obtain ⟨rc₁', hrc₁, hrcn₁, _, _, _, nf₁, _, ht₁⟩ := hcs₁ ⟨k, by rw [hcl₁]; exact hk₁'⟩
+    obtain ⟨rc₂', hrc₂, hrcn₂, _, _, _, nf₂, _, ht₂⟩ := hcs₂ ⟨k, by rw [hcl₂]; exact hk₂'⟩
+    have hrc : rc₁' = rc₂' := row_eq_of_name hnd (hsub _ hrc₁) hrc₂ (hrcn₁.trans hrcn₂.symm)
+    subst hrc
+    rw [ht₁] at ht₂
+    exact Option.some.inj ht₂
+  have hnl : ci₁.nlevels = ci₂.nlevels := by rw [← hlp₁, ← hlp₂, hlev]
+  have hoc : ci₁.occ = ci₂.occ := ho₁.trans ho₂.symm
+  cases ci₁; cases ci₂
+  rw [ContainerAt.mk.injEq]
+  exact ⟨hoc, hsort, hns, hnl, hnp, hocc, hlev, hctors⟩
+
+/-- Two catalogues over nested row lists with distinct names look up the same container at every
+name both query. -/
+theorem catalogue_find_agree {rows₁ rows₂ : List Row} (hsub : ∀ r ∈ rows₁, r ∈ rows₂)
+    (hnd : (rows₂.map (·.name)).Nodup)
+    (hallnd : ∀ r ∈ rows₂, ∀ np ni cs rec refl nst all res idx,
+      r.kind = .former np ni cs rec refl nst all res idx → all.Nodup)
+    {prim : List Name} {cont₁ cont₂ : List (Name × ContainerAt SessionHead Name)}
+    {seeds₁ seeds₂ : List (List (DExpr SessionHead))}
+    (h₁ : ContainerCatalogueT rows₁ prim cont₁ seeds₁) (h₂ : ContainerCatalogueT rows₂ prim cont₂ seeds₂)
+    {n : Name} (hq₁ : n ∈ catalogueQueried cont₁ seeds₁) (hq₂ : n ∈ catalogueQueried cont₂ seeds₂) :
+    (cont₁.find? (·.1 == n)).map Prod.snd = (cont₂.find? (·.1 == n)).map Prod.snd := by
+  by_cases hk₁ : n ∈ cont₁.map Prod.fst <;> by_cases hk₂ : n ∈ cont₂.map Prod.fst
+  · obtain ⟨⟨_, ci₁⟩, hm₁, rfl⟩ := List.mem_map.mp hk₁
+    obtain ⟨⟨n₂, ci₂⟩, hm₂, hn₂⟩ := List.mem_map.mp hk₂
+    simp only at hn₂; subst hn₂
+    rw [find?_fst_eq_some h₁.1 hm₁, find?_fst_eq_some h₂.1 hm₂,
+      catalogue_entry_eq hsub hnd hallnd h₁ h₂ hm₁ hm₂]
+  · exfalso
+    obtain ⟨⟨_, ci₁⟩, hm₁, rfl⟩ := List.mem_map.mp hk₁
+    have hnp : _ ∉ prim := fun hp => h₁.2.1 _ hp hk₁
+    obtain ⟨r, hr, hrn, hrk⟩ := h₂.2.2.2 _ hq₂ hnp hk₂
+    have hc₁ := h₁.2.2.1 _ hm₁
+    dsimp only at hc₁
+    obtain ⟨_, _, _, _, _, _, ⟨r₁, hr₁, hn₁, _, _, _, _, _, _, _, _, _, _, hk₁'⟩, _⟩ := hc₁
+    have hrr := row_eq_of_name hnd (hsub _ hr₁) hr (hn₁.trans hrn.symm)
+    subst hrr
+    rw [hk₁'] at hrk; cases hrk
+  · exfalso
+    obtain ⟨⟨_, ci₂⟩, hm₂, rfl⟩ := List.mem_map.mp hk₂
+    have hnp : _ ∉ prim := fun hp => h₂.2.1 _ hp hk₂
+    obtain ⟨r, hr, hrn, hrk⟩ := h₁.2.2.2 _ hq₁ hnp hk₁
+    have hc₂ := h₂.2.2.1 _ hm₂
+    dsimp only at hc₂
+    obtain ⟨_, _, _, _, _, _, ⟨r₂, hr₂, hn₂, _, _, _, _, _, _, _, _, _, _, hk₂'⟩, _⟩ := hc₂
+    have hrr := row_eq_of_name hnd (hsub _ hr) hr₂ (hrn.trans hn₂.symm)
+    subst hrr
+    rw [hk₂'] at hrk; cases hrk
+  · rw [find?_fst_none hk₁, find?_fst_none hk₂]
+
+end CatalogueAgree
+
 end Model
