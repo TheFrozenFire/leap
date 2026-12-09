@@ -27,17 +27,20 @@ open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
 def EncodeDirChecks : Prop :=
   ∀ {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kernel.core.io.seek.Seek W) (abs : W → FileSink)
     (input : Kernel.parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
-    SinkFollows wi si abs → UncachedReadLaw → DeclVisitLaw →
-    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input → ArenaFamilies input →
+    SinkFollows wi si abs →
+    _root_.flat.fingerprint = Result.ok fp → WriterInputOK input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
     Kernel.snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
-    Leap.EndStatement.arenaLen input.t.scope.nodes ≤ Usize.max →
-    Leap.EndStatement.arenaLen input.t.scope.meta ≤ Usize.max →
+    Leap.EndStatement.arenaLen input.t.scope.packed ≤ Usize.max →
+    Leap.EndStatement.arenaLen input.t.scope.extra ≤ U32.max →
+    Leap.EndStatement.arenaLen input.t.scope.level_args < 2 ^ 31 →
+    Leap.EndStatement.arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1 →
+    Leap.EndStatement.arenaLen input.t.scope.nats ≤ U32.max →
+    Leap.EndStatement.arenaLen input.t.scope.strs ≤ U32.max →
     Leap.EndStatement.arenaLen input.t.u.levels ≤ Usize.max →
     Leap.EndStatement.arenaLen input.env.names ≤ Usize.max →
-    Leap.EndStatement.arenaLen input.t.scope.meta = Leap.EndStatement.arenaLen input.t.scope.nodes →
     0 < Leap.EndStatement.arenaLen input.t.u.levels → 0 < Leap.EndStatement.arenaLen input.env.names →
-    ∀ (c : U64) secs, secs.length = 17 → (abs w).bytes = streamOf fp source c secs →
+    ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)
 
 variable {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W} {abs : W → FileSink}

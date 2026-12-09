@@ -909,7 +909,7 @@ def SumAgrees : (core.result.Result Kernel.flat.Layout Kernel.flat.Rejection ⊕
   | .inl r, e => Agrees r e
   | .inr l, e => Agrees (.Ok l) e
 
-set_option maxHeartbeats 1600000 in
+set_option maxHeartbeats 400000 in -- the base case unfolds the count checks of all twenty sections
 /-- The directory loop from section `i` on, with sections below `i` read into the arrays. -/
 theorem loop_spec (all : Slice U8) (f : ImageFormat) (hfu : f.usizeMax = Usize.max)
     (hfi : f.isizeMax = Isize.max.toNat) (w64 : System.Platform.numBits = 64)
