@@ -365,7 +365,7 @@ def ArtifactsCertified (secOfHash : Digest → Option ASection) (k : KM) : Prop 
           k.artifactOf ridx = some rart ∧ rart.name = p.1 ∧ rart.hash = p.2) ∧
       RefsInBounds k σ ∧
       let ownEntries := (k.entries.take ts).filter (·.owner == some idx)
-      let ownRows := ownEntries.flatMap (·.rows)
+      let ownRows := ownEntries.flatMap (·.wireRows)
       let ownFn : Nat → Name := fun i => (art.rows[i]?).getD .anonymous
       ownRows = σ.inst ownFn (depRowOf k σ) ∧
       σ.blocks.map (·.length) = ownEntries.map (·.rows.length) ∧
@@ -485,7 +485,7 @@ def correspPairs (kW kR : KM) (M_W : ModuleArg) (σ_M : ASection) (ν_R : Nat �
     List (Name × Name) :=
   let depPairs := (matchedClosurePairs kW kR (M_W.imports.map Prod.fst)).flatMap fun (aW, aR) =>
     aW.rows.zip aR.rows
-  let ownRowsW := (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)
+  let ownRowsW := (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)
   let ownNamesW := ownRowsW.map (·.name)
   let ownNamesR := (List.finRange σ_M.rowCount).map fun i => ν_R i.val
   depPairs ++ ownNamesW.zip ownNamesR
@@ -538,7 +538,7 @@ theorem KM.artifact_rows_owner {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
   obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
   obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
   obtain ⟨he', heo⟩ := List.mem_filter.mp he
-  exact ⟨e, List.mem_of_mem_take he', r, hre, rfl, by simpa using heo⟩
+  exact ⟨e, List.mem_of_mem_take he', r, (e.wireRows_mem_iff r).mp hre, rfl, by simpa using heo⟩
 
 theorem KM.artifact_rows_ownerOf {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
     {art : Installed} (hp : (idx, ts, art) ∈ k.artifacts) :
@@ -561,8 +561,15 @@ theorem KM.artifact_rows_nodup {k : KM} (h : KM.Inv k) {idx : ModIdx} {ts : Nat}
   unfold rowNamesOf
   have hnd : ((k.entries.flatMap (·.rows)).map (·.name)).Nodup := by
     simpa [allRows_toK] using KM.allRows_names_nodup h
-  refine hnd.sublist (List.Sublist.map _ ?_)
-  exact List.Sublist.flatMap ((List.filter_sublist).trans (List.take_sublist _ _)) _
+  have hsub : List.Sublist ((((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows)).map (·.name))
+      ((k.entries.flatMap (·.rows)).map (·.name)) :=
+    List.Sublist.map _ (List.Sublist.flatMap ((List.filter_sublist).trans (List.take_sublist _ _)) _)
+  have hperm : List.Perm (((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows))
+      (((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows)) := by
+    induction ((k.entries.take ts).filter (·.owner == some idx)) with
+    | nil => exact List.Perm.refl _
+    | cons e es ih => exact e.wireRows_perm.append ih
+  exact (hperm.map (·.name)).nodup_iff.mpr (hnd.sublist hsub)
 
 /-- Certificate components of an installed artifact. -/
 theorem ArtifactsCertified.unpack {secOfHash : Digest → Option ASection} {k : KM}
@@ -575,7 +582,7 @@ theorem ArtifactsCertified.unpack {secOfHash : Digest → Option ASection} {k : 
       (∀ p ∈ σ.referenced, ∃ ridx rart, ridx ∈ closureReach k.artifacts art.direct ∧
         k.artifactOf ridx = some rart ∧ rart.name = p.1 ∧ rart.hash = p.2) ∧
       RefsInBounds k σ ∧
-      ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) =
+      ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows) =
         σ.inst (fun i => (art.rows[i]?).getD .anonymous) (depRowOf k σ) ∧
       σ.blocks.map (·.length) =
         ((k.entries.take ts).filter (·.owner == some idx)).map (·.rows.length) ∧
@@ -630,24 +637,24 @@ theorem mem_correspPairs_dep {kW kR : KM} {M_W : ModuleArg} {σ_M : ASection} {�
   · exact List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩
 
 theorem sectionOf_ownRows {k : KM} {M : ModuleArg} {σ : ASection} (hsec : SectionOf k M σ) :
-    (k.entries.filter (·.owner == some M.index)).flatMap (·.rows) =
-      σ.inst (fun i => ((((k.entries.filter (·.owner == some M.index)).flatMap (·.rows))[i]?).map
+    (k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows) =
+      σ.inst (fun i => ((((k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows))[i]?).map
         (·.name)).getD .anonymous) (depRowOf k σ) :=
   hsec.2.2.1
 
 theorem sectionOf_own_len {k : KM} {M : ModuleArg} {σ : ASection} (hsec : SectionOf k M σ) :
-    ((k.entries.filter (·.owner == some M.index)).flatMap (·.rows)).length = σ.rowCount := by
+    ((k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows)).length = σ.rowCount := by
   rw [sectionOf_ownRows hsec, ASection.inst_length]
 
 theorem mem_correspPairs_own {kW kR : KM} {M_W : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name}
     (hsec : SectionOf kW M_W σ_M) {i : Nat} (hi : i < σ_M.rowCount) :
-    (((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows))[i]?).map (·.name)).getD
+    (((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows))[i]?).map (·.name)).getD
         .anonymous, ν_R i) ∈ correspPairs kW kR M_W σ_M ν_R := by
   have hlen := sectionOf_own_len hsec
   unfold correspPairs
   dsimp only
   apply List.mem_append_right
-  have hi' : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).length := by
+  have hi' : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).length := by
     omega
   refine List.mem_iff_getElem.mpr ⟨i, by
     rw [List.length_zip, List.length_map, List.length_map, List.length_finRange]; omega, ?_⟩
@@ -717,8 +724,8 @@ theorem artifact_flat_transport {secOfHash : Digest → Option ASection} {kW kR 
     {o : ModIdx} (hoc : o ∈ closureOf' kW (M_W.imports.map Prod.fst)) :
     ∃ tsW aW mR tsR aR, (o, tsW, aW) ∈ kW.artifacts ∧ (mR, tsR, aR) ∈ kR.artifacts ∧
       mR ∈ closureOf' kR (M_R.imports.map Prod.fst) ∧
-      (((kW.entries.take tsW).filter (·.owner == some o)).flatMap (·.rows)).map (·.rename φ) =
-        ((kR.entries.take tsR).filter (·.owner == some mR)).flatMap (·.rows) ∧
+      (((kW.entries.take tsW).filter (·.owner == some o)).flatMap (·.wireRows)).map (·.rename φ) =
+        ((kR.entries.take tsR).filter (·.owner == some mR)).flatMap (·.wireRows) ∧
       ((kW.entries.take tsW).filter (·.owner == some o)).map (·.rows.length) =
         ((kR.entries.take tsR).filter (·.owner == some mR)).map (·.rows.length) := by
   obtain ⟨tsW, aW, mR, tsR, aR, hmemW, hmemR, hbyR, hmR, _, hh, hl⟩ :=
@@ -762,8 +769,8 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     (φ : Renaming) (hφ : ∀ p ∈ correspPairs kW kR M_W σ_M ν_R, φ.f p.1 = p.2) :
     (∀ e ∈ kW.entries, ∀ o, e.owner = some o → o ∈ closureOf' kW (M_W.imports.map Prod.fst) →
       ∀ r ∈ e.rows, r.rename φ ∈ allRows kR.toK.entries) ∧
-    ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map (·.rename φ) =
-      new_R.flatMap (·.rows) := by
+    ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).map (·.rename φ) =
+      new_R.flatMap (·.wireRows) := by
   have hRefsW := hSec.1
   refine ⟨?_, ?_⟩
   · intro e he o ho hoc r hr
@@ -773,22 +780,22 @@ theorem deps_rename {secOfHash : Digest → Option ASection} {kW kR : KM}
     have hit : i < tsW := by
       by_contra hge
       exact (hW.artifactRows _ hmemW).2 i e (show tsW ≤ i by omega) hi ho
-    have hrOwn : r ∈ ((kW.entries.take tsW).filter (·.owner == some o)).flatMap (·.rows) :=
+    have hrOwn : r ∈ ((kW.entries.take tsW).filter (·.owner == some o)).flatMap (·.wireRows) :=
       List.mem_flatMap.mpr ⟨e, List.mem_filter.mpr
         ⟨List.mem_iff_getElem?.mpr ⟨i, by rw [List.getElem?_take_of_lt hit]; exact hi⟩,
-          by simp [ho]⟩, hr⟩
+          by simp [ho]⟩, (e.wireRows_mem_iff r).mpr hr⟩
     have hmap := List.mem_map_of_mem (f := (·.rename φ)) hrOwn
     rw [hflat] at hmap
     rw [allRows_toK]
     obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hmap
-    exact List.mem_flatMap.mpr ⟨e', List.mem_of_mem_take (List.mem_filter.mp he').1, hre'⟩
+    exact List.mem_flatMap.mpr ⟨e', List.mem_of_mem_take (List.mem_filter.mp he').1, (e'.wireRows_mem_iff _).mp hre'⟩
   · have hS := hSec
     obtain ⟨_, hbW, hrowsW, _, _, _, _, _⟩ := hS
     have hRl := hReal
     obtain ⟨_, _, _, _, _, hrowsR, _, _, _⟩ := hRl
     rw [hrowsW, ASection.inst_rename, hrowsR]
     have hownEq : ∀ i, i < σ_M.rowCount →
-        (φ.f ∘ fun i => ((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows))[i]?).map
+        (φ.f ∘ fun i => ((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows))[i]?).map
           (·.name)).getD .anonymous) i = ν_R i :=
       fun i hi => hφ _ (mem_correspPairs_own (kR := kR) hSec hi)
     refine ASection.inst_congr hownEq (fun i hs => hownEq i (hbW.1 i hs)) ?_
@@ -870,13 +877,13 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
     obtain ⟨rfl, rfl⟩ := hby'
     exact ⟨mW, tsW, mR, tsR', hmemW, hmW, hmemR', hn, hh, hl⟩
   have hownLen := sectionOf_own_len hSec
-  have hlenOwnZip : (((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map
+  have hlenOwnZip : (((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).map
       (·.name)).length = ((List.finRange σ_M.rowCount).map fun i => ν_R i.val).length := by
     simp [hownLen]
   -- projections of the pair list
   have hfst : (correspPairs kW kR M_W σ_M ν_R).map Prod.fst =
       (matchedClosurePairs kW kR (M_W.imports.map Prod.fst)).flatMap (fun q => q.1.rows) ++
-        ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map (·.name) := by
+        ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).map (·.name) := by
     unfold correspPairs
     dsimp only
     rw [List.map_append, List.map_flatMap, List.map_fst_zip (le_of_eq hlenOwnZip)]
@@ -922,13 +929,13 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
     rintro ⟨aW, aR⟩ hq
     obtain ⟨_, _, mR, tsR, _, _, hmemR, hn, _, _⟩ := hmatch aW aR hq
     exact ⟨mR, tsR, hmemR, hn.symm⟩
-  have hownNames : ∀ n ∈ ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).map
+  have hownNames : ∀ n ∈ ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).map
       (·.name), kW.ownerOf n = some M_W.index := by
     intro n hn
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
     obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
     obtain ⟨he, heo⟩ := List.mem_filter.mp he
-    rw [KM.ownerOf_of_mem hW he hre]
+    rw [KM.ownerOf_of_mem hW he ((e.wireRows_mem_iff r).mp hre)]
     simpa using heo
   obtain ⟨_, hinj, hfresh, hfixR, _, _, _, _, _⟩ := hReal
   have hfixW := hSec.2.2.2.2.2.1
@@ -1017,7 +1024,7 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
       have hi' : i < σ_M.rowCount := by
         rw [List.length_zip, List.length_map, List.length_map, List.length_finRange] at hi
         omega
-      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).length := by
+      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).length := by
         omega
       have := (fixedPreserving_pair hi' hfixW hfixR).1
       simp only [List.getElem?_eq_getElem hiW, Option.map_some, Option.getD_some] at this
@@ -1046,7 +1053,7 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
       have hi' : i < σ_M.rowCount := by
         rw [List.length_zip, List.length_map, List.length_map, List.length_finRange] at hi
         omega
-      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows)).length := by
+      have hiW : i < ((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows)).length := by
         omega
       have := (fixedPreserving_pair hi' hfixW hfixR).2
       simp only [List.getElem?_eq_getElem hiW, Option.map_some, Option.getD_some] at this
@@ -1056,7 +1063,7 @@ theorem deps_partialBij {secOfHash : Digest → Option ASection} {kW kR : KM}
 theorem deps_recParents {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
     {ν_R : Nat → Name} {new_R : List MEntry}
     (hSec : SectionOf kW M_W σ_M) (hReal : Realized kR M_R σ_M ν_R new_R) :
-    ∀ r ∈ (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows),
+    ∀ r ∈ (kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows),
       (∃ p i m mi rules k T, r.kind = .recursor p i m mi rules k T) →
       ∀ base s, r.name = .str base s →
         ∃ r' base', (r.name, r') ∈ correspPairs kW kR M_W σ_M ν_R ∧
@@ -1077,7 +1084,7 @@ theorem deps_recParents {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
     revert hk
     cases (σ_M.flatRows[i]'hi).kind <;> simp [SKind.inst]
   have hoff' : σ_M.blockOffset b + j = i := hoff
-  have hnb : (fun i => ((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.rows))[i]?).map
+  have hnb : (fun i => ((((kW.entries.filter (·.owner == some M_W.index)).flatMap (·.wireRows))[i]?).map
       (·.name)).getD .anonymous) (σ_M.blockOffset b + j) = .str base s := by rw [hoff']; exact hn
   obtain ⟨p, hpp, hpj, hpb⟩ := hpar b blk hb j _ hj hrecS base s hnb
   obtain ⟨_, pr, suf, hpr, hdisp, hνj⟩ := hsufR b blk hb j _ hj p hpp
@@ -1111,7 +1118,7 @@ and `Realized kR M_R σ_M ν_R new_R`, the concrete list `pairs := correspPairs 
    `M_W`'s strict closure to an installed row of `kR` (with `r.rename φ ∈ logical kR.toK.entries`
    whenever `r` is safe),
 3. maps every own row `j < σ_M.rowCount` of `M_W` to `ν_R j`, so any `φ : Renaming` extending
-   `pairs` sends `M_W`'s writer rows to `new_R.flatMap (·.rows)` (via `ASection.inst_rename`),
+   `pairs` sends `M_W`'s writer rows to `new_R.flatMap (·.wireRows)` (via `ASection.inst_rename`),
 4. satisfies the `RecStable` premise of Lemma D′ for every recursor row of `M_W`.
 
 Proof idea:
@@ -1136,7 +1143,7 @@ theorem deps_correspond {secOfHash : Digest → Option ASection} {kW kR : KM}
     (hReal : Realized kR M_R σ_M ν_R new_R) :
     let pairs := correspPairs kW kR M_W σ_M ν_R
     let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
-    let ownRowsW := ownEntriesW.flatMap (·.rows)
+    let ownRowsW := ownEntriesW.flatMap (·.wireRows)
     PartialBij pairs ∧
     (∀ mW ∈ closureOf' kW (M_W.imports.map Prod.fst),
       ∃ mR aW aR,
@@ -1149,7 +1156,7 @@ theorem deps_correspond {secOfHash : Digest → Option ASection} {kW kR : KM}
     (∀ (φ : Renaming), (∀ p ∈ pairs, φ.f p.1 = p.2) →
       (∀ e ∈ kW.entries, ∀ o, e.owner = some o → o ∈ closureOf' kW (M_W.imports.map Prod.fst) →
         ∀ r ∈ e.rows, r.rename φ ∈ allRows kR.toK.entries) ∧
-      ownRowsW.map (·.rename φ) = new_R.flatMap (·.rows)) ∧
+      ownRowsW.map (·.rename φ) = new_R.flatMap (·.wireRows)) ∧
     (∀ r ∈ ownRowsW,
       (∃ p i m mi rules k T, r.kind = .recursor p i m mi rules k T) →
       ∀ base s, r.name = .str base s →
@@ -1176,16 +1183,16 @@ theorem import_renaming_exists {secOfHash : Digest → Option ASection} {kW kR :
     (hRefs : RefsInstalled kR M_R σ_M)
     (hReal : Realized kR M_R σ_M ν_R new_R) :
     let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
-    let ownRowsW := ownEntriesW.flatMap (·.rows)
+    let ownRowsW := ownEntriesW.flatMap (·.wireRows)
     ∃ φ : Renaming,
       (∀ e ∈ kW.entries, ∀ o, e.owner = some o → o ∈ closureOf' kW (M_W.imports.map Prod.fst) →
         ∀ r ∈ e.rows, r.rename φ ∈ allRows kR.toK.entries) ∧
-      ownRowsW.map (·.rename φ) = new_R.flatMap (·.rows) ∧
+      ownRowsW.map (·.rename φ) = new_R.flatMap (·.wireRows) ∧
       (∀ e ∈ ownEntriesW, RecStable φ e.rows) := by
   intro ownEntriesW ownRowsW
   obtain ⟨hpb, _, hφ, hrec⟩ := deps_correspond hW hR hCertW hCertR hSec hRefs hReal
   obtain ⟨φ, hext, hrs⟩ := renaming_of_partial hpb (rs := ownRowsW) hrec
   obtain ⟨h1, h2⟩ := hφ φ hext
-  refine ⟨φ, h1, h2, fun e he r hr => hrs r (List.mem_flatMap.mpr ⟨e, he, hr⟩)⟩
+  refine ⟨φ, h1, h2, fun e he r hr => hrs r (List.mem_flatMap.mpr ⟨e, he, (e.wireRows_mem_iff r).mpr hr⟩)⟩
 
 end Model
