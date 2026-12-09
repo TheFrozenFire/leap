@@ -9,6 +9,7 @@ Concrete witnesses on the post-re-pin extraction (`aeneas-pp @ 03c159c3`):
 -/
 
 import Layered.Check.FlushBatchPrep
+import Layered.Check.Stage1Bridge
 import Metalean.Metatheory.NestedExamples
 
 set_option autoImplicit false
@@ -43,13 +44,17 @@ theorem nat_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀
     InductiveBlockWF E₀ (Metalean.Nat.block (ζ := ζ₀)) ∧
     EnvWF (E₀.snoc (.inductive (Metalean.Nat.block (ζ := ζ₀)))) ∧
     Entry.SetSupported E₀ (.inductive (Metalean.Nat.block (ζ := ζ₀))) :=
-  nat_block_admit_and_setSupported E₀ hE₀
+  ⟨nat_inductiveBlockWF E₀,
+   envWF_snoc_inductive_of_famAx hE₀ _ (nat_inductiveBlockWF E₀),
+   setSupported_of_ordinary (nat_setSmall E₀)⟩
 
 theorem bool_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀ : EnvWF E₀) :
     InductiveBlockWF E₀ (Metalean.Bool.block (ζ := ζ₀)) ∧
     EnvWF (E₀.snoc (.inductive (Metalean.Bool.block (ζ := ζ₀)))) ∧
     Entry.SetSupported E₀ (.inductive (Metalean.Bool.block (ζ := ζ₀))) :=
-  bool_block_admit_and_setSupported E₀ hE₀
+  ⟨bool_inductiveBlockWF E₀,
+   envWF_snoc_inductive_of_famAx hE₀ _ (bool_inductiveBlockWF E₀),
+   setSupported_of_ordinary (bool_setSmall E₀)⟩
 
 /-- Concrete `Eq.{u} (α : Sort u) (a : α) : α → Prop` admission and `SetSupported` witness. -/
 theorem eq_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀ : EnvWF E₀) :
