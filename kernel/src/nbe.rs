@@ -4287,11 +4287,11 @@ impl<'a> Engine<'a> {
                 }
                 Val::LamType(domain, env, body) => {
                     todo.push((v, true));
-                    todo.push((domain, false));
                     match notion {
                         Closedness::Whole => self.view().push_env_values(env, &mut todo),
                         Closedness::Used => self.push_used_env_values(env, None, body, &mut todo),
                     }
+                    todo.push((domain, false));
                 }
                 _ => self.memo_mut(notion)[v.0 as usize] = Some(true),
             }
