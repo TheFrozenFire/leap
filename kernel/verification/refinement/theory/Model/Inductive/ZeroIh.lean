@@ -593,7 +593,7 @@ private theorem openTerm_mentions_of_peeledHead {active : List SessionHead} {hd 
 
 /-- A field of `i.syn` whose `outss` domain has neutral family peeled head `.name sib` or `.priv τ`
 must exit recursively at that exact target. -/
-private theorem installed_field_exit_of_peeledHead
+theorem installed_field_exit_of_peeledHead
     {P₀ : Pred} {b' : BlockDecl} {syn' : BlockSyn b'} {rs' : List Row}
     (lay' : BlockLayoutPos P₀.rows b' syn' rs') (bev' : BlockEv P₀ b' syn')
     (a₁ : Fin syn'.registry.length)
@@ -770,7 +770,7 @@ theorem teleIdxEqNoRec_of_stateEqNoRec {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ 
     exact hgoal (S k') hSk_eq hSk''
   exact hgen (S k') hSk' rfl
 
-private theorem matchedHead_gives_ihSlot_core
+theorem matchedHead_gives_ihSlot_core
     (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
@@ -789,19 +789,20 @@ private theorem matchedHead_gives_ihSlot_core
     (hs_a : HEq (bev.entry k_a).sort (i.bev.entry a₁).sort)
     (c_k : Fin ((bev.entry k_a).J.nctors (bev.entry k_a).sort))
     (hc_k : c_k.val = c₁.val)
-    (r_k : Fin (((bev.entry k_a).J.ctors (bev.entry k_a).sort c_k).nrecFields))
-    (r' : Fin (((i.bev.entry a₁).J.ctors (i.bev.entry a₁).sort c₁).nrecFields))
-    (hr_k : r_k.val = r'.val)
+    (pK : Fin ((bev.entry k_a).J.allCtorArity (.inl (bev.entry k_a).sort) c_k))
+    (pI : Fin ((i.bev.entry a₁).J.allCtorArity (.inl (i.bev.entry a₁).sort) c₁))
+    (hp : pK.val = pI.val)
     {tCt tDom bDom : DExpr SessionHead}
     (htC : (i.syn.outss[i.b.types.length + a₁.val]?.bind (·[c₁.val]?)) = some tCt)
-    (htD : DExpr.piDomainAt tCt (wrRec bev k_a c_k r_k).val = some tDom)
+    (htD : DExpr.piDomainAt tCt
+      (((bev.entryDecor k_a).ctorPerm (.inl (bev.entry k_a).sort) c_k).toLean pK).val = some tDom)
     (k' : Fin syn.registry.length)
     (hm : matchedHead P b syn gp (gp.groupOf k₀) F.famAux tDom bDom = some (.priv k'.val)) :
     ∃ f : Fin ((blockSig i.P₀ i.b i.syn i.bev).auxCtors a₁ c₁).nIhs,
-      (((blockSig i.P₀ i.b i.syn i.bev).auxCtors a₁ c₁).ihFieldPos f).val =
-        ((blockSig i.P₀ i.b i.syn i.bev).auxCtors a₁ c₁).ctorNfields + r'.val ∧
+      (((blockSig i.P₀ i.b i.syn i.bev).auxCtors a₁ c₁).ihFieldPos f).val = pI.val ∧
       k' = famIdx (((blockSig i.P₀ i.b i.syn i.bev).auxCtors a₁ c₁).ihTarget f) := by
-  have hwr_eq : (wrRec bev k_a c_k r_k).val = (wrRec i.bev a₁ c₁ r').val := by
+  have hwr_eq : (((bev.entryDecor k_a).ctorPerm (.inl (bev.entry k_a).sort) c_k).toLean pK).val =
+      (((i.bev.entryDecor a₁).ctorPerm (.inl (i.bev.entry a₁).sort) c₁).toLean pI).val := by
     let e_k := bev.entry k_a
     let e' := i.bev.entry a₁
     have hdec_ext : P.ρ.indDecor ((e'.η.map (.step .refl)).map i.ext.sigs) =
@@ -828,29 +829,13 @@ private theorem matchedHead_gives_ihSlot_core
       have : cA = cB := Fin.ext hc; subst this
       intro idxA idxB hidx
       have : idxA = idxB := Fin.ext hidx; subst this; rfl
-    have hnf_eq : (e_k.J.ctors e_k.sort c_k).nfields = (e'.J.ctors e'.sort c₁).nfields := by
-      have hgo : ∀ {J₁ J₂ : IndSig} (hJ : J₁ = J₂) {s₁ : Fin J₁.nsorts} {s₂ : Fin J₂.nsorts}
-          (hs : HEq s₁ s₂) {cA : Fin (J₁.nctors s₁)} {cB : Fin (J₂.nctors s₂)} (hc : cA.val = cB.val),
-          (J₁.ctors s₁ cA).nfields = (J₂.ctors s₂ cB).nfields := by
-        intro _ _ hJ; subst hJ; intro _ _ hs; cases hs; intro _ _ hc
-        have : _ = _ := Fin.ext hc; subst this; rfl
-      exact hgo hJ_a hs_a hc_k
-    have h1 := hperm_val hJ_a hη_a hs_a hdec_k hdec_ext hc_k
-      ⟨(e_k.J.ctors e_k.sort c_k).nfields + r_k.val,
-        by
-          have hrlt := r_k.isLt
-          dsimp only [e_k, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields] at hrlt ⊢
-          omega⟩
-      ⟨(e'.J.ctors e'.sort c₁).nfields + r'.val,
-        by
-          have hrlt := r'.isLt
-          dsimp only [e', IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields] at hrlt ⊢
-          omega⟩
-      (by simp [hnf_eq, hr_k])
-    simpa [wrRec, IndBlockDecor.map] using h1
+    have h1 := hperm_val hJ_a hη_a hs_a hdec_k hdec_ext hc_k pK pI hp
+    simpa [IndBlockDecor.map] using h1
   let c₁_out : Fin (ctorsOfT i.syn.outss (Fin.natAdd i.b.types.length a₁ : Fin (memberCountT i.b i.syn.registry)).val) :=
     c₁.cast (i.bev.dims_aux_ctors a₁)
-  let g' : Fin (i.syn.fields (Fin.natAdd i.b.types.length a₁) c₁_out).length := wrRec i.bev a₁ c₁ r'
+  let g' : Fin (i.syn.fields (Fin.natAdd i.b.types.length a₁) c₁_out).length :=
+    (((i.bev.entryDecor a₁).ctorPerm (.inl (i.bev.entry a₁).sort) c₁).toLean pI).cast
+      ((i.bev.dims_aux_nf a₁ c₁).symm.trans (i.bev.dims_ctor _ _))
   rw [hwr_eq] at htD
   have hcase : ∃ (hd : SessionHead), DExpr.peeledHead tDom = some hd ∧
       ((∃ s' : Fin i.b.types.length, hd = .name (i.b.types[s']).sig.name ∧ k' = famIdx (.inl s')) ∨
@@ -955,12 +940,9 @@ private theorem matchedHead_gives_ihSlot_core
     refine ⟨f, ?_, ?_⟩
     · have hfg : ev'.recFields[f] = g'_ev := hf_eq
       dsimp only [blockSig, IndSig.auxCtors]
-      have hval_g : (ev'.recFields[f]).val = (wrRec i.bev a₁ c₁ r').val := congrArg Fin.val hfg
-      have hrlt : r'.val < ((i.bev.entry a₁).J.ctors (i.bev.entry a₁).sort c₁).nrecFields := r'.isLt
+      have hval_g : (ev'.recFields[f]).val = g'.val := congrArg Fin.val hfg
       have hcast : (ev'.recFields[f]).cast (i.bev.dims_aux_nf a₁ c₁) =
-          ((i.bev.entryDecor a₁).ctorPerm (.inl (i.bev.entry a₁).sort) c₁).toLean
-            ⟨((i.bev.entry a₁).J.ctors (i.bev.entry a₁).sort c₁).nfields + r'.val,
-              by dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩ :=
+          ((i.bev.entryDecor a₁).ctorPerm (.inl (i.bev.entry a₁).sort) c₁).toLean pI :=
         Fin.ext hval_g
       rw [hcast, ((i.bev.entryDecor a₁).ctorPerm (.inl (i.bev.entry a₁).sort) c₁).right_inv]
     · have hfg : ev'.recFields[f] = g'_ev := hf_eq
@@ -1601,7 +1583,7 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
     rw [← Tele.append_assoc] at hw
     exact teleIdxEqNoRec_of_stateEqNoRec hE₀ _ hw hSk' hidx_st'
 
-private theorem head_map_comp_zi {ζ₀ ζ₁ ζ₂ : Sigs} (p₁ : ζ₀ ⟶ ζ₁) :
+theorem head_map_comp_zi {ζ₀ ζ₁ ζ₂ : Sigs} (p₁ : ζ₀ ⟶ ζ₁) :
     ∀ (p₂ : ζ₁ ⟶ ζ₂) {sig : Sig} (η : Head ζ₀ sig), (η.map p₁).map p₂ = η.map (p₁ ≫ p₂)
   | .refl, _, _ => rfl
   | .step p₂', _, η => congrArg Head.there (head_map_comp_zi p₁ p₂' η)
@@ -1609,15 +1591,15 @@ private theorem head_map_comp_zi {ζ₀ ζ₁ ζ₂ : Sigs} (p₁ : ζ₀ ⟶ ζ
 /-- A sort index read across an equality of signatures. -/
 def sortIdxCast {J₁ J₂ : IndSig} (h : J₁ = J₂) (t : J₁.SortIdx) : J₂.SortIdx := h ▸ t
 
-private theorem sortIdx_inl_cast_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) (s : Fin J₁.nsorts) :
+theorem sortIdx_inl_cast_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) (s : Fin J₁.nsorts) :
     sortIdxCast h (Sum.inl s) = Sum.inl (s.cast (congrArg IndSig.nsorts h)) := by
   subst h; rfl
 
-private theorem sortIdx_inr_cast_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) (a : Fin J₁.nnested) :
+theorem sortIdx_inr_cast_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) (a : Fin J₁.nnested) :
     sortIdxCast h (Sum.inr a) = Sum.inr (a.cast (congrArg IndSig.nnested h)) := by
   subst h; rfl
 
-private theorem slot_transport_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) {X : Type} (fam : J₂.SortIdx → X)
+theorem slot_transport_zi {J₁ J₂ : IndSig} (h : J₁ = J₂) {X : Type} (fam : J₂.SortIdx → X)
     {a₁ : Fin J₁.nnested} {a₂ : Fin J₂.nnested} (ha : a₁.val = a₂.val)
     {c₁ : Fin (J₁.auxNctors a₁)} {c₂ : Fin (J₂.auxNctors a₂)} (hc : c₁.val = c₂.val) (n : Nat) (k' : X)
     (H : ∃ f : Fin (J₁.auxCtors a₁ c₁).nIhs,
@@ -1701,10 +1683,13 @@ theorem recBacked_of_matched
       exact (heq_head_map_prefix _ _ _ _ hη).symm
     have hcong : ∀ {J₁ J₂ : IndSig} (hJ : J₁ = J₂) {s₁ : Fin J₁.nsorts} {s₂ : Fin J₂.nsorts}
         (hs : HEq s₁ s₂), J₁.nctors s₁ = J₂.nctors s₂ ∧ ∀ (cA : Fin (J₁.nctors s₁)) (cB : Fin (J₂.nctors s₂)),
-          cA.val = cB.val → (J₁.ctors s₁ cA).nrecFields = (J₂.ctors s₂ cB).nrecFields := by
+          cA.val = cB.val → (J₁.ctors s₁ cA).nrecFields = (J₂.ctors s₂ cB).nrecFields ∧
+            (J₁.ctors s₁ cA).nfields = (J₂.ctors s₂ cB).nfields := by
       intro _ _ hJ; subst hJ; intro _ _ hs; cases hs
-      exact ⟨rfl, fun cA cB hc => by rw [Fin.ext hc]⟩
-    obtain ⟨hnc, hnr⟩ := hcong hJ_a hs_a
+      exact ⟨rfl, fun cA cB hc => by rw [Fin.ext hc]; exact ⟨rfl, rfl⟩⟩
+    obtain ⟨hnc, hnrf⟩ := hcong hJ_a hs_a
+    have hnr := fun cA cB hc => (hnrf cA cB hc).1
+    have hnf := fun cA cB hc => (hnrf cA cB hc).2
     let c₁' : Fin ((i.bev.entry a₁').J.nctors (i.bev.entry a₁').sort) := ⟨c_k.val, hnc ▸ c_k.isLt⟩
     have hr' : r_k.val < ((i.bev.entry a₁').J.ctors (i.bev.entry a₁').sort c₁').nrecFields := by
       rw [← hnr c_k c₁' rfl]; exact r_k.isLt
@@ -1718,9 +1703,19 @@ theorem recBacked_of_matched
       intro a₂
       exact (congrArg famIdx (sortIdx_inr_cast_zi i.sig_eq a₂)).trans
         ((hfam' _).trans (congrArg F.famAux (Fin.ext rfl)))
+    have hpK : ((bev.entry (famIdx (.inr a₁))).J.ctors (bev.entry (famIdx (.inr a₁))).sort c_k).nfields + r_k.val <
+        (bev.entry (famIdx (.inr a₁))).J.allCtorArity (.inl (bev.entry (famIdx (.inr a₁))).sort) c_k := by
+      have : r_k.val < ((bev.entry (famIdx (.inr a₁))).J.ctors (bev.entry (famIdx (.inr a₁))).sort c_k).nrecFields :=
+        r_k.isLt
+      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]
+      omega
+    have hpI : ((i.bev.entry a₁').J.ctors (i.bev.entry a₁').sort c₁').nfields + r_k.val <
+        (i.bev.entry a₁').J.allCtorArity (.inl (i.bev.entry a₁').sort) c₁' := by
+      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]
+      omega
     have core := matchedHead_gives_ihSlot_core P b syn bev hprov hlay gp pos k₀ i F
       (fun t => famIdx (sortIdxCast i.sig_eq t)) hfamC hfamC' a₁' c₁' (famIdx (.inr a₁)) hJ_a hη_a hs_a c_k rfl
-      r_k ⟨r_k.val, hr'⟩ rfl htC htD k' hm
+      ⟨_, hpK⟩ ⟨_, hpI⟩ (by simp only; rw [hnf c_k c₁' rfl]) htC htD k' hm
     exact slot_transport_zi i.sig_eq famIdx rfl rfl r_fam.val k' core
   obtain ⟨f, hf_pos, hk'⟩ := hslot
   have hSk' : StateEqNoRec P.E (blockOf P b syn bev) (S k') (st₀.fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f)) := by
