@@ -1627,4 +1627,21 @@ theorem hint_bucket_count (hs : SinkFollows wi si abs) {inp : parse.Input} {old 
         obtain ⟨rfl, rfl⟩ := hh
         exact hint_bucket_merge_count hs (by omega) (by omega) _ _ _ _ _ _ _ _ (by simp) hx hs2
 
+/-- The extending branch of `encodeBody`, over any bootstrap slice, writes a stream passing the
+directory checks. The hint counts fit in `u32` because `write_hints_extending` refuses to return
+past them (`checked_add … expect("hint index exhausted")`). -/
+theorem encode_dir_checks_extending {input : parse.Input} {baseImg : alloc.sync.Arc flat.Image}
+    {bootstrap : Slice U8} {source : U64 × U64} {w0 w : W} {val : flat.writer.Writer W} {fp : U64}
+    (hs : SinkFollows wi si abs) (hfp : _root_.flat.fingerprint = Result.ok fp) (hst : WriterStoreOK input)
+    (hbW : arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1)
+    (hbase : ExtendingBaseOK input baseImg)
+    (hr0 : flat.writer.Writer.new wi si w0 = Result.ok (.Ok val))
+    (h : encodeBody wi si input bootstrap source val (some baseImg) = Result.ok (.Ok w)) :
+    ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
+      DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes) := by
+  sorry
+
+theorem encode_dir_checks_any : EncodeDirChecksAny := by
+  sorry
+
 end Layered.Check
