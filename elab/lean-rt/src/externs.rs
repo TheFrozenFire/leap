@@ -454,7 +454,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_dynlib_get", "Lean.Dynlib.get?", Opaque, sys::dynlib_get()),
         t("lean_dynlib_load", "Lean.Dynlib.load", Opaque, sys::dynlib_load()),
         t("lean_internal_has_llvm_backend", "Lean.Internal.hasLLVMBackend", Opaque, sys::konst_false()),
-        t("lean_internal_is_stage0", "Lean.Internal.isStage0", Opaque, sys::is_stage0()),
+        t("lean_internal_is_stage0", "Lean.Internal.isStage0", Opaque, sys::konst_false()),
         t("lean_llvm_get_value_name2", "Lean.LLVM.Value.getName", Opaque, llvm::unavailable_usize_usize_void__object()),
         t("lean_llvm_add_attribute_at_index", "Lean.LLVM.addAttributeAtIndex", Opaque, llvm::unavailable_usize_usize_u64_usize_void__tagged()),
         t("lean_llvm_add_case", "Lean.LLVM.addCase", Opaque, llvm::unavailable_usize_usize_usize_usize_void__tagged()),

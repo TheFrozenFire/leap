@@ -605,6 +605,9 @@ impl<C: Core> Elab<C> {
             self.after_compile.push(crate::elab::AfterCompilation::ParserEntries(entries));
         }
         for (e, k) in out.parser {
+            if matches!(e, crate::parse::state::Entry::Kind(_)) {
+                continue;
+            }
             let layer = self.m.local_entry_layer();
             self.effects.parser.push(ParserEffect::Register(e, k, layer));
         }

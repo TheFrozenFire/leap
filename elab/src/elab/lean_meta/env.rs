@@ -5532,6 +5532,74 @@ pub(super) fn differing_extension_states<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'
     Ok(indices.iter().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect())
 }
 
+/// The `Lean.Parser.parserExtension` entries (`addSyntaxNodeKind`, `addToken`, etc.) a Lean command added between
+/// `env0` and `env`, in insertion order, with their scope kind.
+pub(in crate::elab) fn added_parser_entries<C: Core>(
+    rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>, idx: usize,
+) -> R<Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>> {
+    use crate::parse::{engine::Behavior, module::Kind, state::Entry};
+    use lean_rt::views as lean;
+    let checked0 = Env::of(env0)?;
+    let (v0, v1) = (exts_version(checked0.exts())?, exts_version(env.exts())?);
+    if v1 == v0 || v1 == 0 || v1 & (1 << 63) != 0 {
+        return Ok(Vec::new());
+    }
+    let at = |rt: &Rt<H<C>>, v: usize| realize::version_state(rt, v, idx).or_else(|| rt.host.exts.base.get(&idx).cloned());
+    let Some(s1) = at(rt, v1) else { return Ok(Vec::new()) };
+    let s0 = at(rt, v0);
+    type PS = lean::PersistentEnvExtensionState<lean::ScopedEntry<lean::ParserOLeanEntry>, lean::ScopedStateStack<lean::ParserOLeanEntry, Any, Any>>;
+    let ps1: Ref<'_, PS> = s1.ref_handle().downcast().map_err(Trap)?;
+    let stop = match &s0 {
+        Some(s) => {
+            let ps0: Ref<'_, PS> = s.ref_handle().downcast().map_err(Trap)?;
+            Some(ps0.state().new_entries().addr())
+        }
+        None => None,
+    };
+    let mut raw = Vec::new();
+    let mut cur = ps1.state().new_entries();
+    while let Some((head, tail)) = cur.uncons() {
+        if stop == Some(cur.addr()) {
+            break;
+        }
+        raw.push(head);
+        cur = tail;
+    }
+    raw.reverse();
+    let mut out = Vec::with_capacity(raw.len());
+    for e in raw {
+        let (kind, entry_obj) = match e.view() {
+            lean::ScopedEntryView::Global(g) => (Kind::Global, g.field0()),
+            lean::ScopedEntryView::Scoped(s) => (Kind::Scoped(super::syntax::native_name_ref(&mut rt.host, s.field0())), s.field1()),
+        };
+        let entry = match entry_obj.view() {
+            lean::ParserOLeanEntryView::Token(t) => Entry::Token(t.val().as_str().into()),
+            lean::ParserOLeanEntryView::Kind(k) => Entry::Kind(super::syntax::native_name_ref(&mut rt.host, k.val())),
+            lean::ParserOLeanEntryView::Category(c) => Entry::Category {
+                cat: super::syntax::native_name_ref(&mut rt.host, c.cat_name()),
+                decl: super::syntax::native_name_ref(&mut rt.host, c.decl_name()),
+                behavior: match c.behavior() {
+                    0 => Behavior::Default,
+                    1 => Behavior::Symbol,
+                    2 => Behavior::Both,
+                    b => return Err(Trap(format!("a parser category's behavior {b}"))),
+                },
+            },
+            lean::ParserOLeanEntryView::Parser(p) => Entry::Parser {
+                cat: super::syntax::native_name_ref(&mut rt.host, p.cat_name()),
+                decl: super::syntax::native_name_ref(&mut rt.host, p.decl_name()),
+                prio: p.prio().small().ok_or_else(|| Trap("a parser's priority out of range".into()))? as u32,
+            },
+        };
+        out.push((entry, kind));
+    }
+    // `Frontend::register` expands an `Entry::Parser` into its tokens and kinds; omit those already emitted alongside one.
+    if out.iter().any(|(e, _)| matches!(e, Entry::Parser { .. })) {
+        out.retain(|(e, _)| !matches!(e, Entry::Token(_) | Entry::Kind(_)));
+    }
+    Ok(out)
+}
+
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {

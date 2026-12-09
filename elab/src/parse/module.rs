@@ -259,7 +259,6 @@ impl Frontend {
         let cats = self.scope().cats.keys().copied().collect();
         let mut entries = Vec::new();
         match e {
-            Entry::Kind(_) => return Ok(entries),
             Entry::Parser { decl, .. } => {
                 let (_, p) = ps.parser_of_decl(src, &cats, *decl)?;
                 let info = ps.g.info(p);

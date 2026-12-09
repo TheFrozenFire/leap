@@ -141,7 +141,6 @@ const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Ali
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: lend::ElabSlot<C>,
-    stage0: bool,
     /// Frontend output written directly to the process, such as the profiler's listening address.
     console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
@@ -290,6 +289,7 @@ pub struct MetaHost<C: Core> {
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
+    forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -523,7 +523,6 @@ impl<C: Core> TaskContext<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
-    fn is_stage0(&self) -> bool { self.stage0 }
     fn can_hold_local_handles(&self) -> bool { self.has_elab() }
     fn cell_context(rt: &Rt<Self>) -> &usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
@@ -867,8 +866,6 @@ thread_local! {
     static STARTUP_ROOTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// Whether this process runs a program (`--run-main`).
     static RUNNING_PROGRAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The bootstrap compiler's runtime stage for a build of the toolchain.
-    static STAGE0: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
@@ -1079,6 +1076,18 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             scope.instance_scope.push(InstanceScopeEvent {
                 after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
             }, crate::record::MODULE_LAYER);
+        }
+    }
+    if !rt.host.forwarding_parser_entries
+        && let Some(&(_, _, parser_idx)) = rest.iter().find(|(n, _, _)| n == "Lean.Parser.parserExtension")
+    {
+        let added = env::added_parser_entries(rt, env0_root.ref_handle(), checked, parser_idx).map_err(tr)?;
+        if !added.is_empty() {
+            let e = rt.elab();
+            let layer = e.m.local_entry_layer();
+            for (entry, kind) in added {
+                e.effects.parser.push(super::command::ParserEffect::Register(entry, kind, layer));
+            }
         }
     }
     // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
@@ -1802,7 +1811,6 @@ fn load_images(path: &str, mut names: Vec<String>) -> Images {
 fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImports<MetaHost<C>>>) -> (Rt<MetaHost<C>>, Images) {
     let host = MetaHost {
         elab: lend::ElabSlot::empty(),
-        stage0: STAGE0.get(),
         console_to_process: false,
         names: Default::default(),
         native_names: Default::default(),
@@ -1874,6 +1882,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         thrown_environment: None,
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
+        forwarding_parser_entries: false,
         file_setup: None,
         options_memo: FxHashMap::default(),
         native_lib: None,
@@ -4129,10 +4138,9 @@ fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) 
     seen
 }
 
-pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: &[String], dependencies: Vec<(String, DependencyImage)>, stage0: bool) {
+pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: &[String], dependencies: Vec<(String, DependencyImage)>) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     STARTUP_ROOTS.with(|r| *r.borrow_mut() = Some(startup));
-    STAGE0.set(stage0);
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
 }
@@ -5278,7 +5286,9 @@ impl<C: Core> Elab<C> {
         }
         let arr = Obj::array_of(arr.into_iter());
         let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr.erase()]);
+        let prev_fwd = std::mem::replace(&mut meta.rt.host.forwarding_parser_entries, true);
         let r = meta.run_lean_command(Obj::<lean_rt::views::Syntax>::missing(), |rt, spec| lean_rt::calls::run_command(rt, spec, cmd, Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased));
+        meta.rt.host.forwarding_parser_entries = prev_fwd;
         drop(meta);
         match r {
             Ok(Some(recs)) => self.take_records(recs),

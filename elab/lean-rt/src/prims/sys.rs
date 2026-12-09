@@ -321,12 +321,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn is_stage0(rt, _u: Obj) -> bool {
-        Ok(rt.host.is_stage0())
-    }
-}
-crate::prim! {
-    /// `false` (`version.getIsRelease`, the platform tests).
+    /// `false` (`isStage0`, `version.getIsRelease`, the platform tests).
     pub(crate) fn konst_false(rt, _u: Obj) -> bool {
         Ok(false)
     }
