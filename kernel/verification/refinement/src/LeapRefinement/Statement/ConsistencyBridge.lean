@@ -48,7 +48,45 @@ theorem safe_axiom_row_of_inv {es : List Entry} (h : Inv ⟨es, List.nil, false�
     {r : Row} (hr : r ∈ logical es) (hk : r.kind = .axiom) :
     ∃ sig, Decl.axiom sig false ∈ es.map (·.decl) ∧
       r.name = sig.name ∧ r.params = sig.params ∧ r.type = sig.type := by
-  sorry
+  obtain ⟨hra, hsafe⟩ := List.mem_filter.mp hr
+  obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hra
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+  have hrows := h.rows i _ (List.getElem?_eq_getElem hi)
+  have hdm : (es[i]).decl ∈ es.map (·.decl) := List.mem_map_of_mem he
+  generalize (es[i]).decl = d at hrows hdm
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre
+      exact ⟨sig, hdm, rfl, rfl, rfl⟩
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows
+      rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; simp at hsafe
+  | definition sig v hs sf =>
+    cases sf <;>
+    · first
+        | (obtain ⟨_, _, _, hrs⟩ := hrows
+           rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk)
+        | (obtain ⟨_, _, _, _, hrs⟩ := hrows
+           rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk)
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows
+    rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows
+      rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hre; simp only [List.mem_singleton] at hre; subst hre; cases hk
+  | «inductive» np types => exact absurd hk (Model.BlockRows.not_axiom hrows r hre)
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hre
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hre
+    cases hk
 
 /-- `Leap.Statement.StandardAxioms` on `es.map (·.decl)` implies `Model.StandardAxioms P` for any
 `P` denoting `logical es`.
@@ -57,7 +95,13 @@ using `propextType_eq_expected`, `choiceType_eq_expected`, and `quotSoundType_eq
 theorem standardAxioms_to_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
     {P : Pred} (hP : P.rows = logical es) (hax : StandardAxioms (es.map (·.decl))) :
     Model.StandardAxioms P := by
-  sorry
+  intro r hr hk
+  rw [hP] at hr
+  obtain ⟨sig, hsig, hn, hps, hty⟩ := safe_axiom_row_of_inv h hr hk
+  rcases hax sig hsig with ⟨h1, h2, h3⟩ | ⟨u, h1, h2, h3⟩ | ⟨u, h1, h2, h3⟩
+  · exact Or.inl ⟨hn.trans h1, hps.trans h2, by rw [hty, h3, propextType_eq_expected]⟩
+  · exact Or.inr (Or.inl ⟨u, hn.trans h1, hps.trans h2, by rw [hty, h3, choiceType_eq_expected]⟩)
+  · exact Or.inr (Or.inr ⟨u, hn.trans h1, hps.trans h2, by rw [hty, h3, quotSoundType_eq_expected]⟩)
 
 /-! ### Single-process quotient naming invariant (`StandardQuots`) -/
 
@@ -74,7 +118,50 @@ theorem standardQuots_row_refs {es : List Entry} (h : Inv ⟨es, List.nil, false
     (hsq : StandardQuots es) {e : Entry} (he : e ∈ es) {r : Row} (hr : r ∈ e.rows)
     {qk : Model.QuotKind} {fam eqName : Name} (hk : r.kind = .quotient qk fam eqName) :
     fam = `Quot ∧ eqName = `Eq := by
-  sorry
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+  have hrows := h.rows i _ (List.getElem?_eq_getElem hi)
+  have hsq' := hsq _ he
+  generalize (es[i]).decl = d at hrows hsq'
+  cases d with
+  | quotient sig qk' =>
+    obtain ⟨fam', mk', eq', _, _, _, _, _, hnames, _, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+    simp only [Model.Kind.quotient.injEq] at hk
+    obtain ⟨-, hf, he'⟩ := hk
+    have hname := hsq' sig qk' rfl
+    have hstd : sig.name = `Quot ∨ sig.name = `Quot.mk ∨ sig.name = `Quot.lift ∨
+        sig.name = `Quot.ind := by
+      rw [hname]; cases qk' <;> simp [Model.quotName]
+    obtain ⟨-, h1, h2⟩ := hnames hstd
+    exact ⟨by rw [← hf]; exact h1, by rw [← he']; exact h2⟩
+  | «inductive» np types => exact absurd hk (Model.BlockRows.not_quotient hrows r hr qk fam eqName)
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | definition sig v hs sf =>
+    cases sf <;>
+    · first
+        | (obtain ⟨_, _, _, hrs⟩ := hrows
+           rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk)
+        | (obtain ⟨_, _, _, _, hrs⟩ := hrows
+           rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk)
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows
+    rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hr
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hr
+    cases hk
 
 /-! ### Routine helpers for extracting a safe `DepClosedSublist` from `DepClosed` -/
 
@@ -119,7 +206,9 @@ theorem sublist_entry_embed {es : List Entry} {ds' : List Decl}
       StrictMono idx ∧
       (∀ r : Fin es'.length, es'[r] = es[idx r]) ∧
       es'.map (·.decl) = ds' := by
-  sorry
+  obtain ⟨es', hsub', rfl⟩ := List.sublist_map_iff.mp hsub
+  obtain ⟨f, hf⟩ := List.sublist_iff_exists_fin_orderEmbedding_get_eq.mp hsub'
+  exact ⟨es', f, f.strictMono, fun r => by simpa using hf r, rfl⟩
 
 /-- When `(es.map (·.decl)).Nodup`, any `es[j]` whose declaration lies in `ds'` appears in the
 embedded sublist `es'` at some index `r` with `idx r = j`.
@@ -240,7 +329,22 @@ theorem row_name_shape_of_rowsOf {before : List Entry} {d : Decl} {rs : List Row
 Proof idea: inspect the 25 concrete names in `spelledNames`; none ends in `"rec"` or `"rec_k"`. -/
 theorem spelled_not_recursor {d : Decl} {n : Name} (hsp : n ∈ spelledNames) :
     ¬ Decl.declaresRec d n := by
-  sorry
+  intro hrec
+  cases d with
+  | «inductive» np types =>
+    rcases hrec with ⟨t, _, rfl⟩ | ⟨t₀, k, _, _, rfl⟩
+    · simp [spelledNames] at hsp
+    · have h4 : (toString "rec_").toList = ['r', 'e', 'c', '_'] := by decide
+      have hlist : (s!"rec_{k}").toList = 'r' :: 'e' :: 'c' :: '_' :: (toString k).toList := by
+        rw [String.toList_append, h4]; rfl
+      simp only [spelledNames, List.mem_cons, List.not_mem_nil, or_false] at hsp
+      rcases hsp with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h |
+          h | h | h | h | h | h <;>
+        first
+          | (simp only [Lean.Name.str.injEq] at h; obtain ⟨-, h⟩ := h
+             have := congrArg String.toList h; rw [hlist] at this; simp at this)
+          | (cases h)
+  | _ => exact hrec
 
 /-- In an invariant history `es`, if row `r ∈ es[j].rows` has a recursor name (not a signature name
 of `es[j].decl`, satisfying `Decl.declaresRec es[j].decl r.name`), then `es[j]` is the unique entry
@@ -268,7 +372,51 @@ theorem rowsOf_safe_nonInd_refs {es : List Entry} (h : Inv ⟨es, List.nil, fals
     (hnotInd : ∀ np types, (es[j]).decl ≠ .inductive np types)
     {r : Row} (hr : r ∈ (es[j]).rows) {n : Name} (hn : n ∈ r.refs) :
     n ∈ (es[j]).decl.mentions ∨ n ∈ spelledNames := by
-  sorry
+  have hrows := h.rows j _ (List.getElem?_eq_getElem j.isLt)
+  replace hr : r ∈ (es[j.val]).rows := hr
+  have hquot : ∀ qk fam eqName, r.kind = .quotient qk fam eqName → fam = `Quot ∧ eqName = `Eq :=
+    fun qk fam eqName hk => standardQuots_row_refs h hsq (List.getElem_mem j.isLt) hr hk
+  generalize (es[j]).decl = d at hrows hsafe hnotInd
+  simp only [Model.Row.refs, List.mem_append] at hn
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+      left; simpa [Model.Decl.mentions, Model.Kind.refs] using hn
+    · simp [Decl.safe] at hsafe
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+      left; simpa [Model.Decl.mentions, Model.Kind.refs] using hn
+    · simp [Decl.safe] at hsafe
+    · simp [Decl.safe] at hsafe
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows
+    rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+    left; simp only [Model.Kind.refs, List.not_mem_nil, or_false] at hn
+    simp [Model.Decl.mentions, hn]
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+      left; simp only [Model.Kind.refs, List.not_mem_nil, or_false] at hn
+      simp [Model.Decl.mentions, hn]
+    · simp [Decl.safe] at hsafe
+  | quotient sig qk =>
+    obtain ⟨fam, mk, eqName, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+    obtain ⟨hfam, heq⟩ := hquot qk fam eqName rfl
+    rcases hn with hn | hn
+    · left; simpa [Model.Decl.mentions] using hn
+    · right
+      simp only [Model.Kind.refs, List.mem_cons, List.not_mem_nil, or_false] at hn
+      rcases hn with rfl | rfl
+      · rw [hfam]; simp [spelledNames]
+      · rw [heq]; simp [spelledNames]
+  | «inductive» np types => exact absurd rfl (hnotInd np types)
+  | mutualDefs defs sf => simp [Decl.safe] at hsafe
 
 /-- Safe inductive-block row references lie in the block's own names, `e.decl.mentions`, `e.spelled`,
 or `cone e.spelled (es.take i) e.decl List.nil` (projection of `Inv.refsInCone`, co-signed Flag 2a-2). -/
@@ -332,7 +480,20 @@ Proof idea: `allRows_names_nodup` + `primaryNames_subset_rowsOf` + `entry_safe_o
 theorem flagged_disjoint_logical {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
     {d : Decl} (hd : d ∈ es.map (·.decl)) (hflag : Decl.safe d = false) :
     ∀ s ∈ Decl.sigs d, ∀ r ∈ logical es, r.name ≠ s.name := by
-  sorry
+  intro s hs r hr hrn
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+  have hrows := h.rows i _ (List.getElem?_eq_getElem hi)
+  obtain ⟨x, hx, hxn⟩ := List.mem_map.mp
+    (primaryNames_subset_rowsOf hrows s.name (List.mem_map_of_mem hs))
+  obtain ⟨hra, hrs⟩ := List.mem_filter.mp hr
+  have hxa : x ∈ allRows es := List.mem_flatMap.mpr ⟨_, he, hx⟩
+  have hrx := List.inj_on_of_nodup_map (allRows_names_nodup h) hra hxa (hrn.trans hxn.symm)
+  subst hrx
+  have hsafe : r.unsafeFlag = false ∧ r.partialFlag = false := by
+    revert hrs; cases r.unsafeFlag <;> cases r.partialFlag <;> simp
+  rw [entry_safe_of_safe_row hrows hx hsafe] at hflag
+  cases hflag
 
 /-! ### Per-part consistency (`kernel_sound` clause 4) -/
 
