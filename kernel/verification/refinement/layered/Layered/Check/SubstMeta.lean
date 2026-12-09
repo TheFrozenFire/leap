@@ -22,8 +22,8 @@ private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args 
     denotes_mono := fun ab => C.denotes_mono ab.1
     args_mono := fun ab => C.args_mono ab.1
     intern_spec := by
-      intro a sh o b inv call
-      obtain ⟨inv', ext, den⟩ := C.intern_spec inv call
+      intro a sh o b inv call prov
+      obtain ⟨inv', ext, den⟩ := C.intern_spec inv call prov
       exact ⟨inv', ⟨ext, storage_intern_growth call⟩, den⟩
     saveBlock_spec := by
       intro a e d r b t inv he hr call

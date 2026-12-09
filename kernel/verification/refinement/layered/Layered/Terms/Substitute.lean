@@ -343,4 +343,121 @@ theorem terms_subst_many_ok {t t' : term.Terms} {e r : U32} {values : Slice U32}
 
 #print axioms terms_subst_many_ok
 
+/-! ### Name handles through substitution -/
+
+theorem storage_single_names {s s' : scope_backend.Storage} {e v d : U32} {o : Option U32}
+    {te tv : RawTerm} {N : Nat} (hok : StoreOK L s) (he : RawTermDenotes (termCell s) e te)
+    (hv : RawTermDenotes (termCell s) v tv) (hn : AllCellNames N s)
+    (h : scope_backend.Storage.single s e v d = ok (o, s')) : AllCellNames N s' := by
+  obtain ⟨args, hargs⟩ := values_args hok.values
+  unfold scope_backend.Storage.single at h
+  obtain ⟨hinv, -, -⟩ :=
+    scope_engine_subst_sound (namedContract L args N) v s e d o s' h te tv ⟨⟨hok, hargs⟩, hn⟩ he hv
+  have hinv' : ScopeInv L args s' ∧ AllCellNames N s' := hinv
+  exact hinv'.2
+
+theorem set_arguments_cells {s s' : scope_backend.Storage} {values : alloc.vec.Vec U32}
+    (h : scope_backend.Storage.set_arguments s values = ok s') : termCell s' = termCell s := by
+  unfold scope_backend.Storage.set_arguments at h
+  obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+  obtain ⟨sl1, hsl1, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  cases b with
+  | true => cases Result.ok_injective h; rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨c, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+
+theorem storage_many_names {s s' : scope_backend.Storage} {e : U32} {values : alloc.vec.Vec U32}
+    {o : Option U32} {t : RawTerm} {args : List RawTerm} {N : Nat} (hok : StoreOK L s)
+    (he : RawTermDenotes (termCell s) e t)
+    (hv : List.Forall₂ (RawTermDenotes (termCell s)) values.val args) (hn : AllCellNames N s)
+    (h : scope_backend.Storage.many s e values = ok (o, s')) : AllCellNames N s' := by
+  unfold scope_backend.Storage.many at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold alloc.vec.Vec.is_empty at hb
+  cases Result.ok_injective hb
+  split at h
+  · cases Result.ok_injective h; exact hn
+  rename_i hne
+  have hvne : values.val ≠ [] := by simpa using hne
+  obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
+  by_cases h0 : sb = 0#u16
+  · simp only [h0, ↓reduceIte] at h
+    cases Result.ok_injective h; exact hn
+  simp only [h0, ↓reduceIte] at h
+  obtain ⟨sb1, hsb1, h⟩ := bind_eq_ok h
+  rw [hsb] at hsb1
+  cases Result.ok_injective hsb1
+  have hargsne : args ≠ [] := fun hn' =>
+    hvne (List.eq_nil_of_length_eq_zero (by rw [hv.length_eq, hn']; rfl))
+  by_cases h1 : sb = 1#u16
+  · simp only [h1, ↓reduceIte] at h
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    obtain ⟨value, hvalue, h⟩ := bind_eq_ok h
+    have hvx := Layered.Nbe.vec_index hvalue
+    have hpos : 0 < values.val.length := List.length_pos_of_ne_nil hvne
+    simp only [lift] at hi3
+    rw [← Result.ok_injective hi3] at hvx
+    rw [Leap.Refinement.Models.usize_wrapping_pred_val _ (by simpa using hpos),
+      alloc.vec.Vec.len_val] at hvx
+    have hvl : values.val.getLast hvne = value := by
+      rw [List.getLast_eq_getElem]
+      obtain ⟨_, hget⟩ := List.getElem?_eq_some_iff.mp hvx
+      simpa using hget
+    have hlast : RawTermDenotes (termCell s) value (args.getLast hargsne) :=
+      hvl ▸ forall2_getLast hv hvne hargsne
+    exact storage_single_names hok he hlast hn h
+  · simp only [h1, ↓reduceIte] at h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨hok1, hn1, hv1⟩ := set_arguments_ok hok (fun x hx => by
+      exact forall2_mem_left hv x hx) hs1
+    have hargs1 : List.Forall₂ (RawTermDenotes (termCell s1)) s1.values.val args := by
+      rw [hv1]; exact hv.imp (fun _ _ hr => hr.mono hn1.cells)
+    obtain ⟨hinv, -, -⟩ := scope_engine_block_sound (namedContract L args N) s1 e 0#u32 o s' h t
+      ⟨⟨hok1, hargs1⟩, hn.congr (set_arguments_cells hs1)⟩
+      (show RawTermDenotes (termCell s1) e t from he.mono hn1.cells)
+    have hinv' : ScopeInv L args s' ∧ AllCellNames N s' := hinv
+    exact hinv'.2
+
+/-- `Terms::subst_many` keeps every cell's names below `N`. -/
+theorem terms_subst_many_names {t t' : term.Terms} {e r : U32} {values : Slice U32} {te : RawTerm}
+    {args : List RawTerm} {N : Nat} (hok : StoreOK t.u.levels t.scope)
+    (he : RawTermDenotes (termCell t.scope) e te)
+    (hv : List.Forall₂ (RawTermDenotes (termCell t.scope)) values.val args)
+    (hn : AllCellNames N t.scope)
+    (h : term.Terms.subst_many t e values = ok (r, t')) : AllCellNames N t'.scope := by
+  unfold term.Terms.subst_many term.scope_adapter.many at h
+  dsimp only at h
+  split at h
+  · rename_i hone
+    obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+    have hv0' := Leap.Refinement.Levels.slice_index_val hv0
+    have hlen : values.val.length = 1 := by simpa [Slice.len] using congrArg UScalar.val hone
+    obtain ⟨x, hx⟩ : ∃ x, values.val = [x] := by
+      match hvs : values.val, hlen with
+      | [x], _ => exact ⟨x, rfl⟩
+    rw [hx] at hv hv0'
+    cases hv with
+    | cons hx0 hnil =>
+      cases hnil
+      cases Option.some.inj hv0'
+      unfold term.scope_adapter.single at h
+      obtain ⟨⟨o, s⟩, hs, h⟩ := bind_eq_ok h
+      obtain ⟨i, hi, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact storage_single_names hok he hx0 hn hs
+  · obtain ⟨v, hvv, h⟩ := bind_eq_ok h
+    have hvval : v.val = values.val := by
+      have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 values (fun _ _ => rfl)
+      rw [hvv, WP.spec_ok] at hsp
+      rw [hsp]; rfl
+    obtain ⟨⟨o, s⟩, hs, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨i, hi, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact storage_many_names hok he (by rw [hvval]; exact hv) hn hs
+
 end Layered.Terms
