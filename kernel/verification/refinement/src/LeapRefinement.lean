@@ -45,3 +45,4 @@ public import LeapRefinement.EndStatement.ModuleJournalSession
 public import LeapRefinement.EndStatement.ModuleStatement
 public import LeapRefinement.Host.Transfer.MapClone
 public import LeapRefinement.Host.Transfer.Exclusive
+public import LeapRefinement.Host.Transfer.PageCache

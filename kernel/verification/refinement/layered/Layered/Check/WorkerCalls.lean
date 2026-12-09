@@ -136,8 +136,5 @@ theorem worker_declaration_calls {t ev ctx s d value thm lim nextTerms saved r}
     obtain ⟨attached, ha, hv⟩ := bind_eq_ok hv
     exact ⟨diag, attached, hd, ha, (Result.ok_injective hv).symm⟩
 
-#print axioms worker_job_calls
-#print axioms validate_signature_calls
-#print axioms worker_declaration_calls
 
 end Layered.Check

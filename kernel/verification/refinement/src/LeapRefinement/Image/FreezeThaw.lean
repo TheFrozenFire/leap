@@ -1,14 +1,13 @@
 module
 
 public import LeapRefinement.Image.MappedLookup
-public import LeapRefinement.Models.Host
-import all Aeneas.Std.Core.Core
+public import LeapRefinement.Host.Transfer.MapClone
 
 /-!
 # The declarations a freeze and a thaw return
 
 A thaw's declaration map is its frozen product's (`thaw_decls`): `Map::clone` with the identity
-clones of `u32` and `Arc<Decl>` returns the map itself (`map_clone_eq`). A returning freeze's
+clones of `u32` and `Arc<Decl>` returns the map itself (`Leap.Host.Transfer.map_clone_eq`). A returning freeze's
 declaration map is its input's, or over its page budget that map renewed (`freeze_decls`).
 
 `DeclsShape` is the declaration map of an input `from_image` returned (`from_image_shape`): a dense
@@ -23,54 +22,6 @@ does a thaw (`thaw_at_return`). No trim lies between the input and the reads the
 namespace Leap.Image
 
 open Aeneas Aeneas.Std Result Leap.EndStatement
-
-theorem hashMap_clone_eq {K V S A : Type} (ck : core.clone.Clone K) (cv : core.clone.Clone V)
-    (cs : core.clone.Clone S) (ca : core.clone.Clone A)
-    (hck : ∀ k, ck.clone k = Result.ok k) (hcv : ∀ v, cv.clone v = Result.ok v)
-    (m : std.collections.hash.map.HashMap K V S A) :
-    std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone ck cv cs ca m = Result.ok m := by
-  obtain ⟨⟨c', b'⟩, h, hc, -⟩ := Leap.Refinement.Models.hashMap_clone_spec ck cv cs ca hck hcv m
-  obtain ⟨c, b⟩ := m
-  simp only at hc
-  subst hc
-  exact h
-
-theorem hashSet_clone_eq {T S A : Type} (ct : core.clone.Clone T) (cs : core.clone.Clone S)
-    (ca : core.clone.Clone A) (hct : ∀ x, ct.clone x = Result.ok x)
-    (s : std.collections.hash.set.HashSet T S A) :
-    std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone ct cs ca s = Result.ok s := by
-  unfold std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone
-  rw [hashMap_clone_eq _ _ _ _ hct (fun _ => rfl), Std.bind_ok]
-
-theorem vec_clone_builtin {T : Type} (v : alloc.vec.Vec T) :
-    alloc.vec.CloneVec.clone (BuiltinClone T) v = Result.ok v := by
-  unfold alloc.vec.CloneVec.clone
-  obtain ⟨s', hs', hss⟩ := spec_eq_ok (Slice.clone_spec (clone := (BuiltinClone T).clone)
-    (s := v.slice) (fun _ _ => rfl))
-  rw [hs', bind_tc_ok, ← hss]
-
-/-- `Map::clone` with identity key and value clones is the map itself. -/
-theorem map_clone_eq {K V : Type} (ck : core.clone.Clone K) (cv : core.clone.Clone V)
-    (hck : ∀ k, ck.clone k = Result.ok k) (hcv : ∀ v, cv.clone v = Result.ok v)
-    (m : Kernel.storage.Map K V) :
-    Kernel.storage.Map.Insts.CoreCloneClone.clone ck cv m = Result.ok m := by
-  unfold Kernel.storage.Map.Insts.CoreCloneClone.clone
-  have hflat : core.option.Option.Insts.CoreCloneClone.clone
-      (core.clone.CloneArc (Kernel.storage.FlatMap K V)) m.flat = Result.ok m.flat := by
-    cases m.flat with
-    | none => rfl
-    | some x =>
-      simp [core.option.Option.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone]
-  have hundo : core.option.Option.Insts.CoreCloneClone.clone
-      (Kernel.storage.MapUndo.Insts.CoreCloneClone ck cv) m.undo = Result.ok m.undo := by
-    cases m.undo with
-    | none => rfl
-    | some u =>
-      simp only [core.option.Option.Insts.CoreCloneClone.clone,
-        Kernel.storage.MapUndo.Insts.CoreCloneClone.clone,
-        lift, core.clone.impls.CloneUsize.clone, Std.bind_ok, vec_clone_builtin]
-  rw [hflat, Std.bind_ok, hashMap_clone_eq _ _ _ _ hck hcv, Std.bind_ok,
-    hashSet_clone_eq _ _ _ hck, Std.bind_ok, hundo, Std.bind_ok]
 
 /-- A thaw's declaration map is its frozen product's. -/
 theorem thaw_decls {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
@@ -118,7 +69,7 @@ theorem thaw_decls {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
   obtain ⟨p, e_p, r37⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r36
   have hf10 : f10 = base := (Result.ok_injective e_f10).symm
   subst hf10
-  rw [map_clone_eq _ _ (fun _ => rfl) (fun _ => rfl)] at e_m3
+  rw [Leap.Host.Transfer.map_clone_eq _ _ (fun _ => rfl) (fun _ => rfl)] at e_m3
   cases Result.ok_injective e_m3
   unfold Kernel.env.Environment.from_loaded at e_e
   obtain ⟨_, ea, e_e⟩ := Leap.Refinement.Fixpoint.bind_eq_ok e_e
@@ -203,7 +154,7 @@ theorem freeze_tables_decls {env env' : Kernel.env.Environment}
       obtain ⟨m3, e3, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
       obtain ⟨m4, e4, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
       cases Result.ok_injective e3
-      rw [map_clone_eq _ _ (fun _ => rfl) (fun _ => rfl)] at e4
+      rw [Leap.Host.Transfer.map_clone_eq _ _ (fun _ => rfl) (fun _ => rfl)] at e4
       cases Result.ok_injective e4
       have h9 := Result.ok_injective h8
       simp only [Prod.mk.injEq, Option.some.injEq] at h9

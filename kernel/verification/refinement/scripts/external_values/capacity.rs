@@ -52,12 +52,12 @@ fn main() {
     site(
         "name_intern",
         fresh.name_intern.local_for_capacity_probe(),
-        nodes / 64,
+        nodes / 24,
     );
     site(
         "name_map",
         fresh.name_map_mut().local_for_capacity_probe(),
-        nodes / 64,
+        nodes / 24,
     );
     site(
         "decls",

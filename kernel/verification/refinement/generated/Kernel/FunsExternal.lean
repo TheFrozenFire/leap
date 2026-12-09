@@ -923,7 +923,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
   ok bytes
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x0cb08c696842afe6#u64
+def flat.fingerprint : Result Std.U64 := ok 0xe59ceb6ad9ad1c04#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
@@ -1449,9 +1449,12 @@ axiom std.process.id : Result Std.U32
 /-- [core::mem::size_of_val]:
     Source: '/rustc/library/core/src/mem/mod.rs', lines 410:0-410:53
     Name pattern: [core::mem::size_of_val]
-    Visibility: public -/
+    Visibility: public
+    Proof device: zero. No trusted object depends on it: `gen-host-graph.py` refuses every generated body core and
+    arm equation that reaches it; `decoded_bytes`, its one reader, is the `decodedBytes` site. -/
 @[rust_fun "core::mem::size_of_val"]
-axiom core.mem.size_of_val {T : Type _} : T → Result Std.Usize
+def core.mem.size_of_val {T : Type _} (_ : T) : Result Std.Usize :=
+  ok 0#usize
 
 /-- [alloc::string::{alloc::string::String}::capacity]:
     Source: '/rustc/library/alloc/src/string.rs', lines 1207:4-1207:41

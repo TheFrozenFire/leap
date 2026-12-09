@@ -6,14 +6,16 @@ public import LeapRefinement.Image.Bootstrap
 # The decoded projection of an image
 
 `image-interface.md`, "Image representation and observations": the independent traversal of a
-whole image. After the directory checks it decodes every record of the name, level, node,
-metadata and declaration sections in order, and the bootstrap registry with its own cursor (an
-export base has an empty bootstrap section).
+whole image. After the directory checks it decodes every record of the name, level, literal
+(`NATS`, `STRS`), packed-node (node and metadata) and declaration sections in order, validates the
+sorted `FREE_BOUNDS` table, and decodes the bootstrap registry with its own cursor (an export base
+has an empty bootstrap section).
 
 The derived sections (the hash tables, the dense declaration index, the hint index and the
 free-variable cache) are not part of the projection; `Image/Index.lean` states what they must be
 relative to it, and `hintIds` and `freeNamePairs` read the last two. Padding, alignment bytes and
-pool bytes no record references are unconstrained.
+unreferenced `BYTES`, `WORDS`, `EXTRA`, `LEVEL_ARGS` and `WIDE_MASKS` entries are unconstrained;
+every `NATS` and `STRS` record is decoded because both sections are page-cached.
 -/
 
 @[expose] public section
@@ -49,14 +51,28 @@ def freeNamePairs (b : ByteArray) (d : Directory) : Option (List (Nat × Nat)) :
   (List.range (d.countOf FREE_NAMES)).mapM fun j => do
     pure ((← u32At b d FREE_NAMES (2 * j)), (← u32At b d FREE_NAMES (2 * j + 1)))
 
-/-- `decodeProjection`: the directory, then every record of every decoded section. -/
+/-- Check that `FREE_BOUNDS` pairs have strictly increasing node ids below `packedLen` and
+bounds at least `freeSat` (`scope_backend.rs::from_image_parts`). -/
+def freeBoundsOK (packedLen : Nat) (pairs : List (Nat × Nat)) : Bool :=
+  go none pairs
+where
+  go : Option Nat → List (Nat × Nat) → Bool
+  | _, [] => true
+  | prev, (id, bound) :: rest =>
+    decide (id < packedLen ∧ freeSat ≤ bound ∧ (∀ p, prev = some p → p < id)) && go (some id) rest
+
+/-- `decodeProjection`: the directory, then every record of every decoded section and `FREE_BOUNDS`. -/
 def decodeProjection (f : ImageFormat) (b : ByteArray) : Option ImageProjection := do
   let d ← (loadDirectory f b).toOption
   let keys ← decodeAll (decodeName b d) (d.countOf NAMES)
   let display ← decodeAll (decodeDisplay b d) (d.countOf NAMES)
   let levels ← decodeAll (decodeLevel b d) (d.countOf LEVELS)
-  let nodes ← decodeAll (decodeNode b d) (d.countOf NODES)
-  let metadata ← decodeAll (decodeMeta b d) (d.countOf META)
+  let _ ← decodeAll (decodeNat b d) (d.countOf NATS)
+  let _ ← decodeAll (decodeStr b d) (d.countOf STRS)
+  let fb ← freeBoundPairs b d
+  if !freeBoundsOK (d.countOf PACKED_NODES) fb then none
+  let nodes ← decodeAll (decodeNode b d) (d.countOf PACKED_NODES)
+  let metadata ← decodeAll (decodeMeta b d) (d.countOf PACKED_NODES)
   let decls ← decodeAll (decodeDecl b d) (d.countOf DECLS)
   let boot ← sectionBytes b d BOOTSTRAP
   let registry ← if f.bootstrap then

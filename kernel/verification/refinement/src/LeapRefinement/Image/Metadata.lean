@@ -22,9 +22,10 @@ under (`Layered.Terms.ArenasOK`), each field for the reason given.
 * `poly = false` implies that every level the term mentions is closed (`ArenasOK.poly`); `poly = true` says
   nothing.
 
-The metadata grammar (`decodeMeta` in `Image/Records.lean`) gives an unescaped record `free = 0` and a `loose`
-derived from its mask, so for such a record these equations require a term with no free variable whose loose
-bound is that of the mask.
+The metadata grammar (`decodeMeta` in `Image/Records.lean`) stores `free` inline in bits `1..7` of `flags` below
+`127` and in `FREE_BOUNDS` at saturation (`127`), stores `loose` inline in `rng` below `2^16 - 1` and in `WIDE_MASKS`
+at saturation (with `mask = 2^64 - 1`), and stores `mask` inline in `u` when bit 31 is clear, as `2^64 - 1` when
+`u = 2^32 - 1`, or in `WIDE_MASKS` otherwise.
 
 This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
 `ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
