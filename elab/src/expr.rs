@@ -1777,6 +1777,12 @@ impl Exprs {
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
         self.properties.release_unused();
+        if self.local_hashes.capacity() > (self.local_hashes.len() * 4).max(1 << 18) {
+            self.local_hashes.shrink_to_fit();
+        }
+        if self.owned.capacity() > 1 << 14 && self.owned_words.is_empty() {
+            self.owned = Vec::new();
+        }
     }
 }
 
