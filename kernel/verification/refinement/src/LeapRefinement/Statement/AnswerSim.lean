@@ -31,13 +31,35 @@ Proof idea: structural induction on `h`, using `reads_iff_model`. -/
 theorem peelTeleReads_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nodup)
     {bs : List (Term ⊕ (Term × Term))} {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m} :
     PeelTeleReads P.E (Roles.ofModel P.ρ) ps bs Ξ ↔ Model.PeelTeleReads P ps hnd bs Ξ := by
-  sorry
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ hr ih => exact .snocVar ih ((reads_iff_model hnd).mp hr)
+    | snocLet _ ht hv ih =>
+      exact .snocLet ih ((reads_iff_model hnd).mp ht) ((reads_iff_model hnd).mp hv)
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ hr ih => exact .snocVar ih ((reads_iff_model hnd).mpr hr)
+    | snocLet _ ht hv ih =>
+      exact .snocLet ih ((reads_iff_model hnd).mpr ht) ((reads_iff_model hnd).mpr hv)
 
 /-- `Statement.LocalTeleWF` agrees with `Model.LocalTeleWF`.
 Proof idea: structural induction on `Ξ`. -/
 theorem localTeleWF_iff_model {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {Ξ : LocalTele ζ ℓ n m} :
     LocalTeleWF E Ξ ↔ Model.LocalTeleWF E Ξ := by
-  sorry
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ hd ih => exact .snocVar ih ⟨_, hd⟩
+    | snocLet _ ht hv ih => exact .snocLet ih ⟨_, ht⟩ hv
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ hd ih => obtain ⟨u, hu⟩ := hd; exact .snocVar ih hu
+    | snocLet _ ht hv ih => obtain ⟨u, hu⟩ := ht; exact .snocLet ih hu hv
 
 /-- `Statement.ReturnedDomainsMatch` agrees with `Model.ReturnedDomainsMatch` on `(P.E, P.ρ)`.
 Proof idea: structural induction on `h`, using `typedReads_iff_model`. -/
@@ -45,7 +67,27 @@ theorem returnedDomainsMatch_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nod
     {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m} {doms : List Term} :
     ReturnedDomainsMatch P.E (Roles.ofModel P.ρ) ps Ξ doms ↔
       Model.ReturnedDomainsMatch P ps hnd Ξ doms := by
-  sorry
+  constructor
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ ht hdq ih => exact .snocVar ih ((typedReads_iff_model hnd).mp ht) hdq
+    | snocLet _ ht hdq ih => exact .snocLet ih ((typedReads_iff_model hnd).mp ht) hdq
+  · intro h
+    induction h with
+    | nil => exact .nil
+    | snocVar _ ht hdq ih => exact .snocVar ih ((typedReads_iff_model hnd).mpr ht) hdq
+    | snocLet _ ht hdq ih => exact .snocLet ih ((typedReads_iff_model hnd).mpr ht) hdq
+
+theorem peelBinders_eq_model (n : Nat) (t : Term) : peelBinders n t = Model.peelBinders n t := by
+  induction n generalizing t with
+  | zero => rfl
+  | succ n ih => cases t <;> simp [peelBinders, Model.peelBinders, ih]
+
+theorem peelPis_eq_model (n : Nat) (t : Term) : peelPis n t = Model.peelPis n t := by
+  induction n generalizing t with
+  | zero => rfl
+  | succ n ih => cases t <;> simp [peelPis, Model.peelPis, ih]
 
 /-! ### Queries at their own post-state (`j + 1`) from `Model.Answers` -/
 
@@ -60,7 +102,14 @@ theorem queryAnswerHolds_infer_of_model {es : List Entry} {P : Pred} (hP : P.row
     (hres : m.term res = some resTree)
     (hAns : Answers es (.infer ps eTree n.val) (.term resTree)) :
     QueryAnswerHolds P.E (Roles.ofModel P.ρ) m ⟨.inferUnder iid rawPs e n, .Ok res⟩ := by
-  sorry
+  obtain ⟨hnd, hA⟩ := hAns P hP
+  refine ⟨ps, eTree, resTree, hps, he, hres, hnd, ?_⟩
+  intro bs body hpeel mCtx Ξ hpt hwf
+  obtain ⟨piDoms, resBody, e', T, uT, h1, h2, h3, h4, h5, h6⟩ :=
+    hA bs body (by rw [← peelBinders_eq_model]; exact hpeel) mCtx Ξ
+      ((peelTeleReads_iff_model P hnd).mp hpt) ((localTeleWF_iff_model _).mp hwf)
+  exact ⟨piDoms, resBody, e', T, uT, by rw [peelPis_eq_model]; exact h1, (returnedDomainsMatch_iff_model P hnd).mpr h2,
+    (typedReads_iff_model hnd).mpr h3, (typedReads_iff_model hnd).mpr h4, h5, h6⟩
 
 /-- `Model.Answers es (.whnf ps eTree n) (.term resTree)` establishes `QueryAnswerHolds` at `P`
 whenever `P.rows = logical es`.
@@ -72,7 +121,14 @@ theorem queryAnswerHolds_whnf_of_model {es : List Entry} {P : Pred} (hP : P.rows
     (hres : m.term res = some resTree)
     (hAns : Answers es (.whnf ps eTree n.val) (.term resTree)) :
     QueryAnswerHolds P.E (Roles.ofModel P.ρ) m ⟨.whnfUnder iid rawPs e n, .Ok res⟩ := by
-  sorry
+  obtain ⟨hnd, hA⟩ := hAns P hP
+  refine ⟨ps, eTree, resTree, hps, he, hres, hnd, ?_⟩
+  intro bs body hpeel mCtx Ξ hpt hwf e' T hr hty
+  obtain ⟨lamDoms, resBody, w, h1, h2, h3, h4⟩ :=
+    hA bs body (by rw [← peelBinders_eq_model]; exact hpeel) mCtx Ξ
+      ((peelTeleReads_iff_model P hnd).mp hpt) ((localTeleWF_iff_model _).mp hwf) e' T ((reads_iff_model hnd).mp hr) hty
+  exact ⟨lamDoms, resBody, w, h1, (returnedDomainsMatch_iff_model P hnd).mpr h2,
+    (typedReads_iff_model hnd).mpr h3, h4⟩
 
 /-- `Model.Answers es (.defEq ps aTree bTree n) (.flag true)` establishes `QueryAnswerHolds` at `P`
 whenever `P.rows = logical es`.
@@ -84,7 +140,13 @@ theorem queryAnswerHolds_defEq_of_model {es : List Entry} {P : Pred} (hP : P.row
     (hb : m.term b = some bTree)
     (hAns : Answers es (.defEq ps aTree bTree n.val) (.flag true)) :
     QueryAnswerHolds P.E (Roles.ofModel P.ρ) m ⟨.defEqUnder iid rawPs a b n, .Ok true⟩ := by
-  sorry
+  obtain ⟨hnd, hA⟩ := hAns P hP
+  refine ⟨ps, aTree, bTree, hps, ha, hb, hnd, ?_⟩
+  intro bs₁ body₁ bs₂ body₂ hpeel₁ hpeel₂ mCtx Ξ hpt hwf e₁ e₂ T hr₁ hr₂ ht₁ ht₂
+  exact hA bs₁ body₁ (by rw [← peelBinders_eq_model]; exact hpeel₁) mCtx Ξ
+    ((peelTeleReads_iff_model P hnd).mp hpt) ((localTeleWF_iff_model _).mp hwf) bs₂ body₂
+    (by rw [← peelBinders_eq_model]; exact hpeel₂) e₁ e₂ T ((reads_iff_model hnd).mp hr₁)
+    ((reads_iff_model hnd).mp hr₂) ht₁ ht₂
 
 /-- For any transcript event `ev` simulated by `ModelEventSim`, `QueryAnswerHolds` holds at the
 post-state's `Pred` `(chain (j + 1) ev.input)[m]`.
@@ -117,7 +179,12 @@ arms set `unsafeFlag` or `partialFlag`, and unsafe inductive blocks use `BlockRo
 theorem flagged_row_of_rowsOf {before : List Entry} {d : Decl} {rs : List Row}
     (hrows : RowsOf before d rs) (hflag : Decl.safe d = false) :
     ∀ r ∈ rs, r.unsafeFlag = true ∨ r.partialFlag = true := by
-  sorry
+  intro r hr
+  by_contra hcon
+  have hs : r.unsafeFlag = false ∧ r.partialFlag = false := by
+    cases hu : r.unsafeFlag <;> cases hp : r.partialFlag <;> simp_all
+  rw [entry_safe_of_safe_row hrows hr hs] at hflag
+  cases hflag
 
 /-- Without a rollback on `iid` between `i₀` and `i`, every row in `allRows (k i₀ iid).entries`
 remains in `allRows (k i iid).entries`.
