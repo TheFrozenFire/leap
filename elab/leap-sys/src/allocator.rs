@@ -1,0 +1,25 @@
+//! Mimalloc tuning, post-fork arena isolation, and page collection.
+
+// SAFETY: `leap_configure_build_allocator`, `leap_allocator_after_fork`, and `mi_collect` take no pointers
+// and are defined by `allocator.c` and `libmimalloc-sys`.
+unsafe extern "C" {
+    safe fn leap_configure_build_allocator();
+    safe fn leap_allocator_after_fork();
+    safe fn mi_collect(force: bool);
+}
+
+/// Tune mimalloc's purge delay for build, kernel, and LSP processes.
+pub fn configure_build_allocator() {
+    leap_configure_build_allocator();
+}
+
+/// Switch a forked child's default mimalloc heap to a fresh arena so post-fork allocations do not CoW-dirty
+/// inherited slabs.
+pub fn after_fork() {
+    leap_allocator_after_fork();
+}
+
+/// Return freed allocator pages to the OS (`mi_collect`).
+pub fn collect(force: bool) {
+    mi_collect(force);
+}

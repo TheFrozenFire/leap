@@ -15,7 +15,7 @@ use super::*;
 use crate::expr::Expr;
 use lean_rt::containers::{External, ExternalKind, StandIn};
 use lean_rt::interp::{R, Rt};
-use lean_rt::obj::{Obj, Ref};
+use lean_rt::obj::{Obj, Persistent, Ref};
 
 /// External objects standing for a lazy imported value.
 pub(in crate::elab::lean_meta) const K_LAZY_EXPR: usize = 20;
@@ -36,7 +36,7 @@ pub(in crate::elab::lean_meta) struct LazyValue {
     kind: u8,
     /// `(owner_id, persisted_ref)`: `0` for a runtime-independent genuine `Expr` (values), or the creating
     /// runtime's `tasks.owner_id()` for a persistent lasting `K_EXPR` handle (types).
-    built: std::sync::OnceLock<(usize, Ref<'static>)>,
+    built: std::sync::OnceLock<(usize, Persistent)>,
 }
 
 impl ExternalKind for LazyValue {
@@ -63,7 +63,7 @@ pub(in crate::elab::lean_meta) struct LazyValues {
 pub(in crate::elab::lean_meta) fn make<C: Core>(h: &mut H<C>, (m, node): (u32, u32), kind: usize) -> Obj {
     h.exts.lazy_values.made[kind] += 1;
     let artifact_id = h.elab_ref().m.env().mapped_module(m).artifact_id();
-    handles::uncounted(|| Obj::<External<LazyValue>>::new_persistent(LazyValue {
+    handles::uncounted(|| Obj::<External<LazyValue>>::new_persistent_sync(LazyValue {
         source: (m, node),
         artifact_id,
         kind: kind as u8,
@@ -148,7 +148,7 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
         let owner = rt.tasks.owner_id();
         if let Some(&(cached_owner, b)) = l.built.get() {
             if cached_owner == owner {
-                return Ok(b);
+                return Ok(b.get());
             }
             if let Some(&b) = rt.host.exts.foreign_lazy_types.get(&addr) {
                 return Ok(b);
@@ -163,9 +163,12 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
         return super::env::import_work(rt, |rt| {
             let e = decode(&mut rt.host, l);
             let mut handle = Some(handles::term(&mut rt.host, e).erase());
-            let &(cached_owner, b) = l.built.get_or_init(|| (owner, handle.take().expect("a handle").persist()));
+            let &(cached_owner, b) = l.built.get_or_init(|| {
+                let persisted = handle.take().expect("a handle").persist();
+                (owner, Persistent::of(persisted).expect("persistent handle"))
+            });
             if cached_owner == owner {
-                return Ok(b);
+                return Ok(b.get());
             }
             let b = handle.take().unwrap_or_else(|| handles::term(&mut rt.host, e).erase()).persist();
             rt.host.exts.foreign_lazy_types.insert(addr, b);
@@ -173,18 +176,21 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
         });
     }
     if let Some(&(_, b)) = l.built.get() {
-        return Ok(b);
+        return Ok(b.get());
     }
     super::env::import_work(rt, |rt| {
         let e = decode(&mut rt.host, l);
         let mut graph = Some(genuine(rt, e)?);
         // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
         // meanwhile, stays owned and is dropped here.
-        let &(_, b) = l.built.get_or_init(|| (0, graph.take().expect("a graph").persist()));
+        let &(_, b) = l.built.get_or_init(|| {
+            let persisted = graph.take().expect("a graph").persist();
+            (0, Persistent::of(persisted).expect("persistent graph"))
+        });
         if graph.is_none() {
             rt.host.exts.lazy_values.built[l.kind as usize] += 1;
         }
-        Ok(b)
+        Ok(b.get())
     })
 }
 
@@ -296,6 +302,7 @@ fn level_list<C: Core>(rt: &mut Rt<H<C>>, levels: &mut rustc_hash::FxHashMap<u32
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use crate::meta::Meta as Native;
 
@@ -353,43 +360,42 @@ mod tests {
             assert_eq!(reader.m.st.ex.persisted_len(), persisted_before, "decode_lazy_shell must not decode types");
             let _ = m;
 
-            layer.rt.host.set_test_elab(&mut reader);
-            let rt = &mut layer.rt;
-            let root1 = make(&mut rt.host, (rm, ty1_node), TYPE);
-            let root2 = make(&mut rt.host, (rm, ty2_node), TYPE);
-            assert_eq!(rt.elab().m.st_ref().ex.persisted_len(), persisted_before, "creating lazy type roots must not decode");
-            assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 0);
+            layer.rt.with_test_elab(&mut reader, |rt| {
+                let root1 = make(&mut rt.host, (rm, ty1_node), TYPE);
+                let root2 = make(&mut rt.host, (rm, ty2_node), TYPE);
+                assert_eq!(rt.elab().m.st_ref().ex.persisted_len(), persisted_before, "creating lazy type roots must not decode");
+                assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 0);
 
-            // Inspect root1 through every handle path; root2 stays untouched.
-            assert_eq!(handles::case_tag(rt, root1.borrow()).unwrap(), handles::tags::FORALL);
-            assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 1);
-            assert_eq!(rt.host.exts.lazy_values.built[TYPE], 0, "lazy type must not build genuine Lean Expr");
-            let e1 = handles::expr_handle(&mut rt.host, root1.borrow()).unwrap().expect("decoded type");
-            let handle1 = handles::term(&mut rt.host, e1);
-            assert_eq!(handles::expr_flags(rt, root1.borrow()).unwrap(), handles::expr_flags(rt, handle1.borrow().erase()).unwrap());
-            assert_eq!(handles::expr_range(rt, root1.borrow()).unwrap(), handles::expr_range(rt, handle1.borrow().erase()).unwrap());
-            assert_eq!(handles::sproj(rt, root1.borrow(), 3, 8).unwrap(), handles::sproj(rt, handle1.borrow().erase(), 3, 8).unwrap());
-            assert_eq!(handles::expr_data(rt, root1.borrow()).unwrap(), handles::expr_data(rt, handle1.borrow().erase()).unwrap());
-            let dom_lazy = handles::proj(rt, root1.borrow(), 1).unwrap().to_owned();
-            let dom_handle = handles::proj(rt, handle1.borrow().erase(), 1).unwrap().to_owned();
-            assert_eq!(handles::to_expr(&mut rt.host, dom_lazy.borrow()).unwrap(), handles::to_expr(&mut rt.host, dom_handle.borrow()).unwrap());
-            // The TYPE root keeps its persistent lasting handle alive across `collect_lasting`.
-            drop(handle1);
-            rt.host.hs.collect_lasting();
-            let dom_after_gc = handles::proj(rt, root1.borrow(), 1).unwrap().to_owned();
-            assert_eq!(handles::to_expr(&mut rt.host, dom_after_gc.borrow()).unwrap(), handles::to_expr(&mut rt.host, dom_lazy.borrow()).unwrap());
-            let handle1 = handles::term(&mut rt.host, e1);
-            let body_lazy = handles::proj(rt, root1.borrow(), 2).unwrap().to_owned();
-            let body_handle = handles::proj(rt, handle1.borrow().erase(), 2).unwrap().to_owned();
-            assert_eq!(handles::to_expr(&mut rt.host, body_lazy.borrow()).unwrap(), handles::to_expr(&mut rt.host, body_handle.borrow()).unwrap());
-            let native1 = handles::native_term(rt, root1.borrow()).unwrap();
-            assert!(!native1.borrow().is_external());
-            assert_eq!(rt.host.exts.lazy_values.built[TYPE], 0, "lazy type must stay handle-backed");
-            // Untouched root2 still never decoded.
-            assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 1);
-            drop((root1, root2, handle1, dom_lazy, dom_handle, body_lazy, body_handle, native1));
-            rt.host.hs.end_declaration();
-            rt.host.set_test_elab(std::ptr::null_mut());
+                // Inspect root1 through every handle path; root2 stays untouched.
+                assert_eq!(handles::case_tag(rt, root1.borrow()).unwrap(), handles::tags::FORALL);
+                assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 1);
+                assert_eq!(rt.host.exts.lazy_values.built[TYPE], 0, "lazy type must not build genuine Lean Expr");
+                let e1 = handles::expr_handle(&mut rt.host, root1.borrow()).unwrap().expect("decoded type");
+                let handle1 = handles::term(&mut rt.host, e1);
+                assert_eq!(handles::expr_flags(rt, root1.borrow()).unwrap(), handles::expr_flags(rt, handle1.borrow().erase()).unwrap());
+                assert_eq!(handles::expr_range(rt, root1.borrow()).unwrap(), handles::expr_range(rt, handle1.borrow().erase()).unwrap());
+                assert_eq!(handles::sproj(rt, root1.borrow(), 3, 8).unwrap(), handles::sproj(rt, handle1.borrow().erase(), 3, 8).unwrap());
+                assert_eq!(handles::expr_data(rt, root1.borrow()).unwrap(), handles::expr_data(rt, handle1.borrow().erase()).unwrap());
+                let dom_lazy = handles::proj(rt, root1.borrow(), 1).unwrap().to_owned();
+                let dom_handle = handles::proj(rt, handle1.borrow().erase(), 1).unwrap().to_owned();
+                assert_eq!(handles::to_expr(&mut rt.host, dom_lazy.borrow()).unwrap(), handles::to_expr(&mut rt.host, dom_handle.borrow()).unwrap());
+                // The TYPE root keeps its persistent lasting handle alive across `collect_lasting`.
+                drop(handle1);
+                rt.host.hs.collect_lasting();
+                let dom_after_gc = handles::proj(rt, root1.borrow(), 1).unwrap().to_owned();
+                assert_eq!(handles::to_expr(&mut rt.host, dom_after_gc.borrow()).unwrap(), handles::to_expr(&mut rt.host, dom_lazy.borrow()).unwrap());
+                let handle1 = handles::term(&mut rt.host, e1);
+                let body_lazy = handles::proj(rt, root1.borrow(), 2).unwrap().to_owned();
+                let body_handle = handles::proj(rt, handle1.borrow().erase(), 2).unwrap().to_owned();
+                assert_eq!(handles::to_expr(&mut rt.host, body_lazy.borrow()).unwrap(), handles::to_expr(&mut rt.host, body_handle.borrow()).unwrap());
+                let native1 = handles::native_term(rt, root1.borrow()).unwrap();
+                assert!(!native1.borrow().is_external());
+                assert_eq!(rt.host.exts.lazy_values.built[TYPE], 0, "lazy type must stay handle-backed");
+                // Untouched root2 still never decoded.
+                assert_eq!(rt.host.exts.lazy_values.decoded[TYPE], 1);
+                drop((root1, root2, handle1, dom_lazy, dom_handle, body_lazy, body_handle, native1));
+                rt.host.hs.end_declaration();
+            });
             let _ = std::fs::remove_dir_all(&dir);
         }).unwrap().join().unwrap();
     }

@@ -2397,43 +2397,44 @@ mod tests {
                 };
                 native_names.push(n);
             }
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let lean_objs: Vec<Obj<lean::Name>> = native_names
-                .iter()
-                .map(|&n| super::super::syntax::lean_name_owned(&mut rt.host, n))
-                .collect();
-            let lean_arr = Obj::<Array<lean::Name>>::array_of(lean_objs.into_iter());
-            let f_id = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
-            let f: Fun<(Obj<Array<lean::Name>>, bool), Obj<Array<lean::Name>>> = rt.typed_fn(f_id);
+            use crate::elab::lean_meta::lend::Lend as _;
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let lean_objs: Vec<Obj<lean::Name>> = native_names
+                    .iter()
+                    .map(|&n| super::super::syntax::lean_name_owned(&mut rt.host, n))
+                    .collect();
+                let lean_arr = Obj::<Array<lean::Name>>::array_of(lean_objs.into_iter());
+                let f_id = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
+                let f: Fun<(Obj<Array<lean::Name>>, bool), Obj<Array<lean::Name>>> = rt.typed_fn(f_id);
 
-            let lean_pub = rt.call_fn(f, (lean_arr.clone(), false)).unwrap();
-            let lean_pub_names: Vec<String> = (0..lean_pub.borrow().len())
-                .map(|k| lean_name_to_string(lean_pub.borrow().get(k).unwrap()))
-                .collect();
-            let mut rust_pub = native_names.clone();
-            {
-                let names = &rt.host.elab_ref().m.st_ref().names;
-                rust_pub.sort_unstable_by(|&a, &b| name_quick_cmp_native(names, a, b));
-            }
-            let rust_pub_names: Vec<String> = rust_pub
-                .iter()
-                .map(|&n| rt.host.elab_ref().m.st_ref().names.display(n))
-                .collect();
-            assert_eq!(rust_pub_names, lean_pub_names, "public quickCmp order mismatch");
+                let lean_pub = rt.call_fn(f, (lean_arr.clone(), false)).unwrap();
+                let lean_pub_names: Vec<String> = (0..lean_pub.borrow().len())
+                    .map(|k| lean_name_to_string(lean_pub.borrow().get(k).unwrap()))
+                    .collect();
+                let mut rust_pub = native_names.clone();
+                {
+                    let names = &rt.host.elab_ref().m.st_ref().names;
+                    rust_pub.sort_unstable_by(|&a, &b| name_quick_cmp_native(names, a, b));
+                }
+                let rust_pub_names: Vec<String> = rust_pub
+                    .iter()
+                    .map(|&n| rt.host.elab_ref().m.st_ref().names.display(n))
+                    .collect();
+                assert_eq!(rust_pub_names, lean_pub_names, "public quickCmp order mismatch");
 
-            let lean_priv = rt.call_fn(f, (lean_arr, true)).unwrap();
-            let lean_priv_names: Vec<String> = (0..lean_priv.borrow().len())
-                .map(|k| lean_name_to_string(lean_priv.borrow().get(k).unwrap()))
-                .collect();
-            let ranks = compute_phm_ranks(&rt.host.elab_ref().m.st_ref().names, &native_names);
-            let mut rust_priv = native_names.clone();
-            rust_priv.sort_unstable_by_key(|n| ranks[n]);
-            let rust_priv_names: Vec<String> = rust_priv
-                .iter()
-                .map(|&n| rt.host.elab_ref().m.st_ref().names.display(n))
-                .collect();
-            assert_eq!(rust_priv_names, lean_priv_names, "private PHM fold order mismatch");
+                let lean_priv = rt.call_fn(f, (lean_arr, true)).unwrap();
+                let lean_priv_names: Vec<String> = (0..lean_priv.borrow().len())
+                    .map(|k| lean_name_to_string(lean_priv.borrow().get(k).unwrap()))
+                    .collect();
+                let ranks = compute_phm_ranks(&rt.host.elab_ref().m.st_ref().names, &native_names);
+                let mut rust_priv = native_names.clone();
+                rust_priv.sort_unstable_by_key(|n| ranks[n]);
+                let rust_priv_names: Vec<String> = rust_priv
+                    .iter()
+                    .map(|&n| rt.host.elab_ref().m.st_ref().names.display(n))
+                    .collect();
+                assert_eq!(rust_priv_names, lean_priv_names, "private PHM fold order mismatch");
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -2483,50 +2484,51 @@ mod tests {
             let app_e = elab.m.st.app(nat_e, fv_e);
             assert!(!elab.m.st.ex.is_lasting(app_e), "app_e should be a local Expr");
 
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env = super::super::env::environment(rt, Name::ANON).unwrap().into_obj();
-            let header = calls::env_header(rt, env.borrow()).unwrap();
+            use crate::elab::lean_meta::lend::Lend as _;
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, Name::ANON).unwrap().into_obj();
+                let header = calls::env_header(rt, env.borrow()).unwrap();
 
-            // Populate a cache with a declaration-scoped query tree, Stage 1 bucket entry, and star lemma.
-            let _local_expr = super::super::handles::term(&mut rt.host, app_e);
-            let mut cache = LibrarySearchCache::empty(header.clone(), 1);
-            cache.root_star.push(BucketEntry::env(0, 7, false));
-            let pre = calls::lazy_discr_pre_empty(rt, Erased).unwrap();
-            let tree = calls::lazy_discr_pre_to_lazy(rt, Erased, pre).unwrap();
-            cache.query_trees.insert(QueryKey::Other, tree);
-            let star_name = super::super::syntax::lean_name_owned(&mut rt.host, nat);
-            let star_entry: Obj<DeclModEntry> = Obj::pair(star_name.clone(), Obj::scalar(0));
-            let stars: Obj<Array<DeclModEntry>> = Obj::array_of([star_entry].into_iter());
-            super::super::handles::make_lasting(&mut rt.host, stars.borrow().erase(), Ref::scalar(0)).unwrap();
-            cache.imported_star_lemmas = Some(stars);
-            rt.host.exts.library_search = Some(cache);
+                // Populate a cache with a declaration-scoped query tree, Stage 1 bucket entry, and star lemma.
+                let _local_expr = super::super::handles::term(&mut rt.host, app_e);
+                let mut cache = LibrarySearchCache::empty(header.clone(), 1);
+                cache.root_star.push(BucketEntry::env(0, 7, false));
+                let pre = calls::lazy_discr_pre_empty(rt, Erased).unwrap();
+                let tree = calls::lazy_discr_pre_to_lazy(rt, Erased, pre).unwrap();
+                cache.query_trees.insert(QueryKey::Other, tree);
+                let star_name = super::super::syntax::lean_name_owned(&mut rt.host, nat);
+                let star_entry: Obj<DeclModEntry> = Obj::pair(star_name.clone(), Obj::scalar(0));
+                let stars: Obj<Array<DeclModEntry>> = Obj::array_of([star_entry].into_iter());
+                super::super::handles::make_lasting(&mut rt.host, stars.borrow().erase(), Ref::scalar(0)).unwrap();
+                cache.imported_star_lemmas = Some(stars);
+                rt.host.exts.library_search = Some(cache);
 
-            // Command end: `forget_terms()` runs before `hs.end_declaration()`, releasing query_trees
-            // so no declaration-local `K_EXPR` handle can survive `end_declaration()`.
-            rt.host.exts.forget_terms();
-            rt.host.hs.end_declaration();
-            assert_eq!(rt.host.hs.local_count(), 0);
-            rt.host.hs.collect_lasting();
+                // Command end: `forget_terms()` runs before `hs.end_declaration()`, releasing query_trees
+                // so no declaration-local `K_EXPR` handle can survive `end_declaration()`.
+                rt.host.exts.forget_terms();
+                rt.host.hs.end_declaration();
+                assert_eq!(rt.host.hs.local_count(), 0);
+                rt.host.hs.collect_lasting();
 
-            let cache = rt.host.exts.library_search.as_ref().expect("header cache preserved");
-            assert!(cache.header.borrow().same(header.borrow()));
-            assert!(cache.query_trees.is_empty(), "query_trees must be cleared on forget_terms");
-            assert_eq!(cache.root_star.len(), 1, "Stage 1 buckets must survive forget_terms");
-            let stars = cache.imported_star_lemmas.as_ref().expect("star lemmas preserved");
-            assert_eq!(stars.borrow().len(), 1);
-            let entry = stars.borrow().get(0).unwrap();
-            assert!(entry.fst().same(star_name.borrow()));
+                let cache = rt.host.exts.library_search.as_ref().expect("header cache preserved");
+                assert!(cache.header.borrow().same(header.borrow()));
+                assert!(cache.query_trees.is_empty(), "query_trees must be cleared on forget_terms");
+                assert_eq!(cache.root_star.len(), 1, "Stage 1 buckets must survive forget_terms");
+                let stars = cache.imported_star_lemmas.as_ref().expect("star lemmas preserved");
+                assert_eq!(stars.borrow().len(), 1);
+                let entry = stars.borrow().get(0).unwrap();
+                assert!(entry.fst().same(star_name.borrow()));
 
-            // Regression: `add_import_closure` must use the boxed consuming entry point (`._boxed`)
-            // so `addConstImportData`'s closure application does not leak `Core.Context`/`Meta.Context`/refs.
-            let act = add_import_closure(rt).expect("addImport closure");
-            let fn_id = act.borrow().closure().expect("closure").fun_id();
-            let fn_name = rt.name_of(fn_id);
-            assert!(
-                fn_name.ends_with("._boxed"),
-                "addImport closure must resolve to boxed wrapper, got {fn_name}"
-            );
+                // Regression: `add_import_closure` must use the boxed consuming entry point (`._boxed`)
+                // so `addConstImportData`'s closure application does not leak `Core.Context`/`Meta.Context`/refs.
+                let act = add_import_closure(rt).expect("addImport closure");
+                let fn_id = act.borrow().closure().expect("closure").fun_id();
+                let fn_name = rt.name_of(fn_id);
+                assert!(
+                    fn_name.ends_with("._boxed"),
+                    "addImport closure must resolve to boxed wrapper, got {fn_name}"
+                );
+            });
         }).unwrap().join().unwrap();
     }
 

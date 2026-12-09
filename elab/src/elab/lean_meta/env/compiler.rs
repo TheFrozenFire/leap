@@ -292,6 +292,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use lean_rt::typed::Value;
 
@@ -350,47 +351,46 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env = environment(rt, Name::ANON).unwrap().into_obj();
-            let attribute = lean_rt::calls::never_extract_attr(rt).unwrap();
-            let ext = attribute.borrow().field(1).field(0);
-            let exts_ref = super::Env::of(env.borrow()).unwrap().exts();
-            let s = state(rt, ext, exts_version(exts_ref).unwrap()).unwrap();
-            let tagged = Obj::<lean::Name>::of_str("NeverExtractFixture.tagged").erase();
-            let insert = super::super::super::fun(rt, "Lean.NameSet.insert");
-            let set = rt.call_values(insert, vec![Value::Obj(s.ref_handle().field(1).to_owned()), Value::Obj(tagged)]).unwrap();
-            let next = Obj::ctor(0, [s.ref_handle().field(0).to_owned(), set], 0);
-            let version = set_version(rt, exts_ref, ext, next).unwrap();
-            let mut kernel = env.borrow().field(0).field(0).copy_ctor();
-            kernel.set(3, version);
-            let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-            let mut base = env.borrow().field(0).copy_ctor();
-            base.set(0, kernel);
-            let mut branch = env.borrow().copy_ctor();
-            branch.set(0, base);
-            branch.set(2, checked);
-            let visit = super::super::super::fun(rt, "_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit");
-            for (text, inherits) in [
-                ("NeverExtractFixture.tagged", true),
-                ("NeverExtractFixture.tagged._aux", true),
-                ("NeverExtractFixture.tagged._aux.child.17", true),
-                ("NeverExtractFixture.tagged.child", false),
-                ("NeverExtractFixture.tagged.child._aux", false),
-                ("NeverExtractFixture._private.tagged._aux", false),
-                ("_private.NeverExtractFixture.tagged", false),
-                ("NeverExtractFixture", false),
-                ("", false),
-            ] {
-                let name = Obj::<lean::Name>::of_str(text).erase();
-                for (env, tagged) in [&env, &branch].into_iter().zip([false, true]) {
-                    let expected = rt.call_ir_values_scalar(visit, vec![Value::Obj(env.clone()), Value::Obj(name.clone())]).unwrap();
-                    let actual = has_never_extract(rt, env.borrow(), name.borrow()).unwrap() as u64;
-                    assert_eq!(actual, expected, "{text}");
-                    assert_eq!(actual != 0, tagged && inherits, "{text}");
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = environment(rt, Name::ANON).unwrap().into_obj();
+                let attribute = lean_rt::calls::never_extract_attr(rt).unwrap();
+                let ext = attribute.borrow().field(1).field(0);
+                let exts_ref = super::Env::of(env.borrow()).unwrap().exts();
+                let s = state(rt, ext, exts_version(exts_ref).unwrap()).unwrap();
+                let tagged = Obj::<lean::Name>::of_str("NeverExtractFixture.tagged").erase();
+                let insert = super::super::super::fun(rt, "Lean.NameSet.insert");
+                let set = rt.call_values(insert, vec![Value::Obj(s.ref_handle().field(1).to_owned()), Value::Obj(tagged)]).unwrap();
+                let next = Obj::ctor(0, [s.ref_handle().field(0).to_owned(), set], 0);
+                let version = set_version(rt, exts_ref, ext, next).unwrap();
+                let mut kernel = env.borrow().field(0).field(0).copy_ctor();
+                kernel.set(3, version);
+                let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
+                let mut base = env.borrow().field(0).copy_ctor();
+                base.set(0, kernel);
+                let mut branch = env.borrow().copy_ctor();
+                branch.set(0, base);
+                branch.set(2, checked);
+                let visit = super::super::super::fun(rt, "_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit");
+                for (text, inherits) in [
+                    ("NeverExtractFixture.tagged", true),
+                    ("NeverExtractFixture.tagged._aux", true),
+                    ("NeverExtractFixture.tagged._aux.child.17", true),
+                    ("NeverExtractFixture.tagged.child", false),
+                    ("NeverExtractFixture.tagged.child._aux", false),
+                    ("NeverExtractFixture._private.tagged._aux", false),
+                    ("_private.NeverExtractFixture.tagged", false),
+                    ("NeverExtractFixture", false),
+                    ("", false),
+                ] {
+                    let name = Obj::<lean::Name>::of_str(text).erase();
+                    for (env, tagged) in [&env, &branch].into_iter().zip([false, true]) {
+                        let expected = rt.call_ir_values_scalar(visit, vec![Value::Obj(env.clone()), Value::Obj(name.clone())]).unwrap();
+                        let actual = has_never_extract(rt, env.borrow(), name.borrow()).unwrap() as u64;
+                        assert_eq!(actual, expected, "{text}");
+                        assert_eq!(actual != 0, tagged && inherits, "{text}");
+                    }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -403,91 +403,90 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env = environment(rt, Name::ANON).unwrap().into_obj();
-            let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
-            for (ext_name, sig) in [("baseExt", false), ("monoExt", false), ("impureSigExt", true)] {
-                let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
-                let ext = rt.call_values(init, Vec::new()).unwrap();
-                let envext = ext.borrow().field(0);
-                let ir = { let module = rt.elab().module; ir_state(rt, module, envext).unwrap() };
-                let exts_ref = super::Env::of(env.borrow()).unwrap().exts();
-                let exported = state(rt, envext, exts_version(exts_ref).unwrap()).unwrap();
-                let mut names: Vec<(Obj, Option<Obj>)> = Vec::new();
-                for s in [ir.ref_handle(), exported.ref_handle()] {
-                    let modules = s.field(0);
-                    for (i, (src, _)) in sources.iter().enumerate() {
-                        let Src::Image(image) = src else { continue };
-                        let entries = modules.array_get(i);
-                        if entries.array_size() == 0 { continue; }
-                        let entry = entries.array_get(0);
-                        let signature = if sig { entry } else { entry.field(0) };
-                        let name = signature.field(0);
-                        rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
-                        names.push((name.to_owned(), Some(entry.to_owned())));
-                        if names.len() >= 40 { break; }
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = environment(rt, Name::ANON).unwrap().into_obj();
+                let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
+                for (ext_name, sig) in [("baseExt", false), ("monoExt", false), ("impureSigExt", true)] {
+                    let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
+                    let ext = rt.call_values(init, Vec::new()).unwrap();
+                    let envext = ext.borrow().field(0);
+                    let ir = { let module = rt.elab().module; ir_state(rt, module, envext).unwrap() };
+                    let exts_ref = super::Env::of(env.borrow()).unwrap().exts();
+                    let exported = state(rt, envext, exts_version(exts_ref).unwrap()).unwrap();
+                    let mut names: Vec<(Obj, Option<Obj>)> = Vec::new();
+                    for s in [ir.ref_handle(), exported.ref_handle()] {
+                        let modules = s.field(0);
+                        for (i, (src, _)) in sources.iter().enumerate() {
+                            let Src::Image(image) = src else { continue };
+                            let entries = modules.array_get(i);
+                            if entries.array_size() == 0 { continue; }
+                            let entry = entries.array_get(0);
+                            let signature = if sig { entry } else { entry.field(0) };
+                            let name = signature.field(0);
+                            rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
+                            names.push((name.to_owned(), Some(entry.to_owned())));
+                            if names.len() >= 40 { break; }
+                        }
                     }
-                }
-                assert!(!names.is_empty(), "{ext_name}");
-                let local = Obj::<lean::Name>::of_str("CompilerLookup.local").erase();
-                let absent = Obj::<lean::Name>::of_str("CompilerLookup.absent").erase();
-                names.extend([(local.clone(), None), (absent, None)]);
-                let f = super::super::super::fun(rt, if sig { "Lean.Compiler.LCNF.getSigCore?._redArg" }
-                    else { "Lean.Compiler.LCNF.getDeclCore?._redArg" });
-                let check = |rt: &mut Rt<H<Native>>, env: &Obj, name: &Obj| {
-                    let args = || vec![Value::Obj(env.clone()), Value::Obj(ext.clone()), Value::Obj(name.clone())];
-                    let expected = rt.call_ir_values(f, args()).unwrap();
-                    let actual = rt.call_values(f, args()).unwrap();
-                    assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{ext_name}: {}", name_text(name.borrow()));
-                    if !actual.borrow().is_scalar() { assert!(actual.borrow().field(0).same(expected.borrow().field(0))); }
-                };
-                for (name, _) in &names { check(rt, &env, name); }
-                // A successful imported lookup does not need the checked task to be resolved.
-                let pending = lean_rt::tasks::new_promise(rt);
-                let mut with_pending = env.borrow().copy_ctor();
-                with_pending.set(2, pending.borrow().task().to_owned());
-                let ready = rt.call_values(f, vec![Value::Obj(with_pending), Value::Obj(ext.clone()), Value::Obj(names[0].0.clone())]).unwrap();
-                assert!(!ready.borrow().is_scalar());
-                assert!(!pending.borrow().is_resolved());
-                // Add a local entry into a new environment branch; the original stays absent.
-                let entry = names[0].1.clone().unwrap();
-                // The payload is a PHashMap. Build the local binding directly using Lean's insertion.
-                let local_state = exported.ref_handle().field(1).to_owned().downcast::<lean::PersistentHashMap<Any, Any>>().unwrap();
-                struct Names;
-                impl super::super::super::phm::Keys<Any> for Names {
-                    type Error = lean_rt::interp::Trap;
-                    fn hash(&mut self, n: Ref) -> R<u64> { Ok(lean_rt::name::hash(n.downcast().map_err(Trap)?)) }
-                    fn equal(&mut self, a: Ref, b: Ref) -> R<bool> {
-                        Ok(lean_rt::name::eq(a.downcast().map_err(Trap)?, b.downcast().map_err(Trap)?))
+                    assert!(!names.is_empty(), "{ext_name}");
+                    let local = Obj::<lean::Name>::of_str("CompilerLookup.local").erase();
+                    let absent = Obj::<lean::Name>::of_str("CompilerLookup.absent").erase();
+                    names.extend([(local.clone(), None), (absent, None)]);
+                    let f = super::super::super::fun(rt, if sig { "Lean.Compiler.LCNF.getSigCore?._redArg" }
+                        else { "Lean.Compiler.LCNF.getDeclCore?._redArg" });
+                    let check = |rt: &mut Rt<H<Native>>, env: &Obj, name: &Obj| {
+                        let args = || vec![Value::Obj(env.clone()), Value::Obj(ext.clone()), Value::Obj(name.clone())];
+                        let expected = rt.call_ir_values(f, args()).unwrap();
+                        let actual = rt.call_values(f, args()).unwrap();
+                        assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{ext_name}: {}", name_text(name.borrow()));
+                        if !actual.borrow().is_scalar() { assert!(actual.borrow().field(0).same(expected.borrow().field(0))); }
+                    };
+                    for (name, _) in &names { check(rt, &env, name); }
+                    // A successful imported lookup does not need the checked task to be resolved.
+                    let pending = lean_rt::tasks::new_promise(rt);
+                    let mut with_pending = env.borrow().copy_ctor();
+                    with_pending.set(2, pending.borrow().task().to_owned());
+                    let ready = rt.call_values(f, vec![Value::Obj(with_pending), Value::Obj(ext.clone()), Value::Obj(names[0].0.clone())]).unwrap();
+                    assert!(!ready.borrow().is_scalar());
+                    assert!(!pending.borrow().is_resolved());
+                    // Add a local entry into a new environment branch; the original stays absent.
+                    let entry = names[0].1.clone().unwrap();
+                    // The payload is a PHashMap. Build the local binding directly using Lean's insertion.
+                    let local_state = exported.ref_handle().field(1).to_owned().downcast::<lean::PersistentHashMap<Any, Any>>().unwrap();
+                    struct Names;
+                    impl super::super::super::phm::Keys<Any> for Names {
+                        type Error = lean_rt::interp::Trap;
+                        fn hash(&mut self, n: Ref) -> R<u64> { Ok(lean_rt::name::hash(n.downcast().map_err(Trap)?)) }
+                        fn equal(&mut self, a: Ref, b: Ref) -> R<bool> {
+                            Ok(lean_rt::name::eq(a.downcast().map_err(Trap)?, b.downcast().map_err(Trap)?))
+                        }
                     }
+                    let local_hash = lean_rt::name::hash(local.borrow().downcast::<lean::Name>().unwrap());
+                    let map = super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, local_state, local_hash, 1, local.clone(), entry).unwrap().erase();
+                    let next = Obj::ctor(0, [exported.ref_handle().field(0).to_owned(), map], 0);
+                    let version = set_version(rt, exts_ref, envext, next).unwrap();
+                    let mut kernel = env.borrow().field(0).field(0).copy_ctor();
+                    kernel.set(3, version);
+                    let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
+                    let mut base = env.borrow().field(0).copy_ctor();
+                    base.set(0, kernel);
+                    let mut branch = env.borrow().copy_ctor();
+                    branch.set(0, base);
+                    branch.set(2, checked);
+                    check(rt, &branch, &local);
+                    check(rt, &env, &local);
+                    let present = rt.call_values(f, vec![Value::Obj(branch.clone()), Value::Obj(ext.clone()), Value::Obj(local.clone())]).unwrap();
+                    assert!(!present.borrow().is_scalar());
+                    // Live environment branches keep their states when the importing module releases its
+                    // lookup caches. Rebuilding those tables preserves imported and branch-local entries.
+                    rt.host.exts.imported_states.clear();
+                    rt.host.exts.ir_states.clear();
+                    for (name, _) in &names { check(rt, &env, name); }
+                    check(rt, &branch, &local);
+                    let present = rt.call_values(f, vec![Value::Obj(branch), Value::Obj(ext), Value::Obj(local)]).unwrap();
+                    assert!(!present.borrow().is_scalar());
                 }
-                let local_hash = lean_rt::name::hash(local.borrow().downcast::<lean::Name>().unwrap());
-                let map = super::super::super::phm::phm_insert::<Any, Any, _>(&mut Names, local_state, local_hash, 1, local.clone(), entry).unwrap().erase();
-                let next = Obj::ctor(0, [exported.ref_handle().field(0).to_owned(), map], 0);
-                let version = set_version(rt, exts_ref, envext, next).unwrap();
-                let mut kernel = env.borrow().field(0).field(0).copy_ctor();
-                kernel.set(3, version);
-                let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-                let mut base = env.borrow().field(0).copy_ctor();
-                base.set(0, kernel);
-                let mut branch = env.borrow().copy_ctor();
-                branch.set(0, base);
-                branch.set(2, checked);
-                check(rt, &branch, &local);
-                check(rt, &env, &local);
-                let present = rt.call_values(f, vec![Value::Obj(branch.clone()), Value::Obj(ext.clone()), Value::Obj(local.clone())]).unwrap();
-                assert!(!present.borrow().is_scalar());
-                // Live environment branches keep their states when the importing module releases its
-                // lookup caches. Rebuilding those tables preserves imported and branch-local entries.
-                rt.host.exts.imported_states.clear();
-                rt.host.exts.ir_states.clear();
-                for (name, _) in &names { check(rt, &env, name); }
-                check(rt, &branch, &local);
-                let present = rt.call_values(f, vec![Value::Obj(branch), Value::Obj(ext), Value::Obj(local)]).unwrap();
-                assert!(!present.borrow().is_scalar());
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 }

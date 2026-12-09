@@ -1028,6 +1028,7 @@ fn alloc_external(kind: usize, data: usize, other: u8) -> O {
 }
 
 const EXTERNAL_OWNED: u8 = 1;
+const EXTERNAL_SYNC: u8 = 4;
 static EXTERNAL_FINALIZERS: [std::sync::OnceLock<(std::any::TypeId, fn(usize))>; 256] =
     [const { std::sync::OnceLock::new() }; 256];
 use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
@@ -1192,6 +1193,14 @@ impl Obj {
     /// An external object owning a boxed Rust `value` of kind `kind`, dropped when the object is freed.
     /// Each kind has a single finalizer type.
     pub fn external_owned<T: 'static>(kind: usize, value: T) -> Obj {
+        Self::external_owned_with_flags(kind, value, EXTERNAL_OWNED)
+    }
+    /// An external object owning a `Send + Sync` boxed Rust `value` of kind `kind`, marked safe to share across
+    /// threads (see [`crate::containers::SendObjs`]).
+    pub fn external_owned_sync<T: Send + Sync + 'static>(kind: usize, value: T) -> Obj {
+        Self::external_owned_with_flags(kind, value, EXTERNAL_OWNED | EXTERNAL_SYNC)
+    }
+    fn external_owned_with_flags<T: 'static>(kind: usize, value: T, flags: u8) -> Obj {
         fn finalize<T>(data: usize) {
             // SAFETY: the boxed `T` that `external_owned` gave this object, released once on finalization.
             drop(unsafe { Box::from_raw(data as *mut T) });
@@ -1199,7 +1208,7 @@ impl Obj {
         let tid = std::any::TypeId::of::<T>();
         let &(registered, _) = EXTERNAL_FINALIZERS[kind].get_or_init(|| (tid, finalize::<T>));
         assert_eq!(registered, tid, "external kind finalizer");
-        let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize, EXTERNAL_OWNED);
+        let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize, flags);
         Obj(o, std::marker::PhantomData)
     }
     /// An `EXTERNAL_FIELDS` external object of the host's kind `kind` and word `data`, standing for a constructor of tag
@@ -1958,6 +1967,20 @@ impl<'a> Ref<'a> {
         if h.tag != EXTERNAL { return None; }
         // SAFETY: `self` is a live `EXTERNAL` object with at least `ExternalHeader` (24 bytes).
         Some(unsafe { &*(self.0 as *const ExternalHeader) })
+    }
+    /// Whether `self` is an external object safe to transport across threads: a pure host word/fields handle (not a
+    /// C external class) or an owned external constructed via [`Obj::external_owned_sync`].
+    #[inline]
+    pub fn is_sendable_external(self) -> bool {
+        let Some(h) = self.header() else { return false };
+        if h.tag != EXTERNAL {
+            return false;
+        }
+        let Some((kind, _)) = self.external_word() else { return false };
+        if crate::capi::c_class(kind).is_some() {
+            return false;
+        }
+        h.other == 0 || h.other == EXTERNAL_FIELDS || h.other == (EXTERNAL_OWNED | EXTERNAL_SYNC)
     }
     /// Checked `ExternalFieldsHeader` view of a live `EXTERNAL_FIELDS` object.
     #[inline(always)]
@@ -3223,7 +3246,7 @@ pub(crate) unsafe fn free_cell(o: O) {
             let (kind, data) = r.external_word().expect("an external");
             if let Some(class) = crate::capi::c_class(kind) {
                 (class.finalize)(data as *mut std::ffi::c_void);
-            } else if other == EXTERNAL_OWNED {
+            } else if other & EXTERNAL_OWNED != 0 {
                 let &(_, finalize) = EXTERNAL_FINALIZERS[kind].get().expect("owned external finalizer");
                 finalize(data);
             }

@@ -1,6 +1,5 @@
 //! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
 //! value replaces the first equal value, as `DiscrTree.insertVal` does.
-#![deny(unsafe_code)]
 use super::H;
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
@@ -9,7 +8,6 @@ use lean_rt::name::quick_cmp as name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
-#[allow(unsafe_code)]
 pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
@@ -165,7 +163,7 @@ impl<T> Paths<T> {
             while root.is_exclusive() {
                 // Other folds may still own a suffix, directly or through a shared child array or pair.
                 // Release this prefix before testing whether the suffix has another reader.
-                let children = root.borrow().children();
+                let children = root.borrow().try_children().expect("a concrete trie node");
                 if children.is_empty() { return false; }
                 let child = children.get(0).expect("a child").snd().to_owned();
                 *root = child;
@@ -187,7 +185,7 @@ impl<T> Paths<T> {
         let mut child = root.borrow();
         for _ in *first..start {
             // A cached path contains exactly one child at each level before the value.
-            child = child.children().get(0).expect("a child").snd();
+            child = child.try_children().expect("a concrete trie node").get(0).expect("a child").snd();
         }
         child.to_owned()
     }

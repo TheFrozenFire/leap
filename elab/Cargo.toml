@@ -21,7 +21,6 @@ memmap2 = "0.9"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 smallvec = "1"
 mimalloc = { version = "0.1", default-features = false }
-libmimalloc-sys = { version = "0.1", default-features = false }
 libc = "0.2"
 sha2 = "0.10"
 tar = "0.4"
@@ -34,7 +33,9 @@ leap-kernel = { path = "../kernel" }
 [build-dependencies]
 blake3 = "1"
 sha2 = "0.10"
-cc = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
 
 # Development builds (`cargo build --release`, `cargo test --release`): optimized, compiled in parallel and
 # incrementally, so that an edit rebuilds in seconds to a minute.

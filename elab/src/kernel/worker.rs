@@ -1838,7 +1838,7 @@ fn endpoint_thread(slot: &'static Slot) {
     SLOT.set(Some(slot));
     let name = std::ffi::CString::new(endpoint_name(slot.index)).expect("a thread name");
     // SAFETY: `PR_SET_NAME` reads the NUL-terminated name, which outlives the call.
-    leap_kernel::parse::bind_checkers(leap_kernel::parse::checker_pool(move || unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()); }));
+    leap_kernel::parse::bind_checkers(leap_kernel::parse::checker_pool(move || leap_sys::process::set_thread_name(&name)));
 }
 
 /// The flag that cancels the calling endpoint thread's running check.
@@ -2721,22 +2721,11 @@ fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
     Ok(())
 }
 
-fn allocator_ctl(after_fork: bool) {
-    // SAFETY: both FFI calls take no pointers; `mi_collect` releases unreferenced pages and
-    // `leap_allocator_after_fork` switches the forked child's default mimalloc heap so post-fork
-    // allocations do not CoW-dirty inherited template/zygote partial slabs.
-    unsafe extern "C" {
-        safe fn mi_collect(force: bool);
-        safe fn leap_allocator_after_fork();
-    }
-    if after_fork { leap_allocator_after_fork(); } else { mi_collect(true); }
-}
-
 /// Return freed allocator pages to the system (mimalloc's `mi_collect(true)`).
-pub(crate) fn collect_pages() { allocator_ctl(false); }
+pub(crate) fn collect_pages() { leap_sys::allocator::collect(true); }
 
 /// Switch a forked child's default mimalloc heap so post-fork allocations do not CoW-dirty inherited slabs.
-pub(crate) fn allocator_after_fork() { allocator_ctl(true); }
+pub(crate) fn allocator_after_fork() { leap_sys::allocator::after_fork(); }
 
 fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
     kernel.to.reset();

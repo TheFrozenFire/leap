@@ -12059,56 +12059,55 @@ mod import_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut e);
-            let rt = &mut layer.rt;
-            let env_root = environment(rt, Name::ANON).unwrap();
-            let env = env_root.ref_handle();
-            let lt = rt.find_str("Lean.Name.quickLt").unwrap();
-            rt.fns[lt as usize].kind = lean_rt::interp::Kind::Ir;
-            rt.fns[lt as usize].host = false;
-            for (ext_name, pair) in [("Lean.projectionFnInfoExt", true), ("Lean.noConfusionExt", true), ("Lean.auxRecExt", false), ("Lean.protectedExt", false)] {
-                let ext_f = rt.find_str(ext_name).expect("declaration extension");
-                let ext = rt.call_objs(ext_f, Vec::new()).unwrap();
-                let queries: &[(&str, Typed<MetaHost<Native>>, bool)] = if pair { &[
-                    ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<Native>(), false),
-                    ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains::<Native>(), true),
-                ] } else { &[("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains::<Native>(), true)] };
-                for &(query, native, boolean) in queries {
-                    let f = rt.find_str(query).unwrap();
-                    for name in ["Prod.fst", "Prod.snd", "Lean.Environment.base", "Nat.noConfusion", "Nat.casesOn", "Nat.add", "Nat.rec", "DeclarationExtensionTest.absent"] {
-                        let name = Obj::<lean::Name>::of_str(name);
-                        let mk_args = |level: u64| {
-                            use lean_rt::typed::Value;
-                            let (e0, e1, e2) = (Value::Obj(ext.clone()), Value::Obj(env.to_owned()), Value::Obj(name.clone().erase()));
-                            let z = Value::Obj(Obj::scalar(0));
-                            if !pair { vec![e0, e1, e2, z] }
-                            else if boolean { vec![z, e0, e1, e2] }
-                            else { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z, Value::Scalar(level)] }
-                        };
-                        for level in 0..3 {
-                            assert_eq!(rt.arity(f), Some(mk_args(level).len()));
-                            if boolean {
-                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                                rt.fns[f as usize].host = false;
-                                let expected = rt.call_values_scalar(f, mk_args(level)).unwrap();
-                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
-                                rt.fns[f as usize].host = true;
-                                let actual = rt.call_values_scalar(f, mk_args(level)).unwrap();
-                                assert_eq!(actual, expected, "{ext_name} {query}");
-                            } else {
-                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                                rt.fns[f as usize].host = false;
-                                let expected = rt.call_values(f, mk_args(level)).unwrap();
-                                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
-                                rt.fns[f as usize].host = true;
-                                let actual = rt.call_values(f, mk_args(level)).unwrap();
-                                assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let env_root = environment(rt, Name::ANON).unwrap();
+                let env = env_root.ref_handle();
+                let lt = rt.find_str("Lean.Name.quickLt").unwrap();
+                rt.fns[lt as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[lt as usize].host = false;
+                for (ext_name, pair) in [("Lean.projectionFnInfoExt", true), ("Lean.noConfusionExt", true), ("Lean.auxRecExt", false), ("Lean.protectedExt", false)] {
+                    let ext_f = rt.find_str(ext_name).expect("declaration extension");
+                    let ext = rt.call_objs(ext_f, Vec::new()).unwrap();
+                    let queries: &[(&str, Typed<MetaHost<Native>>, bool)] = if pair { &[
+                        ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<Native>(), false),
+                        ("Lean.MapDeclarationExtension.contains._redArg", map_declaration_contains::<Native>(), true),
+                    ] } else { &[("Lean.TagDeclarationExtension.isTagged", tag_declaration_contains::<Native>(), true)] };
+                    for &(query, native, boolean) in queries {
+                        let f = rt.find_str(query).unwrap();
+                        for name in ["Prod.fst", "Prod.snd", "Lean.Environment.base", "Nat.noConfusion", "Nat.casesOn", "Nat.add", "Nat.rec", "DeclarationExtensionTest.absent"] {
+                            let name = Obj::<lean::Name>::of_str(name);
+                            let mk_args = |level: u64| {
+                                use lean_rt::typed::Value;
+                                let (e0, e1, e2) = (Value::Obj(ext.clone()), Value::Obj(env.to_owned()), Value::Obj(name.clone().erase()));
+                                let z = Value::Obj(Obj::scalar(0));
+                                if !pair { vec![e0, e1, e2, z] }
+                                else if boolean { vec![z, e0, e1, e2] }
+                                else { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z, Value::Scalar(level)] }
+                            };
+                            for level in 0..3 {
+                                assert_eq!(rt.arity(f), Some(mk_args(level).len()));
+                                if boolean {
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                                    rt.fns[f as usize].host = false;
+                                    let expected = rt.call_values_scalar(f, mk_args(level)).unwrap();
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].host = true;
+                                    let actual = rt.call_values_scalar(f, mk_args(level)).unwrap();
+                                    assert_eq!(actual, expected, "{ext_name} {query}");
+                                } else {
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                                    rt.fns[f as usize].host = false;
+                                    let expected = rt.call_values(f, mk_args(level)).unwrap();
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].host = true;
+                                    let actual = rt.call_values(f, mk_args(level)).unwrap();
+                                    assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");
+                                }
                             }
                         }
                     }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -12127,39 +12126,39 @@ mod import_tests {
             let value = e.m.st.lam(Name::ANON, crate::expr::BI::Default, prop, var);
             e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, crate::modules::Exported::AsIs);
             let original = e.m.env.get(&e.m.st, name).unwrap().clone();
-            layer.rt.host.set_test_elab(&mut e);
-            let rt = &mut layer.rt;
-            let full = constant_info(&mut rt.host, name).unwrap();
-            assert_eq!(full.ref_handle().obj_tag(), 1);
-            let env = environment(rt, Name::ANON).unwrap();
-            let query = super::super::syntax::lean_name_owned(&mut rt.host, name);
-            let query = query.borrow().erase();
-            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
-            assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
-            e.async_realized.insert(name);
-            assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 0);
-            assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, false).unwrap(), 1);
-            e.branch_realized.insert(name);
-            assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 1);
-            e.async_realized.clear();
-            e.branch_realized.clear();
-            e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
-            let axiom = constant_info(&mut rt.host, name).unwrap();
-            assert_eq!(axiom.ref_handle().obj_tag(), 0);
-            e.m.aux.clear();
-            rt.host.hs.end_declaration();
-            enter_module(rt, &[], &[], |_| true);
-            assert_eq!(constant_info(&mut rt.host, name).map(|c| c.addr()), Some(full.addr()));
-            e.m.set_hidden_names(&[name]);
-            assert!(constant_info(&mut rt.host, name).is_none());
-            e.m.set_hidden_names(&[]);
-            e.m.env.forget(name);
-            e.m.add_const(crate::env::Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
-            let replacement = constant_info(&mut rt.host, name).unwrap();
-            assert_eq!(replacement.ref_handle().obj_tag(), 0);
-            let replacement_ty = replacement.ref_handle().field(0).field(0).field(2);
-            assert_eq!(super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap(), e.m.st.persist(prop).unwrap());
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let full = constant_info(&mut rt.host, name).unwrap();
+                assert_eq!(full.ref_handle().obj_tag(), 1);
+                let env = environment(rt, Name::ANON).unwrap();
+                let query = super::super::syntax::lean_name_owned(&mut rt.host, name);
+                let query = query.borrow().erase();
+                assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
+                assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
+                rt.elab().async_realized.insert(name);
+                assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 0);
+                assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, false).unwrap(), 1);
+                rt.elab().branch_realized.insert(name);
+                assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 1);
+                rt.elab().async_realized.clear();
+                rt.elab().branch_realized.clear();
+                rt.elab().m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
+                let axiom = constant_info(&mut rt.host, name).unwrap();
+                assert_eq!(axiom.ref_handle().obj_tag(), 0);
+                rt.elab().m.aux.clear();
+                rt.host.hs.end_declaration();
+                enter_module(rt, &[], &[], |_| true);
+                assert_eq!(constant_info(&mut rt.host, name).map(|c| c.addr()), Some(full.addr()));
+                rt.elab().m.set_hidden_names(&[name]);
+                assert!(constant_info(&mut rt.host, name).is_none());
+                rt.elab().m.set_hidden_names(&[]);
+                rt.elab().m.env.forget(name);
+                rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+                let replacement = constant_info(&mut rt.host, name).unwrap();
+                assert_eq!(replacement.ref_handle().obj_tag(), 0);
+                let replacement_ty = replacement.ref_handle().field(0).field(0).field(2);
+                let actual = super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap();
+                assert_eq!(actual, rt.elab().m.st.persist(prop).unwrap());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -12171,82 +12170,81 @@ mod import_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut e);
-            let rt = &mut layer.rt;
-            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
-            for extension in [".Lean.Meta.Grind.symbolPrioExt", "reducibilityExtra"] {
-                let registered = registered.borrow();
-                let p = (0..registered.array_size()).map(|k| registered.array_get(k))
-                    .find(|p| name_text(p.field(1)).ends_with(extension)).expect("test extension");
-                let i = ext_idx(p.field(0));
-                let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
-                let env_root = environment(rt, Name::ANON).unwrap();
-                let opts = lean_rt::calls::options_empty(rt).unwrap();
-                let ctx = Obj::ctor(0, [env_root.ref_handle().to_owned(), opts.erase()], 0);
-                let ctx = ctx.borrow();
-                let symbol = Obj::<lean::Name>::of_str("ImportTest.symbol").erase();
-                let ns = Obj::<lean::Name>::of_str("ImportTest.scoped").erase();
-                let entry = |tag, at: usize| Obj::ctor(tag, [Obj::ctor(0, [symbol.clone(), Obj::scalar(at)], 0)], 0);
-                // The entry arrays live for the test, as an image's do.
-                let a = Obj::array([entry(0, 0), Obj::ctor(1, [ns.clone(), Obj::ctor(0, [symbol.clone(), Obj::scalar(2)], 0)], 0)].into_iter()).persist();
-                let b = Obj::array([entry(0, 1)].into_iter()).persist();
-                let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
-                let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
-                let alternate = rt.host.exts.imports.extend(0, ImportSource::Image(0, true));
-                let gap = rt.host.exts.imports.extend(alternate, ImportSource::Image(2, false));
-                let after_gap = rt.host.exts.imports.extend(gap, ImportSource::Image(1, true));
-                let reverse = rt.host.exts.imports.extend(0, ImportSource::Image(1, false));
-                let reverse = rt.host.exts.imports.extend(reverse, ImportSource::Image(0, false));
-                let dependency_entries = [a, b, Persistent::empty_array().get()];
-                let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok(dependency_entries[m]);
-                let add = p.field(2);
-                let reference = |rt: &mut Rt<H<Native>>, arrays: &[Ref<'static>], what: &str| {
-                    let entries = Obj::array(arrays.iter().map(|&es| es.to_owned()));
-                    let out = rt.apply_obj(add.to_owned(), [entries, ctx.to_owned(), Obj::scalar(0)]).unwrap();
-                    est_value_obj(rt, out, what).unwrap()
-                };
-                let mut first_state: Option<State> = None;
-                for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
-                    (after_gap, vec![a, b]), (reverse, vec![b, a])] {
-                    rt.host.exts.dependency_layer = target;
-                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
-                    if target == first { first_state = Some(got.clone()); }
-                    if target == alternate { assert_eq!(Some(got.addr()), first_state.as_ref().map(|s| s.addr())); }
-                    let expected = reference(rt, &arrays, "reference import");
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
+                for extension in [".Lean.Meta.Grind.symbolPrioExt", "reducibilityExtra"] {
+                    let registered = registered.borrow();
+                    let p = (0..registered.array_size()).map(|k| registered.array_get(k))
+                        .find(|p| name_text(p.field(1)).ends_with(extension)).expect("test extension");
+                    let i = ext_idx(p.field(0));
+                    let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
+                    let env_root = environment(rt, Name::ANON).unwrap();
+                    let opts = lean_rt::calls::options_empty(rt).unwrap();
+                    let ctx = Obj::ctor(0, [env_root.ref_handle().to_owned(), opts.erase()], 0);
+                    let ctx = ctx.borrow();
+                    let symbol = Obj::<lean::Name>::of_str("ImportTest.symbol").erase();
+                    let ns = Obj::<lean::Name>::of_str("ImportTest.scoped").erase();
+                    let entry = |tag, at: usize| Obj::ctor(tag, [Obj::ctor(0, [symbol.clone(), Obj::scalar(at)], 0)], 0);
+                    // The entry arrays live for the test, as an image's do.
+                    let a = Obj::array([entry(0, 0), Obj::ctor(1, [ns.clone(), Obj::ctor(0, [symbol.clone(), Obj::scalar(2)], 0)], 0)].into_iter()).persist();
+                    let b = Obj::array([entry(0, 1)].into_iter()).persist();
+                    let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
+                    let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
+                    let alternate = rt.host.exts.imports.extend(0, ImportSource::Image(0, true));
+                    let gap = rt.host.exts.imports.extend(alternate, ImportSource::Image(2, false));
+                    let after_gap = rt.host.exts.imports.extend(gap, ImportSource::Image(1, true));
+                    let reverse = rt.host.exts.imports.extend(0, ImportSource::Image(1, false));
+                    let reverse = rt.host.exts.imports.extend(reverse, ImportSource::Image(0, false));
+                    let dependency_entries = [a, b, Persistent::empty_array().get()];
+                    let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok(dependency_entries[m]);
+                    let add = p.field(2);
+                    let reference = |rt: &mut Rt<H<Native>>, arrays: &[Ref<'static>], what: &str| {
+                        let entries = Obj::array(arrays.iter().map(|&es| es.to_owned()));
+                        let out = rt.apply_obj(add.to_owned(), [entries, ctx.to_owned(), Obj::scalar(0)]).unwrap();
+                        est_value_obj(rt, out, what).unwrap()
+                    };
+                    let mut first_state: Option<State> = None;
+                    for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
+                        (after_gap, vec![a, b]), (reverse, vec![b, a])] {
+                        rt.host.exts.dependency_layer = target;
+                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                        if target == first { first_state = Some(got.clone()); }
+                        if target == alternate { assert_eq!(Some(got.addr()), first_state.as_ref().map(|s| s.addr())); }
+                        let expected = reference(rt, &arrays, "reference import");
+                        assert!(same(got.ref_handle(), expected.borrow()));
+                    }
+                    assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 4);
+                    assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 3);
+                    let mut prefixes = vec![0];
+                    for k in 0..128 {
+                        let next = rt.host.exts.imports.extend(*prefixes.last().unwrap(), ImportSource::Image(k % 2, false));
+                        prefixes.push(next);
+                    }
+                    let branch = rt.host.exts.imports.extend(prefixes[99], ImportSource::Image(0, true));
+                    for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
+                        let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
+                        if extra { arrays.push(a); }
+                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                        let expected = reference(rt, &arrays, "reference long import");
+                        assert!(same(got.ref_handle(), expected.borrow()));
+                    }
+                    assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
+                    let extension = name_text(p.field(1));
+                    let ext_id = rt.host.exts.ext_names.intern(&extension);
+                    let module = rt.host.exts.intern_module("ImportTest.project");
+                    rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
+                    let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                    let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
+                    let expected = reference(rt, &[a, b, b], "reference project import");
+                    rt.host.exts.forget_project_imports();
+                    assert_eq!(rt.host.exts.dependency_states[&(second, i)].addr(), dependency);
+                    assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                     assert!(same(got.ref_handle(), expected.borrow()));
+                    let (rebuilt, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                    assert!(same(rebuilt.ref_handle(), expected.borrow()));
                 }
-                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), 4);
-                assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 3);
-                let mut prefixes = vec![0];
-                for k in 0..128 {
-                    let next = rt.host.exts.imports.extend(*prefixes.last().unwrap(), ImportSource::Image(k % 2, false));
-                    prefixes.push(next);
-                }
-                let branch = rt.host.exts.imports.extend(prefixes[99], ImportSource::Image(0, true));
-                for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
-                    let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
-                    if extra { arrays.push(a); }
-                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
-                    let expected = reference(rt, &arrays, "reference long import");
-                    assert!(same(got.ref_handle(), expected.borrow()));
-                }
-                assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
-                let extension = name_text(p.field(1));
-                let ext_id = rt.host.exts.ext_names.intern(&extension);
-                let module = rt.host.exts.intern_module("ImportTest.project");
-                rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
-                let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
-                let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
-                let expected = reference(rt, &[a, b, b], "reference project import");
-                rt.host.exts.forget_project_imports();
-                assert_eq!(rt.host.exts.dependency_states[&(second, i)].addr(), dependency);
-                assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
-                assert!(same(got.ref_handle(), expected.borrow()));
-                let (rebuilt, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
-                assert!(same(rebuilt.ref_handle(), expected.borrow()));
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
     #[test]

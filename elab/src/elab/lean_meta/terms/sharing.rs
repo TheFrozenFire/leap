@@ -525,6 +525,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use crate::elab::lean_meta::{fun, metam::testing::empty_map};
     use lean_rt::views::{PhmEntryView, PhmNodeView};
@@ -598,89 +599,88 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let name = Obj::<lean::Name>::of_str("x");
-            let sort = constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
-            let constant = constructors::mk_const(rt, name.clone(), Obj::list_of(std::iter::empty())).unwrap();
-            let mut pool = vec![mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 1).unwrap(), sort.clone(), constant];
-            // Different metadata on the same body exercises alpha hash collisions.
-            for i in 0..8 {
-                let data = Obj::<lean::DataValue>::of_nat(Obj::small(i));
-                let metadata = Obj::<lean::KVMap>::cons(Obj::pair(name.clone(), data), Obj::list_of(std::iter::empty()));
-                pool.push(mk_mdata(rt, metadata, sort.clone()).unwrap());
-            }
-            for _ in 0..2 {
-                for e in pool.clone() {
-                    let terms = [
-                        mk_app(rt, e.clone(), e.clone()).unwrap(),
-                        mk_binding(rt, LAM, name.clone(), sort.clone(), e.clone(), 0).unwrap(),
-                        mk_binding(rt, FORALL, name.clone(), sort.clone(), e.clone(), 0).unwrap(),
-                        mk_let(rt, name.clone(), sort.clone(), sort.clone(), e.clone(), false).unwrap(),
-                        mk_mdata(rt, Obj::list_of(std::iter::empty()), e.clone()).unwrap(),
-                        mk_proj(rt, name.clone(), Obj::small(0), e).unwrap(),
-                    ];
-                    pool.extend(terms);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let name = Obj::<lean::Name>::of_str("x");
+                let sort = constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                let constant = constructors::mk_const(rt, name.clone(), Obj::list_of(std::iter::empty())).unwrap();
+                let mut pool = vec![mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 1).unwrap(), sort.clone(), constant];
+                // Different metadata on the same body exercises alpha hash collisions.
+                for i in 0..8 {
+                    let data = Obj::<lean::DataValue>::of_nat(Obj::small(i));
+                    let metadata = Obj::<lean::KVMap>::cons(Obj::pair(name.clone(), data), Obj::list_of(std::iter::empty()));
+                    pool.push(mk_mdata(rt, metadata, sort.clone()).unwrap());
                 }
-            }
-            let f: Fun<(Obj<PointerMap<Any>>, Obj<lean::Expr>, Obj), Obj<PointerMap<Any>>> = {
-                let id = fun(rt, INSERT);
-                rt.typed_fn(id)
-            };
-            let mut maps = [pointer_empty(), pointer_empty()];
-            let mut versions = Vec::new();
-            for (i, key) in pool.iter().chain(pool.iter().rev()).enumerate() {
-                let [base, cand] = maps;
-                let expected = rt.call_fn_ir(f, (base, key.clone(), Obj::scalar(i))).unwrap();
-                let actual = pointer_insert(cand, key.clone(), Obj::scalar(i));
-                same_pointer_maps(expected.borrow(), actual.borrow());
-                assert_eq!(pointer_find(actual.borrow(), key.borrow()).map(Ref::unbox), Some(i));
-                maps = [expected, actual];
-                if i % 17 == 0 { versions.push(maps.clone()); }
-            }
-            for [a, b] in versions { same_pointer_maps(a.borrow(), b.borrow()); }
-
-            let f: Fun<(Obj<AlphaSet>, Obj<lean::Expr>, Obj), Obj<AlphaSet>> = {
-                let id = fun(rt, SET_INSERT);
-                rt.typed_fn(id)
-            };
-            let mut maps = [empty_map(), empty_map()];
-            let mut versions = Vec::new();
-            for (i, key) in pool.iter().chain(pool.iter().rev()).enumerate() {
-                let [base, cand] = maps;
-                let expected = rt.call_fn_ir(f, (base, key.clone(), Obj::scalar(i))).unwrap();
-                let actual = alpha_insert(rt, cand, key.clone(), Obj::scalar(i)).unwrap();
-                same_nodes(expected.borrow(), actual.borrow());
-                maps = [expected, actual];
-                if i % 17 == 0 { versions.push(maps.clone()); }
-            }
-            for [a, b] in versions { same_nodes(a.borrow(), b.borrow()); }
-
-            let (hash, share, incremental) = {
-                let f = &fns(rt).sharing;
-                (f.hash, f.share, f.incremental)
-            };
-            for reject_proj in [false, true] {
-                let ctx = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, reject_proj);
-                let make_state = || Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
-                let mut shared = [make_state(), make_state()];
-                let mut inc = [empty_map(), empty_map()];
-                for e in pool.iter().chain(pool.iter().rev()) {
-                    let expected_hash = rt.call_fn_ir(hash, (e.borrow(),)).unwrap();
-                    assert_eq!(rt.call_fn(hash, (e.borrow(),)).unwrap(), expected_hash);
-
-                    let [base, cand] = shared;
-                    let expected = super::super::testing::lean(rt, share, &[], (e.clone(), ctx.borrow(), base)).unwrap();
-                    let actual = rt.call_fn(share, (e.clone(), ctx.borrow(), cand)).unwrap();
-                    shared = same_states(rt, expected, actual);
-
-                    let [base, cand] = inc;
-                    let expected = super::super::testing::lean(rt, incremental, &[], (e.clone(), ctx.borrow(), base)).unwrap();
-                    let actual = rt.call_fn(incremental, (e.clone(), ctx.borrow(), cand)).unwrap();
-                    inc = same_states(rt, expected, actual);
+                for _ in 0..2 {
+                    for e in pool.clone() {
+                        let terms = [
+                            mk_app(rt, e.clone(), e.clone()).unwrap(),
+                            mk_binding(rt, LAM, name.clone(), sort.clone(), e.clone(), 0).unwrap(),
+                            mk_binding(rt, FORALL, name.clone(), sort.clone(), e.clone(), 0).unwrap(),
+                            mk_let(rt, name.clone(), sort.clone(), sort.clone(), e.clone(), false).unwrap(),
+                            mk_mdata(rt, Obj::list_of(std::iter::empty()), e.clone()).unwrap(),
+                            mk_proj(rt, name.clone(), Obj::small(0), e).unwrap(),
+                        ];
+                        pool.extend(terms);
+                    }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let f: Fun<(Obj<PointerMap<Any>>, Obj<lean::Expr>, Obj), Obj<PointerMap<Any>>> = {
+                    let id = fun(rt, INSERT);
+                    rt.typed_fn(id)
+                };
+                let mut maps = [pointer_empty(), pointer_empty()];
+                let mut versions = Vec::new();
+                for (i, key) in pool.iter().chain(pool.iter().rev()).enumerate() {
+                    let [base, cand] = maps;
+                    let expected = rt.call_fn_ir(f, (base, key.clone(), Obj::scalar(i))).unwrap();
+                    let actual = pointer_insert(cand, key.clone(), Obj::scalar(i));
+                    same_pointer_maps(expected.borrow(), actual.borrow());
+                    assert_eq!(pointer_find(actual.borrow(), key.borrow()).map(Ref::unbox), Some(i));
+                    maps = [expected, actual];
+                    if i % 17 == 0 { versions.push(maps.clone()); }
+                }
+                for [a, b] in versions { same_pointer_maps(a.borrow(), b.borrow()); }
+
+                let f: Fun<(Obj<AlphaSet>, Obj<lean::Expr>, Obj), Obj<AlphaSet>> = {
+                    let id = fun(rt, SET_INSERT);
+                    rt.typed_fn(id)
+                };
+                let mut maps = [empty_map(), empty_map()];
+                let mut versions = Vec::new();
+                for (i, key) in pool.iter().chain(pool.iter().rev()).enumerate() {
+                    let [base, cand] = maps;
+                    let expected = rt.call_fn_ir(f, (base, key.clone(), Obj::scalar(i))).unwrap();
+                    let actual = alpha_insert(rt, cand, key.clone(), Obj::scalar(i)).unwrap();
+                    same_nodes(expected.borrow(), actual.borrow());
+                    maps = [expected, actual];
+                    if i % 17 == 0 { versions.push(maps.clone()); }
+                }
+                for [a, b] in versions { same_nodes(a.borrow(), b.borrow()); }
+
+                let (hash, share, incremental) = {
+                    let f = &fns(rt).sharing;
+                    (f.hash, f.share, f.incremental)
+                };
+                for reject_proj in [false, true] {
+                    let ctx = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, reject_proj);
+                    let make_state = || Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let mut shared = [make_state(), make_state()];
+                    let mut inc = [empty_map(), empty_map()];
+                    for e in pool.iter().chain(pool.iter().rev()) {
+                        let expected_hash = rt.call_fn_ir(hash, (e.borrow(),)).unwrap();
+                        assert_eq!(rt.call_fn(hash, (e.borrow(),)).unwrap(), expected_hash);
+
+                        let [base, cand] = shared;
+                        let expected = super::super::testing::lean(rt, share, &[], (e.clone(), ctx.borrow(), base)).unwrap();
+                        let actual = rt.call_fn(share, (e.clone(), ctx.borrow(), cand)).unwrap();
+                        shared = same_states(rt, expected, actual);
+
+                        let [base, cand] = inc;
+                        let expected = super::super::testing::lean(rt, incremental, &[], (e.clone(), ctx.borrow(), base)).unwrap();
+                        let actual = rt.call_fn(incremental, (e.clone(), ctx.borrow(), cand)).unwrap();
+                        inc = same_states(rt, expected, actual);
+                    }
+                }
+            });
         }).unwrap().join().unwrap();
     }
 }

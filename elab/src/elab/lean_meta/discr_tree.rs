@@ -42,10 +42,10 @@ fn match_loop_in<'a, C: Core>(
     )];
     while let Some((mut todo, node)) = work.pop() {
         if todo.is_empty() {
-            result = result.extend_from(node.vs());
+            result = result.extend_from(node.vs(rt)?);
             continue;
         }
-        let children = node.children();
+        let children = node.children(rt)?;
         if children.is_empty() {
             continue;
         }
@@ -111,7 +111,7 @@ fn match_core_in<C: Core>(
     let star = Obj::<lean::DiscrKey>::star();
     if let Some(node) = root_find(root, star.borrow()) {
         let node = super::simp::trie::lazy::resolved_any(rt, node)?;
-        result = result.extend_from(node.vs());
+        result = result.extend_from(node.vs(rt)?);
     }
     let reduced = meta_call!(rt, calls::get_key_args, m, e, true, true)?;
     let Some(pair) = reduced.borrow().ok() else {
@@ -259,6 +259,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::super::metam::testing::{core_context, core_state, meta_state};
     use super::super::metam::{MetaFn, With};
     use lean_rt::typed::Fun;
@@ -288,58 +289,57 @@ mod tests {
             let literal = elab.m.st.nat_lit(7);
             let natural = elab.m.new_mvar(prop, crate::meta::MKind::Natural);
             let synthetic = elab.m.new_mvar(prop, crate::meta::MKind::SyntheticOpaque);
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
-            let f = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
-            let ctx = rt.call_fn(f, ()).unwrap();
-            let state = meta_state(rt, &[atom, alias, sort, literal, natural, synthetic]);
-            assert!(!state.borrow().get(rt).postponed().is_scalar());
-            let core_ctx = core_context(rt, 1000);
-            let core_state = core_state(rt, env);
-            let m = MetaArgs { ctx: ctx.borrow(), state: state.borrow(), core_ctx: core_ctx.borrow(), core_state: core_state.borrow() };
-            let terms = [super::super::handles::term(&mut rt.host, atom),
-                super::super::handles::term(&mut rt.host, alias),
-                super::super::handles::term(&mut rt.host, sort),
-                super::super::handles::term(&mut rt.host, literal),
-                super::super::handles::term(&mut rt.host, natural),
-                super::super::handles::term(&mut rt.host, synthetic)];
-            for e in &terms {
-                for name in ["Lean.Meta.DiscrTree.reduce",
-                    "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step",
-                    "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"] {
-                    let id = super::super::fun(rt, name);
-                    let f: MetaFn<(Obj<lean::Expr>,), lean::Expr> = rt.typed_fn(id);
-                    let (stock, native) = lean_and_host(rt, f, &[id], ((*e).clone(),).meta(m)).unwrap();
-                    let stock = stock.borrow().ok().expect("Lean reduces the term").to_owned();
-                    let native = native.borrow().ok().expect("native reduction of the term").to_owned();
-                    assert!(super::super::terms::eq(rt, stock.borrow(), native.borrow(), false).unwrap());
-                }
-                let id = super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs");
-                let f: MetaFn<(Obj<lean::Expr>, u8, u8), KeyResult> = rt.typed_fn(id);
-                for is_match in [0, 1] { for root in [0, 1] {
-                    let (stock, native) = lean_and_host(rt, f, &[id], ((*e).clone(), is_match, root).meta(m)).unwrap();
-                    let (stock, native) = (stock.borrow().ok().expect("Lean constructs a key"),
-                        native.borrow().ok().expect("native key construction"));
-                    assert!(!key_lt(stock.fst(), native.fst()) && !key_lt(native.fst(), stock.fst()));
-                    let (expected, actual) = (stock.snd(), native.snd());
-                    assert_eq!(expected.len(), actual.len());
-                    for (x, y) in expected.iter().zip(actual.iter()) {
-                        assert!(super::super::terms::eq(rt, x, y, false).unwrap());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let f = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
+                let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
+                let ctx = rt.call_fn(f, ()).unwrap();
+                let state = meta_state(rt, &[atom, alias, sort, literal, natural, synthetic]);
+                assert!(!state.borrow().get(rt).postponed().is_scalar());
+                let core_ctx = core_context(rt, 1000);
+                let core_state = core_state(rt, env);
+                let m = MetaArgs { ctx: ctx.borrow(), state: state.borrow(), core_ctx: core_ctx.borrow(), core_state: core_state.borrow() };
+                let terms = [super::super::handles::term(&mut rt.host, atom),
+                    super::super::handles::term(&mut rt.host, alias),
+                    super::super::handles::term(&mut rt.host, sort),
+                    super::super::handles::term(&mut rt.host, literal),
+                    super::super::handles::term(&mut rt.host, natural),
+                    super::super::handles::term(&mut rt.host, synthetic)];
+                for e in &terms {
+                    for name in ["Lean.Meta.DiscrTree.reduce",
+                        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step",
+                        "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"] {
+                        let id = super::super::fun(rt, name);
+                        let f: MetaFn<(Obj<lean::Expr>,), lean::Expr> = rt.typed_fn(id);
+                        let (stock, native) = lean_and_host(rt, f, &[id], ((*e).clone(),).meta(m)).unwrap();
+                        let stock = stock.borrow().ok().expect("Lean reduces the term").to_owned();
+                        let native = native.borrow().ok().expect("native reduction of the term").to_owned();
+                        assert!(super::super::terms::eq(rt, stock.borrow(), native.borrow(), false).unwrap());
                     }
-                } }
-            }
-            let values = Obj::<Array<Any>>::array_of(std::iter::once(Obj::scalar(7)));
-            let trie = Obj::<Trie>::new(values.clone(), Obj::array_of(std::iter::empty()));
-            let todo = Obj::<Array<lean::Expr>>::array_of(std::iter::empty());
-            let initial = Obj::<Array<Any>>::array_of(std::iter::once(Obj::scalar(3)));
-            let matched = match_loop_in(rt, todo, trie.borrow(), initial, m).unwrap();
-            let values = matched.borrow().ok().expect("matching an empty todo");
-            assert_eq!(values.len(), 2);
-            assert_eq!(values.get(0).unwrap().unbox(), 3);
-            assert_eq!(values.get(1).unwrap().unbox(), 7);
-            rt.host.set_test_elab(std::ptr::null_mut());
+                    let id = super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs");
+                    let f: MetaFn<(Obj<lean::Expr>, u8, u8), KeyResult> = rt.typed_fn(id);
+                    for is_match in [0, 1] { for root in [0, 1] {
+                        let (stock, native) = lean_and_host(rt, f, &[id], ((*e).clone(), is_match, root).meta(m)).unwrap();
+                        let (stock, native) = (stock.borrow().ok().expect("Lean constructs a key"),
+                            native.borrow().ok().expect("native key construction"));
+                        assert!(!key_lt(stock.fst(), native.fst()) && !key_lt(native.fst(), stock.fst()));
+                        let (expected, actual) = (stock.snd(), native.snd());
+                        assert_eq!(expected.len(), actual.len());
+                        for (x, y) in expected.iter().zip(actual.iter()) {
+                            assert!(super::super::terms::eq(rt, x, y, false).unwrap());
+                        }
+                    } }
+                }
+                let values = Obj::<Array<Any>>::array_of(std::iter::once(Obj::scalar(7)));
+                let trie = Obj::<Trie>::new(values.clone(), Obj::array_of(std::iter::empty()));
+                let todo = Obj::<Array<lean::Expr>>::array_of(std::iter::empty());
+                let initial = Obj::<Array<Any>>::array_of(std::iter::once(Obj::scalar(3)));
+                let matched = match_loop_in(rt, todo, trie.borrow(), initial, m).unwrap();
+                let values = matched.borrow().ok().expect("matching an empty todo");
+                assert_eq!(values.len(), 2);
+                assert_eq!(values.get(0).unwrap().unbox(), 3);
+                assert_eq!(values.get(1).unwrap().unbox(), 7);
+            });
         }).unwrap().join().unwrap();
     }
 }

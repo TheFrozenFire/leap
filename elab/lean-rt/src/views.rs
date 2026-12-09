@@ -8532,6 +8532,7 @@ impl<T0: Shape> Shape for DiscrTrie<T0> {
     fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
         match Ctor::of(o) {
             Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Array<T0>>(o, 0); todo.push::<Array<Prod<DiscrKey, DiscrTrie<T0>>>>(o, 1); Ok(()) }
+            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),
             c => Err(format!("a Lean.Meta.DiscrTree.Trie: {c}")),
         }
     }
@@ -8540,10 +8541,10 @@ impl<T0: Shape> Shape for DiscrTrie<T0> {
 impl<'a, T0> Ref<'a, DiscrTrie<T0>> {
     /// `vs : Array α`
     #[inline(always)]
-    pub fn vs(self) -> Ref<'a, Array<T0>> { unsafe { self.obj_field(0, 2, 0) } }
+    pub fn vs<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, Array<T0>>> { unsafe { self.hosted_field(rt, 0, 2, 0) } }
     /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`
     #[inline(always)]
-    pub fn children(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.obj_field(0, 2, 1) } }
+    pub fn children<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>>> { unsafe { self.hosted_field(rt, 0, 2, 1) } }
 }
 
 impl<T0> Obj<DiscrTrie<T0>> {

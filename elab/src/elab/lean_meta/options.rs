@@ -576,34 +576,34 @@ mod tests {
             let mut layer = Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let rt = &mut layer.rt;
-            rt.host.set_test_elab(&mut elab);
-            let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
-            let spec = frame::spec(rt, frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
-            }).unwrap();
-            let ctx = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
-            let ctx = super::super::io_value(rt, ctx, "Core context").unwrap();
-            let state = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap();
-            let state = rt.new_ref(state);
-            elab.m.replace_recursion_depth(default);
+            rt.with_test_elab(&mut elab, |rt| {
+                let default = rt.elab().m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
+                let spec = frame::spec(rt, frame::FrameIn {
+                    lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
+                }).unwrap();
+                let ctx = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
+                let ctx = super::super::io_value(rt, ctx, "Core context").unwrap();
+                let state = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap();
+                let state = rt.new_ref(state);
+                rt.elab().m.replace_recursion_depth(default);
 
-            let (core_ctx, core_ref) = (ctx.borrow(), state.borrow());
-            with_core(rt, core_ctx, core_ref, |elab| {
-                assert_eq!(elab.m.recursion_depth().current, 7);
-                assert_eq!(elab.m.recursion_depth().limit, Some(8));
-                assert_ne!(elab.m.opts().max_rec_depth, 8);
-                elab.m.inc_rec_depth()?;
-                // The limit, a runtime exception, caught as `tryCatchRuntimeEx` would.
-                assert!(elab.m.inc_rec_depth().unwrap_err().catch_runtime().is_ok());
-                elab.m.dec_rec_depth();
-                Ok(())
-            }).unwrap().unwrap();
-            let exhausted = boundary::core_at_depth(ctx.borrow(), 8);
-            let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
-            assert!(result.unwrap_err().catch_runtime().is_ok());
-            assert_eq!(elab.m.recursion_depth().current, 0);
-            assert_eq!(elab.m.recursion_depth().limit, None);
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let (core_ctx, core_ref) = (ctx.borrow(), state.borrow());
+                with_core(rt, core_ctx, core_ref, |elab| {
+                    assert_eq!(elab.m.recursion_depth().current, 7);
+                    assert_eq!(elab.m.recursion_depth().limit, Some(8));
+                    assert_ne!(elab.m.opts().max_rec_depth, 8);
+                    elab.m.inc_rec_depth()?;
+                    // The limit, a runtime exception, caught as `tryCatchRuntimeEx` would.
+                    assert!(elab.m.inc_rec_depth().unwrap_err().catch_runtime().is_ok());
+                    elab.m.dec_rec_depth();
+                    Ok(())
+                }).unwrap().unwrap();
+                let exhausted = boundary::core_at_depth(ctx.borrow(), 8);
+                let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
+                assert!(result.unwrap_err().catch_runtime().is_ok());
+                assert_eq!(rt.elab().m.recursion_depth().current, 0);
+                assert_eq!(rt.elab().m.recursion_depth().limit, None);
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -616,24 +616,24 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let rt = &mut layer.rt;
-            rt.host.set_test_elab(&mut elab);
-            rt.elab().m.opts_mut().elab_async = true;
-            let base = caller(rt).unwrap();
-            let changes = [("backward.isDefEq.respectTransparency".into(), "false".into())];
-            let changed = extend(rt, base.clone(), &changes).unwrap();
-            with_native(rt, changed, |rt| {
-                assert!(!rt.elab().m.opts().respect_transparency);
-                let inner = with_native(rt, base.clone(), |rt| {
-                    assert!(rt.elab().m.opts().respect_transparency);
-                    assert!(rt.elab().m.opts().elab_async);
-                    Err::<(), _>("native elaboration failed")
+            rt.with_test_elab(&mut elab, |rt| {
+                rt.elab().m.opts_mut().elab_async = true;
+                let base = caller(rt).unwrap();
+                let changes = [("backward.isDefEq.respectTransparency".into(), "false".into())];
+                let changed = extend(rt, base.clone(), &changes).unwrap();
+                with_native(rt, changed, |rt| {
+                    assert!(!rt.elab().m.opts().respect_transparency);
+                    let inner = with_native(rt, base.clone(), |rt| {
+                        assert!(rt.elab().m.opts().respect_transparency);
+                        assert!(rt.elab().m.opts().elab_async);
+                        Err::<(), _>("native elaboration failed")
+                    }).unwrap();
+                    assert!(inner.is_err());
+                    assert!(!rt.elab().m.opts().respect_transparency);
                 }).unwrap();
-                assert!(inner.is_err());
-                assert!(!rt.elab().m.opts().respect_transparency);
-            }).unwrap();
-            assert!(rt.elab().m.opts().respect_transparency);
-            assert!(rt.elab().m.opts().elab_async);
-            rt.host.set_test_elab(std::ptr::null_mut());
+                assert!(rt.elab().m.opts().respect_transparency);
+                assert!(rt.elab().m.opts().elab_async);
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -646,28 +646,28 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
             let rt = &mut layer.rt;
-            rt.host.set_test_elab(&mut elab);
-            rt.elab().project_options.push(("maxSynthPendingDepth".into(), "1".into()));
-            let name = Obj::<lean::Name>::of_str("elaboratingComputedFields");
-            let set_bool = super::super::fun(rt, "Lean.Options.setBool");
-            let set_bool: lean_rt::typed::Fun<(Obj<lean::Options>, Obj<lean::Name>, u8), Obj<lean::Options>> = rt.typed_fn(set_bool);
-            let empty = lean_rt::calls::options_empty(rt).unwrap();
-            let options = rt.call_fn(set_bool, (empty, name.clone(), 1)).unwrap();
-            rt.elab().scope.options = ScopeOptions::forwarded(options.borrow(), Vec::new());
-            let scopes = super::super::scopes::all(rt).unwrap();
-            super::super::scopes::set_native(rt, scopes.borrow()).unwrap().unwrap();
-            let roundtrip = caller(rt).unwrap();
-            assert_eq!(roundtrip.borrow().addr(), options.borrow().addr());
-            let mut native = crate::meta::Opts::default();
-            native.max_synth_pending_depth = 1;
-            for (key, value) in rt.elab().scope.options.iter() { native.set(key, value); }
-            assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
-            rt.elab().scope.options.push(("autoImplicit".into(), "false".into()));
-            let extended = caller(rt).unwrap();
-            assert!(bool_in(extended.borrow(), name.borrow(), false));
-            let auto = Obj::<lean::Name>::of_str("autoImplicit");
-            assert!(!bool_in(extended.borrow(), auto.borrow(), true));
-            rt.host.set_test_elab(std::ptr::null_mut());
+            rt.with_test_elab(&mut elab, |rt| {
+                rt.elab().project_options.push(("maxSynthPendingDepth".into(), "1".into()));
+                let name = Obj::<lean::Name>::of_str("elaboratingComputedFields");
+                let set_bool = super::super::fun(rt, "Lean.Options.setBool");
+                let set_bool: lean_rt::typed::Fun<(Obj<lean::Options>, Obj<lean::Name>, u8), Obj<lean::Options>> = rt.typed_fn(set_bool);
+                let empty = lean_rt::calls::options_empty(rt).unwrap();
+                let options = rt.call_fn(set_bool, (empty, name.clone(), 1)).unwrap();
+                rt.elab().scope.options = ScopeOptions::forwarded(options.borrow(), Vec::new());
+                let scopes = super::super::scopes::all(rt).unwrap();
+                super::super::scopes::set_native(rt, scopes.borrow()).unwrap().unwrap();
+                let roundtrip = caller(rt).unwrap();
+                assert_eq!(roundtrip.borrow().addr(), options.borrow().addr());
+                let mut native = crate::meta::Opts::default();
+                native.max_synth_pending_depth = 1;
+                for (key, value) in rt.elab().scope.options.iter() { native.set(key, value); }
+                assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
+                rt.elab().scope.options.push(("autoImplicit".into(), "false".into()));
+                let extended = caller(rt).unwrap();
+                assert!(bool_in(extended.borrow(), name.borrow(), false));
+                let auto = Obj::<lean::Name>::of_str("autoImplicit");
+                assert!(!bool_in(extended.borrow(), auto.borrow(), true));
+            });
         }).unwrap().join().unwrap();
     }
 

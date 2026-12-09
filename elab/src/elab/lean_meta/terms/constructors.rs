@@ -405,6 +405,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use super::super::super::handles::term as expr;
     use lean_rt::typed::Fun;
@@ -468,30 +469,29 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let prop = elab.m.st().prop();
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let app_ir: Fun<(Obj<lean::Expr>, Obj<lean::Expr>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[APP]);
-            let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
-            let handle = expr(&mut rt.host, prop);
-            let object = rt.call_fn_ir(sort_ir, (Obj::<lean::Level>::zero_impl(),)).unwrap();
-            for function in [&handle, &object] {
-                for arg in [&handle, &object] {
-                    let expected = rt.call_fn_ir(app_ir, (function.clone(), arg.clone())).unwrap();
-                    let actual = rt.mk_app(function.clone(), arg.clone()).unwrap();
-                    assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
-                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
-                    let native = super::super::super::handles::to_expr(&mut rt.host, actual.borrow().erase()).unwrap();
-                    assert_eq!(native, rt.elab().m.st().app(prop, prop));
-                    if actual.borrow().is_external() {
-                        let object = super::super::super::handles::native_expr(rt, actual.borrow()).unwrap();
-                        assert!(!object.borrow().is_external() && matches!(object.borrow().view(rt).unwrap(), ExprView::App(_)));
-                        assert!(eq(rt, object.borrow(), expected.borrow(), false).unwrap());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let app_ir: Fun<(Obj<lean::Expr>, Obj<lean::Expr>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[APP]);
+                let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
+                let handle = expr(&mut rt.host, prop);
+                let object = rt.call_fn_ir(sort_ir, (Obj::<lean::Level>::zero_impl(),)).unwrap();
+                for function in [&handle, &object] {
+                    for arg in [&handle, &object] {
+                        let expected = rt.call_fn_ir(app_ir, (function.clone(), arg.clone())).unwrap();
+                        let actual = rt.mk_app(function.clone(), arg.clone()).unwrap();
+                        assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
+                        assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                        let native = super::super::super::handles::to_expr(&mut rt.host, actual.borrow().erase()).unwrap();
+                        assert_eq!(native, rt.elab().m.st().app(prop, prop));
+                        if actual.borrow().is_external() {
+                            let object = super::super::super::handles::native_expr(rt, actual.borrow()).unwrap();
+                            assert!(!object.borrow().is_external() && matches!(object.borrow().view(rt).unwrap(), ExprView::App(_)));
+                            assert!(eq(rt, object.borrow(), expected.borrow(), false).unwrap());
+                        }
                     }
                 }
-            }
-            drop((handle, object));
-            rt.host.hs.end_declaration();
-            rt.host.set_test_elab(std::ptr::null_mut());
+                drop((handle, object));
+                rt.host.hs.end_declaration();
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -502,27 +502,26 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let name = Obj::<lean::Name>::of_str("Constructor.x");
-            let mut pairs = Vec::new();
-            for wrapper in ["Lean.mkFVar", "Lean.mkMVar"] {
-                let f = super::super::super::fun(rt, wrapper);
-                let f: Fun<(Obj<lean::Name>,), Obj<lean::Expr>> = typed(rt, f);
-                pairs.push((rt.call_fn(f, (name.clone(),)).unwrap(), rt.call_fn_ir(f, (name.clone(),)).unwrap()));
-            }
-            let f = super::super::super::fun(rt, "Lean.mkSort");
-                let f: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, f);
-            pairs.push((rt.call_fn(f, (Obj::<lean::Level>::zero_impl(),)).unwrap(), rt.call_fn_ir(f, (Obj::<lean::Level>::zero_impl(),)).unwrap()));
-            let f = super::super::super::fun(rt, "Lean.mkConst");
-                let f: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, f);
-            pairs.push((rt.call_fn(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap(), rt.call_fn_ir(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap()));
-            for (actual, expected) in pairs {
-                assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
-                assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
-            }
-            assert!(name.is_exclusive());
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let name = Obj::<lean::Name>::of_str("Constructor.x");
+                let mut pairs = Vec::new();
+                for wrapper in ["Lean.mkFVar", "Lean.mkMVar"] {
+                    let f = super::super::super::fun(rt, wrapper);
+                    let f: Fun<(Obj<lean::Name>,), Obj<lean::Expr>> = typed(rt, f);
+                    pairs.push((rt.call_fn(f, (name.clone(),)).unwrap(), rt.call_fn_ir(f, (name.clone(),)).unwrap()));
+                }
+                let f = super::super::super::fun(rt, "Lean.mkSort");
+                    let f: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, f);
+                pairs.push((rt.call_fn(f, (Obj::<lean::Level>::zero_impl(),)).unwrap(), rt.call_fn_ir(f, (Obj::<lean::Level>::zero_impl(),)).unwrap()));
+                let f = super::super::super::fun(rt, "Lean.mkConst");
+                    let f: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, f);
+                pairs.push((rt.call_fn(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap(), rt.call_fn_ir(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap()));
+                for (actual, expected) in pairs {
+                    assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
+                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                }
+                assert!(name.is_exclusive());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -536,54 +535,53 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let prop = rt.elab().m.st.prop();
-            let handle = expr(&mut rt.host, prop);
-            let name = Obj::<lean::Name>::of_str("Query.x");
-            let mut pool = vec![handle.clone(), mk_bvar(rt, 3).unwrap(), mk_fvar(name.clone()), mk_mvar(name.clone())];
-            for u in [mk_level_param(name.clone()), mk_level_mvar(name.clone())] { pool.push(mk_sort(rt, u).unwrap()); }
-            for e in pool.clone() {
-                pool.push(mk_app(rt, e.clone(), handle.clone()).unwrap());
-                for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), handle.clone(), e.clone(), 0).unwrap()); }
-                pool.push(mk_let(rt, name.clone(), handle.clone(), handle.clone(), e.clone(), false).unwrap());
-                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
-                pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
-            }
-            let mut queries = vec![
-                ("hasFVar", Bi::ExprHas { shift: 40, width: 1 }),
-                ("hasExprMVar", Bi::ExprHas { shift: 41, width: 1 }),
-                ("hasLevelMVar", Bi::ExprHas { shift: 42, width: 1 }),
-                ("hasMVar", Bi::ExprHas { shift: 41, width: 2 }),
-                ("hasLevelParam", Bi::ExprHas { shift: 43, width: 1 }),
-                ("hasLooseBVars", Bi::ExprHas { shift: 44, width: 20 }),
-                ("getAppFn", Bi::ExprAppFn { mdata: false }),
-                ("getAppFn'", Bi::ExprAppFn { mdata: true }),
-                ("getAppNumArgs", Bi::ExprAppNumArgs { mdata: false }),
-                ("getAppNumArgs'", Bi::ExprAppNumArgs { mdata: true }),
-            ];
-            queries.extend(["isBVar", "isFVar", "isMVar", "isSort", "isConst", "isApp", "isLambda", "isForall", "isLet", "isLit", "isMData", "isProj"].into_iter().enumerate().map(|(tag, name)| (name, Bi::ExprIs(tag as u8))));
-            for (name, bi) in queries {
-                let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
-                let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
-                fn compare<T: lean_rt::typed::Param>(
-                    rt: &mut Rt<H<Native>>, id: u32, probe: &'static Prog, pool: &[Obj<lean::Expr>],
-                    mut equal: impl FnMut(&mut Rt<H<Native>>, T, T) -> bool, name: &str,
-                ) {
-                    let f: Fun<(E<'static>,), T> = typed(rt, id);
-                    let expected: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
-                    let original = rt.fns[id as usize].code.replace(probe);
-                    let actual: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
-                    rt.fns[id as usize].code = original;
-                    for (x, y) in expected.into_iter().zip(actual) { assert!(equal(rt, x, y), "{name}"); }
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let prop = rt.elab().m.st.prop();
+                let handle = expr(&mut rt.host, prop);
+                let name = Obj::<lean::Name>::of_str("Query.x");
+                let mut pool = vec![handle.clone(), mk_bvar(rt, 3).unwrap(), mk_fvar(name.clone()), mk_mvar(name.clone())];
+                for u in [mk_level_param(name.clone()), mk_level_mvar(name.clone())] { pool.push(mk_sort(rt, u).unwrap()); }
+                for e in pool.clone() {
+                    pool.push(mk_app(rt, e.clone(), handle.clone()).unwrap());
+                    for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), handle.clone(), e.clone(), 0).unwrap()); }
+                    pool.push(mk_let(rt, name.clone(), handle.clone(), handle.clone(), e.clone(), false).unwrap());
+                    pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
+                    pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
                 }
-                match bi {
-                    Bi::ExprAppFn { .. } => compare(rt, f, probe, &pool, |rt, x: Obj<lean::Expr>, y: Obj<lean::Expr>| eq(rt, x.borrow(), y.borrow(), false).unwrap(), name),
-                    Bi::ExprAppNumArgs { .. } => compare(rt, f, probe, &pool, |_, x: Obj<Nat>, y: Obj<Nat>| x.borrow().eq(y.borrow()), name),
-                    _ => compare(rt, f, probe, &pool, |_, x: u8, y: u8| x == y, name),
+                let mut queries = vec![
+                    ("hasFVar", Bi::ExprHas { shift: 40, width: 1 }),
+                    ("hasExprMVar", Bi::ExprHas { shift: 41, width: 1 }),
+                    ("hasLevelMVar", Bi::ExprHas { shift: 42, width: 1 }),
+                    ("hasMVar", Bi::ExprHas { shift: 41, width: 2 }),
+                    ("hasLevelParam", Bi::ExprHas { shift: 43, width: 1 }),
+                    ("hasLooseBVars", Bi::ExprHas { shift: 44, width: 20 }),
+                    ("getAppFn", Bi::ExprAppFn { mdata: false }),
+                    ("getAppFn'", Bi::ExprAppFn { mdata: true }),
+                    ("getAppNumArgs", Bi::ExprAppNumArgs { mdata: false }),
+                    ("getAppNumArgs'", Bi::ExprAppNumArgs { mdata: true }),
+                ];
+                queries.extend(["isBVar", "isFVar", "isMVar", "isSort", "isConst", "isApp", "isLambda", "isForall", "isLet", "isLit", "isMData", "isProj"].into_iter().enumerate().map(|(tag, name)| (name, Bi::ExprIs(tag as u8))));
+                for (name, bi) in queries {
+                    let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
+                    let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
+                    fn compare<T: lean_rt::typed::Param>(
+                        rt: &mut Rt<H<Native>>, id: u32, probe: &'static Prog, pool: &[Obj<lean::Expr>],
+                        mut equal: impl FnMut(&mut Rt<H<Native>>, T, T) -> bool, name: &str,
+                    ) {
+                        let f: Fun<(E<'static>,), T> = typed(rt, id);
+                        let expected: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                        let original = rt.fns[id as usize].code.replace(probe);
+                        let actual: Vec<_> = pool.iter().map(|e| rt.call_fn_ir(f, (e.borrow(),)).unwrap()).collect();
+                        rt.fns[id as usize].code = original;
+                        for (x, y) in expected.into_iter().zip(actual) { assert!(equal(rt, x, y), "{name}"); }
+                    }
+                    match bi {
+                        Bi::ExprAppFn { .. } => compare(rt, f, probe, &pool, |rt, x: Obj<lean::Expr>, y: Obj<lean::Expr>| eq(rt, x.borrow(), y.borrow(), false).unwrap(), name),
+                        Bi::ExprAppNumArgs { .. } => compare(rt, f, probe, &pool, |_, x: Obj<Nat>, y: Obj<Nat>| x.borrow().eq(y.borrow()), name),
+                        _ => compare(rt, f, probe, &pool, |_, x: u8, y: u8| x == y, name),
+                    }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -685,43 +683,42 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let level1: [Fun<(Obj<lean::Level>,), Obj<lean::Level>>; 1] = [typed(rt, rt.host.hs.level_ctor[1])];
-            let level2: [Fun<(Obj<lean::Level>, Obj<lean::Level>), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[2]), typed(rt, rt.host.hs.level_ctor[3])];
-            let level_name: [Fun<(Obj<lean::Name>,), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[4]), typed(rt, rt.host.hs.level_ctor[5])];
-            let name = Obj::<lean::Name>::of_str("Level.name");
-            let mut levels = vec![Obj::<lean::Level>::zero_impl()];
-            for f in level_name { levels.push(rt.call_fn_ir(f, (name.clone(),)).unwrap()); }
-            for _ in 0..3 {
-                let u = levels.last().unwrap().clone();
-                levels.push(rt.call_fn_ir(level1[0], (u,)).unwrap());
-            }
-            for f in level2 { levels.push(rt.call_fn_ir(f, (levels[1].clone(), levels[3].clone())).unwrap()); }
-            same_level_node(rt.call_fn_ir(level_name[0], (name.clone(),)).unwrap().borrow(), mk_level_param(name.clone()).borrow(), rt);
-            same_level_node(rt.call_fn_ir(level_name[1], (name.clone(),)).unwrap().borrow(), mk_level_mvar(name.clone()).borrow(), rt);
-            for u in &levels {
-                same_level_node(rt.call_fn_ir(level1[0], (u.clone(),)).unwrap().borrow(), mk_level_succ(rt, u.clone()).unwrap().borrow(), rt);
-                for v in &levels {
-                    for (imax, f) in [(false, level2[0]), (true, level2[1])] {
-                        same_level_node(rt.call_fn_ir(f, (u.clone(), v.clone())).unwrap().borrow(), mk_level_max(rt, imax, u.clone(), v.clone()).unwrap().borrow(), rt);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let level1: [Fun<(Obj<lean::Level>,), Obj<lean::Level>>; 1] = [typed(rt, rt.host.hs.level_ctor[1])];
+                let level2: [Fun<(Obj<lean::Level>, Obj<lean::Level>), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[2]), typed(rt, rt.host.hs.level_ctor[3])];
+                let level_name: [Fun<(Obj<lean::Name>,), Obj<lean::Level>>; 2] = [typed(rt, rt.host.hs.level_ctor[4]), typed(rt, rt.host.hs.level_ctor[5])];
+                let name = Obj::<lean::Name>::of_str("Level.name");
+                let mut levels = vec![Obj::<lean::Level>::zero_impl()];
+                for f in level_name { levels.push(rt.call_fn_ir(f, (name.clone(),)).unwrap()); }
+                for _ in 0..3 {
+                    let u = levels.last().unwrap().clone();
+                    levels.push(rt.call_fn_ir(level1[0], (u,)).unwrap());
+                }
+                for f in level2 { levels.push(rt.call_fn_ir(f, (levels[1].clone(), levels[3].clone())).unwrap()); }
+                same_level_node(rt.call_fn_ir(level_name[0], (name.clone(),)).unwrap().borrow(), mk_level_param(name.clone()).borrow(), rt);
+                same_level_node(rt.call_fn_ir(level_name[1], (name.clone(),)).unwrap().borrow(), mk_level_mvar(name.clone()).borrow(), rt);
+                for u in &levels {
+                    same_level_node(rt.call_fn_ir(level1[0], (u.clone(),)).unwrap().borrow(), mk_level_succ(rt, u.clone()).unwrap().borrow(), rt);
+                    for v in &levels {
+                        for (imax, f) in [(false, level2[0]), (true, level2[1])] {
+                            same_level_node(rt.call_fn_ir(f, (u.clone(), v.clone())).unwrap().borrow(), mk_level_max(rt, imax, u.clone(), v.clone()).unwrap().borrow(), rt);
+                        }
                     }
                 }
-            }
-            let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
-            let const_ir: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[CONST]);
-            let var_ir: [Fun<(Obj<lean::Name>,), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[FVAR]), typed(rt, rt.host.hs.expr_ctor[MVAR])];
-            let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
-            for u in &levels {
-                lists.push(Obj::<List<lean::Level>>::cons(u.clone(), lists.last().unwrap().clone()));
-                same_expr_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow(), rt);
-            }
-            for us in &lists {
-                same_expr_node(rt.call_fn_ir(const_ir, (name.clone(), us.clone())).unwrap().borrow(), mk_const(rt, name.clone(), us.clone()).unwrap().borrow(), rt);
-            }
-            same_expr_node(rt.call_fn_ir(var_ir[0], (name.clone(),)).unwrap().borrow(), mk_fvar(name.clone()).borrow(), rt);
-            same_expr_node(rt.call_fn_ir(var_ir[1], (name.clone(),)).unwrap().borrow(), mk_mvar(name.clone()).borrow(), rt);
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
+                let const_ir: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[CONST]);
+                let var_ir: [Fun<(Obj<lean::Name>,), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[FVAR]), typed(rt, rt.host.hs.expr_ctor[MVAR])];
+                let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
+                for u in &levels {
+                    lists.push(Obj::<List<lean::Level>>::cons(u.clone(), lists.last().unwrap().clone()));
+                    same_expr_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow(), rt);
+                }
+                for us in &lists {
+                    same_expr_node(rt.call_fn_ir(const_ir, (name.clone(), us.clone())).unwrap().borrow(), mk_const(rt, name.clone(), us.clone()).unwrap().borrow(), rt);
+                }
+                same_expr_node(rt.call_fn_ir(var_ir[0], (name.clone(),)).unwrap().borrow(), mk_fvar(name.clone()).borrow(), rt);
+                same_expr_node(rt.call_fn_ir(var_ir[1], (name.clone(),)).unwrap().borrow(), mk_mvar(name.clone()).borrow(), rt);
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -733,47 +730,46 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let native = elab.m.st().prop();
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let binders: [Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[LAM]), typed(rt, rt.host.hs.expr_ctor[FORALL])];
-            let let_ir: Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[LET]);
-            let name = Obj::<lean::Name>::of_str("x");
-            // Terms of every depth, loose bound variable range and flags the computed data combines.
-            let mut terms = Vec::new();
-            for depth in [0, 1, 254, 255] {
-                for range in [0, 1, 2, 1048575] {
-                    for flags in [0, 1, 2, 4, 8, 15] {
-                        terms.push(Obj::<lean::Expr>::bvar_impl(0xabcdef01 | (depth << 32) | (flags << 40) | (range << 44), Obj::small(0)));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let binders: [Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[LAM]), typed(rt, rt.host.hs.expr_ctor[FORALL])];
+                let let_ir: Fun<(Obj<lean::Name>, Obj<lean::Expr>, Obj<lean::Expr>, Obj<lean::Expr>, u8), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[LET]);
+                let name = Obj::<lean::Name>::of_str("x");
+                // Terms of every depth, loose bound variable range and flags the computed data combines.
+                let mut terms = Vec::new();
+                for depth in [0, 1, 254, 255] {
+                    for range in [0, 1, 2, 1048575] {
+                        for flags in [0, 1, 2, 4, 8, 15] {
+                            terms.push(Obj::<lean::Expr>::bvar_impl(0xabcdef01 | (depth << 32) | (flags << 40) | (range << 44), Obj::small(0)));
+                        }
                     }
                 }
-            }
-            terms.push(expr(&mut rt.host, native));
-            for (i, ty) in terms.iter().enumerate() {
-                for body in &terms {
-                    let value = &terms[(i + 1) % terms.len()];
-                    for (kind, f) in [(LAM, binders[0]), (FORALL, binders[1])] {
-                        let bi = (i % 4) as u8;
-                        let expected = rt.call_fn_ir(f, (name.clone(), ty.clone(), body.clone(), bi)).unwrap();
-                        let actual = mk_binding(rt, kind, name.clone(), ty.clone(), body.clone(), bi).unwrap();
-                        assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "kind {kind}, type {i}");
+                terms.push(expr(&mut rt.host, native));
+                for (i, ty) in terms.iter().enumerate() {
+                    for body in &terms {
+                        let value = &terms[(i + 1) % terms.len()];
+                        for (kind, f) in [(LAM, binders[0]), (FORALL, binders[1])] {
+                            let bi = (i % 4) as u8;
+                            let expected = rt.call_fn_ir(f, (name.clone(), ty.clone(), body.clone(), bi)).unwrap();
+                            let actual = mk_binding(rt, kind, name.clone(), ty.clone(), body.clone(), bi).unwrap();
+                            assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "kind {kind}, type {i}");
+                            same_expr_node(expected.borrow(), actual.borrow(), rt);
+                            let info = |rt: &mut Rt<H<Native>>, e: &Obj<lean::Expr>| match e.borrow().view(rt).unwrap() {
+                                ExprView::Lam(v) => v.binder_info(rt).unwrap(),
+                                ExprView::ForallE(v) => v.binder_info(rt).unwrap(),
+                                _ => unreachable!("a binder"),
+                            };
+                            assert_eq!(info(rt, &expected), info(rt, &actual));
+                        }
+                        let nondep = i % 2 == 1;
+                        let expected = rt.call_fn_ir(let_ir, (name.clone(), ty.clone(), value.clone(), body.clone(), nondep as u8)).unwrap();
+                        let actual = mk_let(rt, name.clone(), ty.clone(), value.clone(), body.clone(), nondep).unwrap();
+                        assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "let, type {i}");
                         same_expr_node(expected.borrow(), actual.borrow(), rt);
-                        let info = |rt: &mut Rt<H<Native>>, e: &Obj<lean::Expr>| match e.borrow().view(rt).unwrap() {
-                            ExprView::Lam(v) => v.binder_info(rt).unwrap(),
-                            ExprView::ForallE(v) => v.binder_info(rt).unwrap(),
-                            _ => unreachable!("a binder"),
-                        };
-                        assert_eq!(info(rt, &expected), info(rt, &actual));
+                        let ExprView::LetE(v) = expected.borrow().view(rt).unwrap() else { unreachable!("a let") };
+                        assert_eq!(v.nondep(rt).unwrap(), nondep);
                     }
-                    let nondep = i % 2 == 1;
-                    let expected = rt.call_fn_ir(let_ir, (name.clone(), ty.clone(), value.clone(), body.clone(), nondep as u8)).unwrap();
-                    let actual = mk_let(rt, name.clone(), ty.clone(), value.clone(), body.clone(), nondep).unwrap();
-                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap(), "let, type {i}");
-                    same_expr_node(expected.borrow(), actual.borrow(), rt);
-                    let ExprView::LetE(v) = expected.borrow().view(rt).unwrap() else { unreachable!("a let") };
-                    assert_eq!(v.nondep(rt).unwrap(), nondep);
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
     #[test]
@@ -801,23 +797,22 @@ mod tests {
             let inner = elab.m.st().app(lhs, rhs);
             let lam = elab.m.st().lam(binder, crate::expr::BI::Default, app1, inner);
             let root = elab.m.st().persist(lam).unwrap();
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let f0 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f0")));
-            let f1 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f1")));
-            let handle = super::super::super::handles::term(&mut rt.host, root);
-            let subst = [f0.borrow(), f1.borrow()];
-            for rev in [false, true] {
-                let local_before = rt.host.hs.local_count();
-                let actual = instantiate_native_expr(rt, root, 0, &subst, rev).unwrap();
-                assert_eq!(rt.host.hs.local_count(), local_before, "native instantiation must not allocate local handles");
-                let expected = super::instantiate(rt, handle.borrow(), 0, &subst, rev).unwrap();
-                assert!(super::eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
-                assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
-            }
-            drop((handle, f0, f1));
-            rt.host.hs.end_declaration();
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let f0 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f0")));
+                let f1 = mk_fvar(Obj::<lean::Name>::str(Obj::anonymous_impl(), Obj::<Str>::string_of("_f1")));
+                let handle = super::super::super::handles::term(&mut rt.host, root);
+                let subst = [f0.borrow(), f1.borrow()];
+                for rev in [false, true] {
+                    let local_before = rt.host.hs.local_count();
+                    let actual = instantiate_native_expr(rt, root, 0, &subst, rev).unwrap();
+                    assert_eq!(rt.host.hs.local_count(), local_before, "native instantiation must not allocate local handles");
+                    let expected = super::instantiate(rt, handle.borrow(), 0, &subst, rev).unwrap();
+                    assert!(super::eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
+                    assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                }
+                drop((handle, f0, f1));
+                rt.host.hs.end_declaration();
+            });
         }).unwrap().join().unwrap();
     }
 }

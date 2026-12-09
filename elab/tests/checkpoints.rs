@@ -57,10 +57,7 @@ fn run_cache() -> &'static std::path::Path {
     RUN_CACHE.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("leap-fixture-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        extern "C" fn remove() {
-            if let Some(dir) = RUN_CACHE.get() { let _ = std::fs::remove_dir_all(dir); }
-        }
-        assert_eq!(unsafe { libc::atexit(remove) }, 0, "remove the run's build cache at exit");
+        leap_sys::process::remove_dir_at_exit(dir.clone());
         dir
     })
 }
