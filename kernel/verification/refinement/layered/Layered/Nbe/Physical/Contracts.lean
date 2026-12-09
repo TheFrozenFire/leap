@@ -2434,7 +2434,7 @@ def InferCompoundLoop0Spec (W : World)
         PackedAt en' head' hp' ∧
         (∀ k, σ.Below k → σ_h'.Below k) ∧
         UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
-        args_len'.val ≤ args1.val.length ∧
+        args_len'.val = args1.val.length ∧
         AppChain W eHead' (args1.val.take args_len'.val).reverse e ∧
         (HasFree W head' → HasFree W e) ∧
         (∀ a ∈ args1.val.take args_len'.val, HasFree W a → HasFree W e) ∧
@@ -2622,7 +2622,7 @@ def InferCompoundLoop1Loop2Spec (W : World)
     {e2 : env.Environment} {c1 : synthetic.Context}
     {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
     {e3 : env.Environment} {c2 : synthetic.Context}
-    {σ σ_pi : CEnv} {preVals : List CVal} {eCur : U32}
+    {σ σ_pi : CEnv} {preVals : List CVal} {eCur d0 : U32}
     {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.Engine × nbe.Ty × Usize)},
     Inv W G Δ en →
@@ -2638,17 +2638,19 @@ def InferCompoundLoop1Loop2Spec (W : World)
     (∀ k, σ.Below k → (pushArgs σ_pi preVals).Below k) →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env pi_env) →
     (∀ u ∈ pushed.val.take n.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) →
-    (HasFree W dom → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (HasFree W d0 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
     (HasFree W body → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
-    (n = 0#usize → cur_pi_expr = none →
-      ReadsVal (EngineRd en) p1 (.pi dom σ_pi body) ∧
+    (cur_pi_expr = none →
+      n = 0#usize ∧
+      ReadsVal (EngineRd en) p1 (.pi d0 σ_pi body) ∧
       UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val p1)) →
+    (cur_pi_expr.isSome → dom = d0) →
     (∀ pe, cur_pi_expr = some pe → (W.node pe).isSome) →
     TyAt G Δ (EngineRd en) en.d t →
     fn en check1 env1 e p first_f first_a head hp args head_env args_len t idx
       p1 pe_env b pi_env dom body cur_pi_expr pushed n i0 v0 e1 c0 args1
       s0 s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok out →
-    InferCompoundInnerPost W G Δ en check1 env1 e args σ eCur (.pi dom (pushArgs σ_pi preVals) body) out
+    InferCompoundInnerPost W G Δ en check1 env1 e args σ eCur (.pi d0 (pushArgs σ_pi preVals) body) out
 
 /-! ### 4f. Batch E Component Contracts (Congruence, Signatures/Spines, Binders/Eta/Unit, Main Conversion) -/
 
