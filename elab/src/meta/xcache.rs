@@ -14,9 +14,11 @@
 //! (`synthPending` while unifying): those read and filled the declaration's own cache, whose answers Lean reuses
 //! for later goals equal up to binder names, binder names included, which an answer replayed elsewhere would skip.
 //!
-//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
-//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
-//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
+//! The key assumes the instances, unification hints and reducibility statuses the answers were found under. A change
+//! to the instances or the hints clears every answer, as it drops stock's persistent tier (`Environment.synthCache`).
+//! A change to a constant's reducibility keeps the answers stored before that constant was added, which no search could
+//! have observed, as stock keeps an entry whose logged declaration changes are all about later declarations
+//! (`Environment.checkDeclChangeLog`); any other change to the reducibility statuses clears them.
 use super::Meta;
 use super::synth::Cached;
 use crate::expr::{BI, E, Expr};
@@ -57,7 +59,11 @@ impl LayeredSet {
 
 #[derive(Default)]
 pub struct XCache {
-    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
+    /// Answers by key, with the constants looked up by the declaration that found each and the number of constants the
+    /// environment had when it was stored.
+    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found, u32)>,
+    /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
+    pub(super) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
@@ -90,6 +96,13 @@ impl XCache {
     /// Whether namespace `ns` has scoped instances.
     pub(super) fn has_scoped(&self, ns: &Name) -> bool {
         self.scoped.contains(ns)
+    }
+    /// Keep only the answers stored while the environment had at most `index` constants: those found before the constant
+    /// at `index` was added, which no search they came from could have observed. A change to that constant's
+    /// reducibility leaves them valid, as stock's persistent tier keeps an entry whose logged declaration changes are
+    /// all about declarations added after it (`Environment.checkDeclChangeLog`).
+    pub(super) fn keep_older_than(&mut self, index: usize) {
+        self.map.retain(|_, (_, _, consts)| *consts as usize <= index);
     }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
@@ -313,7 +326,7 @@ impl Meta {
         if k.generation != self.xcache.shape_generation {
             return None;
         }
-        let (a, found) = self.xcache.map.get(&k.toks)?;
+        let (a, found, _) = self.xcache.map.get(&k.toks)?;
         if !self.shared_readable(found) {
             self.xcache.refused += 1;
             return None;
@@ -352,7 +365,8 @@ impl Meta {
         };
         self.xcache.stores += 1;
         let found = self.found.clone();
-        self.xcache.map.insert(k.toks, (a, found));
+        let consts = self.env.len() as u32;
+        self.xcache.map.insert(k.toks, (a, found, consts));
     }
 
     /// `e` in a key: its shape, then the numbers in `vars` and `lvars` of its variables and universe metavariables
@@ -903,5 +917,22 @@ mod tests {
         check(&mut m);
         m.lassign[ui as usize] = None;
         check(&mut m);
+    }
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::XCache;
+
+    #[test]
+    fn a_reducibility_change_keeps_the_answers_found_before_its_constant_existed() {
+        let mut c = XCache::default();
+        for (key, consts) in [(1u32, 5u32), (2, 7), (3, 10)] {
+            c.map.insert(vec![key], (None, Default::default(), consts));
+        }
+        c.keep_older_than(7);
+        let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
+        kept.sort();
+        assert_eq!(kept, [1, 2]);
     }
 }

@@ -75,6 +75,8 @@ mod state;
 mod tactic_dispatch;
 mod syntax;
 mod terms;
+mod keyed_decls;
+mod parser_ext;
 mod trie;
 #[cfg(test)]
 mod test_util;
@@ -161,6 +163,13 @@ pub struct MetaHost<C: Core> {
     /// The term primitives' Lean functions, resolved at load.
     term_fns: Option<terms::Fns>,
     info_epoch: usize,
+    /// Cached persistent empty `MetavarContext` for info tree conversion.
+    info_empty_mctx: Option<Obj<lean_rt::views::MetavarContext>>,
+    info_body_name: Option<Obj<lean_rt::views::Name>>,
+    info_elab_ext_indices: Option<[usize; 4]>,
+    info_elaborators_key: Option<[Option<env::State>; 4]>,
+    info_elaborators: FxHashMap<(u8, u32), Obj<lean_rt::views::Name>>,
+    boxed_fn_cache: FxHashMap<u32, u32>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
@@ -535,6 +544,7 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
+    fn check_global_constant(rt: &mut Rt<Self>, value: Ref<'_>) -> bool { env::check_global_constant(rt, value) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]
     fn est_return<T>(rt: &mut Rt<Self>, r: Obj<lean_rt::view::IoResult<T>>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<T>>> {
@@ -1352,6 +1362,12 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
 
 /// Lean's interpreter uses the boxed entry point for function values that require one.
 fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<u32> {
+    if let Some(&g) = rt.host.boxed_fn_cache.get(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&g)
+    {
+        return Ok(g);
+    }
     if rt.fns[f as usize].head.is_none() {
         <MetaHost<C> as Host>::resolve(rt, f)?;
     }
@@ -1373,7 +1389,11 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
             <MetaHost<C> as Host>::resolve(rt, g)?.then_some(g)
         }
     };
-    Ok(g.unwrap_or(f))
+    let out = g.unwrap_or(f);
+    if !rt.host.exts.resolved_ir.contains_key(&f) && !rt.host.exts.resolved_ir.contains_key(&out) {
+        rt.host.boxed_fn_cache.insert(f, out);
+    }
+    Ok(out)
 }
 
 /// A function value has the boxed, consuming ABI used by Lean's closure applications.
@@ -1813,6 +1833,12 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
+        info_empty_mctx: None,
+        info_body_name: None,
+        info_elab_ext_indices: None,
+        info_elaborators_key: None,
+        info_elaborators: FxHashMap::default(),
+        boxed_fn_cache: FxHashMap::default(),
         info_conv: None,
         frozen_mctxs: Default::default(),
         info_projection: None,
@@ -1914,6 +1940,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lsp_server::register(rt);
         grind::register(rt);
         parser::register(rt);
+        parser_ext::register(rt);
         trie::register(rt);
     };
     match shared {
@@ -3349,6 +3376,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
+    rt.host.info_elaborators_key = None;
+    rt.host.info_elaborators.clear();
+    rt.host.boxed_fn_cache.clear();
     let source = persistent_source(text);
     rt.host.source = source.clone();
     let r = set_source_file(rt, file, source)

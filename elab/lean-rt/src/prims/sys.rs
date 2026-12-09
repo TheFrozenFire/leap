@@ -125,6 +125,7 @@ crate::prim! {
     }
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
+    mark_impure();
     if t.is_shared_cell() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
     let f = t.thunk_take_local_closure();
@@ -280,6 +281,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ptr_addr(rt, _t: Erased, a: Ref) -> usize {
+        crate::obj::note_addr_use();
         Ok(a.addr())
     }
 }

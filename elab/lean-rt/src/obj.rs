@@ -285,6 +285,8 @@ struct Free {
     end: *mut u8,
     /// Lean's heartbeats: the objects counted by kind ([`count_object`]), and what the host adds.
     beats: u64,
+    /// The objects whose address Lean code took (`ptrAddrUnsafe`), whatever path ran it ([`addr_uses`]).
+    addr_uses: u64,
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
     tails: usize,
@@ -297,7 +299,7 @@ struct Free {
 
 impl Free {
     const fn new() -> Self {
-        Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0,
+        Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, addr_uses: 0, reserved: 0, tails: 0,
             chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 64 << 20, permanent: Permanent::new() }
     }
 }
@@ -520,6 +522,22 @@ pub const SMALL_BYTES: usize = SMALL;
 #[inline(always)]
 pub fn count_object() {
     add_heartbeats(1)
+}
+
+/// How many times this thread's Lean code took an object's address (`ptrAddrUnsafe`). What such code does can depend
+/// on where objects were allocated, so its heartbeats can differ between identical runs, as stock's do
+/// (ideas/heartbeats.md, G3).
+pub fn addr_uses() -> u64 {
+    with_free(|f| f.addr_uses)
+}
+/// An object's address taken: [`addr_uses`].
+#[inline(always)]
+pub fn note_addr_use() {
+    with_free(|f| f.addr_uses += 1)
+}
+/// [`addr_uses`]' cell, which native code increments.
+pub fn addr_uses_cell() -> *mut u64 {
+    with_free(|f| &mut f.addr_uses as *mut u64)
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
@@ -927,10 +945,39 @@ pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A cell whose contents may be read outside the native context that created it.
 pub const ESCAPED_CONTEXT: usize = usize::MAX;
 
+thread_local! {
+    /// Monotonic counter bumped whenever the current thread allocates a cell, reads a shared/persistent cell,
+    /// forces a thunk, reads a task or promise, initializes a global constant, or mints/returns a local handle
+    /// or extension version handle. Used to certify pure immutable fold outputs in O(1).
+    static IMPURE_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+static GLOBAL_HAS_IMPURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[inline(always)]
+pub fn impure_epoch() -> u64 {
+    IMPURE_EPOCH.with(|c| c.get())
+}
+
+#[inline(always)]
+pub fn mark_impure() {
+    IMPURE_EPOCH.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+#[inline(always)]
+pub fn global_has_impure() -> bool {
+    GLOBAL_HAS_IMPURE.load(Ordering::Relaxed)
+}
+
+pub fn mark_global_impure() {
+    GLOBAL_HAS_IMPURE.store(true, Ordering::Relaxed);
+}
+
 /// A one-field cell: `ST.Ref`, `Thunk`, `Task` or `Promise` (value, optional function/action, native context).
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
 fn alloc_cell(tag: u8, v: Option<Obj>, f: Option<Obj>, context: usize, shared: bool) -> Obj {
     count_object();
+    mark_impure();
     let p = raw_alloc(32) as *mut CellCtxHeader;
     // SAFETY: `p` is a fresh exclusive 32-byte cell initialized as `CellCtxHeader`, taking ownership of `v` and `f`.
     unsafe {
@@ -2506,6 +2553,20 @@ pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
 static IMMUTABLE_RANGES: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
 static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
+static IMMUTABLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
+struct ImmutableSpanCache {
+    epoch: u64,
+    next: u8,
+    entries: [(usize, usize, bool); 4],
+}
+
+thread_local! {
+    static IMMUTABLE_SPAN_CACHE: std::cell::Cell<ImmutableSpanCache> = const {
+        std::cell::Cell::new(ImmutableSpanCache { epoch: 0, next: 0, entries: [(0, 0, false); 4] })
+    };
+}
 
 /// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
 pub fn register_immutable_range(begin: usize, size: usize) {
@@ -2516,6 +2577,7 @@ pub fn register_immutable_range(begin: usize, size: usize) {
     ranges.insert(pos, (begin, end));
     let _ = IMMUTABLE_MIN.fetch_min(begin, Ordering::Release);
     let _ = IMMUTABLE_MAX.fetch_max(end, Ordering::Release);
+    IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
 /// Remove a previously registered compacted region range (used by tests that explicitly `munmap` regions).
@@ -2529,6 +2591,67 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     if ranges.is_empty() {
         IMMUTABLE_MIN.store(usize::MAX, Ordering::Release);
         IMMUTABLE_MAX.store(0, Ordering::Release);
+    }
+    IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
+}
+
+/// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
+/// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
+struct SpanLookup<'a> {
+    min: usize,
+    max: usize,
+    epoch: u64,
+    lo: usize,
+    hi: usize,
+    imm: bool,
+    guard: Option<std::sync::RwLockReadGuard<'a, Vec<(usize, usize)>>>,
+}
+
+impl SpanLookup<'_> {
+    #[inline(always)]
+    fn new() -> Self {
+        let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+        let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+        let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
+        Self { min, max, epoch, lo: 0, hi: 0, imm: false, guard: None }
+    }
+
+    #[inline(always)]
+    fn is_immutable(&mut self, addr: usize) -> bool {
+        if self.max == 0 || addr < self.min || addr >= self.max {
+            return false;
+        }
+        if addr >= self.lo && addr < self.hi {
+            return self.imm;
+        }
+        self.lookup_miss(addr)
+    }
+
+    #[cold]
+    fn lookup_miss(&mut self, addr: usize) -> bool {
+        let mut cache = IMMUTABLE_SPAN_CACHE.get();
+        if cache.epoch == self.epoch {
+            for &(lo, hi, imm) in &cache.entries {
+                if addr >= lo && addr < hi {
+                    self.lo = lo;
+                    self.hi = hi;
+                    self.imm = imm;
+                    return imm;
+                }
+            }
+        } else {
+            cache = ImmutableSpanCache { epoch: self.epoch, next: 0, entries: [(0, 0, false); 4] };
+        }
+        let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+        let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);
+        let slot = (cache.next as usize) & 3;
+        cache.entries[slot] = (lo, hi, imm);
+        cache.next = ((slot + 1) & 3) as u8;
+        IMMUTABLE_SPAN_CACHE.set(cache);
+        self.lo = lo;
+        self.hi = hi;
+        self.imm = imm;
+        imm
     }
 }
 
@@ -2566,17 +2689,8 @@ fn is_in_immutable_range(addr: usize) -> bool {
 
 fn mark_mt_inner(o: O, observe_tasks: bool) {
     if is_scalar(o) || o.is_null() { return; }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
-    let root_addr = o as usize;
-    let mut ranges = None;
-    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
-    if max != 0 && root_addr >= min && root_addr < max {
-        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
-        if span_imm { return; }
-        ranges = Some(guard);
-    }
+    let mut imm = SpanLookup::new();
+    if imm.is_immutable(o as usize) { return; }
     let root_r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
     let root_h = root_r.header().expect("heap object");
     let root_count = root_h.rc.load(Ordering::Relaxed);
@@ -2602,19 +2716,10 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
     let mut cur = o;
     let mut cur_checked = true;
     loop {
-        if !cur_checked {
-            let addr = cur as usize;
-            if max != 0 && addr >= min && addr < max {
-                if addr < span_lo || addr >= span_hi {
-                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                }
-                if span_imm {
-                    let Some(p) = pop_heap(&mut todo) else { return; };
-                    cur = p;
-                    continue;
-                }
-            }
+        if !cur_checked && imm.is_immutable(cur as usize) {
+            let Some(p) = pop_heap(&mut todo) else { return; };
+            cur = p;
+            continue;
         }
         cur_checked = false;
         let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2643,14 +2748,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     for &c in fields {
                         let p = c.0;
                         if is_scalar(p) || p.is_null() { continue; }
-                        let addr = p as usize;
-                        if max != 0 && addr >= min && addr < max {
-                            if addr < span_lo || addr >= span_hi {
-                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                            }
-                            if span_imm { continue; }
-                        }
+                        if imm.is_immutable(p as usize) { continue; }
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
@@ -2689,14 +2787,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     for &c in fields {
                         let p = c.0;
                         if is_scalar(p) || p.is_null() { continue; }
-                        let addr = p as usize;
-                        if max != 0 && addr >= min && addr < max {
-                            if addr < span_lo || addr >= span_hi {
-                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                            }
-                            if span_imm { continue; }
-                        }
+                        if imm.is_immutable(p as usize) { continue; }
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
@@ -2743,17 +2834,8 @@ fn mark_task_result(r: Ref<'_>, todo: &mut smallvec::SmallVec<[O; 32]>, seen: &m
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
     if is_scalar(o) || o.is_null() { return; }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
-    let root_addr = o as usize;
-    let mut ranges = None;
-    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
-    if max != 0 && root_addr >= min && root_addr < max {
-        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
-        if span_imm { return; }
-        ranges = Some(guard);
-    }
+    let mut imm = SpanLookup::new();
+    if imm.is_immutable(o as usize) { return; }
     let root_r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
     let root_h = root_r.header().expect("heap object");
     let root_count = root_h.rc.load(Ordering::Relaxed);
@@ -2771,21 +2853,12 @@ pub fn mark_persistent(o: O) {
     let mut cur = o;
     let mut cur_checked = true;
     loop {
-        if !cur_checked {
-            let addr = cur as usize;
-            if max != 0 && addr >= min && addr < max {
-                if addr < span_lo || addr >= span_hi {
-                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                }
-                if span_imm {
-                    loop {
-                        let Some(p) = todo.pop() else { return; };
-                        if !is_scalar(p) && !p.is_null() { cur = p; break; }
-                    }
-                    continue;
-                }
+        if !cur_checked && imm.is_immutable(cur as usize) {
+            loop {
+                let Some(p) = todo.pop() else { return; };
+                if !is_scalar(p) && !p.is_null() { cur = p; break; }
             }
+            continue;
         }
         cur_checked = false;
         let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2817,7 +2890,10 @@ pub fn mark_persistent(o: O) {
             h.rc.fetch_sub(1, Ordering::Relaxed);
             match t {
                 TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                PROMISE => todo.push(r.cell_val_atomic().load(Ordering::Relaxed)),
+                PROMISE => {
+                    let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                    if !is_scalar(v) && !v.is_null() { todo.push(v); }
+                }
                 _ => {}
             }
             loop {
@@ -2836,14 +2912,7 @@ pub fn mark_persistent(o: O) {
                 for &c in fields {
                     let p = c.0;
                     if is_scalar(p) || p.is_null() { continue; }
-                    let addr = p as usize;
-                    if max != 0 && addr >= min && addr < max {
-                        if addr < span_lo || addr >= span_hi {
-                            let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                            (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                        }
-                        if span_imm { continue; }
-                    }
+                    if imm.is_immutable(p as usize) { continue; }
                     let ch = c.header().expect("heap object");
                     let cc = ch.rc.load(Ordering::Relaxed);
                     if cc == 0 { continue; }
@@ -2902,7 +2971,7 @@ fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
         let raw = c.0;
         check_live(raw, "release of a field");
         watch(raw, "release as a field");
-        if !is_scalar(raw) && !raw.is_null() && let Some(h) = c.header() && release_ref(h) {
+        if let Some(h) = c.header() && release_ref(h) {
             on_dead(raw);
         }
     }
@@ -2920,11 +2989,9 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
-    // Constructors, strings, scalar arrays, closures, and small arrays have no finalizer: drain them on a fixed
-    // stack worklist without touching TLS `RELEASES` unless the stack fills or an object with a finalizer/cell
-    // protocol is reached.
-    let mut stack = [std::ptr::null_mut::<Header>(); 64];
-    let mut top = 0usize;
+    // Constructors, strings, scalar arrays, closures, and arrays have no finalizer: drain them on an uninitialized
+    // inline worklist without touching TLS `RELEASES` unless an object with a finalizer/cell protocol is reached.
+    let mut stack: smallvec::SmallVec<[O; 64]> = smallvec::SmallVec::new();
     loop {
         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
         let Some(h) = r.header() else { break };
@@ -2932,27 +2999,24 @@ unsafe fn destroy(mut o: O) {
         let size = h.cs_sz as usize;
         let mut next: O = std::ptr::null_mut();
         let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
-            if top + fields.len() <= stack.len() + 1 {
-                release_ctor_children(fields, |c| {
-                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
-                });
-                Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
-            } else {
-                None
-            }
+            release_ctor_children(fields, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
         } else if tag == STRING || tag == SCALAR_ARRAY {
             Some(r.cell_size())
-        } else if tag == ARRAY || tag == CLOSURE {
-            if let GraphNode::Compound(elems) = r.graph_node()
-                && top + elems.len() <= stack.len() + 1
-            {
-                release_ctor_children(elems, |c| {
-                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
-                });
-                Some(r.cell_size())
-            } else {
-                None
-            }
+        } else if tag == ARRAY {
+            let elems = r.array_parts().expect("array").1;
+            release_ctor_children(elems, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(r.cell_size())
+        } else if tag == CLOSURE {
+            let elems = r.closure_parts().expect("closure").1;
+            release_ctor_children(elems, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(r.cell_size())
         } else {
             None
         };
@@ -2963,9 +3027,8 @@ unsafe fn destroy(mut o: O) {
                 o = next;
                 continue;
             }
-            if top > 0 {
-                top -= 1;
-                o = stack[top];
+            if let Some(prev) = stack.pop() {
+                o = prev;
                 continue;
             }
             return;
@@ -2977,8 +3040,8 @@ unsafe fn destroy(mut o: O) {
         // SAFETY: `RELEASES` is thread-local; no Rust reference into `RELEASES` is held across `free_cell(o)`
         // (which may run an external finalizer that reenters `destroy`).
         unsafe {
-            if top > 0 {
-                (*releases).pending.extend_from_slice(&stack[..top]);
+            if !stack.is_empty() {
+                (*releases).pending.extend_from_slice(&stack);
             }
             if (*releases).draining {
                 (*releases).pending.push(o);
@@ -4573,6 +4636,7 @@ impl<'a> Ref<'a> {
     }
     #[cold]
     fn read_shared_ref_cell(self, take: bool) -> Obj {
+        mark_impure();
         let payload = self.cell_val_atomic();
         loop {
             // Taking the cell's reference keeps the object alive until we can duplicate it.
@@ -4597,6 +4661,7 @@ impl<'a> Ref<'a> {
     }
     /// Atomically replace a full shared `REF` cell's value, transferring the previous reference to the caller.
     pub fn swap_shared_ref(self, value: Obj) -> Obj {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Ref), "a reference cell");
         let v = value.into_raw();
         mark_mt(v);
@@ -4710,6 +4775,7 @@ impl<'a> Ref<'a> {
     }
     /// The task a promise resolves, owned, when it has one.
     pub fn promise_task(self) -> Option<Obj> {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
         let t = self.cell_val_atomic().load(Ordering::Relaxed);
         (!t.is_null()).then(|| Ref(t, std::marker::PhantomData).to_owned())
@@ -4717,6 +4783,7 @@ impl<'a> Ref<'a> {
     /// The task a promise resolves, borrowed for as long as the promise lives.
     #[inline(always)]
     pub fn promise_task_ref(self) -> Ref<'a> {
+        mark_impure();
         assert!(matches!(self.object_kind(), ObjKind::Promise), "a promise");
         Ref(self.cell_val_atomic().load(Ordering::Relaxed), std::marker::PhantomData)
     }

@@ -3777,7 +3777,10 @@ impl Meta {
             self.infer_memo.clear();
             self.clear_config_stash();
             self.dq.transient.clear();
-            self.xcache.clear_answers();
+            if self.xcache.red_version != v {
+                self.xcache.clear_answers();
+                self.xcache.red_version = v;
+            }
             self.xcands.clear();
             self.synth.clear_scope_caches();
         }

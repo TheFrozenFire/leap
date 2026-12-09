@@ -250,7 +250,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
         .map(|im| im.states.keys().copied().collect())
         .unwrap_or_default();
-    let fin = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, do_finalize, |_, m, private| {
+    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, do_finalize, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
     let fin_state = do_finalize.then_some(fin);
@@ -503,6 +503,96 @@ pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt
     if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
         *saved = pstate;
     }
+    warm_image_keyed_decodes(rt)?;
+    Ok(())
+}
+
+/// Pre-decode `Lean.KeyedDeclsAttribute` `OLeanEntry` entries exported by dependency images without pending
+/// initializers once in the zygote so every forked lane reuses them without running `evalConstCheck`.
+fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(());
+    }
+    ensure_scoped_descrs(rt)?;
+    let Some(keyed_fn) = rt.host.exts.keyed_decls_decode_fn else {
+        return Ok(());
+    };
+    let visible = rt.host.exts.visible.clone();
+    let keyed_exts: Vec<(usize, String, State)> = {
+        let descrs = rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors");
+        descrs.iter().filter_map(|(&idx, (descr, scoped))| {
+            let decode = descr.ref_handle().field(2);
+            let matches = decode.closure_info().is_some_and(|(f, _, _)| f == keyed_fn);
+            if !matches { return None; }
+            let ext_name = scoped.ref_handle().field(1).field(1).downcast::<lean_rt::views::Name>().ok()?;
+            Some((idx, lean_rt::name::to_string(ext_name), State::of(decode)))
+        }).collect()
+    };
+    if keyed_exts.is_empty() {
+        return Ok(());
+    }
+    let mut ctx: Option<State> = None;
+    let mut newly_warmed = FxHashSet::default();
+    for (idx, ext_name, decode_fn) in keyed_exts {
+        let table = image_entry_table(rt, &ext_name)?;
+        let mut todo: Vec<(usize, bool)> = Vec::new();
+        for &m in table.present() {
+            if rt.host.pending_inits.get(&m).is_some_and(|v| !v.is_empty()) {
+                continue;
+            }
+            if rt.host.exts.warmed_keyed_images.contains(&m) {
+                continue;
+            }
+            let Some(priv_vis) = visible.as_ref().and_then(|v| v.get(&m).copied()) else {
+                continue;
+            };
+            todo.push((m, priv_vis));
+        }
+        if todo.is_empty() {
+            continue;
+        }
+        let c = match &ctx {
+            Some(c) => c.clone(),
+            None => {
+                let module_name = rt.elab().module;
+                let env = environment(rt, module_name)?;
+                let opts = super::super::options::header(rt)?;
+                let created = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+                ctx = Some(created.clone());
+                created
+            }
+        };
+        for (m, priv_vis) in todo {
+            newly_warmed.insert(m);
+            for private in if priv_vis { &[false, true][..] } else { &[false][..] } {
+                let Some(arr) = table.get(m, *private) else { continue };
+                let arr_ref = arr.get();
+                for k in 0..arr_ref.array_size() {
+                    let entry = arr_ref.array_get(k);
+                    let global = entry.obj_tag() == 0;
+                    let alpha = entry.field(if global { 0 } else { 1 });
+                    let key = (idx, alpha.addr());
+                    if rt.host.exts.cached_keyed_decodes.contains_key(&key) {
+                        continue;
+                    }
+                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                        Obj::scalar(0),
+                        alpha.to_owned(),
+                        c.clone().into_obj(),
+                        Obj::scalar(0),
+                    ]);
+                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image keyed decode") {
+                        beta.borrow().lasting();
+                        if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                            published.borrow().lasting();
+                            rt.host.exts.cached_keyed_decodes.insert(key, State::from(published));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rt.host.exts.warmed_keyed_images.extend(newly_warmed);
     Ok(())
 }
 
@@ -602,7 +692,16 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
         }
     }
     if !any_needed {
-        return Ok(false);
+        if !warm_module_keyed_decodes(rt, id)? {
+            return Ok(false);
+        }
+        rt.host.exts.envs.clear();
+        rt.host.exts.headers.clear();
+        rt.host.exts.imported_states.clear();
+        rt.host.exts.ordered_entries.clear();
+        forget_states(rt);
+        rt.host.hs.collect_lasting();
+        return Ok(true);
     }
     let module_name = rt.elab().module;
     let env = environment(rt, module_name)?;
@@ -657,6 +756,7 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
         *saved = pstate;
     }
+    let _ = warm_module_keyed_decodes(rt, id)?;
     // Leave no restored module's environment or header cached in the zygote across forks.
     rt.host.exts.envs.clear();
     rt.host.exts.headers.clear();
@@ -665,6 +765,98 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     forget_states(rt);
     rt.host.hs.collect_lasting();
     Ok(true)
+}
+
+/// Pre-decode `Lean.KeyedDeclsAttribute` entries exported by a restored build module when its `module_entries`
+/// are already loaded in the zygote (adding no extra `Section::Entries` mappings).
+fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool> {
+    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
+        return Ok(false);
+    }
+    if rt.host.exts.module_entries.get(&id).is_none() {
+        return Ok(false);
+    }
+    ensure_scoped_descrs(rt)?;
+    let Some(keyed_fn) = rt.host.exts.keyed_decls_decode_fn else {
+        return Ok(false);
+    };
+    let mut todo: Vec<(usize, State, Vec<State>)> = Vec::new();
+    {
+        let Some(parts) = rt.host.exts.module_entries.get(&id) else { return Ok(false); };
+        let descrs = rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors");
+        for (&idx, (descr, scoped)) in descrs {
+            let decode = descr.ref_handle().field(2);
+            if !decode.closure_info().is_some_and(|(f, _, _)| f == keyed_fn) {
+                continue;
+            }
+            let Ok(ext_name) = scoped.ref_handle().field(1).field(1).downcast::<lean_rt::views::Name>() else {
+                continue;
+            };
+            let Some(ext_id) = rt.host.exts.ext_names.get(&lean_rt::name::to_string(ext_name)) else {
+                continue;
+            };
+            let mut arrays: Vec<State> = Vec::new();
+            let mut any = false;
+            for level in [0usize, 2usize] {
+                if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
+                    let s = State::of(arr);
+                    let n = s.ref_handle().array_size();
+                    if n > 0 && arrays.iter().all(|prev| !prev.ref_handle().same(s.ref_handle())) {
+                        if !any {
+                            for k in 0..n {
+                                let entry = arr.array_get(k);
+                                let alpha = entry.field(if entry.obj_tag() == 0 { 0 } else { 1 });
+                                if !rt.host.exts.cached_keyed_decodes.contains_key(&(idx, alpha.addr())) {
+                                    any = true;
+                                    break;
+                                }
+                            }
+                        }
+                        arrays.push(s);
+                    }
+                }
+            }
+            if any {
+                todo.push((idx, State::of(decode), arrays));
+            }
+        }
+    }
+    if todo.is_empty() {
+        return Ok(false);
+    }
+    let module_name = rt.elab().module;
+    let env = environment(rt, module_name)?;
+    let opts = super::super::options::header(rt)?;
+    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+    let mut warmed = false;
+    for (idx, decode_fn, arrays) in todo {
+        for arr_s in arrays {
+            let arr_ref = arr_s.ref_handle();
+            for k in 0..arr_ref.array_size() {
+                let entry = arr_ref.array_get(k);
+                let alpha = entry.field(if entry.obj_tag() == 0 { 0 } else { 1 });
+                let key = (idx, alpha.addr());
+                if rt.host.exts.cached_keyed_decodes.contains_key(&key) {
+                    continue;
+                }
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    Obj::scalar(0),
+                    alpha.to_owned(),
+                    ctx.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote module keyed decode") {
+                    beta.borrow().lasting();
+                    if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                        published.borrow().lasting();
+                        rt.host.exts.cached_keyed_decodes.insert(key, State::from(published));
+                        warmed = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(warmed)
 }
 
 /// Readers with the same ordered dependency images and build-module boundaries use the same
@@ -778,6 +970,7 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
             imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
+            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }
@@ -982,7 +1175,7 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
                     Ok(table.get(m, private).expect("test entries").get())
                 }).unwrap();
                 let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));
