@@ -39,12 +39,11 @@ structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base 
     ∀ i : Usize, fl.prefix_len.val ≤ i.val → i.val < fl.sealed_len.val →
       ∃ v, storage.Base.get inst b i = .ok (some v)
 
-/-- A base built over the pages of a loaded image is well formed when the pages cover its length and
-every record in them decodes. -/
-theorem FlatBaseOK.from_packed {T : Type} {inst : storage.PageRecord T} {len : Usize}
-    {pages : storage.page_cache.Pages T} {b : storage.Base T}
-    (h : storage.Base.from_packed inst len pages = Result.ok b) (hlen : pages.cache.len = len)
-    (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode pages.cache.image i = .ok v) :
+/-- A base thawed over an image (`snapshot::thaw::base`: fresh pages over the image, then
+`Base::from_packed`) is well formed when every record below its length decodes from the image. -/
+theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {b : storage.Base T} (h : snapshot.thaw.base inst image len = Result.ok b)
+    (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode image i = .ok v) :
     FlatBaseOK inst b := by
   sorry
 
