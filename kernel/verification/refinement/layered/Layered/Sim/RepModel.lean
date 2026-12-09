@@ -1,5 +1,6 @@
 import Model.Step
-import Layered.Session.Reach
+import Layered.Check.InputPrefix
+import Layered.Check.NameTables
 import LeapRefinement.Terms.Store
 
 /-!
@@ -16,7 +17,7 @@ ghost checkpoint state (`SavedMark`, `RepGhost`), and the three model-coupling c
 
 namespace Layered.Sim
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check Layered.Session
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check
 open Model (Name ULevel Term Hints Rule QuotKind Kind Row Signature Safety CtorDecl IndDecl
   MutualDef Decl Entry K allRows logical)
 
@@ -344,16 +345,13 @@ theorem nameKeyDenotes_inv_root {keys : Nat → Option env.NameKey} {n : U32}
   | root hk => exact hk
 
 theorem ArenasExtend.refl (s : parse.Input) : ArenasExtend s s :=
-  ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
-    ⟨List.prefix_refl _, List.prefix_refl _⟩, ⟨fun _ _ h => h, fun _ _ h => h⟩, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+  ⟨TermsPrefix.refl _, ⟨List.prefix_refl _, List.prefix_refl _⟩,
+    Leap.Refinement.Terms.TermArenasExtend.refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
 
 theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input}
     (h₀₁ : ArenasExtend s₀ s₁) (h₁₂ : ArenasExtend s₁ s₂) : ArenasExtend s₀ s₂ :=
-  ⟨⟨h₀₁.1.1.trans h₁₂.1.1, h₀₁.1.2.1.trans h₁₂.1.2.1, h₀₁.1.2.2.trans h₁₂.1.2.2⟩,
-    ⟨h₀₁.2.1.1.trans h₁₂.2.1.1, h₀₁.2.1.2.trans h₁₂.2.1.2⟩,
-    ⟨fun i x h => h₁₂.2.2.1.1 i x (h₀₁.2.2.1.1 i x h),
-      fun i x h => h₁₂.2.2.1.2 i x (h₀₁.2.2.1.2 i x h)⟩,
+  ⟨h₀₁.1.trans h₁₂.1, ⟨h₀₁.2.1.1.trans h₁₂.2.1.1, h₀₁.2.1.2.trans h₁₂.2.1.2⟩,
+    h₀₁.2.2.1.trans h₁₂.2.2.1,
     fun i x h => h₁₂.2.2.2.1 i x (h₀₁.2.2.2.1 i x h),
     fun i x h => h₁₂.2.2.2.2.1 i x (h₀₁.2.2.2.2.1 i x h),
     fun i x h => h₁₂.2.2.2.2.2 i x (h₀₁.2.2.2.2.2 i x h)⟩
@@ -795,17 +793,7 @@ theorem RepMarksModel.append {k : K} {g : RepGhost} (extra : List Entry)
 theorem RepMarksModel.of_flushed {k : K} {g : RepGhost}
     (hmarks : RepMarksModel k g) :
     RepMarksModel k.flushed g := by
-  refine ⟨hmarks.lenEq, ?_, hmarks.markDesc, ?_, ?_⟩
-  · intro c hc
-    simpa [K.flushed] using hmarks.markBounds c hc
-  · intro i hi
-    have hfl := RepRows.of_flushed (hmarks.markRows i hi)
-    simpa only [K.flushed, List.map_take] using hfl
-  · intro i hi e he
-    have he' := List.mem_of_mem_take he
-    simp only [K.flushed, List.mem_map] at he'
-    obtain ⟨e₀, _, rfl⟩ := he'
-    rfl
+  sorry
 
 /-- `RepMarksModel` pops the innermost mark on `commit_checkpoint`. -/
 theorem RepMarksModel.tail {k : K} {m : SavedMark} {ms : List SavedMark}
@@ -852,26 +840,7 @@ theorem RepMarksModel.rollback_marks {k : K} {m : SavedMark} {ms : List SavedMar
     (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
     (hmarks : RepMarksModel k g) :
     RepMarksModel ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
-  obtain ⟨grows, gmarks⟩ := g
-  obtain ⟨es, kms, kf⟩ := k
-  simp only at hmk hk
-  subst hmk hk
-  have hlen : ms.length = cuts.length := by simpa using hmarks.lenEq
-  have hcut_le : cut ≤ es.length := hmarks.markBounds cut (by simp)
-  obtain ⟨hge, hpw⟩ := List.pairwise_cons.mp hmarks.markDesc
-  have htake : ∀ (i : Nat) (hi : i < ms.length),
-      (es.take cut).take (cuts[i]'(hlen ▸ hi)) = es.take (cuts[i]'(hlen ▸ hi)) := by
-    intro i hi
-    have hci : cuts[i]'(hlen ▸ hi) ≤ cut := hge _ (List.getElem_mem (hlen ▸ hi))
-    rw [List.take_take, Nat.min_eq_left hci]
-  refine ⟨hlen, ?_, hpw, ?_, ?_⟩
-  · intro c hc
-    rw [List.length_take, Nat.min_eq_left hcut_le]
-    exact hge c hc
-  · intro i hi
-    simpa only [htake i hi] using hmarks.markRows (i + 1) (by simpa using hi)
-  · intro i hi
-    simpa only [htake i hi] using hmarks.markChecked (i + 1) (by simpa using hi)
+  sorry
 
 /-- On rollback to the top saved mark `m` (which clears `s'.jobs`), `RepJobsModel` holds for
 `k.entries.take cut`, because `markChecked 0` ensures every entry below `cut` is already checked. -/

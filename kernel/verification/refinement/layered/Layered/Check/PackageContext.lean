@@ -1,4 +1,5 @@
 import Layered.Check.KnownResolutions
+import Layered.Check.InputPrefix
 import Layered.Check.Iter
 import Layered.Check.EnvOKSteps
 import Layered.Check.ViewRoutes
@@ -9,18 +10,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
 
 namespace Layered.Check
-
-def SpellingText (text : Str) : Prop := ∃ i : Nat, synthetic.SPELLINGS.val[i]? = some text
-
-/-- A clean cache gives the input's current spellings. Its intrinsic key and generation
-bound persist while a refresh is due. -/
-def CachedContextOK (inp : parse.Input) : Prop :=
-  KnownResolutions inp.env inp.context inp.context.known ∧
-  inp.context.live = false ∧ inp.context.generation.val ≤ inp.generations.val ∧
-  (inp.context_reset = false →
-   inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
-   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
-     synthetic.resolve inp.env inp.context text = ok o)
 
 private theorem source_eq_of_ne_false (a b : U64 × Option U32 × U64)
     (h : TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne core.cmp.PartialEqU64
