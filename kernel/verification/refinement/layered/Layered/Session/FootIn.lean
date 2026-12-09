@@ -9,7 +9,7 @@ A check's footprint is generated from its key names and the context's spellings 
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.SessionTheory Leap.EndStatement
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
 open Layered.Check Layered.Nbe
 
 namespace Layered.Session

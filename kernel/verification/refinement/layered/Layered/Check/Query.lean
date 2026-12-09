@@ -13,7 +13,7 @@ it is.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check

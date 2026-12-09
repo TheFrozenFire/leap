@@ -35,7 +35,8 @@ Implements §§4.1–4.4 of `ideas/m4-entry-points-and-footprint.md`:
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std CategoryTheory Kernel Metalean Metalean.Checker.Value
-open Layered.Nbe Layered.Nbe.Sound Leap.EndStatement
+open Layered.Nbe Layered.Nbe.Sound
+open Leap.EndStatement hiding World
 
 namespace Layered.Check
 

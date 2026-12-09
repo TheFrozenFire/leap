@@ -13,7 +13,8 @@ set_option autoImplicit false
 
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models Leap.EndStatement
+open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
+open Leap.EndStatement
 open Metalean Metalean.Checker.Value Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 

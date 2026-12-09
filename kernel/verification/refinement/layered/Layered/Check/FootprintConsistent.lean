@@ -29,7 +29,8 @@ set_option autoImplicit false
 
 open CategoryTheory
 open Aeneas Aeneas.Std Kernel
-open Metalean Metalean.Checker.Value Leap.EndStatement
+open Metalean Metalean.Checker.Value
+open Leap.EndStatement hiding World
 open Layered.Nbe
 
 namespace Layered.Check

@@ -11,7 +11,7 @@ declare `S_new` and whose builtins avoid it; quoting keeps both.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

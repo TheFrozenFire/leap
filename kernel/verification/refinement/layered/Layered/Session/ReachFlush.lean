@@ -16,7 +16,7 @@ flush workers' theorem; literal admission and the cached context are the flush's
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.SessionTheory Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.SessionTheory Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms
 open Layered.Check Layered.Nbe Layered.Nbe.Physical Layered.Terms
 

@@ -11,7 +11,7 @@ operations are authorized. Term store writes and engine calls keep both in eithe
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
@@ -46,8 +46,8 @@ structure OuterOKIn (A : Bool) (rows : U32 → Option env.Decl) (en : nbe.Engine
 
 theorem OuterOK.toIn {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     ∀ A, OuterOKIn A rows en
-  | true => ⟨h.store, h.levels, h.inst, h.nodes, h.metas, h.env, h.known, h.nat⟩
-  | false => ⟨h.store, h.levels, h.inst, h.nodes, h.metas, h.env, h.known, trivial⟩
+  | true => ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, h.nat⟩
+  | false => ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, trivial⟩
 
 theorem OuterOKIn.toOuter {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn true rows en) :
     OuterOK rows en := by

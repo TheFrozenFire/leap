@@ -14,7 +14,7 @@ changes only the engine's terms.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels Leap.Refinement.Terms Layered.Terms Leap.EndStatement
+open Layered.Nbe Layered.Nbe.Physical Leap.EndStatement Leap.Refinement.Levels Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 

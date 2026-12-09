@@ -256,11 +256,11 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
       · exact ⟨none, rfl⟩
     · exact ⟨none, rfl⟩
 
-/-- At the returned capture, positive reserved slots have the same names as in the live environment. -/
-theorem input_context_envOK {inp out : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
+/-- At the input's context, positive reserved slots have the same names as in the live environment. -/
+theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
     (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
-    (capture : parse.views.Input.context inp = ok (ctx, out)) : EnvOK t inp.env ctx rows := by
+    (capture : parse.views.Input.context inp = ok ctx) : EnvOK t inp.env ctx rows := by
   sorry
 
 end Layered.Check

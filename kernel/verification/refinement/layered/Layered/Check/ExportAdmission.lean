@@ -15,7 +15,7 @@ metadata rows and `validate_all` finish the block.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel
-open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.EndStatement
+open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check

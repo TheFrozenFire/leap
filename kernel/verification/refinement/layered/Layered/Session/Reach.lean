@@ -16,7 +16,7 @@ import LeapRefinement.Session.Invariant
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.SessionTheory Leap.EndStatement
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
 open Layered.Check Layered.Nbe Layered.Nbe.Physical Layered.Terms Leap.Refinement.Levels
 
 namespace Layered.Session

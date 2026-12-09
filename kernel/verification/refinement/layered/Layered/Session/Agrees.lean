@@ -10,7 +10,7 @@ A safe row of the cut reads, in the cells it was installed in, as the entry its 
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.SessionTheory Leap.EndStatement
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
 open Metalean Metalean.Checker.Value Layered.Nbe
 
 namespace Layered.Session

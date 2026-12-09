@@ -30,7 +30,8 @@ All six sections are decomposed into small mechanical lemmas for the prover, wit
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
+open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings arenaCell)
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint

@@ -46,7 +46,8 @@ Provides four components for the top-level soundness proof chain:
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
-open Metalean.Checker.Value Leap.EndStatement
+open Metalean.Checker.Value
+open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable denoteCoord ExprDenotes fixedSpellings
    litC litN)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
