@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1] / "refinement"
 GEN = ROOT / "generated/Kernel"
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_external_templates import parse_template_decls, split_binders_and_type
+from check_external_templates import linked_declarations, parse_template_decls, split_binders_and_type
 
 
 # Monomorphic host operations. The receiver of a wait is selected by the
@@ -72,7 +72,62 @@ def declarations():
     return result
 
 
+
+def callees(bodies):
+    """The generated functions each generated body names."""
+    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    result = {}
+    for name, body in bodies.items():
+        found = set()
+        for t in token.findall(body.partition(":=")[2]):
+            parts = t.split(".")
+            for k in range(len(parts), 0, -1):
+                candidate = ".".join(parts[:k])
+                if candidate in bodies and candidate != name:
+                    found.add(candidate)
+                    break
+        result[name] = found
+    return result
+
+
+# Reads of the type layout, a constant of the stamped target, which `Store::size` multiplies capacities by.
+LAYOUT = {"core.mem.size_of", "core.mem.size_of_val"}
+CAPACITY = {"alloc.vec.Vec.capacity", "std.collections.hash.map.HashMap.capacity"}
+
+
+def check_site_functions(bodies):
+    """`Store::size` is one site: its body reaches capacity and layout reads and pure code only, and
+    `parse::check_one` is its only reader. `page_cache::unlock` is the drop of its guard."""
+    graph = callees(bodies)
+    _, linked = linked_declarations()
+    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    # Trait dictionaries are passed, not called; a call into one is a method on a dictionary parameter, refused below.
+    dictionary = {name for name, body in bodies.items() if body.partition(":=")[2].lstrip().startswith("{")}
+    closure, stack = set(), ["nbe.Store.size"]
+    while stack:
+        name = stack.pop()
+        if name in closure or name in dictionary:
+            continue
+        closure.add(name)
+        stack.extend(graph[name])
+    for name in sorted(closure):
+        body = bodies[name].partition(":=")[2]
+        if methods := re.findall(r"(?<![\w.])\w+Inst\d*\.\w+", body):
+            raise ValueError(f"Store::size calls the dictionary methods {methods} in {name}")
+        for symbol in set(token.findall(body)) - dictionary:
+            if symbol in BOUNDARIES or (symbol in REFUSED and symbol not in CAPACITY):
+                raise ValueError(f"Store::size reaches the site symbol {symbol} through {name}")
+            if linked.get(symbol, ("",))[0] == "axiom" and symbol not in LAYOUT:
+                raise ValueError(f"Store::size reaches the opaque symbol {symbol} through {name}")
+    readers = sorted(name for name, called in graph.items() if "nbe.Store.size" in called)
+    if readers != ["parse.check_one"]:
+        raise ValueError(f"Store::size has readers besides parse::check_one: {readers}")
+    unlock = " ".join(bodies["storage.page_cache.unlock"].partition(":=")[2].split())
+    if unlock != "do core.mem.drop guard" or "(guard : std.sync.poison.mutex.MutexGuard" not in bodies["storage.page_cache.unlock"]:
+        raise ValueError(f"page_cache::unlock is not the drop of its guard: {unlock}")
+
 def instructions(bodies):
+    check_site_functions(bodies)
     with (ROOT / "inventory/m1-callsites.tsv").open() as f:
         edges = {(r["target"], r["caller"]) for r in csv.DictReader(f, delimiter="\t")}
     sites = []
