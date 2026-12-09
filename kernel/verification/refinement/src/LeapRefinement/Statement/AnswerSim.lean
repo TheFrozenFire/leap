@@ -148,6 +148,36 @@ theorem queryAnswerHolds_defEq_of_model {es : List Entry} {P : Pred} (hP : P.row
     (by rw [← peelBinders_eq_model]; exact hpeel₂) e₁ e₂ T ((reads_iff_model hnd).mp hr₁)
     ((reads_iff_model hnd).mp hr₂) ht₁ ht₂
 
+/-- A successful query step flushes and establishes `Answers` at the flushed entries. -/
+theorem step_query_answer {k k' : K} {q a} (h : Step k (.query q) (.answer a) k') :
+    k' = k.flushed ∧ Answers k.flushed.entries q a := by
+  cases h with
+  | query _ _ hA => exact ⟨rfl, hA⟩
+
+/-- When every declaration is settled, `settledCount` is the full length. -/
+theorem settledCount_of_all {l : List (Decl × Bool)} (h : ∀ p ∈ l, p.2 = true) :
+    settledCount l = l.length := by
+  unfold settledCount
+  induction l with
+  | nil => rfl
+  | cons x l ih =>
+    rw [List.takeWhile_cons_of_pos (by simpa using h x List.mem_cons_self)]
+    simp [ih (fun p hp => h p (List.mem_cons_of_mem _ hp))]
+
+/-- After a successful query step with every declaration settled, the `Pred` at the settled index
+denotes the full post-state and the answer holds there. -/
+theorem query_pred_rows {k k' : K} {q a} {st' : AcceptedState} {tids' : List TokenId}
+    {chain' : List Pred} (hs : Step k (.query q) (.answer a) k')
+    (hall : ∀ p ∈ st'.decls, p.2 = true) (hchain : PredChain k'.entries chain')
+    (hsync : AcceptedSync k' tids' st') (hm : settledCount st'.decls < chain'.length) :
+    (chain'[settledCount st'.decls]'hm).rows = logical k'.entries ∧ Answers k'.entries q a := by
+  obtain ⟨rfl, hA⟩ := step_query_answer hs
+  refine ⟨?_, hA⟩
+  rw [hchain.rowsAt, List.take_of_length_le]
+  have hlen := congrArg List.length hsync.declsEq
+  simp only [List.length_map] at hlen
+  rw [settledCount_of_all hall, hlen]
+
 /-- For any transcript event `ev` simulated by `ModelEventSim`, `QueryAnswerHolds` holds at the
 post-state's `Pred` `(chain (j + 1) ev.input)[m]`.
 Proof idea: non-query / error events are `True`; `Ok` query events step via `Step.query`, so
@@ -168,7 +198,64 @@ theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → Meaning} {ii
       have h2 := hchain.lenEq
       omega
     QueryAnswerHolds (chain'[m]'hm).E (Roles.ofModel (chain'[m]'hm).ρ) (ms (j + 1) iid) ev := by
-  sorry
+  intro m hm
+  obtain ⟨c, ret⟩ := ev
+  cases c with
+  | whnfUnder iid' rawPs e n =>
+    cases ret with
+    | Err _ => exact trivial
+    | Ok res =>
+      simp only [Event.input, Call.targetInput, Option.getD_some] at hinput
+      subst hinput
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hs, -⟩ := hsim
+      have hall : ∀ p ∈ st'.decls, p.2 = true := by
+        subst hst'
+        intro p hp
+        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+          List.mem_map] at hp
+        obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
+        rfl
+      obtain ⟨hrows, hA⟩ := query_pred_rows hs hall hchain hsync hm
+      exact queryAnswerHolds_whnf_of_model hrows hps h₁ h₂ hA
+  | inferUnder iid' rawPs e n =>
+    cases ret with
+    | Err _ => exact trivial
+    | Ok res =>
+      simp only [Event.input, Call.targetInput, Option.getD_some] at hinput
+      subst hinput
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hs, -⟩ := hsim
+      have hall : ∀ p ∈ st'.decls, p.2 = true := by
+        subst hst'
+        intro p hp
+        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+          List.mem_map] at hp
+        obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
+        rfl
+      obtain ⟨hrows, hA⟩ := query_pred_rows hs hall hchain hsync hm
+      exact queryAnswerHolds_infer_of_model hrows hps h₁ h₂ hA
+  | defEqUnder iid' rawPs a b n =>
+    cases ret with
+    | Err _ => exact trivial
+    | Ok flag =>
+      cases flag with
+      | false => exact trivial
+      | true =>
+        simp only [Event.input, Call.targetInput, Option.getD_some] at hinput
+        subst hinput
+        simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+        obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hs, -⟩ := hsim
+        have hall : ∀ p ∈ st'.decls, p.2 = true := by
+          subst hst'
+          intro p hp
+          simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+            List.mem_map] at hp
+          obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
+          rfl
+        obtain ⟨hrows, hA⟩ := query_pred_rows hs hall hchain hsync hm
+        exact queryAnswerHolds_defEq_of_model hrows hps h₁ h₂ hA
+  | _ => exact trivial
 
 /-! ### Row inspections (`getDecl`) at any later `i` via `RowReadsT` -/
 
