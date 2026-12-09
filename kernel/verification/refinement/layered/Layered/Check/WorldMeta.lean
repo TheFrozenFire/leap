@@ -193,7 +193,7 @@ theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t.
     {vw : nbe.View} {e : U32} {m : scope_backend.Meta} (hvw : nbe.Engine.view en = ok vw)
     (hm : nbe.View.impl.meta vw e = ok m) :
     arenaCell en.t.scope.«meta» e.val = some m ∧
-      ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw ∧ MetaExact m raw := by
+      ∃ raw, RawTermDenotes (termCell en.t.scope) e raw ∧ MetaExact m raw := by
   unfold nbe.Engine.view at hvw
   cases Result.ok_injective hvw
   unfold nbe.View.impl.meta at hm
@@ -213,14 +213,14 @@ theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t.
       cases Result.ok_injective hm
       exact hmb _ _ ho'.symm
   refine ⟨hcell, ?_⟩
-  have hlt : e.val < arenaLen en.t.scope.nodes := by
+  have hlt : e.val < termLen en.t.scope := by
     rw [← hok.len]; exact arenaCell_some_lt hok.metasWF hcell
   obtain ⟨raw, hraw⟩ := hok.decodes e hlt
   exact ⟨raw, hraw, hok.exact e m raw hcell hraw⟩
 
 variable {en : nbe.Engine}
 
-theorem world_metaShortBound (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaShortBound (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -235,7 +235,7 @@ theorem world_metaShortBound (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e
   rw [h0] at hl
   exact avoids_of_raw hW hraw i (fun ho => by have := RawTerm.occurs_lt raw i ho; simp at hl; omega)
 
-theorem world_metaKeySupportClosed (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaKeySupportClosed (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -244,7 +244,7 @@ theorem world_metaKeySupportClosed (hW : ∀ (e : U32) x, arenaCell en.t.scope.n
   obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
   exact world_metaShortBound hW hok hmb vw e m m.short_bound hvw hm rfl (hex.closed.mp hks)
 
-theorem world_metaKeySupportMasked (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaKeySupportMasked (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -258,7 +258,7 @@ theorem world_metaKeySupportMasked (hW : ∀ (e : U32) x, arenaCell en.t.scope.n
     exact hav (avoids_of_raw hW hraw i hno)
   exact (hex.mask hsb hsob i).mpr hocc
 
-theorem world_metaMask (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaMask (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (bits : U64),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -271,7 +271,7 @@ theorem world_metaMask (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val =
   exact ⟨fun ho hav => not_occurs_of_avoids hW hav hraw ho,
     fun hav => by by_contra hno; exact hav (avoids_of_raw hW hraw i hno)⟩
 
-theorem world_metaShortBoundLe (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaShortBoundLe (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -298,15 +298,15 @@ private theorem view_free {vw : nbe.View} {e i : U32} (h : nbe.View.free vw e = 
   exact ⟨m, hm, (Result.ok_injective h).symm⟩
 
 /-- `metaHasFree`: `View.has_free` checks `meta.free > 0` directly in every engine state. -/
-theorem world_metaHasFree (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaHasFree (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
     (hnodeLt : ∀ (vw : nbe.View) (e : U32) (n : expr_ast.Node),
-      nbe.Engine.view en = ok vw → nbe.View.node vw e = ok n → e.val < arenaLen en.t.scope.nodes) :
+      nbe.Engine.view en = ok vw → nbe.View.node vw e = ok n → e.val < termLen en.t.scope) :
     ∀ (vw : nbe.View) (e : U32) (b : Bool),
       nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false →
       ((∃ m, nbe.View.impl.meta vw e = ok m) ∨ ∃ n, nbe.View.node vw e = ok n) → ¬ HasFree W e := by
   intro vw e b hvw hhf hb hread hfree
-  have hlt : e.val < arenaLen en.t.scope.nodes := by
+  have hlt : e.val < termLen en.t.scope := by
     rcases hread with ⟨m, hm⟩ | ⟨n, hn⟩
     · obtain ⟨hcell, _⟩ := view_meta_exact hok hmb hvw hm
       rw [← hok.len]
@@ -328,7 +328,7 @@ theorem world_metaHasFree (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.va
   rw [hok.free e m raw hcell hraw]
   exact hpos
 
-theorem world_metaHasFreeTrue (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaHasFreeTrue (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32),
       nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok true → HasFree W e := by
@@ -427,7 +427,7 @@ theorem mono_of_raw {levels : Nat → Option level_ast.Univ}
   | natLit hc => intro _ _; exact .nat (hW _ _ hc)
   | strLit hc => intro _ _; exact .str (hW _ _ hc)
 
-theorem world_metaPolymorphic (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
+theorem world_metaPolymorphic (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
     (hlv : ∀ l u, LvlEval (arenaCell en.t.u.levels) l u → W.level l = some u)
     (hsrc : ∀ (l : U32) x, arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x) :

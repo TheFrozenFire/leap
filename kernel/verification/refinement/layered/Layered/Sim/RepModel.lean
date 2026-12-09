@@ -1,5 +1,6 @@
 import Model.Step
 import Layered.Session.Reach
+import LeapRefinement.Terms.Store
 
 /-!
 # Milestone 2 model-coupling clauses: `Denotes*`, `RepRows`, `RepMarksModel`, `RepJobsModel`
@@ -44,44 +45,44 @@ inductive DenotesLevel (s : parse.Input) : U32 → ULevel → Prop where
       DenotesLevel s a u → DenotesLevel s b v →
       DenotesLevel s l (.imax u v)
 
-/-- Handle `e` denotes `tm : Model.Term` in `s.t.scope.nodes`, `s.t.u.levels`, and
+/-- Handle `e` denotes `tm : Model.Term` in `s.t.scope`, `s.t.u.levels`, and
 `s.env.name_keys`. -/
 inductive DenotesTerm (s : parse.Input) : U32 → Term → Prop where
   | bound {e i} :
-      arenaCell s.t.scope.nodes e.val = some (.Bound i) → DenotesTerm s e (.bound i.val)
+      termCell s.t.scope e.val = some (.Bound i) → DenotesTerm s e (.bound i.val)
   | free {e v} :
-      arenaCell s.t.scope.nodes e.val = some (.Free v) → DenotesTerm s e (.free v.val)
+      termCell s.t.scope e.val = some (.Free v) → DenotesTerm s e (.free v.val)
   | sort {e l u} :
-      arenaCell s.t.scope.nodes e.val = some (.«Sort» l) → DenotesLevel s l u →
+      termCell s.t.scope e.val = some (.«Sort» l) → DenotesLevel s l u →
       DenotesTerm s e (.sort u)
   | const {e n us nm ls} :
-      arenaCell s.t.scope.nodes e.val = some (.Const n us) →
+      termCell s.t.scope e.val = some (.Const n us) →
       DenotesName s n nm → List.Forall₂ (DenotesLevel s) (UniverseArgs.toList us) ls →
       DenotesTerm s e (.const nm ls)
   | app {e f a tf ta} :
-      arenaCell s.t.scope.nodes e.val = some (.App f a) →
+      termCell s.t.scope e.val = some (.App f a) →
       DenotesTerm s f tf → DenotesTerm s a ta →
       DenotesTerm s e (.app tf ta)
   | lam {e t b tt tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Lam t b) →
+      termCell s.t.scope e.val = some (.Lam t b) →
       DenotesTerm s t tt → DenotesTerm s b tb →
       DenotesTerm s e (.lam tt tb)
   | pi {e t b tt tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Pi t b) →
+      termCell s.t.scope e.val = some (.Pi t b) →
       DenotesTerm s t tt → DenotesTerm s b tb →
       DenotesTerm s e (.pi tt tb)
   | letE {e t v b tt tv tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Let t v b) →
+      termCell s.t.scope e.val = some (.Let t v b) →
       DenotesTerm s t tt → DenotesTerm s v tv → DenotesTerm s b tb →
       DenotesTerm s e (.letE tt tv tb)
   | proj {e n i a nm ta} :
-      arenaCell s.t.scope.nodes e.val = some (.Proj n i a) →
+      termCell s.t.scope e.val = some (.Proj n i a) →
       DenotesName s n nm → DenotesTerm s a ta →
       DenotesTerm s e (.proj nm i.val ta)
   | natLit {e n} :
-      arenaCell s.t.scope.nodes e.val = some (.Nat n) → DenotesTerm s e (.natLit n.val)
+      termCell s.t.scope e.val = some (.Nat n) → DenotesTerm s e (.natLit n.val)
   | strLit {e str} :
-      arenaCell s.t.scope.nodes e.val = some (.Str str) → DenotesTerm s e (.strLit str)
+      termCell s.t.scope e.val = some (.Str str) → DenotesTerm s e (.strLit str)
 
 def hintsOfRaw : env.Hints → Hints
   | .Opaque => .opaque
@@ -136,15 +137,14 @@ structure DenotesRow (s : parse.Input) (raw : env.Decl) (r : Row) : Prop where
   unsafeEq : raw.unsafe_ = r.unsafeFlag
   partialEq : raw.«partial» = r.partialFlag
 
-/-- Every occupied cell of the term store of `t₀` keeps its value in `t`. -/
+/-- Every occupied cell of the seven term arenas of `t₀` keeps its value in `t`. -/
 def TermCellsExtend (t₀ t : term.Terms) : Prop :=
-  Leap.Refinement.Terms.ArenaExtends t₀.scope.nodes t.scope.nodes ∧
-    Leap.Refinement.Terms.ArenaExtends t₀.scope.«meta» t.scope.«meta»
+  Leap.Refinement.Terms.TermArenasExtend t₀.scope t.scope
 
 theorem TermCellsExtend.node {t₀ t : term.Terms} (h : TermCellsExtend t₀ t) {i : Nat}
-    {x : expr_ast.Node} (hx : arenaCell t₀.scope.nodes i = some x) :
-    arenaCell t.scope.nodes i = some x :=
-  h.1 i x hx
+    {x : expr_ast.Node} (hx : termCell t₀.scope i = some x) :
+    termCell t.scope i = some x :=
+  h.cells i x hx
 
 /-- Term and name arenas of `s₀` are prefixes of `s`'s, and every occupied cell of those arenas in
 `s₀` keeps its value in `s`. -/
@@ -184,29 +184,29 @@ def isConstructorKind : env.Kind → Prop
 /-- Name handle `m` occurs as a `Const` head or `Proj` owner in the term tree at `e` in `t`. -/
 inductive MentionsName (t : term.Terms) : U32 → U32 → Prop where
   | const {e n us} :
-      arenaCell t.scope.nodes e.val = some (.Const n us) → MentionsName t e n
+      termCell t.scope e.val = some (.Const n us) → MentionsName t e n
   | appL {e f a m} :
-      arenaCell t.scope.nodes e.val = some (.App f a) → MentionsName t f m → MentionsName t e m
+      termCell t.scope e.val = some (.App f a) → MentionsName t f m → MentionsName t e m
   | appR {e f a m} :
-      arenaCell t.scope.nodes e.val = some (.App f a) → MentionsName t a m → MentionsName t e m
+      termCell t.scope e.val = some (.App f a) → MentionsName t a m → MentionsName t e m
   | lamT {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Lam ty b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Lam ty b) → MentionsName t ty m → MentionsName t e m
   | lamB {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Lam ty b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Lam ty b) → MentionsName t b m → MentionsName t e m
   | piT {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Pi ty b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Pi ty b) → MentionsName t ty m → MentionsName t e m
   | piB {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Pi ty b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Pi ty b) → MentionsName t b m → MentionsName t e m
   | letT {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t ty m → MentionsName t e m
   | letV {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t v m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t v m → MentionsName t e m
   | letB {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t b m → MentionsName t e m
   | projOwner {e n i a} :
-      arenaCell t.scope.nodes e.val = some (.Proj n i a) → MentionsName t e n
+      termCell t.scope e.val = some (.Proj n i a) → MentionsName t e n
   | projArg {e n i a m} :
-      arenaCell t.scope.nodes e.val = some (.Proj n i a) → MentionsName t a m → MentionsName t e m
+      termCell t.scope e.val = some (.Proj n i a) → MentionsName t a m → MentionsName t e m
 
 /-- The types of installed safe formers and constructors mention only installed safe rows. -/
 def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
@@ -537,7 +537,7 @@ theorem DenotesLevel.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
 `DenotesLevel.mono`. -/
 theorem DenotesTerm.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e : U32} {t : Term} (h : DenotesTerm s₀ e t) : DenotesTerm s e t := by
-  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  have hc := fun i x (h : termCell s₀.t.scope i = some x) => hext.2.2.1.node h
   induction h with
   | bound he => exact .bound (hc _ _ he)
   | free he => exact .free (hc _ _ he)
@@ -587,11 +587,11 @@ theorem DenotesRow.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
 /-- For any handle `e` that already denotes a `Term` in `s₀`, `MentionsName` is unchanged by
 arena extension `ArenasExtend s₀ s`.
 Proof idea: structural induction on `hden : DenotesTerm s₀ e tm`, using `TermsPrefix` to equate
-every cell lookup in `s.t.scope.nodes` with `s₀.t.scope.nodes`. -/
+every cell lookup in `s.t.scope` with `s₀.t.scope`. -/
 theorem MentionsName.iff_of_denotes_mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e m : U32} {tm : Term} (hden : DenotesTerm s₀ e tm) :
     MentionsName s.t e m ↔ MentionsName s₀.t e m := by
-  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  have hc := fun i x (h : termCell s₀.t.scope i = some x) => hext.2.2.1.node h
   constructor
   · intro hm
     induction hden generalizing m with
