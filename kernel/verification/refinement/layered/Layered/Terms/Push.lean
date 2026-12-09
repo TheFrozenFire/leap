@@ -324,6 +324,189 @@ theorem slice_index_usize_val {α : Type} {sl : Slice α} {i : Usize} {x : α}
     cases Result.ok_injective h
     simpa using hy
 
+open Lean Elab Tactic Meta in
+/-- For each recorded step of an unwound store write, add the arithmetic it fixes: an arena length
+read off `TermStoreWF`, the `next_index` and `try_from` results, and the value of a `u32`
+comparison. -/
+elab "gather_store_facts " hwf:ident : tactic => withMainContext do
+  for ld in (← getLCtx) do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    let hs ← Term.exprToSyntax (mkFVar ld.fvarId)
+    if let some (_, lhs, _) := ty.eq? then
+      let some f := lhs.consumeMData.getAppFn.constName? | continue
+      if f == ``Kernel.verified_arena.Arena.len then
+        for fld in [`packed, `extra, `level_args, `wide_masks, `nats, `strs] do
+          let wf := mkIdent (hwf.getId ++ fld)
+          evalTactic (← `(tactic| try have := Leap.Refinement.Terms.arena_len_spec $wf $hs))
+      else if f == ``Kernel.scope_backend.next_index then
+        evalTactic (← `(tactic| try have := next_index_some $hs))
+      else if f == ``core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from then
+        evalTactic (← `(tactic| try have := try_from_ok $hs))
+      else if f == ``Kernel.scope_backend.WIDE_BIT then
+        evalTactic (← `(tactic| try have := Result.ok_injective (wide_bit_eq.symm.trans $hs)))
+      else if f == ``Aeneas.Std.lift then
+        evalTactic (← `(tactic| try have := Result.ok_injective $hs))
+
+theorem ite_ok {α : Type} {c : Prop} [Decidable c] {x y : Result α} {r : α}
+    (h : (if c then x else y) = ok r) : (c ∧ x = ok r) ∨ (¬ c ∧ y = ok r) := by
+  by_cases hc : c
+  · exact .inl ⟨hc, by rwa [if_pos hc] at h⟩
+  · exact .inr ⟨hc, by rwa [if_neg hc] at h⟩
+
+theorem bind_ite_ok {α β : Type} {c : Prop} [Decidable c] {x y : Result α} {f : α → Result β} {r : β}
+    (h : Aeneas.Std.bind (if c then x else y) f = ok r) :
+    (c ∧ Aeneas.Std.bind x f = ok r) ∨ (¬ c ∧ Aeneas.Std.bind y f = ok r) := by
+  by_cases hc : c
+  · exact .inl ⟨hc, by rwa [if_pos hc] at h⟩
+  · exact .inr ⟨hc, by rwa [if_neg hc] at h⟩
+
+open Lean Elab Tactic Meta in
+/-- Split `h : (if c then x else y) = ok r` or `h : (do let v ← if c then x else y; f v) = ok r` by
+`c`, keeping the branch equation in `h`. -/
+elab "ite_step " h:ident : tactic => withMainContext do
+  let ty ← instantiateMVars (← getLocalDeclFromUserName h.getId).type
+  let some (_, lhs, _) := ty.eq? | throwError "ite_step: not an equation"
+  let lhs := lhs.consumeMData
+  if lhs.isAppOf ``ite then
+    evalTactic (← `(tactic| rcases ite_ok $h:ident with ⟨_, $h:ident⟩ | ⟨_, $h:ident⟩))
+  else if (lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind) &&
+      ((lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData.isAppOf ``ite ||
+        (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData.isAppOf ``dite) then
+    let x := (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData
+    let xty ← whnfR (← inferType x)
+    let carries := (xty.find? fun e => e.isConstOf ``Kernel.scope_backend.Storage || e.isConstOf ``Sum).isSome
+    if carries && x.isAppOf ``ite then
+      evalTactic (← `(tactic| rcases bind_ite_ok $h:ident with ⟨_, $h:ident⟩ | ⟨_, $h:ident⟩))
+    else if carries then
+      throwError "ite_step: dependent branch"
+    else
+      let v := mkIdent (← mkFreshUserName `v)
+      let hv := mkIdent (← mkFreshUserName `hv)
+      evalTactic (← `(tactic| obtain ⟨$v, $hv, $h:ident⟩ := bind_eq_ok $h:ident))
+  else throwError "ite_step: no branch"
+
+/-- `unwind`, splitting each `if` by its condition instead of by `split`. -/
+macro "wind " h:ident : tactic => `(tactic| repeat' (first | ite_step $h:ident | unwind_step $h:ident))
+
+/-- A write that returns a handle commits a packed cell reading a node `NodeSame` to `node`; any
+other return leaves the store alone. -/
+def PushResult (sc : scope_backend.Storage) (node : expr_ast.Node) :
+    Option (Option U32) × scope_backend.Storage → Prop
+  | (some (some i), s') => TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧
+      termLen s' = termLen sc + 1 ∧ i.val = termLen sc
+  | (_, s') => s' = sc
+
+theorem u32_wide_sub_one : U32.wrapping_sub 2147483648#u32 1#u32 = 2147483647#u32 := by rfl
+
+theorem u32_wide_low_val : (2147483647#u32 : U32).val = 2147483647 := rfl
+
+/-- `commit_packed` stated with the returned handle's position, in the shape a returning path
+proves. -/
+theorem commit_packed' {sc S : scope_backend.Storage} {pn : scope_backend.PackedNode}
+    {node : expr_ast.Node} {val : U32}
+    (hwf : TermStoreWF sc) (hval : val.val = arenaLen sc.packed) (hroom : arenaLen sc.packed < U32.max)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
+    (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
+    (hstrs : SideStep sc.strs S.strs)
+    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+      arenaLen S.level_args < 2 ^ 31)
+    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+      arenaLen S.wide_masks < 2 ^ 31)
+    (hfree : S.free_bounds = sc.free_bounds)
+    (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    TermStoreWF S ∧ TermArenasExtend sc S ∧ Found S node val ∧ termLen S = termLen sc + 1 ∧
+      val.val = termLen sc := by
+  have hk := commit_packed hwf hval hroom hpush hextra hnats hstrs hlevels hwide hfree hdec
+  exact ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2, by simp only [termLen]; exact hval⟩
+
+/-- A committing path that records a free bound afterwards: `record_free_bound` leaves the arenas. -/
+theorem commit_packed_rec {sc S S' : scope_backend.Storage} {pn : scope_backend.PackedNode}
+    {node : expr_ast.Node} {val idx free : U32}
+    (hrec : scope_backend.Storage.record_free_bound S idx free = ok S')
+    (hwf : TermStoreWF sc) (hval : val.val = arenaLen sc.packed) (hroom : arenaLen sc.packed < U32.max)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
+    (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
+    (hstrs : SideStep sc.strs S.strs)
+    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+      arenaLen S.level_args < 2 ^ 31)
+    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+      arenaLen S.wide_masks < 2 ^ 31)
+    (hfree : S.free_bounds = sc.free_bounds)
+    (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    TermStoreWF S' ∧ TermArenasExtend sc S' ∧ Found S' node val ∧ termLen S' = termLen sc + 1 ∧
+      val.val = termLen sc := by
+  obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas hrec
+  have hk := arenas_transfer hp he hl hw hn hs hf
+    (commit_packed hwf hval hroom hpush hextra hnats hstrs hlevels hwide hfree hdec)
+  exact ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2, by simp only [termLen]; exact hval⟩
+
+/-- Close a returning path of an unwound inline write: a refused path left the store alone, and a
+committing path wrote its side arenas and then the packed cell (and possibly a free bound). -/
+macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
+  have hc := Result.ok_injective $h
+  subst hc
+  first
+  | (simp only [PushResult]; done)
+  | (simp only [PushResult]
+     gather_store_facts $hwf
+     have hx := ($hwf).extraLe; have hn := ($hwf).natsLe; have hs := ($hwf).strsLe
+     have hu := u32_max_le_usize_max
+     have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+     first
+     | exact commit_packed' $hwf (by omega) (by omega) (by assumption)
+          (by first | exact .same ($hwf).extra | exact (SideStep.push ($hwf).extra (by omega) (by assumption)).1)
+          (by first | exact .same ($hwf).nats | exact (SideStep.push ($hwf).nats (by omega) (by assumption)).1)
+          (by first | exact .same ($hwf).strs | exact (SideStep.push ($hwf).strs (by omega) (by assumption)).1)
+          (by exact ⟨($hwf).level_args, .refl _, ($hwf).levelArgsBound⟩)
+          (by first
+            | exact ⟨($hwf).wide_masks, .refl _, ($hwf).wideMasksBound⟩
+            | (subst_vars
+               simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
+               obtain ⟨st, -, hl⟩ := SideStep.push ($hwf).wide_masks (by omega) (by assumption)
+               exact ⟨st.wf, st.ext, by simp at *; omega⟩))
+          (by rfl) (by $dec)
+     | exact commit_packed_rec (by assumption) $hwf (by omega) (by omega) (by assumption)
+          (by first | exact .same ($hwf).extra | exact (SideStep.push ($hwf).extra (by omega) (by assumption)).1)
+          (by first | exact .same ($hwf).nats | exact (SideStep.push ($hwf).nats (by omega) (by assumption)).1)
+          (by first | exact .same ($hwf).strs | exact (SideStep.push ($hwf).strs (by omega) (by assumption)).1)
+          (by exact ⟨($hwf).level_args, .refl _, ($hwf).levelArgsBound⟩)
+          (by first
+            | exact ⟨($hwf).wide_masks, .refl _, ($hwf).wideMasksBound⟩
+            | (subst_vars
+               simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
+               obtain ⟨st, -, hl⟩ := SideStep.push ($hwf).wide_masks (by omega) (by assumption)
+               exact ⟨st.wf, st.ext, by simp at *; omega⟩))
+          (by rfl) (by $dec))))
+
+set_option maxHeartbeats 8000000 in
+-- the inline binary write has some forty returning paths, each closed by the same commit argument
+/-- `push_binary_inline` (`scope_backend.rs`): an `App`/`Lam`/`Pi` cell written inline reads the
+node its kind, `a` and `b` describe. -/
+theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {node : expr_ast.Node} {r : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc)
+    (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
+    (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok r) : PushResult sc node r := by
+  unfold scope_backend.Storage.push_binary_inline at h
+  unwind h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inl t =>
+    unwind h
+    all_goals inline_close hwf h (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    rcases ite_ok hst with ⟨-, hst⟩ | ⟨-, hst⟩
+    · unwind hst
+      all_goals cases Result.ok_injective hst
+    · wind hst
+      all_goals try (cases Result.ok_injective hst; done)
+      all_goals
+        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
+        inline_close hwf hst2 (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
+
 /-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
 a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
 theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node}
