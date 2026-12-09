@@ -4,13 +4,13 @@ import Layered.Check.Unwind
 import Layered.Check.NodeMemo
 
 /-!
-# Install-Time Dependency Checks (`parse.rs:1631-1825`)
+# Install-Time Dependency Checks (`parse.rs:2352-2476`)
 
 While reading a stream, `install` checks that every constant a declaration's type and value mention is
-declared and visible: `check_dependencies_for` walks the term, marks each node it has checked in
-`dep_graph.owner`, and stops at nodes already marked. A marked node's constants, and those of every
-node below it, are declared. This is the footprint property the stream's assembly needs: each row
-mentions only rows installed before it.
+declared and visible: `check_dependencies` walks the term, marks each node it has checked (in the
+stream memo's `deps_ok` bits when recording, in the plain `dependencies` table otherwise), and stops at
+nodes already marked. A marked node's constants, and those of every node below it, are declared. This
+is the footprint property the stream's assembly needs: each row mentions only rows installed before it.
 -/
 
 set_option autoImplicit false
@@ -30,43 +30,10 @@ def MarksBound (nodes : Nat → Option expr_ast.Node) (M M' : U32 → Prop) (tod
   ∀ P : U32 → Prop, (∀ u x, P u → nodes u.val = some x → ∀ c ∈ nodeChildren x, P c) → (∀ u ∈ todo, P u) →
     ∀ u, M' u → M u ∨ P u
 
-/-- A node the dependency walk has checked. -/
-def Marked (owner : alloc.vec.Vec U32) (u : U32) : Prop :=
-  ∃ o, owner.val[u.val]? = some o ∧ o ≠ core.num.U32.MAX
-
-/-- Every checked node is a node of the arena, names only declared constants, and each of its children is
-checked, pending in the worklist `todo`, or names no constant at or below it. -/
-def LocalClosed (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (owner : alloc.vec.Vec U32)
-    (todo : List U32) : Prop :=
-  (∀ u x, Marked owner u → nodes u.val = some x →
-    (∀ n ∈ nodeConsts x, Declared inp n) ∧
-    ∀ c ∈ nodeChildren x, Marked owner c ∨ c ∈ todo ∨ ∀ n, ¬ ConstReach nodes c n) ∧
-  ∀ u, Marked owner u → ∃ x, nodes u.val = some x
-
-/-- With nothing pending, a checked node names only declared constants at and below it. -/
-theorem LocalClosed.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {owner : alloc.vec.Vec U32}
-    (h : LocalClosed inp nodes owner []) {u n : U32} (hr : ConstReach nodes u n) :
-    Marked owner u → Declared inp n := by
-  induction hr with
-  | here hx hn => exact fun hm => (h.1 _ _ hm hx).1 _ hn
-  | child hx hc _ ih =>
-    intro hm
-    rcases (h.1 _ _ hm hx).2 _ hc with hm' | hm' | hm'
-    · exact ih hm'
-    · cases hm'
-    · exact absurd ‹ConstReach _ _ _› (hm' _)
-
-#print axioms LocalClosed.reach
-
-
 theorem declared_congr {inp inp' : parse.Input} (hv : inp'.views = inp.views) (he : inp'.env = inp.env)
     {n : U32} : Declared inp' n ↔ Declared inp n := by
   unfold Declared parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
   rw [hv, he]
-
-theorem record_edge_owner {g g' : parse.DepGraph} {dep user : U32}
-    (h : parse.DepGraph.record_edge g dep user = ok g') : g'.owner = g.owner := by
-  sorry
 
 theorem string_literal_support_package {self self1 : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = ok (r, self1)) :
@@ -86,121 +53,6 @@ theorem string_literal_support_package {self self1 : parse.Input} {r : core.resu
       · obtain ⟨_, -, h⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨self.string_package, rfl⟩
 
-theorem marked_set {owner owner' : alloc.vec.Vec U32} {e : U32} {v : U32} (hv : v ≠ core.num.U32.MAX)
-    (hlen : e.val < owner.val.length) (h : owner'.val = owner.val.set e.val v) {u : U32} :
-    Marked owner' u ↔ u = e ∨ Marked owner u := by
-  unfold Marked
-  rw [h]
-  by_cases hu : u = e
-  · subst hu
-    simp only [List.getElem?_set_self hlen, Option.some.injEq, true_or, iff_true]
-    exact ⟨v, rfl, hv⟩
-  · have hne : u.val ≠ e.val := fun he => hu (UScalar.eq_of_val_eq he)
-    rw [List.getElem?_set_ne (Ne.symm hne)]
-    simp [hu]
-
-/-- One step of the walk keeps `LocalClosed`: the popped node either keeps its mark (or names no
-constant), or gets marked with its constants declared and its children pushed. -/
-theorem localClosed_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node}
-    {owner owner' : alloc.vec.Vec U32} {todo1 todo' : List U32} {e : U32} {G : List U32}
-    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n)
-    (hlc : LocalClosed inp nodes owner (todo1 ++ [e]))
-    (hG : ∀ g ∈ G, Marked owner g ∨ g ∈ todo1 ++ [e] ∨ ∀ n, ¬ ConstReach nodes g n)
-    (hstep : (owner' = owner ∧ todo' = todo1 ∧ (Marked owner e ∨ ∀ n, ¬ ConstReach nodes e n)) ∨
-      (∃ v, v ≠ core.num.U32.MAX ∧ e.val < owner.val.length ∧ owner'.val = owner.val.set e.val v ∧
-        ∃ x, nodes e.val = some x ∧ (Marked owner e ∨ ∀ n ∈ nodeConsts x, Declared inp n) ∧
-          todo' = todo1 ++ nodeChildren x)) :
-    LocalClosed inp' nodes owner' todo' ∧
-      ∀ g ∈ G, Marked owner' g ∨ g ∈ todo' ∨ ∀ n, ¬ ConstReach nodes g n := by
-  rcases hstep with ⟨rfl, rfl, he⟩ | ⟨v, hv, hlen, hset, x, hx, hcon, rfl⟩
-  · refine ⟨⟨fun u y hm hy => ?_, hlc.2⟩, fun g hg => ?_⟩
-    · obtain ⟨h1, h2⟩ := hlc.1 u y hm hy
-      refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
-      rcases h2 c hc with h | h | h
-      · exact .inl h
-      · rcases List.mem_append.mp h with h | h
-        · exact .inr (.inl h)
-        · simp only [List.mem_singleton] at h; subst h
-          rcases he with he | he
-          · exact .inl he
-          · exact .inr (.inr he)
-      · exact .inr (.inr h)
-    · rcases hG g hg with h | h | h
-      · exact .inl h
-      · rcases List.mem_append.mp h with h | h
-        · exact .inr (.inl h)
-        · simp only [List.mem_singleton] at h; subst h
-          rcases he with he | he
-          · exact .inl he
-          · exact .inr (.inr he)
-      · exact .inr (.inr h)
-  · have hmk := fun u => marked_set (owner := owner) (owner' := owner') hv hlen hset (u := u)
-    refine ⟨⟨fun u y hm hy => ?_, fun u hm => ?_⟩, fun g hg => ?_⟩
-    · rcases (hmk u).mp hm with rfl | hm0
-      · rw [hx] at hy; cases hy
-        refine ⟨fun n hn => (hdecl n).mpr ?_, fun c hc => .inr (.inl (List.mem_append_right _ hc))⟩
-        rcases hcon with hcon | hcon
-        · exact (hlc.1 _ _ hcon hx).1 n hn
-        · exact hcon n hn
-      · obtain ⟨h1, h2⟩ := hlc.1 u y hm0 hy
-        refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
-        rcases h2 c hc with h | h | h
-        · exact .inl ((hmk c).mpr (.inr h))
-        · rcases List.mem_append.mp h with h | h
-          · exact .inr (.inl (List.mem_append_left _ h))
-          · simp only [List.mem_singleton] at h; subst h
-            exact .inl ((hmk _).mpr (.inl rfl))
-        · exact .inr (.inr h)
-    · rcases (hmk u).mp hm with rfl | hm0
-      · exact ⟨x, hx⟩
-      · exact hlc.2 u hm0
-    · rcases hG g hg with h | h | h
-      · exact .inl ((hmk g).mpr (.inr h))
-      · rcases List.mem_append.mp h with h | h
-        · exact .inr (.inl (List.mem_append_left _ h))
-        · simp only [List.mem_singleton] at h; subst h
-          exact .inl ((hmk _).mpr (.inl rfl))
-      · exact .inr (.inr h)
-
-#print axioms localClosed_step
-
-
-private theorem owner_index {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = ok x) : v.val[i.val]? = some x := by
-  rw [alloc.vec.Vec.index_slice_index] at h
-  unfold alloc.vec.Vec.index_usize at h
-  cases hg : v.val[i.val]? with
-  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
-  | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
-
-private theorem owner_set {v : alloc.vec.Vec U32} {i : Usize} {x : U32} {back : U32 → alloc.vec.Vec U32}
-    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) v i = ok (x, back)) :
-    ∀ y, (back y).val = v.val.set i.val y := by
-  rw [alloc.vec.Vec.index_mut_slice_index] at h
-  unfold alloc.vec.Vec.index_mut_usize at h
-  obtain ⟨x0, hx0, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact fun z => alloc.vec.Vec.set_val_eq v i z
-
-theorem non_job_owner_ne {v : U32} (h : parse.NON_JOB_OWNER = ok v) : v ≠ core.num.U32.MAX := by
-  sorry
-
-theorem checked_unowned_ne {v : U32} (h : parse.CHECKED_UNOWNED = ok v) : v ≠ core.num.U32.MAX := by
-  intro he
-  subst he
-  unfold parse.CHECKED_UNOWNED at h
-  have := UScalar.sub_equiv core.num.U32.MAX 2#u32
-  rw [h] at this
-  simp at this
-
-/-- The queued index is below the reserved owner markers. -/
-theorem next_job_index_not_max {inp : parse.Input} {job : U32}
-    (h : parse.Input.next_job_index inp = ok job) : job ≠ core.num.U32.MAX := by
-  sorry
-
-#print axioms owner_set
-
-
 private theorem push_val {v v' : alloc.vec.Vec U32} {x : U32}
     (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
@@ -208,89 +60,6 @@ private theorem push_val {v v' : alloc.vec.Vec U32} {x : U32}
   split at h
   · cases Result.ok_injective h; simp
   · simp at h
-
-/-- The goal of the dependency walk over the worklist `todo` from `self`. -/
-abbrev DepWalkPost (self out : parse.Input) (G : List U32) : Prop :=
-  out.t = self.t ∧ out.env = self.env ∧ out.views = self.views ∧ out.recording_deps = self.recording_deps ∧
-    LocalClosed out (termCell self.t.scope) out.dep_graph.owner [] ∧
-    ∀ g ∈ G, Marked out.dep_graph.owner g ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) g n
-
-private theorem noConst_leaf {nodes : Nat → Option expr_ast.Node} {e : U32} {x : expr_ast.Node}
-    (hx : nodes e.val = some x) (hc : nodeConsts x = []) (hch : nodeChildren x = []) :
-    ∀ n, ¬ ConstReach nodes e n := by
-  intro n hr
-  cases hr with
-  | here hx' hn => rw [hx] at hx'; cases hx'; rw [hc] at hn; cases hn
-  | child hx' hc' _ => rw [hx] at hx'; cases hx'; rw [hch] at hc'; cases hc'
-
-/-- `check_dependencies_for`'s worklist loop (`parse.rs:1723-1825`): when it succeeds, every node it
-checked names only declared constants at and below it, and so does every node it started from. -/
-theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ core.num.U32.MAX) :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
-      parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope →
-      ∀ G : List U32, LocalClosed self (termCell self.t.scope) self.dep_graph.owner todo.val →
-      (∀ g ∈ G, Marked self.dep_graph.owner g ∨ g ∈ todo.val ∨
-        ∀ n, ¬ ConstReach (termCell self.t.scope) g n) →
-      DepWalkPost self out.2.1 G ∧
-        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
-          todo.val := by
-  sorry
-
-#print axioms dep_for_loop_ok
-
-
-/-- Growing the owner table with unchecked entries keeps which nodes are checked. -/
-theorem marked_resize {v v' : alloc.vec.Vec U32} {n : Usize} (hn : v.val.length ≤ n.val)
-    (h : alloc.vec.Vec.resize core.clone.CloneU32 v n core.num.U32.MAX = ok v') (u : U32) :
-    Marked v' u ↔ Marked v u := by
-  have hsp := alloc.vec.Vec.resize_spec core.clone.CloneU32 v n core.num.U32.MAX rfl
-  rw [h, WP.spec_ok] at hsp
-  unfold Marked
-  rw [hsp]
-  unfold List.resize
-  simp only [Nat.zero_le, ↓reduceIte]
-  constructor
-  · rintro ⟨o, ho, hne⟩
-    refine ⟨o, ?_, hne⟩
-    rcases Nat.lt_or_ge u.val (List.take n.val v.val).length with hu | hu
-    · rw [List.getElem?_append_left hu] at ho
-      rw [List.getElem?_take] at ho
-      split at ho
-      · exact ho
-      · cases ho
-    · rw [List.getElem?_append_right hu, List.getElem?_replicate] at ho
-      split at ho
-      · cases ho; exact absurd rfl hne
-      · cases ho
-  · rintro ⟨o, ho, hne⟩
-    refine ⟨o, ?_, hne⟩
-    have hu : u.val < v.val.length := (List.getElem?_eq_some_iff.mp ho).1
-    rw [List.getElem?_append_left (by simp; omega), List.getElem?_take, ite_eq_left_iff.mpr (fun hh => absurd (by omega) hh)]
-    exact ho
-
-theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {owner : alloc.vec.Vec U32}
-    {todo todo' : List U32} (h : LocalClosed inp nodes owner todo) (hs : ∀ c ∈ todo, c ∈ todo') :
-    LocalClosed inp nodes owner todo' :=
-  ⟨fun u x hm hx => ⟨(h.1 u x hm hx).1, fun c hc => ((h.1 u x hm hx).2 c hc).imp id (Or.imp (hs c) id)⟩, h.2⟩
-
-#print axioms marked_resize
-
-
-/-- `check_dependencies_for` (`parse.rs:1652-1675`): when it succeeds, every constant named at or below
-its root is declared, and the checked nodes stay closed. -/
-theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope)
-    (hlc : LocalClosed self (termCell self.t.scope) self.dep_graph.owner [])
-    (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self')) :
-    self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-      LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
-      (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
-      MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner) [root] := by
-  sorry
-
-#print axioms dep_for_ok
-
 
 /-! ### Without job recording -/
 
@@ -446,7 +215,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       TermStoreWF self.t.scope → P self todo.val := by
   sorry
 
-/-- `check_dependencies`' worklist loop (`parse.rs:1677-1721`): when it succeeds, every reached node
+/-- `check_dependencies`' worklist loop (`parse.rs:2430-2476`): when it succeeds, every reached node
 names only declared constants at and below it, and the nodes reached before stay reached. -/
 theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
@@ -528,61 +297,85 @@ theorem string_literal_support_deps {self self' : parse.Input}
   obtain ⟨b, rfl⟩ := string_literal_support_package h
   rfl
 
-theorem check_dependencies_for_loop_deps :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
-      parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res →
-      res.2.1.dependencies = self.dependencies := by
+/-! ### Recording mode -/
+
+/-- A node the recording walk has checked: its bit in the stream memo's `deps_ok` table is set. -/
+def MarkedS (sm : parse.StreamMemo) (u : U32) : Prop :=
+  ∃ w, sm.deps_ok.val[u.val / 64]? = some w ∧ w.val.testBit (u.val % 64) = true
+
+/-- Every checked node is pending in the worklist, or is a node of the arena that names only declared
+constants and has all its children checked. -/
+structure ClosedS (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Node) (sm : parse.StreamMemo)
+    (todo : List U32) : Prop where
+  closed : ∀ u x, MarkedS sm u → nodes u.val = some x →
+    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, declared n) ∧ ∀ c ∈ nodeChildren x, MarkedS sm c)
+  present : ∀ u, MarkedS sm u → u ∈ todo ∨ ∃ x, nodes u.val = some x
+
+/-- With nothing pending, a checked node names only declared constants at and below it. -/
+theorem ClosedS.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {sm : parse.StreamMemo}
+    (h : ClosedS declared nodes sm []) {u n : U32} (hr : ConstReach nodes u n) :
+    MarkedS sm u → declared n := by
+  induction hr with
+  | here hx hn =>
+    intro hm
+    rcases h.1 _ _ hm hx with hm' | hm'
+    · cases hm'
+    · exact hm'.1 _ hn
+  | child hx hc _ ih =>
+    intro hm
+    rcases h.1 _ _ hm hx with hm' | hm'
+    · cases hm'
+    · exact ih (hm'.2 _ hc)
+
+/-- `StreamMemo::deps_ok` (`parse.rs:297-302`) reads a node's bit. -/
+theorem deps_ok_iff {sm : parse.StreamMemo} {e : U32} {b : Bool}
+    (h : parse.StreamMemo.impl.deps_ok sm e = ok b) : b = true ↔ MarkedS sm e := by
   sorry
 
-theorem check_dependencies_for_loop_deps' {todo : alloc.vec.Vec U32} {self : parse.Input} {owner : U32} {job : Bool}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res) :
-    res.2.1.dependencies = self.dependencies := by
+/-- `StreamMemo::set_deps_ok` (`parse.rs:309-316`) sets a node's bit and keeps every other bit and the
+parameter table. -/
+theorem set_deps_ok_spec {sm sm' : parse.StreamMemo} {e : U32}
+    (h : parse.StreamMemo.set_deps_ok sm e = ok sm') :
+    (∀ u, MarkedS sm' u ↔ u = e ∨ MarkedS sm u) ∧ sm'.param_ok = sm.param_ok := by
   sorry
 
-/-- `check_dependencies_for` (`parse.rs:1741-1765`) writes only the owner table: the plain table stays. -/
-theorem check_dependencies_for_deps {self self' : parse.Input} {e owner : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_for self e owner = ok (r, self')) : self'.dependencies = self.dependencies := by
+/-- `StreamMemo::test_and_set_deps_ok` (`parse.rs:318-329`) answers a node's old bit, sets it, and keeps
+every other bit and the parameter table. -/
+theorem test_and_set_deps_ok_spec {sm sm' : parse.StreamMemo} {e : U32} {b : Bool}
+    (h : parse.StreamMemo.test_and_set_deps_ok sm e = ok (b, sm')) :
+    (b = true ↔ MarkedS sm e) ∧ (∀ u, MarkedS sm' u ↔ u = e ∨ MarkedS sm u) ∧
+      sm'.param_ok = sm.param_ok := by
   sorry
 
-theorem mark_dependency_dep_graph {self self' : parse.Input} {e : U32} {b : Bool}
-    (h : parse.Input.mark_dependency self e = ok (b, self')) : self'.dep_graph = self.dep_graph := by
+/-- `check_dependencies_monotonic`'s worklist loop (`parse.rs:2389-2428`): when it succeeds, every checked
+node names only declared constants at and below it, the nodes checked before stay checked, and it
+checks only nodes below its worklist. -/
+theorem depS_loop_ok :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
+      parse.Input.check_dependencies_monotonic_loop_loop todo self = ok out → out.1 = .Ok () →
+      TermStoreWF self.t.scope →
+      ClosedS (Declared self) (termCell self.t.scope) self.stream_memo todo.val →
+      out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
+        out.2.1.recording_deps = self.recording_deps ∧ out.2.1.dependencies = self.dependencies ∧
+        out.2.1.stream_memo.param_ok = self.stream_memo.param_ok ∧
+        ClosedS (Declared out.2.1) (termCell self.t.scope) out.2.1.stream_memo [] ∧
+        (∀ u, MarkedS self.stream_memo u → MarkedS out.2.1.stream_memo u) ∧
+        MarksBound (termCell self.t.scope) (MarkedS self.stream_memo) (MarkedS out.2.1.stream_memo)
+          todo.val := by
   sorry
 
-theorem string_literal_support_dep_graph {self self' : parse.Input}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  sorry
-
-theorem check_dependencies_loop_dep_graph :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
-      parse.Input.check_dependencies_loop_loop todo self = ok res → res.2.1.dep_graph = self.dep_graph := by
-  sorry
-
-theorem check_dependencies_loop_dep_graph' {todo : alloc.vec.Vec U32} {self : parse.Input}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_loop_loop todo self = ok res) : res.2.1.dep_graph = self.dep_graph := by
-  sorry
-
-/-- `check_dependencies` outside recording mode (`parse.rs:1719-1739`) leaves the dependency graph. -/
-theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hr : self.recording_deps = false)
-    (h : parse.Input.check_dependencies self e = ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  sorry
-
-/-- The dependency table in use is closed: the owner table when recording jobs, with the plain table empty, and the
-plain table otherwise. -/
+/-- The dependency table in use is closed: the stream memo's checked bits when recording, with the plain
+table empty, and the plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
-    LocalClosed inp (termCell inp.t.scope) inp.dep_graph.owner [] ∧ ∀ j, memoFlag inp.dependencies j = false
+    ClosedS (Declared inp) (termCell inp.t.scope) inp.stream_memo [] ∧ ∀ j, memoFlag inp.dependencies j = false
   else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies []
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=
-  if inp.recording_deps then Marked inp.dep_graph.owner u else MarkedB inp.dependencies u
+  if inp.recording_deps then MarkedS inp.stream_memo u else MarkedB inp.dependencies u
 
-/-- `check_dependencies` (`parse.rs:1630-1649`): when it succeeds, every constant named at or below
+/-- `check_dependencies` (`parse.rs:2352-2371`): when it succeeds, every constant named at or below
 `root` is declared, the dependency table stays closed, and every node it newly marks lies in every
 child-closed set containing `root`. -/
 theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t.scope)
