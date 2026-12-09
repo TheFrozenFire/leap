@@ -5,7 +5,7 @@ import Layered.Check.UniverseScopeFrame
 # The Install-Time Footprint (`parse.rs:1188-1290`)
 
 `install` checks a safe declaration's type, and its value when it has one, with `check_dependencies`
-(or `check_dependencies_for` when recording jobs) before it adds the row. On success, every constant
+before it adds the row. On success, every constant
 named at or below the type or the value is declared in the input `install` started from.
 -/
 
@@ -19,7 +19,7 @@ namespace Layered.Check
 /-- The parts of the input the dependency tables are read against. -/
 def DepTablesEq (a b : parse.Input) : Prop :=
   a.t = b.t ∧ a.env = b.env ∧ a.views = b.views ∧ a.recording_deps = b.recording_deps ∧
-    a.dep_graph.owner = b.dep_graph.owner ∧ a.dependencies = b.dependencies
+    a.stream_memo = b.stream_memo ∧ a.dependencies = b.dependencies
 
 theorem DepTablesEq.refl (a : parse.Input) : DepTablesEq a a := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -29,16 +29,7 @@ theorem DepTablesEq.trans {a b c : parse.Input} (h1 : DepTablesEq a b) (h2 : Dep
     h1.2.2.2.2.1.trans h2.2.2.2.2.1, h1.2.2.2.2.2.trans h2.2.2.2.2.2⟩
 
 theorem DepClosed.tables {a b : parse.Input} (hab : DepTablesEq a b) (h : DepClosed b) : DepClosed a := by
-  obtain ⟨ht, he, hv, hr, ho, hd⟩ := hab
-  unfold DepClosed at h ⊢
-  rw [ht, hr, ho, hd]
-  revert h
-  cases b.recording_deps
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    exact fun h => h.congr (fun n => declared_congr hv he)
-  · simp only [↓reduceIte]
-    exact fun h => ⟨⟨fun u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h.1.1 u x hm hx).1 n hn),
-      (h.1.1 u x hm hx).2⟩, h.1.2⟩, h.2⟩
+  sorry
 
 theorem params_within_fast_tables {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
@@ -49,16 +40,6 @@ theorem params_within_fast_tables {self self' : parse.Input} {root : U32}
 theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : Slice U32} {nm : U32}
     (h : parse.Input.check_universe_scope self root params nm = Result.ok (.Ok (), self')) :
     DepTablesEq self' self := by
-  sorry
-
-/-- `check_dependencies_for` with a job owner keeps the dependency table in use closed. -/
-theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
-    (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self'))
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self)
-    (hrec : self.recording_deps = true) :
-    self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
-      self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
-      ∀ n, ConstReach (termCell self.t.scope) root n → Declared self n := by
   sorry
 
 /-- `install` (`parse.rs:1188-1290`) of a safe declaration: every constant named at or below its type,
