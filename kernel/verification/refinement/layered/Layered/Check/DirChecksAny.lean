@@ -1052,4 +1052,293 @@ theorem hint_bucket_tail_count (hs : SinkFollows wi si abs) {new : Slice (U32 ×
       simp [Array.to_slice, Array.make]
       omega
 
+theorem slice_drop_index {T : Type} {sl s1 : Slice T} {start : Usize}
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice T) sl
+      { start := start } = Result.ok s1) : s1.val = sl.val.drop start.val := by
+  unfold core.slice.index.Slice.index at h
+  simp only [core.slice.index.SliceIndexRangeFromUsizeSlice,
+    core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
+  split at h
+  · cases Result.ok_injective h
+    simp [Slice.drop]
+  · simp at h
+
+/-- One step of the merge of old pairs and new entries: a pair to `HINTS` and the counter
+advanced by one, with the old index staying within the old pairs. -/
+theorem hint_merge_step (hs : SinkFollows wi si abs) {old : Slice U32} {new : Slice (U32 × U64 × U32)}
+    {inp : parse.Input} {old_pairs oi nj : Usize} {written : U32} {out : flat.writer.Writer W}
+    {done : List (List U8)} {cur : List U8} (hx : WriterAt abs out done cur)
+    {s : _root_.Sum Unit (_root_.Sum (flat.writer.Writer W × parse.Input × U32 × Usize × Usize × Usize)
+      ((core.result.Result U32 core.io.error.Error) × flat.writer.Writer W))}
+    (hs0 : (if oi < old_pairs then
+        if nj < Slice.len new then do
+          let i1 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+          let old_low ← Slice.index_usize old i1
+          let i2 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+          let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
+          let old_id ← Slice.index_usize old i3
+          let (_, new_hash, _) ← Slice.index_usize new nj
+          let (_, _, new_id) ← Slice.index_usize new nj
+          let new_low ← lift (UScalar.cast .U32 new_hash)
+          let o ← lift (core.cmp.impls.OrdU32.cmp old_low new_low)
+          let take_old ←
+            match o with
+            | Ordering.lt => Result.ok true
+            | Ordering.eq =>
+              do
+              let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
+              let n ← scope_backend.Storage.unpack_uncached s1 old_id
+              let old_hash ← verified_node_eq.fingerprint n
+              Pair.Insts.CoreCmpPartialOrdPair.le core.cmp.PartialOrdU64
+                (core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse core.cmp.PartialOrdU32)
+                (old_hash, old_id) (new_hash, new_id)
+            | Ordering.gt => Result.ok false
+          let s1 : _root_.Sum _ ((core.result.Result U32 core.io.error.Error) × _) ←
+            if take_old then
+              do
+              let s2 ← lift (Array.to_slice (Array.make 2#usize ([old_low, old_id] : List U32)))
+              let (r, out1) ← flat.writer.Writer.u32s wi si out flat.HINTS s2
+              match r with
+              | core.result.Result.Ok _ =>
+                let oi1 ← lift (Std.Usize.wrapping_add oi 1#usize)
+                Result.ok (Sum.inl (out1, oi1, nj))
+              | core.result.Result.Err e => Result.ok (Sum.inr (core.result.Result.Err e, out1))
+            else
+              do
+              let s2 ← lift (Array.to_slice (Array.make 2#usize ([new_low, new_id] : List U32)))
+              let (r, out1) ← flat.writer.Writer.u32s wi si out flat.HINTS s2
+              match r with
+              | core.result.Result.Ok _ =>
+                let nj1 ← lift (Std.Usize.wrapping_add nj 1#usize)
+                Result.ok (Sum.inl (out1, oi, nj1))
+              | core.result.Result.Err e => Result.ok (Sum.inr (core.result.Result.Err e, out1))
+          let s2 ←
+            match s1 with
+            | Sum.inl t =>
+              do
+              let (out1, oi1, nj1) := t
+              let o1 ← lift (U32.checked_add written 1#u32)
+              let written1 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+              Result.ok (Sum.inr (out1, inp, written1, old_pairs, oi1, nj1))
+            | Sum.inr p => Result.ok (Sum.inl p)
+          match s2 with
+          | Sum.inl p => Result.ok (Sum.inr (Sum.inr p))
+          | Sum.inr t => Result.ok (Sum.inr (Sum.inl t))
+        else Result.ok (Sum.inl ())
+      else Result.ok (Sum.inl ())) = Result.ok s)
+    {t : flat.writer.Writer W × parse.Input × U32 × Usize × Usize × Usize}
+    (ht : s = .inr (.inl t)) :
+    oi.val < old_pairs.val ∧ ∃ done' cur', WriterAt abs t.1 done' cur' ∧
+      (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.HINTS.val - 1)).length = (secView done cur (flat.HINTS.val - 1)).length + 8 ∧
+      t.2.1 = inp ∧ t.2.2.1.val = written.val + 1 ∧ t.2.2.2.1 = old_pairs ∧
+      t.2.2.2.2.1.val ≤ old_pairs.val := by
+  subst ht
+  split at hs0
+  · rename_i hoi
+    have hoi' : oi.val < old_pairs.val := hoi
+    split at hs0
+    · simp only [lift, Std.bind_ok, uncurry_apply_pair] at hs0
+      iterate 2 obtain ⟨_, -, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨⟨_, _, _⟩, -, hs0⟩ := bind_eq_ok hs0
+      simp only [uncurry_apply_pair] at hs0
+      obtain ⟨⟨_, _, _⟩, -, hs0⟩ := bind_eq_ok hs0
+      simp only [uncurry_apply_pair] at hs0
+      obtain ⟨take, -, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨s1, hs1, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨s2, hs2, hs0⟩ := bind_eq_ok hs0
+      have hwrite : ∃ out1 oi1 nj1, s1 = .inl (out1, oi1, nj1) ∧ oi1.val ≤ old_pairs.val ∧
+          ∃ done' cur', WriterAt abs out1 done' cur' ∧
+            (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+            (secView done' cur' (flat.HINTS.val - 1)).length =
+              (secView done cur (flat.HINTS.val - 1)).length + 8 := by
+        cases s1 with
+        | inr p =>
+          simp only at hs2
+          cases Result.ok_injective hs2
+          simp only at hs0
+          cases Result.ok_injective hs0
+        | inl t1 =>
+          obtain ⟨out1, oi1, nj1⟩ := t1
+          refine ⟨out1, oi1, nj1, rfl, ?_⟩
+          split at hs1
+          · obtain ⟨⟨r, o1⟩, hw, hs1⟩ := bind_eq_ok hs1
+            simp only [uncurry_apply_pair] at hs1
+            cases r with
+            | Err e => simp only at hs1; cases Result.ok_injective hs1
+            | Ok u =>
+              simp only at hs1
+              have hh := Sum.inl.inj (Result.ok_injective hs1)
+              simp only [Prod.mk.injEq] at hh
+              obtain ⟨rfl, rfl, rfl⟩ := hh
+              cases u
+              obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+              have hw1 : (Usize.wrapping_add oi 1#usize).val = oi.val + 1 :=
+                Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+                  have : old_pairs.val ≤ Usize.max := by scalar_tac
+                  have h1 : (1#usize : Usize).val = 1 := rfl
+                  omega)
+              refine ⟨by rw [hw1]; omega, d1, c1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+              rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length]
+              simp [Array.to_slice, Array.make]
+          · obtain ⟨⟨r, o1⟩, hw, hs1⟩ := bind_eq_ok hs1
+            simp only [uncurry_apply_pair] at hs1
+            cases r with
+            | Err e => simp only at hs1; cases Result.ok_injective hs1
+            | Ok u =>
+              simp only at hs1
+              have hh := Sum.inl.inj (Result.ok_injective hs1)
+              simp only [Prod.mk.injEq] at hh
+              obtain ⟨rfl, rfl, rfl⟩ := hh
+              cases u
+              obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+              refine ⟨by omega, d1, c1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+              rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length]
+              simp [Array.to_slice, Array.make]
+      obtain ⟨out1, oi1, nj1, rfl, hoi1, d1, c1, hx1, ho1, hl1⟩ := hwrite
+      simp only [uncurry_apply_pair, lift, Std.bind_ok] at hs2
+      obtain ⟨w1, hw1, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2
+      simp only at hs0
+      have hh := (Sum.inl.inj (Sum.inr.inj (Result.ok_injective hs0))).symm
+      subst hh
+      refine ⟨hoi', d1, c1, hx1, ho1, hl1, rfl, ?_, rfl, hoi1⟩
+      rw [checked_add_expect_val hw1]; rfl
+    · cases Result.ok_injective hs0
+  · cases Result.ok_injective hs0
+
+theorem usize_wmul2 {x : Usize} (h : 2 * x.val ≤ Usize.max) :
+    (Usize.wrapping_mul x 2#usize).val = 2 * x.val := by
+  rw [Usize.wrapping_mul_val_eq]
+  have h2 : (2#usize : Usize).val = 2 := rfl
+  have hm : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  rw [h2, hm, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+theorem usize_wsub {x y : Usize} (h : y.val ≤ x.val) : (Usize.wrapping_sub x y).val = x.val - y.val := by
+  rw [Usize.wrapping_sub_val_eq]
+  have hm : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  have hb : x.val ≤ Usize.max := by scalar_tac
+  have hn : y.val ≤ Usize.max := by scalar_tac
+  rw [show x.val + (UScalar.size .Usize - y.val) = (x.val - y.val) + UScalar.size .Usize by omega]
+  simp only [Nat.add_mod_right]
+  exact Nat.mod_eq_of_lt (by omega)
+
+/-- `write_hint_bucket`'s merge of old pairs with new entries: eight bytes per counted hint to
+`HINTS`. -/
+theorem hint_bucket_merge_count (hs : SinkFollows wi si abs) {old : Slice U32}
+    {new : Slice (U32 × U64 × U32)} {inp : parse.Input} {old_pairs : Usize}
+    (hold : old.val.length = 2 * old_pairs.val) (hop : old_pairs.val < 2 ^ 32) :
+    ∀ (out : flat.writer.Writer W) (written : U32) (oi nj : Usize) (w' : U32) out'
+      (done : List (List U8)) (cur : List U8), oi.val ≤ old_pairs.val → WriterAt abs out done cur →
+      snapshot.encode.write_hint_bucket_loop1 wi si old new out inp written old_pairs oi nj =
+        Result.ok (.inr (w', out')) →
+      ∃ done' cur', WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (flat.HINTS.val - 1)).length =
+          (secView done cur (flat.HINTS.val - 1)).length + 8 * (w'.val - written.val) ∧
+        written.val ≤ w'.val := by
+  partial_induct snapshot.encode.write_hint_bucket_loop1
+  intro f ih out written oi nj w' out' done cur hoi hx h
+  obtain ⟨s, hs0, h1⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h2⟩ := bind_eq_ok h1
+  cases s with
+  | inr s2 =>
+    cases s2 with
+    | inl t =>
+      simp only at hs1
+      cases Result.ok_injective hs1
+      obtain ⟨-, d1, c1, hx1, ho1, hl1, hi, hw1, hop1, hoi1⟩ := hint_merge_step hs hx hs0 rfl
+      obtain ⟨w, i, i1, i2, i3, i4⟩ := t
+      simp only at hi hw1 hop1 hoi1 hx1
+      subst hi hop1
+      simp only [uncurry_apply_pair] at h2
+      obtain ⟨d2, c2, hx2, ho2, hl2, hle2⟩ := ih _ _ _ _ _ _ _ _ hoi1 hx1 h2
+      refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, ho1 j hj], ?_, by omega⟩
+      rw [hl2, hl1]
+      omega
+    | inr p =>
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h2
+      cases Result.ok_injective h2
+  | inl _ =>
+    simp only at hs1
+    obtain ⟨s2, hs2, hs3⟩ := bind_eq_ok hs1
+    have hrest : ∀ out1 written1, s2 = .inl (out1, written1) →
+        ∃ d1 c1, WriterAt abs out1 d1 c1 ∧
+          (∀ j, j ≠ flat.HINTS.val - 1 → secView d1 c1 j = secView done cur j) ∧
+          (secView d1 c1 (flat.HINTS.val - 1)).length =
+            (secView done cur (flat.HINTS.val - 1)).length + 8 * (written1.val - written.val) ∧
+          written.val ≤ written1.val := by
+      intro out1 written1 he
+      subst he
+      split at hs2
+      · rename_i hlt
+        simp only [lift, Std.bind_ok] at hs2
+        obtain ⟨s3, hs3', hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨r, o1⟩, hw, hs2⟩ := bind_eq_ok hs2
+        simp only [uncurry_apply_pair] at hs2
+        cases r with
+        | Err e => simp only at hs2; cases Result.ok_injective hs2
+        | Ok u =>
+          simp only [lift, Std.bind_ok] at hs2
+          obtain ⟨wr1, hwr1, hs2⟩ := bind_eq_ok hs2
+          have hh := Sum.inl.inj (Result.ok_injective hs2)
+          simp only [Prod.mk.injEq] at hh
+          obtain ⟨rfl, rfl⟩ := hh
+          cases u
+          have hob : old.val.length ≤ Usize.max := old.property
+          have hm := usize_wmul2 (x := oi) (by omega)
+          have hsl := slice_drop_index hs3'
+          rw [hm] at hsl
+          have hsub := usize_wsub (x := old_pairs) (y := oi) hoi
+          have hc : (UScalar.cast .U32 (Usize.wrapping_sub old_pairs oi)).val = old_pairs.val - oi.val := by
+            rw [cast_u32_of_lt (by rw [hsub]; omega), hsub]
+          have hwv := checked_add_expect_val hwr1
+          rw [hc] at hwv
+          obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+          refine ⟨d1, c1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, by omega⟩
+          rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, hsl, List.length_drop, hold, hwv]
+          omega
+      · have hh := Sum.inl.inj (Result.ok_injective hs2)
+        simp only [Prod.mk.injEq] at hh
+        obtain ⟨rfl, rfl⟩ := hh
+        exact ⟨done, cur, hx, fun _ _ => rfl, by simp, le_refl _⟩
+    cases s2 with
+    | inr p =>
+      simp only at hs3
+      cases Result.ok_injective hs3
+      simp only at h2
+      cases Result.ok_injective h2
+    | inl q =>
+      obtain ⟨out1, written1⟩ := q
+      obtain ⟨d1, c1, hx1, ho1, hl1, hle1⟩ := hrest out1 written1 rfl
+      simp only [uncurry_apply_pair] at hs3
+      obtain ⟨s4, hs4, hs5⟩ := bind_eq_ok hs3
+      cases s4 with
+      | inl p1 =>
+        simp only at hs5
+        cases Result.ok_injective hs5
+        simp only at h2
+        cases Result.ok_injective h2
+      | inr p1 =>
+        obtain ⟨out2, written2⟩ := p1
+        simp only [uncurry_apply_pair] at hs5
+        cases Result.ok_injective hs5
+        simp only at h2
+        have hh := Sum.inr.inj (Result.ok_injective h2)
+        simp only [Prod.mk.injEq] at hh
+        obtain ⟨rfl, rfl⟩ := hh
+        obtain ⟨d2, c2, hx2, ho2, hl2, hle2⟩ := hint_bucket_tail_count hs _ _ _ _ _ _ _ _ rfl hx1 hs4
+        refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, ho1 j hj], ?_, by omega⟩
+        rw [hl2, hl1]
+        omega
+
 end Layered.Check
