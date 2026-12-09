@@ -156,6 +156,15 @@ private theorem arenaExtends_of_prefix_ph {α : Type} [ArenaRecord α] {a b : ve
   obtain ⟨t, ht⟩ := hp
   rw [← ht, List.getElem?_append_left hlt]; exact hv
 
+private theorem arenaLen_le_of_prefix_ph {α : Type} {a b : verified_arena.Arena α}
+    (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
+    (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
+    arenaLen a ≤ arenaLen b := by
+  have := hp.length_le
+  simp only [List.length_append] at this
+  simp only [arenaLen, hwa.baseLen, hwb.baseLen]
+  omega
+
 private theorem forall₂_of_forall_ph {α β : Type} {R : α → β → Prop} :
     ∀ (l : List α), (∀ x ∈ l, ∃ y, R x y) → ∃ ys, List.Forall₂ R l ys
   | [], _ => ⟨[], .nil⟩
@@ -199,21 +208,51 @@ theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 →
 
 /-- `TermNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
+    (hw₀ : InMemoryArenaWF e₀.names) (hw : InMemoryArenaWF e.names)
     (hn : TermNamesIn t e₀.names) (hpre : NamesPrefix e₀ e) :
     TermNamesIn t e.names := by
-  sorry
+  have hle := arenaLen_le_of_prefix_ph hw₀ hw hpre.1
+  refine ⟨fun i u hu => ?_, fun i n hc => ?_⟩
+  · have h := hn.levels i u hu
+    cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
+  · have h := hn.nodes i n hc
+    cases n <;> simp only [NodeNamesIn] at h ⊢ <;> omega
 
 /-- `EnvNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem envNamesIn_mono_names {rows : U32 → Option env.Decl} {e₀ e : env.Environment}
+    (hw₀ : InMemoryArenaWF e₀.names) (hw : InMemoryArenaWF e.names)
     (hn : EnvNamesIn rows (arenaLen e₀.names)) (hpre : NamesPrefix e₀ e) :
     EnvNamesIn rows (arenaLen e.names) := by
-  sorry
+  have hle := arenaLen_le_of_prefix_ph hw₀ hw hpre.1
+  intro n d hd
+  obtain ⟨h1, h2, h3⟩ := hn n d hd
+  refine ⟨by omega, fun p hp => by have := h2 p hp; omega, ?_⟩
+  revert h3
+  cases d.kind with
+  | Inductive _ _ ctors _ _ _ all _ _ =>
+    exact fun h => ⟨fun c hc => by have := h.1 c hc; omega, fun a ha => by have := h.2 a ha; omega⟩
+  | Constructor parent _ _ => exact fun h => by simp only at h ⊢; omega
+  | Recursor _ _ _ _ rules _ ind =>
+    exact fun h => ⟨by have := h.1; omega, fun r hr => by have := h.2 r hr; omega⟩
+  | _ => exact fun _ => trivial
 
 /-- `EnvHandlesIn` is preserved when `t` grows (`TermsPrefix`). -/
 theorem envHandlesIn_mono_terms {t₀ t : term.Terms} {rows : U32 → Option env.Decl}
+    (hs₀ : TermStoreWF t₀.scope) (hs : TermStoreWF t.scope)
+    (hl₀ : InMemoryArenaWF t₀.u.levels) (hl : InMemoryArenaWF t.u.levels)
     (hh : EnvHandlesIn t₀ rows) (hpre : TermsPrefix t₀ t) :
     EnvHandlesIn t rows := by
-  sorry
+  have hle : termLen t₀.scope ≤ termLen t.scope := arenaLen_le_of_prefix_ph hs₀.packed hs.packed hpre.packed
+  have hlel := arenaLen_le_of_prefix_ph hl₀ hl hpre.levels
+  intro n d hd
+  obtain ⟨h1, h2⟩ := hh n d hd
+  refine ⟨by omega, ?_⟩
+  revert h2
+  cases d.kind with
+  | Definition vh _ => exact fun h => by simp only at h ⊢; omega
+  | Inductive _ _ _ _ _ _ _ res idx => exact fun h => ⟨by have := h.1; omega, by have := h.2; omega⟩
+  | Recursor _ _ _ _ rules _ _ => exact fun h r hr => by have := h r hr; omega
+  | _ => exact fun _ => trivial
 
 /-! ### Denotation totality and rollback/rewind restriction (`stateful-layer-frame.md` §1.4) -/
 
