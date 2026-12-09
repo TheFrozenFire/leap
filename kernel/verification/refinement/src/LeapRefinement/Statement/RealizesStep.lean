@@ -458,7 +458,44 @@ theorem realizes_step_safe_const (P : Pred) {es : List Entry}
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendPred P hP hrows ev hprov
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [d]) := by
-  sorry
+  intro P'
+  have hwf : EnvWF P'.E := P'.wf
+  have hfreshAll : ∀ (sig : Signature), FreshName es sig.name →
+      ∀ d₀ ∈ es.map (·.decl), Decl.safe d₀ = false → ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name :=
+    fun sig hfr d₀ hd₀ _ s₀ hs₀ => fresh_outside_of_inv hinv hfr d₀ hd₀ s₀ hs₀
+  rcases hconst with ⟨sig, rfl⟩ | ⟨sig, v, h, rfl⟩ | ⟨sig, v, rfl⟩ | ⟨sig, v, rfl⟩
+  · have hfresh := Model.fresh_of_rowsOfSafeConst P hP hrows
+    exact realizes_snocConst_common (d := .axiom sig false) P
+      (.axiom (ConstCheckEv.A (P := P) (sig := sig) (val := none) (isThm := false) ev)) hfresh
+      (hfreshAll sig hrows.2.1) hwf rfl rfl rfl hreal
+      (declared_snocConst (unfolds := false) P _ hfresh ev hwf rfl (fun _ h => by cases h))
+      ⟨.here, by simp [Roles.ofModel, Model.Roles.snocConst]⟩ (fun _ => rfl)
+  · have hfresh := Model.fresh_of_rowsOfSafeConst P hP hrows
+    have hv := Classical.choose_spec
+      ((ConstCheckEv.valOk (P := P) (sig := sig) (val := some v) (isThm := false) ev) v rfl)
+    exact realizes_snocConst_common (d := .definition sig v h .safe) P
+      (.def (ConstCheckEv.A (P := P) (sig := sig) (val := some v) (isThm := false) ev)
+        (Classical.choose
+          ((ConstCheckEv.valOk (P := P) (sig := sig) (val := some v) (isThm := false) ev) v rfl)))
+      hfresh (hfreshAll sig hrows.2.1) hwf rfl rfl rfl hreal
+      (declared_snocConst (unfolds := true) P _ hfresh ev hwf rfl
+        (fun vT hvT _ => by
+          cases hvT
+          exact ⟨rfl, _, (typedReads_iff_model (ConstCheckEv.hnd (P := P) ev)).mpr hv,
+            snocConst_delta_here _ _ hwf⟩))
+      ⟨.here, by simp [Roles.ofModel, Model.Roles.snocConst]⟩ (fun h => by cases h)
+  · have hfresh := Model.fresh_of_rowsOfSafeConst P hP hrows
+    exact realizes_snocConst_common (d := .theorem sig v) P
+      (.opaque (ConstCheckEv.A (P := P) (sig := sig) (val := some v) (isThm := true) ev)) hfresh
+      (hfreshAll sig hrows.2.1) hwf rfl rfl rfl hreal
+      (declared_snocConst (unfolds := false) P _ hfresh ev hwf rfl (fun _ _ h => by cases h))
+      ⟨.here, by simp [Roles.ofModel, Model.Roles.snocConst]⟩ (fun h => by cases h)
+  · have hfresh := Model.fresh_of_rowsOfSafeConst P hP hrows
+    exact realizes_snocConst_common (d := .opaque sig v false) P
+      (.opaque (ConstCheckEv.A (P := P) (sig := sig) (val := some v) (isThm := false) ev)) hfresh
+      (hfreshAll sig hrows.2.1) hwf rfl rfl rfl hreal
+      (declared_snocConst (unfolds := false) P _ hfresh ev hwf rfl (fun _ _ h => by cases h))
+      ⟨.here, by simp [Roles.ofModel, Model.Roles.snocConst]⟩ (fun h => by cases h)
 
 /-- Adding `.quotient sig .type` via `extendQuot` preserves `Realizes`.
 Proof idea: `extendQuot_type_*` + `Roles.snocQuotTy_extends`; `Declared` for `sig` via
