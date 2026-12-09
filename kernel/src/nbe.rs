@@ -1343,6 +1343,8 @@ pub(crate) struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
+    /// An operation on arguments with variables is reading its arguments as numerals: a nested one does not compute.
+    reading_open: bool,
     /// When binary Nat operations compute natively.
     native: Native,
     /// The operation whose missing verdict stopped this check ([`Native::OnDemand`]).
@@ -1938,6 +1940,7 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
+            reading_open: false,
             native: Native::Recorded,
             wanted: None,
             d: 0,
@@ -4220,6 +4223,25 @@ impl<'a> Engine<'a> {
         true
     }
 
+    /// The numerals the arguments of a native operation denote (`native_arithmetic`).
+    fn native_operands(&mut self, op: Op, n: Name, arg0: V, arg1: V, whnf: bool) -> Result<Option<(BigUint, BigUint)>> {
+        // The second argument first: it is the recursion argument of the
+        // structurally defined operations, whose unfolding needs its normal
+        // form anyway, and a stuck one fails fast without normalizing the
+        // first, which may be a long chain of the same operation.
+        let Some(b) = self.as_nat(arg1)? else {
+            return Ok(None);
+        };
+        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
+            && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
+        {
+            self.increment_operand(arg0, n, arg1)?
+        } else {
+            self.as_nat(arg0)?
+        };
+        Ok(left.map(|a| (a, b)))
+    }
+
     /// Binary Nat operations on numerals, computed with big integers when the
     /// store records that the operation's definition satisfies its equation
     /// schemas (`native::authorized`),
@@ -4248,21 +4270,18 @@ impl<'a> Engine<'a> {
             let args = self.view().args(sp);
             (args[0], args[1])
         };
-        // The second argument first: it is the recursion argument of the
-        // structurally defined operations, whose unfolding needs its normal
-        // form anyway, and a stuck one fails fast without normalizing the
-        // first, which may be a long chain of the same operation.
-        let Some(b) = self.as_nat(arg1)? else {
+        // An operation on arguments with variables reads them as numerals, but an operation it meets while reading them
+        // computes only on arguments without variables: reading `2 * (x + k)` unfolds it to `2 * (x + (k - 1)) + 2`, and
+        // reading the operations nested this way would descend once per successor of `k`.
+        let open = !self.eager && !(self.closed(arg0) && self.closed(arg1));
+        if open && self.reading_open {
             return Ok(None);
-        };
-        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
-            && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
-        {
-            self.increment_operand(arg0, n, arg1)?
-        } else {
-            self.as_nat(arg0)?
-        };
-        let Some(a) = left else {
+        }
+        let outer = self.reading_open;
+        self.reading_open = outer || open;
+        let operands = self.native_operands(op, n, arg0, arg1, whnf);
+        self.reading_open = outer;
+        let Some((a, b)) = operands? else {
             return Ok(None);
         };
         let result = match op {
@@ -6052,17 +6071,16 @@ impl<'a> Engine<'a> {
     }
 
     /// Compare the spines of two equally headed terms before deciding to
-    /// unfold them, each pair of arguments under its own step budget: `true`
-    /// when every pair is decided equal, `false` when a pair is decided
-    /// different, `None` when a pair exhausted its budget. Inside a probe, the
-    /// spines are compared under the probe's remaining budget.
-    fn probe_spines(&mut self, x: V, y: V) -> Result<Option<bool>> {
+    /// unfold them, each pair of arguments under its own step budget: true
+    /// only when every pair is decided equal. Inside a probe, the spines are
+    /// compared under the probe's remaining budget.
+    fn probe_spines(&mut self, x: V, y: V) -> Result<bool> {
         if self.probe.is_some() {
-            return self.conv_spines(x, y).map(Some);
+            return self.conv_spines(x, y);
         }
         let ((_, sx), (_, sy)) = (self.view().spine(x), self.view().spine(y));
         if sx == sy {
-            return Ok(Some(true));
+            return Ok(true);
         }
         let (ax, lenx) = {
             let s = self.s.spines[sx as usize];
@@ -6073,7 +6091,7 @@ impl<'a> Engine<'a> {
             (s.start as usize, s.len as usize)
         };
         if lenx != leny {
-            return Ok(Some(false));
+            return Ok(false);
         }
         let ignorable = match self.view().val(x) {
             Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
@@ -6099,10 +6117,10 @@ impl<'a> Engine<'a> {
                 continue;
             }
             if !r? {
-                return Ok(Some(false));
+                return Ok(false);
             }
         }
-        Ok(decided.then_some(true))
+        Ok(decided)
     }
 
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
@@ -6126,17 +6144,11 @@ impl<'a> Engine<'a> {
         let same = self.same_head(x, y);
         let rank = self.view().delta_rank(x).0;
         let mut budget = PROBE_BUDGET;
-        if same && rank > 0 {
-            if self.congruent(x, y, &mut budget)? {
-                return Ok(Step::Done(true));
-            }
-            match self.probe_spines(x, y)? {
-                Some(true) => return Ok(Step::Done(true)),
-                // Arguments the probes left undecided are compared in full, as stock's lazy delta compares them:
-                // unfolding instead can take as many steps as a numeral argument (`x + k` against `y + k`).
-                None if self.conv_spines(x, y)? => return Ok(Step::Done(true)),
-                _ => {}
-            }
+        if same
+            && rank > 0
+            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
+        {
+            return Ok(Step::Done(true));
         }
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
