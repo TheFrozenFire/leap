@@ -25,13 +25,13 @@ What is not followed, because it does not compute:
   computed function, are read whole. The command logs every skipped argument as `definition#position`, and every
   cycle it meets.
 
-An axiom's arguments are read whole, since `Classical.choice` turns its type argument into data: an argument that is a
-type, or a family of types, is followed through its types and through the values of local `let`s it names. A value is
-read as usual, because its own binder types are not observable. Constructor and projection parameters, specification
-fields and proofs stay skipped: by proof irrelevance no value depends on a proof term. Within such a type, an argument
-is skipped only if the definition's value, read whole, does not name its parameter. An argument a definition's value
-reads whole, such as the type `Classical.ofNonempty` passes to `Classical.choice`, and every argument of a local or
-computed function, is read whole at every call.
+An axiom's arguments are read whole, since `Classical.choice` turns its type argument into data: they are followed
+through their types and through the values of local `let`s they name, and so is every proposition, whose classical
+decision is data. Constructor and projection parameters, specification fields and proofs stay skipped: by proof
+irrelevance no value depends on a proof term. Within such a reading, an argument is skipped only if the definition's
+value, read whole, does not name its parameter. An argument a definition's value reads whole, such as the type
+`Classical.ofNonempty` passes to `Classical.choice`, and every argument of a local or computed function, is read whole
+at every call.
 
 Propositions are followed: a `Decidable` instance of a proposition naming a refused symbol is data a core could branch
 on. `gen-host-graph.py` emits the command, with its `REFUSED` set, at the end of every module it generates.
@@ -105,19 +105,13 @@ def excessUse (env : Environment) (n : Name) : Use :=
     if kernelModule env n || env.isProjectionFn n then .used else .whole
   | _ => .used
 
-/-- A type, or a function returning one. -/
-def typeLike (e : Expr) : MetaM Bool := do
-  if ← isType e then return true
-  forallTelescopeReducing (← inferType e) fun _ b => pure b.isSort
-
 mutual
 
 /-- The constants and local variables a value names, outside proofs, non-propositional types, type parameters,
 specification fields and the arguments a definition's value does not use; and the local variables read whole. An
-argument read whole (an axiom's, or one a definition's value reads whole) that is a type or a family of types is
-visited with its types and through the values of local `let`s, skipping only proofs (irrelevant to any value), type
-parameters, specification fields and the arguments a definition's value does not name even so; a value is read as
-usual. `whole` reads `e` so. -/
+argument read whole (an axiom's, one a definition's value reads whole, or a proposition) is visited with its types
+and through the values of local `let`s, skipping only proofs (irrelevant to any value), type parameters,
+specification fields and the arguments a definition's value does not name even so. `whole` reads `e` so. -/
 partial def collect (live : Liveness) (e : Expr) (whole : Bool := false) :
     MetaM (NameSet × FVarIdSet × FVarIdSet) := do
   let consts ← IO.mkRef ({} : NameSet)
@@ -133,8 +127,8 @@ partial def collect (live : Liveness) (e : Expr) (whole : Bool := false) :
         else pure false
       catch _ => pure false
     if skip then return
-    -- Only a type, or a family of types, is data when read whole: a value's own binder types are not observable.
-    let whole ← if whole then (try typeLike e catch _ => pure true) else pure false
+    -- A proposition is read whole: a classical decision on it is data.
+    let whole ← if whole then pure true else (try isProp e catch _ => pure false)
     match e with
     | .const n _ => consts.modify (·.insert n)
     | .fvar x =>
@@ -167,7 +161,9 @@ partial def collect (live : Liveness) (e : Expr) (whole : Bool := false) :
           | .unused => if let .const n _ := fn then live.skipped.modify (·.insert (n, i))
           | .whole => visit true args[i]
           | .used => visit false args[i]
-    | .lam n t b bi | .forallE n t b bi =>
+    -- A function's binder type is not observable in its value; a `∀`'s is part of the type.
+    | .lam n t b bi => withLocalDecl n bi t fun x => visit whole (b.instantiate1 x)
+    | .forallE n t b bi =>
       visit whole t
       withLocalDecl n bi t fun x => visit whole (b.instantiate1 x)
     | .letE n t v b _ =>

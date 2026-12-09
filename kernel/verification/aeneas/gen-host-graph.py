@@ -1275,13 +1275,19 @@ def site_reaching(bodies):
             continue
         up.add(n)
         stack.extend(callers.get(n, ()))
-    return (up & reach) - barrier, graph
+    wrappers = {n for n in reach if n.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes")}
+    return (up & reach) - barrier - wrappers, graph
 
 
 def generic(body):
     """A function with type or dictionary binders: its bodies are derived per instance where it is called."""
-    header = body.partition(":=")[0].split("\n", 1)[0] + body.partition(":=")[0]
-    return bool(re.search(r"\{\w+ : Type|\(\w*Inst\d* :", header))
+    return bool(re.search(r"[{(]\w+ : Type|\(\w*Inst\d* :", body.partition(":=")[0]))
+
+
+def computes(body):
+    """A function returning a `Result`, not a dictionary or a constant."""
+    _, ty = split_binders_and_type(" ".join(body.partition(":=")[0].split()[2:]))
+    return ty.split(" → ")[-1].startswith("Result ")
 
 
 def emit_bodies(out):
@@ -1290,7 +1296,7 @@ def emit_bodies(out):
     check_inputs()
     bodies = declarations()
     reaching, graph = site_reaching(bodies)
-    mono = {n for n in reaching if not generic(bodies[n])}
+    mono = {n for n in reaching if not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
         found, stack, seen = set(), list(graph[n]), set()
@@ -1359,8 +1365,9 @@ def emit_bodies(out):
                  "public import LeapRefinement.Host.Generated.Rules"]
         lines += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
         lines += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.Refused",
-                  "", "@[expose] public section", "noncomputable section", "set_option maxHeartbeats 0",
-                  "set_option maxRecDepth 100000", "",
+                  "", "@[expose] public section", "noncomputable section",
+                  "open Aeneas Aeneas.Std Result Kernel", "",
+                  "set_option maxHeartbeats 0 in", "set_option maxRecDepth 100000 in",
                   "derive_host_bodies " + " ".join(f"Kernel.{f}" for f in functions)]
         (out / f"{name}.lean").write_text("\n".join(lines) + "\n" + refusal([]) + "\n")
     (out.parent / "Bodies.lean").write_text("\n".join(
