@@ -11,34 +11,34 @@ namespace Layered.Check
 
 abbrev WorkerVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
+/-- The inequality test of two terms checkpoints decides their equality. -/
+theorem terms_checkpoint_ne {a b : term.TermsCheckpoint} {r : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default
+      term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint a b = ok r) :
+    r = decide (a ≠ b) := by
+  obtain ⟨⟨p, e, l, w, n, s⟩, v⟩ := a
+  obtain ⟨⟨p', e', l', w', n', s'⟩, v'⟩ := b
+  simp only [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+    term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint,
+    term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint.eq,
+    scope_backend.StorageCheckpoint.Insts.CoreCmpPartialEqStorageCheckpoint.eq] at h
+  by_cases hp : p = p' <;> by_cases he : e = e' <;> by_cases hl : l = l' <;>
+    by_cases hw : w = w' <;> by_cases hn : n = n' <;> by_cases hs : s = s' <;>
+    by_cases hv : v = v' <;> simp_all [bind_ok] <;> exact (Result.ok_injective h).symm
+
 /-- Signature validation returns its verdict with the terms selected by the checkpoint test. -/
-theorem worker_signature_calls {t ev ctx decl r out}
-    (run : parse.validate_worker_signature t ev ctx decl = ok (r, out)) :
+theorem validate_signature_calls {t ev ctx decl r out}
+    (run : parse.validate_signature t ev ctx decl = ok (r, out)) :
     ∃ base checked mark,
       term.Terms.checkpoint t = ok base ∧ builtins.validate t ev ctx decl = ok (r, checked) ∧
       term.Terms.checkpoint checked = ok mark ∧
       ((mark = base ∧ out = checked) ∨ (mark ≠ base ∧ term.Terms.rewind checked base = ok out)) := by
-  unfold parse.validate_worker_signature at run
+  unfold parse.validate_signature at run
   obtain ⟨base, hb, run⟩ := bind_eq_ok run
   obtain ⟨⟨verdict, checked⟩, hv, run⟩ := bind_eq_ok run
   obtain ⟨mark, hm, run⟩ := bind_eq_ok run
   obtain ⟨b, hne, run⟩ := bind_eq_ok run
-  have cmp : b = decide (mark ≠ base) := by
-    obtain ⟨m, n⟩ := mark
-    obtain ⟨i, j⟩ := base
-    simp [Pair.Insts.CoreCmpPartialEqPair.ne, core.cmp.impls.PartialEqUsize.ne, liftFun2] at hne
-    by_cases h : m.val = i.val
-    · have eq := UScalar.eq_of_val_eq h
-      subst i
-      by_cases k : n.val = j.val
-      · have eq := UScalar.eq_of_val_eq k
-        subst j
-        simpa using hne.symm
-      · have ne : n ≠ j := fun eq => k (eq ▸ rfl)
-        simpa [k, ne] using hne.symm
-    · have ne : m ≠ i := fun eq => h (eq ▸ rfl)
-      simpa [h, ne] using hne.symm
-  subst b
+  subst (terms_checkpoint_ne hne)
   split at run
   · rename_i h
     obtain ⟨rewound, hr, run⟩ := bind_eq_ok run
@@ -48,36 +48,24 @@ theorem worker_signature_calls {t ev ctx decl r out}
     cases Result.ok_injective run
     exact ⟨base, _, mark, hb, hv, hm, .inl ⟨by simpa using h, rfl⟩⟩
 
-/-- Selection precedes validation. A refused signature returns the selected store untouched. -/
+/-- A job selects the store of its context and checks its declaration. -/
 theorem worker_job_calls {t ev store job out}
     (run : parse.check_job t ev store job = ok out) :
-    ∃ selected r checked, nbe.Store.for_context store job.context = ok selected ∧
-      parse.check_validated t ev selected job = ok out ∧
-      parse.validate_worker_signature t ev job.context job.decl = ok (r, checked) ∧
-      (match r with
-        | .Ok () => check.check_declaration checked ev job.context selected job.decl job.value
-            job.theorem job.limits = ok out
-        | .Err e => out = (checked, selected, .Err e)) := by
+    ∃ selected, nbe.Store.for_context store job.context = ok selected ∧
+      check.check_declaration t ev job.context selected job.decl job.value job.theorem
+        job.limits = ok out := by
   unfold parse.check_job at run
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at run
-  obtain ⟨selected, hs, validated⟩ := bind_eq_ok run
-  have step := validated
-  unfold parse.check_validated at step
-  simp only [lift, alloc.sync.Arc.deref, bind_ok] at step
-  obtain ⟨⟨r, checked⟩, hc, step⟩ := bind_eq_ok step
-  refine ⟨selected, r, checked, hs, validated, hc, ?_⟩
-  cases r with
-  | Err _ => exact (Result.ok_injective step).symm
-  | Ok u => cases u; exact step
+  obtain ⟨selected, hs, run⟩ := bind_eq_ok run
+  exact ⟨selected, hs, run⟩
 
 /-- One complete pass of the checker, including its budget verdict and requested operation. -/
 def WorkerAttempt (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
     (value : Option U32) (thm : Bool) (lim : limits.Limits) (t : term.Terms) (s : nbe.Store)
     (nextTerms : term.Terms) (saved : nbe.Store) (r : WorkerVerdict) (wanted : Option U32) : Prop :=
-  ∃ frozen nodes metas ps en demand depth limited budget inner checked,
-    term.Terms.frozen t = ok frozen ∧ term.Frozen.impl.nodes frozen = ok nodes ∧
-    term.Frozen.impl.meta frozen = ok metas ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok ps ∧
-    nbe.Engine.new t (some nodes) (some metas) ev ctx s ps d.unsafe_ d.partial = ok en ∧
+  ∃ frozen ps en demand depth limited budget inner checked,
+    term.Terms.frozen t = ok frozen ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok ps ∧
+    nbe.Engine.new t (some frozen) ev ctx s ps d.unsafe_ d.partial = ok en ∧
     nbe.Engine.native_on_demand en = ok demand ∧ limits.Limits.impl.max_rec_depth lim = ok depth ∧
     nbe.Engine.limit_recursion demand depth = ok limited ∧ limits.Budget.from lim = ok budget ∧
     check.check_typed {limited with budget} d value thm = ok (inner, checked) ∧
@@ -104,8 +92,6 @@ theorem worker_attempts_of_loop (ev ctx d value thm lim) :
   partial_induct check.check_declaration_loop
   intro loop ih t s out run
   obtain ⟨frozen, hf, run⟩ := bind_eq_ok run
-  obtain ⟨nodes, hn, run⟩ := bind_eq_ok run
-  obtain ⟨metas, hm, run⟩ := bind_eq_ok run
   obtain ⟨ps, hp, run⟩ := bind_eq_ok run
   obtain ⟨en, he, run⟩ := bind_eq_ok run
   obtain ⟨demand, hd, run⟩ := bind_eq_ok run
@@ -117,8 +103,8 @@ theorem worker_attempts_of_loop (ev ctx d value thm lim) :
   obtain ⟨wanted, hw, run⟩ := bind_eq_ok run
   obtain ⟨⟨nextTerms, saved⟩, hs, run⟩ := bind_eq_ok run
   have attempt : WorkerAttempt ev ctx d value thm lim t s nextTerms saved r wanted :=
-    ⟨frozen, nodes, metas, ps, en, demand, depth, limited, budget, inner, checked,
-     hf, hn, hm, hp, he, hd, hl, hlim, hb, hc, hr, hw, hs⟩
+    ⟨frozen, ps, en, demand, depth, limited, budget, inner, checked,
+     hf, hp, he, hd, hl, hlim, hb, hc, hr, hw, hs⟩
   cases wanted with
   | none => cases Result.ok_injective run; exact .done attempt
   | some op =>
@@ -152,7 +138,7 @@ theorem worker_declaration_calls {t ev ctx s d value thm lim nextTerms saved r}
     exact ⟨diag, attached, hd, ha, (Result.ok_injective hv).symm⟩
 
 #print axioms worker_job_calls
-#print axioms worker_signature_calls
+#print axioms validate_signature_calls
 #print axioms worker_declaration_calls
 
 end Layered.Check
