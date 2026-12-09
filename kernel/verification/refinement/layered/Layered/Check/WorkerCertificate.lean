@@ -22,15 +22,14 @@ private theorem inv_on_demand {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engin
 /-- The budgeted, on-demand engine of a worker attempt starts at the selected store's
 world, with its frozen overlays installed and no open locals. -/
 theorem worker_frozen_engine {t : term.Terms} {ev ctx rows} {s : nbe.Store} {G : Ghost}
-    {frozen bn bm ps unsafe_ partial_ en} (depth : U32) (budget : limits.Budget)
+    {frozen ps unsafe_ partial_ en} (depth : U32) (budget : limits.Budget)
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
     (envOK : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = Result.ok ctx.known)
     (res : KnownOK ev ctx ctx.known)
     (nat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n → NatReservedOK (staticWorld t ev ctx ctx.known))
     (values : StoreInv (staticWorld t ev ctx ctx.known) G s ev) (empty : ∀ lid, G.locals s.context.val lid = none)
-    (freeze : term.Terms.frozen t = Result.ok frozen) (nodes : term.Frozen.impl.nodes frozen = Result.ok bn)
-    (metas : term.Frozen.impl.meta frozen = Result.ok bm)
-    (new_ : nbe.Engine.new t (some bn) (some bm) ev ctx s ps unsafe_ partial_ = Result.ok en)
+    (freeze : term.Terms.frozen t = Result.ok frozen)
+    (new_ : nbe.Engine.new t (some frozen) ev ctx s ps unsafe_ partial_ = Result.ok en)
     (holder : HolderOK t ev s.verdict_known s.native) :
     let start := { { en with native := .OnDemand, depth_limit := depth } with budget }
     ∃ G' Δ, Inv (engineWorld start) G' Δ start ∧ OuterOK rows start ∧
@@ -86,15 +85,14 @@ private theorem WorkerAttempts.last {ev ctx d value thm lim t s out}
   | done h => exact ⟨_, _, h⟩
   | retry _ _ _ _ ih => exact ih
 
-/-- A returning successful job validates its signature, runs zero or more authorization
-rounds, and finishes with a successful pass at the terms and store of its final round. -/
+/-- A returning successful job selects the store for its context, runs zero or more authorization
+rounds from its terms, and finishes with a successful pass at the terms and store of its final round. -/
 theorem worker_job_last_attempt {t ev s job nextTerms saved}
     (run : parse.check_job t ev s job = Result.ok (nextTerms, saved, .Ok ())) :
-    ∃ selected checked lastTerms lastStore,
+    ∃ selected lastTerms lastStore,
       nbe.Store.for_context s job.context = Result.ok selected ∧
-      parse.validate_worker_signature t ev job.context job.decl = Result.ok (.Ok (), checked) ∧
       synthetic.Context.impl.live job.context = Result.ok false ∧
-      WorkerAttempts ev job.context job.decl job.value job.theorem job.limits checked selected
+      WorkerAttempts ev job.context job.decl job.value job.theorem job.limits t selected
         (nextTerms, saved, .Ok ()) ∧
       WorkerAttempt ev job.context job.decl job.value job.theorem job.limits lastTerms lastStore
         nextTerms saved (.Ok ()) none := by

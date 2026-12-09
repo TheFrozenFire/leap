@@ -31,7 +31,7 @@ theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.
 theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {W : World}
     (ht : en.t = t) (hev : en.env = ev) (hctx : en.context = ctx) (hkn : en.known = kn)
-    (hn : en.nodes.val = [])
+    (hn : en.packed.val = []) (hx : en.extra.val = [])
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev ctx rows) (hKO : KnownOK ev ctx kn)
     (hW : WorldOf t ev ctx kn W) (hNat : ∀ n, W.authorized n → NatReservedOK W) :
