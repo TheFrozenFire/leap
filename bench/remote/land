@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# REMOTE_VM=VM land BRANCH: land branch BRANCH, pushed to origin (with or without `origin/`), on origin/main, building and
-# testing on VM, the caller's own Boat VM, with no checkout of it on the host: the merge of origin/main into it is made in
-# the shared checkout's repository (~/code/leap) without a working tree (git merge-tree), and every step that builds or
+# REMOTE_VM=VM land BRANCH: land branch BRANCH, pushed to origin (with or without `origin/`), on origin/main (or on
+# origin/next for a candidate on next's Lean version: its elab/lean-meta/lean-toolchain is origin/next's, not main's),
+# building and testing on VM, the caller's own Boat VM, with no checkout of it on the host: the merge of that branch into
+# it is made in the shared checkout's repository (~/code/leap) without a working tree (git merge-tree), and every step that builds or
 # reads its tree runs on a VM at that commit (remote-run's REMOTE_COMMIT: the compile check on VM, the CI on fresh
 # ephemeral VMs). Runs the CI on the merge (bench/gate/gate.sh, on two stateless xlarge VMs: Lean core's slice and the Lean tests, and the
 # projects' guard modules over their published dependency sets, nothing of which may fail; a change of the module exports'
@@ -58,6 +59,14 @@ candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||
 # The shared-data series the candidate reads (lib.sh's shared_series, by its Lean version): its working copy, whose
 # data land reads and regenerates, and in a subshell (series) its generations' functions.
 series() { source "$remote/lib.sh" && shared_series "$HOME/code/leap" "$candidate"; }
+# The branch the candidate lands on: next (the next Lean version's port) when its elab/lean-meta/lean-toolchain is
+# origin/next's and not origin/main's, main otherwise.
+toolchain() { git show "$1:elab/lean-meta/lean-toolchain"; }
+target=main
+if git rev-parse -q --verify origin/next > /dev/null && [ "$(toolchain "$candidate")" = "$(toolchain origin/next)" ] &&
+    [ "$(toolchain "$candidate")" != "$(toolchain origin/main)" ]; then
+  target=next
+fi
 shared=$(series && echo "$SHARED")
 # One landing of a branch at a time, named as files can be.
 name=$(printf '%s' "$branch" | tr -c 'A-Za-z0-9._-' '_')
@@ -76,10 +85,10 @@ docs='\.md$|^(ideas|discussion|refs)/'
 merge() {
   local tree
   git fetch -q origin
-  checked=$(git rev-parse origin/main)
+  checked=$(git rev-parse "origin/$target")
   if ! git merge-base --is-ancestor "$checked" "$head"; then
     tree=$(git merge-tree --write-tree --no-messages "$head" "$checked") || {
-      echo "land: merging origin/main into $branch conflicts: merge origin/main on your VM, resolve, commit, push and run land again" >&2
+      echo "land: merging origin/$target into $branch conflicts: merge origin/$target on your VM, resolve, commit, push and run land again" >&2
       exit 1
     }
     head=$(git commit-tree "$tree" -p "$head" -p "$checked" -m "Merge commit '$checked' into $branch")
@@ -347,9 +356,9 @@ while :; do
     (series && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
   fi
   lower_budget
-  while ! git push -q origin "$head:main" 2> "$err"; do
+  while ! git push -q origin "$head:$target" 2> "$err"; do
     git fetch -q origin
-    git merge-base --is-ancestor origin/main "$head" && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
+    git merge-base --is-ancestor "origin/$target" "$head" && { cat "$err"; echo "land: the push was rejected, not because $target moved" >&2; exit 1; } >&2
     echo "land: main moved since the merge; merging it again" >&2
     before=$checked
     enter remerge
