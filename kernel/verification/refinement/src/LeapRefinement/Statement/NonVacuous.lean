@@ -137,7 +137,7 @@ theorem singleLaneSerial_snoc {b : BuildIdentity} {pref : RustPrefix} {σ : Conc
       (inner ++ [⟨⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩, .leaveABI ev.call args ev.ret out⟩])),
       l.activation.ticket.serial < now'.nextTicket := by
     intro l hl
-    simp only [List.mem_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false]
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false]
       at hl
     rcases hl with hl | rfl | hl | rfl
     · exact Nat.lt_trans (hs.ticketsBelow l hl) hnext
