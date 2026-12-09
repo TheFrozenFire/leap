@@ -24,17 +24,3 @@ elab/leap-sys/src/perf.rs	5	0
 elab/leap-sys/src/process.rs	25	1
 elab/leap-sys/src/stdio.rs	15	0
 elab/leap-sys/src/uv.rs	62	1
-elab/src/artifact.rs	2	0
-elab/src/build/checkpoint.rs	1	0
-elab/src/build/driver.rs	1	0
-elab/src/build/memory.rs	7	0
-elab/src/build/recovery.rs	6	2
-elab/src/cli.rs	2	0
-elab/src/elab/lean_meta/lend.rs	6	0
-elab/src/elab/lean_meta/proof_graph.rs	1	0
-elab/src/elab/lean_meta/simp/trie/lazy.rs	1	0
-elab/src/instr.rs	4	0
-elab/src/kernel/worker.rs	2	0
-elab/src/main.rs	1	0
-elab/src/name.rs	10	0
-elab/tests/checkpoints.rs	1	0
