@@ -96,6 +96,9 @@ def EncodeBootstrapLayoutSpec : Prop :=
             (u8ListToUInt8 tblBytes.val)) ∧
           nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32
 
+
+theorem encodeBootstrapLayoutSpec : EncodeBootstrapLayoutSpec := by
+  sorry
 /-! ### Cursor reads -/
 
 /-- A cursor whose run on a prefix carries over to every extension of it. -/

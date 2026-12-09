@@ -147,8 +147,6 @@ theorem settle_batch_loop_empty (b : parse.Batch) :
 
 /-- `Input::flush` (`parse.rs`) on a drained input keeps its terms, environment, views and transaction. -/
 theorem flush_idle (hMapErr : MapErrOkLaw)
-    (_hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} (hj : inp.jobs.val = [])
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧
@@ -564,8 +562,6 @@ checkpoint, builder calls, the inner commit, builder calls and the rollback of t
 input reads the static world it read right after the outer checkpoint, keeps its invariants and is
 outside any transaction again. -/
 theorem nested_transaction_trace (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {i0 i1 i2 i3 i4 i5 i6 i7 : parse.Input} {cp cq : parse.transaction.Checkpoint} {kn0 kn : nbe.Known}
     (hnew : parse.Input.new threads = Result.ok i0) (hkn0 : nbe.Known.new i0.env i0.context = Result.ok kn0)

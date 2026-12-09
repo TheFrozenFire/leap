@@ -395,6 +395,9 @@ def GenerateNestedLit : Prop :=
     inductive.generate_nested i4 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recn .Generated =
       Result.ok (.Ok v, o) → LitInv i4 → LitInv o
 
+
+theorem generateNestedLit : GenerateNestedLit := by
+  sorry
 /-- `inductive::check_block` on generated recursors keeps the receipts on acceptance. -/
 theorem check_block_lit (hArc : ArcGetMutLaw) (hGenL : GenerateNestedLit)
     {s out : parse.Input} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}

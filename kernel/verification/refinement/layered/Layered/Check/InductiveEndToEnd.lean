@@ -60,7 +60,7 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      `rhs₀.wkClosed.apps (fun v => .var v) ≡ B.iotaRhs`.
 4. **End-to-End Non-Nested `inductive.add_typed` Soundness (§4, genuinely coupled to `inductive.add_typed`):**
    - `storeInv_of_meta_replace`: transports `StoreInv W' Ghost.init checks out4.env` across
-     metadata row replacement to `StoreInv W' Ghost.init out.checks out.env`.
+     metadata row replacement to `StoreInv W' Ghost.init checks out.env` on the returned checking store.
    - `inductive_add_typed_generate_inner`: chains `add_typed_block_ok` → `check_block_generated_ok`
      → `generate_inner_ok` → `recursor_declarations_ok` directly on `inductive.add_typed`,
      exporting every defining equation and full `out` physical invariants on the non-nested branch.
@@ -2467,7 +2467,7 @@ The exported defining equations and invariants of `inds`, `ctors`, `header`, `in
 `LevelArenaWF ck3/ck5`, and `WorldSubClosed (engineWorld ck1.en)` discharged internally via
 `generate_inner_ok` and `worldSubClosed_engine`), and on the settled non-nested run return BOTH:
 1. Full physical postconditions on `out` (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`,
-   arena extensions, `∀ W', StoreInv W' Ghost.init out.checks out.env`, `EnvOK` over `rowsFinal`,
+   arena extensions, `∀ W', StoreInv W' Ghost.init checked out.env` on the returned checking store, `EnvOK` over `rowsFinal`,
    `MetaRow`, and reserved-row safety), AND
 2. Coupled logical postconditions at `W₀ = staticWorld input.t input.env synthetic.Context.LIVE kn`
    and `W₁ = staticWorld out.t out.env synthetic.Context.LIVE knOut`: `GadgetsSound`,

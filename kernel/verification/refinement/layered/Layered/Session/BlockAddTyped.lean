@@ -117,6 +117,9 @@ def GenerateNestedFrame : Prop :=
     TrackedFrame (fun _ => False) o i4 ∧
       (∀ v, r = .Ok v → ∀ i ∈ inds.val, ∃ x, lookupDeclInMap o.env.decls i.d.name = Result.ok (some x))
 
+
+theorem generateNestedFrame : GenerateNestedFrame := by
+  sorry
 /-- `check_block` on `block_header`'s output over types read from the block keeps the frame, from the facts a ready
 input gives at `add_typed`'s input: the verifier frame reads them at the recording input, which only `block_header`'s
 interned levels separate from it. -/

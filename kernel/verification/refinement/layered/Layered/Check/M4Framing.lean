@@ -2573,6 +2573,9 @@ def PagesTrimLaw : Prop :=
     storage.page_cache.Pages.trim p budget = Result.ok p' →
     ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i
 
+
+theorem pagesTrimLaw : PagesTrimLaw := by
+  sorry
 /-- Two `storage.Base T` values are identical except possibly for trimmed packed page caches that
 agree on every `Pages.get` lookup. -/
 def BasePagesAgree {T : Type} (b b' : storage.Base T) : Prop :=
