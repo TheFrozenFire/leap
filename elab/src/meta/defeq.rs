@@ -1580,7 +1580,7 @@ impl Meta {
         self.consume_unused_let(e, nondep)
     }
 
-    fn quick(&mut self, t: Expr, s: Expr) -> R<LB> {
+    pub(super) fn quick(&mut self, t: Expr, s: Expr) -> R<LB> {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
@@ -2187,7 +2187,7 @@ impl Meta {
         }
     }
 
-    fn try_heuristic(&mut self, t: Expr, s: Expr) -> R<bool> {
+    pub(super) fn try_heuristic(&mut self, t: Expr, s: Expr) -> R<bool> {
         let tf = self.st.app_fn(t);
         let sf = self.st.app_fn(s);
         let E::Const(c, us) = self.st.get(tf) else { return Ok(false) };
@@ -2410,46 +2410,9 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core_defeq(t)?;
-        let mut s = self.whnf_core_defeq(s)?;
-        if self.quick(t, s)? == LB::True {
-            return Ok(true);
-        }
-        loop {
-            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
-                && m1 == m2
-                && self.st.ex.proj_index_eq(j1, j2)
-                && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
-            {
-                return Ok(true);
-            }
-            let t2 = self.whnf_core(t)?;
-            let s2 = self.whnf_core(s)?;
-            if t2 != t || s2 != s {
-                if self.quick(t2, s2)? == LB::True {
-                    return Ok(true);
-                }
-                t = t2;
-                s = s2;
-                continue;
-            }
-            match self.delta_step(t, s)? {
-                Step::Cont(a, b) => {
-                    t = a;
-                    s = b;
-                }
-                Step::Eq => return Ok(true),
-                // `tryReduceProjs`, on the terms the last step reached.
-                Step::Unknown => return self.try_reduce_projs(t, s, i),
-                Step::Diff(a, b) => {
-                    let a = self.whnf_core(a)?;
-                    let b = self.whnf_core(b)?;
-                    return self.try_reduce_projs(a, b, i);
-                }
-            }
-        }
+        self.eval_proj_delta(t, s, i)
     }
-    fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
+    pub(super) fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
         match (self.project_core(t, i)?, self.project_core(s, i)?) {
             (Some(x), Some(y)) => self.defeq(x, y),
             _ => self.defeq(t, s),

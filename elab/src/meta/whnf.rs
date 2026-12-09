@@ -212,43 +212,23 @@ impl Meta {
                 Some(v) => self.whnf_core(v),
                 None => Ok(e),
             },
-            E::Let(_, _, v, b, nondep) => {
-                if !self.cfg.no_zeta && (!nondep || !self.cfg.no_zeta_have) {
-                    let mut vals = smallvec::SmallVec::<[Expr; 8]>::new();
-                    vals.push(v);
-                    let mut cur = b;
-                    while let E::Let(_, _, v2, b2, nd2) = self.st.get(cur)
-                        && (!nd2 || !self.cfg.no_zeta_have)
-                    {
-                        let v2 = self.st.instantiate_rev(v2, &vals);
-                        vals.push(v2);
-                        cur = b2;
-                    }
-                    let r = self.st.instantiate_rev(cur, &vals);
-                    self.whnf_core(r)
-                } else if !self.cfg.no_zeta_unused && !(self.st.ex.lbr(b) > 0) {
-                    let r = self.consume_unused_let(b, false);
-                    self.whnf_core(r)
-                } else {
-                    Ok(e)
+            E::App(..) => {
+                let f = self.st.app_fn(e);
+                if let E::Const(c, _) = self.st.get(f)
+                    && !self.opts.diagnostics
+                    && !self.info.matchers.contains_key(&c)
+                    && !self.const_kind_tag(c).is_some_and(|tag| match tag {
+                        Kind::RECURSOR | Kind::QUOT => true,
+                        Kind::DEFINITION => self.info.aux_recursors.contains(&c),
+                        _ => false,
+                    })
+                {
+                    return Ok(e);
                 }
+                self.eval_whnf_core(e)
             }
-            // An annotated term goes through the application path, which looks through it.
-            E::App(..) | E::MData(..) => self.whnf_core_app(e),
-            E::Proj(..) if self.cfg.proj_none => Ok(e),
-            E::Proj(_, ProjIndex::Small(i), c) => {
-                let c2 = if self.cfg.proj_yes {
-                    self.whnf_core(c)?
-                } else if self.cfg.proj_i {
-                    self.whnf_at_most_i(c)?
-                } else {
-                    self.whnf(c)?
-                };
-                match self.project_core(c2, i)? {
-                    Some(r) => self.whnf_core(r),
-                    None => Ok(e),
-                }
-            }
+            E::Let(..) | E::MData(..) => self.eval_whnf_core(e),
+            E::Proj(_, ProjIndex::Small(_), _) if !self.cfg.proj_none => self.eval_whnf_core(e),
             E::Proj(..) => Ok(e),
         }
     }
@@ -1823,8 +1803,10 @@ impl Meta {
                 crate::units::unit(crate::units::Path::Whnf);
                 Ok(e1)
             }
-            super::eval::WhnfKind::Unfolded => {
-                crate::units::unit(crate::units::Path::Whnf);
+            super::eval::WhnfKind::Unfolded(n) => {
+                for _ in 0..n {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
                 Ok(e1)
             }
             super::eval::WhnfKind::Core => {
