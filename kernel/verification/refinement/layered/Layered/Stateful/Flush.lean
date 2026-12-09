@@ -59,12 +59,45 @@ theorem check_job_phys_frame {rows : U32 → Option env.Decl}
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
 
-/-- `parse.check_job` soundness on `.Ok ()`: for a queued deferred job `job = s.jobs[j]`
-corresponding to unchecked entry `e = k.entries[idx]`, checking `job` establishes `Model.Checks`
-for `e.spelled`, `k.entries.take idx`, `e.decl`, and `e.rows`.
-Proof idea: `EnvOK` + `HolderOK` + `RepJobsModel` + `Inv.refsInCone` relate `ev`/`job.context`
-(at flush time) to any host `P` denoting `logical (k.entries.take idx)`; `Checker.infer`/`defeq`
-soundness produces the `ConstCheckEv` witness in `P.E`. -/
+/-- Single-pass soundness of `check.check_typed` on `.Ok ()` when `wanted = none`: bridges
+`EnvOK` + `HolderOK` + `Inv.refsInCone` from the flush-time environment `en.env` to any host `P`
+denoting `logical (k.entries.take idx)` and derives `Model.Checks` via `Layered/Nbe` soundness. -/
+theorem check_typed_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {en en' : nbe.Engine} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hj : s.jobs.val[j]? = some job)
+    (hidx : (deferredIndices k.entries)[j]? = some idx)
+    (he : k.entries[idx]? = some e)
+    (hp : EnginePhysOK g.rows en)
+    (hhold : HolderOK en.t en.env en.s.verdict_known en.s.native)
+    (hcall : check.check_typed en job.decl job.value job.theorem = .ok (.Ok (), en'))
+    (hwanted : nbe.Engine.impl.wanted en' = .ok none) :
+    Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
+  sorry
+
+/-- Loop soundness of `check.check_declaration`: iterates `check_typed` with on-demand
+`native::authorized` (preserving `HolderOK` and exact `arenaVals` via `native_authorized_phys_frame`)
+until `wanted = none`, discharging `Model.Checks` via `check_typed_sound`. -/
+theorem check_declaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
+    {j idx : Nat} {job : parse.Job} {e : Model.Entry}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hj : s.jobs.val[j]? = some job)
+    (hidx : (deferredIndices k.entries)[j]? = some idx)
+    (he : k.entries[idx]? = some e)
+    (hsnapT : TermsPhysOK t ∧ TermNamesIn t s.env.names ∧
+      arenaVals t.scope.nodes = arenaVals s.t.scope.nodes ∧
+      arenaVals t.scope.«meta» = arenaVals s.t.scope.«meta» ∧
+      arenaVals t.u.levels = arenaVals s.t.u.levels)
+    (hsnapE : EnvRows ev g.rows ∧ ev.names = s.env.names ∧ ev.name_keys = s.env.name_keys)
+    (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope.nodes ev.names)
+    (hcall : check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits =
+      .ok (t', st', .Ok ())) :
+    Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
+  sorry
+
+/-- `parse.check_job` soundness on `.Ok ()`: applies `Store::for_context` (`storePhysOK_for_context`)
+and `check_declaration_sound`. -/
 theorem check_job_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
     {j idx : Nat} {job : parse.Job} {e : Model.Entry}
@@ -268,9 +301,22 @@ theorem settle_batch_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Rep
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
   sorry
 
-/-- `parse.Input.settle_batch` soundness on `.Ok ()`: when `settle_batch` succeeds, `covered_indices`
-confirms full coverage (`seen.iter().all(|&s| s)`), so every queued job passed `check_job_sound`,
-establishing `k.FlushOK` and restoring `Rep s' k.flushed g ctr` with `s'.jobs.val = []`. -/
+/-- Coverage extraction for `settle_batch`: when `settle_batch` returns `.Ok ()`, every worker
+outcome passed `settle_worker_outcome_sound` and `covered_indices_sound` with `seen.all (· = true)`,
+so every queued job `j < jobs.len()` was verified by an actual `check_job` returning `.Ok ()`. -/
+theorem settle_batch_coverage_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {batch : parse.PendingBatch}
+    (hcore : IndFailCore s k g ctr s)
+    (hbatch : s.pending_batch = some batch)
+    (hcall : parse.Input.settle_batch s = .ok (.Ok (), s')) :
+    ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
+      ∃ (t t' : term.Terms) (st st' : nbe.Store),
+        parse.check_job t batch.env st job = .ok (t', st', .Ok ()) := by
+  sorry
+
+/-- `parse.Input.settle_batch` soundness on `.Ok ()`: combines `settle_batch_coverage_ok`,
+`check_job_sound`, and `flushOK_of_deferred_checks` to establish `k.FlushOK` and restore
+`Rep s' k.flushed g ctr` with `s'.jobs.val = []`. -/
 theorem settle_batch_sound {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hinv : Model.Inv k)
     (hcore : IndFailCore s k g ctr s)

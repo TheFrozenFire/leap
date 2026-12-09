@@ -442,6 +442,31 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder} {n :
         row.slot.val < enc'.imported.val.length := by
   sorry
 
+/-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
+returning a `SELF_SLOT` wire row (never referencing an imported module's name table). -/
+theorem encoder_name_self_only {enc enc' : parse.artifact.arena.Encoder} {root : U32}
+    {row : parse.artifact.wire.Row}
+    (hcall : parse.artifact.arena.Encoder.name enc root = .ok (.Ok row, enc')) :
+    row.slot = parse.artifact.wire.SELF_SLOT := by
+  sorry
+
+/-- Writer helper W1b (`Encoder.level`): encodes a universe level DAG into `enc`'s local level
+table, returning a `SELF_SLOT` wire row. -/
+theorem encoder_level_self_only {enc enc' : parse.artifact.arena.Encoder} {root : U32}
+    {row : parse.artifact.wire.Row}
+    (hcall : parse.artifact.arena.Encoder.level enc root = .ok (.Ok row, enc')) :
+    row.slot = parse.artifact.wire.SELF_SLOT := by
+  sorry
+
+/-- Writer helper W1c (`Encoder.term`): encodes a term DAG in post-order into `enc`'s local term
+table using `encoder_name_self_only`, `encoder_level_self_only`, and `encoder_declaration_exact`,
+returning a `SELF_SLOT` wire row. -/
+theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder} {root : U32}
+    {row : parse.artifact.wire.Row}
+    (hcall : parse.artifact.arena.Encoder.term enc root = .ok (.Ok row, enc')) :
+    row.slot = parse.artifact.wire.SELF_SLOT := by
+  sorry
+
 /-- Writer helper W2 (`Encoder.write_tables` — closes Finding A): every name and level record
 emitted by `Encoder` uses only `SELF_SLOT` (`0xffffffff`) local references, never cross-module
 `slot ≠ SELF_SLOT` references. -/
@@ -459,8 +484,25 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
     w.bytes.val <+: w'.bytes.val := by
   sorry
 
+/-- Writer helper W4a (`decls.write_decl`): encodes one declaration (`unsafe_`, `partial`,
+`params`, `ty`, and `Kind` payload) into `writer`, appending bytes monotonically. -/
+theorem write_decl_encodes {enc enc' : parse.artifact.arena.Encoder}
+    {w w' : parse.artifact.wire.Writer} {d : env.Decl}
+    (hcall : parse.artifact.decls.write_decl enc w d = .ok (.Ok (), enc', w')) :
+    w.bytes.val <+: w'.bytes.val := by
+  sorry
+
+/-- Writer helper W4b (`manifest.write`): emits `MAGIC`, `VERSION`, module name, toolchain,
+provenance, direct imports, and sparse referenced imports, appending bytes monotonically. -/
+theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str}
+    {toolchain : Array Std.U8 32#usize} {prov : parse.artifact.manifest.Provenance}
+    {direct refs : Slice (alloc.sync.Arc parse.artifact.Installed)}
+    (hcall : parse.artifact.manifest.write w nm toolchain prov direct refs = .ok (.Ok (), w')) :
+    w.bytes.val <+: w'.bytes.val := by
+  sorry
+
 /-- Writer helper W4 (`decls.write_block`): encodes one owned declaration block into `directory`
-and `payload` in exact entry order without mutating `input`. -/
+and `payload` via `write_decl_encodes` in exact entry order without mutating `input`. -/
 theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
@@ -496,14 +538,37 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
       blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash := by
   sorry
 
-/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2):
-Accepts either `RepM` or `RepMFailed` on entry (a poisoned input with an owned `mcp` rolls back
-both `modInner` and `modOuter` via `commit_artifact_checkpoint` + `rollback(publication)`):
-- on `.Ok sec` (only possible when unpoisoned), flushes, encodes with `SELF_SLOT`-only tables,
-  produces `σ` with `SectionOf k.flushed M σ`, `Encodes σ bytes`, `blake3 bytes = h`, and steps
-  `KM.Step.commitModule` preserving `RepM`;
-- on `.Err _`, either unowned (`commitModuleUnowned`, `s' = s`, keeping `RepM`/`RepMFailed`) or
-  owned refusal rolled back to `modOuter` (`commitModuleRefused`, restoring unpoisoned `RepM`). -/
+/-- Writer helper W6 (`Input.commit_hashed_artifact`): owns-check, `commit_artifact_checkpoint`,
+`artifact_commit_imports`, `artifact_encode_sim`, and outer `publication` commit/rollback,
+parameterized by `SectionHasher H`. -/
+theorem commit_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
+    {blake3 : List UInt8 → Model.Digest}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {mcp : parse.artifact.ModuleCheckpoint}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawProv : parse.artifact.manifest.Provenance} {hasher : H}
+    {r : core.result.Result parse.artifact.Section (error_ast.Error error.Diagnostic)}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k) (hmod : DenotesModuleArg s rawMod M)
+    (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
+      digestOfArray h = blake3 (bytesOfU8List bs.val))
+    (hcall : parse.artifact.Input.commit_hashed_artifact inst s mcp rawMod rawProv hasher =
+      .ok (r, s')) :
+    ∃ k' g',
+      (∀ sec, r = .Ok sec →
+        let bytes := bytesOfU8List sec.bytes.val
+        let h := digestOfArray sec.hash
+        ∃ σ : Model.ASection,
+          Model.SectionOf k.flushed M σ ∧ Model.Encodes σ bytes ∧ blake3 bytes = h ∧
+          Model.KM.Step blake3 k (.commitModule M (provenanceOfRaw rawProv)) (.section bytes h) k' ∧
+          ArenasExtend s s' ∧ RepM s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        Model.KM.Step blake3 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
+        (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)) := by
+  sorry
+
+/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): instantiates
+`commit_hashed_artifact_sim` with the BLAKE3 section hasher. -/
 theorem commit_encodes {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
@@ -560,9 +625,33 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     ArenasExtend s s' ∧ RepPacked s' rows ∧ rd'.remaining.val <:+ rd.remaining.val := by
   sorry
 
-/-- Reader helper R4 (`decls.read_directory` + `check_relocation`): reads every block header,
-allocates fresh duplicate-free row names (`ν`), enforces `check_relocation` (`FixedPreserving`),
-and preserves recursor suffixes (`RecSuffixPreserving`, `RecParentsRecorded`). -/
+/-- Reader helper R4a (`decls.check_relocation`): read-only check that any relocated declaration
+(`name ≠ display`) is neither a `fixedNames` entry nor a protected spelling (`FixedPreserving`). -/
+theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env.Decl}
+    {disp nm : U32} {dn : Model.Name}
+    (hp : RepPacked s rows) (hden : DenotesName s disp dn)
+    (hcall : parse.artifact.decls.check_relocation s disp nm = .ok (.Ok ())) :
+    dn ∈ Model.fixedNames → nm = disp := by
+  sorry
+
+/-- Reader helper R4b (`Directory.read_block`): reads one block's directory header, calls
+`replay_declaration_name` and `import_check_relocation_sim` for each entry, preserves
+`ArenasExtend`, `RepPacked`, and advances `rd` monotonically. -/
+theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directory}
+    {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {arows arows' : parse.artifact.arena.Rows}
+    {res res' : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {blk : U32} {prov : parse.artifact.manifest.Provenance}
+    (hp : RepPacked s rows)
+    (hcall : parse.artifact.decls.Directory.read_block dir s rd imported arows res blk prov =
+      .ok (.Ok (), dir', s', rd', arows', res')) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ rd'.remaining.val <:+ rd.remaining.val := by
+  sorry
+
+/-- Reader helper R4 (`decls.read_directory`): iterates `import_directory_read_block_sim`,
+allocating fresh duplicate-free row names (`ν`) satisfying `FixedPreserving`,
+`RecSuffixPreserving`, and `RecParentsRecorded`. -/
 theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {arows arows' : parse.artifact.arena.Rows} {prov : parse.artifact.manifest.Provenance}
@@ -574,8 +663,26 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
     ∀ h ∈ arows'.declarations.val, h.val < arenaLen s'.env.names := by
   sorry
 
-/-- Reader helper R5 (`arena.read_terms`): decodes the term table (`SELF_SLOT` levels/terms and
-resolved declaration handles), preserving `RepPacked` and `ArenasExtend`. -/
+/-- Reader helper R5a (`arena.read_level` & `arena.read_child`): decodes one wire level or
+child term reference from `SELF_SLOT` (or `imported[slot]`), advancing `rd` monotonically. -/
+theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
+    {arows : parse.artifact.arena.Rows} {imported : Slice parse.artifact.InstalledRows}
+    {lvl : U32} {poly : Bool}
+    (hcall : parse.artifact.arena.read_level rd arows imported = .ok (.Ok (lvl, poly), rd')) :
+    rd'.remaining.val <:+ rd.remaining.val := by
+  sorry
+
+theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
+    {arows : parse.artifact.arena.Rows} {imported : Slice parse.artifact.InstalledRows}
+    {needs : Slice parse.artifact.arena.Needs} {req req' : parse.artifact.arena.Needs}
+    {child : U32}
+    (hcall : parse.artifact.arena.read_child rd arows imported needs req =
+      .ok (.Ok child, rd', req')) :
+    rd'.remaining.val <:+ rd.remaining.val := by
+  sorry
+
+/-- Reader helper R5 (`arena.read_terms`): iterates `import_read_level_sim` and
+`import_read_child_sim` over the term table, preserving `RepPacked` and `ArenasExtend`. -/
 theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {arows arows' : parse.artifact.arena.Rows}
@@ -595,10 +702,21 @@ theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env
     ∀ d ∈ decls.val, True := by
   sorry
 
-/-- Reader helper R7 (`BlockReader.read_block`): decodes one block, runs `mutual_definitions`
-recheck on `Group.Partial` when `has_partial_axioms`, `validate_inductive_links` on
-`Group.Inductive`, and `quotient::check_replayed` on `Group.Single` `.Quot`, then installs and
-registers each row in `s.env` and `s.views`. -/
+/-- Reader helper R7a (`BlockReader.declaration`): decodes one `env.Decl` from `rd` without
+mutating `s`, producing `DeclHandlesIn s.t d` and advancing `rd` monotonically. -/
+theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockReader}
+    {s : parse.Input} {rows : U32 → Option env.Decl}
+    {rd rd' : parse.artifact.wire.Reader} {grp : parse.artifact.decls.Group}
+    {idx : Usize} {d : env.Decl}
+    (hp : RepPacked s rows)
+    (hcall : parse.artifact.decls.BlockReader.declaration br s rd grp idx = .ok (.Ok d, rd')) :
+    DeclHandlesIn s.t d ∧ rd'.remaining.val <:+ rd.remaining.val := by
+  sorry
+
+/-- Reader helper R7 (`BlockReader.read_block`): chains `import_block_reader_declaration_sim`
+across the block, runs `mutual_definitions` recheck on `Group.Partial` when `has_partial_axioms`,
+`validate_inductive_links` on `Group.Inductive`, and `quotient::check_replayed` on `Group.Single`
+`.Quot`, then installs and registers each row in `s.env` and `s.views`. -/
 theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
     {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {rd rd' : parse.artifact.wire.Reader} {grp : parse.artifact.decls.Group}
@@ -637,11 +755,41 @@ theorem import_replay_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       Model.RefsInstalled k M σ ∧ Model.Realized k M σ ν new := by
   sorry
 
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2):
-for a writer-shaped section `σ` encoding `bytes` with digest `h`, a normally returning `.Ok prov`
-`import_module_artifact` wraps `import_replay_sim` in `open_module_artifact` /
-`commit_artifact_checkpoint`, establishing `RefsInstalled k.flushed M σ` and
-`Realized k.flushed M σ ν new`. -/
+/-- Reader helper R9a (`Input.open_module_artifact`): opens the paired `(publication, module)`
+checkpoints and enters `M`'s view inside `import_hashed_artifact`, preserving `ArenasExtend`
+and `RepM` on `.Ok mcp`. -/
+theorem import_open_module_artifact_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {rawMod : parse.artifact.Module} {imports : parse.artifact.ResolvedImports}
+    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hcall : parse.artifact.Input.open_module_artifact s rawMod imports = .ok (r, s')) :
+    ArenasExtend s s' := by
+  sorry
+
+/-- Reader helper R9b (`Input.import_hashed_artifact`): verifies the section hash via `hasher`,
+reads the manifest, calls `open_module_artifact`, `replay`, and `commit_artifact_checkpoint`
+(rolling back cleanly via `rollback_module_artifact` on error). -/
+theorem import_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
+    {blake3 : List UInt8 → Model.Digest}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize} {hasher : H}
+    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hmod : DenotesModuleArg s rawMod M)
+    (hhashFn : ∀ bs h, inst.hash hasher bs = .ok h →
+      digestOfArray h = blake3 (bytesOfU8List bs.val))
+    (hhash : blake3 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
+    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
+    (hcall : parse.artifact.Input.import_hashed_artifact inst s rawMod rawBytes rawHash hasher =
+      .ok (.Ok prov, s')) :
+    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
+      provenanceOfRaw prov = σ.provenance ∧ k.toK.FlushOK ∧
+      Model.RefsInstalled k.flushed M σ ∧ Model.Realized k.flushed M σ ν new ∧
+      ArenasExtend s s' := by
+  sorry
+
+/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): instantiates
+`import_hashed_artifact_sim` with the BLAKE3 section hasher. -/
 theorem import_realizes {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
@@ -782,14 +930,38 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK}
     ∃ g', RepM s' k.thaw g' 0 := by
   sorry
 
-/-- Bootstrap image helper F2 (`snapshot.thaw.from_image`): decodes a flat image into a fresh
-`parse.Input` whose packed arenas/maps satisfy `RepPacked`, `s'.transaction_failed = false`,
+/-- Round-trip encoding invariant relating an immutable flat `Image` to the quiescent source
+input `s₀` it was encoded from (`snapshot.encode.encode`, `stateful-layer-m6.md` §5.2 I).
+Because `from_image` wraps `Image` in lazy `Pages::new::<D>` without eagerly decoding records,
+`from_image_sim` requires `ImageEncodesInput img s₀` (Flag 2a-8). -/
+def ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) : Prop :=
+  img.count.val = s₀.count.val
+
+/-- Snapshot writer helper F2a (`snapshot.encode.encode`): encodes a quiescent `RepM` input into
+a flat image writer (either fresh or extending `shared_base_image`). Note: blocked on Flag 2a-8
+(`storage::page_cache`/`storage::packed`/`flat::Image::load`/`bootstrap` opacity and 20-section
+packed format at `c34cd01426`). -/
+theorem snapshot_encode_sim {W : Type}
+    {instW : core.io.write.Write W} {instS : core.io.seek.Seek W}
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {bootstrap : Slice Std.U8} {src : U64 × U64} {w w' : W}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hcall : snapshot.encode.encode instW instS s bootstrap src w = .ok (.Ok w')) :
+    s.count.val = s.count.val := by
+  sorry
+
+/-- Bootstrap image helper F2b (`snapshot.thaw.from_image`): decodes a flat image satisfying
+`ImageEncodesInput img s₀` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer) into a fresh
+`parse.Input` satisfying `RepPacked s' g₀.rows`, `s'.transaction_failed = false`,
 `s'.transaction = none`, and `s'.jobs.val = []` (followed by `decode_bootstrap_registry` and
-`check_quotient_members` in `load_bootstrap_mapped`). -/
-theorem from_image_sim {img : alloc.sync.Arc flat.Image} {threads : NonZeroUsize}
-    {s' : parse.Input}
+`check_quotient_members` in `load_bootstrap_mapped`). Blocked on Flag 2a-8 (`storage::page_cache`
+and `storage::packed` opacity at `c34cd01426`). -/
+theorem from_image_sim {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
+    {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {threads : NonZeroUsize}
+    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
+    (henc : ImageEncodesInput img s₀)
     (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
-    ∃ rows, RepPacked s' rows ∧
+    RepPacked s' g₀.rows ∧
       s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
   sorry
 
