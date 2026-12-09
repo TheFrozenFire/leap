@@ -111,12 +111,53 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
     (∀ res, r = .Ok (.Term res) → res.val < arenaLen ck'.en.t.scope.nodes) := by
   sorry
 
-/-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none` (no pending on-demand
-native verdict): establishes `Model.Answers k.entries` for the denoted query and answer.
-Proof idea: bridge `EnvOK` + `HolderOK` + `RepRows` to any `P : Pred` with `P.rows = logical k.entries`,
-lift `PeelTeleReads` + `LocalTeleWF` through `open` into `ck.en.locals`, apply M1b/Nbe soundness
-for `reduce`/`infer`/`defeq`, and transport `bind` (`abstract_range`) to `peelLams`/`peelPis` +
-`ReturnedDomainsMatch`. -/
+/-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
+establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. -/
+theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
+    {ps : List Model.Name} {eTm ansTm : Model.Term}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
+    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
+    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
+    (hcall : parse.query.answer ck (.Whnf e) n = .ok (.Ok (.Term ansE), ck'))
+    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
+    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
+    Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
+  sorry
+
+/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: `open` + `Checker.infer` + `bind`
+establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. -/
+theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
+    {ps : List Model.Name} {eTm ansTm : Model.Term}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
+    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
+    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
+    (hcall : parse.query.answer ck (.Infer e) n = .ok (.Ok (.Term ansE), ck'))
+    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
+    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
+    Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
+  sorry
+
+/-- Per-arm soundness of `parse.query.answer` on `.DefEq a b`: `open` + `Checker.defeq`
+establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. -/
+theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
+    {ps : List Model.Name} {aTm bTm : Model.Term}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
+    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
+    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup)
+    (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
+    (hcall : parse.query.answer ck (.DefEq a b) n = .ok (.Ok (.DefEq res), ck'))
+    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none) :
+    Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
+  sorry
+
+/-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`: 3-arm dispatch to
+`query_answer_{whnf,infer,defeq}_sound`. -/
 theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
     {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
