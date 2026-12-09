@@ -161,7 +161,7 @@ impl<T> Cache<T> {
         let values = values.into_boxed_slice();
         let bytes = T::decoded_bytes(&values);
         let mut residents = self.residents.lock().unwrap();
-        residents.bytes = residents.bytes.wrapping_add(bytes);
+        residents.bytes += bytes;
         residents.active.push_back((page, bytes));
         drop(residents);
         values
@@ -178,16 +178,16 @@ impl<T> Cache<T> {
         let mut residents = residents.lock().unwrap();
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
-                residents.probation_bytes = residents.probation_bytes.wrapping_sub(bytes);
+                residents.probation_bytes -= bytes;
                 if residents.parked.remove(&page).is_none() {
                     residents.active.push_back((page, bytes));
                     continue;
                 }
-                residents.bytes = residents.bytes.wrapping_sub(bytes);
+                residents.bytes -= bytes;
             } else {
                 let (page, bytes) = residents.active.pop_front().unwrap();
                 take_slot(cache, page);
-                residents.bytes = residents.bytes.wrapping_sub(bytes);
+                residents.bytes -= bytes;
             }
         }
         // Keep one quarter of the budget available for observing reuse between
@@ -198,7 +198,7 @@ impl<T> Cache<T> {
             let values = take_slot(cache, page).unwrap();
             residents.parked.insert(page, values);
             residents.probation.push_back((page, bytes));
-            residents.probation_bytes = residents.probation_bytes.wrapping_add(bytes);
+            residents.probation_bytes += bytes;
         }
         drop(residents);
     }
