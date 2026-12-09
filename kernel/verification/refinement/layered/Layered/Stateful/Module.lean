@@ -227,7 +227,7 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
 when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,
-and unshadowed lookups agree with `fa.entries`. -/
+unshadowed lookups agree with `fa.entries`, and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
@@ -241,6 +241,7 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.contents k = none →
         lookup m k = .ok (some v))
+  total : ∀ k, ∃ o, lookup m k = .ok o
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
 succeed cleanly for every name handle. -/

@@ -19,13 +19,15 @@ namespace Leap.Refinement.Terms
 open Aeneas Aeneas.Std Kernel Leap.EndStatement
 
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, and every
-paged prefix index decodes cleanly via `inst.decode` and agrees with `storage.Base.get`. -/
+materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, the flat tail
+holds exactly the records from `sealed_len` to `len`, and every paged prefix index decodes cleanly
+via `inst.decode` and agrees with `storage.Base.get`. -/
 structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
   valuesLe : b.values.val.length ≤ b.len.val
   flatOK : ∀ fl, b.flat = some fl →
     fl.prefix_len.val ≤ fl.sealed_len.val ∧
     fl.sealed_len.val ≤ b.len.val ∧
+    fl.sealed_len.val + fl.tail.val.length = b.len.val ∧
     ∀ pg, fl.pages = some pg →
       pg.cache.len.val = fl.prefix_len.val ∧
       ∀ i : Usize, i.val < fl.prefix_len.val →
@@ -35,7 +37,6 @@ structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, and whose
 cells past it are empty. -/
 structure ArenaWF {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : Prop where
-  bounded : arenaLen a ≤ Usize.max
   cells : ∀ i < arenaLen a, ∃ x, arenaCell a i = some x
   past : ∀ i, arenaLen a ≤ i → arenaCell a i = none
   base : FlatBaseOK ArenaRecord.record a.base
