@@ -205,6 +205,56 @@ def instructions(bodies):
     return sites
 
 
+def top_split(text, sep):
+    """Split at `sep` outside parentheses."""
+    parts, depth, cur, i = [], 0, "", 0
+    while i < len(text):
+        c = text[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        if depth == 0 and text.startswith(sep, i):
+            parts.append(cur)
+            cur, i = "", i + len(sep)
+            continue
+        cur += c
+        i += 1
+    return parts + [cur]
+
+
+def unparen(text):
+    """`text` without parentheses that enclose all of it."""
+    text = text.strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        for i, c in enumerate(text):
+            depth += c == "("
+            depth -= c == ")"
+            if depth == 0 and i < len(text) - 1:
+                return text
+        text = text[1:-1].strip()
+    return text
+
+
+def fnonce(bodies, inst):
+    """The closure, argument and output types of a closure dictionary, applied to its arguments."""
+    name, *applied = unparen(inst).split()
+    header = " ".join(bodies[name].partition(":=")[0].split()[1:]).removeprefix(name).strip()
+    binders, ty = split_binders_and_type(header)
+    for value, param in zip(applied, re.findall(r"\((\w+) : [^)]*\)", binders)):
+        bound = re.search(r"\{(\w+) : Type _\}", binders)
+        target = " ".join(bodies[value].partition(":=")[0].split()[1:]).removeprefix(value)
+        arg = re.search(r":\s*\S+\s+(\S+)\s*$", target)
+        if not bound or not arg:
+            raise ValueError(f"unresolved dictionary {inst}")
+        ty = re.sub(rf"\b{bound[1]}\b", arg[1], ty)
+    head, *args = [a for a in top_split(ty, " ") if a]
+    if head != "core.ops.function.FnOnce" or len(args) != 3:
+        raise ValueError(f"{inst} is not a FnOnce dictionary: {ty}")
+    return [unparen(a) for a in args]
+
+
 def split_signature(sig):
     parameters, ty = split_binders_and_type(sig)
     if parameters:
@@ -625,14 +675,28 @@ def emit_instructions(bodies, sites):
     for tag, target, caller in sites:
         callbacks = callback_instances(target, caller, bodies[caller], bodies)
         if callbacks:
+            # The site fixes the closure's dictionary: the argument is the closure's captures.
             for index, (kind, inst) in enumerate(callbacks):
                 label = f"{tag}_{index}"
-                ctor = "runInstruction" if kind == "run" else "catchInstruction"
-                expr = f"({ctor} {inst})"
+                closure, inputs, output = fnonce(bodies, inst)
                 ctors.append("  | " + label)
-                args.append(f"  | .{label} => {expr}.Arg")
-                replies.append(f"  | .{label} => {expr}.Reply")
-                calls.append(f"  | .{label}, a => {expr}.call a")
+                if kind == "run":
+                    *value, flag = top_split(output, " × ")
+                    if flag.strip() != "Bool":
+                        raise ValueError(f"{inst}: run closure does not return a flag: {output}")
+                    handled = " × ".join(value)
+                    args.append(f"  | .{label} => {closure}")
+                    replies.append(f"  | .{label} => core.result.Result (parse.checkers.Handle ({handled})) "
+                                   "core.io.error.Error")
+                    calls.append(f"  | .{label}, f => parse.checkers.run {inst} f")
+                else:
+                    state, carried = top_split(inputs, " × ")
+                    result, back = top_split(output, " × ")
+                    if carried.strip() != back.strip():
+                        raise ValueError(f"{inst}: catch closure does not return its carried state: {output}")
+                    args.append(f"  | .{label} => {state} × {carried} × {closure}")
+                    replies.append(f"  | .{label} => core.result.Result {result} Unit × {carried}")
+                    calls.append(f"  | .{label}, (s, o, f) => parse.catch_worker {inst} s o f")
             continue
         parameters, result = split_signature(signatures[target])
         ctors.append("  | " + tag)
@@ -727,20 +791,6 @@ public import LeapRefinement.Host.WorkerResources
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Leap.Host.Generated
-
-structure Instruction where
-  Arg : Type
-  Reply : Type
-  call : Arg → Result Reply
-
-/-- The worker closure's dictionary is the site's: the argument is the closure's captures. -/
-abbrev runInstruction {F T : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) :
-    Instruction :=
-  ⟨F, core.result.Result (parse.checkers.Handle T) core.io.error.Error, fun f => parse.checkers.run inst f⟩
-
-abbrev catchInstruction {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O)) :
-    Instruction :=
-  ⟨S × O × F, core.result.Result R Unit × O, fun (s, o, f) => parse.catch_worker inst s o f⟩
 
 {kinds}
 
@@ -1192,7 +1242,8 @@ theorem checkpointCore_factors (i : parse.Input) :
 
 def emit_rules():
     """One read rule per site constructor, at its kind binders, from the generated `sourceCall` table; and the
-    `Base::append` rule, whose two capacity reads have one type."""
+    `Base::append` rule, whose two capacity reads have one type. A rule is indexed by the source call it implements,
+    so this is a specification module: the cores built from its rules name only their bodies."""
     text = (ROOT / "src/LeapRefinement/Host/Instructions.lean").read_text()
     site = text.split("inductive Site where\n", 1)[1].split("\n\n", 1)[0]
     binders = {m[1]: m[2].strip() for m in re.finditer(r"^  \| (\w+)(.*)$", site, re.M)}
@@ -1202,7 +1253,6 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 public meta import LeapRefinement.Host.Derive
-public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
@@ -1218,16 +1268,7 @@ namespace Leap.Host.Generated.Rule""")
         if pattern in kinds.split():
             rhs = re.sub(rf"\b{pattern}\b", "x", rhs)
             pattern = "x"
-        callback = re.fullmatch(r"\((runInstruction|catchInstruction) (.+)\)\.call a", rhs)
-        if callback:
-            inst = callback[2]
-            names = ["f"] if callback[1] == "runInstruction" else ["s", "o", "f"]
-            target = "parse.checkers.run" if callback[1] == "runInstruction" else "parse.catch_worker"
-            vs = " ".join(names)
-            arg = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
-            print(f"\ndef {ctor} : ∀ {vs}, BodyImplementation ({target} {inst} {vs}) :=\n"
-                  f"  fun {vs} => BodyImplementation.read {site_expr} {arg}")
-        elif pattern == "()":
+        if pattern == "()":
             print(f"\ndef {ctor} {params} : BodyImplementation ({rhs}) :=\n  BodyImplementation.read {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
@@ -1242,7 +1283,6 @@ def baseAppend (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.v
   unfold storage.Base.append
   derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
     alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]""")
-    print(refusal([]))
     print("\nend Leap.Host.Generated.Rule")
 
 
@@ -1275,13 +1315,19 @@ def site_reaching(bodies):
             continue
         up.add(n)
         stack.extend(callers.get(n, ()))
-    return (up & reach) - barrier, graph
+    wrappers = {n for n in reach if n.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes")}
+    return (up & reach) - barrier - wrappers, graph
 
 
 def generic(body):
     """A function with type or dictionary binders: its bodies are derived per instance where it is called."""
-    header = body.partition(":=")[0].split("\n", 1)[0] + body.partition(":=")[0]
-    return bool(re.search(r"\{\w+ : Type|\(\w*Inst\d* :", header))
+    return bool(re.search(r"[{(]\w+ : Type|\(\w*Inst\d* :", body.partition(":=")[0]))
+
+
+def computes(body):
+    """A function returning a `Result`, not a dictionary or a constant."""
+    _, ty = split_binders_and_type(" ".join(body.partition(":=")[0].split()[2:]))
+    return ty.split(" → ")[-1].startswith("Result ")
 
 
 def emit_bodies(out):
@@ -1290,7 +1336,7 @@ def emit_bodies(out):
     check_inputs()
     bodies = declarations()
     reaching, graph = site_reaching(bodies)
-    mono = {n for n in reaching if not generic(bodies[n])}
+    mono = {n for n in reaching if not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
         found, stack, seen = set(), list(graph[n]), set()
@@ -1359,9 +1405,12 @@ def emit_bodies(out):
                  "public import LeapRefinement.Host.Generated.Rules"]
         lines += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
         lines += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.Refused",
-                  "", "@[expose] public section", "noncomputable section", "set_option maxHeartbeats 0",
-                  "set_option maxRecDepth 100000", "",
-                  "derive_host_bodies " + " ".join(f"Kernel.{f}" for f in functions)]
+                  "", "@[expose] public section", "noncomputable section",
+                  "open Aeneas Aeneas.Std Result Kernel", "",
+                  "-- Deriving a body unfolds its whole source and every instance it reaches.",
+                  "set_option maxHeartbeats 0 in", "set_option maxRecDepth 100000 in",
+                  "derive_host_bodies [" + ", ".join(sorted(REFUSED)) + "]",
+                  "  " + " ".join(f"Kernel.{f}" for f in functions)]
         (out / f"{name}.lean").write_text("\n".join(lines) + "\n" + refusal([]) + "\n")
     (out.parent / "Bodies.lean").write_text("\n".join(
         ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""] +

@@ -3,7 +3,6 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 public meta import LeapRefinement.Host.Derive
-public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
@@ -25,19 +24,19 @@ def wait_parse_Input_join_abandoned_loop  (a0 : Arg .wait_parse_Input_join_aband
 def wait_parse_Input_settle_batch_loop  (a0 : Arg .wait_parse_Input_settle_batch_loop) : BodyImplementation (parse.checkers.Handle.wait a0) :=
   BodyImplementation.read .wait_parse_Input_settle_batch_loop a0
 
-def run_parse_Input_dispatch_loop_0 : ∀ f, BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
+def run_parse_Input_dispatch_loop_0  (f : Arg .run_parse_Input_dispatch_loop_0) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
+  BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
 
-def run_parse_Input_dispatch_loop_1 : ∀ f, BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_1 f
+def run_parse_Input_dispatch_loop_1  (f : Arg .run_parse_Input_dispatch_loop_1) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
+  BodyImplementation.read .run_parse_Input_dispatch_loop_1 f
 
-def catchWorker_parse_worker_entry_0 : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
+def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
 
-def catchWorker_parse_worker_entry_1 : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
+def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
 
-def catchWorker_parse_Input_recheck_0 : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
+def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
 
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
@@ -81,7 +80,5 @@ def baseAppend (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.v
   unfold storage.Base.append
   derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
     alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]
-
-refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []
 
 end Leap.Host.Generated.Rule

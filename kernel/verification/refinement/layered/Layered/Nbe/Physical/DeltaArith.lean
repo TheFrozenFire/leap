@@ -203,6 +203,22 @@ private theorem pendingChain_below {W G en add one vOne origRoot aOrig curRoot a
   | cons _ _ _ _ _ _ _ hsc _ _ ih =>
     exact (CVal.Below.neutral_inv (hsc k ih)).2 _ (by simp)
 
+/-- `native_count` changes the engine only by recording its refusal. -/
+private theorem native_count_post {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {op : Str}
+    {r : core.result.Result U32 nbe.Fail} (hinv : Inv W G Δ en)
+    (h : nbe.Engine.native_count en n op = ok (r, en')) : EnginePost W G Δ en en' G := by
+  unfold nbe.Engine.native_count at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact EnginePost.refl hinv
+  | none =>
+    iterate 6 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨u1, en1⟩, hf, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact EnginePost.of_fail hinv hf
+
 /-! ### 1. `definition` -/
 
 theorem definition_step {W : World} {fs : Proof.Core.Functions}
@@ -222,15 +238,19 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
     subst husEq
     exact ⟨G, EnginePost.refl hinv, d, val, hints, σ₀, a, hd, hkind, hsafe, hlen, hroot, ha, hcl, hGv, hev⟩
   | none =>
-    obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-    simp only [hvw, bind_ok] at hcall
-    obtain ⟨rd, hrd, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨rd, en1⟩, hrd, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hpD, hokD⟩ := hinv.of_decl hrd
     cases rd with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+      exact ⟨G, hpD, (by receipt)⟩
     | Ok val =>
-      dsimp only at hcall
+      obtain ⟨hen1, hget⟩ := hokD val rfl
+      subst en1
+      obtain ⟨vw, hvw⟩ : ∃ vw, nbe.Engine.view en = ok vw := ⟨_, rfl⟩
+      have hrd : nbe.View.decl vw n = ok (some val) := by
+        unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hget
+      dsimp only [uncurry] at hcall
       obtain ⟨di, hdi, hdiP, _, hdiK, hdiU, hdiPa⟩ := hinv.world.decl vw n val hvw hrd
       cases hvk : val.kind with
       | Definition value hints =>
@@ -250,6 +270,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
             exact ⟨G, EnginePost.refl hinv, trivial⟩
           | false =>
             rw [hpa] at hcall; simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+            simp only [hvw, bind_ok] at hcall
             obtain ⟨sl, hsl, hcall⟩ := bind_eq_ok hcall
             by_cases hne : (alloc.vec.Vec.len val.params != Slice.len sl) = true
             · simp only [hne, ↓reduceIte] at hcall
@@ -315,7 +336,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
 
 private def UnfoldBodyPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (n : U32) (us : List Lvl) (args : List CVal) (vs : List nbe.V)
-    (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
+    (r : core.result.Result (Option nbe.V) nbe.Fail) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -330,7 +351,7 @@ private def UnfoldBodyPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engi
 private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
     {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {sp : U32}
     {us : List Lvl} {args : List CVal} {vs : List nbe.V}
-    {r : core.result.Result (Option nbe.V) nbe.Failure}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
     (hc : CoreContract W fs)
     (hinv : Inv W G Δ en)
     (hlvls : (EngineRd en).LvlsReads lvls us)
@@ -401,12 +422,12 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
 theorem delta_step_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     DeltaStepClosureSpec W
-      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once
+      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once.eq_body]
+  rw [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.eq_body]
   intro G Δ en en' n lvls sp us args vs r hinv hlvls hspR hspH hargsBel hvsAllow hcall
   core_opaque dsimp only
-    [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once.body] at hcall
+    [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.body] at hcall
   exact unfold_body_common hc hinv hlvls hspR hspH hargsBel hvsAllow hcall
 
 theorem unfold_body_step {W : World} {fs : Proof.Core.Functions}
@@ -487,7 +508,7 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
                     exact ⟨G, hp03, (by receipt)⟩
                   | Ok _ =>
-                    rcases guarded_spec hp23.inv hcall with ⟨_, rfl, hpG⟩ | ⟨d1, d2, en2, hclCall, rfl, hinv1⟩
+                    rcases guarded_spec hp23.inv hcall with ⟨rfl, hpG, hfiG⟩ | ⟨d1, d2, en2, hclCall, rfl, hinv1⟩
                     · exact ⟨G, hp03.trans hpG, (by receipt)⟩
                     · cases hread with
                       | neutral hv hh hspR =>
@@ -500,13 +521,13 @@ theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
                           have hvsAllow : ∀ u ∈ vs, (G.handles.val u).Allows Δ :=
                             fun u hu => hargUs u hu Δ hallow
                           have hpA : EnginePost W G Δ self3 { self3 with depth := d1 } G :=
-                            hp23.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp23.inv.trialEvals
+                            hp23.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp23.inv.trialEvals
                           have hp0A := hp03.trans hpA
                           obtain ⟨G2, hpB, hres⟩ := hc.delta_step_c hinv1
                             (hp0A.ext.lvls hlvls) (hspR.mono hp0A.ext) (hspH.mono hp0A.ext)
                             (fun x hx => hp0A.sameD.symm ▸ hargsBel x hx) hvsAllow hclCall
                           have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-                            hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+                            hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
                           have hpAll := (hp0A.trans hpB).trans hpC
                           refine ⟨G2, hpAll, ?_⟩
                           cases r with
@@ -1087,7 +1108,7 @@ theorem increment_operand_step {W : World} {fs : Proof.Core.Functions}
 
 private def NativeArithPost (W : World) (G0 : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (n : U32) (us : List Lvl) (a0 a1 : CVal) (v0 v1 : nbe.V)
-    (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
+    (r : core.result.Result (Option nbe.V) nbe.Fail) : Prop :=
   ∃ G', EnginePost W G0 Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -1101,7 +1122,7 @@ private def NativeArithPost (W : World) (G0 : Ghost) (Δ : Ctx) (en en' : nbe.En
 private theorem native_finish_nat {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     {n : U32} {us : List Lvl} {a0 a1 : CVal} {v0 v1 : nbe.V}
     {op : native.Op} {x y : Nat} {res : num_bigint.biguint.BigUint}
-    {r : core.result.Result (Option nbe.V) nbe.Failure}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
     (hp02 : EnginePost W G0 Δ en en2 G2)
     (hCls : W.ClassIs n .Definition) (hOp : W.natOp n = some op) (hAuth : W.authorized n)
     (hEv0 : Evidence W G2.locals ((G0.handles.val v0).join (G0.handles.val v1)) (.asNat a0 x))
@@ -1124,7 +1145,7 @@ private theorem native_finish_nat {W G0 G2 Δ} {en en2 en' : nbe.Engine}
 private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     {n : U32} {us : List Lvl} {a0 a1 : CVal} {v0 v1 : nbe.V}
     {op : native.Op} {x y : Nat} {yes : Bool}
-    {r : core.result.Result (Option nbe.V) nbe.Failure}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
     (hp02 : EnginePost W G0 Δ en en2 G2)
     (hCls : W.ClassIs n .Definition) (hOp : W.natOp n = some op) (hAuth : W.authorized n)
     (hEv0 : Evidence W G2.locals ((G0.handles.val v0).join (G0.handles.val v1)) (.asNat a0 x))
@@ -1134,38 +1155,39 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
     (hFalse : yes = false → ∀ b c, W.ReservedSafe W.known.bool_false b → W.Named b [] c →
       NativeResult W op x y c)
     (hcall : (if yes then do
-      let v2 ← nbe.Engine.view en2
-      let r1 ← nbe.View.impl.known v2 en2.known.bool_true (toStr "Bool.true")
+      let (r1, self3) ← nbe.Engine.impl.known en2 en2.known.bool_true (toStr "Bool.true")
       match r1 with
       | core.result.Result.Ok val1 =>
         let s3 ← lift (Array.to_slice (Std.Array.empty Std.U32))
-        let (v3, self3) ← nbe.Engine.named en2 val1 s3
-        ok (core.result.Result.Ok (some v3), self3)
-      | core.result.Result.Err e => ok (core.result.Result.Err e, en2)
+        let (v3, self4) ← nbe.Engine.named self3 val1 s3
+        ok (core.result.Result.Ok (some v3), self4)
+      | core.result.Result.Err e => ok (core.result.Result.Err e, self3)
     else do
-      let v2 ← nbe.Engine.view en2
-      let r1 ← nbe.View.impl.known v2 en2.known.bool_false (toStr "Bool.false")
+      let (r1, self3) ← nbe.Engine.impl.known en2 en2.known.bool_false (toStr "Bool.false")
       match r1 with
       | core.result.Result.Ok val1 =>
         let s3 ← lift (Array.to_slice (Std.Array.empty Std.U32))
-        let (v3, self3) ← nbe.Engine.named en2 val1 s3
-        ok (core.result.Result.Ok (some v3), self3)
-      | core.result.Result.Err e => ok (core.result.Result.Err e, en2)) = ok (r, en')) :
+        let (v3, self4) ← nbe.Engine.named self3 val1 s3
+        ok (core.result.Result.Ok (some v3), self4)
+      | core.result.Result.Err e => ok (core.result.Result.Err e, self3)) = ok (r, en')) :
     NativeArithPost W G0 Δ en en' n us a0 a1 v0 v1 r := by
   cases yes with
   | true =>
     simp only [↓reduceIte] at hcall
-    obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨r1, hr1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨r1, en3⟩, hr1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hp3, hok3⟩ := hp02.inv.of_known hr1
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp02, (by receipt)⟩
+      exact ⟨G2, hp02.trans hp3, (by receipt)⟩
     | Ok val1 =>
+      have hen3 : en3 = en2 := hok3 val1 rfl
+      subst en3
+      dsimp only [uncurry] at hcall
       simp only [lift, bind_ok] at hcall
       obtain ⟨⟨v3, self3⟩, hnm, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      have hRes := hp02.inv.world.knownReserved vw en2.known.bool_true (toStr "Bool.true") val1 hvw
+      have hRes := hp02.inv.world.knownReserved en2.known.bool_true (toStr "Bool.true") val1 en2
         (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩)))) hr1
       rw [hp02.inv.world.known] at hRes
       obtain ⟨G3, cB, hp23, hFitsB, hv3R, hv3O⟩ :=
@@ -1180,17 +1202,20 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
         (hTrue rfl val1 _ hRes ⟨cB, hFitsB, rfl⟩)
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-    obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨r1, hr1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨r1, en3⟩, hr1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hp3, hok3⟩ := hp02.inv.of_known hr1
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp02, (by receipt)⟩
+      exact ⟨G2, hp02.trans hp3, (by receipt)⟩
     | Ok val1 =>
+      have hen3 : en3 = en2 := hok3 val1 rfl
+      subst en3
+      dsimp only [uncurry] at hcall
       simp only [lift, bind_ok] at hcall
       obtain ⟨⟨v3, self3⟩, hnm, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      have hRes := hp02.inv.world.knownReserved vw en2.known.bool_false (toStr "Bool.false") val1 hvw
+      have hRes := hp02.inv.world.knownReserved en2.known.bool_false (toStr "Bool.false") val1 en2
         (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩)))) hr1
       rw [hp02.inv.world.known] at hRes
       obtain ⟨G3, cB, hp23, hFitsB, hv3R, hv3O⟩ :=
@@ -1248,7 +1273,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨budget, _, hcall⟩ := bind_eq_ok hcall
           obtain ⟨⟨answer, next⟩, hbeat, hcall⟩ := bind_eq_ok hcall
           have hp : EnginePost W G Δ en { en with wanted := some n, budget := budget } G :=
-            hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+            hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
           have hn := hp.trans (Inv.of_heartbeat hp.inv hbeat)
           cases answer <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
             exact ⟨G, hn, (by receipt)⟩
@@ -1445,13 +1470,15 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                         subst hres
                         exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
                       | Pow =>
-                        obtain ⟨rPow, hrPow, hcall⟩ := bind_eq_ok hcall
+                        obtain ⟨⟨rPow, en3⟩, hrPow, hcall⟩ := bind_eq_ok hcall
                         cases rPow with
                         | Err e =>
                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                          exact ⟨G2, hp02, (by receipt)⟩
+                          exact ⟨G2, hp02.trans (native_count_post hp02.inv hrPow), (by receipt)⟩
                         | Ok val1 =>
-                          have hval1Eq : val1.val = b.val := native_count_spec hrPow
+                          obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrPow
+                          subst en3
+                          dsimp only [uncurry] at hcall
                           obtain ⟨bu, _, hcall⟩ := bind_eq_ok hcall
                           obtain ⟨b2, _, hcall⟩ := bind_eq_ok hcall
                           have hPowFinish : ∀ (hc' : (do
@@ -1478,9 +1505,9 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                               obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
                               split at hcall
                               · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-                                obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+                                obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
                                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                                exact ⟨G2, hp02, (by receipt)⟩
+                                exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
                               · exact hPowFinish hcall
                             · exact hPowFinish hcall
                       | Div =>
@@ -1592,22 +1619,24 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                             (by simp [NativeResult, ha0]) hcall
                         | false =>
                           simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-                          obtain ⟨rShl, hrShl, hcall⟩ := bind_eq_ok hcall
+                          obtain ⟨⟨rShl, en3⟩, hrShl, hcall⟩ := bind_eq_ok hcall
                           cases rShl with
                           | Err e =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                            exact ⟨G2, hp02, (by receipt)⟩
+                            exact ⟨G2, hp02.trans (native_count_post hp02.inv hrShl), (by receipt)⟩
                           | Ok val1 =>
-                            have hval1Eq : val1.val = b.val := native_count_spec hrShl
+                            obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
+                            subst en3
+                            dsimp only [uncurry] at hcall
                             obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
                             simp only [lift, bind_ok] at hcall
                             obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
                             obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
                             split at hcall
                             · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+                              obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                              exact ⟨G2, hp02, (by receipt)⟩
+                              exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
                             · obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
                               simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
                                 Result.ok.injEq] at hres

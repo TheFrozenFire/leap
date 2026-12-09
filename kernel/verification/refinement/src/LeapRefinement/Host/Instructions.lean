@@ -10,20 +10,6 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Leap.Host.Generated
 
-structure Instruction where
-  Arg : Type
-  Reply : Type
-  call : Arg → Result Reply
-
-/-- The worker closure's dictionary is the site's: the argument is the closure's captures. -/
-abbrev runInstruction {F T : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) :
-    Instruction :=
-  ⟨F, core.result.Result (parse.checkers.Handle T) core.io.error.Error, fun f => parse.checkers.run inst f⟩
-
-abbrev catchInstruction {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O)) :
-    Instruction :=
-  ⟨S × O × F, core.result.Result R Unit × O, fun (s, o, f) => parse.catch_worker inst s o f⟩
-
 /-- The page cache's two once-cell levels: a super-block of page slots, and a decoded page. -/
 inductive OnceLockLevel where
   | super | page
@@ -84,11 +70,11 @@ def Arg : Site → Type
   | .draw_parse_transaction_Input_checkpoint => core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)
   | .wait_parse_Input_join_abandoned_loop => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
   | .wait_parse_Input_settle_batch_loop => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
-  | .run_parse_Input_dispatch_loop_0 => (runInstruction parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Arg
-  | .run_parse_Input_dispatch_loop_1 => (runInstruction parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Arg
-  | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Arg
-  | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Arg
-  | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Arg
+  | .run_parse_Input_dispatch_loop_0 => parse.Input.dispatch_batch.closure_1.closure
+  | .run_parse_Input_dispatch_loop_1 => parse.Input.dispatch_batch.closure_3.closure
+  | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Shared) × parse.Progress × Unit
+  | .catchWorker_parse_worker_entry_1 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
+  | .catchWorker_parse_Input_recheck_0 => parse.RecheckState × parse.Progress × Unit
   | .exclusive k => alloc.sync.Arc k.Value
   | .tailCapacity k => alloc.vec.Vec k.Element
   | .baseCapacity k => alloc.vec.Vec k.Element
@@ -111,11 +97,11 @@ def Reply : Site → Type
   | .draw_parse_transaction_Input_checkpoint => (Option Std.U64)
   | .wait_parse_Input_join_abandoned_loop => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
   | .wait_parse_Input_settle_batch_loop => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
-  | .run_parse_Input_dispatch_loop_0 => (runInstruction parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Reply
-  | .run_parse_Input_dispatch_loop_1 => (runInstruction parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).Reply
-  | .catchWorker_parse_worker_entry_0 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).Reply
-  | .catchWorker_parse_worker_entry_1 => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).Reply
-  | .catchWorker_parse_Input_recheck_0 => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).Reply
+  | .run_parse_Input_dispatch_loop_0 => core.result.Result (parse.checkers.Handle (((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))))) core.io.error.Error
+  | .run_parse_Input_dispatch_loop_1 => core.result.Result (parse.checkers.Handle (((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))))) core.io.error.Error
+  | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
+  | .catchWorker_parse_worker_entry_1 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
+  | .catchWorker_parse_Input_recheck_0 => core.result.Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store) Unit × parse.Progress
   | .exclusive k => Option k.Value × (Option k.Value → alloc.sync.Arc k.Value)
   | .tailCapacity _ => Std.Usize
   | .baseCapacity _ => Std.Usize
@@ -140,11 +126,11 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .draw_parse_transaction_Input_checkpoint, a0 => parse.transaction.next_checkpoint a0
   | .wait_parse_Input_join_abandoned_loop, a0 => parse.checkers.Handle.wait a0
   | .wait_parse_Input_settle_batch_loop, a0 => parse.checkers.Handle.wait a0
-  | .run_parse_Input_dispatch_loop_0, a => (runInstruction parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).call a
-  | .run_parse_Input_dispatch_loop_1, a => (runInstruction parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool).call a
-  | .catchWorker_parse_worker_entry_0, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges)).call a
-  | .catchWorker_parse_worker_entry_1, a => (catchInstruction (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges)).call a
-  | .catchWorker_parse_Input_recheck_0, a => (catchInstruction parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore).call a
+  | .run_parse_Input_dispatch_loop_0, f => parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f
+  | .run_parse_Input_dispatch_loop_1, f => parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f
+  | .catchWorker_parse_worker_entry_0, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f
+  | .catchWorker_parse_worker_entry_1, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f
+  | .catchWorker_parse_Input_recheck_0, (s, o, f) => parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f
   | .exclusive _, arc => alloc.sync.Arc.get_mut alloc.alloc.Global arc
   | .tailCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v
   | .baseCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v
