@@ -63,7 +63,7 @@ _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickR
 Lean.Meta.Config as MetaConfig
 Lean.Meta.ConfigWithKey as MetaConfigWithKey
 Lean.Meta.DiscrTree.Key as DiscrKey
-Lean.Meta.DiscrTree.Trie as DiscrTrie
+Lean.Meta.DiscrTree.Trie as DiscrTrie hosted
 Lean.Meta.DiscrTree as DiscrTree
 Lean.Meta.Grind.ENode as GrindENode
 Lean.Meta.Grind.GoalState as GrindGoalState

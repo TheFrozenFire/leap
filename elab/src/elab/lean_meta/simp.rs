@@ -3,7 +3,6 @@
 //! the sets' states (shared subtrees skipped by identity); the simprocs and the discharger of `Simp.mkMethods`
 //! that the native simp does not implement are Lean functions it calls back. A context that does not map (other
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
-#![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::to_expr;
 use super::syntax::native_name_ref;
@@ -26,7 +25,6 @@ use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralVi
 
 type H<C> = MetaHost<C>;
 
-#[allow(unsafe_code)]
 pub(super) mod trie;
 
 pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
@@ -226,8 +224,14 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
     if old.is_some_and(|o| o.same(new)) {
         return;
     }
-    let vs = new.vs();
-    let ovs = old.map(|o| o.vs());
+    let (vs, cs) = new.try_node_fields().expect("a concrete trie node");
+    let (ovs, ocs) = match old {
+        Some(o) => {
+            let (v, c) = o.try_node_fields().expect("a concrete trie node");
+            (Some(v), Some(c))
+        }
+        None => (None, None),
+    };
     if !ovs.is_some_and(|o| o.same(vs)) {
         for v in vs.iter() {
             if !ovs.is_some_and(|ovs| ovs.iter().any(|w| w.same(v))) {
@@ -235,11 +239,10 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
             }
         }
     }
-    let cs = new.children();
     if cs.is_empty() { return; }
     let mut old_children = FxHashMap::default();
-    if let Some(old) = old {
-        for child in old.children().iter() {
+    if let Some(ocs) = ocs {
+        for child in ocs.iter() {
             old_children.entry(TreeKey(child.fst())).or_insert(child.snd());
         }
     }
@@ -999,8 +1002,9 @@ fn trie_entries<'a, T>(root: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
     phm_all(root, &mut ts);
     let mut stack: Vec<Ref<'a, DiscrTrie<T>>> = ts.into_iter().map(|(_, t)| t).collect();
     while let Some(t) = stack.pop() {
-        out.extend(t.vs().iter());
-        stack.extend(t.children().iter().map(|c| c.snd()));
+        let (vs, children) = t.try_node_fields().expect("a concrete trie node");
+        out.extend(vs.iter());
+        stack.extend(children.iter().map(|c| c.snd()));
     }
 }
 

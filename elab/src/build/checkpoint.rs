@@ -1194,17 +1194,8 @@ struct Watch(fs::File);
 
 impl Watch {
     fn new(dir: &Path) -> Self {
-        use std::os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt};
-        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("checkpoint directory path");
-        // SAFETY: `inotify_init1` returns a fresh owned fd when >= 0; `inotify_add_watch` borrows `path`.
-        let file = unsafe {
-            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
-            assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
-            let file = fs::File::from_raw_fd(fd);
-            let wd = libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO);
-            assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());
-            file
-        };
+        let file = leap_sys::fs::watch_dir_created(dir)
+            .unwrap_or_else(|e| panic!("watch {}: {e}", dir.display()));
         Watch(file)
     }
 

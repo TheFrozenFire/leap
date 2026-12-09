@@ -990,6 +990,7 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
 
     #[test]
@@ -1096,69 +1097,68 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut e);
-            let rt = &mut layer.rt;
-            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
-            let reg_ref = registered.borrow();
-            let p = (0..reg_ref.array_size()).map(|k| reg_ref.array_get(k))
-                .find(|&p| name_text(p.field(1)).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
-            let name = name_text(p.field(1));
-            let i = ext_idx(p.field(0));
-            let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
-            let env_root = environment(rt, Name::ANON).unwrap();
-            let opts = lean_rt::calls::options_empty(rt).unwrap().erase();
-            let ctx = State::from(Obj::ctor(0, [env_root.into_obj(), opts], 0));
-            let entry = |priority| {
-                let symbol = Obj::<lean::Name>::of_str("ImportPlan.symbol").erase();
-                let arr = Obj::array([Obj::ctor(0, [Obj::ctor(0, [symbol, Obj::scalar(priority)], 0)], 0)].into_iter());
-                Persistent::of(arr.persist()).expect("persistent fixture array")
-            };
-            let (a, b, private_b) = (entry(0), entry(1), entry(2));
-            let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
-            rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
-            rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
-                (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),
-            ])]), Default::default());
-            let views = [
-                ("First", vec![("A", false), ("B", false)], vec![a, b]),
-                ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a, b]),
-                ("Reverse", vec![("B", false), ("A", false)], vec![b, a]),
-                ("Private", vec![("A", false), ("B", true)], vec![a, private_b]),
-                ("Last", vec![("A", false)], vec![a]),
-            ];
-            let planned = views.iter().map(|(module, order, _)| {
-                let mut chain: Vec<_> = order.iter().map(|&(n, private)| ImportSource::Image(rt.host.exts.module_indices[n], private)).collect();
-                if *module == "Reverse" { chain.insert(1, ImportSource::Entries(ModuleId(0), false)); }
-                ((*module).into(), chain)
-            }).collect::<Vec<_>>();
-            rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, planned);
-            let table = image_entry_table(rt, &name).unwrap();
-            let mut saved: Vec<(State, State)> = Vec::new();
-            for (module, order, arrays) in &views {
-                rt.host.exts.advance_import_plan(module);
-                let mut target = 0;
-                for &(module, private) in order {
-                    target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
+                let reg_ref = registered.borrow();
+                let p = (0..reg_ref.array_size()).map(|k| reg_ref.array_get(k))
+                    .find(|&p| name_text(p.field(1)).ends_with(".Lean.Meta.Grind.symbolPrioExt")).expect("test extension");
+                let name = name_text(p.field(1));
+                let i = ext_idx(p.field(0));
+                let descr = scoped_descr(rt, i).unwrap().expect("scoped descriptor");
+                let env_root = environment(rt, Name::ANON).unwrap();
+                let opts = lean_rt::calls::options_empty(rt).unwrap().erase();
+                let ctx = State::from(Obj::ctor(0, [env_root.into_obj(), opts], 0));
+                let entry = |priority| {
+                    let symbol = Obj::<lean::Name>::of_str("ImportPlan.symbol").erase();
+                    let arr = Obj::array([Obj::ctor(0, [Obj::ctor(0, [symbol, Obj::scalar(priority)], 0)], 0)].into_iter());
+                    Persistent::of(arr.persist()).expect("persistent fixture array")
+                };
+                let (a, b, private_b) = (entry(0), entry(1), entry(2));
+                let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
+                rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
+                rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
+                    (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),
+                ])]), Default::default());
+                let views = [
+                    ("First", vec![("A", false), ("B", false)], vec![a, b]),
+                    ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a, b]),
+                    ("Reverse", vec![("B", false), ("A", false)], vec![b, a]),
+                    ("Private", vec![("A", false), ("B", true)], vec![a, private_b]),
+                    ("Last", vec![("A", false)], vec![a]),
+                ];
+                let planned = views.iter().map(|(module, order, _)| {
+                    let mut chain: Vec<_> = order.iter().map(|&(n, private)| ImportSource::Image(rt.host.exts.module_indices[n], private)).collect();
+                    if *module == "Reverse" { chain.insert(1, ImportSource::Entries(ModuleId(0), false)); }
+                    ((*module).into(), chain)
+                }).collect::<Vec<_>>();
+                rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, planned);
+                let table = image_entry_table(rt, &name).unwrap();
+                let mut saved: Vec<(State, State)> = Vec::new();
+                for (module, order, arrays) in &views {
+                    rt.host.exts.advance_import_plan(module);
+                    let mut target = 0;
+                    for &(module, private) in order {
+                        target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
+                    }
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                        Ok(table.get(m, private).expect("test entries").get())
+                    }).unwrap();
+                    let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));
+                    let add = p.field(2).to_owned();
+                    let out: Obj = rt.apply_obj(add, [entries, ctx.clone().into_obj(), Obj::scalar(0)]).unwrap();
+                    let expected = State::from(est_value_obj(rt, out, "reference import fold").unwrap());
+                    assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle()));
+                    if *module == "Alias" { assert!(got.ref_handle().same(saved[0].0.ref_handle())); }
+                    if *module == "Reverse" {
+                        let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.get().addr())];
+                        assert!(rt.host.exts.scoped_imports[&i].states.contains_key(&prefix));
+                    }
+                    if *module == "Private" { assert!(!super::super::import_tests::same(got.ref_handle(), saved[0].0.ref_handle())); }
+                    saved.push((got, expected));
                 }
-                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
-                    Ok(table.get(m, private).expect("test entries").get())
-                }).unwrap();
-                let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));
-                let add = p.field(2).to_owned();
-                let out: Obj = rt.apply_obj(add, [entries, ctx.clone().into_obj(), Obj::scalar(0)]).unwrap();
-                let expected = State::from(est_value_obj(rt, out, "reference import fold").unwrap());
-                assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle()));
-                if *module == "Alias" { assert!(got.ref_handle().same(saved[0].0.ref_handle())); }
-                if *module == "Reverse" {
-                    let prefix = rt.host.exts.entry_key_ids[&(i, 0, b.get().addr())];
-                    assert!(rt.host.exts.scoped_imports[&i].states.contains_key(&prefix));
-                }
-                if *module == "Private" { assert!(!super::super::import_tests::same(got.ref_handle(), saved[0].0.ref_handle())); }
-                saved.push((got, expected));
-            }
-            assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 1);
-            for (got, expected) in saved { assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle())); }
-            rt.host.set_test_elab(std::ptr::null_mut());
+                assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 1);
+                for (got, expected) in saved { assert!(super::super::import_tests::same(got.ref_handle(), expected.ref_handle())); }
+            });
         }).unwrap().join().unwrap();
     }
 }

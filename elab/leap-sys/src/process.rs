@@ -1,7 +1,14 @@
-//! Child processes as Lean's runtime starts and ends them (`IO.Process.spawn`, `Child.wait`, `Child.kill`), and the
-//! process's own exit and terminal queries.
+//! Child processes as Lean's runtime starts and ends them (`IO.Process.spawn`, `Child.wait`, `Child.kill`), process
+//! forking/waiting/polling/signals/env for the build driver, and exit/terminal queries.
 use crate::stdio::errno;
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, OsStr};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, Once};
 
 /// How a child's standard stream is set up.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,7 +32,7 @@ pub struct Spawned {
 /// resolutions on the search path) that runs, in directory `cwd`, leading a session of its own with `setsid`, with its
 /// standard streams set up as `stdio` says: the child, or `errno`.
 pub fn spawn(argv: &[CString], env: &[CString], candidates: &[CString], cwd: Option<&CStr>, setsid: bool, stdio: [Stdio; 3]) -> Result<Spawned, i32> {
-    use std::os::fd::{AsRawFd, IntoRawFd};
+    use std::os::fd::IntoRawFd;
     let mut argv_p: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
     argv_p.push(std::ptr::null());
     let mut env_p: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
@@ -117,6 +124,11 @@ pub fn try_wait(pid: i32) -> Result<Option<i32>, i32> {
     waitpid_flags(pid, libc::WNOHANG)
 }
 
+/// Construct an [`ExitStatus`] from a raw POSIX wait status word.
+pub fn wait_status(raw: i32) -> ExitStatus {
+    ExitStatus::from_raw(raw)
+}
+
 /// Duplicate descriptor `oldfd` onto `newfd`.
 pub fn dup2(oldfd: i32, newfd: i32) -> Result<(), i32> {
     // SAFETY: POSIX `dup2` operates only on integer file descriptors.
@@ -146,12 +158,12 @@ fn configure_child_cmd(cmd: &mut std::process::Command, new_pgrp: bool) {
         unsafe {
             cmd.pre_exec(move || {
                 if new_pgrp && libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
+                    return Err(io::Error::last_os_error());
                 }
                 #[cfg(target_os = "linux")]
                 {
                     if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(std::io::Error::last_os_error());
+                        return Err(io::Error::last_os_error());
                     }
                     if libc::getppid() != parent {
                         libc::_exit(1);
@@ -179,11 +191,16 @@ pub fn managed_child_cmd(cmd: &mut std::process::Command) {
 
 /// Poll `fd` for readability up to `timeout_ms` milliseconds (-1 waits forever); returns `Ok(true)` if ready,
 /// `Ok(false)` on timeout, or `Err(io::Error)` on failure (including `EINTR`).
-pub fn poll_read(fd: i32, timeout_ms: i32) -> std::io::Result<bool> {
+pub fn poll_read(fd: i32, timeout_ms: i32) -> io::Result<bool> {
     let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-    // SAFETY: `poll` reads and updates the single `pollfd` on the stack.
-    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-    if rc < 0 { Err(std::io::Error::last_os_error()) } else { Ok(rc > 0) }
+    poll_fds(std::slice::from_mut(&mut pfd), timeout_ms).map(|n| n > 0)
+}
+
+/// Poll `fds` up to `timeout_ms` milliseconds (-1 waits forever), returning the count of ready descriptors.
+pub fn poll_fds(fds: &mut [libc::pollfd], timeout_ms: i32) -> io::Result<usize> {
+    // SAFETY: `poll` reads and updates the `fds.len()` elements of `fds`.
+    let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+    if rc < 0 { Err(io::Error::last_os_error()) } else { Ok(rc as usize) }
 }
 
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.
@@ -209,4 +226,283 @@ pub fn isatty(fd: i32) -> bool {
 pub fn exit_now(code: i32) -> ! {
     // SAFETY: `_exit` takes no memory and does not return.
     unsafe { libc::_exit(code) }
+}
+
+/// Clock ticks per second (`_SC_CLK_TCK`).
+pub fn clock_ticks_per_sec() -> u64 {
+    // SAFETY: `sysconf(_SC_CLK_TCK)` reads a kernel constant with no memory side effects.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    assert!(ticks > 0, "invalid _SC_CLK_TCK: {ticks}");
+    ticks as u64
+}
+
+/// Assert that only this thread (and optionally the main thread waiting on it in `stack::run`) exists in this process.
+fn assert_no_extra_threads(what: &str) {
+    let main = std::process::id() as libc::pid_t;
+    let me: libc::pid_t = std::fs::read_link("/proc/thread-self")
+        .expect("this thread's id")
+        .file_name()
+        .and_then(|t| t.to_str()?.parse().ok())
+        .expect("this thread's id");
+    let threads: Vec<libc::pid_t> = std::fs::read_dir("/proc/self/task")
+        .expect("this process's threads")
+        .flatten()
+        .filter_map(|t| t.file_name().to_str()?.parse().ok())
+        .collect();
+    assert!(
+        threads.iter().all(|&t| t == me || t == main),
+        "threads besides the main one when {what}: {threads:?}"
+    );
+}
+
+/// Fork the process, returning `Ok(None)` in the child and `Ok(Some(pid))` in the parent.
+/// Callers ensure no background threads hold locks across the fork.
+pub fn fork_process() -> io::Result<Option<libc::pid_t>> {
+    // SAFETY: callers close worker pools / verify single-threaded state before calling `fork_process`.
+    match unsafe { libc::fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Ok(None),
+        pid => Ok(Some(pid)),
+    }
+}
+
+/// Fork a build worker child after verifying no extra threads exist; in the child sets `PR_SET_PDEATHSIG(SIGKILL)`
+/// (exiting if the parent already died) and returns `Ok(None)`; in the parent returns `Ok(Some((pid, pidfd)))`.
+pub fn fork_child_pidfd(what: &str) -> io::Result<Option<(libc::pid_t, OwnedFd)>> {
+    assert_no_extra_threads(&format!("forking {what}"));
+    let main = std::process::id() as libc::pid_t;
+    match fork_process()? {
+        None => {
+            if !set_pdeathsig_kill(main) {
+                exit_now(1);
+            }
+            Ok(None)
+        }
+        Some(pid) => {
+            // SAFETY: `pidfd_open` returns a fresh owned pidfd when >= 0.
+            let pidfd = unsafe {
+                let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
+                if fd < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                OwnedFd::from_raw_fd(fd as i32)
+            };
+            Ok(Some((pid, pidfd)))
+        }
+    }
+}
+
+/// Non-blocking check whether the child referenced by `pidfd` has exited (reaping it if so).
+pub fn pidfd_exited(pidfd: &OwnedFd) -> bool {
+    let fd = pidfd.as_raw_fd();
+    // SAFETY: a zeroed `siginfo_t` is valid and `waitid` writes it; if no child ended it leaves `si_pid` 0.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(libc::P_PIDFD, fd as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG) == 0 && info.si_pid() != 0
+    }
+}
+
+/// Whether process `pid` shares its virtual memory space (`KCMP_VM`) with `parent`.
+pub fn shares_vm(pid: u32, parent: u32) -> io::Result<bool> {
+    const KCMP_VM: libc::c_int = 1;
+    // SAFETY: `kcmp(pid, parent, KCMP_VM, 0, 0)` compares two process address spaces without touching user memory.
+    let cmp = unsafe { libc::syscall(libc::SYS_kcmp, pid, parent, KCMP_VM, 0usize, 0usize) };
+    if cmp < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(cmp == 0)
+    }
+}
+
+/// Set the current thread's kernel name (`PR_SET_NAME`, truncated to 15 bytes by Linux).
+pub fn set_thread_name(name: &CStr) {
+    // SAFETY: `name` is a valid NUL-terminated C string read by `prctl(PR_SET_NAME)`.
+    unsafe {
+        libc::prctl(libc::PR_SET_NAME, name.as_ptr());
+    }
+}
+
+/// Set an environment variable when no concurrent worker threads are running (verified via `/proc/self/task`).
+pub fn set_env_var(key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) {
+    assert_no_extra_threads("updating environment variables");
+    // SAFETY: verified no concurrent worker threads exist (at most the parked main thread in `stack::run`).
+    unsafe {
+        std::env::set_var(key, value);
+    }
+}
+
+/// Remove an environment variable when no concurrent worker threads are running (verified via `/proc/self/task`).
+pub fn remove_env_var(key: impl AsRef<OsStr>) {
+    assert_no_extra_threads("removing environment variables");
+    // SAFETY: verified no concurrent worker threads exist (at most the parked main thread in `stack::run`).
+    unsafe {
+        std::env::remove_var(key);
+    }
+}
+
+static ACTIVE_CHILD_PGID: AtomicI32 = AtomicI32::new(0);
+static RECEIVED_SIGNAL: AtomicI32 = AtomicI32::new(0);
+static SIGNALS_INSTALLED: Once = Once::new();
+
+extern "C" fn handle_termination_signal(sig: libc::c_int) {
+    let prev = RECEIVED_SIGNAL.swap(sig, Ordering::AcqRel);
+    let pgid = ACTIVE_CHILD_PGID.load(Ordering::Acquire);
+    if pgid > 0 {
+        let _ = kill(-pgid, true);
+    }
+    // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
+    if prev != 0 || pgid <= 0 {
+        exit_now(128 + sig);
+    }
+}
+
+/// Install `SIGINT`/`SIGTERM` handlers that kill any active managed child process group and record the signal.
+pub fn install_managed_child_signals() {
+    #[cfg(unix)]
+    SIGNALS_INSTALLED.call_once(|| {
+        // SAFETY: `handle_termination_signal` uses only atomics, `killpg`, and `_exit` (all async-signal-safe).
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = handle_termination_signal as *const () as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = 0;
+            libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+            libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        }
+    });
+}
+
+/// Record the active managed child's process group id (`0` to disarm).
+pub fn set_active_child_pgid(pgid: i32) {
+    ACTIVE_CHILD_PGID.store(pgid, Ordering::Release);
+}
+
+/// Clear the active managed child's process group id if it still equals `pgid`.
+pub fn clear_active_child_pgid(pgid: i32) {
+    let _ = ACTIVE_CHILD_PGID.compare_exchange(pgid, 0, Ordering::AcqRel, Ordering::Acquire);
+}
+
+/// The termination signal received so far (`0` if none).
+pub fn received_signal() -> i32 {
+    RECEIVED_SIGNAL.load(Ordering::Acquire)
+}
+
+static ATEXIT_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static ATEXIT_INSTALLED: Once = Once::new();
+
+extern "C" fn remove_registered_dirs() {
+    let dirs = std::mem::take(&mut *ATEXIT_DIRS.lock().unwrap_or_else(|e| e.into_inner()));
+    for dir in dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Register `dir` to be removed recursively when the process exits normally (`atexit`).
+pub fn remove_dir_at_exit(dir: PathBuf) {
+    ATEXIT_DIRS.lock().unwrap_or_else(|e| e.into_inner()).push(dir);
+    ATEXIT_INSTALLED.call_once(|| {
+        // SAFETY: `remove_registered_dirs` is an `extern "C" fn()` registered once via `atexit`.
+        assert_eq!(unsafe { libc::atexit(remove_registered_dirs) }, 0, "register atexit cleanup");
+    });
+}
+
+/// A child started via `libc::clone`, keeping its stack alive until waited for.
+pub struct ClonedChild {
+    pid: libc::pid_t,
+    _stack: Vec<u128>,
+    reaped: bool,
+}
+
+impl ClonedChild {
+    pub fn pid(&self) -> u32 {
+        self.pid as u32
+    }
+
+    pub fn wait(mut self) -> Result<i32, i32> {
+        self.reaped = true;
+        wait(self.pid)
+    }
+}
+
+impl Drop for ClonedChild {
+    fn drop(&mut self) {
+        if !self.reaped {
+            kill_and_reap(self.pid);
+        }
+    }
+}
+
+extern "C" fn wait_for_parent_fd(fd: *mut libc::c_void) -> libc::c_int {
+    let mut byte = 0u8;
+    // SAFETY: reads one byte from the inherited pipe fd into a stack byte (async-signal-safe).
+    unsafe {
+        libc::read(fd as libc::c_int, (&mut byte as *mut u8).cast(), 1);
+    }
+    0
+}
+
+/// Spawn a `clone()` child (optionally sharing `CLONE_VM`) that blocks on `read_fd` until a byte is written, then exits.
+pub fn clone_wait_child(shared_vm: bool, read_fd: i32) -> io::Result<ClonedChild> {
+    let flags = if shared_vm { libc::CLONE_VM | libc::SIGCHLD } else { libc::SIGCHLD };
+    let mut stack = vec![0u128; 4096];
+    let top = stack.as_mut_ptr_range().end;
+    // SAFETY: `wait_for_parent_fd` calls only async-signal-safe `read` and returns; `ClonedChild` keeps `stack`
+    // alive until the child is reaped.
+    let pid = unsafe { libc::clone(wait_for_parent_fd, top.cast(), flags, read_fd as isize as *mut libc::c_void) };
+    if pid < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ClonedChild { pid, _stack: stack, reaped: false })
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct DirtyWriterArgs {
+    req_fd: libc::c_int,
+    ack_fd: libc::c_int,
+    bytes: usize,
+}
+
+extern "C" fn dirty_writer_child(arg: *mut libc::c_void) -> libc::c_int {
+    // SAFETY: `arg` points to a `DirtyWriterArgs` placed on the child's own private copy of the stack (`!CLONE_VM`),
+    // and only async-signal-safe syscalls (`read`, `mmap`, `write`) are used.
+    unsafe {
+        let args = *(arg as *const DirtyWriterArgs);
+        let mut byte = 0u8;
+        libc::read(args.req_fd, (&mut byte as *mut u8).cast(), 1);
+        let block = libc::mmap(
+            std::ptr::null_mut(),
+            args.bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
+        if block == libc::MAP_FAILED {
+            return 1;
+        }
+        for page in (0..args.bytes).step_by(4096) {
+            *block.cast::<u8>().add(page) = 1;
+        }
+        libc::write(args.ack_fd, b"x".as_ptr().cast(), 1);
+        libc::read(args.req_fd, (&mut byte as *mut u8).cast(), 1);
+    }
+    0
+}
+
+/// Spawn a private-VM `clone()` child that waits for a byte on `req_fd`, maps and touches `bytes` of fresh anonymous
+/// memory, writes a byte to `ack_fd`, and waits for a second byte on `req_fd` before exiting.
+pub fn clone_dirty_writer_child(req_fd: i32, ack_fd: i32, bytes: usize) -> io::Result<ClonedChild> {
+    let mut stack = vec![0u128; 4096];
+    let top = stack.as_mut_ptr_range().end;
+    let mut args = DirtyWriterArgs { req_fd, ack_fd, bytes };
+    // SAFETY: `SIGCHLD` without `CLONE_VM` gives the child a private CoW address space where `args` and `stack`
+    // remain valid; `dirty_writer_child` uses only async-signal-safe syscalls.
+    let pid = unsafe { libc::clone(dirty_writer_child, top.cast(), libc::SIGCHLD, (&mut args as *mut DirtyWriterArgs).cast()) };
+    if pid < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ClonedChild { pid, _stack: stack, reaped: false })
+    }
 }

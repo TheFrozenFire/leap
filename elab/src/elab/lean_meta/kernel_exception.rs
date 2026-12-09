@@ -407,69 +407,68 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let spec = super::super::frame::spec(rt, super::super::frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
-            }).unwrap().erase();
-            let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
-            let out = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
-            let core_ctx = env::est_value_obj(rt, out, "core context").unwrap().downcast::<lean_rt::views::CoreContext>().unwrap();
-            let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
-            let state = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
-            let core_ref = Obj::<StRef<lean_rt::views::CoreState>>::unattached(state.downcast().unwrap());
-            let references = core_ctx.borrow().ref_count();
-            for _ in 0..3 {
-                super::super::options::with_core(rt, core_ctx.borrow(), core_ref.borrow(), |_| Ok(())).unwrap().unwrap();
-                assert_eq!(core_ctx.borrow().ref_count(), references, "an option query must borrow its context");
-            }
-            let f = super::super::fun(rt, "Leap.FrameSpec.command");
-            let out = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
-            let pair = env::est_value_obj(rt, out, "command state").unwrap();
-            let (ctx, state) = (pair.borrow().field(0), pair.borrow().field(1));
-            let reference = Obj::<StRef<lean_rt::views::CommandState>>::unattached(state.to_owned().downcast().unwrap());
-            let references = ctx.ref_count();
-            for _ in 0..3 {
-                let f = super::super::fun(rt, "Leap.parserEntriesCommand._boxed");
-                let closure = super::super::closure(rt, f).unwrap();
-                let empty = Obj::array(std::iter::empty());
-                let out: Obj = rt.apply_obj(closure, [empty, Obj::scalar(0), ctx.to_owned(), reference.clone().erase(), Obj::scalar(0)]).unwrap();
-                assert_eq!(out.borrow().tag(), 0);
-                assert_eq!(reference.borrow().ref_count(), 1, "a command closure must consume its arguments");
-                assert_eq!(ctx.ref_count(), references);
-            }
-            let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
-            for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
-                let name_obj = Obj::<lean_rt::views::Name>::of_str(name);
-                let result = env::eval_const_at(rt, environment.ref_handle(), name_obj.borrow()).unwrap();
-                assert_eq!(result.borrow().tag(), 1);
-                let closure = result.borrow().field(0).to_owned();
-                let input = if name == "Leap.commandOptions" { state } else { name_obj.borrow().erase() };
-                let references = input.ref_count();
-                let value: Obj = rt.apply_obj(closure, [input.to_owned()]).unwrap();
-                assert_eq!(input.ref_count(), references, "evalConst closures consume their arguments");
-                if input.same(name_obj.borrow().erase()) { assert!(value.borrow().same(Ref::scalar(0))); }
-            }
-            drop(environment);
-            let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
-                locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
-            let cctx = pair.borrow().field(0).downcast::<lean_rt::views::CommandContext>().unwrap();
-            let csref = reference.borrow();
-            for _ in 0..3 {
-                let out = log(rt, Obj::<lean_rt::views::Syntax>::missing().borrow(), cctx, csref, &report).unwrap();
-                assert_eq!(out.borrow().tag(), 0);
-                assert_eq!(reference.borrow().ref_count(), 1, "logging must borrow the command reference");
-            }
-            drop(reference);
-            drop(pair);
-            drop(core_ref);
-            drop(core_ctx);
-            drop(spec);
-            rt.host.reducibility.clear();
-            env::enter_module(rt, &[], &[], |_| true);
-            assert_eq!(rt.host.exts.memory_counts()["realizationContexts"], 0,
-                "a finished command must not keep its imported environment alive");
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let spec = super::super::frame::spec(rt, super::super::frame::FrameIn {
+                    lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false,
+                }).unwrap().erase();
+                let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
+                let out = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
+                let core_ctx = env::est_value_obj(rt, out, "core context").unwrap().downcast::<lean_rt::views::CoreContext>().unwrap();
+                let f = super::super::fun(rt, "Leap.FrameSpec.coreState");
+                let state = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
+                let core_ref = Obj::<StRef<lean_rt::views::CoreState>>::unattached(state.downcast().unwrap());
+                let references = core_ctx.borrow().ref_count();
+                for _ in 0..3 {
+                    super::super::options::with_core(rt, core_ctx.borrow(), core_ref.borrow(), |_| Ok(())).unwrap().unwrap();
+                    assert_eq!(core_ctx.borrow().ref_count(), references, "an option query must borrow its context");
+                }
+                let f = super::super::fun(rt, "Leap.FrameSpec.command");
+                let out = rt.call_values(f, vec![Value::Obj(spec.clone()), Value::Obj(Obj::scalar(0))]).unwrap();
+                let pair = env::est_value_obj(rt, out, "command state").unwrap();
+                let (ctx, state) = (pair.borrow().field(0), pair.borrow().field(1));
+                let reference = Obj::<StRef<lean_rt::views::CommandState>>::unattached(state.to_owned().downcast().unwrap());
+                let references = ctx.ref_count();
+                for _ in 0..3 {
+                    let f = super::super::fun(rt, "Leap.parserEntriesCommand._boxed");
+                    let closure = super::super::closure(rt, f).unwrap();
+                    let empty = Obj::array(std::iter::empty());
+                    let out: Obj = rt.apply_obj(closure, [empty, Obj::scalar(0), ctx.to_owned(), reference.clone().erase(), Obj::scalar(0)]).unwrap();
+                    assert_eq!(out.borrow().tag(), 0);
+                    assert_eq!(reference.borrow().ref_count(), 1, "a command closure must consume its arguments");
+                    assert_eq!(ctx.ref_count(), references);
+                }
+                let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
+                for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
+                    let name_obj = Obj::<lean_rt::views::Name>::of_str(name);
+                    let result = env::eval_const_at(rt, environment.ref_handle(), name_obj.borrow()).unwrap();
+                    assert_eq!(result.borrow().tag(), 1);
+                    let closure = result.borrow().field(0).to_owned();
+                    let input = if name == "Leap.commandOptions" { state } else { name_obj.borrow().erase() };
+                    let references = input.ref_count();
+                    let value: Obj = rt.apply_obj(closure, [input.to_owned()]).unwrap();
+                    assert_eq!(input.ref_count(), references, "evalConst closures consume their arguments");
+                    if input.same(name_obj.borrow().erase()) { assert!(value.borrow().same(Ref::scalar(0))); }
+                }
+                drop(environment);
+                let report = Report { names: Vec::new(), levels: Vec::new(), terms: Vec::new(),
+                    locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
+                let cctx = pair.borrow().field(0).downcast::<lean_rt::views::CommandContext>().unwrap();
+                let csref = reference.borrow();
+                for _ in 0..3 {
+                    let out = log(rt, Obj::<lean_rt::views::Syntax>::missing().borrow(), cctx, csref, &report).unwrap();
+                    assert_eq!(out.borrow().tag(), 0);
+                    assert_eq!(reference.borrow().ref_count(), 1, "logging must borrow the command reference");
+                }
+                drop(reference);
+                drop(pair);
+                drop(core_ref);
+                drop(core_ctx);
+                drop(spec);
+                rt.host.reducibility.clear();
+                env::enter_module(rt, &[], &[], |_| true);
+                assert_eq!(rt.host.exts.memory_counts()["realizationContexts"], 0,
+                    "a finished command must not keep its imported environment alive");
+            });
         }).unwrap().join().unwrap();
     }
 }

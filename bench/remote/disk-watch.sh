@@ -70,8 +70,9 @@ for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; worker_vms; cat "$IDL
     [ "$free" -lt "$(low "$cores")" ] || { [ "$cores" -le 8 ] && [ "$used" -gt "$LARGE_USED" ] && [ "$(owner "$id")" != pool ]; } || continue
   fi
   cleared=
-  if cleared=$(between_jobs "$id" clear_caches "$id" 2> /dev/null); then
-    free=$(vm_ssh_for 30 "$id" 'df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9' 2>/dev/null || echo "$free")
+  if cleared=$(between_jobs "$id" clear_caches "$id" 2> /dev/null) &&
+    after=$(vm_ssh_for 30 "$id" 'df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9' 2>/dev/null) && [[ $after =~ ^[0-9]+$ ]]; then
+    free=$after
   fi
   [ -z "$(find "$R/disk-watch/$id" -newermt "-$REPEAT seconds" 2>/dev/null)" ] || continue
   top=$(vm_ssh_for 180 "$id" 'du -xh --max-depth=3 /home/agent /tmp 2> /dev/null | sort -h | tail -12' 2>/dev/null)

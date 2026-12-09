@@ -2607,29 +2607,29 @@ mod tests {
             let universe = elab.m.st.lv.succ(Level(0));
             let us = elab.m.st.lv.list(&[universe]);
             let us = elab.m.st.lv.persist_list(us).unwrap();
-            layer.rt.host.set_test_elab(&mut elab);
-            let h = &mut layer.rt.host;
-            let first = literal(h, term, E::Nat(42));
-            let second = literal(h, term, E::Nat(42));
-            assert!(first.borrow().same(second.borrow()));
-            assert_eq!(first.borrow().ref_count(), 3);
-            h.hs.collect_lasting();
-            assert_eq!(first.borrow().field(0).unbox(), 42);
-            drop((first, second));
-            h.hs.collect_lasting();
-            assert!(h.hs.lits.is_empty());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let h = &mut rt.host;
+                let first = literal(h, term, E::Nat(42));
+                let second = literal(h, term, E::Nat(42));
+                assert!(first.borrow().same(second.borrow()));
+                assert_eq!(first.borrow().ref_count(), 3);
+                h.hs.collect_lasting();
+                assert_eq!(first.borrow().field(0).unbox(), 42);
+                drop((first, second));
+                h.hs.collect_lasting();
+                assert!(h.hs.lits.is_empty());
 
-            let first = levels(h, us);
-            let second = levels(h, us);
-            assert!(first.borrow().same(second.borrow()));
-            assert_eq!(first.borrow().ref_count(), 3);
-            h.hs.collect_lasting();
-            assert!(h.hs.lists[&us.0].borrow().same(first.borrow()));
-            drop((first, second));
-            h.hs.collect_lasting();
-            assert!(h.hs.lists.is_empty());
-            assert!(h.hs.lasting_lv.is_empty());
-            h.set_test_elab(std::ptr::null_mut());
+                let first = levels(h, us);
+                let second = levels(h, us);
+                assert!(first.borrow().same(second.borrow()));
+                assert_eq!(first.borrow().ref_count(), 3);
+                h.hs.collect_lasting();
+                assert!(h.hs.lists[&us.0].borrow().same(first.borrow()));
+                drop((first, second));
+                h.hs.collect_lasting();
+                assert!(h.hs.lists.is_empty());
+                assert!(h.hs.lasting_lv.is_empty());
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -2755,32 +2755,32 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let h = &mut layer.rt.host;
-            let leaf = Obj::ctor(tags::BVAR as u8, [Obj::scalar(7)], 8);
-            let leaf_at = leaf.borrow().addr();
-            let branch = Obj::ctor(tags::APP as u8, [leaf.clone(), leaf], 8);
-            // The second argument is an external engine term, with its own lifetime.
-            let arg = h.elab_held().m.st().bvar(3);
-            let root = Obj::ctor(tags::APP as u8, [branch, expr(h, arg)], 8);
-            let expected_leaf = h.elab_held().m.st().bvar(7);
-            let expected_branch = h.elab_held().m.st().app(expected_leaf, expected_leaf);
-            let expected = h.elab_held().m.st().app(expected_branch, arg);
-            assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
-            assert_eq!(h.hs.conv.len(), 1);
-            assert_eq!(h.hs.conv[&leaf_at], expected_leaf);
-            assert_eq!(root.borrow().ref_count(), 1);
-            assert_eq!(root.borrow().field(0).ref_count(), 1);
-            assert_eq!(root.borrow().field(0).field(0).ref_count(), 3);
-            let shared = root.clone();
-            assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
-            assert_eq!(h.hs.conv.len(), 2);
-            assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
-            drop((root, shared));
-            h.hs.release_conversions();
-            assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty());
-            h.hs.end_declaration();
-            layer.rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let h = &mut rt.host;
+                let leaf = Obj::ctor(tags::BVAR as u8, [Obj::scalar(7)], 8);
+                let leaf_at = leaf.borrow().addr();
+                let branch = Obj::ctor(tags::APP as u8, [leaf.clone(), leaf], 8);
+                // The second argument is an external engine term, with its own lifetime.
+                let arg = h.elab_held().m.st().bvar(3);
+                let root = Obj::ctor(tags::APP as u8, [branch, expr(h, arg)], 8);
+                let expected_leaf = h.elab_held().m.st().bvar(7);
+                let expected_branch = h.elab_held().m.st().app(expected_leaf, expected_leaf);
+                let expected = h.elab_held().m.st().app(expected_branch, arg);
+                assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
+                assert_eq!(h.hs.conv.len(), 1);
+                assert_eq!(h.hs.conv[&leaf_at], expected_leaf);
+                assert_eq!(root.borrow().ref_count(), 1);
+                assert_eq!(root.borrow().field(0).ref_count(), 1);
+                assert_eq!(root.borrow().field(0).field(0).ref_count(), 3);
+                let shared = root.clone();
+                assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
+                assert_eq!(h.hs.conv.len(), 2);
+                assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
+                drop((root, shared));
+                h.hs.release_conversions();
+                assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty());
+                h.hs.end_declaration();
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -2970,56 +2970,56 @@ mod tests {
                 }
                 (levels, terms)
             };
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-            }
-            let mut memo = FxHashMap::default();
-            for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
-                for id in ids {
-                    let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)).erase() };
-                    let r = handle.borrow();
-                    if kind == K_LEVEL && Level(id) == crate::level::LevelStore::ZERO {
-                        assert!(r.is_scalar() && r.unbox() == 0);
-                        assert_eq!(to_level(&mut rt.host, r).unwrap(), Level(id));
-                        continue;
-                    }
-                    if kind == K_EXPR {
-                        for mdata in [false, true] {
-                            let slots = rt.host.hs.local.len() + rt.host.hs.lasting.len();
-                            let (_, count) = app_spine(rt, r, mdata).unwrap();
-                            assert_eq!(rt.host.hs.local.len() + rt.host.hs.lasting.len(), slots);
-                            let head = app_fn(rt, r, mdata).unwrap();
-                            let (mut expected, mut n) = (r, 0);
-                            loop {
-                                match case_tag(rt, expected).unwrap() {
-                                    tags::APP => { expected = proj(rt, expected, 0).unwrap(); n += 1; }
-                                    tags::MDATA if mdata => expected = proj(rt, expected, 1).unwrap(),
-                                    _ => break,
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                    rt.fns[f as usize].host = false;
+                }
+                let mut memo = FxHashMap::default();
+                for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
+                    for id in ids {
+                        let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)).erase() };
+                        let r = handle.borrow();
+                        if kind == K_LEVEL && Level(id) == crate::level::LevelStore::ZERO {
+                            assert!(r.is_scalar() && r.unbox() == 0);
+                            assert_eq!(to_level(&mut rt.host, r).unwrap(), Level(id));
+                            continue;
+                        }
+                        if kind == K_EXPR {
+                            for mdata in [false, true] {
+                                let slots = rt.host.hs.local.len() + rt.host.hs.lasting.len();
+                                let (_, count) = app_spine(rt, r, mdata).unwrap();
+                                assert_eq!(rt.host.hs.local.len() + rt.host.hs.lasting.len(), slots);
+                                let head = app_fn(rt, r, mdata).unwrap();
+                                let (mut expected, mut n) = (r, 0);
+                                loop {
+                                    match case_tag(rt, expected).unwrap() {
+                                        tags::APP => { expected = proj(rt, expected, 0).unwrap(); n += 1; }
+                                        tags::MDATA if mdata => expected = proj(rt, expected, 1).unwrap(),
+                                        _ => break,
+                                    }
                                 }
+                                assert_eq!(count, n);
+                                assert!(head.borrow().same(expected));
                             }
-                            assert_eq!(count, n);
-                            assert!(head.borrow().same(expected));
+                        }
+                        let flags = if kind == K_EXPR { Some(expr_flags(rt, r).unwrap()) } else { None };
+                        if kind == K_EXPR {
+                            let (_, slot) = live(r).unwrap();
+                            assert!(rt.host.hs.slot(slot).data.is_none());
+                        }
+                        let actual = if kind == K_EXPR { expr_data(rt, r).unwrap() } else { level_data(rt, r).unwrap() };
+                        let reference = materialize(rt, r, &mut memo).unwrap();
+                        let reference = reference.borrow();
+                        let expected = if reference.is_scalar() { 2221 } else { reference.scalar_field::<u64>(reference.num_objs(), 0) };
+                        assert_eq!(actual, expected, "kind {kind}, id {id}");
+                        if let Some(flags) = flags {
+                            assert_eq!(flags, expected & (u64::MAX << 40), "flags of expression {id}");
+                            assert_eq!(expr_flags(rt, reference).unwrap(), flags);
                         }
                     }
-                    let flags = if kind == K_EXPR { Some(expr_flags(rt, r).unwrap()) } else { None };
-                    if kind == K_EXPR {
-                        let (_, slot) = live(r).unwrap();
-                        assert!(rt.host.hs.slot(slot).data.is_none());
-                    }
-                    let actual = if kind == K_EXPR { expr_data(rt, r).unwrap() } else { level_data(rt, r).unwrap() };
-                    let reference = materialize(rt, r, &mut memo).unwrap();
-                    let reference = reference.borrow();
-                    let expected = if reference.is_scalar() { 2221 } else { reference.scalar_field::<u64>(reference.num_objs(), 0) };
-                    assert_eq!(actual, expected, "kind {kind}, id {id}");
-                    if let Some(flags) = flags {
-                        assert_eq!(flags, expected & (u64::MAX << 40), "flags of expression {id}");
-                        assert_eq!(expr_flags(rt, reference).unwrap(), flags);
-                    }
                 }
-            }
+            });
         }).unwrap().join().unwrap();
     }
 }

@@ -2136,89 +2136,89 @@ mod tests {
             let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
                 crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
             ));
-            let rt = &mut meta.rt;
-            rt.host.set_test_elab(&mut elab);
+            use crate::elab::lean_meta::lend::Lend as _;
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                // 1. Compare Obj::<lean::Info> constructors against LeapMeta IR helpers.
+                let n_elab = name_of_parts(&["Test", "elab"]);
+                let stx = Obj::<lean::Syntax>::missing();
+                let lctx = state::lctx_empty_obj();
+                let expr = super::super::terms::constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                let opt_expr = Obj::some(expr.clone());
 
-            // 1. Compare Obj::<lean::Info> constructors against LeapMeta IR helpers.
-            let n_elab = name_of_parts(&["Test", "elab"]);
-            let stx = Obj::<lean::Syntax>::missing();
-            let lctx = state::lctx_empty_obj();
-            let expr = super::super::terms::constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
-            let opt_expr = Obj::some(expr.clone());
+                let rust_term = Obj::<lean::Info>::of_term_info(Obj::<lean::TermInfo>::new(
+                    Obj::<lean::ElabInfo>::new(n_elab.clone(), stx.clone()),
+                    lctx.clone(), opt_expr.clone(), expr.clone(), true, true,
+                ));
+                let lean_term = lean_rt::calls::term_info(
+                    rt, n_elab.clone(), stx.clone(), lctx.clone(), opt_expr.clone(), expr.clone(), Obj::small(3).borrow(),
+                ).unwrap();
+                assert!(obj_eq(rust_term.borrow().erase(), lean_term.borrow().erase()), "TermInfo mismatch");
 
-            let rust_term = Obj::<lean::Info>::of_term_info(Obj::<lean::TermInfo>::new(
-                Obj::<lean::ElabInfo>::new(n_elab.clone(), stx.clone()),
-                lctx.clone(), opt_expr.clone(), expr.clone(), true, true,
-            ));
-            let lean_term = lean_rt::calls::term_info(
-                rt, n_elab.clone(), stx.clone(), lctx.clone(), opt_expr.clone(), expr.clone(), Obj::small(3).borrow(),
-            ).unwrap();
-            assert!(obj_eq(rust_term.borrow().erase(), lean_term.borrow().erase()), "TermInfo mismatch");
+                let rust_body = Obj::<lean::Info>::of_custom_info(Obj::<lean::CustomInfo>::new(
+                    stx.clone(), Obj::pair(name_of_parts(&["Lean", "Elab", "Term", "BodyInfo"]), opt_expr.clone().erase()).erase(),
+                ));
+                let lean_body = lean_rt::calls::body_info(rt, stx.clone(), opt_expr.clone()).unwrap();
+                assert!(obj_eq(rust_body.borrow().erase(), lean_body.borrow().erase()), "BodyInfo mismatch");
 
-            let rust_body = Obj::<lean::Info>::of_custom_info(Obj::<lean::CustomInfo>::new(
-                stx.clone(), Obj::pair(name_of_parts(&["Lean", "Elab", "Term", "BodyInfo"]), opt_expr.clone().erase()).erase(),
-            ));
-            let lean_body = lean_rt::calls::body_info(rt, stx.clone(), opt_expr.clone()).unwrap();
-            assert!(obj_eq(rust_body.borrow().erase(), lean_body.borrow().erase()), "BodyInfo mismatch");
+                let empty_m = empty_mctx_obj(rt).unwrap();
+                let g0 = name_of_parts(&["_uniq", "10"]);
+                let rust_tactic = Obj::<lean::Info>::of_tactic_info(Obj::<lean::TacticInfo>::new(
+                    Obj::<lean::ElabInfo>::new(n_elab.clone(), stx.clone()),
+                    empty_m.clone(), Obj::list_of(std::iter::once(g0.clone())),
+                    empty_m.clone(), Obj::list_of(std::iter::empty()),
+                ));
+                let lean_tactic = lean_rt::calls::tactic_info(
+                    rt, n_elab.clone(), stx.clone(),
+                    empty_m.clone(), Obj::array_of(std::iter::once(g0.clone())),
+                    empty_m.clone(), Obj::empty(),
+                ).unwrap();
+                assert!(obj_eq(rust_tactic.borrow().erase(), lean_tactic.borrow().erase()), "TacticInfo mismatch");
 
-            let empty_m = empty_mctx_obj(rt).unwrap();
-            let g0 = name_of_parts(&["_uniq", "10"]);
-            let rust_tactic = Obj::<lean::Info>::of_tactic_info(Obj::<lean::TacticInfo>::new(
-                Obj::<lean::ElabInfo>::new(n_elab.clone(), stx.clone()),
-                empty_m.clone(), Obj::list_of(std::iter::once(g0.clone())),
-                empty_m.clone(), Obj::list_of(std::iter::empty()),
-            ));
-            let lean_tactic = lean_rt::calls::tactic_info(
-                rt, n_elab.clone(), stx.clone(),
-                empty_m.clone(), Obj::array_of(std::iter::once(g0.clone())),
-                empty_m.clone(), Obj::empty(),
-            ).unwrap();
-            assert!(obj_eq(rust_tactic.borrow().erase(), lean_tactic.borrow().erase()), "TacticInfo mismatch");
+                // 2. Compare InfoTree.node across both < 32 and > 32 children against Leap.infoNode.
+                for count in [0usize, 1, 5, 31, 32, 40] {
+                    let kids: Vec<Obj<lean::InfoTree>> = (0..count)
+                        .map(|i| Obj::<lean::InfoTree>::hole(lean_rt::name::mk_num(name_of_parts(&["_uniq"]), i as u64)))
+                        .collect();
+                    let rust_node = Obj::<lean::InfoTree>::node(rust_term.clone(), state::pa_from_vec(kids.clone()));
+                    let kids_arr = Obj::array_of(kids.into_iter());
+                    let lean_node = lean_rt::calls::info_node(rt, rust_term.clone(), kids_arr.borrow()).unwrap();
+                    assert!(obj_eq(rust_node.borrow().erase(), lean_node.borrow().erase()), "InfoTree.node mismatch for count={count}");
+                }
 
-            // 2. Compare InfoTree.node across both < 32 and > 32 children against Leap.infoNode.
-            for count in [0usize, 1, 5, 31, 32, 40] {
-                let kids: Vec<Obj<lean::InfoTree>> = (0..count)
-                    .map(|i| Obj::<lean::InfoTree>::hole(lean_rt::name::mk_num(name_of_parts(&["_uniq"]), i as u64)))
-                    .collect();
-                let rust_node = Obj::<lean::InfoTree>::node(rust_term.clone(), state::pa_from_vec(kids.clone()));
-                let kids_arr = Obj::array_of(kids.into_iter());
-                let lean_node = lean_rt::calls::info_node(rt, rust_term.clone(), kids_arr.borrow()).unwrap();
-                assert!(obj_eq(rust_node.borrow().erase(), lean_node.borrow().erase()), "InfoTree.node mismatch for count={count}");
-            }
+                // 3. Compare substitute_info_tree against Leap.substituteInfoTrees (including nested substitution).
+                let h1 = lean_rt::name::mk_num(name_of_parts(&["_uniq"]), 100);
+                let h2 = lean_rt::name::mk_num(name_of_parts(&["_uniq"]), 200);
+                let leaf = Obj::<lean::InfoTree>::node(rust_body.clone(), state::pa_from_vec(Vec::new()));
+                let tree_orig = Obj::<lean::InfoTree>::node(
+                    rust_term.clone(),
+                    state::pa_from_vec(vec![Obj::<lean::InfoTree>::hole(h1.clone()), leaf.clone()]),
+                );
+                let fill1 = Obj::<lean::InfoTree>::hole(h2.clone());
+                let fill2 = Obj::<lean::InfoTree>::node(rust_tactic.clone(), state::pa_from_vec(Vec::new()));
+                let mut smap = NameMap::default();
+                smap.insert(NameKey::from_owned(h1.clone()), fill1.clone());
+                smap.insert(NameKey::from_owned(h2.clone()), fill2.clone());
+                let rust_sub = substitute_info_tree(tree_orig.borrow(), &smap);
+                let lean_subs = lean_rt::calls::substitute_info_trees(
+                    rt,
+                    Obj::array_of(std::iter::once(tree_orig.clone())),
+                    Obj::array_of([h1.clone(), h2.clone()].into_iter()).borrow(),
+                    Obj::array_of([fill1, fill2].into_iter()).borrow(),
+                ).unwrap();
+                let lean_sub = lean_subs.borrow().get(0).unwrap().to_owned();
+                assert!(obj_eq(rust_sub.borrow().erase(), lean_sub.borrow().erase()), "substitute_info_tree mismatch");
 
-            // 3. Compare substitute_info_tree against Leap.substituteInfoTrees (including nested substitution).
-            let h1 = lean_rt::name::mk_num(name_of_parts(&["_uniq"]), 100);
-            let h2 = lean_rt::name::mk_num(name_of_parts(&["_uniq"]), 200);
-            let leaf = Obj::<lean::InfoTree>::node(rust_body.clone(), state::pa_from_vec(Vec::new()));
-            let tree_orig = Obj::<lean::InfoTree>::node(
-                rust_term.clone(),
-                state::pa_from_vec(vec![Obj::<lean::InfoTree>::hole(h1.clone()), leaf.clone()]),
-            );
-            let fill1 = Obj::<lean::InfoTree>::hole(h2.clone());
-            let fill2 = Obj::<lean::InfoTree>::node(rust_tactic.clone(), state::pa_from_vec(Vec::new()));
-            let mut smap = NameMap::default();
-            smap.insert(NameKey::from_owned(h1.clone()), fill1.clone());
-            smap.insert(NameKey::from_owned(h2.clone()), fill2.clone());
-            let rust_sub = substitute_info_tree(tree_orig.borrow(), &smap);
-            let lean_subs = lean_rt::calls::substitute_info_trees(
-                rt,
-                Obj::array_of(std::iter::once(tree_orig.clone())),
-                Obj::array_of([h1.clone(), h2.clone()].into_iter()).borrow(),
-                Obj::array_of([fill1, fill2].into_iter()).borrow(),
-            ).unwrap();
-            let lean_sub = lean_subs.borrow().get(0).unwrap().to_owned();
-            assert!(obj_eq(rust_sub.borrow().erase(), lean_sub.borrow().erase()), "substitute_info_tree mismatch");
-
-            // 4. Compare freeze_info_tree_in against Leap.freezeInfoTree with an active Conv.
-            let uniq = Obj::<lean::Name>::of_str("_uniq");
-            let ngen = Obj::<lean::Name>::of_str("_leap_test_ngen");
-            let mctx_for_conv = empty_m.clone();
-            let conv = Box::new(Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [1000, 2000, 3000], Obj::scalar(0), Some(mctx_for_conv), None, false, false));
-            rt.host.info_conv = Some(conv);
-            let rust_frozen = freeze_info_tree_in(rt, None, tree_orig.borrow()).unwrap();
-            let lean_frozen = lean_rt::calls::freeze_info_tree(rt, tree_orig.clone()).unwrap();
-            rt.host.info_conv = None;
-            assert!(obj_eq(rust_frozen.borrow().erase(), lean_frozen.borrow().erase()), "freeze_info_tree_in mismatch");
+                // 4. Compare freeze_info_tree_in against Leap.freezeInfoTree with an active Conv.
+                let uniq = Obj::<lean::Name>::of_str("_uniq");
+                let ngen = Obj::<lean::Name>::of_str("_leap_test_ngen");
+                let mctx_for_conv = empty_m.clone();
+                let conv = Box::new(Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [1000, 2000, 3000], Obj::scalar(0), Some(mctx_for_conv), None, false, false));
+                rt.host.info_conv = Some(conv);
+                let rust_frozen = freeze_info_tree_in(rt, None, tree_orig.borrow()).unwrap();
+                let lean_frozen = lean_rt::calls::freeze_info_tree(rt, tree_orig.clone()).unwrap();
+                rt.host.info_conv = None;
+                assert!(obj_eq(rust_frozen.borrow().erase(), lean_frozen.borrow().erase()), "freeze_info_tree_in mismatch");
+            });
         }).unwrap().join().unwrap();
     }
 }

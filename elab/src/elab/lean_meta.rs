@@ -5,7 +5,6 @@
 //! points, `LeapMeta`), found on `LEAP_LEAN_PATH` (Lean's `LEAN_PATH` layout); `LEAP_LEAN_IMPORTS` names a
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
-#![deny(unsafe_code)]
 mod boundary;
 mod cbv;
 mod compiler_worker;
@@ -16,7 +15,6 @@ mod env;
 pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
-#[allow(unsafe_code)]
 mod image_index;
 mod externs;
 mod fun_ind;
@@ -33,7 +31,6 @@ mod kernel_exception;
 mod layers;
 mod lazy_value;
 mod library_search;
-#[allow(unsafe_code)]
 mod lend;
 use lend::Lend;
 mod lsp_server;
@@ -59,14 +56,12 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod proof_runtime;
-#[allow(unsafe_code)]
 mod proof_graph;
 pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
 mod scopes;
-#[allow(unsafe_code)]
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanFn, LeanMethod, LeanSimpOptions, LeanSimproc, LeanThms};
 pub(crate) use simp::CongrView;
@@ -720,6 +715,7 @@ impl<C: Core> Host for MetaHost<C> {
 /// The meta layer of a thread: its runtime, which a pointer to the layer also points to (`Lend::lend` lends the runtime
 /// as the layer).
 #[repr(transparent)]
+#[derive(bytemuck::TransparentWrapper)]
 pub struct Meta<C: Core> {
     pub rt: Rt<MetaHost<C>>,
 }
