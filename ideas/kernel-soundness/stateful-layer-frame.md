@@ -7,7 +7,7 @@ This file is the second half of the Milestone 2 paper plan of the [stateful laye
 4. **Paper proof of the pure physical `Engine` & `Checker` frame lemma (§3):** down to named lemmas, for **every outcome** (including panic-free `Err` runs and non-poisoning refused queries), with **no** premise on `EnvOK`, `StoreInv`, or `Context` resolution semantics.
 5. **Worker forks (§4):** the same lemma on a worker's fork (`base_len > 0`) and its exact role in Milestone 4 (`Error::attach` → `Error::import`).
 
-Existing Lean definitions and theorems are cited with their file and line on proof trunk `4a07cef17c` under `kernel/verification/refinement/`. Rust references are to the frozen `kernel/src` at `c34cd01426` (where S1, S2, S3, and S5 have landed; S4 has not, as `Store::for_context` at `nbe.rs:878-885` still checks `generation.is_some_and(|g| g != context.generation)`).
+Existing Lean definitions and theorems are cited with their file and line on proof trunk `4a07cef17c` under `kernel/verification/refinement/`. Rust references are to the frozen `kernel/src` at `c34cd01426` (where `Store::for_context` at `nbe.rs:878-885` checks `generation.is_some_and(|g| g != context.generation)`).
 
 **Status: re-based to frozen `c34cd01426` by Astra (pending Fable co-sign on the `c34cd01426` re-base).**
 
@@ -101,8 +101,29 @@ so both `ev.decls` and any worker `checking_cache.dense_decls` are covered unifo
 def EnvNamesIn (rows : U32 → Option env.Decl) (nLen : Nat) : Prop :=
   ∀ n d, rows n = some d → DeclNamesIn nLen d
 
+/-- All handle fields (`name`, `params`, `ty`, and every term/level/name handle inside `kind`) of
+every installed row in `rows` are in range of `s`'s arenas (Flag 2a-4). -/
+def EnvHandlesIn (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
+  ∀ h d, rows h = some d →
+    DeclNamesIn (arenaLen s.env.names) d ∧
+    d.ty.val < arenaLen s.t.scope.packed ∧
+    match d.kind with
+    | .Definition v _ => v.val < arenaLen s.t.scope.packed
+    | .Inductive _ _ _ _ _ _ _ res idx =>
+        res.val < arenaLen s.t.u.levels ∧ idx.val < arenaLen s.t.u.levels
+    | .Recursor _ _ _ _ rules _ _ =>
+        ∀ rl ∈ rules.val, rl.rhs.val < arenaLen s.t.scope.packed
+    | _ => True
+
+/-- Every `.Quot str` row installed in `rows` has a valid quotient kind string recognized by
+`Meaning.readQuotStr` (`Statement/Transcript.lean:206-211`; Flag 2a-4). Together with
+`EnvHandlesIn`, this exhaustively discharges every `none` branch of `Meaning.readRow`. -/
+def QuotKindValid (rows : U32 → Option env.Decl) : Prop :=
+  ∀ h d str, rows h = some d → d.kind = .Quot str →
+    str = "type" ∨ str = "ctor" ∨ str = "lift" ∨ str = "ind"
+
 /-- No snapshot lease, save holder, or term-fork lease is active on `s` (`scope_backend.rs:2657-2709`,
-`term.rs:144-160`, `env.rs`). Holds after every quiescent call (S1 landed: no batch is in flight at call boundaries). -/
+`term.rs:144-160`, `env.rs`). Holds after every quiescent call (no batch is in flight at call boundaries). -/
 def Unleased (s : parse.Input) : Prop :=
   s.env.decls_ledger.holders.val = [] ∧
   s.env.names_ledger.holders.val = [] ∧
@@ -130,6 +151,8 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   terms      : TermsPhysOK s.t
   termNames  : TermNamesIn s.t s.env.names
   envNames   : EnvNamesIn rows (arenaLen s.env.names)
+  envHandles : EnvHandlesIn s rows
+  quotValid  : QuotKindValid rows
   unpacked   : InputUnpacked s                    -- Check/InputShape.lean:19
   freshBase  : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize ∧ s.t.scope.hints.private = false
   unleased   : Unleased s
@@ -210,16 +233,30 @@ inductive DenotesTerm (s : parse.Input) : U32 → StructExpr → Prop where
   | natLit {e n} : storageUnpack s.t.scope e.val = some (.Nat n) → DenotesTerm s e (.natLit n.val)
   | strLit {e str} : storageUnpack s.t.scope e.val = some (.Str str) → DenotesTerm s e (.strLit str)
 
-/-- Agreed interface with `stateful-layer-rep.md`: the term and name arenas of `s₀` are prefixes of `s`'s. -/
+/-- Cell-level monotonicity of term storage (`Storage::unpack` / `Storage::meta_at`, covering the
+7 packed arenas `packed`, `extra`, `level_args`, `wide_masks`, `nats`, `strs`, `free_bounds` at
+frozen `c34cd01426`; Flag 2b-1). -/
+def TermCellsExtend (t₀ t : term.Terms) : Prop :=
+  (∀ i n, storageUnpack t₀.scope i = some n → storageUnpack t.scope i = some n) ∧
+  (∀ i m, storageMetaAt t₀.scope i = some m → storageMetaAt t.scope i = some m)
+
+/-- Agreed interface with `stateful-layer-rep.md` (Flag 2b-1): prefix on `arenaVals` plus
+cell-level monotonicity on `TermCellsExtend` and `u.levels`/`env.names`/`env.name_keys` (so
+`Denotes.mono` and `ArenasExtend.{refl, trans}` hold without `InMemoryArenaWF` premises, and survive
+flat-backed M6 bases). -/
 def ArenasExtend (s₀ s : parse.Input) : Prop :=
-  TermsPrefix s₀.t s.t ∧ NamesPrefix s₀.env s.env
+  TermsPrefix s₀.t s.t ∧ NamesPrefix s₀.env s.env ∧
+  TermCellsExtend s₀.t s.t ∧
+  ArenaExtends s₀.t.u.levels s.t.u.levels ∧
+  ArenaExtends s₀.env.names s.env.names ∧
+  ArenaExtends s₀.env.name_keys s.env.name_keys
 ```
 
 ### 1.4 Named denotation, growth, and rewind lemmas (paper proofs)
 
-1. **`ArenasExtend.refl`, `ArenasExtend.trans`, `ArenasExtend.cells`:**
-   - Reflexivity and transitivity follow immediately from `List.IsPrefix.refl` / `List.IsPrefix.trans` on `arenaVals`.
-   - Under `InMemoryArenaWF` on `s₀` and `s`, `arenaVals a <+: arenaVals b` gives `ArenaExtends a b` (`∀ i x, arenaCell a i = some x → arenaCell b i = some x`) for each of the backing arenas (`packed`, `extra`, `level_args`, `wide_masks`, `nats`, `strs`, `free_bounds`, `u.levels`, `names`, `name_keys`), hence `storageUnpack s₀.t.scope i = some n → storageUnpack s.t.scope i = some n`, using `arenaCell_eq_arenaVals_get?`.
+1. **`ArenasExtend.refl`, `ArenasExtend.trans`, `ArenasExtend.of_prefix`:**
+   - `ArenasExtend.refl` and `ArenasExtend.trans` are premise-free, from `List.IsPrefix.{refl, trans}` and `ArenaExtends.{refl, trans}` (and `TermCellsExtend.{refl, trans}`).
+   - Under `InMemoryArenaWF` on `s₀` and `s`, `TermsPrefix s₀.t s.t ∧ NamesPrefix s₀.env s.env` yields the `TermCellsExtend` and `ArenaExtends` halves via `arenaCell_eq_arenaVals_get?` across all 10 backing arenas (`packed`, `extra`, `level_args`, `wide_masks`, `nats`, `strs`, `free_bounds`, `u.levels`, `names`, `name_keys`), so `RepMarks.{chain, nameChain}` (kept as `arenaVals` prefixes) lifts to `ArenasExtend` using `MarkOK.phys`.
 2. **`DenotesName.functional`, `DenotesLevel.functional`, `DenotesTerm.functional`:**
    - Structural induction on the first derivation; each constructor's `arenaCell` equation fixes the node tag and child handles uniquely (same pattern as `RawTermDenotes.functional`, `LeapRefinement/Terms/Arena.lean:533`).
 3. **`DenotesName.inj` (distinct interned handles denote distinct `Lean.Name`s):**
@@ -228,8 +265,8 @@ def ArenasExtend (s₀ s : parse.Input) : Prop :=
    - `DenotesName.total_of_wf`: strong induction on `n.val < arenaLen s.env.name_keys` using `NameKeysOK.{strParent, numParent, utf8}` (`Session/Core.lean:23-25`).
    - `DenotesLevel.total_of_wf`: strong induction on `l.val < arenaLen s.t.u.levels` using `LevelArenaWF.earlier`, `TermNamesIn.levels`, and `DenotesName.total_of_wf`.
    - `DenotesTerm.total_of_wf`: from `StoreOK.terms.decodes` (`Layered/Terms/Meta.lean:29`), obtain `RawTermDenotes (storageUnpack s.t.scope) e raw`; structural induction on `RawTermDenotes` using `ArenasOK.levelsIn` (`:35`), `TermNamesIn.nodes`, `DenotesName.total_of_wf`, and `DenotesLevel.total_of_wf`.
-5. **`Denotes.mono` (agreed interface with `stateful-layer-rep.md`):**
-   - Comprises `DenotesName.mono`, `DenotesLevel.mono`, `DenotesTerm.mono`: assuming `ArenasExtend s₀ s` and `InMemoryArenaWF` on `s₀`/`s`, every `DenotesName`/`DenotesLevel`/`DenotesTerm` derivation at `s₀` lifts verbatim to `s` by structural induction using `ArenasExtend.cells`.
+5. **`Denotes.mono` (agreed interface with `stateful-layer-rep.md`, Flag 2b-1):**
+   - Comprises `DenotesName.mono`, `DenotesLevel.mono`, `DenotesTerm.mono`: from `ArenasExtend s₀ s` alone (no `InMemoryArenaWF` premise), every `DenotesName`/`DenotesLevel`/`DenotesTerm` derivation at `s₀` lifts verbatim to `s` by structural induction using the cell-level conjuncts of `ArenasExtend` (`TermCellsExtend`, `ArenaExtends` on `u.levels` and `name_keys`).
 6. **`Denotes.restrict` (rollback/rewind reflection):**
    - Assuming `ArenasExtend s₀ s`, `RepPhysFailed s₀ rows₀`, and `RepPhysFailed s rows`:
      - For `n.val < arenaLen s₀.env.name_keys`, `DenotesName s n nm → DenotesName s₀ n nm` by `denotes_restrict` (`Session/Names.lean:37-43`).
@@ -261,7 +298,7 @@ Every mutating call to `term::Terms` reachable on leap's typed path from `nbe.rs
 | `Terms::instantiate_levels` (`term.rs:350-420`) | `diagnostic_expr` (`nbe/diagnostic.rs:176`), `inductive.rs`, `quotient.rs:278` | Indexes `meta_at(e)` and `unpack(e)`; checks `ps.len() == us.len()` in `subst_level`. | **`us` in `instantiate_levels`:** stored into `self.instance_levels` without checking unused slots. | `terms_instantiate_levels_phys_frame`: takes `e.val < arenaLen t.scope.packed` and `∀ l ∈ us, l.val < arenaLen t.u.levels` (yielding `vals` with `List.Forall₂ LvlEval` under `LevelArenaWF`); wraps `instantiate_levels_ok` (`Layered/Check/Instantiate.lean:1080`); `TermNamesIn` preserved unconditionally. |
 | `Terms::freeze` (`term.rs:171-174`) | `parse.rs:2746`, `parse/transaction.rs:515, 585` | Refuses whenever leased (`scope_backend.rs:2639-2655`, `term.rs:461`). | None. | `TermsPhysOK.of_freeze` (§1.4): keeps `storageUnpack`, `meta_at`, and `arenaCell` identical, preserving `TermsPhysOK`, `TermNamesIn`, and `InputUnpacked`. |
 | `Terms::fork_leased`, `Terms::retire` (`term.rs:144-160`) | `parse.rs:2554, 2595, 2611, 2824, 2832, 2889` | `fork_leased` requires frozen arenas/interners (`free_tail` flushed); `retire` decrements lease counts (`scope_backend.rs:2657-2709`). | None. | `terms_fork_leased_phys_frame`, `terms_retire_phys_frame`: fork has identical `storageUnpack`/`arenaVals`, cleared caches (`InstOK` trivial), `base_len = arenaLen packed`, and inherits `TermsPhysOK ∧ TermNamesIn`; `retire` touches only `leases` counts on the owner. |
-| `Terms::rewind` (`term.rs:181-191`) | `native::verify` (`native.rs:205`), `validate_signature` (`parse.rs:3632-3639`, called at `parse.rs:1810` under S5), `Nested::check_zero_rank` (`inductive.rs:2488-2515`, rewind at `:2513`), worker `check_one` (`parse.rs:3547, 3551, 3556`), `Input::rollback` (`parse/transaction.rs:586`) (plus `rewind_nodes` in off-path export reader `parse.rs:1044`) | Checks `drain_from`/`truncate`/`clear_all_if_above`/`hints.pop` (`scope_backend.rs:2732`, `verified_level_store.rs:45-54`). | Rewind is **not** monotone for external `StorePhysOK.strIn` (see §3.2 Step 6 & §4). | `TermsPhysOK.of_rewind` (§1.4): wraps `terms_rewind_restores` (`Layered/Check/Transaction.lean:190-201`, taking `ArcBaseGetMutLaw`), restoring `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals` of the checkpointed `t₀`. |
+| `Terms::rewind` (`term.rs:181-191`) | `native::verify` (`native.rs:205`), `validate_signature` (`parse.rs:3632-3639`, called at `parse.rs:1810`), `Nested::check_zero_rank` (`inductive.rs:2488-2515`, rewind at `:2513`), worker `check_one` (`parse.rs:3547, 3551, 3556`), `Input::rollback` (`parse/transaction.rs:586`) (plus `rewind_nodes` in off-path export reader `parse.rs:1044`) | Checks `drain_from`/`truncate`/`clear_all_if_above`/`hints.pop` (`scope_backend.rs:2732`, `verified_level_store.rs:45-54`). | Rewind is **not** monotone for external `StorePhysOK.strIn` (see §3.2 Step 6 & §4). | `TermsPhysOK.of_rewind` (§1.4): wraps `terms_rewind_restores` (`Layered/Check/Transaction.lean:190-201`, taking `ArcBaseGetMutLaw`), restoring `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals` of the checkpointed `t₀`. |
 
 Notice that **every single term-store operation above already has its `StoreOK`/`LevelArenaWF`/`InstOK` preservation theorem proved on trunk `4a07cef17c`**. The only new lemmas needed at the `Terms` layer in Milestone 2 are the short `TermNamesIn` corollaries for each row above (~150–250 lines total).
 
@@ -397,7 +434,7 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
   - `Head::Const(n, ..)` is pushed only via `en.constant(n, ..)` (`nbe.rs:2233`), where `n` comes from `Node::Const(n, _)` in `en.t.scope` (`TermNamesIn.nodes`), a row returned by `en.view().decl(m)` (`EnvRows.{map, dense}` + `EnvNamesIn`), `en.known` (`KnownNamesIn`), or `synthetic::require` → `en.view().decl(n)` (`NameKeysOK` / `ContextNamesIn` + `EnvRows.names` + `EnvNamesIn`).
   - `Head::Proj(n, ..)` is pushed only via `en.neutral_proj`, where `n` comes from `Node::Proj(n, ..)` in `en.t.scope` (`TermNamesIn.nodes`) or an existing `Head::Proj` (`StorePhysOK.valNames`).
   - `Failure::Diagnostic` payloads (`DiagnosticExpr::Source(_, e)`, `DiagnosticExpr::Projection(_, n, _)`, `Mismatch`, `LetTypeMismatch`) store only `Expr` handles read from `en.t.scope` / input args (in range) and `Name` handles read from `Node::Proj` in `en.t.scope` (`TermNamesIn.nodes`), giving `FailurePhysOK` in `en.failure`.
-  - Every error the core constructs has no storage: storage is set only by `Diagnostic::attach` (`error.rs:291`), which is called at `nbe/diagnostic.rs:363`, at `check.rs:60` and inside `error.rs` (`:314, 320, 348`), never by a function of `Proof.Core`. So a `Failure::Error` payload and the error a `FunExpected` or `InvalidProj` kind carries satisfy `ErrorNoStorage`.
+  - Every error the core constructs has no storage: storage is set only by `Diagnostic::attach` (`error.rs:291`), which is called at `nbe/diagnostic.rs:363`, at `check.rs:59` and inside `error.rs` (`:314, 320, 348`), never by a function of `Proof.Core`. So a `Failure::Error` payload and the error a `FunExpected` or `InvalidProj` kind carries satisfy `ErrorNoStorage`.
 
 #### Step 2 — `Engine::export_level` (`nbe.rs:3096-3105`)
 - **`export_level_phys_frame`** (extends `export_level_frame`, `Layered/Check/Checker.lean:65`): by `partial_induct nbe.Engine.export_level`:
@@ -466,10 +503,10 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
     5. `t.rewind(checkpoint)` (`:205`) invokes `verifier_rewind_frame` / `terms_rewind_restores` to restore `TermsFrame t t'`; `TermNamesIn t' ev.names` follows immediately from `TermNamesIn t ev.names` because `arenaVals` are restored identically!
 - **Why `StorePhysOK.strIn` survives every `Terms::rewind` in the kernel** (even though `strIn` is not monotone under arena truncation):
   1. `native::verify` (`native.rs:198-205`): `checkpoint = t.checkpoint()` is taken *after* the caller's store was filled (and `verify`'s private `Engine::without_native` store is dropped at `:204`), so rewinding restores `arenaLen t'.scope.packed = arenaLen t.scope.packed` — no handle held by the caller's store is removed.
-  2. `validate_signature` (`parse.rs:3632-3639`, called at `declare` `parse.rs:1810` under S5): `base = t.checkpoint()` is taken before `builtins::validate` (with no live `Store` active), so `t.rewind(base)` (`:3636`) restores the exact `arenaLen` before the call.
-  3. `Nested::check_zero_rank` (`inductive.rs:2488-2515`): `t_cp = input.t.checkpoint()` is taken at `:2511`; `check_zero_rank_inner` (`:2519`) uses only `input.t` and local maps (leaving `input.env.names` untouched and never touching any `Store`), and `input.t.rewind(t_cp)` at `:2513` restores the exact pre-call `arenaLen` on both `Ok` and `Err` before any scratch handle can reach a checking store.
+  2. `validate_signature` (`parse.rs:3632-3639`, called at `declare` `parse.rs:1810`): `base = t.checkpoint()` is taken before `builtins::validate` (with no live `Store` active), so `t.rewind(base)` (`:3636`) restores the exact `arenaLen` before the call.
+  3. `Nested::check_zero_rank` (`inductive.rs:2488-2515`): `t_cp = input.t.checkpoint()` is taken at `:2511`; `check_zero_rank_inner` (`:2519`) does not take the block's package store (`&self, input`) and creates only a local `tmpl_checks = Store::default()` (`inductive.rs:2612-2613`, passed to `Nested::new_template`, then `replace_ctors`, `copy_levels`, `bind`), which is dropped when `check_zero_rank_inner` returns before `input.t.rewind(t_cp)` at `:2513` restores the exact pre-call `arenaLen` on both `Ok` and `Err` (so its frame lemma includes engine frames on a default store, and no store that outlives the call can hold a handle above `t_cp`).
   4. Worker `check_one` (`parse.rs:3527-3561`): dispatches on `StoreAction` from `CheckingBudget::decide`: `StoreAction::Release` (`:3545-3548`) calls `store.release_values()` before `t.rewind(base)`, `StoreAction::Clear` (`:3549-3552`) calls `store.clear()` before `t.rewind(base)`, and `StoreAction::Keep` (`:3553-3558`) checks `if t.checkpoint() != base { store.clear(); t.rewind(base); }`; on `Err` (`:3540-3543`) it returns `Store::default()`. Every `t.rewind(base)` runs after resetting `s.vals = [Unused]` (vacuously `StorePhysOK.strIn`).
-  5. `Input::rollback` (`parse/transaction.rs:579-586`): calls `clear_checking_stores()` (`:582`, emptying `self.stores` and resetting `self.package_verdicts`; `self.checks` is removed under S3) *before* `self.t.freeze(); self.t.rewind(checkpoint.terms)` (`:585-586`).
+  5. `Input::rollback` (`parse/transaction.rs:579-586`): calls `clear_checking_stores()` (`:582`, emptying `self.stores` and resetting `self.package_verdicts`) *before* `self.t.freeze(); self.t.rewind(checkpoint.terms)` (`:585-586`).
   6. *(Off leap's typed path)* `Input::read_inner` (`parse.rs:1044`): `self.t.rewind_nodes(cp.storage)` runs only on the one-shot export reader, with no checking store live.
 - **Immediate Milestone 3 payoffs:**
   1. *Non-poisoning refused `query` (`parse/query.rs:54-89`):* after `flush()` succeeds (`:55`), `Checker::new` starts from `Store::with_verdicts` (default `vals`/`u.levels`, so `StorePhysOK` holds trivially), `answer` runs `checker_phys_frame` + `terms_subst_many_phys_frame` + `terms_abstract_range_phys_frame`, `native::authorized` (`:84`) runs `native_authorized_phys_frame` (Step 6, keeping `arenaVals` equal and preserving `StorePhysOK.strIn`), and `ck.into_parts()` returns `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'` on **both `Ok` and `Err`** — preserving full `Rep s' k` (all term-store caches included) after a refused query without rewinding!
