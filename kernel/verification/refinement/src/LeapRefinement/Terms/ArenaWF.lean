@@ -19,20 +19,34 @@ namespace Leap.Refinement.Terms
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, the flat tail
-holds exactly the records from `sealed_len` to `len`, and every paged prefix index decodes cleanly
-via `inst.decode` and agrees with `storage.Base.get`. -/
+materialized values fit within `b.len`; a flat base holds no materialized values, its prefix and
+sealed bounds are ordered, its tail holds exactly the records from `sealed_len` to `len`, a non-empty
+prefix has pages, every paged prefix index decodes cleanly via `inst.decode` and agrees with
+`storage.Base.get`, and every index between the prefix and `sealed_len` reads from the chunks. -/
 structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
   valuesLe : b.values.val.length ≤ b.len.val
   flatOK : ∀ fl, b.flat = some fl →
     fl.prefix_len.val ≤ fl.sealed_len.val ∧
     fl.sealed_len.val ≤ b.len.val ∧
     fl.sealed_len.val + fl.tail.val.length = b.len.val ∧
-    ∀ pg, fl.pages = some pg →
+    b.values.val = [] ∧
+    (0 < fl.prefix_len.val → fl.pages.isSome) ∧
+    (∀ pg, fl.pages = some pg →
       pg.cache.len.val = fl.prefix_len.val ∧
       ∀ i : Usize, i.val < fl.prefix_len.val →
         ∃ v, inst.decode pg.cache.image i = .ok v ∧
-          storage.Base.get inst b i = .ok (some v)
+          storage.Base.get inst b i = .ok (some v)) ∧
+    ∀ i : Usize, fl.prefix_len.val ≤ i.val → i.val < fl.sealed_len.val →
+      ∃ v, storage.Base.get inst b i = .ok (some v)
+
+/-- A base built over the pages of a loaded image is well formed when the pages cover its length and
+every record in them decodes. -/
+theorem FlatBaseOK.from_packed {T : Type} {inst : storage.PageRecord T} {len : Usize}
+    {pages : storage.page_cache.Pages T} {b : storage.Base T}
+    (h : storage.Base.from_packed inst len pages = Result.ok b) (hlen : pages.cache.len = len)
+    (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode pages.cache.image i = .ok v) :
+    FlatBaseOK inst b := by
+  sorry
 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, and whose
 cells past it are empty. -/

@@ -21,37 +21,40 @@ namespace Layered.Stateful
 /-! ### What the steps keep of the representation -/
 
 /-- What interning and the transaction steps keep of an environment's representation: the ledgers'
-holders, the name arenas' leases and backings, the maps' backings, the compact interning table, the
-saved-declarations undo depth and the written set. -/
+holders, the name arenas' leases, whether the arenas and maps are mapped, the compact interning
+table, the saved-declarations undo depth and the written set. -/
 def EnvBackingKept (ev ev' : env.Environment) : Prop :=
   ev'.decls_ledger.holders = ev.decls_ledger.holders ∧
   ev'.names_ledger.holders = ev.names_ledger.holders ∧
   ev'.names.leases = ev.names.leases ∧ ev'.name_keys.leases = ev.name_keys.leases ∧
-  ev'.names.base.flat = ev.names.base.flat ∧ ev'.name_keys.base.flat = ev.name_keys.base.flat ∧
-  ev'.name_map.flat = ev.name_map.flat ∧ ev'.name_intern.flat = ev.name_intern.flat ∧
-  ev'.decls.flat = ev.decls.flat ∧
+  ev'.names.base.flat.isNone = ev.names.base.flat.isNone ∧
+  ev'.name_keys.base.flat.isNone = ev.name_keys.base.flat.isNone ∧
+  ev'.name_map.flat.isNone = ev.name_map.flat.isNone ∧
+  ev'.name_intern.flat.isNone = ev.name_intern.flat.isNone ∧
+  ev'.decls.flat.isNone = ev.decls.flat.isNone ∧
   ev'.compact_name_intern = ev.compact_name_intern ∧
   ev'.saved_decls_undo = ev.saved_decls_undo ∧ ev'.written = ev.written
 
-/-- What appending a level or a node keeps of a term store's representation: the arenas' leases and
-backings, the hint index's leases and packed index, and the base length. -/
+/-- What appending a level or a node keeps of a term store's representation: the arenas' leases,
+whether they are mapped, the hint index's leases and packed index, and the base length. -/
 def TermsBackingKept (t t' : term.Terms) : Prop :=
   t'.scope.packed.leases = t.scope.packed.leases ∧ t'.scope.extra.leases = t.scope.extra.leases ∧
   t'.scope.level_args.leases = t.scope.level_args.leases ∧
   t'.scope.wide_masks.leases = t.scope.wide_masks.leases ∧
   t'.scope.nats.leases = t.scope.nats.leases ∧ t'.scope.strs.leases = t.scope.strs.leases ∧
   t'.scope.free_bounds.leases = t.scope.free_bounds.leases ∧
-  t'.scope.packed.base.flat = t.scope.packed.base.flat ∧
-  t'.scope.extra.base.flat = t.scope.extra.base.flat ∧
-  t'.scope.level_args.base.flat = t.scope.level_args.base.flat ∧
-  t'.scope.wide_masks.base.flat = t.scope.wide_masks.base.flat ∧
-  t'.scope.nats.base.flat = t.scope.nats.base.flat ∧ t'.scope.strs.base.flat = t.scope.strs.base.flat ∧
-  t'.scope.free_bounds.base.flat = t.scope.free_bounds.base.flat ∧
+  t'.scope.packed.base.flat.isNone = t.scope.packed.base.flat.isNone ∧
+  t'.scope.extra.base.flat.isNone = t.scope.extra.base.flat.isNone ∧
+  t'.scope.level_args.base.flat.isNone = t.scope.level_args.base.flat.isNone ∧
+  t'.scope.wide_masks.base.flat.isNone = t.scope.wide_masks.base.flat.isNone ∧
+  t'.scope.nats.base.flat.isNone = t.scope.nats.base.flat.isNone ∧
+  t'.scope.strs.base.flat.isNone = t.scope.strs.base.flat.isNone ∧
+  t'.scope.free_bounds.base.flat.isNone = t.scope.free_bounds.base.flat.isNone ∧
   t'.scope.hints.heads.leases = t.scope.hints.heads.leases ∧
   t'.scope.hints.previous.leases = t.scope.hints.previous.leases ∧
   t'.scope.hints.packed = t.scope.hints.packed ∧ t'.scope.base_len = t.scope.base_len ∧
-  t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat = t.u.levels.base.flat ∧
-  t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat = t.u.map.base.flat
+  t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat.isNone = t.u.levels.base.flat.isNone ∧
+  t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat.isNone = t.u.map.base.flat.isNone
 
 theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBackingKept s.env s'.env)
     (ht : TermsBackingKept s.t s'.t) : Unleased s' := by
@@ -101,8 +104,8 @@ theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigin
 
 /-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
 an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
-are extended, and every name the map resolved resolves as before. Displays are escaped, so a fresh
-key's display is not yet in the name map. -/
+are extended, and every name the map resolved resolves as before (a fresh key's display enters the
+name map only when no name has it yet). -/
 theorem str_name_keys {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.names)
     (hutf : ∃ str, strToUTF8? part = some str)

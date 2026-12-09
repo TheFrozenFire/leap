@@ -80,8 +80,6 @@ def RepTokens (σ : HostState) (g : RepGhost) : Prop :=
 structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop where
   mark : ∀ i m, g.marks[i]? = some m → MarkOK (g.marks.length - 1 - i) m
   views : ViewsIdle s g.marks.length
-  /-- Every mark was saved while no view was current. -/
-  savedIdle : ∀ m ∈ g.marks, m.cp.views.current = none
   readers : IndexIdle s.names ([0#u32]) g.marks.length ∧
     IndexIdle s.levels ([0#u32]) g.marks.length ∧
     IndexIdle s.exprs ([]) g.marks.length
@@ -96,6 +94,13 @@ structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : 
   constant : ∀ m ∈ g.marks, m.inpC.base_verdicts = s.base_verdicts ∧
     m.inpC.root = s.root ∧ m.inpC.threads = s.threads
   model : RepMarksModel k g
+
+/-- Every mark was saved while no view was current. -/
+theorem RepMarks.savedIdle {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : RepMarks s k g ctr) : ∀ m ∈ g.marks, m.cp.views.current = none := by
+  intro m hm
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+  exact (h.mark i m hi).viewsMark
 
 /-! ### Part 3: caches (`stateful-layer-rep.md` §3) -/
 
