@@ -186,6 +186,110 @@ theorem flagged_row_of_rowsOf {before : List Entry} {d : Decl} {rs : List Row}
   rw [entry_safe_of_safe_row hrows hr hs] at hflag
   cases hflag
 
+/-- Every model step other than a successful rollback keeps all installed rows. -/
+theorem step_allRows_mono {k k' : K} {c : Model.Call} {o : Model.Outcome} (hs : Step k c o k')
+    (hno : ¬ (c = .rollback ∧ o = .ok)) : ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := by
+  have hfl : ∀ r ∈ allRows k.entries, r ∈ allRows k.flushed.entries := by
+    intro r hr
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+    exact List.mem_flatMap.mpr ⟨{ e with checked := true }, List.mem_map_of_mem he, hre⟩
+  cases hs
+  all_goals first
+    | exact fun r h => h
+    | exact hfl
+    | exact absurd ⟨rfl, rfl⟩ hno
+    | (intro r hr
+       obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+       exact List.mem_flatMap.mpr ⟨e, List.mem_append_left _ he, hre⟩)
+
+/-- Every simulated event other than an `Ok` rollback of `iid` keeps all installed rows of `iid`. -/
+theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} (hsim : ModelEventSim ms iid i ev k k' tids tids')
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) :
+    ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := by
+  obtain ⟨c, ret⟩ := ev
+  by_cases hT : Call.targetInput c = some iid
+  swap
+  · simp only [ModelEventSim, ne_eq, hT, not_false_eq_true, ↓reduceIte] at hsim
+    obtain ⟨rfl, -⟩ := hsim
+    exact fun _ h => h
+  have keep : ∀ {c' : Model.Call} {o : Model.Outcome}, Step k c' o k' → ¬ (c' = .rollback ∧ o = .ok) →
+      ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := fun hs hn => step_allRows_mono hs hn
+  cases c with
+  | newInput t => simp [Call.targetInput] at hT
+  | strName iid' p str | numName iid' p n | level iid' u | node iid' e | viewOp iid' op
+  | releaseMem iid' | takeRelease iid' | inspect iid' op =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    unfold ModelEventSim at hsim
+    simp only [Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+    first
+      | (obtain ⟨rfl, -⟩ := hsim; exact fun _ h => h)
+      | (split at hsim <;> first
+          | contradiction
+          | (obtain ⟨rfl, -⟩ := hsim; exact fun _ h => h))
+  | declare iid' raw =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret with
+    | Ok u =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨_, -, -, hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨⟨_, hst⟩, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+  | flush iid' =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret <;>
+    · simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+  | whnfUnder iid' ps e n | inferUnder iid' ps e n | defEqUnder iid' ps e₁ e₂ n =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret with
+    | Ok res =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨_, _, _, -, -, -, hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨⟨_, hst⟩, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+  | checkpoint iid' =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret <;>
+    · simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+  | commitCp iid' tid =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret with
+    | Ok u =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨_, -, hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨h, -⟩; cases h)
+  | rollbackCp iid' tid =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases ret with
+    | Ok u =>
+      cases u
+      exact absurd ⟨tid, rfl⟩ hno
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, -⟩ := hsim
+      exact keep hst (by rintro ⟨-, h⟩; cases h)
+
 /-- Without a rollback on `iid` between `i₀` and `i`, every row in `allRows (k i₀ iid).entries`
 remains in `allRows (k i iid).entries`.
 Proof idea: induction on `i - i₀`; every non-rollback `Model.Step` either keeps `entries` with
@@ -198,7 +302,16 @@ theorem allRows_subset_of_noRollback {tr : Transcript} {ms : Nat → InputId →
     {i₀ i : Nat} {iid : InputId} (hle : i₀ ≤ i) (hi : i ≤ tr.length)
     (hno : NoRollbackBetween tr iid i₀ i) :
     ∀ r ∈ allRows (k i₀ iid).entries, r ∈ allRows (k i iid).entries := by
-  sorry
+  induction i, hle using Nat.le_induction with
+  | base => exact fun _ h => h
+  | succ j hle ih =>
+    intro r hr
+    have hj : j < tr.length := by omega
+    have ih' := ih (by omega) (fun kk ev hk1 hk2 => hno kk ev hk1 (by omega)) r hr
+    have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hj
+    refine modelEventSim_allRows (hstep j tr[j] iid hev) ?_ r ih'
+    rintro ⟨tid, htid⟩
+    exact hno j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
 
 /-- Every row `row ∈ P.rows` of a `Pred` denoting an invariant history `es` with provenance and
 realizing `es.map (·.decl)` matches `(P.E, P.ρ)` via `RowMatchesE`.
