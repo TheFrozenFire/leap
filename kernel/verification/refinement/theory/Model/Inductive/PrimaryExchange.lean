@@ -726,9 +726,8 @@ theorem mergeSort_finRange_id {n : Nat} (key : Fin n → Nat)
       · have hgt : b.val < a.val := by omega
         have hk := hmono b a hgt
         have h1 : ¬ (key a < key b) := by omega
-        have h2 : key a ≠ key b := by omega
         have h3 : ¬ (a.val ≤ b.val) := by omega
-        simp [h1, h2, h3]
+        simp [h1, h3]
   have hperm := List.mergeSort_perm (List.finRange n) le
   have hsorted : ((List.finRange n).mergeSort le).Pairwise (fun a b => le a b = true) :=
     List.pairwise_mergeSort (le := le)
@@ -829,12 +828,12 @@ theorem allTargetIndex_subst_toPub {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : 
     simp only [Env.allTargetIndex, Ctor.targetIndex_subst]
     congr 1
     · funext q; simp [q.isLt]
-    · funext f; simp [show ¬ (ι.nparams + f.val < ι.nparams) by omega, Nat.add_sub_cancel_left]
+    · funext f; simp [show ¬ (ι.nparams + f.val < ι.nparams) by omega]
   | inr a =>
     simp only [Env.allTargetIndex, Ctor.targetIndex_subst, Inductive.auxParams_subst]
     congr 1
-    · funext q; simp [q.isLt]
-    · funext f; simp [show ¬ (ι.nparams + f.val < ι.nparams) by omega, Nat.add_sub_cancel_left]
+    · funext q; simp
+    · funext f; simp [show ¬ (ι.nparams + f.val < ι.nparams) by omega]
 
 theorem allTargetIndex_subst_toPos {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
     (dec : IndBlockDecor E η) (s : ι.SortIdx) (c : Fin (ι.allNctors s))
@@ -1292,7 +1291,7 @@ theorem blockOf_aux_rowFieldExchange (P : Pred) (b : BlockDecl) (syn : BlockSyn 
           E₁.allTargetIndex .here Level.param (fun q => .var ⟨q.val, Nat.lt_of_lt_of_le q.isLt (Nat.le_add_right _ _)⟩) (.inr a) c
             (fun f => .var ⟨(blockSig P b syn bev).nparams + f.val, Nat.add_lt_add_left (Nat.lt_of_lt_of_le f.isLt (Nat.le_add_right _ _)) _⟩) k := by
         simp only [Env.allTargetIndex, Ctor.targetIndex, Expr.map_subst, Expr.instL_subst,
-          Expr.subst_subst, Expr.map_instL, Expr.instL_instL, Level.inst_id]
+          Expr.subst_subst, Expr.map_instL, Expr.instL_instL]
         have hblk : (E₁.get (.there e.η)).block = (P.E.get e.η).block.map stepSig :=
           block_map preStep e.η
         have hti : (((E₁.get ((E₁.get .here).block.auxSorts a).head).block.ctors
@@ -1310,7 +1309,7 @@ theorem blockOf_aux_rowFieldExchange (P : Pred) (b : BlockDecl) (syn : BlockSyn 
         congr 1; funext v; cases v using Fin.addCases with
         | left q =>
           simp only [Subst.comp, InstLevel.inst, Subst.map, Fin.append_left, Expr.map, Expr.instL,
-            Expr.subst, Inductive.auxParams]
+            Expr.subst]
           have hca : ∀ (m : Nat) (q : Fin e.J.nparams),
               Subst.liftN (auxParams P b syn bev a) m (q.castAdd m) =
                 (auxParams P b syn bev a q).rename (Fin.castAdd m) := by
@@ -1506,7 +1505,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     {s : Fin b.types.length} {c : Fin (b.types[s]).ctors.length}
     (m : Nat) (hm : m ≤ (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf)
     (k : Nat) (extra : List Nat) (t : OpenTerm)
-    (hNd : (syn.P.map Prod.fst ++ ((syn.fields (Fin.castAdd syn.registry.length s)
+    (_hNd : (syn.P.map Prod.fst ++ ((syn.fields (Fin.castAdd syn.registry.length s)
       (c.cast (bev.dims_prim_ctors s))).take m).map Prod.fst ++ extra).Nodup)
     (hIndep : ∀ y ∈ recIdsBeforeT (syn.fields (Fin.castAdd syn.registry.length s)
       (c.cast (bev.dims_prim_ctors s)))
@@ -1549,7 +1548,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     cases hidx : xs.idxOf? x with
     | none => rw [hidx] at hloc; cases hloc
     | some idx =>
-      simp only [hidx, Option.bind_some] at hloc
+      simp only [hidx] at hloc
       split at hloc
       · next hlt =>
         cases hloc
@@ -1603,7 +1602,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     cases hidx : xs.idxOf? x with
     | none => rw [hidx] at hloc; cases hloc
     | some idx =>
-      simp only [hidx, Option.bind_some] at hloc hord
+      simp only [hidx] at hloc hord
       split at hloc
       · next hlt =>
         cases hloc
@@ -1752,7 +1751,7 @@ private theorem prim_ordPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     let ev := bev.ctor j cExp
     ∀ (m : Nat) (hm : m ≤ ev.nf),
       (E₁[primStagePref P b syn bev s c m hm] ⊢ toPubPrefix ev m hm ⊣ (ordCtx P ev m hm).map stepSig) ∧
-      (∀ (g : Fin ev.nf) (hg : g.val < m) (hord : ev.isRec g = false),
+      (∀ (g : Fin ev.nf) (_hg : g.val < m) (hord : ev.isRec g = false),
         E₁[primStagePref P b syn bev s c g.val g.isLt.le] ⊢
           extMap P b syn bev (teleAt ev.Φ g) ≡
             ((collapseExpr P ev g.val g.isLt.le (ev.ordValAux g hord)).map stepSig).subst
@@ -1998,7 +1997,7 @@ private theorem prim_ordPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
                 Expr.rename_subst, Expr.subst_rename]
               congr 1; funext u
               by_cases hup : u.val < bev.fe.np
-              · simp [Subst.rename, Subst.precomp, toPubPrefix, hup, Expr.wkFrom, Expr.rename, Ren.wkFrom, show u.val < bev.fe.np + m by omega]
+              · simp [Subst.rename, Subst.precomp, toPubPrefix, hup, Expr.rename, Ren.wkFrom, show u.val < bev.fe.np + m by omega]
               · simp only [Subst.rename, Subst.precomp, toPubPrefix, hup, u.isLt, Fin.val_cast, Fin.val_castSucc, ↓reduceDIte, Expr.rename, Ren.wkFrom]
                 have hf1 : u.val - bev.fe.np < (ev.ordBefore m).length := by omega
                 have hf2 : u.val - bev.fe.np < (ev.ordBefore (m + 1)).length := by omega
@@ -2665,9 +2664,9 @@ private theorem prim_recPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
           (E₁.get .here).block.paramType Level.param (fun q => .var ⟨q.val, by dsimp [blockSig]; omega⟩) q := by
         have hca : Fin.castAdd (bev.fe.nidx t') q = q.castLE (Nat.le_add_right _ _) := Fin.ext rfl
         rw [Ctx.map_append, hca, ctx_get_append_left]
-        simp only [Inductive.paramType, hParamsEq, Ctx.instL_param, Ctx.get_eq_entry_rename _ _ q.val q.isLt rfl,
+        simp only [Inductive.paramType, hParamsEq, Ctx.get_eq_entry_rename _ _ q.val q.isLt rfl,
           Expr.rename_rename, Expr.rename_subst, Expr.instL_param]
-        congr 1; funext v; simp [Subst.precomp, Ren.comp, Fin.append_left]
+        congr 1; funext v; simp [Subst.precomp, Ren.comp]
       rwa [htyEq] at hget
     have hSortGen : ∀ (s1 : (blockSig P b syn bev).SortIdx)
         (κ1 : Fin ((blockSig P b syn bev).allNindices s1) → Expr _ _ _)
@@ -3256,7 +3255,7 @@ private theorem prim_toPosStage (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
     intro hm v
     have hvp : v.val < bev.fe.np := by omega
     have hst0 : stagePref 0 hm = I.params.map stepSig := by dsimp only [stagePref, primStagePref]; rw [teleTake_zero]; rfl
-    simp only [toPosI, primToPosI, primPrefixVar, show v.val < (blockSig P b syn bev).nparams from hvp, ↓reduceDIte]
+    simp only [primToPosI, primPrefixVar, show v.val < (blockSig P b syn bev).nparams from hvp, ↓reduceDIte]
     have hget : ((primStagePref P b syn bev s c 0 hm).get v).subst (fun w : Var (bev.fe.np + 0) => primToPosI P b syn bev s c (primPrefixVar hm w)) =
         ((E₁.get .here).block.params ++ posFields E₁ .here (.inl s) c).get (primPrefixVar hm v) := by
       have hv1 : primPrefixVar hm v = (⟨v.val, hvp⟩ : Var (blockSig P b syn bev).nparams).castLE (Nat.le_add_right _ _) := Fin.ext rfl
@@ -3326,7 +3325,7 @@ private theorem prim_toPosStage (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
       have hsub : (extMap P b syn bev (teleAt ev.Φ g)).subst
             (Subst.precomp (fun v => primToPosI P b syn bev s c (primPrefixVar hm v)) (Ren.wkFrom (bev.fe.np + m))) =
           (extMap P b syn bev (teleAt ev.Φ g)).subst (fun w : Var (bev.fe.np + m) => toPosI (primPrefixVar (Nat.le_of_succ_le hm) w)) := by
-        congr 1; funext w; simp [Subst.precomp, Ren.wkFrom, primPrefixVar, toPosI, w.isLt]
+        congr 1; funext w; simp [Subst.precomp, Ren.wkFrom, primPrefixVar, toPosI]
       rw [hsub]
       exact hLastConv.symm.conv (hPosCtxWF.var ⟨bev.fe.np + fPos.val, Nat.add_lt_add_left fPos.isLt bev.fe.np⟩)
     | cast v =>
@@ -3338,7 +3337,7 @@ private theorem prim_toPosStage (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
       have hsub : ((primStagePref P b syn bev s c m (Nat.le_of_succ_le hm)).get v).subst
             (Subst.precomp (fun w => primToPosI P b syn bev s c (primPrefixVar hm w)) (Ren.wkFrom (bev.fe.np.add m))) =
           ((primStagePref P b syn bev s c m (Nat.le_of_succ_le hm)).get v).subst (fun w : Var (bev.fe.np + m) => primToPosI P b syn bev s c (primPrefixVar (Nat.le_of_succ_le hm) w)) := by
-        congr 1; funext w; simp [Subst.precomp, Ren.wkFrom, primPrefixVar, w.isLt]
+        congr 1; funext w; simp [Subst.precomp, Ren.wkFrom, primPrefixVar]
       rw [hsub]; exact hSubPrev v
 
 /-- **Primary `RowFieldExchange` (`blockOf_primary_rowFieldExchange`):** IT §8 X for primary
