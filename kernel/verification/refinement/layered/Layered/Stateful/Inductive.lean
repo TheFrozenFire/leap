@@ -188,4 +188,73 @@ theorem inductive_check_block_phys_frame {s₀ s s' : parse.Input} {k : Model.K}
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
   sorry
 
+
+/-! ### §2.9 `RefsInCone` decomposition for safe inductive blocks (`stateful-layer-m3-inductive.md`) -/
+
+/-- A name is cone-reachable from `d.mentions ++ sp` in `logical before`, or is a stage row of the
+block (`blockHeads`) or a private auxiliary head (`privHeads`). -/
+def ConeReachable (before : List Model.Entry) (d : Model.Decl) (sp : List Model.Name)
+    (blockHeads privHeads : List Model.Name) (n : Model.Name) : Prop :=
+  n ∈ blockHeads ∨ n ∈ privHeads ∨ n ∈ d.mentions ∨ n ∈ sp ∨
+    ∃ r ∈ Model.cone sp before d List.nil, r.name = n
+
+/-- §2.9 item 2: every name emitted by an engine call (`ck.whnf`, `ck.infer`, etc.) stays inside
+`ConeReachable` whenever its inputs and active context spellings `sp` do, because `footprintClosed`
+closes inputs and `sp` under `CRowEdge`, and under `Rep` every `CRowEdge` is a `Row.refs` edge
+in `logical k.entries`. -/
+theorem engine_output_cone_reachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
+    {inputs : List Model.Term} {out : Model.Term}
+    (hrep : Rep s k g ctr)
+    (hin : ∀ t ∈ inputs, ∀ n ∈ t.mentions, ConeReachable k.entries d sp blockHeads privHeads n)
+    (hfoot : ∀ n ∈ out.mentions, n ∈ sp ∨ (∃ t ∈ inputs, n ∈ t.mentions) ∨
+      ∃ r ∈ Model.cone sp k.entries d List.nil, r.name = n) :
+    ∀ n ∈ out.mentions, ConeReachable k.entries d sp blockHeads privHeads n := by
+  sorry
+
+/-- §2.9 item 3: reductions outside the engine (`expose_head` β/ζ/δ steps, `unannotated`, `subst`,
+`instantiate_levels`, `abstract_free`) preserve `ConeReachable` because every δ step reads a safe
+definition row along a `Row.refs` edge. -/
+theorem expose_head_cone_reachable {before : List Model.Entry} {d : Model.Decl}
+    {sp blockHeads privHeads : List Model.Name} {t t' : Model.Term}
+    (ht : ∀ n ∈ t.mentions, ConeReachable before d sp blockHeads privHeads n)
+    (hstep : ∀ n ∈ t'.mentions, n ∈ t.mentions ∨
+      ∃ r ∈ Model.logical before, r.name ∈ t.mentions ∧ n ∈ r.refs) :
+    ∀ n ∈ t'.mentions, ConeReachable before d sp blockHeads privHeads n := by
+  sorry
+
+/-- §2.9 item 4: every container former and constructor head recorded for a nested occurrence is
+reached along `Row.refs` from the constructor type after `expose_head`, so its former, constructors,
+and expanded roots stay inside `ConeReachable`. -/
+theorem nested_container_cone_reachable {before : List Model.Entry} {d : Model.Decl}
+    {sp blockHeads privHeads : List Model.Name} {cFormer : Model.Name} {rF : Model.Row}
+    (hc : ConeReachable before d sp blockHeads privHeads cFormer)
+    (hmem : rF ∈ Model.logical before) (hname : rF.name = cFormer) :
+    ∀ n ∈ rF.refs, ConeReachable before d sp blockHeads privHeads n := by
+  sorry
+
+/-- §2.9 item 5: recursor generation (`GenerateViewsT`), restoration (`RestoreViewsT`), and
+level-parametric installation (`InstalledPackageT`) introduce no constant outside `blockHeads`,
+the generator's telescope constants, and container constructor names already in `ConeReachable`. -/
+theorem generate_restore_cone_reachable {before : List Model.Entry} {d : Model.Decl}
+    {sp : List Model.Name} {rs : List Model.Row}
+    (hreach : ∀ r ∈ rs, ∀ n ∈ r.refs,
+      ConeReachable before d sp (rs.map (·.name)) List.nil n) :
+    Model.RefsInCone sp before d rs := by
+  sorry
+
+/-- §2.9 full theorem: a safe `inductive.add_typed` block satisfies `Model.RefsInCone sp k.entries d rs`
+(discharging the 2a-2 `RefsInCone` postcondition of `inductive_add_typed_ok`). -/
+theorem add_typed_refs_in_cone {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {block : declaration.InductiveBlock} {b : Model.BlockDecl}
+    {sp : List Model.Name} {rs : List Model.Row}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hden : DenotesInductiveBlock s block b)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hrun : inductive.add_typed s block = .ok (.Ok (), s'))
+    (hrows : Model.RowsOf k.entries (.inductive b.params b.types) rs)
+    (hchecks : Model.Checks sp k.entries (.inductive b.params b.types) rs) :
+    Model.RefsInCone sp k.entries (.inductive b.params b.types) rs := by
+  sorry
+
 end Layered.Stateful
