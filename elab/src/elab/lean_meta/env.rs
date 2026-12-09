@@ -7323,10 +7323,12 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
     let env_root = environment(rt, module)?;
     let env1 = lean_rt::calls::scope_ops(rt, env_root.into_obj(), ext, ops.borrow())?;
     let v = exts_version(Env::of(env1.borrow()).map(|e| e.exts())?)?;
-    if v == 0 {
+    if v == 0 || v & realize::FROZEN != 0 {
         return Ok(s);
     }
-    let s = rt.host.exts.versions[v - 1][&i].clone();
+    let Some(s) = rt.host.exts.versions[v - 1].get(&i).cloned() else {
+        return Ok(s);
+    };
     install_state(rt, i, s, "scope")
 }
 
