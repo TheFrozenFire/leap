@@ -2499,7 +2499,7 @@ private theorem siblingsAt_nodup_keys {Hd Pl : Type} {ls : List RawUniv} {ci : C
   have hsort := congrArg AuxKeyAt.containerSort heq
   exact Fin.ext hsort
 
-private theorem replaceBodyAt_regAllocInv {Hd Pl : Type}
+theorem replaceBodyAt_regAllocInv {Hd Pl : Type}
     {containers : Hd → Option (ContainerAt Hd Pl)}
     (hself : ∀ hd ci, containers hd = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
     (huniq : ∀ hd₁ ci₁ hd₂ ci₂, containers hd₁ = some ci₁ → containers hd₂ = some ci₂ →
@@ -2565,7 +2565,7 @@ private theorem replaceBodyAt_regAllocInv {Hd Pl : Type}
   | proj _ ih => exact ih hinv
   | leaf => exact hinv
 
-private theorem replaceCtorsAt_regAllocInv {Hd Pl : Type}
+theorem replaceCtorsAt_regAllocInv {Hd Pl : Type}
     {containers : Hd → Option (ContainerAt Hd Pl)}
     (hself : ∀ hd ci, containers hd = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
     (huniq : ∀ hd₁ ci₁ hd₂ ci₂, containers hd₁ = some ci₁ → containers hd₂ = some ci₂ →
@@ -2579,7 +2579,7 @@ private theorem replaceCtorsAt_regAllocInv {Hd Pl : Type}
   | nil => exact hinv
   | cons hb _ ih => exact ih (replaceBodyAt_regAllocInv hself huniq hb hinv)
 
-private theorem replaceQueueAt_regAllocInv {Hd Pl : Type}
+theorem replaceQueueAt_regAllocInv {Hd Pl : Type}
     {containers : Hd → Option (ContainerAt Hd Pl)}
     (hself : ∀ hd ci, containers hd = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
     (huniq : ∀ hd₁ ci₁ hd₂ ci₂, containers hd₁ = some ci₁ → containers hd₂ = some ci₂ →
