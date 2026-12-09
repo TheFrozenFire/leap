@@ -18,7 +18,7 @@ namespace Layered.Check
 
 /-- `t'` replaces only the term scope of `t`, extends its nodes and keeps the store invariant. -/
 def ScopeGrow (t t' : term.Terms) : Prop :=
-  StoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ ScopeOnly t t'
+  StoreOK t'.u.levels t'.scope ∧ TermArenasExtend t.scope t'.scope ∧ ScopeOnly t t'
 
 theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t :=
   ⟨hok, ArenaExtends.refl _, ScopeOnly.refl _⟩

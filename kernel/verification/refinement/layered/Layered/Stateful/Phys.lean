@@ -53,16 +53,6 @@ structure TermNamesIn (t : term.Terms) (names : verified_arena.Arena (alloc.sync
   levels : ∀ i u, arenaCell t.u.levels i = some u → UnivNamesIn (arenaLen names) u
   nodes : ∀ i n, termCell t.scope i = some n → NodeNamesIn (arenaLen names) n
 
-/-- The seven term arenas of two stores hold the same values. -/
-structure TermArenasEq (a b : scope_backend.Storage) : Prop where
-  packed : arenaVals a.packed = arenaVals b.packed
-  extra : arenaVals a.extra = arenaVals b.extra
-  level_args : arenaVals a.level_args = arenaVals b.level_args
-  wide_masks : arenaVals a.wide_masks = arenaVals b.wide_masks
-  nats : arenaVals a.nats = arenaVals b.nats
-  strs : arenaVals a.strs = arenaVals b.strs
-  free_bounds : arenaVals a.free_bounds = arenaVals b.free_bounds
-
 /-- Every `Name` handle stored directly in a declaration row is below `nLen`. -/
 def DeclNamesIn (nLen : Nat) (d : env.Decl) : Prop :=
   d.«name».val < nLen ∧

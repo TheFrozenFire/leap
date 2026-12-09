@@ -20,7 +20,7 @@ variable {t : term.Terms}
 
 /-! ### Reading nodes and levels -/
 
-private theorem syn_node (hwf : InMemoryArenaWF t.scope.nodes) {e : U32} {n : expr_ast.Node}
+private theorem syn_node (hwf : TermStoreWF t.scope) {e : U32} {n : expr_ast.Node}
     {s : scope_backend.Storage}
     (hs : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok s)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes (UScalar.cast .Usize e) = ok n) :
@@ -37,7 +37,7 @@ private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : leve
   rwa [cast_usize_val] at this
 
 theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
-    {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : InMemoryArenaWF t.scope.nodes)
+    {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = ok true) :
     ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
@@ -58,7 +58,7 @@ theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
   | _ => cases Result.ok_injective h
 
 theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
-    {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : InMemoryArenaWF t.scope.nodes)
+    {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = ok true) :
     ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
@@ -78,7 +78,7 @@ theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
       · exact ⟨x, y, hc, hb1, hb2⟩
   | _ => cases Result.ok_injective h
 
-theorem syn_bound (hwf : InMemoryArenaWF t.scope.nodes) {e i : U32}
+theorem syn_bound (hwf : TermStoreWF t.scope) {e i : U32}
     (h : nbe.string_schema.Syntax.bound t e i = ok true) :
     termCell t.scope e.val = some (.Bound i) := by
   unfold nbe.string_schema.Syntax.bound at h
@@ -95,7 +95,7 @@ theorem syn_bound (hwf : InMemoryArenaWF t.scope.nodes) {e i : U32}
   | _ => cases Result.ok_injective h
 
 theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bool}
-    (hwf : InMemoryArenaWF t.scope.nodes) {e c : U32} {f : T1}
+    (hwf : TermStoreWF t.scope) {e c : U32} {f : T1}
     (h : nbe.string_schema.Syntax.constant I t e c f = ok true) :
     ∃ ls sl, termCell t.scope e.val = some (.Const c ls) ∧ sl.val = UniverseArgs.toList ls ∧
       I.call_once f sl = ok true := by
@@ -120,7 +120,7 @@ theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bo
   | _ => cases Result.ok_injective h
 
 theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
-    (hwf : InMemoryArenaWF t.scope.nodes) {e : U32} {f : T1}
+    (hwf : TermStoreWF t.scope) {e : U32} {f : T1}
     (h : nbe.string_schema.Syntax.sort I t e f = ok true) :
     ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = ok true := by
   unfold nbe.string_schema.Syntax.sort at h
@@ -195,7 +195,7 @@ private theorem slice_one {sl : Slice U32} {l : List U32} (hsl : sl.val = l) {x 
 open nbe.string_schema.matches_schema
 
 section
-variable (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
 include hn hl
 
 theorem c5_ok {e u : U32}
@@ -299,7 +299,7 @@ theorem is_some_and_true {T F : Type} {I : core.ops.function.FnOnce F T Bool} {o
   | some x => exact ⟨x, rfl, h⟩
 
 section
-variable (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
 include hn hl
 
 theorem c_typeOne {d : env.Decl}
@@ -438,7 +438,7 @@ private theorem bool_all {xs : List Bool} {r : core.array.iter.IntoIter Bool 7#u
   exact (Prod.mk.inj (Result.ok_injective hc)).1
 
 section
-variable (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
 include hn hl
 
 /-- An accepted `matches_schema` (`nbe/string_schema.rs:108-208`): all ten bindings are safe rows of
@@ -621,7 +621,7 @@ private theorem slot_row {k : Option U32} {d : env.Decl} (h : k.bind rows = some
   | none => cases h
   | some n => exact ⟨n, rfl, h⟩
 
-private theorem of_list_shape_lam (hn : InMemoryArenaWF en.t.scope.nodes) {d : env.Decl}
+private theorem of_list_shape_lam (hn : TermStoreWF en.t.scope) {d : env.Decl}
     (h : nbe.string_schema.of_list_shape en.t en.env d = ok true) :
     ∃ value hints dom body, d.kind = .Definition value hints ∧
       termCell en.t.scope value.val = some (.Lam dom body) := by
@@ -672,7 +672,7 @@ include hWN hWL in
 /-- An accepted schema check on engine `en` speaks for every world holding `en`'s term cells, level
 values and declaration rows, with `en`'s known constants. -/
 theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
-    (hn : InMemoryArenaWF en.t.scope.nodes) (hl : LevelArenaWF en.t.u.levels)
+    (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels)
     (hD : ∀ n d, rows n = some d → W₀.decl n = some (declInfo d)) (hK : W₀.known = en.known) :
     nbe.string_schema.supported en.t en.env en.known = ok true →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
@@ -766,7 +766,7 @@ theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
 /-- `WorldMatches.stringSchemaSupported`: an accepted schema check on engine `en` speaks for every
 extension of `en`'s world. -/
 theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
-    (hn : InMemoryArenaWF en.t.scope.nodes) (hl : LevelArenaWF en.t.u.levels) :
+    (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels) :
     nbe.string_schema.supported en.t en.env en.known = ok true → ∀ W₀, WorldExtends (engineWorld en) W₀ →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
     (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol) := fun hs W₀ hX =>

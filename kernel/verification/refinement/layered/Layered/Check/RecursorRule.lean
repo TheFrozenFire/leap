@@ -59,7 +59,7 @@ theorem rule_loop_ok (self : inductive.Recursors) (N0 : verified_arena.Arena exp
       ∀ D, List.Forall₂ (RecDecoded self N0 locals) (sliceRest iter) D →
       StoreOK ck.en.t.u.levels ck.en.t.scope → ArenaExtends N0 ck.en.t.scope.nodes → ck.en.locals = locals →
       res.1 = { ck with en := { ck.en with t := res.1.en.t } } ∧
-        StoreOK res.1.en.t.u.levels res.1.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes res.1.en.t.scope.nodes ∧
+        StoreOK res.1.en.t.u.levels res.1.en.t.scope ∧ TermArenasExtend ck.en.t.scope res.1.en.t.scope ∧
         res.1.en.t.u = ck.en.t.u ∧ res.2.val.take ihs.val.length = ihs.val ∧
         List.Forall₂ (RawTermDenotes (termCell res.1.en.t.scope)) (res.2.val.drop ihs.val.length)
           (D.map (ihRaw self.levels.val (P ++ M ++ Mi))) := by
@@ -135,7 +135,7 @@ theorem rule_loop_ok (self : inductive.Recursors) (N0 : verified_arena.Arena exp
     have hpv := Layered.Nbe.vec_push hpush
     obtain ⟨hres, hokr, hxr, hur, htake, hdrop⟩ :=
       ih _ _ _ _ h D' hD' hok8 (hx07.trans hx8) hloc
-    have hx18 : ArenaExtends ck.en.t.scope.nodes t8.scope.nodes := (hx1.trans (hx2.trans (hx3.trans (hx4.trans
+    have hx18 : TermArenasExtend ck.en.t.scope t8.scope := (hx1.trans (hx2.trans (hx3.trans (hx4.trans
       (hx5.trans (hx6.trans hx7)))))).trans hx8
     refine ⟨?_, hokr, hx18.trans hxr, ?_, ?_, ?_⟩
     · rw [hres]
@@ -188,7 +188,7 @@ theorem rule_ok {self : inductive.Recursors} {ck ck' : check.Checker} {ctor mino
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hx0 : ArenaExtends N0 ck.en.t.scope.nodes)
     (h : inductive.Recursors.rule self ck ctor fields recursive minor = ok (row, ck')) :
     row.ctor = ctor ∧ row.nfields = Slice.len fields ∧ ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
-      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ck'.en.t.u = ck.en.t.u ∧
       RawTermDenotes (termCell ck'.en.t.scope) row.rhs (ruleRaw self.levels.val Pv Mv Miv P M Mi Fv Fr m D) := by
   unfold inductive.Recursors.rule at h

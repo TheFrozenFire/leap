@@ -24,7 +24,7 @@ theorem RawTraceReaders.of_new {threads inp} (call : parse.Input.new threads = R
   exact ⟨plain, base, resolved, closed, literals, dependencies⟩
 
 private theorem DepClosed.plain_grow {a b : parse.Input} (state : RawTraceReaders a)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (nodes : TermArenasExtend a.t.scope b.t.scope)
     (decl : ∀ n, Declared a n → Declared b n) (plain : b.recording_deps = false)
     (deps : b.dependencies = a.dependencies) : DepClosed b := by
   have old := state.dependencies
@@ -48,7 +48,7 @@ theorem RawTraceReaders.builder {a b : parse.Input} {ctx rows}
     (context : b.context = a.context) (dead : a.context.live = false)
     (tables : NameTablesOK a.env) (tables' : NameTablesOK b.env) (rowsEq : b.env.decls = a.env.decls)
     (names : ArenaExtends a.env.names b.env.names) (keys : ArenaExtends a.env.name_keys b.env.name_keys)
-    (grow : NamesGrow a.env b.env) (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (grow : NamesGrow a.env b.env) (nodes : TermArenasExtend a.t.scope b.t.scope)
     (levels : ArenaExtends a.t.u.levels b.t.u.levels) : RawTraceReaders b := by
   have plain' := plain.trans state.plain
   have deps' := DepClosed.plain_grow state nodes

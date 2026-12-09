@@ -31,7 +31,7 @@ theorem arenaExtends_of_vals {α : Type} {a b : verified_arena.Arena α} (wa : I
 
 /-- A holder at terms whose cells another's extend and at an environment another agrees with is a holder there. -/
 theorem HolderOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {key : nbe.Known} {vs : NativeVerdicts}
-    (h : HolderOK t ev key vs) (hN : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : HolderOK t ev key vs) (hN : TermArenasExtend t.scope t'.scope)
     (hL : ArenaExtends t.u.levels t'.u.levels) (hE : EnvAgrees ev' ev) (wNm : InMemoryArenaWF ev.names)
     (wNm' : InMemoryArenaWF ev'.names) (wK : InMemoryArenaWF ev.name_keys) (wK' : InMemoryArenaWF ev'.name_keys) :
     HolderOK t' ev' key vs :=
@@ -44,7 +44,7 @@ theorem HolderOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {key : nbe
 theorem baseHolder_grow {inp inp' : parse.Input}
     (h : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (hb : inp'.base_verdicts = inp.base_verdicts)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxK : IndexExtends inp.env.name_keys inp'.env.name_keys) (hxNm : IndexExtends inp.env.names inp'.env.names)
     (hRows : RowsKept inp.env inp'.env) : HolderOK inp'.t inp'.env inp'.base_verdicts.1 inp'.base_verdicts.2 := by
   rw [hb]
@@ -70,7 +70,7 @@ theorem baseHolder_checkpoint (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {ro
     obtain ⟨t', ht, h⟩ := bind_eq_ok h
     obtain ⟨⟨r1, e⟩, hbg, h⟩ := bind_eq_ok h
     obtain ⟨-, -, -, hcN, -, hcL, -⟩ := terms_freeze_ok hc.store hc.levels hc.inst (fun x o back hx => hArc x o back hx) ht
-    have hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes := fun i x hx => by rw [hcN]; exact hx
+    have hxN : TermArenasExtend inp.t.scope t'.scope := fun i x hx => by rw [hcN]; exact hx
     have hxL : ArenaExtends inp.t.u.levels t'.u.levels := fun i x hx => by rw [hcL]; exact hx
     cases r1 with
     | Err e1 =>
@@ -100,7 +100,7 @@ theorem jobClosed_of_install {t : term.Terms} {d d1 : env.Decl} {value : Option 
 /-- A closed job stays closed while the node arena grows. -/
 theorem jobClosed_grow {t t' : term.Terms} {job : parse.Job}
     (h : TermClosed t job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed t e)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) :
+    (hx : TermArenasExtend t.scope t'.scope) :
     TermClosed t' job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed t' e :=
   ⟨termClosed_mono h.1 hx, fun e he => termClosed_mono (h.2 e he) hx⟩
 

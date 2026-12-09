@@ -182,7 +182,7 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
-        o2 root t3 seen = Result.ok r → r = .Ok () → InMemoryArenaWF t3.scope.nodes →
+        o2 root t3 seen = Result.ok r → r = .Ok () → TermStoreWF t3.scope →
       WalkOK (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         ClosedClean (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by

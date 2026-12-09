@@ -56,7 +56,7 @@ theorem unannotated_loop_ok :
       (e1 : Std.U32) (r : U32),
       inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty
         gadgets e1 = ok r →
-      InMemoryArenaWF t.scope.nodes → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
+      TermStoreWF t.scope → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
         ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
   partial_induct inductive.unannotated_loop
@@ -164,7 +164,7 @@ theorem unannotated_loop_ok :
 
 /-- `inductive::unannotated` (`inductive.rs:403-425`): the result strips gadget annotations off the
 domain, and only the checker's gadget cache changes. -/
-theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
+theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF ck.en.t.scope)
     (h : inductive.unannotated ck ty = ok (e, ck')) :
     ∃ g : inductive.Gadgets, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) ∧
@@ -210,7 +210,7 @@ def GadgetsOK (t : term.Terms) (rows : U32 → Option env.Decl) (g : inductive.G
   (∀ n, some n ∈ g.unary.val → GadgetOK t rows false n) ∧ (∀ n, some n ∈ g.binary.val → GadgetOK t rows true n)
 
 theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl} {binary : Bool} {n : U32}
-    (h : GadgetOK t rows binary n) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetOK t rows binary n) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) (hsub : ∀ m d, rows m = some d → rows' m = some d) :
     GadgetOK t' rows' binary n := by
   obtain ⟨d, value, hints, sort, body, l, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
@@ -220,7 +220,7 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
-    (hwn : InMemoryArenaWF t.scope.nodes) (hwl : InMemoryArenaWF t.u.levels)
+    (hwn : TermStoreWF t.scope) (hwl : InMemoryArenaWF t.u.levels)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = ok (some n)) : GadgetOK t rows binary n := by
   unfold inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
@@ -345,7 +345,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
 /-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
 theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
-    (hwn : InMemoryArenaWF t.scope.nodes) (hwl : InMemoryArenaWF t.u.levels)
+    (hwn : TermStoreWF t.scope) (hwl : InMemoryArenaWF t.u.levels)
     (h : inductive.Gadgets.find t e ctx = ok g) : GadgetsOK t rows g := by
   unfold inductive.Gadgets.find at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -370,25 +370,25 @@ def GadgetsInv (t : term.Terms) (rows : U32 → Option env.Decl) (gs : Option in
   ∀ g, gs = some g → GadgetsOK t rows g
 
 theorem GadgetsInv.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs : Option inductive.Gadgets}
-    (h : GadgetsInv t rows gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsInv t rows gs) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs := fun g hg =>
   let ⟨hu, hb⟩ := h g hg
   ⟨fun n hm => (hu n hm).mono hn hl (fun _ _ h => h), fun n hm => (hb n hm).mono hn hl (fun _ _ h => h)⟩
 
 theorem GadgetsOK.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {g : inductive.Gadgets}
-    (h : GadgetsOK t rows g) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsOK t rows g) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsOK t' rows g :=
   ⟨fun n hm => (h.1 n hm).mono hn hl (fun _ _ h => h), fun n hm => (h.2 n hm).mono hn hl (fun _ _ h => h)⟩
 
 theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs gs' : Option inductive.Gadgets}
-    (h : GadgetsInv t rows gs) (hgs : gs' = gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsInv t rows gs) (hgs : gs' = gs) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs' := by
   subst hgs; exact h.mono hn hl
 
 /-- The gadget set `inductive::unannotated` uses is canonical: the cached one, or the one `Gadgets::find`
 returns over the checker's rows. -/
 theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
-    (hrows : EnvRows ck.en.env rows) (hwn : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
     (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
     (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) :
@@ -401,7 +401,7 @@ theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 �
 /-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
 missing one is found by `Gadgets::find` over the checker's rows. -/
 theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
-    (hrows : EnvRows ck.en.env rows) (hwn : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
     (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.unannotated ck ty = ok (e, ck')) :
     ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧

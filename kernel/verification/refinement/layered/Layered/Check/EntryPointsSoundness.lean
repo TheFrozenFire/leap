@@ -88,7 +88,7 @@ theorem inductive_declare_entry_sound
          header.names.val = inds.val.map (·.d.name) ∧
          header.np.val < 2 ^ 32 ∧
          input1 = { inp with t := input1.t } ∧
-         ArenaExtends inp.t.scope.nodes input1.t.scope.nodes ∧
+         TermArenasExtend inp.t.scope input1.t.scope ∧
          ArenaExtends inp.t.u.levels input1.t.u.levels ∧
          parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
          termCell recorded.t.scope = termCell input1.t.scope ∧
@@ -128,7 +128,7 @@ theorem inductive_declare_entry_sound
            inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
              (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
            inp2.env = input3.env ∧
-           ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧
+           TermArenasExtend inp.t.scope inp2.t.scope ∧
            ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
            ArenaExtends inp.env.names inp2.env.names ∧
            StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -178,7 +178,7 @@ theorem inductive_declare_entry_sound
                ((Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = ctx2 ∧ ck3.en.known = ctx2.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
                (ctx2 = ctx1 → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
                LevelArenaWF ck3.en.t.u.levels ∧
-               ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+               TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧
                ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
                Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
                List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -189,7 +189,7 @@ theorem inductive_declare_entry_sound
                (Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
                (ctx3 = ctx2 → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
                LevelArenaWF ck5.en.t.u.levels ∧
-               ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+               TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
                ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
                Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
                (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -274,10 +274,10 @@ theorem inductive_declare_entry_sound
                        List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                        StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
                        NameTablesOK inp1.env ∧
-                       ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧
+                       TermArenasExtend inp.t.scope inp1.t.scope ∧
                        ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
                        ArenaExtends inp.env.names inp1.env.names ∧
-                       ArenaExtends out4.t.scope.nodes inp1.t.scope.nodes ∧
+                       TermArenasExtend out4.t.scope inp1.t.scope ∧
                        ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
                        (inp1.checks = out4.checks ∧
                          nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
@@ -819,7 +819,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -959,7 +959,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -1171,7 +1171,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
             CtorFromBlock inp block.params tyb.signature.name cb c) →
           header.names.val = inds.val.map (·.d.name) →
           input1 = { inp with t := input1.t } →
-          ArenaExtends inp.t.scope.nodes input1.t.scope.nodes →
+          TermArenasExtend inp.t.scope input1.t.scope →
           ArenaExtends inp.t.u.levels input1.t.u.levels →
           parse.Input.record_package_verdicts input1 = Result.ok recorded → recorded.env = input1.env →
           termCell recorded.t.scope = termCell input1.t.scope →
@@ -1201,7 +1201,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2)) →
             inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
               (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) →
-            (inp2.env = input3.env ∧ ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧
+            (inp2.env = input3.env ∧ TermArenasExtend inp.t.scope inp2.t.scope ∧
               ArenaExtends inp.t.u.levels inp2.t.u.levels) →
             StoreOK inp2.t.u.levels inp2.t.scope → LevelArenaWF inp2.t.u.levels → InstOK inp2.t →
             CachedContextOK inp2 → inp2.context_reset = false →
@@ -1543,7 +1543,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -1644,7 +1644,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
         PropProjMotiveOK (LogicalWorld.mk _ (T₀.E.snoc (.quot ηeq)) hE₁ T₀.pre.step B₁
           (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
     ∃ hE₁ : EnvWF (T₀.E.snoc (.quot ηeq)),
-      (ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
+      (TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
       Nonempty (Σ' (st : DeclStreamStep (T₀.toCheckedWorld inp hE₀)
           (M1Target.toCheckedWorld ⟨g₁, K₁, _, T₀.E.snoc (.quot ηeq), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁)),
         M1InputCoupled inp' ⟨g₁, K₁, _, T₀.E.snoc (.quot ηeq), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ ∧
@@ -1655,7 +1655,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
         g₁ K₁ (T₁.toLogicalWorld inp' hE₁) ∧
       M1InputCoupled inp' T₁ ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
     obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
       htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
@@ -1843,7 +1843,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -1942,7 +1942,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
           quotHeadSpec T₀.E η qk ls = some H ∧
           (T₀.E[.nil] ⊢ H.type ≡
             ty₀{fun i : Param dParams.val.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
-    (ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
+    (TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
     Nonempty (Σ' (st : DeclStreamStep (T₀.toCheckedWorld inp hE₀)
         (M1Target.toCheckedWorld ⟨g₁, K₁, T₀.ζ, T₀.E, T₀.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₀)),
       M1InputCoupled inp' ⟨g₁, K₁, T₀.ζ, T₀.E, T₀.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩ ∧
@@ -1953,7 +1953,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
         g₁ K₁ (T₁.toLogicalWorld inp' hE₀) ∧
       M1InputCoupled inp' T₁ ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
     obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
       htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
@@ -2266,7 +2266,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           · cases hnop
       have hkm₁ : GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.g := by
         rw [hctxEq]; cases hWA₀.knownMatch; constructor <;> assumption
-      have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [htEq]; exact ArenaExtends.refl _
+      have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [htEq]; exact ArenaExtends.refl _
       have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [htEq]; exact ArenaExtends.refl _
       have hWBuild := worldAgreesC_of_builder_step (t₁ := inp'.t) (ev₁ := inp'.env) (ctx := inp.context)
         (kn := inp.context.known) hE hWA₀ rfl rfl
@@ -2372,7 +2372,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           · cases hnop
       have hkm₁ : GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.g := by
         rw [hctxEq]; cases hWA₀.knownMatch; constructor <;> assumption
-      have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [htEq]; exact ArenaExtends.refl _
+      have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [htEq]; exact ArenaExtends.refl _
       have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [htEq]; exact ArenaExtends.refl _
       have hWBuild := worldAgreesC_of_builder_step (t₁ := inp'.t) (ev₁ := inp'.env) (ctx := inp.context)
         (kn := inp.context.known) hE hWA₀ rfl rfl
@@ -2424,7 +2424,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       have hevEq : inp'.env = inp.env := by rw [hinp']
       have hctxEq : inp'.context = inp.context := by rw [hinp']
       have hscEq : inp'.t.scope = inp.t.scope := by rw [ht']
-      have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [hscEq]; exact ArenaExtends.refl _
+      have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [hscEq]; exact ArenaExtends.refl _
       have hDeclEq : ∀ m, (staticWorld inp'.t inp'.env inp.context inp.context.known).decl m =
           (staticWorld inp.t inp.env inp.context inp.context.known).decl m := fun _ => by rw [hevEq]; rfl
       have hNatOpEq : ∀ m op,
@@ -2625,7 +2625,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           rcases hgenStepM with ⟨hce, hge⟩ | ⟨hlt, hcg, _, _, _⟩
           · exact ⟨by rw [hge], by rw [hce, hge]; exact hgenLe, Or.inl hce⟩
           · exact ⟨Nat.le_of_lt hlt, by rw [hcg], Or.inr (by rw [hcg]; exact hlt)⟩
-        have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact ArenaExtends.refl _
+        have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht']; exact ArenaExtends.refl _
         have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht']; exact ArenaExtends.refl _
         have hxNm : ArenaExtends inp.env.names inp'.env.names := by
           rw [henv', henN]; exact ArenaExtends.refl _
@@ -2949,7 +2949,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           hLiveBridge1.1 hLiveBridge1.2.1 hLiveBridge1.2.2.1
           (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
           hLiveBridge1.2.2.2.1 hLiveBridge1.2.2.2.2
-      have hxN' : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [htEq]; exact hxN1
+      have hxN' : TermArenasExtend inp.t.scope inp'.t.scope := by rw [htEq]; exact hxN1
       have hxL' : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [htEq]; exact hxL1
       have hxNm' : ArenaExtends inp.env.names inp'.env.names := by rw [hevEq]; exact hxNm1
       have hE'ctx := hDeadCtx _ hxNm' (by rw [htEq, hevEq]; exact hELive1)

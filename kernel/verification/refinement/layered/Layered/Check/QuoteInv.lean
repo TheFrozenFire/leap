@@ -38,7 +38,7 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
   outer : OuterOK rows en'
   ext : StoreExtends (EngineRd en) (EngineRd en')
   ghost : GhostExtends G G' (EngineRd en)
-  xN : ArenaExtends en.t.scope.nodes en'.t.scope.nodes
+  xN : TermArenasExtend en.t.scope en'.t.scope
   xL : ArenaExtends en.t.u.levels en'.t.u.levels
   env : en'.env = en.env
   context : en'.context = en.context
@@ -81,7 +81,7 @@ theorem QuotePost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho 
 theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (engineWorld { en with t := t' }) G Δ { en with t := t' })
     (ho : OuterOK rows { en with t := t' })
-    (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
     (hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' })) :
     QuotePost rows G Δ en { en with t := t' } G :=
   ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, rfl, rfl, rfl, ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩
@@ -438,7 +438,7 @@ structure ReadbackPostIn (A : Bool) (rows : U32 → Option env.Decl) (G : Ghost)
   outer : OuterOKIn A rows en'
   ext : StoreExtends (EngineRd en) (EngineRd en')
   ghost : GhostExtends G G' (EngineRd en)
-  xN : ArenaExtends en.t.scope.nodes en'.t.scope.nodes
+  xN : TermArenasExtend en.t.scope en'.t.scope
   xL : ArenaExtends en.t.u.levels en'.t.u.levels
   env : en'.env = en.env
   context : en'.context = en.context

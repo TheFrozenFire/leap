@@ -103,7 +103,7 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
     StoreOK call.replay.afterTerms.t.u.levels call.replay.afterTerms.t.scope ∧
       LevelArenaWF call.replay.afterTerms.t.u.levels ∧ InstOK call.replay.afterTerms.t ∧
       ArenaExtends before.t.u.levels call.replay.afterTerms.t.u.levels ∧
-      ArenaExtends before.t.scope.nodes call.replay.afterTerms.t.scope.nodes ∧
+      TermArenasExtend before.t.scope call.replay.afterTerms.t.scope ∧
       LocalUniversesOK call.replay.afterTerms.t.u.levels call.rows := by
   obtain ⟨opening⟩ := open_module_binds call.openModule
   obtain ⟨pubStore, pubLevels, pubInst, pubNames, pubGrow, pubNodes⟩ :=
@@ -118,7 +118,7 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
     enter_module_mask_frame arc markedRows empty opening.enter
   have openGrowth : ArenaExtends before.t.u.levels call.opened.t.u.levels :=
     enteredTerms.symm ▸ pubGrow.trans markedGrow
-  have openNodes : ArenaExtends before.t.scope.nodes call.opened.t.scope.nodes :=
+  have openNodes : TermArenasExtend before.t.scope call.opened.t.scope :=
     enteredTerms.symm ▸ pubNodes.trans markedNodes
   have reg := registry.frame (call.opened_rows_registry arc mapErrOk table unmasked).1
     openGrowth ready.levels (enteredTerms.symm ▸ markedLevels)

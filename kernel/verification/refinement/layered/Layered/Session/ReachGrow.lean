@@ -32,7 +32,7 @@ theorem chain_grow {l : List term.Terms} {a b : term.Terms} (h : (l ++ [a]).Pair
   subst hy
   exact (h.2.2 x hx a (List.mem_singleton_self a)).trans hab
 
-theorem capture_grow (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
+theorem capture_grow (hxN : TermArenasExtend inp.t.scope t'.scope)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels) :
     CellsLe (av (captureArenas inp)) (av (captureArenas { inp with t := t' })) := by
   refine ⟨fun i x h => ?_, fun i x h => ?_, fun i x h => h⟩
@@ -44,7 +44,7 @@ theorem capture_grow (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
     exact ⟨y, hxL _ _ hy, rfl⟩
 
 theorem StorePoolEntryOK.ofTerms {rows : U32 → Option env.Decl} {s : nbe.Store}
-    (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend inp.t.scope t'.scope) (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
     (hlw : InMemoryArenaWF inp.t.u.levels) (hlw' : InMemoryArenaWF t'.u.levels)
     (entry : StorePoolEntryOK inp rows s) : StorePoolEntryOK { inp with t := t' } rows s := by
   have rk : RowsKept inp.env inp.env := fun _ d hd => ⟨d, hd, RowKept.refl d⟩
@@ -79,7 +79,7 @@ theorem FinishReady.ofTerms (h : FinishReady inp) (grow : TermsPrefix inp.t t') 
   · exact .inr ⟨H₀, Q₀, mid₀, b, hb.ofTerms grow⟩
 
 theorem JobOf.ofTerms {H : HistoryCut} {Q : List SubmittedRecord} {rows : U32 → Option env.Decl} {s : JobSlot}
-    (h : JobOf H Q inp rows s) (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
+    (h : JobOf H Q inp rows s) (hxN : TermArenasExtend inp.t.scope t'.scope)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels) (hlw : InMemoryArenaWF inp.t.u.levels)
     (hlw' : InMemoryArenaWF t'.u.levels) : JobOf H Q { inp with t := t' } rows s :=
   { h with
@@ -89,7 +89,7 @@ theorem JobOf.ofTerms {H : HistoryCut} {Q : List SubmittedRecord} {rows : U32 �
 theorem InputReady.ofTerms {fullInd : Bool} {ij : InputJournal} {d : ReachData}
     (h : InputReady fullInd ij inp d) (core : InputCore inp d.rows d.frames.length)
     (core' : InputCore { inp with t := t' } d.rows d.frames.length)
-    (grow : TermsPrefix inp.t t') (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
+    (grow : TermsPrefix inp.t t') (hxN : TermArenasExtend inp.t.scope t'.scope)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
     (literals : LiteralAdmission { inp with t := t' }) :
     InputReady fullInd ij { inp with t := t' } d := by
@@ -121,7 +121,7 @@ theorem InputReady.ofTerms {fullInd : Bool} {ij : InputJournal} {d : ReachData}
 /-- A call that only grows an input's terms keeps what the input carries. -/
 theorem InputReach.ofTerms {fullInd : Bool} {p : RustPrefix} {ij : InputJournal} {d : ReachData}
     (h : InputReach fullInd p ij inp d) (core' : InputCore { inp with t := t' } d.rows d.frames.length)
-    (grow : TermsPrefix inp.t t') (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes)
+    (grow : TermsPrefix inp.t t') (hxN : TermArenasExtend inp.t.scope t'.scope)
     (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
     (literals : inp.transaction_failed = false → LiteralAdmission { inp with t := t' }) :
     InputReach fullInd p ij { inp with t := t' } d :=

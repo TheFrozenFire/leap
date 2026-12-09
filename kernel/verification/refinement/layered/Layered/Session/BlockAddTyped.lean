@@ -132,7 +132,7 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
     (h : inductive.check_block s inds ctors header .Generated = Result.ok (r, o)) : TypedFrame o s := by
   obtain ⟨hnames, -, -, -, -, hpl, hs⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hc.store hc.levels hc.inst
-  have hxN : ArenaExtends inp.t.scope.nodes s.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope s.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have he : s.env = inp.env := by rw [hs]
   have hntI := hc.keys.tables
   refine check_block_typed hArc (fun o' hr => ?_) (fun i4 o' recn r' hg => hGen inds ctors i4 o' recn r' hg)

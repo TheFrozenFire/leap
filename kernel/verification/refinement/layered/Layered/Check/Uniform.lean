@@ -134,7 +134,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     {e : U32} {np : Usize} {depth : U32}
     {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {f : U32} {args : small_args.Arguments} {n : U32} {us : expr_ast.universe_args.UniverseArgs}
-    {s : scope_backend.Storage} {sl : Slice U32} (hw : InMemoryArenaWF t.scope.nodes)
+    {s : scope_backend.Storage} {sl : Slice U32} (hw : TermStoreWF t.scope)
     (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
@@ -277,7 +277,7 @@ def NotHit (names : List U32) (np : Nat) (e : RawTerm) : Prop :=
 /-- `inductive::uniform` (`inductive.rs:149-205`): an accepted walk of `e` under `depth` binders
 certifies `Uniform` of its decoded term and keeps every pair of the seen set certified. -/
 theorem uniform_sound {t : term.Terms} {ev : env.Environment}
-    {names levels : Slice U32} {np : Usize} (hw : InMemoryArenaWF t.scope.nodes) (hnp : np.val < 2 ^ 32) :
+    {names levels : Slice U32} {np : Usize} (hw : TermStoreWF t.scope) (hnp : np.val < 2 ^ 32) :
     ∀ (e depth : U32) (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher
         alloc.alloc.Global) res,
       inductive.uniform t ev e names levels np depth seen = ok res → res.1 = .Ok () →
@@ -678,7 +678,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
     · exact hseen q hq
 
 private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : parse.Input} {np : Usize}
-    {unsafe_ : Bool} (hw : InMemoryArenaWF inp.t.scope.nodes) (hnp : np.val < 2 ^ 32) :
+    {unsafe_ : Bool} (hw : TermStoreWF inp.t.scope) (hnp : np.val < 2 ^ 32) :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor)
       (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
@@ -762,7 +762,7 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
 has the block's safety, universe parameters and parameter count, and its written type is uniform in
 the block's types. -/
 theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Ctor} {ps names levels : Slice U32}
-    {np : Usize} {unsafe_ : Bool} (hw : InMemoryArenaWF inp.t.scope.nodes) (hnp : np.val < 2 ^ 32)
+    {np : Usize} {unsafe_ : Bool} (hw : TermStoreWF inp.t.scope) (hnp : np.val < 2 ^ 32)
     (hdec : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw)
     (h : inductive.check_ctor_params inp ctors ps np names levels unsafe_ = ok (.Ok ())) :
     ∀ c ∈ ctors.val, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧

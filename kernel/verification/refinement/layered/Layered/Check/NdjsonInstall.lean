@@ -24,7 +24,7 @@ namespace Layered.Check
 extends, marks only nodes below `N`. -/
 theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
     {a : verified_arena.Arena expr_ast.Node}
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : InMemoryArenaWF self.t.scope.nodes) (hwa : InMemoryArenaWF a)
+    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hwa : InMemoryArenaWF a)
     (hdc : DepClosed self) (hrec : self.recording_deps = true)
     (hx : ArenaExtends a self.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
     (hmb : MarksBelow self (arenaLen a))
@@ -99,11 +99,11 @@ theorem InstallKeeps.tables {inp s s' : parse.Input} {a : verified_arena.Arena e
   exact hu
 
 theorem InstallKeeps.dep {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root : U32}
-    (hk : InstallKeeps inp a s) (hwf : InMemoryArenaWF inp.t.scope.nodes) (hwa : InMemoryArenaWF a)
+    (hk : InstallKeeps inp a s) (hwf : TermStoreWF inp.t.scope) (hwa : InMemoryArenaWF a)
     (hx : ArenaExtends a inp.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
     (h : parse.Input.check_dependencies s root = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
-  have hwf' : InMemoryArenaWF s.t.scope.nodes := by rw [ht]; exact hwf
+  have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
   obtain ⟨-, -, -, hr, hdc', -, -⟩ := dep_ok hwf' hk.2.2.1 h
   exact ⟨(check_dependencies_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
     MarksBelow.of_dep hwf' hwa hk.2.2.1 (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
@@ -112,11 +112,11 @@ theorem InstallKeeps.dep {inp s s' : parse.Input} {a : verified_arena.Arena expr
 
 theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root owner : U32}
     (hk : InstallKeeps inp a s) (hid : owner ≠ core.num.U32.MAX) (hrec : s.recording_deps = true)
-    (hwf : InMemoryArenaWF inp.t.scope.nodes) (hwa : InMemoryArenaWF a)
+    (hwf : TermStoreWF inp.t.scope) (hwa : InMemoryArenaWF a)
     (hx : ArenaExtends a inp.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
     (h : parse.Input.check_dependencies_for s root owner = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
-  have hwf' : InMemoryArenaWF s.t.scope.nodes := by rw [ht]; exact hwf
+  have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
   obtain ⟨-, -, -, hr, hdc', -⟩ := dep_for_closed h hid hwf' hk.2.2.1 hrec
   exact ⟨(check_dependencies_for_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
     MarksBelow.of_dep_for hid hwf' hwa hk.2.2.1 hrec (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
@@ -131,7 +131,7 @@ theorem InstallKeeps.scope {inp s s' : parse.Input} {a : verified_arena.Arena ex
 declared constants keeps the table in use closed and its marks. -/
 theorem InstallKeeps.grow {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node}
     (hk : InstallKeeps inp a s) (hok : StoreOK s.t.u.levels s.t.scope)
-    (hx : ArenaExtends s.t.scope.nodes s'.t.scope.nodes) (hdecl : ∀ n, Declared s n → Declared s' n)
+    (hx : TermArenasExtend s.t.scope s'.t.scope) (hdecl : ∀ n, Declared s n → Declared s' n)
     (hr : s'.recording_deps = s.recording_deps) (ho : s'.dep_graph.owner = s.dep_graph.owner)
     (hd : s'.dependencies = s.dependencies) :
     DepClosed s' ∧ (MarksBelow inp (arenaLen a) → MarksBelow s' (arenaLen a)) := by
@@ -452,7 +452,7 @@ theorem quotArm_depClosed {inp inp1 inp' : parse.Input} {v : json.Value} {N : Na
     (hq : quotient.add inp v = Result.ok (.Ok (), inp1))
     (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp'))
     (hdc : DepClosed inp) (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hdecl : ∀ n, Declared inp n → Declared inp' n) :
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hdecl : ∀ n, Declared inp n → Declared inp' n) :
     DepClosed inp' ∧ (MarksBelow inp N → MarksBelow inp' N) := by
   obtain ⟨_, _, _, _, _, hqd⟩ := quotient_add_frame hq
   have hk1 := quotient_declare_depKeep hqd

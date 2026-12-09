@@ -305,7 +305,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
       (nst : inductive.Nested) (inp1 : parse.Input) (nst1 : inductive.Nested)
       (inp2 : parse.Input) (i0 : inductive.Ind),
       inds.val[0]? = some i0 ∧
-      ArenaExtends input.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
+      TermArenasExtend input.t.scope input3.t.scope ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = Result.ok (.Ok nst, inp1) ∧
@@ -325,7 +325,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
           t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
           ∃ R : U32 → Option env.Decl, EnvOK out.t out.env synthetic.Context.LIVE R ∧ NameTablesOK out.env ∧
             StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-            ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+            TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
             ArenaExtends input.env.names out.env.names) := by
   obtain ⟨recorded, -, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, -, -, -, -, -, -, hlenR, -, ht3, -, hnx3, hE3, -, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, hchecks3,

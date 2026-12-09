@@ -204,7 +204,7 @@ theorem infer_sort_nodes {stage checked : check.Checker} {ty l : U32}
     (call : check.Checker.infer_sort stage ty true = Result.ok (.Ok l, checked))
     (store : StoreOK stage.en.t.u.levels stage.en.t.scope) (levels : LevelArenaWF stage.en.t.u.levels)
     (inst : InstOK stage.en.t) :
-    ArenaExtends stage.en.t.scope.nodes checked.en.t.scope.nodes ∧ StoreOK checked.en.t.u.levels checked.en.t.scope ∧
+    TermArenasExtend stage.en.t.scope checked.en.t.scope ∧ StoreOK checked.en.t.u.levels checked.en.t.scope ∧
       LevelArenaWF checked.en.t.u.levels ∧ InstOK checked.en.t := by
   obtain ⟨mid, normalized, v, w, inferred, head, writes⟩ := infer_sort_level_steps call
   have kept := (engine_whnf_terms_frame head).trans (engine_infer_terms_frame inferred)
@@ -221,7 +221,7 @@ theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind 
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
       ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
     {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
-    ArenaExtends input.t.scope.nodes output.t.scope.nodes ∧ StoreOK output.t.u.levels output.t.scope ∧
+    TermArenasExtend input.t.scope output.t.scope ∧ StoreOK output.t.u.levels output.t.scope ∧
       LevelArenaWF output.t.u.levels ∧ InstOK output.t := by
   obtain ⟨start, s, ps, base, stage, checked, l, -, -, -, -, -, store6, levels6, inst6, nodes6, -, -, sorted, hout⟩ :=
     quotient_primitive_sort_entry run store levels inst rows type
@@ -260,7 +260,7 @@ theorem nodeBelow_back {a b : verified_arena.Arena expr_ast.Node} {root e : U32}
 /-- Literal admission across a step that grows the store, keeps the marks and the string flag, and keeps every
 spelling. -/
 theorem LiteralAdmission.grow_cells {a b : parse.Input} (hok : StoreOK a.t.u.levels a.t.scope) (hdc : DepClosed a)
-    (hlit : LiteralAdmission a) (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hlit : LiteralAdmission a) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hmark : ∀ u, DepMarked b u → DepMarked a u) (hflag : b.string_package = a.string_package)
     (hsp : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
   refine ⟨fun hf nm mem => hsp nm mem (hlit.cached (hflag ▸ hf) nm mem), fun u nm hm hl => ?_⟩
@@ -315,7 +315,7 @@ theorem quotient_declsClosed {inp out : parse.Input} {d : env.Decl} {kind : Str}
       exact ⟨raw, hraw⟩) hsig
   obtain ⟨-, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
   subst returned
-  have hx : ArenaExtends inp.t.scope.nodes t.scope.nodes := xP.trans xV
+  have hx : TermArenasExtend inp.t.scope t.scope := xP.trans xV
   -- the inserted row
   have hcP := quotient_primitive_frame primitive
   have hvw : checked.views = inp.views := by rw [hcP]

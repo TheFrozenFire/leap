@@ -73,7 +73,7 @@ theorem dep_for_loop_induct (owner_id : U32) (is_job : Bool) (hid : owner_id ≠
       ForLit a b e → ForStep a b tail next e → P b next → P a (tail ++ [e])) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input),
       parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out → out.1 = .Ok () →
-      InMemoryArenaWF self.t.scope.nodes → P self todo.val := by
+      TermStoreWF self.t.scope → P self todo.val := by
   partial_induct parse.Input.check_dependencies_for_loop_loop
   intro loop ih todo self h hok hwf
   obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
@@ -471,7 +471,7 @@ theorem dep_for_loop_literals (owner_id : U32) (is_job : Bool) (hid : owner_id �
     (s0 : parse.Input) (hnt : NameTablesOK s0.env) (M0 : U32 → Prop) (root : U32)
     (todo : alloc.vec.Vec U32) (self : parse.Input)
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out) (hok : out.1 = .Ok ())
-    (hwf : InMemoryArenaWF self.t.scope.nodes) (ht : self.t = s0.t) (he : self.env = s0.env)
+    (hwf : TermStoreWF self.t.scope) (ht : self.t = s0.t) (he : self.env = s0.env)
     (hp : ForPending s0.env (termCell s0.t.scope) M0 self todo.val)
     (hr : Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (termCell s0.t.scope) root) :
     ForPending s0.env (termCell s0.t.scope) M0 out.2.1 ([]) ∧
@@ -612,7 +612,7 @@ theorem QuietLeaf.no_literal {nodes : Nat → Option expr_ast.Node} {r : U32} (h
 /-- `check_dependencies_for` (`parse.rs:1552-1576`): when it accepts in recording mode, the owner marks keep their
 literal support and every literal below the root has its support spelled. -/
 theorem dep_for_literals {self self' : parse.Input} {root owner_id : U32} (hid : owner_id ≠ core.num.U32.MAX)
-    (hrec : self.recording_deps = true) (hnt : NameTablesOK self.env) (hwf : InMemoryArenaWF self.t.scope.nodes)
+    (hrec : self.recording_deps = true) (hnt : NameTablesOK self.env) (hwf : TermStoreWF self.t.scope)
     (hdc : DepClosed self) (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
     LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by

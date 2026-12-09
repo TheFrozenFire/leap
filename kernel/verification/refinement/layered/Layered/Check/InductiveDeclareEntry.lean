@@ -139,7 +139,7 @@ theorem inductive_declare_entry_sound
             header.names.val = inds.val.map (·.d.name) ∧
             header.np.val < 2 ^ 32 ∧
             input1 = { inp with t := input1.t } ∧
-            ArenaExtends inp.t.scope.nodes input1.t.scope.nodes ∧
+            TermArenasExtend inp.t.scope input1.t.scope ∧
             ArenaExtends inp.t.u.levels input1.t.u.levels ∧
             parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
             termCell recorded.t.scope = termCell input1.t.scope ∧
@@ -172,7 +172,7 @@ theorem inductive_declare_entry_sound
             HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
             NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
             StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-            ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+            TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
             (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
               inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
             inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -184,7 +184,7 @@ theorem inductive_declare_entry_sound
               inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
                 (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
                 inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-                ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+                TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
                 StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
                 HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
                 ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
@@ -279,7 +279,7 @@ theorem inductive_declare_entry_sound
             (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
             LevelArenaWF ck3.en.t.u.levels ∧
             (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
-            ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+            TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧
             ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
             Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
             List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -290,7 +290,7 @@ theorem inductive_declare_entry_sound
             Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
             LevelArenaWF ck5.en.t.u.levels ∧
             (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
-            ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+            TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
             ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
             Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
             (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -320,9 +320,9 @@ theorem inductive_declare_entry_sound
               recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
             StoreOK out4.t.u.levels out4.t.scope ∧ LevelArenaWF out4.t.u.levels ∧ InstOK out4.t ∧
             res.val < arenaLen out4.t.u.levels ∧
-            ArenaExtends inp2.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
-            ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
-            ArenaExtends ck8.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
+            TermArenasExtend inp2.t.scope out4.t.scope ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
+            TermArenasExtend ck5.en.t.scope out4.t.scope ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
+            TermArenasExtend ck8.en.t.scope out4.t.scope ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
             ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
             ArenaExtends inp2.env.names out4.env.names ∧ NameTablesOK out4.env ∧
             nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new inp2.env synthetic.Context.LIVE ∧
@@ -378,10 +378,10 @@ theorem inductive_declare_entry_sound
                           List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                           StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
                           NameTablesOK inp1.env ∧
-                          ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧
+                          TermArenasExtend inp.t.scope inp1.t.scope ∧
                           ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
                           ArenaExtends inp.env.names inp1.env.names ∧
-                          ArenaExtends out4.t.scope.nodes inp1.t.scope.nodes ∧
+                          TermArenasExtend out4.t.scope inp1.t.scope ∧
                           ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
                           (inp1.checks = out4.checks ∧
                             nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧

@@ -52,7 +52,7 @@ theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.
 /-- An engine whose arenas extend `en`'s, over the same environment and context, has the same
 natively authorized names. -/
 theorem NativeAuthorizedFrame.authorized_iff (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
-    {en en' : nbe.Engine} (ho : OuterOK rows en) (hxN : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    {en en' : nbe.Engine} (ho : OuterOK rows en) (hxN : TermArenasExtend en.t.scope en'.t.scope)
     (hxL : ArenaExtends en.t.u.levels en'.t.u.levels) (henv : en'.env = en.env)
     (hctx : en'.context = en.context) (n : U32) :
     (engineWorld en').authorized n ↔ (engineWorld en).authorized n := by
@@ -69,7 +69,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
     {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
     (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
     Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
@@ -137,7 +137,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {
     (h : term.Terms.node en.t n = ok (i, t')) :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
-      ArenaExtends en.t.scope.nodes t'.scope.nodes ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
+      TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
       ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) i r := by
   obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
@@ -157,7 +157,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) 
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
       t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
   obtain ⟨hs, hok', hlw, hinst, hxL⟩ := h.ok ho.store ho.levels ho.inst
-  have hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes := by rw [hs]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend en.t.scope t'.scope := by rw [hs]; exact ArenaExtends.refl _
   have hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta» := by rw [hs]; exact ArenaExtends.refl _
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
     (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))

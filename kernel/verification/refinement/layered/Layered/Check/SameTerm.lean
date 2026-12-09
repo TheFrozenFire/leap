@@ -113,7 +113,7 @@ def SameSeen (N : Nat → Option expr_ast.Node)
 term, and the seen set keeps only such pairs. -/
 theorem same_term_ok (t : term.Terms) :
     ∀ (a b : U32) seen out, inductive.same_term t a b seen = ok out →
-      InMemoryArenaWF t.scope.nodes → SameSeen (termCell t.scope) seen →
+      TermStoreWF t.scope → SameSeen (termCell t.scope) seen →
       SameSeen (termCell t.scope) out.2 ∧
         (out.1 = true → ∀ ra rb, RawTermDenotes (termCell t.scope) a ra →
           RawTermDenotes (termCell t.scope) b rb → ra = rb) := by

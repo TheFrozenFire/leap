@@ -1690,7 +1690,7 @@ theorem inductive_add_typed_generate_inner
       header.names.val = inds.val.map (·.d.name) ∧
       header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧
-      ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
+      TermArenasExtend input.t.scope input1.t.scope ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
       termCell recorded.t.scope = termCell input1.t.scope ∧
@@ -1723,7 +1723,7 @@ theorem inductive_add_typed_generate_inner
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input1 ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+      TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -1735,7 +1735,7 @@ theorem inductive_add_typed_generate_inner
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-          ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+          TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
           HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
@@ -1747,7 +1747,7 @@ theorem inductive_add_typed_generate_inner
           out.checks = out4.checks ∧ out.env.names = out4.env.names ∧ out.env.name_map = out4.env.name_map ∧
           out.env.name_keys = out4.env.name_keys ∧ out.env.name_intern = out4.env.name_intern ∧
           (NameTablesOK out4.env → NameTablesOK out.env) ∧ StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-          ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+          TermArenasExtend out4.t.scope out.t.scope ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
@@ -1766,7 +1766,7 @@ theorem inductive_add_typed_generate_inner
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb, -, -, -⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have he1 : input1.env = input.env := by rw [hinp1]
   have hck1 : input1.checks = input.checks := by rw [hinp1]
   have hnp' : header.np.val < 2 ^ 32 := by
@@ -1881,7 +1881,7 @@ theorem ctorWalk_lit_params {rowsF : U32 → Option env.Decl} {ck1 ck3 : check.C
     (hOpen3 : ∀ lid l, G3.locals Δ3.context lid = some l →
       ∃ tyExpr, ck3.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
         Replays (engineWorld ck3.en) G3.locals Δ3 (.eval CEnv.empty tyExpr l.ty))
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hloc3 : ck3.en.locals.val = ck1.en.locals.val ++ added)
     (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
     (hpqLit : ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
@@ -1953,7 +1953,7 @@ theorem ordinaryFields_of_phase2
         Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.env.names = ck1.en.env.names ∧
         (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added))
     (hX3 : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }))
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hdsNames : ∀ d ∈ ds, d.name ∈ inds.val.map (·.d.name))
     (hΔ3p : Δ3.params = i0.d.params.val) (hΔ3u : Δ3.unsafe_ = false)
@@ -2268,7 +2268,7 @@ theorem targetIndices_of_phase2
     (hck3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
         Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.env.names = ck1.en.env.names ∧
         (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added))
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hdsNames : ∀ d ∈ ds, d.name ∈ inds.val.map (·.d.name))
     (hΔ3p : Δ3.params = i0.d.params.val) (hΔ3u : Δ3.unsafe_ = false)
@@ -2461,12 +2461,12 @@ theorem inductive_generate_inner_to_metalean_rows
     (hNamesNd : (inds.val.map fun i : inductive.Ind => i.d.name).Nodup)
     (hlw3 : LevelArenaWF ck3.en.t.u.levels)
     (hlw5 : LevelArenaWF ck5.en.t.u.levels)
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hxL35 : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels)
-    (hxN1Out : ArenaExtends ck1.en.t.scope.nodes out.t.scope.nodes)
+    (hxN1Out : TermArenasExtend ck1.en.t.scope out.t.scope)
     (hxL1Out : ArenaExtends ck1.en.t.u.levels out.t.u.levels)
-    (hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes)
+    (hxN3Out : TermArenasExtend ck3.en.t.scope out.t.scope)
     (hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels)
     (hb5 : b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
       (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
@@ -2486,7 +2486,7 @@ theorem inductive_generate_inner_to_metalean_rows
     (hbf : b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
       recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val)
     (hMetaRows : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta)
-    (hxNOut : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
+    (hxNOut : TermArenasExtend input.t.scope out.t.scope)
     (hxLOut : ArenaExtends input.t.u.levels out.t.u.levels)
     (W₁ : Layered.Nbe.World)
     (hW₁node : ∀ e, W₁.node e = termCell out.t.scope e.val)
@@ -3382,12 +3382,12 @@ theorem inductive_generate_inner_to_metalean
     (hNamesNd : (inds.val.map fun i : inductive.Ind => i.d.name).Nodup)
     (hlw3 : LevelArenaWF ck3.en.t.u.levels)
     (hlw5 : LevelArenaWF ck5.en.t.u.levels)
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
     (hxL35 : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels)
-    (hxN1Out : ArenaExtends ck1.en.t.scope.nodes out.t.scope.nodes)
+    (hxN1Out : TermArenasExtend ck1.en.t.scope out.t.scope)
     (hxL1Out : ArenaExtends ck1.en.t.u.levels out.t.u.levels)
-    (hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes)
+    (hxN3Out : TermArenasExtend ck3.en.t.scope out.t.scope)
     (hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels)
     (hb5 : b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
       (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
@@ -3407,7 +3407,7 @@ theorem inductive_generate_inner_to_metalean
     (hbf : b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
       recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val)
     (hMetaRows : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta)
-    (hxNOut : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
+    (hxNOut : TermArenasExtend input.t.scope out.t.scope)
     (hxLOut : ArenaExtends input.t.u.levels out.t.u.levels)
     (hEOut : EnvOK out.t out.env synthetic.Context.LIVE
       (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -3690,7 +3690,7 @@ theorem inductive_add_typed_metalean_sound
       header.names.val = inds.val.map (·.d.name) ∧
       header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧
-      ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
+      TermArenasExtend input.t.scope input1.t.scope ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
       termCell recorded.t.scope = termCell input1.t.scope ∧
@@ -3723,7 +3723,7 @@ theorem inductive_add_typed_metalean_sound
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+      TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -3735,7 +3735,7 @@ theorem inductive_add_typed_metalean_sound
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-          ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+          TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
           HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
@@ -3830,7 +3830,7 @@ theorem inductive_add_typed_metalean_sound
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
-      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+      TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -3841,7 +3841,7 @@ theorem inductive_add_typed_metalean_sound
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
       (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
-      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+      TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -3871,9 +3871,9 @@ theorem inductive_add_typed_metalean_sound
         recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
       StoreOK out4.t.u.levels out4.t.scope ∧ LevelArenaWF out4.t.u.levels ∧ InstOK out4.t ∧
       res.val < arenaLen out4.t.u.levels ∧
-      ArenaExtends inp2.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
-      ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
-      ArenaExtends ck8.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend inp2.t.scope out4.t.scope ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend ck5.en.t.scope out4.t.scope ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend ck8.en.t.scope out4.t.scope ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
       ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
       ArenaExtends inp2.env.names out4.env.names ∧ NameTablesOK out4.env ∧
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new inp2.env synthetic.Context.LIVE ∧
@@ -3929,10 +3929,10 @@ theorem inductive_add_typed_metalean_sound
                     List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                     StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                     NameTablesOK out.env ∧
-                    ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
+                    TermArenasExtend input.t.scope out.t.scope ∧
                     ArenaExtends input.t.u.levels out.t.u.levels ∧
                     ArenaExtends input.env.names out.env.names ∧
-                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
+                    TermArenasExtend out4.t.scope out.t.scope ∧
                     ArenaExtends out4.t.u.levels out.t.u.levels ∧
                     (out.checks = out4.checks ∧
                       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE) ∧
@@ -4186,7 +4186,7 @@ theorem inductive_add_typed_metalean_sound
   obtain ⟨selfRec, Pv, Mv, Miv, Rs, Is, hsn, hsu, hsk, hRecs, hDeclOut⟩ := hRecsEx
   refine ⟨selfRec, Pv, Mv, Miv, Rs, Is, hsn, hsu, hsk, hRecs, hDeclOut, ?_⟩
   -- the metadata rows and the validation
-  have hxN4 : ArenaExtends input.t.scope.nodes out4.t.scope.nodes := ((hxN1.trans hxN3).trans hxN2).trans hxNO
+  have hxN4 : TermArenasExtend input.t.scope out4.t.scope := ((hxN1.trans hxN3).trans hxN2).trans hxNO
   have hxL4 : ArenaExtends input.t.u.levels out4.t.u.levels := ((hxL1.trans hxL3).trans hxL2).trans hxLO
   have hnm4 : ArenaExtends input.env.names out4.env.names := by
     have h := hnmO; rw [he2] at h; rw [← hev1]; exact hnx3.trans h
@@ -4353,7 +4353,7 @@ theorem inductive_add_typed_metalean_sound
     · obtain ⟨v, hv⟩ := forall₂_mem_right hrun1.1 (List.getElem_mem hk)
       obtain ⟨tyq, valq, -, hlq, -⟩ := hv
       exact ⟨tyq, by rw [hlq, hvf1 _ (List.getElem_mem hk) tyq valq hlq]⟩
-  have hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes := hxN35.trans (hxN5O.trans hxNF)
+  have hxN3Out : TermArenasExtend ck3.en.t.scope out.t.scope := hxN35.trans (hxN5O.trans hxNF)
   have hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels := hxL35.trans (hxL5O.trans hxLF)
   exact inductive_generate_inner_to_metalean (gL := stageGate ck1.en.known ck3.en.known) hEI hi0 hIndUnif0 hCtorUnif0
     hΔ1p (hΔ1u.trans hi0Safe) hinv1 hres1 hClean1 hNoFree1 hgI1 hds1 hils1 hCtorsFilt

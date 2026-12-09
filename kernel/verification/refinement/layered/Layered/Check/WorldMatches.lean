@@ -4,8 +4,9 @@ import Layered.Check.WorldMeta
 /-!
 # The Engine World Matches Its Engine
 
-An engine whose term store is well formed, whose node and metadata overlays agree with the store,
-and whose environment and known constants satisfy `EnvOK` and `KnownOK` matches `engineWorld en`.
+An engine whose term store is well formed, whose packed and extra overlays agree with the store,
+whose declaration metadata classifies as its environment does, and whose environment and known
+constants satisfy `EnvOK` and `KnownOK` matches `engineWorld en`.
 The `hNat` premise supplies safe rows for the zero and successor named by an authorized operation.
 -/
 
@@ -18,7 +19,7 @@ namespace Layered.Check
 
 theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 → Option env.Decl}
     (hok : StoreOK en.t.u.levels en.t.scope) (hlw : LevelArenaWF en.t.u.levels)
-    (hnb : NodeOverlayOK en) (hmb : MetaOverlayOK en)
+    (hnb : NodeOverlayOK en) (hdm : DeclMetaClassAgrees en.decl_meta en.env)
     (hE : EnvOK en.t en.env en.context rows) (hK : KnownOK en.env en.context en.known)
     (authorization : U32 → Prop)
     (hNat : ∀ (n : U32), authorization n →
@@ -28,21 +29,21 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
         (engineWorld en).ReservedSafe (engineWorld en).known.nat_succ s)) :
     WorldMatches { engineWorld en with authorized := authorization } en where
   srcLevels := engineWorld_srcLevels hlw.mem
-  node := engineWorld_node hok.terms.nodesWF hnb
-  nodeBound h := (arenaCell_some_lt hok.terms.nodesWF h).trans_le hok.terms.nodesBound
+  packed := engineWorld_packed hok.terms hnb
+  universeArgs := engineWorld_universeArgs hok.terms hnb
+  nodeBound h := (termCell_some_lt hok.terms.store.packed h).trans_le hok.terms.store.packedBound
   decl := engineWorld_decl
   cls := engineWorld_cls hE.table
+  declMetaClass := hdm
   known := rfl
-  metaHasFree := world_metaHasFree (fun _ _ h => h) hok.terms hmb
-    (fun vw e n hvw hn => arenaCell_some_lt hok.terms.nodesWF (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn))
-  metaHasFreeTrue := world_metaHasFreeTrue (fun _ _ h => h) hok.terms hmb
-  metaShortBound := world_metaShortBound (fun _ _ h => h) hok.terms hmb
-  metaPolymorphic := world_metaPolymorphic (fun _ _ h => h) hok.terms hmb (fun _ _ => engineWorld_level.mpr)
-    (fun _ _ h => h)
-  metaKeySupportClosed := world_metaKeySupportClosed (fun _ _ h => h) hok.terms hmb
-  metaKeySupportMasked := world_metaKeySupportMasked (fun _ _ h => h) hok.terms hmb
-  metaMask := world_metaMask (fun _ _ h => h) hok.terms hmb
-  metaShortBoundLe := world_metaShortBoundLe (fun _ _ h => h) hok.terms hmb
+  packedHasFreeFalse := world_packedHasFreeFalse (fun _ _ h => h) hok.terms hnb.1
+  packedHasFreeTrue := world_packedHasFreeTrue (fun _ _ h => h) hok.terms hnb.1
+  packedShortBoundZero := world_packedShortBoundZero (fun _ _ h => h) hok.terms hnb.1
+  packedPolymorphic := world_packedPolymorphic (fun _ _ h => h) hok.terms hnb.1
+    (fun _ _ => engineWorld_level.mpr) (fun _ _ h => h)
+  viewMask := world_viewMask (fun _ _ h => h) hok.terms hnb.1
+  packedMask := world_packedMask (fun _ _ h => h) hok.terms hnb.1
+  packedShortBoundLe := world_packedShortBoundLe (fun _ _ h => h) hok.terms hnb.1
   levelZero := engineWorld_levelZero hlw
   levelDefined := engineWorld_levelDefined hok hlw
   argsDefined := engineWorld_argsDefined hok hlw
@@ -73,13 +74,13 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
   srcLevelCell := fun _ _ h => h
   srcLevelArenaWF := hlw
   nodeAvoids e n hn := by
-    obtain ⟨raw, hraw⟩ := hok.terms.decodes e (arenaCell_some_lt hok.terms.nodesWF hn)
+    obtain ⟨raw, hraw⟩ := hok.terms.decodes e (termCell_some_lt hok.terms.store.packed hn)
     exact ⟨raw.looseBound, avoids_of_raw (fun _ _ h => h) hraw _
       (fun ho => Nat.lt_irrefl _ (RawTerm.occurs_lt raw _ ho))⟩
 
 theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     (hok : StoreOK en.t.u.levels en.t.scope) (hlw : LevelArenaWF en.t.u.levels)
-    (hnb : NodeOverlayOK en) (hmb : MetaOverlayOK en)
+    (hnb : NodeOverlayOK en) (hdm : DeclMetaClassAgrees en.decl_meta en.env)
     (hE : EnvOK en.t en.env en.context rows) (hK : KnownOK en.env en.context en.known)
     (hNat : ∀ (n : U32), (engineWorld en).authorized n →
       (∀ z, (engineWorld en).known.nat_zero = some z →
@@ -87,7 +88,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
       (∀ s, (engineWorld en).known.nat_succ = some s →
         (engineWorld en).ReservedSafe (engineWorld en).known.nat_succ s)) :
     WorldMatches (engineWorld en) en :=
-  engineWorld_matches_with_authorization hok hlw hnb hmb hE hK _ hNat
+  engineWorld_matches_with_authorization hok hlw hnb hdm hE hK _ hNat
 
 #print axioms engineWorld_matches
 

@@ -270,7 +270,7 @@ checked names only declared constants at and below it, and so does every node it
 theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ core.num.U32.MAX) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = ok out → out.1 = .Ok () →
-      InMemoryArenaWF self.t.scope.nodes →
+      TermStoreWF self.t.scope →
       ∀ G : List U32, LocalClosed self (termCell self.t.scope) self.dep_graph.owner todo.val →
       (∀ g ∈ G, Marked self.dep_graph.owner g ∨ g ∈ todo.val ∨
         ∀ n, ¬ ConstReach (termCell self.t.scope) g n) →
@@ -727,7 +727,7 @@ theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_a
 /-- `check_dependencies_for` (`parse.rs:1652-1675`): when it succeeds, every constant named at or below
 its root is declared, and the checked nodes stay closed. -/
 theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : InMemoryArenaWF self.t.scope.nodes)
+    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope)
     (hlc : LocalClosed self (termCell self.t.scope) self.dep_graph.owner [])
     (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
@@ -997,7 +997,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       (∀ n ∈ nodeConsts nd, Declared a n) → (∀ c ∈ nodeChildren nd, MarkedB b.dependencies c) →
       P b next → P a (tail ++ [e])) :
     ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
-      InMemoryArenaWF self.t.scope.nodes → P self todo.val := by
+      TermStoreWF self.t.scope → P self todo.val := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self h hok hwf
   obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
@@ -1151,7 +1151,7 @@ names only declared constants at and below it, and the nodes reached before stay
 theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
-      InMemoryArenaWF self.t.scope.nodes →
+      TermStoreWF self.t.scope →
       ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
@@ -1308,7 +1308,7 @@ def DepMarked (inp : parse.Input) (u : U32) : Prop :=
 /-- `check_dependencies` (`parse.rs:1630-1649`): when it succeeds, every constant named at or below
 `root` is declared, the dependency table stays closed, and every node it newly marks lies in every
 child-closed set containing `root`. -/
-theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF self.t.scope.nodes)
+theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t.scope)
     (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧

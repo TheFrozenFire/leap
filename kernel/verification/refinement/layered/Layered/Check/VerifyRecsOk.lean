@@ -303,7 +303,7 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
       out = { input with t := out.t, env := out.env } ∧ out.env.names = input.env.names ∧
       out.env.name_map = input.env.name_map ∧ out.env.name_keys = input.env.name_keys ∧
       out.env.name_intern = input.env.name_intern ∧
-      ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+      TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
       (∀ actual ∈ recs.val, SuppliedRecCert (termCell input.t.scope) out.t generated.val actual) ∧
       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →

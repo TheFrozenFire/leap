@@ -195,7 +195,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
           rw [hso]; change ck2.en.t.u = ck.en.t.u; rw [hsc2]
         have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hq1.outer.levels
         have hinst3 : InstOK t3 := (hq1.outer.inst.scope_grow hsc2 hx2).scope_grow hso hx3
-        have hx13 : ArenaExtends ck.en.t.scope.nodes t3.scope.nodes := hx2.trans hx3
+        have hx13 : TermArenasExtend ck.en.t.scope t3.scope := hx2.trans hx3
         have hl13 : ArenaExtends ck.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
         have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
               ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
@@ -225,7 +225,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
         have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
             ck.en.locals.val.length + 1 := by
           change ck2.en.locals.val.length = _; rw [hloc2]; simp
-        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hqR.xN
+        have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hqR.xN
         refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩, fun hg => hgR ?_,
           (x, A1) :: ps, ?_, fun p hp => ?_, fun e' xs' hs' => ?_⟩
         · exact (gadgets_after hq1.outer.env.table hwf1 hq1.outer.levels.mem
@@ -352,7 +352,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
       RawScoped c.en.t.scope.nodes e F →
       (∃ added, ck'.en.locals.val = c.en.locals.val ++ added) ∧
-      ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      TermArenasExtend c.en.t.scope ck'.en.t.scope ∧
       ∀ fam xs', o = some (fam, xs') → ∃ ps' raw', xs'.val.take xs.val.length = xs.val ∧
         List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
         RawTermDenotes (termCell ck'.en.t.scope) fam raw' ∧ TeleScoped F ps' ∧
@@ -412,7 +412,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
           rw [hso3]; change ck2.en.t.u = ck.en.t.u; rw [hsc2]
         have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hq1.outer.levels
         have hinst3 : InstOK t3 := (hq1.outer.inst.scope_grow hsc2 hx2).scope_grow hso3 hx3
-        have hx13 : ArenaExtends ck.en.t.scope.nodes t3.scope.nodes := hx2.trans hx3
+        have hx13 : TermArenasExtend ck.en.t.scope t3.scope := hx2.trans hx3
         have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
               ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
             OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en := by
@@ -462,7 +462,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
           ih _ _ _ _ _ _ _ h o hro G2 Δ hinv3.1 hinv3.2 hmeta2 hlt3 _ hFlt3 hLS3 hRS3
         have hlocs : ∃ added, ck'.en.locals.val = ck.en.locals.val ++ ((a1, none) :: added) :=
           ⟨addR, by rw [hlocR, hloc3]; simp⟩
-        have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hxR
+        have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hxR
         refine ⟨?_, hq1.xN.trans (hx13.trans hxR), fun fam xs' hso => ?_⟩
         · obtain ⟨add1, hadd1⟩ := hq1.locals
           obtain ⟨added, hadded⟩ := hlocs

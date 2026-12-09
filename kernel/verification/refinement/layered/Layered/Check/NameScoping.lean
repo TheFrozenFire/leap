@@ -231,7 +231,7 @@ theorem NamesFresh.none {en : nbe.Engine} {ctx : synthetic.Context} (hE : EnvOK 
 /-- The world of an engine keeps its closure without `S` while its node arena grows over closed rows. -/
 theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthetic.Context}
     (h : NamesFresh (engineWorld en) S) (hE : EnvOK en.t en.env ctx rows) (henv : en'.env = en.env)
-    (hkn : en'.known = en.known) (hx : ArenaExtends en.t.scope.nodes en'.t.scope.nodes) :
+    (hkn : en'.known = en.known) (hx : TermArenasExtend en.t.scope en'.t.scope) :
     NamesFresh (engineWorld en') S := by
   have hv : nbe.View.decl (engineView en') = nbe.View.decl (engineView en) := by
     funext n

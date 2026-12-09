@@ -59,7 +59,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     have := (input_context_fields cached.1 capture).2.2.1
     have hue : u.env = inp.env := by rw [ushape]
     rw [hue] at this; exact this
-  have hxN : ArenaExtends inp.t.scope.nodes recorded.t.scope.nodes := fun i x h => by rw [hcells]; exact h
+  have hxN : TermArenasExtend inp.t.scope recorded.t.scope := fun i x h => by rw [hcells]; exact h
   have hxL : ArenaExtends inp.t.u.levels recorded.t.u.levels := fun i x h => by rw [hlev]; exact h
   have hnat : synthetic.Context.impl.known ctx = ok inp.checks.verdict_known →
       NativeOK (staticWorld recorded.t inp.env ctx ctx.known) ⟨inp.checks, inp.env⟩ := by
@@ -128,7 +128,7 @@ theorem staticWorld_extends_grow {t0 t1 : term.Terms} {ev0 ev1 : env.Environment
     {ctx : synthetic.Context} {kn : nbe.Known} {rows0 rows1 : U32 → Option env.Decl}
     (hlive : ctx.live = false)
     (hE0 : EnvOK t0 ev0 ctx rows0) (hE1 : EnvOK t1 ev1 ctx rows1)
-    (hxN : ArenaExtends t0.scope.nodes t1.scope.nodes)
+    (hxN : TermArenasExtend t0.scope t1.scope)
     (hxL : ArenaExtends t0.u.levels t1.u.levels)
     (hxNm : ArenaExtends ev0.names ev1.names)
     (hxK : ArenaExtends ev0.name_keys ev1.name_keys)

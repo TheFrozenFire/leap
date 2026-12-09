@@ -57,7 +57,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
         all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::is_whnf` accepts a Π node. -/
-theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
+theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = ok true := by
   have hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ck.en.t.scope.nodes (UScalar.cast .Usize e) =
       ok (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
@@ -65,7 +65,7 @@ theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : InMemoryArenaWF ck.e
   simp only [lift, bind_ok, hi]
 
 /-- `Checker::whnf` keeps a Π node: `Checker::reduce` returns a term `is_whnf` accepts unchanged. -/
-theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
+theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b))
     (h : check.Checker.whnf ck e = ok (.Ok w, ck')) : w = e := by
   simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hw hc, bind_ok, ↓reduceIte] at h
@@ -79,7 +79,7 @@ theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : InMemoryA
 
 /-- `Checker::pi` keeps a Π node. -/
 theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
-    (hw : InMemoryArenaWF ck.en.t.scope.nodes) (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
+    (hw : TermStoreWF ck.en.t.scope) (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
     (h : check.Checker.pi ck e = ok (.Ok (w, a, b), ck')) : w = e := by
   unfold check.Checker.pi at h
   obtain ⟨⟨r, ck1⟩, hwh, h⟩ := bind_eq_ok h
@@ -315,7 +315,7 @@ include hF in
 theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
     (hsc : ScopeOnly en.t t') (hok' : StoreOK t'.u.levels t'.scope)
-    (hx : ArenaExtends en.t.scope.nodes t'.scope.nodes) :
+    (hx : TermArenasExtend en.t.scope t'.scope) :
     QuotePost rows G Δ en { en with t := t' } G := by
   have hu : t'.u = en.t.u := by rw [show t' = { en.t with scope := t'.scope } from hsc]
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
@@ -864,7 +864,7 @@ theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     {gs gs' : Option inductive.Gadgets} {n0 : Nat}
     {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
     (h : MotiveCert W T Δ en gs n0 pqs levels elim i info) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     MotiveCert W' T' Δ en' gs' n0 pqs levels elim i info := by
   obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6, h7⟩ := h

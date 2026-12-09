@@ -43,7 +43,7 @@ theorem TermClosed.of_cells {t t' : term.Terms} {e : U32} (h : TermClosed t e)
   unfold TermClosed at h ⊢; rw [hc]; exact h
 
 theorem CliqueOK.grow {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
-    (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) : CliqueOK b := fun m hm => by
+    (hx : TermArenasExtend a.t.scope b.t.scope) : CliqueOK b := fun m hm => by
   rw [hcl] at hm
   exact ⟨termClosed_mono (h m hm).1 hx, termClosed_mono (h m hm).2 hx⟩
 
@@ -74,7 +74,7 @@ theorem readInv_builder {pre post : parse.Input} {T : M1Target} {hE₀ : EnvWF T
     (hok' : StoreOK post.t.u.levels post.t.scope) (hlw' : LevelArenaWF post.t.u.levels) (hinst' : InstOK post.t)
     (hnt' : NameTablesOK post.env)
     (hE' : ∀ rows, EnvOK pre.t pre.env pre.context rows → EnvOK post.t post.env pre.context rows)
-    (hxN : ArenaExtends pre.t.scope.nodes post.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels post.t.u.levels)
+    (hxN : TermArenasExtend pre.t.scope post.t.scope) (hxL : ArenaExtends pre.t.u.levels post.t.u.levels)
     (hxNm : ArenaExtends pre.env.names post.env.names) (hT' : IngestTablesOK post) (hdk : DepKeep post pre)
     (hdef : post.defer_submit = pre.defer_submit) (hcl : post.clique = pre.clique) (hA : AuthPremises pre post) :
     ReadInv post T hE₀ := by
@@ -287,7 +287,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
       WorldAgreesC (staticWorld pre.t e pre.context pre.context.known) T₀.g T₀.K
         (T₀.toLogicalWorld { pre with env := e } hE₀) →
       ∃ hE₁ : EnvWF T₁.E,
-        (ArenaExtends pre.t.scope.nodes mid.t.scope.nodes ∧ ArenaExtends pre.t.u.levels mid.t.u.levels) ∧
+        (TermArenasExtend pre.t.scope mid.t.scope ∧ ArenaExtends pre.t.u.levels mid.t.u.levels) ∧
         Nonempty (Σ' st : DeclStreamStep (T₀.toCheckedWorld { pre with env := e } hE₀) (T₁.toCheckedWorld mid hE₁),
           M1InputCoupled mid T₁ ∧ Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre)) :
     ∃ hE₁ : EnvWF T₁.E, ReadInv post T₁ hE₁ ∧

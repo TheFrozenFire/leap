@@ -504,7 +504,7 @@ theorem raw_levels_in {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
 
 /-- `t'` extends the node and level arenas of `t` and keeps its instantiation memo. -/
 def InstGrow (t t' : term.Terms) : Prop :=
-  ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels ∧
+  TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels ∧
     t'.instantiated = t.instantiated ∧ t'.instance_params = t.instance_params ∧
     t'.instance_levels = t.instance_levels
 
@@ -516,7 +516,7 @@ theorem InstGrow.trans {a b c : term.Terms} (h1 : InstGrow a b) (h2 : InstGrow b
     h2.2.2.2.2.trans h1.2.2.2.2⟩
 
 theorem CacheInst.mono {t t' : term.Terms} {ps us : List U32} {vals : List Lvl} {c : InstMap}
-    (h : CacheInst t ps us vals c) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : CacheInst t ps us vals c) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : CacheInst t' ps us vals c := fun e r hlk => by
   obtain ⟨raw, raw', h1, h2, h3⟩ := h e r hlk
   exact ⟨raw, raw', h1.mono hn, h2.mono hn, h3.mono (fun _ _ hs => hs.mono (fun i x hx => hl i x hx))⟩
@@ -1081,7 +1081,7 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels)
     (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals) (hinst : InstOK t)
     (h : term.Terms.instantiate_levels t e ps us = ok (r, t')) :
-    ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels ∧
+    TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels ∧
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
         RawTermDenotes (termCell t'.scope) r raw' ∧
@@ -1089,7 +1089,7 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
   have hid_refl : ∀ (hid : ∀ φ, substOf ps.val vals φ = φ)
       (hcell : ∀ i : Fin ps.val.length, ∃ hi : i.val < us.val.length,
         arenaCell t.u.levels (us.val[i.val]'hi).val = some (.Param ps.val[i])),
-      ArenaExtends t.scope.nodes t.scope.nodes ∧ ArenaExtends t.u.levels t.u.levels ∧
+      TermArenasExtend t.scope t.scope ∧ ArenaExtends t.u.levels t.u.levels ∧
       StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
       ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
         RawTermDenotes (termCell t.scope) e raw' ∧
@@ -1135,14 +1135,14 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
             term.Terms.instantiate_levels.go
               { t with instantiated := hm1, instance_params := v1, instance_levels := v3 } e ps us c1
               = ok out →
-            ArenaExtends t.scope.nodes { out.2.1 with instantiated := out.2.2 }.scope.nodes ∧
+            TermArenasExtend t.scope { out.2.1 with instantiated := out.2.2 }.scope ∧
             ArenaExtends t.u.levels { out.2.1 with instantiated := out.2.2 }.u.levels ∧
             StoreOK { out.2.1 with instantiated := out.2.2 }.u.levels
               { out.2.1 with instantiated := out.2.2 }.scope ∧
             LevelArenaWF { out.2.1 with instantiated := out.2.2 }.u.levels ∧
             InstOK { out.2.1 with instantiated := out.2.2 } ∧
             ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
-              RawTermDenotes (arenaCell { out.2.1 with instantiated := out.2.2 }.scope.nodes) out.1 raw' ∧
+              RawTermDenotes (termCell { out.2.1 with instantiated := out.2.2 }.scope) out.1 raw' ∧
               RawLvlMap (LevelMapped (arenaCell { out.2.1 with instantiated := out.2.2 }.u.levels)
                 ps.val us.val vals) raw raw' := by
           intro c1 v1 v3 out hc1 hv1 hv3 hgo
@@ -1233,7 +1233,7 @@ theorem ScopeOnly.trans {a b c : term.Terms} (h1 : ScopeOnly a b) (h2 : ScopeOnl
 theorem ScopeOnly.u {t t' : term.Terms} (h : ScopeOnly t t') : t'.u = t.u := by rw [h]
 
 theorem InstOK.scope_grow {t t' : term.Terms} (h : InstOK t) (hs : ScopeOnly t t')
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : InstOK t' := by
+    (hx : TermArenasExtend t.scope t'.scope) : InstOK t' := by
   rw [hs]
   obtain ⟨vals, hv, hc⟩ := h
   exact ⟨vals, hv, hc.mono hx (ArenaExtends.refl _)⟩

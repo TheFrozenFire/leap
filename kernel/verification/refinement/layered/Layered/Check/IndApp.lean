@@ -39,7 +39,7 @@ private theorem slice_index_from {s s' : Slice U32} {k : Usize}
 
 theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {i : Usize} {idxs : alloc.vec.Vec U32} {raw : RawTerm}
-    (hw : InMemoryArenaWF ck.en.t.scope.nodes) (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
+    (hw : TermStoreWF ck.en.t.scope) (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
     (h : inductive.ind_app ck e inds params levels = ok (some (i, idxs), ck')) :
     ck' = ck ∧ ∃ ind, inds.val[i.val]? = some ind ∧
       (RawTerm.spine raw).1 = .const ind.d.name levels.val ∧

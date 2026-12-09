@@ -188,7 +188,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge1.2.2.2.1 hLiveBridge1.2.2.2.2
   -- the coupling at the record's output
   have hxNm' : ArenaExtends pre.env.names inp'.env.names := by rw [he']; exact hxNmO
-  have hxN' : ArenaExtends pre.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact hxNO
+  have hxN' : TermArenasExtend pre.t.scope inp'.t.scope := by rw [ht']; exact hxNO
   have hxL' : ArenaExtends pre.t.u.levels inp'.t.u.levels := by rw [ht']; exact hxLO
   have hEOutD : ∀ {ctx : synthetic.Context}, ctx.live = false → EnvOK pre.t pre.env ctx rows →
       EnvOK inp'.t inp'.env ctx rowsOut := fun {ctx} hl hc =>

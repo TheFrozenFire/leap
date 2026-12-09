@@ -113,7 +113,7 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemor
     rfl
 
 
-theorem node_cell {t : term.Terms} (hwf : InMemoryArenaWF t.scope.nodes) {e : U32} {x : expr_ast.Node}
+theorem node_cell {t : term.Terms} (hwf : TermStoreWF t.scope) {e : U32} {x : expr_ast.Node}
     (h : verified_arena.Arena.try_get t.scope.nodes (UScalar.cast .Usize e) = Result.ok (some x)) :
     termCell t.scope e.val = some x := by
   rw [arena_try_get_eq_append _ hwf, cast_usize_val] at h
@@ -158,7 +158,7 @@ theorem strOfString_bytes {s : String} {x : Str} (h : StdModel.strOfString s = R
 
 /-- An expression's exact structural fingerprint is its independent one at the input's cells. -/
 theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : InMemoryArenaWF inp.t.scope.nodes) (hwfL : InMemoryArenaWF inp.t.u.levels)
+    (hwfN : TermStoreWF inp.t.scope) (hwfL : InMemoryArenaWF inp.t.u.levels)
     (hwfK : InMemoryArenaWF inp.env.name_keys) {e : U32} {h : U128} (he : ExprFp inp e h) :
     SpecFpExpr inp e h.val := by
   induction he with
@@ -245,7 +245,7 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
 /-- A fingerprint `fingerprint_of` returns from a valid cache on an idle input is the end statement's fingerprint of the
 expression at that input. -/
 theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : InMemoryArenaWF inp.t.scope.nodes) (hwfL : InMemoryArenaWF inp.t.u.levels)
+    (hwfN : TermStoreWF inp.t.scope) (hwfL : InMemoryArenaWF inp.t.u.levels)
     (hwfK : InMemoryArenaWF inp.env.name_keys) (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :

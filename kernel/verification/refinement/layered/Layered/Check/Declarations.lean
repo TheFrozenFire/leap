@@ -155,7 +155,7 @@ theorem rules_loop_ok (self : inductive.Recursors) (b : Bool) (induct : U32) (fi
       StoreOK ck.en.t.u.levels ck.en.t.scope → ArenaExtends N0 ck.en.t.scope.nodes → ck.en.locals = locals →
       first.val + rules.val.length ≤ self.minors.val.length →
       ∃ new, out.1.val = rules.val ++ new ∧ out.2 = { ck with en := { ck.en with t := out.2.en.t } } ∧
-        StoreOK out.2.en.t.u.levels out.2.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes out.2.en.t.scope.nodes ∧
+        StoreOK out.2.en.t.u.levels out.2.en.t.scope ∧ TermArenasExtend ck.en.t.scope out.2.en.t.scope ∧
         ScopeOnly ck.en.t out.2.en.t ∧
         first.val + out.1.val.length ≤ self.minors.val.length ∧
         List.Forall₂ (RuleOut self.levels.val out.2.en.t.scope.nodes Pv Mv Miv P M Mi) new
@@ -248,7 +248,7 @@ theorem rules_ok {self : inductive.Recursors} {ck ck' : check.Checker} {induct :
     (hfirst : first.val ≤ self.minors.val.length)
     (h : inductive.Recursors.rules self ck induct ctors ctor_args first = ok (rules, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ScopeOnly ck.en.t ck'.en.t ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       first.val + rules.val.length ≤ self.minors.val.length ∧
       List.Forall₂ (RuleOut self.levels.val ck'.en.t.scope.nodes Pv Mv Miv P M Mi) rules.val
         ((Rs.filter fun y => decide (y.1.induct = induct)).zipIdx first.val) := by
@@ -342,7 +342,7 @@ theorem declarations_loop_ok (self : inductive.Recursors) (inds : Slice inductiv
       StoreOK ck.en.t.u.levels ck.en.t.scope → ArenaExtends N0 ck.en.t.scope.nodes → ck.en.locals = locals →
       iter.iter.slice = inds → iter.iter.i = iter.count.val → minor_idx.val = prevCtorCount inds.val Rs iter.count.val → minor_idx.val ≤ self.minors.val.length →
       ∃ new, out.1.val = generated.val ++ new ∧ out.2 = { ck with en := { ck.en with t := out.2.en.t } } ∧
-        StoreOK out.2.en.t.u.levels out.2.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes out.2.en.t.scope.nodes ∧
+        StoreOK out.2.en.t.u.levels out.2.en.t.scope ∧ TermArenasExtend ck.en.t.scope out.2.en.t.scope ∧
         ScopeOnly ck.en.t out.2.en.t ∧
         List.Forall₂ (DeclOut self inds.val out.2.en.t.scope.nodes Pv Mv Miv P M Mi Rs Is i0.params (Slice.len inds) b) new
           ((sliceRest iter.iter).zipIdx iter.count.val) := by
@@ -472,7 +472,7 @@ theorem declarations_ok {self : inductive.Recursors} {ck ck' : check.Checker} {i
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hx0 : ArenaExtends N0 ck.en.t.scope.nodes)
     (h : inductive.Recursors.declarations self ck inds infos ctors ctor_args = ok (decls, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ScopeOnly ck.en.t ck'.en.t ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       List.Forall₂ (DeclOut self inds.val ck'.en.t.scope.nodes Pv Mv Miv P M Mi Rs Is i0.params (Slice.len inds) self.k)
         decls.val (inds.val.zipIdx 0) := by
   unfold inductive.Recursors.declarations at h

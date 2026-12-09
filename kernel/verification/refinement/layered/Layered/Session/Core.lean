@@ -134,7 +134,7 @@ theorem declaration_identity_idle {inp : parse.Input} {k : Nat} (hv : ViewsIdle 
 /-- Cell extension between two inputs with idle views carries the fingerprint lookups. -/
 theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : InputCellsLe a b)
     (hva : ViewsIdle a ka) (hvb : ViewsIdle b kb)
-    (hNa : InMemoryArenaWF a.t.scope.nodes) (hNb : InMemoryArenaWF b.t.scope.nodes)
+    (hNa : TermStoreWF a.t.scope) (hNb : TermStoreWF b.t.scope)
     (hLa : InMemoryArenaWF a.t.u.levels) (hLb : InMemoryArenaWF b.t.u.levels)
     (hKa : InMemoryArenaWF a.env.name_keys) (hKb : InMemoryArenaWF b.env.name_keys) : FingerprintsAgree a b :=
   FingerprintsAgree.of_arenaExtends hcl.nodes hcl.levels hcl.keys hNa hNb hLa hLb hKa hKb fun n d hd => by

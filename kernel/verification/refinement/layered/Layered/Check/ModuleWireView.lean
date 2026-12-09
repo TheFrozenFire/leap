@@ -884,7 +884,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨declarations, payTrace, payNames, replayRows, _⟩ := call.replayed_rows openedRows
-  have hNodeGrowToAfterTerms : ArenaExtends before.t.scope.nodes call.replay.afterTerms.t.scope.nodes :=
+  have hNodeGrowToAfterTerms : TermArenasExtend before.t.scope call.replay.afterTerms.t.scope :=
     (call.syntax_store_of_ready arc mapErr mapErrOk ready unmasked registry).2.2.2.2.1
   have hEffTypes : ∀ key row, effective key = some row → TermClosed call.replay.afterTerms.t row.ty := by
     intro key row found
@@ -913,7 +913,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
   have hTablesToAfterLevels : ArenaExtends call.replay.afterTables.t.u.levels after.t.u.levels := by
     rw [finalTerms, ← dirTerms, ← afterTermsLevelsEq]
     exact payLevelGrow
-  have hTermsToAfterNodes : ArenaExtends call.replay.afterTerms.t.scope.nodes after.t.scope.nodes := by
+  have hTermsToAfterNodes : TermArenasExtend call.replay.afterTerms.t.scope after.t.scope := by
     rw [finalTerms]
     exact payNodeGrow
   -- 3. Tie decoded SectionRecords to levelRun and termTrace.

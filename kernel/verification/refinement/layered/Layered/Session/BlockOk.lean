@@ -22,7 +22,7 @@ namespace Layered.Session
 /-- The physical facts at a successful `add_typed`'s output `out` from its input `input`. -/
 def AddTypedPhys (input out : parse.Input) : Prop :=
   StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-    ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+    TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
     ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
     nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
     (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧

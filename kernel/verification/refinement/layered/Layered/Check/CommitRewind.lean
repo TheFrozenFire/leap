@@ -27,7 +27,7 @@ namespace Layered.Check
 the earlier arena's, the levels stay, and the store invariants hold. -/
 theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hok : StoreOK t.u.levels t.scope)
-    (hx : ArenaExtends t0.scope.nodes t.scope.nodes) (hn : n.val = termLen t0.scope)
+    (hx : TermArenasExtend t0.scope t.scope) (hn : n.val = termLen t0.scope)
     (h : term.Terms.rewind_nodes t n = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ InstOK t' ∧ t'.u = t.u ∧
       ∀ k, termCell t'.scope k = termCell t0.scope k := by
@@ -149,7 +149,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
 everything, with the declared constants unchanged. -/
 theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb : MarksBelow a N)
     (hbelow : ∀ i, i < N → termCell b.t.scope i = termCell a.t.scope i)
-    (hsub : ArenaExtends b.t.scope.nodes a.t.scope.nodes)
+    (hsub : TermArenasExtend b.t.scope a.t.scope)
     (hdecl : ∀ n, Declared b n ↔ Declared a n) (hrd : b.recording_deps = a.recording_deps)
     (hown : b.dep_graph.owner = a.dep_graph.owner) (hdeps : b.dependencies = a.dependencies) :
     DepClosed b := by
@@ -374,7 +374,7 @@ theorem check_kept_handles_ok {i : parse.Input} {written : Slice U32} {nodes : U
   exact check_kept_handles_loop_ok _ h n (by simpa [sliceRest] using hn) d hd
 
 /-- A closed dependency table marks only nodes of the arena. -/
-theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp) :
+theorem DepClosed.marksBelow {inp : parse.Input} (hwf : TermStoreWF inp.t.scope) (hdc : DepClosed inp) :
     MarksBelow inp (termLen inp.t.scope) := by
   intro u hu
   unfold DepClosed at hdc
@@ -391,7 +391,7 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
     · exact arenaCell_some_lt hwf hx
 
 /-- `Terms::checkpoint` reads the lengths of the node and level arenas. -/
-theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : InMemoryArenaWF t.scope.nodes)
+theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : TermStoreWF t.scope)
     (h : term.Terms.checkpoint t = Result.ok (nodes, lv)) : nodes.val = termLen t.scope := by
   unfold term.Terms.checkpoint at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
@@ -467,7 +467,7 @@ handles below the checkpoint. -/
 theorem commit_rewind_ok (hArc : ArcGetMutLaw) {self1 self2 : parse.Input} {nodes : Usize}
     {written : alloc.vec.Vec U32} {e1 : env.Environment} {t : term.Terms}
     (hok1 : StoreOK self1.t.u.levels self1.t.scope) (hok2 : StoreOK self2.t.u.levels self2.t.scope)
-    (hx : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes) (hn : nodes.val = termLen self1.t.scope)
+    (hx : TermArenasExtend self1.t.scope self2.t.scope) (hn : nodes.val = termLen self1.t.scope)
     (hdc : DepClosed self2) (hmb : MarksBelow self2 (termLen self1.t.scope))
     (htw : env.Environment.take_writes self2.env = Result.ok (written, e1))
     (hrw : term.Terms.rewind_nodes self2.t nodes = Result.ok t)

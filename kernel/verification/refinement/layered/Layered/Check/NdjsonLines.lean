@@ -116,7 +116,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -268,7 +268,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧

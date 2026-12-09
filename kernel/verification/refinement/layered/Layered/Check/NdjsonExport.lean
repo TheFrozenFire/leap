@@ -46,7 +46,7 @@ theorem inductive_add_export_step
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧ DepClosed out ∧
       (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) ∧
-      ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+      TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       InputOuterEq out input ∧
       (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
         TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧

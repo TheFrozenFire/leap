@@ -91,7 +91,7 @@ def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
 /-- `check_dependencies` from a root that decodes in an arena of length `N`, which the current one
 extends, marks only nodes below `N`. -/
 theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : verified_arena.Arena expr_ast.Node}
-    (hwf : InMemoryArenaWF self.t.scope.nodes) (hwa : InMemoryArenaWF a) (hdc : DepClosed self)
+    (hwf : TermStoreWF self.t.scope) (hwa : InMemoryArenaWF a) (hdc : DepClosed self)
     (hx : ArenaExtends a self.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
     (hmb : MarksBelow self (arenaLen a))
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
@@ -111,7 +111,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        ok res → ∀ inp', res = Sum.inl inp' → InMemoryArenaWF input.t.scope.nodes → DepClosed input →
+        ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
@@ -181,7 +181,7 @@ theorem constReach_back {nb na : verified_arena.Arena expr_ast.Node} (hx : Arena
 /-- The dependency table in use stays closed when the node arena grows and every declared constant stays
 declared. -/
 theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.u.levels b.t.scope)
-    (hx : ArenaExtends b.t.scope.nodes a.t.scope.nodes) (hdecl : ∀ n, Declared b n → Declared a n)
+    (hx : TermArenasExtend b.t.scope a.t.scope) (hdecl : ∀ n, Declared b n → Declared a n)
     (hr : a.recording_deps = b.recording_deps) (ho : a.dep_graph.owner = b.dep_graph.owner)
     (hd : a.dependencies = b.dependencies) : DepClosed a := by
   unfold DepClosed at h ⊢
@@ -342,7 +342,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
-    have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
     have hD : ∀ c, Declared ({ input2 with t := t2 } : parse.Input) c → Declared inp c := fun c hc =>
       (declared_congr hv2 he2).mp ((declared_congr rfl rfl).mp hc)
     have hxmem : x ∈ it.remaining := by rw [hrem]; exact List.mem_cons_self

@@ -263,7 +263,7 @@ theorem uniform_lit_raw {t t' : term.Terms} {ev ev' : env.Environment} {names : 
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) = Result.ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false) 0 raw)
-    (hcl : TermClosed t ty) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hcl : TermClosed t ty) (hx : TermArenasExtend t.scope t'.scope)
     (htexts : ∀ K ∈ knownTexts, nameGet ev' (toStr K) = nameGet ev (toStr K)) :
     ∀ rc, RawTermDenotes (termCell t'.scope) ty rc → ∀ nm : alloc.vec.Vec U32, nm.val = names.val →
       (inductive.literal_has_occ ev' (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =

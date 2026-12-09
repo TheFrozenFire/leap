@@ -146,7 +146,7 @@ theorem checkpoint_physical {before after : parse.Input} {cp : parse.transaction
     (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) :
     StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
       NameKeysOK after.env ∧ ArenaExtends before.t.u.levels after.t.u.levels ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes := by
+      TermArenasExtend before.t.scope after.t.scope := by
   obtain ⟨_, flush, freeze, began, _⟩ := Layered.Check.input_checkpoint_frame call
   have frame := flush_success_frame arc mapErr mapErrOk store levels memo names.tables.flush flush
   obtain ⟨storeAt, wf, instAt, nodeCells, _, levelCells, _⟩ :=
@@ -762,7 +762,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
   obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
     finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
@@ -770,7 +770,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
   obtain ⟨rows, entryRows⟩ := ready.rows
   have table := entryRows.agree frame.env (.inr frame.cache)
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
-  have step : ImportTermsOK after.t ∧ ArenaExtends mid.t.scope.nodes after.t.scope.nodes ∧
+  have step : ImportTermsOK after.t ∧ TermArenasExtend mid.t.scope after.t.scope ∧
       ArenaExtends mid.t.u.levels after.t.u.levels ∧ ArenaExtends mid.t.scope.meta after.t.scope.meta := by
     cases pending with
     | Ok value =>
@@ -786,7 +786,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
       exact ⟨importedTerms, nodes, levels, metas⟩
   obtain ⟨terms, nodes, levels, metas⟩ := step
-  have keepsNodes : ArenaExtends before.t.scope.nodes mid.t.scope.nodes := fun k _ read => (frame.nodes k).trans read
+  have keepsNodes : TermArenasExtend before.t.scope mid.t.scope := fun k _ read => (frame.nodes k).trans read
   have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
   exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
     terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
@@ -796,7 +796,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
 private abbrev WriterBatchFrame (before input : parse.Input) : Prop := WriterEntryReady input ∧ input.views = before.views ∧
     (∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) ↔
       env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-    ArenaExtends before.t.scope.nodes input.t.scope.nodes ∧ ArenaExtends before.t.u.levels input.t.u.levels
+    TermArenasExtend before.t.scope input.t.scope ∧ ArenaExtends before.t.u.levels input.t.u.levels
 private theorem writer_batch_methods {before : parse.Input}
     (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
@@ -845,7 +845,7 @@ theorem WriterEntryReady.submit {before after : parse.Input} {budget : Usize}
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨_, submit, _⟩ := writer_batch_methods (before := before) arc okFrame errFrame
   exact submit ⟨ready, rfl, fun _ _ => Iff.rfl, .refl _, .refl _⟩ call
@@ -863,7 +863,7 @@ theorem WriterEntryReady.flush {before after : parse.Input}
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨finish, submit, poison⟩ := writer_batch_methods (before := before) arc okFrame errFrame
   exact input_flush_preserves (WriterBatchFrame before) finish submit poison

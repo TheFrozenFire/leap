@@ -24,7 +24,7 @@ abbrev FastLinePost (inp inp' : parse.Input) (ctx : synthetic.Context) (rows : U
     inp' = { inp with t := tt, env := ev, exprs := xm, names := nm, views := { inp.views with read_copy_component := b } }) ∧
   StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
   NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' ∧
-  ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+  TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
   DeclsKept inp.env inp'.env ∧ NamesKeep inp.env inp'.env ∧ NamesGrow inp.env inp'.env ∧
   ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ inp'.env.name_map.flat = inp.env.name_map.flat
 
@@ -46,7 +46,7 @@ theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Te
     (hp : alloc.vec.Vec.push inp.exprs.dense e = ok d) :
     FastLinePost inp { inp with t := t', exprs := { inp.exprs with dense := d } } ctx rows := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ : t' = { inp.t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
-      ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
+      TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) e r := by
     rcases himp with himp | himp
     · exact terms_import_node_store_ok hok hr himp

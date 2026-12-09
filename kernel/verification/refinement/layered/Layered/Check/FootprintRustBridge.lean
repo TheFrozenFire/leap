@@ -204,7 +204,7 @@ private theorem staticWorld_decl_of_rows {t : term.Terms} {ev : env.Environment}
 
 private theorem footprint_pool_growth {a b : parse.Input} {rows rows'}
     (env : EnvOK a.t a.env a.context rows) (env' : EnvOK b.t b.env b.context rows')
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (levels : ArenaExtends a.t.u.levels b.t.u.levels)
+    (nodes : TermArenasExtend a.t.scope b.t.scope) (levels : ArenaExtends a.t.u.levels b.t.u.levels)
     (names : ArenaExtends a.env.names b.env.names) (keys : ArenaExtends a.env.name_keys b.env.name_keys)
     (keep : ∀ n d, rows n = some d → rows' n = some d) (stores : b.stores = a.stores)
     (gen : a.generations.val ≤ b.generations.val)
@@ -397,7 +397,7 @@ private theorem str_or_num_name_step_sound {S₁ S₂ : RustRawState} {rows : U3
   have htEq : S₂.inp.t = S₁.inp.t := by rw [hinp']
   have hctxEq : S₂.inp.context = S₁.inp.context := by rw [hinp']
   have hE2 : EnvOK S₂.inp.t S₂.inp.env S₂.inp.context rows := by rw [hctxEq]; exact hE'
-  have hxN : ArenaExtends S₁.inp.t.scope.nodes S₂.inp.t.scope.nodes := by rw [htEq]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend S₁.inp.t.scope S₂.inp.t.scope := by rw [htEq]; exact ArenaExtends.refl _
   have hxL : ArenaExtends S₁.inp.t.u.levels S₂.inp.t.u.levels := by rw [htEq]; exact ArenaExtends.refl _
   have hKm2 : GenKnownMatch S₂.toRawState.W S₂.g := by
     dsimp only [RustRawState.toRawState] at hKm1 ⊢
@@ -452,7 +452,7 @@ private theorem level_or_node_step_sound {S₁ S₂ : RustRawState} {rows : U32 
     (hinp' : S₂.inp = { S₁.inp with t := S₂.inp.t })
     (hok2 : StoreOK S₂.inp.t.u.levels S₂.inp.t.scope)
     (hlw2 : LevelArenaWF S₂.inp.t.u.levels) (hinst2 : InstOK S₂.inp.t)
-    (hxN : ArenaExtends S₁.inp.t.scope.nodes S₂.inp.t.scope.nodes)
+    (hxN : TermArenasExtend S₁.inp.t.scope S₂.inp.t.scope)
     (hxL : ArenaExtends S₁.inp.t.u.levels S₂.inp.t.u.levels)
     (hE' : EnvOK S₂.inp.t S₂.inp.env S₁.inp.context rows)
     (hg : S₂.g = S₁.g) (hResEq : S₂.resOcc = S₁.resOcc) :
@@ -1143,7 +1143,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
         obtain ⟨hinp', ht', hok2, hlw2, hinst2, hxL, _, hE'⟩ :=
           input_level_sound hInv₁.2.2.2.2.2.2.2.1 hInv₁.2.2.2.2.2.2.2.2.1
             hInv₁.2.2.2.2.2.2.2.2.2.1 hInv₁.2.2.2.2.2.2.2.2.2.2.2.2.1 hcall
-        have hxN : ArenaExtends S₁.inp.t.scope.nodes S₂.inp.t.scope.nodes := by rw [ht']; exact ArenaExtends.refl _
+        have hxN : TermArenasExtend S₁.inp.t.scope S₂.inp.t.scope := by rw [ht']; exact ArenaExtends.refl _
         obtain ⟨hMono, hInv₂⟩ := level_or_node_step_sound hInv₁ hinp' hok2 hlw2 hinst2 hxN hxL hE' hg hResEq
         exact ⟨hMono, rows₁, hInv₂⟩
       ⟨.snocFlagged prevRes.1 (fun _ => False) (fun _ _ h => h.elim)

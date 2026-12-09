@@ -206,7 +206,7 @@ private theorem walk_literal_names {a b nd} (tables : NameTablesOK a.env)
 
 private theorem walk_pending_literals {todo self out}
     (call : parse.Input.check_dependencies_loop_loop todo self = Result.ok out) (accepted : out.1 = .Ok ())
-    (wf : InMemoryArenaWF self.t.scope.nodes) (tables : NameTablesOK self.env)
+    (wf : TermStoreWF self.t.scope) (tables : NameTablesOK self.env)
     (ready : PendingLiterals self todo.val) {root} (marked : MarkedB self.dependencies root) :
     PendingLiterals out.2.1 List.nil ∧ MarkedB out.2.1.dependencies root := by
   let P := fun (a : parse.Input) (xs : List U32) => NameTablesOK a.env → PendingLiterals a xs →
@@ -258,7 +258,7 @@ private theorem literalAdmission_of_pending {inp : parse.Input} (ready : Pending
 theorem raw_literals_grow {a b : parse.Input}
     (plain : a.recording_deps = false) (plain' : b.recording_deps = false)
     (closed : DepClosed a) (closed' : DepClosed b) (lit : LiteralAdmission a)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (deps : b.dependencies = a.dependencies)
+    (nodes : TermArenasExtend a.t.scope b.t.scope) (deps : b.dependencies = a.dependencies)
     (flag : b.string_package = a.string_package)
     (spell : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
   have ready := pending_of_admission lit plain
@@ -289,7 +289,7 @@ private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dep
 
 /-- On a raw input the plain dependency walk checks newly reached literals and reuses the spelling receipts on the nodes it had already marked. -/
 theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
-    (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : InMemoryArenaWF a.t.scope.nodes)
+    (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : TermStoreWF a.t.scope)
     (closed : DepClosed a) (lit : LiteralAdmission a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by

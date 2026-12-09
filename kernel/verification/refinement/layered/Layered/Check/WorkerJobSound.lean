@@ -18,7 +18,7 @@ in a private worker extension therefore restrict to the original batch reader. -
 theorem DeclDerivesCert.restrict {parent child : term.Terms} {reader ctx known rows} {decl : env.Decl} {value : Option U32} {thm : Bool}
     (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
     (envOK : EnvOK parent reader ctx rows)
-    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes)
+    (nodes : TermArenasExtend parent.scope child.scope)
     (univs : ArenaExtends parent.u.levels child.u.levels)
     (typeBound : decl.ty.val < termLen parent.scope)
     (valueBound : ∀ v, value = some v → v.val < termLen parent.scope)
