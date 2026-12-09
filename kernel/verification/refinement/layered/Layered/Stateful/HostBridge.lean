@@ -1178,7 +1178,109 @@ theorem exprProjTeleOK_iff_projTeleOK {P : Model.Pred} {ν : Model.Renaming} {W 
     ExprProjTeleOK P.E (predBindingTable P ν g decodeName C hc.decodeInj)
       (nodesOfWorld W) e e' ↔
     Model.ProjTeleOK P.E P.ρ (t.rename ν) e' := by
-  sorry
+  induction ht generalizing n with
+  | bound h =>
+    constructor
+    · intro hp
+      cases hp with
+      | bound _ => exact .bound
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq; cases hq; exact .bound h
+  | free h =>
+    constructor
+    · intro hp
+      cases hp with
+      | free _ => exact .free
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq; cases hq; exact .free h
+  | sort h _ =>
+    constructor
+    · intro hp
+      cases hp with
+      | sort _ => exact .sort
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq; cases hq; exact .sort h
+  | const h _ _ =>
+    constructor
+    · intro hp
+      cases hp with
+      | const _ => exact .const
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro _; exact .const h
+  | natLit h =>
+    constructor
+    · intro hp
+      cases hp with
+      | natLit _ => exact .natLit
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro _; exact .natLit h
+  | strLit h =>
+    constructor
+    · intro hp
+      cases hp with
+      | strLit _ => exact .strLit
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro _; exact .strLit h
+  | app h _ _ ihf iha =>
+    constructor
+    · intro hp
+      cases hp with
+      | app h' hf ha => cases node_eq h h'; exact .app ((ihf (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hf) ((iha (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp ha)
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq
+      cases hq with
+      | app hf ha => exact .app h ((ihf (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hf) ((iha (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr ha)
+  | lam h _ _ ihd ihb =>
+    constructor
+    · intro hp
+      cases hp with
+      | lam h' hd hb => cases node_eq h h'; exact .lam ((ihd (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hd) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hb)
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq
+      cases hq with
+      | lam hd hb => exact .lam h ((ihd (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hd) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hb)
+  | pi h _ _ ihd ihb =>
+    constructor
+    · intro hp
+      cases hp with
+      | pi h' hd hb => cases node_eq h h'; exact .pi ((ihd (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hd) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hb)
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq
+      cases hq with
+      | pi hd hb => exact .pi h ((ihd (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hd) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hb)
+  | letE h _ _ _ iht ihv ihb =>
+    constructor
+    · intro hp
+      cases hp with
+      | letE h' htt hv hb =>
+        cases node_eq h h'
+        exact .letE ((iht (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp htt) ((ihv (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hv) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hb)
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq
+      cases hq with
+      | letE htt hv hb => exact .letE h ((iht (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr htt) ((ihv (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hv) ((ihb (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hb)
+  | proj h hdecN _ ihs =>
+    rename_i e0 owner nm idx s sT hsT
+    obtain ⟨r, hrC, hrn⟩ := hmentions nm (by simp [Model.Term.mentions])
+    have hdr : decodeName owner = some r.name := hrn ▸ hdecN
+    have hk : keepOfCone C decodeName _ = true := keepOfCone_eq_true_iff.mpr ⟨r, hrC, hdr⟩
+    have hco0 := predBindingTable_coord_eq (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj) hrC hdr
+    rw [hrn] at hco0
+    constructor
+    · intro hp
+      cases hp with
+      | proj h' hres hco hdec huniq hlt hf hs hprop =>
+        cases node_eq h h'
+        simp only [predBindingTable, hk, ↓reduceIte] at hres
+        cases hres
+        rw [hco0] at hco
+        exact .proj hco hdec huniq hlt hf ((ihs (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mp hs) hprop
+      | _ => exact absurd (node_eq h ‹_›) (by simp)
+    · intro hq
+      cases hq with
+      | proj hco hdec huniq hlt hf hs hprop =>
+        refine .proj h (by simp [predBindingTable, hk]) (hco0.trans hco) hdec huniq hlt hf
+          ((ihs (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hs) hprop
 
 /-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
 `predLogicalWorld` for every row `r ∈ C`. -/
