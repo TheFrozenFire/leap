@@ -4283,8 +4283,21 @@ impl<'a> Engine<'a> {
         }
         let outer = self.reading_open;
         self.reading_open = outer + u32::from(open);
+        // Conversion reads an open operation's arguments under a probe's budget, as lazy delta reduction would rather
+        // unfold the operation than normalize its arguments: an argument whose reading exhausts it is no numeral here.
+        let probed = open && !whnf && self.probe.is_none();
+        if probed {
+            self.probe = Some(PROBE_BUDGET);
+        }
         let operands = self.native_operands(op, n, arg0, arg1, whnf);
         self.reading_open = outer;
+        if probed {
+            self.probe = None;
+            if std::mem::take(&mut self.aborted) {
+                self.failure = None;
+                return Ok(None);
+            }
+        }
         let Some((a, b)) = operands? else {
             return Ok(None);
         };
