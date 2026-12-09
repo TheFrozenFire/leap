@@ -1291,6 +1291,18 @@ theorem traceInv_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Na
   · exact ⟨chain', modelEventSim_inv hinv hsim, standardQuots_step hsq hsim, hc', hs',
       fun hn => absurd hrb hn⟩
 
+/-- The transcript pass after one more event. -/
+theorem acceptedState_succ {tr : Transcript} {ms : Nat → InputId → Meaning} {iid : InputId}
+    {i : Nat} {ev : Event} (h : tr[i]? = some ev) :
+    acceptedState (tr.take (i + 1)) ms iid =
+      stepAccepted ms iid i ev (acceptedState (tr.take i) ms iid) := by
+  have hi : i < tr.length := (List.getElem?_eq_some_iff.mp h).1
+  have htake : tr.take (i + 1) = tr.take i ++ [ev] := by rw [List.take_add_one, h]; rfl
+  have hlen : (tr.take i).length = i := by simp only [List.length_take]; omega
+  unfold acceptedState
+  rw [htake, List.zipIdx_append, List.foldl_append, hlen]
+  simp
+
 /-- Core trace simulation (`stateful-layer-end.md` §2.2): given a per-event model trace satisfying
 `ModelEventSim` from `K.init`, produces `chain` satisfying `TraceInv` at every prefix `i ≤ tr.length`,
 together with no-rollback monotonicity of `chain` and prefix preservation of settled entries.
@@ -1310,7 +1322,103 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
         m₀ ≤ m ∧
         (k i₀ iid).entries.take m₀ = (k i iid).entries.take m₀ ∧
         (chain i₀ iid)[m₀]? = (chain i iid)[m₀]?) := by
-  sorry
+  classical
+  let Good : Nat → InputId → List Pred → List Pred → Prop := fun j iid c c' =>
+    PredChain (k (j + 1) iid).entries c' ∧
+      ((¬ ∃ tid, tr[j]? = some ⟨.rollbackCp iid tid, .Ok ()⟩) → c'.take c.length = c)
+  let next : Nat → InputId → List Pred → List Pred := fun j iid c =>
+    if h : ∃ c', Good j iid c c' then Classical.choose h else c
+  let chain : Nat → InputId → List Pred := fun i iid =>
+    Nat.rec (motive := fun _ => List Pred) [Pred.seed] (fun j c => next j iid c) i
+  have hchainS : ∀ j iid, chain (j + 1) iid = next j iid (chain j iid) := fun _ _ => rfl
+  -- one step of the construction, from `TraceInv` at `j`
+  have hstepGood : ∀ j iid, j < tr.length → TraceInv tr ms k tids chain j iid →
+      Good j iid (chain j iid) (chain (j + 1) iid) := by
+    intro j iid hj hti
+    obtain ⟨hinv, -, hc, hsync⟩ := hti
+    have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hj
+    have hsim := hstep j tr[j] iid hev
+    have hGood : ∃ c', Good j iid (chain j iid) c' := by
+      rcases traceInv_step_strong hinv hc hsync hsim with
+        ⟨c', hc', -, -, -, htk⟩ | ⟨⟨tid, hrb⟩, c', hc', -⟩
+      · exact ⟨c', hc', fun _ => htk⟩
+      · exact ⟨c', hc', fun hn => absurd ⟨tid, by rw [hev, hrb]⟩ hn⟩
+    rw [hchainS]
+    simp only [next, hGood, ↓reduceDIte]
+    exact Classical.choose_spec hGood
+  have hTI : ∀ i, i ≤ tr.length → ∀ iid, TraceInv tr ms k tids chain i iid := by
+    intro i
+    induction i with
+    | zero =>
+      intro _ iid
+      obtain ⟨hk0, ht0⟩ := hinit iid
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · rw [hk0]; exact inv_init
+      · rw [hk0]; exact standardQuots_init
+      · rw [hk0]; exact predChain_init
+      · rw [hk0, ht0]; exact acceptedSync_init
+    | succ j ih =>
+      intro hj iid
+      have hjl : j < tr.length := hj
+      have hti := ih (by omega) iid
+      obtain ⟨hinv, hsq, hc, hsync⟩ := hti
+      have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hjl
+      have hsim := hstep j tr[j] iid hev
+      refine ⟨modelEventSim_inv hinv hsim, standardQuots_step hsq hsim,
+        (hstepGood j iid hjl ⟨hinv, hsq, hc, hsync⟩).1, ?_⟩
+      rw [acceptedState_succ hev]
+      rcases traceInv_step_strong hinv hc hsync hsim with ⟨_, -, hs', -⟩ | ⟨-, _, -, hs'⟩
+      · exact hs'
+      · exact hs'
+  refine ⟨chain, hTI, ?_⟩
+  intro i₀ i iid hle hi hnr
+  have key : ∀ i, i₀ ≤ i → i ≤ tr.length → NoRollbackBetween tr iid i₀ i →
+      settledCount (acceptedState (tr.take i₀) ms iid).decls ≤
+        settledCount (acceptedState (tr.take i) ms iid).decls ∧
+      (k i₀ iid).entries.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) =
+        (k i iid).entries.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) ∧
+      (chain i iid).take (chain i₀ iid).length = chain i₀ iid := by
+    intro i hle
+    induction i, hle using Nat.le_induction with
+    | base => intro _ _; exact ⟨le_rfl, rfl, List.take_length⟩
+    | succ j hle ih =>
+      intro hj hnr
+      have hjl : j < tr.length := by omega
+      obtain ⟨h1, h2, h3⟩ := ih (by omega) (fun kk ev hk1 hk2 => hnr kk ev hk1 (by omega))
+      have hti := hTI j (by omega) iid
+      obtain ⟨hinv, hsq, hc, hsync⟩ := hti
+      have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hjl
+      have hsim := hstep j tr[j] iid hev
+      have hnot : ¬ ∃ tid, tr[j] = ⟨.rollbackCp iid tid, .Ok ()⟩ := by
+        rintro ⟨tid, htid⟩
+        exact hnr j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
+      have htk := (hstepGood j iid hjl ⟨hinv, hsq, hc, hsync⟩).2 fun ⟨tid, h⟩ =>
+        hnot ⟨tid, Option.some.inj (hev.symm.trans h)⟩
+      have hlen : (chain i₀ iid).length ≤ (chain j iid).length := by
+        have := congrArg List.length h3
+        simp only [List.length_take] at this
+        omega
+      rcases traceInv_step_strong hinv hc hsync hsim with ⟨_, -, -, hle', htake', -⟩ | ⟨hrb, -⟩
+      · rw [acceptedState_succ hev]
+        refine ⟨h1.trans hle', ?_, ?_⟩
+        · have hcut : ∀ l : List Entry,
+              l.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) =
+                (l.take (settledCount (acceptedState (tr.take j) ms iid).decls)).take
+                  (settledCount (acceptedState (tr.take i₀) ms iid).decls) := by
+            intro l; rw [List.take_take, Nat.min_eq_left h1]
+          rw [h2, hcut (k j iid).entries, htake', ← hcut]
+        · calc (chain (j + 1) iid).take (chain i₀ iid).length
+              = ((chain (j + 1) iid).take (chain j iid).length).take (chain i₀ iid).length := by
+                rw [List.take_take, Nat.min_eq_left hlen]
+            _ = chain i₀ iid := by rw [htk, h3]
+      · exact absurd hrb hnot
+  obtain ⟨h1, h2, h3⟩ := key i hle hi hnr
+  refine ⟨h1, h2, ?_⟩
+  have hm₀ : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i₀ iid).length := by
+    obtain ⟨-, -, hc, hsync⟩ := hTI i₀ (hle.trans hi) iid
+    rw [hc.lenEq]; exact Nat.lt_succ_of_le hsync.settledLeChecked
+  rw [← h3, List.getElem?_take]
+  simp [hm₀]
 
 /-- From `TraceInv` and no-rollback monotonicity, assemble `envAt` satisfying `EnvWF`, `Realizes`,
 clause 4 per-part `Consistent` (via `consistent_of_part`), and no-rollback `EnvExtends`.
@@ -1336,6 +1444,42 @@ theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
         i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
         EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
           (envAt i hi iid).2.1 (envAt i hi iid).2.2) := by
-  sorry
+  obtain ⟨chain, hTI, hmono⟩ := trace_sim_core tr ms k tids hinit hstep
+  have hbound : ∀ i, i ≤ tr.length → ∀ iid,
+      settledCount (acceptedState (tr.take i) ms iid).decls < (chain i iid).length := by
+    intro i hi iid
+    obtain ⟨-, -, hc, hs⟩ := hTI i hi iid
+    rw [hc.lenEq]; exact Nat.lt_succ_of_le hs.settledLeChecked
+  let P : (i : Nat) → i ≤ tr.length → InputId → Pred := fun i hi iid =>
+    (chain i iid)[settledCount (acceptedState (tr.take i) ms iid).decls]'(hbound i hi iid)
+  refine ⟨fun i hi iid => ⟨(P i hi iid).ζ, (P i hi iid).E, Roles.ofModel (P i hi iid).ρ⟩, ?_, ?_⟩
+  · intro i hi iid
+    obtain ⟨hinv, hsq, hc, hs⟩ := hTI i hi iid
+    have hacc : accepted (tr.take i) ms iid =
+        ((k i iid).entries.take (settledCount (acceptedState (tr.take i) ms iid).decls)).map
+          (·.decl) := hs.accepted_eq
+    refine ⟨(P i hi iid).wf, ?_, ?_⟩
+    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (accepted (tr.take i) ms iid)
+      rw [hacc]
+      exact hc.realizesAt _ (hbound i hi iid)
+    · intro ds' hsub hdep hax
+      rw [hacc] at hsub hdep
+      refine consistent_of_part (inv_take (inv_entries hinv) _)
+        (fun e he => hsq e (List.mem_of_mem_take he)) (fun e he => ?_) hsub hdep hax
+      rw [← checkedPrefix_take hs.settledLeChecked] at he
+      exact pred_of_mem_takeWhile he
+  · intro i₀ i hi₀ hi iid hle hnr
+    obtain ⟨h1, -, h3⟩ := hmono i₀ i iid hle hi hnr
+    obtain ⟨-, -, hc, -⟩ := hTI i hi iid
+    have hm₀i : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i iid).length :=
+      lt_of_le_of_lt h1 (hbound i hi iid)
+    have heq : P i₀ hi₀ iid =
+        (chain i iid)[settledCount (acceptedState (tr.take i₀) ms iid).decls]'hm₀i := by
+      rw [List.getElem?_eq_getElem (hbound i₀ hi₀ iid), List.getElem?_eq_getElem hm₀i] at h3
+      exact Option.some.inj h3
+    change EnvExtends (P i₀ hi₀ iid).E (Roles.ofModel (P i₀ hi₀ iid).ρ)
+      (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
+    rw [heq]
+    exact hc.extends_le h1 (hbound i hi iid)
 
 end Leap.Statement
