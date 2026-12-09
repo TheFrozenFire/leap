@@ -18,12 +18,14 @@ namespace Layered.Stateful
 
 /-- The level arena of a packed input is well formed. -/
 theorem RepPacked.levelsWF {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepPacked s rows) :
-    ArenaWF s.t.u.levels := by
-  sorry
+    ArenaWF s.t.u.levels where
+  cells i hi := Option.isSome_iff_exists.mp (h.terms.levelsOK i hi)
+  past _ hi := Leap.Refinement.Terms.arenaCell_past h.levelsBase hi
+  base := h.levelsBase
 
 /-- The name map of a packed input answers every lookup. -/
 theorem RepPacked.nameMapTotal {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepPacked s rows) :
-    NameMapTotal s.env := by
-  sorry
+    NameMapTotal s.env :=
+  h.nameMapFlat.total
 
 end Layered.Stateful
