@@ -6083,16 +6083,17 @@ impl<'a> Engine<'a> {
     }
 
     /// Compare the spines of two equally headed terms before deciding to
-    /// unfold them, each pair of arguments under its own step budget: true
-    /// only when every pair is decided equal. Inside a probe, the spines are
-    /// compared under the probe's remaining budget.
-    fn probe_spines(&mut self, x: V, y: V) -> Result<bool> {
+    /// unfold them, each pair of arguments under its own step budget: `true`
+    /// when every pair is decided equal, `false` when a pair is decided
+    /// different, `None` when a pair exhausted its budget. Inside a probe, the
+    /// spines are compared under the probe's remaining budget.
+    fn probe_spines(&mut self, x: V, y: V) -> Result<Option<bool>> {
         if self.probe.is_some() {
-            return self.conv_spines(x, y);
+            return self.conv_spines(x, y).map(Some);
         }
         let ((_, sx), (_, sy)) = (self.view().spine(x), self.view().spine(y));
         if sx == sy {
-            return Ok(true);
+            return Ok(Some(true));
         }
         let (ax, lenx) = {
             let s = self.s.spines[sx as usize];
@@ -6103,7 +6104,7 @@ impl<'a> Engine<'a> {
             (s.start as usize, s.len as usize)
         };
         if lenx != leny {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let ignorable = match self.view().val(x) {
             Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
@@ -6129,10 +6130,10 @@ impl<'a> Engine<'a> {
                 continue;
             }
             if !r? {
-                return Ok(false);
+                return Ok(Some(false));
             }
         }
-        Ok(decided)
+        Ok(decided.then_some(true))
     }
 
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
@@ -6156,11 +6157,17 @@ impl<'a> Engine<'a> {
         let same = self.same_head(x, y);
         let rank = self.view().delta_rank(x).0;
         let mut budget = PROBE_BUDGET;
-        if same
-            && rank > 0
-            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
-        {
-            return Ok(Step::Done(true));
+        if same && rank > 0 {
+            if self.congruent(x, y, &mut budget)? {
+                return Ok(Step::Done(true));
+            }
+            match self.probe_spines(x, y)? {
+                Some(true) => return Ok(Step::Done(true)),
+                // Arguments the probes left undecided are compared in full, as stock's lazy delta compares them:
+                // unfolding instead can take as many steps as a numeral argument (`x + k` against `y + k`).
+                None if self.conv_spines(x, y)? => return Ok(Step::Done(true)),
+                _ => {}
+            }
         }
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
