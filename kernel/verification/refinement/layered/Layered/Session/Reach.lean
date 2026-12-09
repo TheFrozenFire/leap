@@ -179,6 +179,8 @@ structure JobSlot where
   q : SubmittedRecord
   job : parse.Job
 
+def viewPhysicalSignature (d : env.Decl) : SignatureView U32 := ⟨d.«name», d.params.val, d.ty⟩
+
 structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) (rows : U32 → Option env.Decl)
     (s : JobSlot) : Prop where
   slot : Q[s.idx]? = some s.q
@@ -186,6 +188,8 @@ structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) 
   row : s.q.rows.rows = [(s.job.decl.«name», s.job.decl)] ∧ rows s.job.decl.«name» = some s.job.decl
   safe : s.job.decl.unsafe_ = false ∧ s.job.decl.«partial» = false
   params : s.job.decl.params.val.Nodup
+  /-- `Input::install` validated the job's name against its record before queueing it. -/
+  «name» : ConstNameOK index (qv s.q) (viewPhysicalSignature s.job.decl)
   body : (s.job.value, s.job.theorem) = jobBody s.q.captured.decl
   dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
   known : KnownResolutions inp.env s.job.context s.job.context.known
@@ -212,8 +216,6 @@ structure JoinedJob extends JobSlot where
   g : GenContextC
   capture : CapturedArenas
 
-def viewPhysicalSignature (d : env.Decl) : SignatureView U32 := ⟨d.«name», d.params.val, d.ty⟩
-
 structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) : Prop where
   world : j.Wp = staticWorld j.t j.ev j.job.context j.job.context.known
   captured : j.capture = captureCheck j.t j.ev
@@ -221,7 +223,6 @@ structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) :
   env : ∃ rows, EnvOK j.t j.ev j.job.context rows
   display : FlushNameTablesOK j.ev
   known : KnownResolutions j.ev j.job.context j.job.context.known
-  validated : ∃ t₀ t₁, builtins.validate t₀ j.ev j.job.context j.job.decl = Result.ok (.Ok (), t₁)
   «name» : ConstNameOK index (qv j.q) (viewPhysicalSignature j.job.decl)
   cert : DeclDerivesCert j.Wp j.job.decl j.job.value j.job.theorem
   ready : Ready (v (H.appendSubmitted (Q.take j.idx))) j.capture j.Wp j.g
