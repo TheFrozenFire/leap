@@ -147,14 +147,12 @@ def constEntryType {ζ : Sigs} {ck : ConstKind} {nl : Nat} :
 Proof idea: unfold `RoleCoord.entryIndex` and `Head.position`. -/
 theorem roleCoord_entryIndex_const_here {ζ : Sigs} {ck : ConstKind} {nl : Nat} :
     (RoleCoord.const ck nl (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl))).entryIndex =
-      ζ.length := by
-  sorry
+      ζ.length := rfl
 
 /-- The entry index of a freshly pushed `.quotTy` head `.here` equals the previous signature length.
 Proof idea: unfold `RoleCoord.entryIndex` and `Head.position`. -/
 theorem roleCoord_entryIndex_quotTy_here {ζ : Sigs} :
-    (RoleCoord.quotTy (Head.here : Head (ζ.snoc .quot) .quot)).entryIndex = ζ.length := by
-  sorry
+    (RoleCoord.quotTy (Head.here : Head (ζ.snoc .quot) .quot)).entryIndex = ζ.length := rfl
 
 /-- `ownLevels ℓ` has length `ℓ` and evaluates to `Level.param` at every index.
 Proof idea: `List.length_map`, `List.length_finRange`, and `List.getElem_map`. -/
@@ -172,7 +170,11 @@ theorem snocConst_head_here {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv 
     (hfresh : ρ.coord nm = none) :
     (Roles.ofModel (ρ.snocConst entry nm hfresh)).head nm (ownLevels nl) =
       some (.const .here Level.param) := by
-  sorry
+  have hl : listToFinFun (ownLevels nl) nl = some Level.param := by
+    unfold listToFinFun
+    simp only [(ownLevels_spec nl).1, ↓reduceDIte]
+    exact congrArg some (ownLevels_spec nl).2
+  simp [Roles.head, Roles.ofModel, Model.Roles.snocConst, Roles.denote, hl]
 
 /-- Typing of `.const .here Level.param` in `E.snoc entry` when `entry` has type `constEntryType entry`.
 Proof idea: `Defeq.constDF` at `Level.param` + `Expr.instL_param`. -/
@@ -182,7 +184,14 @@ theorem snocConst_hasType_here {ζ : Sigs} {E : Env ζ} {ck : ConstKind} {nl : N
     (E.snoc entry)[.nil] ⊢
       (.const (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl)) Level.param) :
         (constEntryType entry).map (.step .refl) := by
-  sorry
+  obtain ⟨u, hty⟩ := (hwf.constEntryWF
+    (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl))).constType (Γ := .nil) Level.param
+  have h := DefeqR.constDF hty
+  have heq : ((E.snoc entry).get (Head.here : Head (ζ.snoc (.const ck nl)) (.const ck nl))).constType{
+      (Level.param : Param nl → Level nl)}.wkClosed (n := 0) = (constEntryType entry).map (.step .refl) := by
+    cases entry <;> simp [Env.get, Entry.map, Entry.constType, constEntryType, Expr.wkClosed]
+  rw [heq] at h
+  exact h
 
 /-- Unfolding (δ-conversion) of `.const .here Level.param` for a freshly added `.def` entry.
 Proof idea: `Defeq.delta` at `Level.param` + `Expr.instL_param`. -/
@@ -191,7 +200,12 @@ theorem snocConst_delta_here {ζ : Sigs} {E : Env ζ} {nl : Nat}
     (E.snoc (.def A v))[.nil] ⊢
       (.const (Head.here : Head (ζ.snoc (.const .def nl)) (.const .def nl)) Level.param) ≡
         v.map (.step .refl) : A.map (.step .refl) := by
-  sorry
+  obtain ⟨u, hty⟩ := (hwf.constEntryWF
+    (Head.here : Head (ζ.snoc (.const .def nl)) (.const .def nl))).constType (Γ := .nil) Level.param
+  have hval := (hwf.constEntryWF
+    (Head.here : Head (ζ.snoc (.const .def nl)) (.const .def nl))).defValue (Γ := .nil) Level.param
+  have h := DefeqR.delta hty hval
+  simpa [Env.get, Entry.map, Entry.constType, Entry.defValue, Expr.wkClosed] using h
 
 /-- `Declared` for a freshly added safe constant entry from `ConstCheckEv`.
 Proof idea: transport `ev.tyOk` and `ev.valOk` via `typedReads_iff_model` + `TypedReads.map_nil`;
@@ -212,7 +226,29 @@ theorem declared_snocConst (P : Pred) {ck : ConstKind} {sig : Signature}
             Level.param) ≡ v.map (.step .refl) : ev.A.map (.step .refl))) :
     Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) sig
       (valTree.map (·, unfolds)) isThm := by
-  sorry
+  have hext : Model.Roles.Extends (Roles.ofModel P.ρ).toModel
+      (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)).toModel (Env.Prefix.step .refl) :=
+    Model.Roles.snocConst_extends P.ρ entry sig.name hfresh
+  have tyR : TypedReads P.E (Roles.ofModel P.ρ) sig.params .nil sig.type ev.A (.sort ev.u) :=
+    (typedReads_iff_model ev.hnd).mpr ev.tyOk
+  have tyR' := TypedReads.map_nil hext hwf ev.hnd tyR
+  refine ⟨ev.hnd, ev.A.map (.step .refl), .const .here Level.param, ev.u, ?_,
+    ev.prop, snocConst_head_here _ _ _ _, ?_, ?_⟩
+  · convert tyR' using 1
+    all_goals first | rfl | simp
+  · have h := snocConst_hasType_here entry hwf
+    rw [hty] at h
+    exact h
+  · intro v unf hv
+    obtain ⟨vT, hvt, hpair⟩ := Option.map_eq_some_iff.mp hv
+    simp only [Prod.mk.injEq] at hpair
+    obtain ⟨rfl, rfl⟩ := hpair
+    cases hunf : unfolds
+    · obtain ⟨w₀, hw₀⟩ := ev.valOk vT hvt
+      exact ⟨w₀.map _, TypedReads.map_nil hext hwf ev.hnd ((typedReads_iff_model ev.hnd).mpr hw₀),
+        fun h => by cases h⟩
+    · obtain ⟨-, v', hv', hdq⟩ := hdef vT hvt hunf
+      exact ⟨v'.map _, TypedReads.map_nil hext hwf ev.hnd hv', fun _ => hdq⟩
 
 /-- Common 7-field `Realizes` step for any single safe constant (`axiom`, `definition`, `theorem`,
 `opaque`) pushed onto `P` via `Roles.snocConst`.
@@ -237,7 +273,109 @@ theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : C
     (hkind : KindOK (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) d)
     (hax : ∀ (hck : ck = .axiom), d = .axiom sig false) :
     Realizes (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) (ds ++ [d]) := by
-  sorry
+  have hext : EnvExtends P.E (Roles.ofModel P.ρ) (P.E.snoc entry)
+      (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) :=
+    EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ entry sig.name hfresh)
+  have hcoord : ∀ n, (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)).coord n =
+      if n = sig.name then some (.const ck sig.params.length .here)
+      else (P.ρ.coord n).map (RoleCoord.map (.step .refl)) := fun _ => rfl
+  have hfilt : (ds ++ [d]).filter Decl.addsEntry = ds.filter Decl.addsEntry ++ [d] := by
+    simp [List.filter_append, hadds]
+  have hsafeOf : ∀ d', Decl.addsEntry d' = true → Decl.safe d' = true := by
+    intro d' h
+    cases d' with
+    | quotient sig qk => rfl
+    | _ => simpa [Decl.addsEntry] using h
+  -- a safe earlier declaration's names are bound in `P.ρ`, hence differ from the fresh `sig.name`
+  have hbound : ∀ d' ∈ ds, Decl.safe d' = true → ∀ s ∈ Decl.sigs d', ∃ rc, P.ρ.coord s.name = some rc := by
+    intro d' hd' hs s hss
+    obtain ⟨-, -, h, -, -, -, hh, -⟩ := hreal.declared d' hd' hs s hss
+    simp only [Roles.head, Roles.ofModel] at hh
+    cases hc : P.ρ.coord s.name with
+    | none => rw [hc] at hh; simp at hh
+    | some rc => exact ⟨rc, rfl⟩
+  have hne : ∀ d' ∈ ds, Decl.safe d' = true → ∀ s ∈ Decl.sigs d', s.name ≠ sig.name := by
+    intro d' hd' hs s hss heq
+    obtain ⟨rc, hrc⟩ := hbound d' hd' hs s hss
+    rw [heq, hfresh] at hrc
+    cases hrc
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro d' hd' hs s hss
+    rcases List.mem_append.mp hd' with h | h
+    · exact Declared.map hext hwf (hreal.declared d' h hs s hss)
+    · simp only [List.mem_singleton] at h
+      subst h
+      rw [hsigs] at hss
+      simp only [List.mem_singleton] at hss
+      subst hss
+      exact hdecl
+  · intro d' hd' hs
+    rcases List.mem_append.mp hd' with h | h
+    · exact KindOK.map hext (hreal.kinds d' h hs)
+    · simp only [List.mem_singleton] at h; subst h; exact hkind
+  · rw [hfilt, List.length_append, List.length_singleton]
+    have := hreal.count
+    simp only [Sigs.length]
+    omega
+  · intro i hi
+    revert hi
+    rw [hfilt]
+    intro hi s hss rc hrc
+    by_cases hlt : i < (ds.filter Decl.addsEntry).length
+    · rw [List.getElem_append_left hlt] at hss
+      have hmem := List.getElem_mem hlt
+      have hd' := List.mem_filter.mp hmem
+      have hsn := hne _ hd'.1 (hsafeOf _ hd'.2) s hss
+      rw [hcoord, if_neg hsn] at hrc
+      obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
+      rw [Layered.Check.roleCoord_entryIndex_map]
+      exact hreal.position i hlt s hss rc₀ hrc₀
+    · have hi' : i = (ds.filter Decl.addsEntry).length := by
+        simp only [List.length_append, List.length_singleton] at hi; omega
+      subst hi'
+      simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self,
+        List.getElem_cons_zero] at hss
+      rw [hsigs] at hss
+      simp only [List.mem_singleton] at hss
+      subst hss
+      rw [hcoord, if_pos rfl] at hrc
+      cases hrc
+      have := hreal.count
+      change P.ζ.length = _
+      omega
+  · intro n rc hrc
+    rw [hcoord] at hrc
+    by_cases hn : n = sig.name
+    · subst hn
+      exact Or.inl ⟨d, List.mem_append_right _ (List.mem_singleton_self _), hsafe,
+        by rw [hsigs]; simp⟩
+    · rw [if_neg hn] at hrc
+      obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
+      rcases hreal.named n rc₀ hrc₀ with ⟨d', hd', hs, hmem⟩ | ⟨ι, η, s, rfl⟩
+      · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
+      · exact Or.inr ⟨ι, η.map _, s, rfl⟩
+  · intro nl η
+    cases η with
+    | here =>
+      have hd := hax rfl
+      subst hd
+      refine ⟨sig, List.mem_append_right _ (List.mem_singleton_self _), ?_⟩
+      rw [hcoord, if_pos rfl]
+    | there η₀ =>
+      obtain ⟨s, hs, hc⟩ := hreal.axioms η₀
+      have hsn : s.name ≠ sig.name := hne _ hs rfl s (by simp [Decl.sigs])
+      refine ⟨s, List.mem_append_left _ hs, ?_⟩
+      rw [hcoord, if_neg hsn]
+      change P.ρ.coord s.name = _ at hc
+      rw [hc]
+      rfl
+  · intro d' hd' hs s hss
+    rcases List.mem_append.mp hd' with h | h
+    · rw [hcoord, if_neg (hfreshAll d' h hs s hss)]
+      have := hreal.outside d' h hs s hss
+      change P.ρ.coord s.name = none at this
+      rw [this]; rfl
+    · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
 
 /-- Any safe row `r ∈ P.rows` with `RowReadsT` (and no value requirement) satisfies `Declared`.
 Proof idea: unpack `RowReadsT`, upgrade `Reads` + typing to `TypedReads` via `Reads.coherent P.wf`,
@@ -246,7 +384,29 @@ theorem declared_of_rowReadsT_no_val (P : Pred) {sig : Signature} {r : Row}
     (hr : RowReadsT P.E P.ρ r)
     (hnm : r.name = sig.name) (hps : r.params = sig.params) (hty : r.type = sig.type) :
     Declared P.E (Roles.ofModel P.ρ) sig none false := by
-  sorry
+  obtain ⟨n, ps, ty⟩ := sig
+  simp only at hnm hps hty
+  subst hnm hps hty
+  obtain ⟨rc, hnd, ty₀, u, hc, hrd, -, htyp, hden, -⟩ := hr
+  have hrd' : Reads P.E (Roles.ofModel P.ρ) r.params .nil r.type ty₀ := (reads_iff_model hnd).mpr hrd
+  have hsub : ∀ e : Expr P.ζ r.params.length 0,
+      e.subst (LocalTele.nil : LocalTele P.ζ r.params.length 0 0).letSubst = e :=
+    fun e => Expr.subst_closed (n := 0) e _
+  obtain ⟨t, ht, htt⟩ := hden (ownLevels r.params.length) (ownLevels_spec _).1
+  have htt' : P.E[.nil] ⊢ t : ty₀ := by
+    have h := htt
+    simp only [(ownLevels_spec _).2, Expr.instL_param] at h
+    exact h
+  have hΓ : P.E[(LocalTele.nil : LocalTele P.ζ r.params.length 0 0).toCtx] ⊢ ok := Tele.Forall.nil
+  refine ⟨hnd, ty₀, t, u, ⟨hrd', by rw [hsub]; exact htyp, fun r' h2 => ?_⟩, by simp, ?_, htt',
+    by simp⟩
+  · exact Reads.coherent P.wf hnd hΓ hrd' h2 (by rw [hsub]; exact htyp)
+  · have hdeq : (Roles.ofModel P.ρ).denote rc (ownLevels r.params.length) =
+        P.ρ.denote rc (ownLevels r.params.length) := by
+      cases rc <;> rfl
+    simp only [Roles.head, Roles.ofModel, hc, Option.bind_some]
+    rw [← ht]
+    exact hdeq
 
 /-! ### Per-kind `Realizes` step theorems -/
 
