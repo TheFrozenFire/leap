@@ -1493,7 +1493,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
         || rt.host.exts.version_object(0), |states| states.clone().into_obj());
     let header = header(rt, module)?.into_obj();
-    let is_module = header.borrow().scalar_field::<u8>(7, 4) != 0;
+    let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
     let env = State::from(new_environment(rt, consts, exts, header)?);
     let initial = at_import_level(rt, module, is_module, env)?;
     rt.host.exts.envs.insert(module.0, initial.clone());
@@ -1653,11 +1653,19 @@ fn at_import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool, en
 fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: Obj) -> R<Obj> {
     let empty_phm = lean_rt::calls::phm_empty(rt, Erased, Erased, Ref::scalar(0), Ref::scalar(0))?;
     let diag = Obj::ctor(0, [empty_phm.erase()], 1);
-    // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, header; quotInit.
+    // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, extGens, trackedGen, header; quotInit.
     let ir_exts = Obj::external_word(K_IR_EXTS, 0);
     let modules = Obj::<lean_rt::containers::External<realize::Root>>::new(realize::Root::current(rt.host.exts.retired_objects.clone())).erase();
-    let mut kenv = Obj::ctor(0, [consts.clone(), diag, modules, exts, ir_exts, header], 1);
-    kenv.set_scalar_field::<u8>(6, 0, 1);
+    let num_tracked = if let Some(f) = rt.find_str("_private.Lean.Environment.0.Lean.EnvExtension.numTrackedExtsRef") {
+        let r = rt.call_objs(f, Vec::new())?;
+        let r = r.borrow().downcast::<lean_rt::view::StRef<lean_rt::view::Nat>>().map_err(Trap)?;
+        r.get_owned().borrow().to_machine::<usize>().unwrap_or(0)
+    } else {
+        0
+    };
+    let ext_gens = Obj::array((0..num_tracked).map(|_| Obj::scalar(0)));
+    let mut kenv = Obj::ctor(0, [consts.clone(), diag, modules, exts, ir_exts, ext_gens, Obj::scalar(0), header], 1);
+    kenv.set_scalar_field::<u8>(8, 0, 1);
     let kenv = kenv.borrow().downcast::<lean::KernelEnvironment>().map_err(Trap)?.to_owned();
     let mut env = lean_rt::calls::environment_of_kernel_env(rt, kenv)?;
     // `ofKernelEnv` leaves `asyncConstsMap` empty; this environment's collections are the module's constants.
@@ -1949,7 +1957,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         Some(h) => h.modules.len(),
         None => rt.host.im.modules().len(),
     };
-    let (mut modules, mut all, mut data) = (Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
+    let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
     let mut image_pos = FxHashMap::with_capacity_and_hasher(cap, Default::default());
     let mut build_pos = FxHashMap::default();
@@ -1990,6 +1998,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 if e.import_all {
                     all.push(imp.to_owned());
                 }
+                module_names.push(imp.field(0).field(0).to_owned());
                 modules.push(imp.to_owned());
                 srcs.push((src, e.has_data.then(|| OLeanLevel::declaration(e.import_all))));
                 if !e.has_data {
@@ -2029,6 +2038,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 by_native_module.insert(native, i);
                 let imp = imported_module_cached(rt, src, native, true, true, false, IrPhases::All, true);
                 all.push(imp.to_owned());
+                module_names.push(imp.field(0).field(0).to_owned());
                 modules.push(imp.to_owned());
                 srcs.push((src, Some(OLeanLevel::declaration(true))));
                 image_pos.insert(i, i);
@@ -2040,12 +2050,12 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
         }
     };
     let main = super::syntax::lean_name_owned(&mut rt.host, module).erase();
-    // `EnvironmentHeader`: mainModule, imports, regions, modules, moduleName2Idx, importAllModules, moduleData;
+    // `EnvironmentHeader`: mainModule, imports, regions, modules, moduleNames, moduleName2Idx, importAllModules, moduleData;
     // trustLevel and isModule.
     let array = |items: Vec<Obj>| Obj::array(items.into_iter());
-    let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), opaque(1).to_owned(), array(all), array(data)], 5);
-    h.set_scalar_field::<u32>(7, 0, 1);
-    h.set_scalar_field::<u8>(7, 4, is_module as u8);
+    let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), array(module_names), opaque(1).to_owned(), array(all), array(data)], 5);
+    h.set_scalar_field::<u32>(8, 0, 1);
+    h.set_scalar_field::<u8>(8, 4, is_module as u8);
     Ok(Imported { header: State::from(h), srcs, image_pos, build_pos, images_without_data, builds_without_data, by_native_module })
 }
 
@@ -2474,8 +2484,8 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
     Obj::ctor(tag, [val], 0)
 }
 
-/// An environment (borrowed), checked once ([`Env::of`]) to be an `Environment` (8 fields, a base of two kernel
-/// environments) or a `Kernel.Environment` (6 fields): what it holds is read through its kernel environment's view.
+/// An environment (borrowed), checked once ([`Env::of`]) to be an `Environment` (13 fields, a base of two kernel
+/// environments) or a `Kernel.Environment` (8 fields): what it holds is read through its kernel environment's view.
 #[derive(Clone, Copy)]
 pub(super) struct Env<'a> {
     env: Ref<'a>,
@@ -2490,12 +2500,12 @@ impl<'a> Env<'a> {
     #[inline(always)]
     pub(super) fn of(env: Ref<'a>) -> R<Self> {
         let shaped = |o: Ref<'_>, n: usize| !o.is_scalar() && o.tag() == 0 && o.num_objs() == n;
-        if shaped(env, 8) {
+        if shaped(env, 13) {
             let base = env.field(0);
-            if shaped(base, 2) && shaped(base.field(1), 6) && shaped(base.field(0), 6) {
+            if shaped(base, 2) && shaped(base.field(1), 8) && shaped(base.field(0), 8) {
                 return Ok(Env { env, kernel: base.field(0) });
             }
-        } else if shaped(env, 6) {
+        } else if shaped(env, 8) {
             return Ok(Env { env, kernel: env });
         }
         trap("an environment that is not an Environment object")
@@ -2550,7 +2560,10 @@ impl<'a> Env<'a> {
     pub(super) fn scope(self) -> usize { realize::scope_of(constants_data(self.constants())) }
     /// Whether it elaborates for export (`Environment.isExporting`); a kernel environment does not.
     #[inline(always)]
-    pub(super) fn exporting(self) -> bool { self.full() && self.env.scalar_field::<u8>(8, 0) != 0 }
+    pub(super) fn exporting(self) -> bool { self.full() && self.env.scalar_field::<u8>(13, 0) != 0 }
+    /// Whether it is recording dependencies (`Environment.isRecordingDeps`); a kernel environment does not.
+    #[inline(always)]
+    pub(super) fn is_recording_deps(self) -> bool { self.full() && self.env.scalar_field::<u8>(13, 1) != 0 }
 }
 
 /// The extension states of the checked kernel environment of `env` (borrowed), waiting for it.
@@ -2812,7 +2825,7 @@ fn replace_field(o: Ref<'_>, i: usize, value: Obj) -> Obj {
 /// `env` with its kernel environment updated; new constants come with the collections of `asyncConstsMap` they make,
 /// after those `env` had.
 fn with_env_kernel(exts: &mut Exts, owner: usize, env: Ref<'_>, update: impl FnOnce(Ref<'_>) -> Obj) -> Obj {
-    if env.num_objs() == 6 {
+    if env.num_objs() == 8 {
         return update(env);
     }
     let kenv0 = env.field(0).field(0);
@@ -3931,8 +3944,8 @@ pub(super) fn imported_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<
             // Import work, as Lean's `finalizeImport` builds the map.
             let map = import_work(rt, |rt| -> R<State> {
                 let header = header(rt, module)?;
-                // `EnvironmentHeader.moduleData`, its seventh field.
-                let data = header.ref_handle().field(6).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
+                // `EnvironmentHeader.moduleData`, its eighth field.
+                let data = header.ref_handle().field(7).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
                 Ok(State::from(lean_rt::calls::imported_constant_map(rt, data)?.erase()))
             })?;
             rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
@@ -4044,7 +4057,7 @@ impl Clone for Found {
 
 /// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
 pub(super) fn exporting(env: Ref<'_>) -> bool {
-    env.num_objs() == 8 && env.scalar_field::<u8>(8, 0) != 0
+    env.num_objs() == 13 && env.scalar_field::<u8>(13, 0) != 0
 }
 
 /// Constant `n` in the public environment (Lean's `addDecl` exports): absent when private, an axiom when its value is
@@ -9041,8 +9054,15 @@ fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: Obj, ext: Ref<'_>, s: Obj
     set_version(rt, exts.borrow(), ext, s)
 }
 
+/// Whether reading `env_ext : EnvExtension` while `env.isRecordingDeps` is set triggers Lean's `panicUnrecordedRead`.
+#[inline(always)]
+fn env_ext_unrecorded_disallowed(env_ext: Ref<'_>, gen_recorded: bool) -> bool {
+    // `EnvExtension`: field 5 is `genIdx? : Option Nat`, scalar `(6, 0)` is `logWrites : Bool`.
+    if !env_ext.field(5).is_scalar() { !gen_recorded } else { env_ext.scalar_field::<u8>(6, 0) == 0 }
+}
+
 fn get_state_unsafe_in<C: Core>(
-    rt: &mut Rt<H<C>>, has_sigma: bool, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj,
+    rt: &mut Rt<H<C>>, has_sigma: bool, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj, gen_recorded: u8,
 ) -> R<Obj> {
     let checked_env_ = Env::of(env.borrow())?;
 
@@ -9051,11 +9071,12 @@ fn get_state_unsafe_in<C: Core>(
     // Lean's lookup of an `async` extension's state for a declaration ends at the environment's own states unless an
     // asynchronous constant of its collection reports states of its own: none of those the engine makes does.
     let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(checked_env_);
-    if reported || lean_states(checked_env_.exts()) {
+    let unrecorded = checked_env_.is_recording_deps() && env_ext_unrecorded_disallowed(ext, gen_recorded != 0);
+    if reported || unrecorded || lean_states(checked_env_.exts()) {
         return if has_sigma {
-            rt.fallback_fn((Erased, inst, ext, env, async_mode, async_decl))
+            rt.fallback_fn((Erased, inst, ext, env, async_mode, async_decl, gen_recorded))
         } else {
-            rt.fallback_fn((inst, ext, env, async_mode, async_decl))
+            rt.fallback_fn((inst, ext, env, async_mode, async_decl, gen_recorded))
         };
     }
     let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
@@ -9065,17 +9086,17 @@ fn get_state_unsafe_in<C: Core>(
 }
 
 lean_rt::prim! {
-    /// `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
+    /// `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl) (genRecorded)`: the state in the
     /// environment's extension states, whatever the extension's async mode.
-    fn get_state_unsafe[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        get_state_unsafe_in(rt, true, inst, ext, env, async_mode, async_decl)
+    fn get_state_unsafe[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj, gen_recorded: u8) -> Obj {
+        get_state_unsafe_in(rt, true, inst, ext, env, async_mode, async_decl, gen_recorded)
     }
 }
 
 lean_rt::prim! {
-    /// `getStateUnsafe._redArg (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`.
-    fn get_state_unsafe_red_arg[C: Core](rt: H<C>, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        get_state_unsafe_in(rt, false, inst, ext, env, async_mode, async_decl)
+    /// `getStateUnsafe._redArg (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl) (genRecorded)`.
+    fn get_state_unsafe_red_arg[C: Core](rt: H<C>, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj, gen_recorded: u8) -> Obj {
+        get_state_unsafe_in(rt, false, inst, ext, env, async_mode, async_decl, gen_recorded)
     }
 }
 
@@ -9303,10 +9324,11 @@ fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, a
 }
 
 lean_rt::prim! {
-    fn persistent_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
+    fn persistent_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj, gen_recorded: u8) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        if !async_mode.is_scalar() || lean_states(checked_env.exts()) {
-            return rt.fallback_fn((inst, ext, env, async_mode, async_decl));
+        let unrecorded = checked_env.is_recording_deps() && env_ext_unrecorded_disallowed(ext.field(0), gen_recorded != 0);
+        if !async_mode.is_scalar() || unrecorded || lean_states(checked_env.exts()) {
+            return rt.fallback_fn((inst, ext, env, async_mode, async_decl, gen_recorded));
         }
         persistent_state_in(rt, ext, checked_env, async_mode)
     }
@@ -9344,7 +9366,8 @@ lean_rt::prim! {
     /// `SimplePersistentEnvExtension.getState._redArg`: the state.
     fn simple_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        if !async_mode.is_scalar() || lean_states(checked_env.exts()) {
+        let unrecorded = checked_env.is_recording_deps() && env_ext_unrecorded_disallowed(ext.field(0), false);
+        if !async_mode.is_scalar() || unrecorded || lean_states(checked_env.exts()) {
             return rt.fallback_fn((inst, ext, env, async_mode, async_decl));
         }
         simple_state_of(rt, ext, checked_env, async_mode)
@@ -9634,6 +9657,9 @@ fn local_decl_state_empty<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>
 
 /// `find?` of `name` in a local `NameMap` read by `map` from the extension's state, as an `Option`.
 fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, name: Ref<'_>, async_mode: Ref<'_>, map: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<Obj>> {
+    if env.is_recording_deps() && env_ext_unrecorded_disallowed(ext.field(0), false) {
+        return Ok(None);
+    }
     if local_decl_state_empty(rt, ext, env, async_mode)? {
         return Ok(Some(Obj::scalar(0)));
     }
@@ -9646,6 +9672,9 @@ fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, name: Ref<
 
 /// `contains` of `name` in a local `NameMap` or `NameSet` read by `set` from the extension's state.
 fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, name: Ref<'_>, async_mode: Ref<'_>, set: impl for<'s> FnOnce(Ref<'s>) -> Ref<'s>) -> R<Option<u64>> {
+    if env.is_recording_deps() && env_ext_unrecorded_disallowed(ext.field(0), false) {
+        return Ok(None);
+    }
     if local_decl_state_empty(rt, ext, env, async_mode)? {
         return Ok(Some(0));
     }
@@ -9772,17 +9801,17 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
-    fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
+    /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&)`.
+    fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let checked_env = Env::of(env.borrow())?;
         let checked = checked_env;
         let (env, name) = (env.borrow(), name.borrow());
-        let a = lean_rt::typed::Args::words((inst.borrow(), ext, env, name));
+        let a = lean_rt::typed::Args::words((inst.borrow(), ext, env, name, async_mode));
         Ok(kept_query::<_, u64>(rt, checked_env, 1, ext, name, 0, 0,
             |rt| imported_contains(rt, ext, checked_env, name, DeclarationKeys::SortedPairs), |rt| {
             match declaration_entry(rt, ext, checked_env, name, 0, DeclarationKeys::SortedPairs)? {
                 Lookup::Imported(found) => Ok(found.is_some() as u64),
-                Lookup::Local => match local_contains(rt, ext, checked, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
+                Lookup::Local => match local_contains(rt, ext, checked, name, async_mode, |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
                 Lookup::Lean => rt.fallback(&a),
             }
         })? as u8)
@@ -10823,7 +10852,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             return super::boundary::ex_error(rt, e);
         }
         let force = call.force_expose;
-        let exporting = state.with_value(rt, |st| st.env().scalar_field::<u8>(8, 0) != 0);
+        let exporting = state.with_value(rt, |st| st.env().scalar_field::<u8>(13, 0) != 0);
         let key = Obj::<lean::Name>::of_str("backward.privateInPublic");
         let private_in_public = super::options::bool_in(opts, key.borrow(), false);
         let export = super::LeanExport { exporting, force, private_in_public };
@@ -11366,7 +11395,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, parametric_attribute_get, Own::Borrow);
     }
     let specialized: &[(&str, Prim<H<C>>)] =
-        &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
+        &[("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
     for (n, f) in specialized {
         rt.over_specialized(n, *f, Own::Borrow);
     }
@@ -11543,7 +11572,7 @@ mod import_tests {
                             let (e0, e1, e2) = (Value::Obj(ext.clone()), Value::Obj(env.to_owned()), Value::Obj(name.clone().erase()));
                             let z = Value::Obj(Obj::scalar(0));
                             if !pair { vec![e0, e1, e2, z] }
-                            else if boolean { vec![z, e0, e1, e2] }
+                            else if boolean { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z] }
                             else { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z, Value::Scalar(level)] }
                         };
                         for level in 0..3 {

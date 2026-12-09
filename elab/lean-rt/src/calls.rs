@@ -93,10 +93,10 @@ pub fn instance_extension<H: Host>(rt: &mut Rt<H>) -> R<Obj<ScopedEnvExtension<M
     rt.call_stub(13, ())
 }
 
-/// `Lean.PersistentEnvExtension.getState._redArg`, of `Lean.PersistentEnvExtension.getState : {α β σ : Type} → [Inhabited σ] → (ext : Lean.PersistentEnvExtension α β σ) → Lean.Environment → optParam Lean.EnvExtension.AsyncMode ext.toEnvExtension.asyncMode → optParam Lean.Name Lean.Name.anonymous → σ`
+/// `Lean.PersistentEnvExtension.getState._redArg`, of `Lean.PersistentEnvExtension.getState : {α β σ : Type} → [Inhabited σ] → (ext : Lean.PersistentEnvExtension α β σ) → Lean.Environment → optParam Lean.EnvExtension.AsyncMode ext.toEnvExtension.asyncMode → optParam Lean.Name Lean.Name.anonymous → optParam Bool Bool.false → σ`
 #[inline(always)]
-pub fn pext_get_state<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, ext: Ref<'_, PersistentEnvExtension<Any, Any, Any>>, env: Obj<Any>, async_mode: Ref<'_, Any>, async_decl: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(14, (field0, ext, env, async_mode, async_decl, ))
+pub fn pext_get_state<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, ext: Ref<'_, PersistentEnvExtension<Any, Any, Any>>, env: Obj<Any>, async_mode: Ref<'_, Any>, async_decl: Obj<Name>, gen_recorded: bool) -> R<Obj<Any>> {
+    rt.call_stub(14, (field0, ext, env, async_mode, async_decl, gen_recorded, ))
 }
 
 /// `_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl : Lean.Environment → Lean.Name → Option Lean.IR.Decl`
@@ -2995,7 +2995,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.cachedAuxLemma", Sig { params: &[<Ref<'static, PhmNode<Any, Prod<Name, List<Name>>>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
     ("Leap.simpCallbackEnv", Sig { params: &[<Obj<MetaSimpConfig> as Param>::PASS, <Obj<Options> as Param>::PASS, <Ref<'static, Opt<Array<MetaSimpTheorems>>> as Param>::PASS, <Obj<Opt<Array<MetaSimpTheorems>>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Except<Str, Prod<Any, Prod<MetaSimpContext, Prod<Any, Prod<MetaContext, Prod<Any, Prod<CoreContext, Prod<Any, Prod<Array<MetaSimpTheorems>, Array<MetaSimpTheorems>>>>>>>>>>>> as Param>::PASS }),
     ("Lean.Meta.instanceExtension", Sig { params: &[], result: <Obj<ScopedEnvExtension<MetaInstanceEntry, MetaInstanceEntry, MetaInstances>> as Param>::PASS }),
-    ("Lean.PersistentEnvExtension.getState._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, PersistentEnvExtension<Any, Any, Any>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.PersistentEnvExtension.getState._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, PersistentEnvExtension<Any, Any, Any>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<IrDecl>> as Param>::PASS }),
     ("Leap.irUses", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<IrDecl> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Array<Any>>>> as Param>::PASS }),

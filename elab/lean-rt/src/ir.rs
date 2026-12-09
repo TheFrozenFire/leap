@@ -238,7 +238,7 @@ impl DeclHead {
     /// The `sorry` dependency recorded in `fdecl.info.sorryDep?`, if any.
     pub fn sorry_dep(&self) -> Option<String> {
         match self.decl()?.view() {
-            IrDeclView::Fdecl(x) => x.info().get().map(crate::name::to_string),
+            IrDeclView::Fdecl(x) => x.info().sorry_dep().get().map(crate::name::to_string),
             IrDeclView::Extern(_) => None,
         }
     }

@@ -210,25 +210,54 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
     if old.is_some_and(|o| o.same(new)) {
         return;
     }
-    let vs = new.vs();
-    let ovs = old.map(|o| o.vs());
-    if !ovs.is_some_and(|o| o.same(vs)) {
-        for v in vs.iter() {
-            if !ovs.is_some_and(|ovs| ovs.iter().any(|w| w.same(v))) {
-                out.push(v);
+    match new.view() {
+        lean::DiscrTrieView::Chain(nc) => {
+            let nk = TreeKey(nc.key());
+            let old_child = old.and_then(|o| match o.view() {
+                lean::DiscrTrieView::Chain(oc) => (TreeKey(oc.key()) == nk).then(|| oc.child()),
+                lean::DiscrTrieView::Node(on) => on.children().iter().find(|c| TreeKey(c.fst()) == nk).map(|c| c.snd()),
+            });
+            trie_added(old_child, nc.child(), out);
+        }
+        lean::DiscrTrieView::Node(nn) => {
+            let vs = nn.vs();
+            let ovs = old.and_then(|o| match o.view() {
+                lean::DiscrTrieView::Node(on) => Some(on.vs()),
+                lean::DiscrTrieView::Chain(_) => None,
+            });
+            if !ovs.is_some_and(|o| o.same(vs)) {
+                for v in vs.iter() {
+                    if !ovs.is_some_and(|ovs| ovs.iter().any(|w| w.same(v))) {
+                        out.push(v);
+                    }
+                }
+            }
+            let cs = nn.children();
+            if cs.is_empty() { return; }
+            match old.map(|o| o.view()) {
+                Some(lean::DiscrTrieView::Chain(oc)) => {
+                    let ok = TreeKey(oc.key());
+                    for c in cs.iter() {
+                        let oc_match = (TreeKey(c.fst()) == ok).then(|| oc.child());
+                        trie_added(oc_match, c.snd(), out);
+                    }
+                }
+                Some(lean::DiscrTrieView::Node(on)) => {
+                    let mut old_children = FxHashMap::default();
+                    for child in on.children().iter() {
+                        old_children.entry(TreeKey(child.fst())).or_insert(child.snd());
+                    }
+                    for c in cs.iter() {
+                        trie_added(old_children.get(&TreeKey(c.fst())).copied(), c.snd(), out);
+                    }
+                }
+                None => {
+                    for c in cs.iter() {
+                        trie_added(None, c.snd(), out);
+                    }
+                }
             }
         }
-    }
-    let cs = new.children();
-    if cs.is_empty() { return; }
-    let mut old_children = FxHashMap::default();
-    if let Some(old) = old {
-        for child in old.children().iter() {
-            old_children.entry(TreeKey(child.fst())).or_insert(child.snd());
-        }
-    }
-    for c in cs.iter() {
-        trie_added(old_children.get(&TreeKey(c.fst())).copied(), c.snd(), out);
     }
 }
 
@@ -920,8 +949,13 @@ fn trie_entries<'a, T>(root: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
     phm_all(root, &mut ts);
     let mut stack: Vec<Ref<'a, DiscrTrie<T>>> = ts.into_iter().map(|(_, t)| t).collect();
     while let Some(t) = stack.pop() {
-        out.extend(t.vs().iter());
-        stack.extend(t.children().iter().map(|c| c.snd()));
+        match t.view() {
+            lean::DiscrTrieView::Chain(c) => stack.push(c.child()),
+            lean::DiscrTrieView::Node(n) => {
+                out.extend(n.vs().iter());
+                stack.extend(n.children().iter().map(|c| c.snd()));
+            }
+        }
     }
 }
 
@@ -1936,7 +1970,7 @@ mod tests {
         Obj::<lean::DiscrKey>::const_(Obj::of_str(name), Obj::small(0))
     }
     fn trie(values: &[usize], children: Vec<Obj<lean_rt::view::Prod<lean::DiscrKey, DiscrTrie<Nat>>>>) -> Obj<DiscrTrie<Nat>> {
-        Obj::<DiscrTrie<Nat>>::new(Obj::array_of(values.iter().map(|&v| Obj::small(v))), Obj::array_of(children.into_iter()))
+        Obj::<DiscrTrie<Nat>>::node(Obj::array_of(values.iter().map(|&v| Obj::small(v))), Obj::array_of(children.into_iter()))
     }
     fn child(key: Obj<lean::DiscrKey>, trie: Obj<DiscrTrie<Nat>>) -> Obj<lean_rt::view::Prod<lean::DiscrKey, DiscrTrie<Nat>>> {
         Obj::pair(key, trie)

@@ -1075,7 +1075,6 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.currMacroScope,
-    diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
 
@@ -1526,7 +1525,7 @@ def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type
     | 0 => none
     | 1 => some m!"`{term}`"
     | _ => some m!"'{.ofConstName term.constName!}'"
-  Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
+  Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term? false
 
 def throwReflAssigned (goal : Expr) : MetaM Unit := goal.mvarId!.checkNotAssigned `refl
 
@@ -2353,8 +2352,11 @@ private unsafe def instanceLeafChanges (keys : Array DiscrTree.Key)
   if let (some before, some after) := (before, after) then
     if ptrAddrUnsafe before == ptrAddrUnsafe after then return changes
   let empty : DiscrTree.Trie InstanceEntry := .node #[] #[]
-  let .node oldValues oldChildren := before.getD empty
-  let .node values children := after.getD empty
+  let unpack : DiscrTree.Trie InstanceEntry → Array InstanceEntry × Array (DiscrTree.Key × DiscrTree.Trie InstanceEntry)
+    | .node vs cs => (vs, cs)
+    | .chain k c => (#[], #[(k, c)])
+  let (oldValues, oldChildren) := unpack (before.getD empty)
+  let (values, children) := unpack (after.getD empty)
   let mut changes := changes
   if (!oldValues.isEmpty || !values.isEmpty) && ptrAddrUnsafe oldValues != ptrAddrUnsafe values then
     changes := changes.push (keys.map keyToString, values.filterMap fun entry => do
@@ -3143,6 +3145,7 @@ unsafe def partialFixpointEntries (n : Name) (levelParams : Array Name) (type va
     type, value, declNames, declNameNonRec
     fixedParamPerms := { numFixed, perms, revDeps }
     fixpointType := kinds.map kind
+    fixEq? := none
   }
   return #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)]
 
@@ -3700,6 +3703,7 @@ unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × 
 partial def simpTrieValues (names₀ : PHashSet Origin) (t : DiscrTree.Trie SimpTheorem) (out : Array SimpTheorem) :
     Array SimpTheorem :=
   match t with
+  | .chain _ c => simpTrieValues names₀ c out
   | .node vs cs =>
     let out := vs.foldl (fun out v => if names₀.contains v.origin then out else out.push v) out
     cs.foldl (fun out (_, c) => simpTrieValues names₀ c out) out
@@ -3708,13 +3712,16 @@ partial def simpTrieValues (names₀ : PHashSet Origin) (t : DiscrTree.Trie Simp
 unsafe def simpTrieAdded (names₀ : PHashSet Origin) (t₀ t : DiscrTree.Trie SimpTheorem) (out : Array SimpTheorem) :
     Array SimpTheorem :=
   if ptrAddrUnsafe t₀ == ptrAddrUnsafe t then out else
-  match t₀, t with
-  | .node _ cs₀, .node vs cs =>
-    let out := vs.foldl (fun out v => if names₀.contains v.origin then out else out.push v) out
-    cs.foldl (init := out) fun out (k, c) =>
-      match cs₀.binSearch (k, default) (fun a b => a.1 < b.1) with
-      | some (_, c₀) => simpTrieAdded names₀ c₀ c out
-      | none => simpTrieValues names₀ c out
+  let unpack : DiscrTree.Trie SimpTheorem → Array SimpTheorem × Array (DiscrTree.Key × DiscrTree.Trie SimpTheorem)
+    | .node vs cs => (vs, cs)
+    | .chain k c => (#[], #[(k, c)])
+  let (_, cs₀) := unpack t₀
+  let (vs, cs) := unpack t
+  let out := vs.foldl (fun out v => if names₀.contains v.origin then out else out.push v) out
+  cs.foldl (init := out) fun out (k, c) =>
+    match cs₀.binSearch (k, default) (fun a b => a.1 < b.1) with
+    | some (_, c₀) => simpTrieAdded names₀ c₀ c out
+    | none => simpTrieValues names₀ c out
 
 /-- `simpTrieValues names₀` of each root trie of `n`, the root node of a discrimination tree whose earlier version has
 root tries `root₀` (sharing `n₀`'s nodes), visiting only the nodes `n` does not share with `n₀`, in `foldlM`'s order. -/
@@ -4613,7 +4620,7 @@ def freezeInfo (m : Option MetavarContext) : Elab.Info → Elab.Info
   | .ofDelabTermInfo i => .ofDelabTermInfo { i with
       toTermInfo := freezeTermInfo m i.toTermInfo, mkDocString? := freezeObject i.mkDocString? }
   | i@(.ofCommandInfo _) | i@(.ofOptionInfo _) | i@(.ofErrorNameInfo _) | i@(.ofFieldRedeclInfo _)
-  | i@(.ofChoiceInfo _) | i@(.ofDocInfo _) | i@(.ofDocElabInfo _) => i
+  | i@(.ofChoiceInfo _) | i@(.ofChoiceResolutionInfo _) | i@(.ofDocInfo _) | i@(.ofDocElabInfo _) => i
 
 def freezePartialContext (m : Option MetavarContext) : Elab.PartialContextInfo → Elab.PartialContextInfo
   | .commandCtx c => .commandCtx { c with mctx := frozenMCtx c.mctx }
@@ -4663,8 +4670,10 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
       try
-        Command.runLintersAsync stx (← frontendLintCommands.get)
+        Command.runLintersAsync stx
         Command.runStatefulLintersAsync stx
+        if Parser.isTerminalCommand stx then
+          Command.runModuleLintersAsync (← frontendLintCommands.get)
         getInfoState
       finally
         modifyInfoState fun _ => old

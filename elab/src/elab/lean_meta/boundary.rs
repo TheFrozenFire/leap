@@ -477,7 +477,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let view = engine.enter_view(exported);
     let config = engine.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold);
     let pending = engine.replace_postponed_levels(pending);
-    let diagnostics = m.cctx.diag();
+    let diagnostics = super::options::core_diag(m.cctx);
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
@@ -745,7 +745,7 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Ob
 /// inspected by weak-head normalization, so a saved context need not be imported.
 fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
     if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx()) { return Ok(None); }
-    if m.cctx.diag() { return Ok(None); }
+    if super::options::core_diag(m.cctx) { return Ok(None); }
     let mut head = term;
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
     let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
@@ -973,7 +973,7 @@ fn head_const_name<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Opti
 fn whnf_core_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<bool> {
     match e.view(rt)? {
         ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Const(_) => Ok(true),
-        ExprView::App(_) if !m.cctx.diag() => {
+        ExprView::App(_) if !super::options::core_diag(m.cctx) => {
             let Some(name) = head_const_name(rt, e)? else { return Ok(false) };
             let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name.borrow())? };
             let Some(info) = info else { return Ok(false) };
@@ -998,7 +998,7 @@ fn whnf_core_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: Me
 pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: super::metam::MetaArgs<'_>) -> R<bool> {
     match e.view(rt)? {
         ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => Ok(true),
-        ExprView::Const(_) | ExprView::App(_) if !m.core_ctx.diag() => {
+        ExprView::Const(_) | ExprView::App(_) if !super::options::core_diag(m.core_ctx) => {
             if m.ctx.custom_can_unfold_predicate().get().is_some() {
                 return Ok(false);
             }
