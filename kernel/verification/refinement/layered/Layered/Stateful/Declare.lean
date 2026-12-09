@@ -334,9 +334,9 @@ theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hcall : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (r = .Ok () →
-      eqTy = Model.expectedEqType eqNm [uNm] ∧
+      eqTy = Model.expectedEqType eqNm ([uNm]) ∧
       ∀ ctorU, eqCtorPs = [ctorU] →
-        eqCtorTy = Model.expectedEqReflType eqNm [ctorU]) := by
+        eqCtorTy = Model.expectedEqReflType eqNm ([ctorU])) := by
   sorry
 
 /-- Quotient helper 2 (`quotient.check_quotient_type`, `quotient.rs:287-340`): builds the canonical
