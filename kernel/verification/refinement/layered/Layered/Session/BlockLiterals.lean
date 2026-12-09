@@ -372,7 +372,7 @@ theorem install_metadata_lit {inp inp' : parse.Input} {inds : Slice inductive.In
 the checking store write no field the receipts read. -/
 theorem record_lit (vf : VerifierFrame) {s o : parse.Input} {R : U32 → Option env.Decl}
     (live : EnvOK s.t s.env synthetic.Context.LIVE R) (cache : CachedContextOK s) (closed : DeclsClosed s.t s.env)
-    (checks : HolderOK s.t s.env s.checks.verdict_known s.checks.native)
+    (checks : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2)
     (base : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2) (unpacked : s.env.name_map.flat = none)
     (idle : s.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
@@ -483,7 +483,7 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
     {inp out : parse.Input} {blk : declaration.InductiveBlock}
     {rows R : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE R) (cache : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2) (hl : LitInv inp)
     (h : inductive.add_typed inp blk = Result.ok (.Ok (), out)) : LitInv out := by
   unfold inductive.add_typed at h
@@ -501,7 +501,7 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
     exact record_lit vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)
       (by rw [he]; exact closed.of_cells (by rw [hsc]))
       (by
-        rw [he, show s.checks = inp.checks by rw [hs]]
+        rw [he, show s.package_verdicts = inp.package_verdicts by rw [hs]]
         exact HolderOK.grow checks hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by
         rw [he, show s.base_verdicts = inp.base_verdicts by rw [hs]]

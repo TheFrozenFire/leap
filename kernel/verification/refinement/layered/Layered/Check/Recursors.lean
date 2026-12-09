@@ -59,8 +59,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
 /-- `Checker::is_whnf` accepts a Π node. -/
 theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = ok true := by
-  have hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ck.en.t.scope (UScalar.cast .Usize e) =
-      ok (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
+  have hi : termCell ck.en.t.scope e.val = some (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
   unfold check.Checker.is_whnf term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   simp only [lift, bind_ok, hi]
 
@@ -172,11 +171,9 @@ theorem binder_locals_loop_ok :
       (out : (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × check.Checker),
       inductive.binder_locals_loop iter c ty locals = ok out →
       ∀ vs ck', out = (.Ok vs, ck') →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals locals.val qs →
-      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
         (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets ty qs' e' ∧
@@ -313,7 +310,7 @@ theorem binder_locals_loop_ok :
 include hF in
 /-- A write that replaces only the engine's term scope, as a checker step. -/
 theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hsc : ScopeOnly en.t t') (hok' : StoreOK t'.u.levels t'.scope)
     (hx : TermArenasExtend en.t.scope t'.scope) :
     QuotePost rows G Δ en { en with t := t' } G := by
@@ -346,7 +343,7 @@ include hF in
 locals only when there are arguments. -/
 theorem apps_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f i : U32} {args : Slice U32} {t' : term.Terms}
     {rf : RawTerm} {ras : List RawTerm}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (_hloc : args.val ≠ [] → en.locals.val ≠ [])
     (hf : RawTermDenotes (termCell en.t.scope) f rf)
     (hargs : List.Forall₂ (RawTermDenotes (termCell en.t.scope)) args.val ras)
@@ -380,10 +377,9 @@ theorem instantiate_pis_loop_ok :
       (out : (core.result.Result U32 (error_ast.Error error.Diagnostic)) × check.Checker),
       inductive.instantiate_pis_loop iter c ty = ok out →
       ∀ ty' ck', out = (.Ok ty', ck') →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      ty.val < termLen c.en.t.scope →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope →
       ∀ ps, List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter) ps →
-      ∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧ ck'.gadgets = c.gadgets ∧
+      ∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.gadgets = c.gadgets ∧
         ty'.val < termLen ck'.en.t.scope ∧
         InstPis (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ty ps ty' ∧
         ∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -467,11 +463,9 @@ theorem index_locals_loop_ok :
       (out : (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × check.Checker),
       inductive.index_locals_loop c ty indices e c1 = ok out →
       ∀ vs ck', out = (.Ok vs, ck') →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals indices.val qs →
-      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
         (∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -626,14 +620,13 @@ elimination sort. -/
 theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : inductive.Ind}
     {params levels : Slice U32} {elim : U32} {info : inductive.Info}
     (h : inductive.motive_info ck i params levels elim = ok (.Ok info, ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hty : i.d.ty.val < termLen ck.en.t.scope) {pqs : List (U32 × RawTerm)}
     (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
     (hL : LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs))
     (hcl : RawScoped ck.en.t.scope i.d.ty (fun _ => False)) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ (G' : Ghost) (tyI eI : U32) (qsI : List (U32 × RawTerm)) (xM xMo : U32),
-      QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-      GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       info.indices.val.length = i.indices.val ∧
       InstPis (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) i.d.ty pqs tyI ∧
       PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets tyI qsI eI ∧
@@ -889,16 +882,14 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
         check.Checker),
       inductive.motive_infos_loop params levels iter ck elim infos = ok out →
       ∀ infos' ck', out = (.Ok infos', ck') →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
-      (∀ i ∈ sliceRest iter, i.d.ty.val < termLen ck.en.t.scope) →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ i ∈ sliceRest iter, i.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
       ∀ qs, OpenedRun ck.en.t.scope ck.en.locals (infos.val.flatMap infoHandles) qs →
       (∀ q ∈ pqs, q.1.val < ck.en.locals.val.length) →
       LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs) →
       (∀ i ∈ sliceRest iter, RawScoped ck.en.t.scope i.d.ty (fun _ => False)) →
       GadgetsInv ck.en.t rows ck.gadgets →
-      ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
         infos'.val = infos.val ++ rest ∧
         List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
           MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n0 pqs levels elim i info)
@@ -992,11 +983,10 @@ theorem tele_params_loop_ok (params : Slice U32) :
       check.Checker.telescope_loop inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = params →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ pqs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) params.val pqs →
       ∀ m, m ≤ params.val.length → values.val = params.val.take m →
-      ∃ G' n rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧ ck'.gadgets = self.gadgets ∧
+      ∃ G' n rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.gadgets = self.gadgets ∧
         m ≤ n ∧ n ≤ params.val.length ∧ vs.val = params.val.take n ∧ PeelRaw rb (n - m) rbF ∧
         RawTermDenotes (termCell ck'.en.t.scope) rest
           (rbF.substBlock ((pqs.take n).map fun q => RawTerm.free q.1) 0) := by
@@ -1121,11 +1111,9 @@ theorem tele_fields_loop_ok :
       check.Checker.telescope_loop inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ qs, OpenedRun self.en.t.scope self.en.locals values.val qs →
-      ∃ G' qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+      ∃ G' qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
         (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
         OpenedRun ck'.en.t.scope ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel ck'.gadgets rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
@@ -1247,12 +1235,10 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
       check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = opened →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ qs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) values.val qs →
         opened.val.length ≤ values.val.length →
-      ∃ G' ws qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+      ∃ G' ws qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
         (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
         vs.val = values.val ++ ws ∧ OpenedRun ck'.en.t.scope ck'.en.locals ws qs' ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel ck'.gadgets rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
@@ -1375,12 +1361,10 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
       check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = opened →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ oqs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) opened.val oqs →
       ∀ m, m ≤ opened.val.length → values.val = opened.val.take m → opened.val.length - m = k →
-      ∃ G' n ws qs' rbM rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+      ∃ G' n ws qs' rbM rbF, QuotePost rows G Δ self.en ck'.en G' ∧ (GadgetsInv self.en.t rows self.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
         (∀ g, self.gadgets = some g → ck'.gadgets = some g) ∧
         m ≤ n ∧ n ≤ opened.val.length ∧ (n < opened.val.length → ws = []) ∧
         vs.val = opened.val.take n ++ ws ∧ OpenedRun ck'.en.t.scope ck'.en.locals ws qs' ∧
@@ -1495,11 +1479,10 @@ returned type is the final body instantiated at the parameters and the fields. -
 theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
     {params : Slice U32} {fields : alloc.vec.Vec U32} {ret : U32}
     (h : inductive.ctor_fields ck c params = ok (.Ok (fields, ret), ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
-    ∃ G' rbP qs rbF, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-      (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
+    ∃ G' rbP qs rbF, QuotePost rows G Δ ck.en ck'.en G' ∧ (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
       (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       PeelRaw rc params.val.length rbP ∧
       (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧

@@ -430,7 +430,7 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     {effective : U32 → Option env.Decl} (openedRows : EnvRows call.opened.env effective)
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : call.opened.views.current = some ordinal)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
       (UScalar.cast .Usize ordinal) = ok (some identity)) :
     moduleIdentityFields call.replayed.views = moduleIdentityFields call.opened.views ∧
       call.replayed.views.identities = call.opened.views.identities ∧
@@ -449,7 +449,7 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
   have sameOwners := prepared.1.owners
   have sameIdentity : call.replay.afterTerms.views.identities = call.opened.views.identities :=
     congrArg (fun f => f.2.1) sameOwners
-  have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.replay.afterTerms.views.identities
+  have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.replay.afterTerms.views.identities
       (UScalar.cast .Usize ordinal) = ok (some identity) := sameIdentity.symm ▸ native
   obtain ⟨_, identities, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
   have offset : call.replay.afterTerms.views.next_row = call.opened.views.next_row :=

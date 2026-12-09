@@ -377,7 +377,7 @@ theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {owners : List
     (hok : inp.transaction_failed = false) :
     CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧ inp.views.current = none ∧
       mapLen inp.views.«local» = Result.ok 0#usize ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
+      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 ∧
       HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 ∧
       (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
   have hr := hR.ready hok

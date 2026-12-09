@@ -39,11 +39,11 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (cached : CachedContextOK inp)
     (closed : DeclsClosed inp.t inp.env) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
     (guard : ∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev')
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : parse.Input.record_package_verdicts inp = ok recorded) :
     recorded.context.live = false ∧ EnvOK recorded.t inp.env recorded.context rows ∧
-      VerdictsOK recorded.t inp.env recorded.context recorded.checks.native ∧
+      VerdictsOK recorded.t inp.env recorded.context recorded.package_verdicts.2 ∧
       ∃ G, StoreInv (staticWorld recorded.t inp.env recorded.context recorded.context.known) G recorded.checks
         inp.env := by
   obtain ⟨ctx, u, store, taken, ops, capture, select, -, -, shape, cont⟩ :=
@@ -53,7 +53,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
   obtain ⟨ushape, hctx, -⟩ := input_context_progress capture
   have hrctx : recorded.context = ctx := by rw [shape]; exact hctx.symm
   obtain ⟨_, selected, -, -, hfc, hst⟩ := package_store_fields select
-  have huc : u.checks = inp.checks := by rw [ushape]
+  have huc : u.package_verdicts = inp.package_verdicts := by rw [ushape]
   rw [huc] at hfc
   have hres : KnownResolutions inp.env ctx ctx.known := by
     have := (input_context_fields cached.1 capture).2.2.1
@@ -61,13 +61,13 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     rw [hue] at this; exact this
   have hxN : TermArenasExtend inp.t.scope recorded.t.scope := fun i x h => by rw [hcells]; exact h
   have hxL : ArenaExtends inp.t.u.levels recorded.t.u.levels := fun i x h => by rw [hlev]; exact h
-  have hnat : synthetic.Context.impl.known ctx = ok inp.checks.verdict_known →
+  have hnat : synthetic.Context.impl.known ctx = ok inp.package_verdicts.1 →
       NativeOK (staticWorld recorded.t inp.env ctx ctx.known) ⟨inp.checks, inp.env⟩ := by
     intro hk
     unfold synthetic.Context.impl.known at hk
     obtain ⟨_, _, hk⟩ := bind_eq_ok hk
     have hvk := Result.ok_injective hk
-    have hv0 : VerdictsOK inp.t inp.env ctx inp.checks.native := checks ctx (by rw [← hvk]; exact hres.headsAt)
+    have hv0 : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2 := checks ctx (by rw [← hvk]; exact hres.headsAt)
     exact VerdictsOK.nativeOK_static (VerdictsOK.grow hv0 hxN hxL (IndexExtends.refl _) (IndexExtends.refl _)
       (fun _ _ _ h => h) (rowsKept_refl _))
   obtain ⟨G', hsel, -⟩ := store_for_context_inv (W := staticWorld recorded.t inp.env ctx ctx.known) (G := Ghost.init)
@@ -77,12 +77,12 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     rw [hctx]; exact c'.2.1
   rw [hrctx]
   refine ⟨hlive, hER, hv, G', ?_⟩
-  have hrc : recorded.checks = { selected with native := recorded.checks.native } := by
+  have hrc : recorded.checks = { selected with native := recorded.package_verdicts.2 } := by
     conv_lhs => rw [shape]
     rw [hst]
   rw [hrc]
   exact hsel.mono_world_with_native (WorldExtends.refl _)
-    (VerdictsOK.nativeOK_static (s := { selected with native := recorded.checks.native }) hv)
+    (VerdictsOK.nativeOK_static (s := { selected with native := recorded.package_verdicts.2 }) hv)
 
 /-- The declarations of a static world are its rows. -/
 theorem staticWorld_decl_rows {t : term.Terms} {ev : env.Environment}
@@ -135,8 +135,8 @@ theorem staticWorld_extends_grow {t0 t1 : term.Terms} {ev0 ev1 : env.Environment
     (hSub : ∀ n d, rows0 n = some d → rows1 n = some d) :
     WorldExtends (staticWorld t0 ev0 ctx kn) (staticWorld t1 ev1 ctx kn) := by
   have hIdxMono : ∀ i v,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev0.names i = Result.ok v →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev1.names i = Result.ok v :=
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev0.names i = Result.ok v →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names i = Result.ok v :=
     IndexExtends.of_extends hxNm
   have hNatMono : ∀ n op,
       (staticWorld t0 ev0 ctx kn).natOp n = some op →
@@ -153,7 +153,7 @@ theorem staticWorld_extends_grow {t0 t1 : term.Terms} {ev0 ev1 : env.Environment
       have hs1 : (do
           let a ← env.Environment.impl.names ev1
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s0 := by
         rw [env.Environment.impl.names, bind_ok, lift, bind_ok, hIdxMono _ _ ha1, bind_ok]; exact hs0
       split

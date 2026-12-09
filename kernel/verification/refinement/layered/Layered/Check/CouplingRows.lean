@@ -18,13 +18,13 @@ theorem staticWorld_natOp_back_of_lt {t t' : term.Terms} {ev ev' : env.Environme
     (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
     (staticWorld t ev ctx kn).natOp m = some op := by
   obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
-  have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names (UScalar.cast .Usize m) =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize m) := by
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-    have hg0 : verified_arena.Arena.try_get ev.names (UScalar.cast .Usize m) =
+  have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.names (UScalar.cast .Usize m) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize m) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+    have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize m) =
         Result.ok (arenaCell ev.names (UScalar.cast .Usize m).val) := by
       rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
-    have hg1 : verified_arena.Arena.try_get ev'.names (UScalar.cast .Usize m) =
+    have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev'.names (UScalar.cast .Usize m) =
         Result.ok (arenaCell ev'.names (UScalar.cast .Usize m).val) := by
       rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
     unfold verified_arena.Arena.try_get at hg0 hg1
@@ -44,7 +44,7 @@ theorem staticWorld_natOp_back_of_lt {t t' : term.Terms} {ev ev' : env.Environme
     have hs1' : (do
       let a ← env.Environment.impl.names ev
       let i ← lift (UScalar.cast .Usize m)
-      let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+      let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
       Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
       rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
     split

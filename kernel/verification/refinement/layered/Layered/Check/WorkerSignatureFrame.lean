@@ -25,19 +25,16 @@ private theorem cells_of_empty_tails {α : Type} [ArenaRecord α] {a b : verifie
 agrees with its entry mark or when the worker explicitly rewinds to that mark. -/
 theorem worker_checkpoint_frame {a checked b : term.Terms} {base : Usize × Usize}
     (store : StoreOK a.u.levels a.scope) (levels : LevelArenaWF a.u.levels)
-    (privateFork : a.scope.private = true ∧ a.scope.«meta».private = true ∧
-      a.u.levels.private = true)
-    (tails : a.scope.tail.val = [] ∧ a.scope.«meta».tail.val = [] ∧ a.u.levels.tail.val = [])
+    (privateFork : a.scope.private = true ∧ a.u.levels.private = true)
+    (tails : a.scope.tail.val = [] ∧ a.u.levels.tail.val = [])
     (start : term.Terms.checkpoint a = Result.ok base) (growth : TermsPrivExt a checked)
     (branch : (b = checked ∧ term.Terms.checkpoint checked = Result.ok base) ∨
       term.Terms.rewind checked base = Result.ok b) :
     StoreOK b.u.levels b.scope ∧ LevelArenaWF b.u.levels ∧ InstOK b ∧
-    b.scope.base = a.scope.base ∧ b.scope.«meta».base = a.scope.«meta».base ∧
-    b.u.levels.base = a.u.levels.base ∧ b.scope.private = true ∧
-    b.scope.«meta».private = true ∧ b.u.levels.private = true ∧
-    b.scope.tail.val = [] ∧ b.scope.«meta».tail.val = [] ∧ b.u.levels.tail.val = [] ∧
+    b.scope.base = a.scope.base ∧ b.u.levels.base = a.u.levels.base ∧ b.scope.private = true ∧
+    b.u.levels.private = true ∧
+    b.scope.tail.val = [] ∧ b.u.levels.tail.val = [] ∧
     (∀ k, termCell b.scope k = termCell a.scope k) ∧
-    (∀ k, arenaCell b.scope.«meta» k = arenaCell a.scope.«meta» k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
   obtain ⟨hs, hl, hi, nb, mb, lb, np, mp, lp, -, -⟩ := growth
   have pn := np.trans privateFork.1
@@ -60,17 +57,14 @@ theorem worker_checkpoint_frame {a checked b : term.Terms} {base : Usize × Usiz
 When validation allocates, the worker rewinds those allocations to its entry checkpoint. -/
 theorem worker_signature_frame {a b : term.Terms} {ev ctx decl verdict}
     (store : StoreOK a.u.levels a.scope) (levels : LevelArenaWF a.u.levels) (inst : InstOK a)
-    (privateFork : a.scope.private = true ∧ a.scope.«meta».private = true ∧
-      a.u.levels.private = true)
-    (tails : a.scope.tail.val = [] ∧ a.scope.«meta».tail.val = [] ∧ a.u.levels.tail.val = [])
+    (privateFork : a.scope.private = true ∧ a.u.levels.private = true)
+    (tails : a.scope.tail.val = [] ∧ a.u.levels.tail.val = [])
     (run : parse.validate_worker_signature a ev ctx decl = Result.ok (verdict, b)) :
     StoreOK b.u.levels b.scope ∧ LevelArenaWF b.u.levels ∧ InstOK b ∧
-    b.scope.base = a.scope.base ∧ b.scope.«meta».base = a.scope.«meta».base ∧
-    b.u.levels.base = a.u.levels.base ∧ b.scope.private = true ∧
-    b.scope.«meta».private = true ∧ b.u.levels.private = true ∧
-    b.scope.tail.val = [] ∧ b.scope.«meta».tail.val = [] ∧ b.u.levels.tail.val = [] ∧
+    b.scope.base = a.scope.base ∧ b.u.levels.base = a.u.levels.base ∧ b.scope.private = true ∧
+    b.u.levels.private = true ∧
+    b.scope.tail.val = [] ∧ b.u.levels.tail.val = [] ∧
     (∀ k, termCell b.scope k = termCell a.scope k) ∧
-    (∀ k, arenaCell b.scope.«meta» k = arenaCell a.scope.«meta» k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
   obtain ⟨_, _, _, start, validate, stop, branch⟩ := worker_signature_calls run
   apply worker_checkpoint_frame store levels privateFork tails start

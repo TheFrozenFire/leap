@@ -107,7 +107,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
         StoreOK ck6.en.t.u.levels ck6.en.t.scope →
         LevelArenaWF ck6.en.t.u.levels →
-        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        NodeOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
           ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
@@ -259,7 +259,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
         StoreOK ck6.en.t.u.levels ck6.en.t.scope →
         LevelArenaWF ck6.en.t.u.levels →
-        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        NodeOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
           ((kindStr = toStr "type" ∧ quot = dName ∧ eA = inp.env) ∨

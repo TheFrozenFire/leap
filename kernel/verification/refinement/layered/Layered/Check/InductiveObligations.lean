@@ -471,8 +471,8 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
       parse.Input.record_package_verdicts input1 = Result.ok recorded → recorded.env = input1.env →
       termCell recorded.t.scope = termCell input1.t.scope →
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels →
-      input3.t = recorded.t → input3.checks = recorded.checks →
-      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+      input3.t = recorded.t → input3.package_verdicts = recorded.package_verdicts →
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) ∧ (∀ c ∈ ctors.val, c.d.unsafe_ = false) ∧
       (∀ r ∈ recs.val, r.d.unsafe_ = false) ∧
@@ -637,9 +637,9 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       StoreOK out.t.u.levels out.t.scope → LevelArenaWF out.t.u.levels → InstOK out.t →
                       NameTablesOK out.env →
                       TermArenasExtend out4.t.scope out.t.scope → ArenaExtends out4.t.u.levels out.t.u.levels →
-                      out.env.names = out4.env.names → out.checks = out4.checks →
+                      out.env.names = out4.env.names → out.package_verdicts = out4.package_verdicts →
                       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) →
-                      HolderOK out.t out.env out.checks.verdict_known out.checks.native →
+                      HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 →
                       EnvOK out.t out.env synthetic.Context.LIVE
                         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                           (fun n => if n ∈ omittedNames decls.val recs.val then none else

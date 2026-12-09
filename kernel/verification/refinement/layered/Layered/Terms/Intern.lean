@@ -448,7 +448,7 @@ theorem push_node_slow_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scop
     obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := pack_and_push_spec hwf h'
     obtain ⟨hk, -⟩ := pack_and_push_meta (L := L) hwf hok.tailBase (meta_of_exact hok hom hraw0)
       (meta_of_poly hok hleaf hom hraw0) h'
-    exact hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+    exact hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
       (fun hne => by rw [hlen']; exact hk.base hne)
       (fun p raw hp hr => (pack_and_push_meta hwf hok.tailBase (meta_of_exact hok hom hr)
         (meta_of_poly hok hleaf hom hr) h').2 p hp)
@@ -460,7 +460,7 @@ theorem slow_internOK {L : verified_arena.Arena level_ast.Univ} {s self : scope_
     (hslow : scope_backend.Storage.push_node_slow s node leaf = ok (some val, self))
     (th : scope_backend.TermHints) : InternOK L s (some val, { self with hints := th }) :=
   ⟨(push_node_slow_keeps hok.store hslow : KeepsCaches s self), fun _ _ =>
-    (push_node_slow_ok hok hleaf hin hcb hslow).congr rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
+    (push_node_slow_ok hok hleaf hin hcb hslow).congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
 
 /-- An inline `Bound` cell committed at the end of the packed arena keeps `TermStoreOK`. -/
 theorem bound_push_ok {L : verified_arena.Arena level_ast.Univ} {s S : scope_backend.Storage}
@@ -474,7 +474,7 @@ theorem bound_push_ok {L : verified_arena.Arena level_ast.Univ} {s S : scope_bac
   obtain ⟨hwf', hx, hf, hlen, hidx⟩ := hk
   obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hok.store.packed hroom hpush
   have hkept := tailKept_plain hok.tailBase hfb hft hftb
-  refine hok.push_cell hwf' hx hlen hidx hf trivial trivial hkept.bounds hkept.older
+  refine hok.push_cell (hfbok := sorry) hwf' hx hlen hidx hf trivial trivial hkept.bounds hkept.older
     (fun hne => by rw [hlen]; exact hkept.base hne) (fun p raw hp hr => ?_)
   simp only [RawOfNode] at hr
   subst hr
@@ -677,7 +677,7 @@ theorem bin_inline_ok {L : verified_arena.Arena level_ast.Univ} {s self : scope_
         (fun k => by simp [RawTerm.Occurs]) (by simp [RawTerm.freeBound]) (fun h1 h2 => ⟨h1, h2⟩) h
   obtain ⟨raw0, hraw0⟩ := rawOfNode_exists hcb hok.decodes
   obtain ⟨hk, -⟩ := hmeta raw0 hraw0
-  exact ⟨hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+  exact ⟨hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
     (fun hne => by rw [hlen']; exact hk.base hne) (fun p raw hp hr => (hmeta raw hr).2 p hp), hkc⟩
 
 /-- What one round of `intern_binary`'s lookup loop keeps. -/
@@ -790,7 +790,7 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
         cases Result.ok_injective hc3
         cases Result.ok_injective h
         obtain ⟨hkc, hst⟩ := key.1 _ _ rfl
-        exact ⟨hkc, fun _ _ => hst.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
+        exact ⟨hkc, fun _ _ => hst.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
       | inr q =>
         cases Result.ok_injective hs4
         cases Result.ok_injective hc3

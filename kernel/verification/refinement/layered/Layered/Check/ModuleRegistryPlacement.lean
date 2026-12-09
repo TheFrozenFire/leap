@@ -640,7 +640,7 @@ theorem RegistryOwnership.after_native_registration {before after : parse.Input}
     (trace : OwnerRegistrations keys before.views registered)
     (output : after.views = { registered with installed_blocks := after.views.installed_blocks })
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some ordinal)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
       (UScalar.cast .Usize ordinal) = .ok (some identity))
     (distinct : keys.Nodup)
     (fresh : ∀ i entry (slot : Usize) key,

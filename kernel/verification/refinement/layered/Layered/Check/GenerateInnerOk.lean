@@ -69,8 +69,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     ∃ (G3 : Ghost) (Δ2 : Ctx), Inv (engineWorld ck3.en) G3 Δ2 ck3.en ∧ OuterOK rows1 ck3.en ∧
       ((ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) →
         WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
-      ck3.en.env = taken.env ∧ ck3.en.context = ctx ∧ ck3.en.known = kn2 ∧ ck3.en.«meta».val = [] ∧
-      Δ2.params = v.val ∧ Δ2.unsafe_ = unsafe_ ∧ Δ2.partial_ = false ∧
+      ck3.en.env = taken.env ∧ ck3.en.context = ctx ∧ ck3.en.known = kn2 ∧ Δ2.params = v.val ∧ Δ2.unsafe_ = unsafe_ ∧ Δ2.partial_ = false ∧
       TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧ ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added) ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = taken.env ∧ ck0.en.context = ctx ∧
@@ -94,8 +93,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
       ∃ G2 Δ2', Inv (engineWorld ck2.en) G2 Δ2' ck2.en ∧
         ((ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) →
           WorldExtends (engineWorld ck1.en) (engineWorld ck2.en)) ∧ OuterOK rows1 ck2.en ∧ ck2.en.locals = ck1.en.locals ∧
-        ck2.en.t = ck1.en.t ∧ ck2.en.env = taken.env ∧ ck2.en.context = ctx ∧ ck2.en.«meta».val = [] ∧
-        Δ2'.params = v.val ∧ Δ2'.unsafe_ = unsafe_ ∧ Δ2'.partial_ = false := by
+        ck2.en.t = ck1.en.t ∧ ck2.en.env = taken.env ∧ ck2.en.context = ctx ∧ Δ2'.params = v.val ∧ Δ2'.unsafe_ = unsafe_ ∧ Δ2'.partial_ = false := by
     by_cases hr : ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation
     · obtain ⟨rfl, hauth⟩ := hreuse hr
       obtain ⟨G2, Δ2', hinv2, ho2, hX, -, hloc2, -, ht2, hev2, hctx2, hm2, -, hpar2, huns2, hpart2⟩ :=
@@ -166,8 +164,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     ∃ (G5 : Ghost) (Δ4 : Ctx), Inv (engineWorld ck5.en) G5 Δ4 ck5.en ∧ OuterOK rows2 ck5.en ∧
       ((ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) →
         WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
-      ck5.en.env = taken.env ∧ ck5.en.context = ctx ∧ ck5.en.known = kn4 ∧ ck5.en.«meta».val = [] ∧
-      Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false ∧
+      ck5.en.env = taken.env ∧ ck5.en.context = ctx ∧ ck5.en.known = kn4 ∧ Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false ∧
       TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
@@ -180,8 +177,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
       ∃ G4 Δ4, Inv (engineWorld ck4.en) G4 Δ4 ck4.en ∧
         ((ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) →
           WorldExtends (engineWorld ck3.en) (engineWorld ck4.en)) ∧ OuterOK rows2 ck4.en ∧ ck4.en.locals = ck3.en.locals ∧
-        ck4.en.t = ck3.en.t ∧ ck4.en.env = taken.env ∧ ck4.en.context = ctx ∧ ck4.en.«meta».val = [] ∧
-        Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false := by
+        ck4.en.t = ck3.en.t ∧ ck4.en.env = taken.env ∧ ck4.en.context = ctx ∧ Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false := by
     by_cases hr : ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation
     · obtain ⟨rfl, hauth⟩ := hreuse hr
       obtain ⟨G4, Δ4, hinv4, ho4, hX, -, hloc4, -, ht4, hev4, hctx4, hm4, -, hpar4, huns4, hpart4⟩ :=
@@ -386,7 +382,7 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
         WorldExtends (engineWorld ck5.en) (engineWorld ck7.en)) ∧
       StoreInv (engineWorld ck7.en) G7 ck7.en.s taken.env ∧
       ck7.en.t = taken.t ∧ ck7.en.env = taken.env ∧ ck7.en.context = ctx ∧ ck7.en.known = kn7 ∧
-      ck7.en.locals.val = [] ∧ ck7.en.«meta».val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
+      ck7.en.locals.val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
       Δ7.partial_ = false := by
   by_cases hr : ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation
   · obtain ⟨rfl, hauth7⟩ := hreuse hr
@@ -463,7 +459,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   rotate_left
   · intro m hm
     rw [hch5] at hm ⊢
-    have h3 : inp3.checks = inpD.checks ∧ inp3.base_verdicts = inpD.base_verdicts := by rw [hinp3]; exact ⟨rfl, rfl⟩
+    have h3 : inp3.package_verdicts = inpD.package_verdicts ∧ inp3.base_verdicts = inpD.base_verdicts := by rw [hinp3]; exact ⟨rfl, rfl⟩
     rw [← h3.1, ← h3.2]
     exact hprov4 m hm
   · rw [hinp5, hinp4, hinp3]
@@ -599,7 +595,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     (hir : inductive.install_rules checked (alloc.vec.Vec.deref decls) = ok out)
     -- the entry: a fresh capture, its verdict holders and its store at the captured context
     (T : CacheTrack inp inp)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (hst : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env) :
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)
@@ -675,7 +671,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
         ck7.en ∧
-      ck7.en.«meta».val = [] ∧ ck7.en.t = t7 ∧
+      ck7.en.t = t7 ∧
       ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
@@ -747,7 +743,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     rw [hctx1e]; exact worldOf_static _ _ _ _
   obtain ⟨hsc0, -, -, -, hxLt0⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
   have hxNt0 : TermArenasExtend inp.t.scope t.scope := by rw [hsc0]; exact ArenaExtends.refl _
-  have checksT : HolderOK t inp.env inp.checks.verdict_known inp.checks.native :=
+  have checksT : HolderOK t inp.env inp.package_verdicts.1 inp.package_verdicts.2 :=
     HolderOK.grow checks hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
   have baseT : HolderOK t inp.env inp.base_verdicts.1 inp.base_verdicts.2 :=
     HolderOK.grow base hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
@@ -762,7 +758,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have native1S : NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨p1.selected, inp.env⟩ := by
     have := VerdictsOK.nativeOK_static (kn := inp.context.known) (reader := inp.env) hval1i
     rw [hctx1e] at this; exact this
-  have nativeOld1S : synthetic.Context.impl.known p1.ctx = ok inp.checks.verdict_known →
+  have nativeOld1S : synthetic.Context.impl.known p1.ctx = ok inp.package_verdicts.1 →
       NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨inp.checks, inp.env⟩ := by
     intro hk
     unfold synthetic.Context.impl.known at hk
@@ -818,7 +814,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hKO2 := p2.knownOK cache2.1
   obtain ⟨htc2, hevc2, hctxc2, hknc2⟩ := checker_continuing_fields hc2
   have hctxB2 : before2.context = p1.ctx := by rw [hinp1]; exact p1.takenFields.1
-  have hold2 : HolderOK before2.t before2.env before2.checks.verdict_known before2.checks.native := by
+  have hold2 : HolderOK before2.t before2.env before2.package_verdicts.1 before2.package_verdicts.2 := by
     rw [hb2t, hb2c, hvk1, hnat1, hselS0.1, hselS0.2]
     exact HolderOK.grow hhold1 (by rw [hsc0]; exact hxN1) hxLt1 (by rw [hkeys1]; exact IndexExtends.refl _)
       (by rw [hn1]; exact IndexExtends.refl _) (rowsKept_of_rows hEI.table hE1.table hsub1)
@@ -898,7 +894,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hKO3 := p3.knownOK cache3.1
   obtain ⟨htc4, hevc4, hctxc4, hknc4⟩ := checker_continuing_fields hc4
   have hctxB3 : before3.context = p2.ctx := by rw [hinp2]; exact p2.takenFields.1
-  have hold3 : HolderOK before3.t before3.env before3.checks.verdict_known before3.checks.native := by
+  have hold3 : HolderOK before3.t before3.env before3.package_verdicts.1 before3.package_verdicts.2 := by
     rw [hb3t, hb3c, hvk3, hnat3, hselS2.1, hselS2.2]
     exact HolderOK.grow hsel2h (by rw [hb2t]; exact hxN3) (by rw [hb2t]; exact hxL3)
       (by rw [hkeys2, hpe2]; exact IndexExtends.refl _) (by rw [hn2, hpe2]; exact IndexExtends.refl _)
@@ -1226,11 +1222,11 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       p4.takenFields.2.2.trans (p3.takenFields.2.2.trans hbase3)
     have f1 : VerdictsFrom p1.selected inp.checks inp.base_verdicts := (package_store_from hsel1).2
     have f2 := (package_store_from p2.selectStore).2
-    have h2c : p2.captured.checks = before2.checks := by rw [sh2]
+    have h2c : p2.captured.package_verdicts = before2.package_verdicts := by rw [sh2]
     have h2b : p2.captured.base_verdicts = before2.base_verdicts := by rw [sh2]
     rw [h2c, h2b, hbase2] at f2
     have f3 := (package_store_from p3.selectStore).2
-    have h3c : p3.captured.checks = before3.checks := by rw [sh3]
+    have h3c : p3.captured.package_verdicts = before3.package_verdicts := by rw [sh3]
     have h3b : p3.captured.base_verdicts = before3.base_verdicts := by rw [sh3]
     rw [h3c, h3b, hbase3] at f3
     have f4 := package_store_from p4.selectStore

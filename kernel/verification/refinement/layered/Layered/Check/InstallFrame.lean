@@ -59,7 +59,7 @@ theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (
 
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=
-  a.t = b.t ∧ a.env = b.env ∧ a.checks = b.checks ∧ a.defer_submit = b.defer_submit ∧
+  a.t = b.t ∧ a.env = b.env ∧ a.package_verdicts = b.package_verdicts ∧ a.defer_submit = b.defer_submit ∧
     a.context = b.context ∧ a.generations = b.generations ∧
     (a.context_reset, a.context_source) = (b.context_reset, b.context_source) ∧ InputOuterEq a b
 
@@ -77,7 +77,7 @@ theorem InputInstallCoreEq.trans {a b c : parse.Input}
 counter, which make progress. -/
 theorem input_context_frame {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = ok (ctx, out)) :
-    out.t = inp.t ∧ out.env = inp.env ∧ out.checks = inp.checks ∧ out.defer_submit = inp.defer_submit ∧
+    out.t = inp.t ∧ out.env = inp.env ∧ out.package_verdicts = inp.package_verdicts ∧ out.defer_submit = inp.defer_submit ∧
       InputOuterEq out inp ∧ ContextProgress out inp := by
   obtain ⟨shape, hctx, -, hgen, hprog⟩ := input_context_progress h
   refine ⟨by rw [shape], by rw [shape], by rw [shape], by rw [shape], by rw [shape]; exact InputOuterEq.refl _,
@@ -429,7 +429,7 @@ theorem reserved_shape_axiom_name {a1 : Str} {arity : Usize}
 private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
     (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
-      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
         (UScalar.cast .Usize d.name) = ok s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))

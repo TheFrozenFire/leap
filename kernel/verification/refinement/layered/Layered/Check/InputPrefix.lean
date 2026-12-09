@@ -9,7 +9,8 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Check
 
-/-- Each of the seven term arenas and the level arena of `a` is a prefix of `b`'s. -/
+/-- Each of the six node arenas and the level arena of `a` is a prefix of `b`'s. The free-bound cache
+`free_bounds` is not compared: freezing flushes the free tail into it. -/
 structure TermsPrefix (a b : term.Terms) : Prop where
   packed : arenaVals a.scope.packed <+: arenaVals b.scope.packed
   extra : arenaVals a.scope.extra <+: arenaVals b.scope.extra
@@ -17,20 +18,19 @@ structure TermsPrefix (a b : term.Terms) : Prop where
   wide_masks : arenaVals a.scope.wide_masks <+: arenaVals b.scope.wide_masks
   nats : arenaVals a.scope.nats <+: arenaVals b.scope.nats
   strs : arenaVals a.scope.strs <+: arenaVals b.scope.strs
-  free_bounds : arenaVals a.scope.free_bounds <+: arenaVals b.scope.free_bounds
   levels : arenaVals a.u.levels <+: arenaVals b.u.levels
 
 theorem TermsPrefix.refl (a : term.Terms) : TermsPrefix a a :=
   ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-    List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+    List.prefix_refl _, List.prefix_refl _⟩
 
 theorem TermsPrefix.trans {a b c : term.Terms} (h1 : TermsPrefix a b) (h2 : TermsPrefix b c) :
     TermsPrefix a c :=
   ⟨h1.packed.trans h2.packed, h1.extra.trans h2.extra, h1.level_args.trans h2.level_args,
     h1.wide_masks.trans h2.wide_masks, h1.nats.trans h2.nats, h1.strs.trans h2.strs,
-    h1.free_bounds.trans h2.free_bounds, h1.levels.trans h2.levels⟩
+    h1.levels.trans h2.levels⟩
 
-/-- The seven term arenas of two stores hold the same values. -/
+/-- The six node arenas of two stores hold the same values; the free-bound cache is not compared. -/
 structure TermArenasEq (a b : scope_backend.Storage) : Prop where
   packed : arenaVals a.packed = arenaVals b.packed
   extra : arenaVals a.extra = arenaVals b.extra
@@ -38,7 +38,6 @@ structure TermArenasEq (a b : scope_backend.Storage) : Prop where
   wide_masks : arenaVals a.wide_masks = arenaVals b.wide_masks
   nats : arenaVals a.nats = arenaVals b.nats
   strs : arenaVals a.strs = arenaVals b.strs
-  free_bounds : arenaVals a.free_bounds = arenaVals b.free_bounds
 
 /-- The name arenas of one environment are prefixes of another's. -/
 def NamesPrefix (e e' : env.Environment) : Prop :=

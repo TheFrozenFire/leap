@@ -50,7 +50,7 @@ def BlockCalls (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop) : Prop :
           CutWF index (old.snoc (qv q)) ∧ RowsClosed index (old.snoc (qv q)) ∧
           EnvOK inp'.t inp'.env synthetic.Context.LIVE rows' ∧ EntryPhys inp' ∧ LiteralAdmission inp' ∧
           (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-          HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native ∧
+          HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 ∧
           ((qv q).submittedSafe = true → BlockArm index fullInd old (qv q))
 
 end Layered.Session

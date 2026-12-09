@@ -12,7 +12,7 @@ open Leap.Refinement.Terms Layered.Terms
 namespace Layered.Check
 
 theorem arena_cell_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
-    arenaCell a i.val = some x ↔ verified_arena.Arena.try_get ArenaRecord.record a i = ok (some x) := by
+    arenaCell a i.val = some x ↔ verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = ok (some x) := by
   have hEq : ∀ hle, Usize.ofNatCore i.val hle = i := fun _ => UScalar.eq_of_val_eq rfl
   constructor
   · intro hc
@@ -32,7 +32,7 @@ theorem arena_cell_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Aren
     · dsimp only
       split
       · rename_i hex
-        exact (Result.ok_injective (h.symm.trans ((congrArg (verified_arena.Arena.try_get ArenaRecord.record a) (hEq _)).symm.trans
+        exact (Result.ok_injective (h.symm.trans ((congrArg (verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a) (hEq _)).symm.trans
           (Classical.choose_spec hex)))).symm
       · rename_i hn
         exact absurd ⟨_, by rw [hEq]; exact h⟩ hn
@@ -41,9 +41,9 @@ theorem arena_cell_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Aren
 
 /-- An arena read answers exactly the arena's cell, whatever the arena's shape. -/
 theorem index_cell_iff {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = ok x ↔ arenaCell a i.val = some x := by
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x ↔ arenaCell a i.val = some x := by
   rw [arena_cell_try_get]
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
     verified_arena.Arena.try_get
   simp only [alloc.sync.Arc.deref, lift, bind_ok]
   constructor
@@ -58,8 +58,8 @@ theorem index_cell_iff {α : Type} [ArenaRecord α] {a : verified_arena.Arena α
     rfl
 
 theorem index_ext {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} {i : Usize} {x : α} (hx : ArenaExtends a b)
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = ok x) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record b i = ok x :=
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = ok x :=
   index_cell_iff.mpr (hx _ _ (index_cell_iff.mp h))
 
 theorem IndexExtends.of_extends {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hx : ArenaExtends a b) :

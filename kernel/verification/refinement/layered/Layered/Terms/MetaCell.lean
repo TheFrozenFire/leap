@@ -725,9 +725,30 @@ theorem wide_ref_spec {v : U32} (h : v.val < 2 ^ 31 - 1) :
 
 /-! ### The term store invariant -/
 
+/-- The handle a free-bound table entry `[handle, bound]` is for. -/
+def boundId (a : Array U32 2#usize) : Nat := (a.val.getD 0 0#u32).val
+
+/-- The free-bound tables `Storage` keeps for saturated cells: the base table `free_bounds` is sorted
+strictly by handle and holds handles of the store, all below the dense tail's base while the tail is
+in use; the dense tail `free_tail` ends within the store and has a nonzero entry for every saturated
+cell at or above its base; and the shared prefix `base_len` lies within the store and below the tail. -/
+structure FreeBoundsOK (s : scope_backend.Storage) : Prop where
+  sorted : ∀ (i j : Nat) (a b : Array U32 2#usize), i < j → arenaCell s.free_bounds i = some a →
+    arenaCell s.free_bounds j = some b → boundId a < boundId b
+  inStore : ∀ (i : Nat) (a : Array U32 2#usize), arenaCell s.free_bounds i = some a → boundId a < termLen s
+  belowTail : s.free_tail.val ≠ [] → ∀ (i : Nat) (a : Array U32 2#usize), arenaCell s.free_bounds i = some a →
+    boundId a < s.free_tail_base.val
+  tailEnd : s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ termLen s
+  tailSat : s.free_tail.val ≠ [] → ∀ (e : U32) (p : scope_backend.PackedNode),
+    arenaCell s.packed e.val = some p → ¬ inlineFree p < scope_backend.FREE_SAT →
+    s.free_tail_base.val ≤ e.val → ∃ b, tailBound s e.val = some b
+  baseLen : s.base_len.val ≤ termLen s
+  baseBelowTail : s.free_tail.val ≠ [] → s.base_len.val ≤ s.free_tail_base.val
+
 /-- The term store over the level arena `L`: every handle below `termLen` decodes, every cell's
 packed fields encode exact metadata for its decoding (`CellMetaOK`), every node mentions only levels
-of `L`, and the free-bound tail starts at a handle of the store. -/
+of `L`, the free-bound tail starts at a handle of the store, and the free-bound tables are well formed
+(`FreeBoundsOK`). -/
 structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
   levelsWF : InMemoryArenaWF L
   store : TermStoreWF s
@@ -737,6 +758,7 @@ structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backe
   levelsIn : ∀ (e : Nat) (n : expr_ast.Node), termCell s e = some n →
     NodeLevelsOK (fun l => l.val < arenaLen L) n
   tailBase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s
+  freeBounds : FreeBoundsOK s
 
 theorem termCell_packed {s : scope_backend.Storage} {e : Nat} {x : expr_ast.Node}
     (h : termCell s e = some x) : ∃ p, arenaCell s.packed e = some p := by
@@ -835,7 +857,7 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
     (hin : NodeLevelsOK (fun l => l.val < arenaLen L) node)
     (hfb : s'.free_bounds = s.free_bounds)
     (htail : ∀ e, e < termLen s → tailBound s' e = tailBound s e)
-    (hbase : s'.free_tail.val ≠ [] → s'.free_tail_base.val ≤ termLen s')
+    (hbase : s'.free_tail.val ≠ [] → s'.free_tail_base.val ≤ termLen s') (hfbok : FreeBoundsOK s')
     (hnew : ∀ p raw, arenaCell s'.packed i.val = some p → RawOfNode (termCell s) node raw →
       CellMetaOK L s' i p raw) :
     TermStoreOK L s' := by
@@ -844,7 +866,7 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
   have hdec0 := hok.decodes
   have hi_eq : ∀ e : U32, e.val = termLen s → e = i := fun e he =>
     UScalar.eq_of_val_eq (by rw [he, hi])
-  refine ⟨hok.levelsWF, hwf', fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_, hbase⟩
+  refine ⟨hok.levelsWF, hwf', fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_, hbase, hfbok⟩
   · by_cases heq : e.val = termLen s
     · obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
       have := hi_eq e heq
@@ -891,12 +913,12 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
       cases this
       exact hok.levelsIn e _ hx0
 
-/-- The term store invariant reads only the term arenas and the free-bound tail. -/
+/-- The term store invariant reads only the term arenas, the free-bound tables and the shared prefix length. -/
 theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
     (hok : TermStoreOK L s) (hp : s'.packed = s.packed) (he : s'.extra = s.extra)
     (hl : s'.level_args = s.level_args) (hw : s'.wide_masks = s.wide_masks) (hn : s'.nats = s.nats)
     (hs : s'.strs = s.strs) (hfb : s'.free_bounds = s.free_bounds) (ht : s'.free_tail = s.free_tail)
-    (hb : s'.free_tail_base = s.free_tail_base) : TermStoreOK L s' := by
+    (hb : s'.free_tail_base = s.free_tail_base) (hbl : s'.base_len = s.base_len) : TermStoreOK L s' := by
   have hpt : packedTerm s' = packedTerm s := by
     funext q
     unfold packedTerm constLevels
@@ -912,7 +934,7 @@ theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scop
   have htail : ∀ e, tailBound s' e = tailBound s e := fun e => by
     simp only [tailBound, ht, hb]
   refine ⟨hok.levelsWF, hwf, fun e he' => ?_, fun e p raw hc hraw => ?_, fun e n hn' => ?_,
-    fun hne => ?_⟩
+    fun hne => ?_, ?_⟩
   · rw [hcell]; exact hok.decodes e (hlen ▸ he')
   · rw [hcell] at hraw
     rw [hp] at hc
@@ -920,5 +942,12 @@ theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scop
       (fun f hf => free_slow_mono hfb (htail _) hf)
   · rw [hcell] at hn'; exact hok.levelsIn e n hn'
   · rw [hb, hlen]; exact hok.tailBase (ht ▸ hne)
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hok.freeBounds
+    refine ⟨fun i j a b hij ha hb' => h1 i j a b hij (hfb ▸ ha) (hfb ▸ hb'),
+      fun i a ha => hlen ▸ h2 i a (hfb ▸ ha), fun hne i a ha => hb ▸ h3 (ht ▸ hne) i a (hfb ▸ ha),
+      fun hne => ?_, fun hne e p hp' hsat hge => ?_, by rw [hbl, hlen]; exact h6,
+      fun hne => by rw [hbl, hb]; exact h7 (ht ▸ hne)⟩
+    · rw [hb, ht, hlen]; exact h4 (ht ▸ hne)
+    · rw [htail]; exact h5 (ht ▸ hne) e p (hp ▸ hp') hsat (hb ▸ hge)
 
 end Layered.Terms

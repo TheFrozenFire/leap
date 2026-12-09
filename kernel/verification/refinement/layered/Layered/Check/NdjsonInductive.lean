@@ -330,7 +330,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
   have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have hev : input1.env = input.env := by rw [hinp1]
-  have hck : input1.checks = input.checks := by rw [hinp1]
+  have hck : input1.package_verdicts = input.package_verdicts := by rw [hinp1]
   have hE1 : EnvOK input1.t input.env synthetic.Context.LIVE rows := hEI.grow hxN hlwI.mem hlw1.mem hxL
   have hT1 : IngestTablesOK input1 := by rw [hinp1]; exact hT.with_t hxN hxL
   have hV1 : VisibleOK input1 := by rw [hinp1]; exact hV.with_t

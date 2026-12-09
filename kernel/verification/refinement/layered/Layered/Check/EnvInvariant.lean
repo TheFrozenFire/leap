@@ -123,8 +123,8 @@ def KnownOK (ev : env.Environment) (ctx : synthetic.Context) (known : nbe.Known)
 
 /-- Every index read of `a` answers the same in `b`. -/
 def IndexExtends {α : Type} [ArenaRecord α] (a b : verified_arena.Arena α) : Prop :=
-  ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = ok x →
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record b i = ok x
+  ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x →
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = ok x
 
 theorem IndexExtends.refl {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : IndexExtends a a :=
   fun _ _ h => h

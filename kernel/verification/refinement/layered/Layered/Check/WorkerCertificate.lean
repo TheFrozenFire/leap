@@ -136,7 +136,6 @@ theorem WorkerAttempt.derives_cert {G : Ghost}
     engineWorld_eq_staticWorld ht henv hctx hknEq
   have hwm : WorldMatches (staticWorld t env1 context kn) en := by
     have hnb : NodeOverlayOK en := nodeOverlayOK_of_base (ht ▸ hok.terms.nodesWF) (ht ▸ hnodes)
-    have hmb : MetaOverlayOK en := metaOverlayOK_of_base (ht ▸ hok.terms.metasWF) (ht ▸ hmeta)
     have hK : KnownOK en.env en.context en.known := by
       rw [henv, hctx]
       exact knownOK_of_context hdead hkn'

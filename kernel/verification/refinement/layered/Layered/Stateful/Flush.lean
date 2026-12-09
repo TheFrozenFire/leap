@@ -112,6 +112,7 @@ structure BatchActive (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : N
   termLeases : TermsLeasesEq s.t nTermLeases
   envLeased : EnvSnapshotLeased s.env batch.snapshot
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
+  freeTailEmpty : s.t.scope.free_tail.val = []
   pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names
   baseHolder : HolderOK s₀.t s₀.env s.base_verdicts.1 s.base_verdicts.2
   baseSame : s.base_verdicts = s₀.base_verdicts

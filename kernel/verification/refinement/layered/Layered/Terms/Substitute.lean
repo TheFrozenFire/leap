@@ -214,10 +214,10 @@ theorem set_arguments_ok {s s' : scope_backend.Storage} {values : alloc.vec.Vec 
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+    exact ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
       ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs,
       fun _ _ _ hh => absurd hh (cache_clear_empty hc), hv⟩,
-      ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+      ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
 
 /-- `Storage::many` (`scope_backend.rs`): simultaneous substitution of `values` from depth `0`. -/
 theorem storage_many_ok {s s' : scope_backend.Storage} {e : U32} {values : alloc.vec.Vec U32}

@@ -38,11 +38,11 @@ theorem inductive_declare_entry_ok
       inp'.context = inp1.context ∧
       inp'.generations = inp1.generations ∧
       inp'.context_reset = inp1.context_reset ∧
-      inp'.checks.native = inp1.checks.native ∧
-      inp'.checks.verdict_known = inp1.checks.verdict_known ∧
+      inp'.package_verdicts.2 = inp1.package_verdicts.2 ∧
+      inp'.package_verdicts.1 = inp1.package_verdicts.1 ∧
       (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-      (HolderOK inp1.t inp1.env inp1.checks.verdict_known inp1.checks.native →
-        HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native) := by
+      (HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 →
+        HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2) := by
   have hIF : ∀ inp1, declaration.Input.declare_inner inp (.Inductive block) = Result.ok (.Ok (), inp1) →
       inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed := by
     intro inp1 hdi
@@ -98,7 +98,7 @@ theorem inductive_declare_entry_sound
     (hNoMod : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev')
     (hSafeBlock : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
@@ -120,11 +120,11 @@ theorem inductive_declare_entry_sound
       inp'.context = inp1.context ∧
       inp'.generations = inp1.generations ∧
       inp'.context_reset = inp1.context_reset ∧
-      inp'.checks.native = inp1.checks.native ∧
-      inp'.checks.verdict_known = inp1.checks.verdict_known ∧
+      inp'.package_verdicts.2 = inp1.package_verdicts.2 ∧
+      inp'.package_verdicts.1 = inp1.package_verdicts.1 ∧
       (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-      (HolderOK inp1.t inp1.env inp1.checks.verdict_known inp1.checks.native →
-        HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native) ∧
+      (HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 →
+        HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2) ∧
       nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knOut ∧
           ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
             (header : inductive.BlockHeader) (input1 recorded input3 : parse.Input)
@@ -160,7 +160,7 @@ theorem inductive_declare_entry_sound
             recnames.val.length = header.names.val.length ∧
             (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧ rn ∉ header.names.val ∧
               ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
-            input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input1.env.names input3.env.names ∧
+            input3.t = recorded.t ∧ input3.package_verdicts = recorded.package_verdicts ∧ ArenaExtends input1.env.names input3.env.names ∧
             EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
             nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
             CachedContextOK input3 ∧ input3.context_reset = false ∧
@@ -168,12 +168,12 @@ theorem inductive_declare_entry_sound
             input3.env.name_map.flat = none ∧ input3.views.current = none ∧
             storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
               U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize ∧
-            HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
+            HolderOK input3.t input3.env input3.package_verdicts.1 input3.package_verdicts.2 ∧
             HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
             NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
             StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
             TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
-            (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+            (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
               inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
             inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
               (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
@@ -186,7 +186,7 @@ theorem inductive_declare_entry_sound
                 inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
                 TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
                 StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-                HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
+                HolderOK inp2.t input3.env inp2.package_verdicts.1 inp2.package_verdicts.2 ∧
                 ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
                   input3.env ∧
 
@@ -304,7 +304,7 @@ theorem inductive_declare_entry_sound
               (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
               (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
               ck7.en) ∧
-            (ck7.en.«meta».val = [] ∧ ck7.en.t = t7 ∧
+            (ck7.en.t = t7 ∧
             ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
             (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
             (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
@@ -383,10 +383,10 @@ theorem inductive_declare_entry_sound
                           ArenaExtends inp.env.names inp1.env.names ∧
                           TermArenasExtend out4.t.scope inp1.t.scope ∧
                           ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
-                          (inp1.checks = out4.checks ∧
+                          (inp1.package_verdicts = out4.package_verdicts ∧
                             nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
                           (∀ W', NativeOK W' ⟨inp1.checks, inp1.env⟩ → StoreInv W' Ghost.init inp1.checks inp1.env) ∧
-                          HolderOK inp1.t inp1.env inp1.checks.verdict_known inp1.checks.native ∧
+                          HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 ∧
                           EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
                           (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                             ∃ d, rowsFinal n = some d ∧

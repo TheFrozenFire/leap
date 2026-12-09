@@ -18,12 +18,11 @@ structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) (
   transaction : b.transaction = a.transaction
   context : b.context = a.context
   generations : b.generations = a.generations
-  checks : b.checks = a.checks
+  checks : b.package_verdicts = a.package_verdicts
   store : StoreOK b.t.u.levels b.t.scope
   levelsWF : LevelArenaWF b.t.u.levels
   inst : InstOK b.t
   nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
-  metaCells : ∀ k, arenaCell b.t.scope.«meta» k = arenaCell a.t.scope.«meta» k
   levels : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
   decls : b.env.decls = a.env.decls
   nameMap : b.env.name_map = a.env.name_map

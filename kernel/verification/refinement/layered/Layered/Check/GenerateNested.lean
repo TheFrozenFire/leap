@@ -394,14 +394,14 @@ private theorem with_saved_decls_ok_full {T T1 : Type}
       inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
       inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧
       inp0.env.synthetic_installs = inp.env.synthetic_installs ∧
-      inp0.t = inp.t ∧ inp0.checks = inp.checks ∧
+      inp0.t = inp.t ∧ inp0.package_verdicts = inp.package_verdicts ∧
       inp0.views = inp.views ∧ inp0.context = inp.context ∧ inp0.context_reset = inp.context_reset ∧
       inp0.context_source = inp.context_source ∧ inp0.generations = inp.generations ∧
       inp0.base_verdicts = inp.base_verdicts ∧
       inst.call_once f inp0 = ok (.Ok x, inp1) ∧
       inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
-      inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.checks = inp1.checks := by
+      inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.package_verdicts = inp1.package_verdicts := by
   unfold parse.Input.with_saved_decls at h
   obtain ⟨⟨saved, e⟩, hsave, h⟩ := bind_eq_ok h
   unfold env.Environment.save_decls at hsave
@@ -459,7 +459,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       inp0.env.names = input3.env.names ∧ inp0.env.name_map = input3.env.name_map ∧
       inp0.env.name_keys = input3.env.name_keys ∧ inp0.env.name_intern = input3.env.name_intern ∧
       inp0.env.synthetic_installs = input3.env.synthetic_installs ∧
-      inp0.t = input3.t ∧ inp0.checks = input3.checks ∧
+      inp0.t = input3.t ∧ inp0.package_verdicts = input3.package_verdicts ∧
       inp0.views = input3.views ∧ inp0.context = input3.context ∧ inp0.context_reset = input3.context_reset ∧
       inp0.context_source = input3.context_source ∧ inp0.generations = input3.generations ∧
       inp0.base_verdicts = input3.base_verdicts ∧
@@ -471,7 +471,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       input4.env.decls = input3.env.decls ∧ input4.env.checking_cache = none ∧
       input4.env.names = inpC.env.names ∧ input4.env.name_map = inpC.env.name_map ∧
       input4.env.name_keys = inpC.env.name_keys ∧ input4.env.name_intern = inpC.env.name_intern ∧
-      input4.t = inpC.t ∧ input4.checks = inpC.checks ∧
+      input4.t = inpC.t ∧ input4.package_verdicts = inpC.package_verdicts ∧
       nbe.Store.reset_keeping_verdicts input4.checks = ok s1 ∧ inds.val[0]? = some i0 ∧
       inductive.declare_inductives { input4 with checks := s1 } inds recursive res
         (alloc.vec.Vec.deref ils) = ok (.Ok (), input5) ∧
@@ -762,7 +762,7 @@ theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
       cases Result.ok_injective hi0
       obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
       have hc := arena_index_cell hw.mem
-        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels _ = ok node from hget)
+        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels _ = ok node from hget)
       rw [cast_usize_val] at hc
       exact arenaCell_some_lt hw.mem hc
     · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'

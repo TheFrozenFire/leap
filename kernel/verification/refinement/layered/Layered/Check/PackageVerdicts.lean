@@ -67,7 +67,7 @@ private theorem seed_loop (P : U32 → Prop)
 missing bindings only when its whole key matches the captured context. -/
 theorem package_store_frame {inp rest : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
     (res : KnownResolutions inp.env ctx ctx.known)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : parse.Input.package_store inp ctx = ok (store, rest)) :
     ∃ fresh selected, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
@@ -147,12 +147,12 @@ theorem package_store_from {inp rest : parse.Input} {ctx : synthetic.Context} {s
   cases Result.ok_injective hk'
   have hselk : selected.verdict_known = ctx.known := by rw [hsel]
   have hselFrom : VerdictsFrom selected inp.checks inp.base_verdicts := fun m hm => by
-    by_cases eq : inp.checks.verdict_known = ctx.known
+    by_cases eq : inp.package_verdicts.1 = ctx.known
     · rw [hsel] at hm
       simp only at hm
       rw [kept eq] at hm
       exact .inl ⟨hm, hselk.trans eq.symm⟩
-    · have clear := KernelModel.map_clear_spec inp.checks.native
+    · have clear := KernelModel.map_clear_spec inp.package_verdicts.2
       rw [cleared eq, WP.spec_ok] at clear
       rw [hsel] at hm
       simp only at hm
@@ -170,8 +170,8 @@ theorem package_store_from {inp rest : parse.Input} {ctx : synthetic.Context} {s
     change std.collections.hash.map.HashMap.iter _ = ok it at hit
     rw [hit, WP.spec_ok] at hiter
     have hbk : ctx.known = inp.base_verdicts.1 := of_decide_eq_true eq
-    obtain ⟨-, shape, hv⟩ := seed_loop (fun m => ((m, true) ∈ inp.checks.native.contents.entries ∧
-        ctx.known = inp.checks.verdict_known) ∨
+    obtain ⟨-, shape, hv⟩ := seed_loop (fun m => ((m, true) ∈ inp.package_verdicts.2.contents.entries ∧
+        ctx.known = inp.package_verdicts.1) ∨
         ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ ctx.known = inp.base_verdicts.1)) _ _ _ _ _ hseed
       (fun n hn => (hselFrom n hn).imp (fun h => ⟨h.1, hselk.symm.trans h.2⟩) (fun h => ⟨h.1, hselk.symm.trans h.2⟩))
       (fun n hn => .inr ⟨hiter.1.subset hn, hbk⟩)
@@ -214,8 +214,8 @@ theorem record_package_verdicts_fields {inp out : parse.Input}
       parse.Input.package_store u (alloc.sync.Arc.deref ctx) = ok (store, taken) ∧
       parse.Input.visible_operations taken = ok ops ∧ nbe.Store.verdicts store = ok (hm, back) ∧
       native.record taken.t taken.env (alloc.sync.Arc.deref ctx) hm (alloc.vec.Vec.deref ops) =
-        ok (out.t, out.checks.native) ∧
-      out = { u with t := out.t, checks := back out.checks.native } := by
+        ok (out.t, out.package_verdicts.2) ∧
+      out = { u with t := out.t, checks := back out.package_verdicts.2 } := by
   unfold parse.Input.record_package_verdicts at h
   obtain ⟨⟨ctx, u⟩, hctx, h⟩ := bind_eq_ok h
   simp only [lift, bind_ok] at h
@@ -233,18 +233,18 @@ theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Inpu
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
     (cached : KnownResolutions inp.env inp.context inp.context.known)
     (hc : DeclsClosed inp.t inp.env)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : parse.Input.record_package_verdicts inp = ok out) :
     ∃ ctx u store taken ops,
       parse.views.Input.context inp = ok (ctx, u) ∧ parse.Input.package_store u ctx = ok (store, taken) ∧
       parse.Input.visible_operations taken = ok ops ∧
-      native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) = ok (out.t, out.checks.native) ∧
-      out = { u with t := out.t, checks := { store with native := out.checks.native } } ∧
+      native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) = ok (out.t, out.package_verdicts.2) ∧
+      out = { u with t := out.t, checks := { store with native := out.package_verdicts.2 } } ∧
       (EnvOK inp.t inp.env ctx rows → StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
       EnvOK out.t inp.env ctx rows ∧ termCell out.t.scope = termCell inp.t.scope ∧
-      arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env ctx out.checks.native ∧
-      HolderOK out.t inp.env out.checks.verdict_known out.checks.native ∧
+      arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env ctx out.package_verdicts.2 ∧
+      HolderOK out.t inp.env out.package_verdicts.1 out.package_verdicts.2 ∧
       TermArenasEq out.t.scope inp.t.scope ∧ PackingKeep inp.t out.t) := by
   unfold parse.Input.record_package_verdicts at h
   obtain ⟨⟨ctx, u⟩, hctx, h⟩ := bind_eq_ok h
@@ -257,7 +257,7 @@ theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Inpu
   obtain ⟨ushape, _, res, _⟩ := input_context_fields cached hctx
   have ut : u.t = inp.t := by rw [ushape]
   have ue : u.env = inp.env := by rw [ushape]
-  have uc : u.checks = inp.checks := by rw [ushape]
+  have uc : u.package_verdicts = inp.package_verdicts := by rw [ushape]
   have ub : u.base_verdicts = inp.base_verdicts := by rw [ushape]
   obtain ⟨_, _, _, shape, hsel, _, key, valid, _⟩ :=
     package_store_frame res (by simpa only [ut, ue, uc] using checks) (by simpa only [ut, ue, ub] using base) hstore
@@ -283,7 +283,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
     (hi : InstOK inp.t) (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (cached : CachedContextOK inp) (closed : DeclsClosed inp.t inp.env)
     (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : inductive.check_block inp inds ctors header recs = ok (.Ok (), out)) :
     ∃ recorded ctx u store taken ops afterLiterals,
@@ -291,14 +291,14 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
       parse.views.Input.context inp = ok (ctx, u) ∧ parse.Input.package_store u ctx = ok (store, taken) ∧
       parse.Input.visible_operations taken = ok ops ∧
       native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) =
-        ok (recorded.t, recorded.checks.native) ∧
-      recorded = { u with t := recorded.t, checks := { store with native := recorded.checks.native } } ∧
+        ok (recorded.t, recorded.package_verdicts.2) ∧
+      recorded = { u with t := recorded.t, checks := { store with native := recorded.package_verdicts.2 } } ∧
       inp.generations.val ≤ recorded.generations.val ∧ CachedContextOK recorded ∧
       (recorded.context = inp.context ∨ inp.generations.val < recorded.context.generation.val) ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
       EnvOK recorded.t inp.env ctx rows ∧ termCell recorded.t.scope = termCell inp.t.scope ∧
-      arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK recorded.t inp.env ctx recorded.checks.native ∧
-      HolderOK recorded.t inp.env recorded.checks.verdict_known recorded.checks.native ∧
+      arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK recorded.t inp.env ctx recorded.package_verdicts.2 ∧
+      HolderOK recorded.t inp.env recorded.package_verdicts.1 recorded.package_verdicts.2 ∧
       inductive.check_block_closed recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs = ok (.Ok ()) ∧
       inductive.check_block_literals recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs =
         ok (.Ok (), afterLiterals) := by
@@ -331,10 +331,10 @@ def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe
 /-- The recorded package keeps the value store and installs a map justified in the live checker world. -/
 theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
     (h : StoreInvAt inp.t inp.env kn inp.checks)
-    (shape : recorded = { inp with t := recorded.t, checks := { inp.checks with native := recorded.checks.native } })
+    (shape : recorded = { inp with t := recorded.t, checks := { inp.checks with native := recorded.package_verdicts.2 } })
     (hn : termCell recorded.t.scope = termCell inp.t.scope)
     (hl : arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels)
-    (hv : VerdictsOK recorded.t inp.env synthetic.Context.LIVE recorded.checks.native) :
+    (hv : VerdictsOK recorded.t inp.env synthetic.Context.LIVE recorded.package_verdicts.2) :
     StoreInvAt recorded.t inp.env kn recorded.checks := by
   intro en ht he hc hk
   let src := { en with t := inp.t }
@@ -357,7 +357,7 @@ theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
   have guard : NativeOK (engineWorld en) ⟨recorded.checks, inp.env⟩ :=
     VerdictsOK.nativeOK_for (by rw [ht, he, hc]; exact hv)
   have heq := congrArg parse.Input.checks shape
-  change recorded.checks = { inp.checks with native := recorded.checks.native } at heq
+  change recorded.checks = { inp.checks with native := recorded.package_verdicts.2 } at heq
   rw [heq] at guard ⊢
   exact ⟨G, hs.transport (hnat := guard) (by cases hs.clearable; constructor <;> assumption)
     (fun _ _ p => p) rfl rfl (fun _ _ p => p) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid⟩
@@ -398,10 +398,10 @@ theorem finish_package_ok {inp inp' : parse.Input}
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
     inp'.generations = inp.generations ∧ inp'.context_reset = inp.context_reset ∧
-    inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
+    inp'.package_verdicts.2 = inp.package_verdicts.2 ∧ inp'.package_verdicts.1 = inp.package_verdicts.1 ∧
     (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-    (HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
-      HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native) := by
+    (HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
+      HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2) := by
   unfold parse.Input.finish_package at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases r with

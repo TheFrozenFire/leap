@@ -347,8 +347,8 @@ private theorem declaration_identity_mono {inp inp' : parse.Input}
     (how : inp'.views.owners = inp.views.owners)
     (hba : inp'.views.base = inp.views.base)
     (hIdMono : ∀ i v,
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.identities i = Result.ok v →
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp'.views.identities i = Result.ok v)
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp.views.identities i = Result.ok v →
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord inp'.views.identities i = Result.ok v)
     (n : U32) (d : parse.DeclarationIdentity)
     (h : parse.views.Input.declaration_identity inp n = Result.ok (some d)) :
     parse.views.Input.declaration_identity inp' n = Result.ok (some d) := by
@@ -1669,7 +1669,7 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
     inp'.fingerprints = inp.fingerprints ∧
     inp'.root_view = inp.root_view ∧
     (partial_axioms.val = [] →
-      inp'.env = inp.env ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+      inp'.env = inp.env ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
       inp'.context_reset = inp.context_reset ∧
       inp'.views.partial_definitions.val = inp.views.partial_definitions.val) ∧
     (∀ e, r = .Err e → inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local») ∧
@@ -1795,7 +1795,7 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
           | Ok val =>
             obtain ⟨hValLen, _, _, ⟨clNew, hCloPush⟩, ⟨oId, hIdPush⟩⟩ := hAddOkPush val rfl
             obtain ⟨hCloExt, hCloSelf⟩ := base_push_extends_and_index hVrc.2.2.2.2.2.2 hCloPush
-            have hCloAtVal : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index mv.closures
+            have hCloAtVal : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mv.closures
                 (UScalar.cast .Usize val) = Result.ok clNew := by
               have hcast : (UScalar.cast .Usize val : Usize) = inp.views.closures.len := by
                 apply UScalar.eq_of_val_eq

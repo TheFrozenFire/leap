@@ -103,9 +103,9 @@ def ComputationRulesFrame : Prop :=
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-      (∀ m, (m, true) ∈ inp'.checks.native.contents.entries →
-        ((m, true) ∈ inp.checks.native.contents.entries ∧ inp'.checks.verdict_known = inp.checks.verdict_known) ∨
-        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.checks.verdict_known = inp.base_verdicts.1))
+      (∀ m, (m, true) ∈ inp'.package_verdicts.2.contents.entries →
+        ((m, true) ∈ inp.package_verdicts.2.contents.entries ∧ inp'.package_verdicts.1 = inp.package_verdicts.1) ∨
+        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.package_verdicts.1 = inp.base_verdicts.1))
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)

@@ -40,7 +40,6 @@ structure OuterOKIn (A : Bool) (rows : U32 → Option env.Decl) (en : nbe.Engine
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
-  metas : MetaOverlayOK en
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : NatIn A en
@@ -91,8 +90,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn (hF : NativeAuthorizedFrame)
     {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels) :
     Inv (worldIn A { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
       OuterOKIn A rows { en with t := t', locals := lv, local_binders := lb } ∧
@@ -124,7 +122,6 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame)
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
-      ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) i r := by
   obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
   obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h

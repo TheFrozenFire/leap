@@ -303,13 +303,13 @@ include hF in
 invariant moves to the world of the written engine. -/
 theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
     {val binder : Option U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.local ck ty val binder = ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
-      Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = [] := by
+      Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en := by
   have hsc := checker_local_scope h
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
   obtain ⟨hinv', ho', -⟩ := hinv.term_step hF ho hlv hst (by rw [hu]; exact ho.levels)
@@ -358,11 +358,11 @@ include hF in
 /-- `Checker::local` as a checker step. -/
 theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
     {val binder : Option U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.local ck ty val binder = ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧ ck'.gadgets = ck.gadgets ∧
-      QuotePost rows G Δ ck.en ck'.en G ∧ ck'.en.«meta».val = [] := by
+      QuotePost rows G Δ ck.en ck'.en G := by
   have hsc := checker_local_scope h
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho hlv hst (by rw [hu]; exact ho.levels)
@@ -377,8 +377,7 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
 include hF in
 /-- `Terms::subst` on the engine's terms as a checker step, while the checker has locals. -/
 theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : term.Terms}
-    {te tv : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hmeta : en.«meta».val = []) (_hloc : en.locals.val ≠ [])
+    {te tv : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (_hloc : en.locals.val ≠ [])
     (he : RawTermDenotes (termCell en.t.scope) e te) (hv : RawTermDenotes (termCell en.t.scope) v tv)
     (h : term.Terms.subst en.t e v = ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
@@ -644,7 +643,7 @@ theorem former_tele_loop_ok :
           alloc.vec.Vec U32)),
       inductive.type_former_telescope_loop ck ty np first params ty1 count il = ok out →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
-        ck.en.«meta».val = [] → ty1.val < termLen ck.en.t.scope → count.val ≤ ck.en.locals.val.length →
+        ty1.val < termLen ck.en.t.scope → count.val ≤ ck.en.locals.val.length →
         ∀ pqs, OpenedRun ck.en.t.scope ck.en.locals params.val pqs →
         (first = false → ValueFree ck.en.locals pqs) →
         (first = true → count.val ≤ np.val → params.val.length = count.val) →
@@ -1326,7 +1325,7 @@ include hF in
 reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
 theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {np : Usize} {first : Bool}
     {params params' : alloc.vec.Vec U32} {cnt : Usize} {tyF il : U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hty : ty.val < termLen ck.en.t.scope) {pqs : List (U32 × RawTerm)}
     (hparams : OpenedRun ck.en.t.scope ck.en.locals params.val pqs) (hfst0 : first = true → params.val = [])
     (hnone0 : first = false → ValueFree ck.en.locals pqs)
@@ -1643,7 +1642,6 @@ theorem check_type_formers_loop_ok (np : Usize) :
         check.Checker × alloc.vec.Vec U32),
       inductive.check_type_formers_loop iter ck np params result ils = ok out →
       ∀ (G : Ghost) (Δ : Ctx) (ul : Lvl), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
-        ck.en.«meta».val = [] →
         (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ind.d.ty.val < termLen ck.en.t.scope) →
         ∀ pqs, OpenedRun ck.en.t.scope ck.en.locals params.val pqs → TeleScoped (fun _ => False) pqs →
         (0 < iter.count.val → ValueFree ck.en.locals pqs) →
@@ -2009,7 +2007,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
     {np : Usize} {params : alloc.vec.Vec U32}
     {out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
       check.Checker × alloc.vec.Vec U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)

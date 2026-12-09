@@ -15,10 +15,10 @@ theorem verifier_term_step {en : nbe.Engine} {t : term.Terms} {rows : U32 → Op
     (inv : Inv (natFree (engineWorld en)) G Δ en)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels)
     (envOK : EnvOK en.t en.env en.context rows) (known : KnownOK en.env en.context en.known)
-    (nodes : NodeOverlayOK en) (metas : MetaOverlayOK en)
+    (nodes : NodeOverlayOK en)
     (store' : StoreOK t.u.levels t.scope) (levels' : LevelArenaWF t.u.levels)
     (growN : TermArenasExtend en.t.scope t.scope)
-    (growL : ArenaExtends en.t.u.levels t.u.levels) (metas' : MetaOverlayOK { en with t := t }) :
+    (growL : ArenaExtends en.t.u.levels t.u.levels) :
     Inv (natFree (engineWorld { en with t := t })) G Δ { en with t := t } ∧
       WorldExtends (natFree (engineWorld en)) (natFree (engineWorld { en with t := t })) := by
   let en' : nbe.Engine := { en with t := t }

@@ -107,14 +107,13 @@ world of the checker's engine and appends the local; the engine invariant moves 
 written engine. -/
 theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {ty r : U32} {binder : Option U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.checked_local ck ty binder = ok (.Ok r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, none)] ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ScopeOnly ck.en.t ck'.en.t ∧ termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
-      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
-        ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty ty τ) := by
+      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty ty τ) := by
   unfold check.Checker.checked_local at h
   obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
   cases rr with
@@ -217,9 +216,8 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
       ∀ o, r = .Ok o → c.en.env = ev → c.en.context = cx →
       StoreOK c.en.t.u.levels c.en.t.scope → LevelArenaWF c.en.t.u.levels → InstOK c.en.t →
       EnvOK c.en.t ev cx rows → TermArenasExtend nodes0 c.en.t.scope →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      ∀ raw, RawTermDenotes (termCell c.en.t.scope) e raw →
-        (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ∀ raw, RawTermDenotes (termCell c.en.t.scope) e raw →
+        (∃ G', QuotePost rows G Δ c.en ck'.en G') ∧
         PosState c ck' rows ∧
         PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
@@ -279,7 +277,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (termCell ck1.en.t.scope) e raw := hr.mono hx1
     have hx01 : TermArenasExtend nodes0 ck1.en.t.scope := hx0.trans hx1
-    have hq1 : QuotePost rows G Δ c.en ck1.en G ∧ ck1.en.«meta».val = [] := by
+    have hq1 : QuotePost rows G Δ c.en ck1.en G := by
       obtain ⟨hi, hoo, hX⟩ := hinv.term_step hF ho (t' := ck1.en.t) (lv := c.en.locals)
         (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
         (fun k x hk => by
@@ -288,7 +286,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
           simp at hk)
       rw [show ck1.en = { c.en with t := ck1.en.t } from congrArg check.Checker.en hck1]
       exact ⟨QuotePost.of_terms hi hoo hx1 hl1 hX, hmeta⟩
-    have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en ∧ ck1.en.«meta».val = [] :=
+    have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en :=
       ⟨hq1.1.inv, hq1.1.outer, hq1.2⟩
     obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
     cases o1 with
@@ -488,9 +486,9 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
     (h : inductive.positive ck e inds params levels earlier xs argument = ok (r, ck')) (hro : r = .Ok o)
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hlw : LevelArenaWF ck.en.t.u.levels) (hinst : InstOK ck.en.t)
     (hE : EnvOK ck.en.t ck.en.env ck.en.context rows) {G : Ghost} {Δ : Ctx}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     {raw : RawTerm} (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) :
-    (∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+    (∃ G', QuotePost rows G Δ ck.en ck'.en G') ∧
     PosState ck ck' rows ∧ ∃ names : alloc.vec.Vec U32, names.val = inds.val.map (·.d.name) ∧
       PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val

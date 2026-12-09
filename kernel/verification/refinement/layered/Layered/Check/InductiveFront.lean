@@ -55,7 +55,7 @@ theorem inductive_generate_inner_of_front
     (hxN2 : TermArenasExtend input3.t.scope inp2.t.scope)
     (hxL2 : ArenaExtends input3.t.u.levels inp2.t.u.levels)
     (hok2 : StoreOK inp2.t.u.levels inp2.t.scope) (hlw2 : LevelArenaWF inp2.t.u.levels) (hinst2 : InstOK inp2.t)
-    (holder2 : HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native)
+    (holder2 : HolderOK inp2.t input3.env inp2.package_verdicts.1 inp2.package_verdicts.2)
     (hst2 : ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
       input3.env)
     (hfs : ∀ i ∈ inds.val, DeclFacts recorded.t input3.env i.d)
@@ -69,7 +69,7 @@ theorem inductive_generate_inner_of_front
       ArenaExtends input.env.names out4.env.names → NameTablesOK out4.env →
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE →
       (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) →
-      HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native →
+      HolderOK out4.t out4.env out4.package_verdicts.1 out4.package_verdicts.2 →
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
       (∀ d ∈ decls.val, RowOK out4.t out4.env d) →
@@ -197,7 +197,7 @@ theorem inductive_generate_inner_of_front
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
         ck7.en ∧
-      ck7.en.«meta».val = [] ∧ ck7.en.t = t7 ∧
+      ck7.en.t = t7 ∧
       ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
@@ -447,7 +447,7 @@ theorem inductive_generate_inner_of_front
     have h := hnmO; rw [he2] at h; exact hxNm3.trans h
   have hindF4 : ∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d := fun x hx =>
     (hfs2 x hx).grow hxNO hw2 hntO.1 hnmO
-  have hholdO : HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native :=
+  have hholdO : HolderOK out4.t out4.env out4.package_verdicts.1 out4.package_verdicts.2 :=
     HolderOK.of_provenance (ev := inp2.env) (s := inp2.checks) (base := inp2.base_verdicts)
       (by rw [he2]; exact holder2)
       (by

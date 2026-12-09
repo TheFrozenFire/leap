@@ -1,4 +1,4 @@
-import Layered.Terms.Intern
+import Layered.Terms.CellNames
 
 /-!
 # Abstracting a Free Variable (`verified_scope_engine::close_atom`, `Terms::abstract_free`)
@@ -136,9 +136,9 @@ theorem save_abstract_ok {s s' : scope_backend.Storage} {e target d r v : U32} {
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  refine ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+  refine ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
     ⟨hok.freeNames.sound, hok.freeNames.complete⟩, ?_, hok.substs, hok.blocks, hok.values⟩, rfl,
-    ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩⟩
+    ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩⟩
   intro e' t' d' r' hh
   rcases cache_insert_has hc hh with ⟨rfl, rfl, rfl, rfl⟩ | hold
   · exact ⟨v, raw, ht, he, hr⟩
@@ -232,9 +232,11 @@ theorem rigid_close {s : scope_backend.Storage} {e v : U32} {p : scope_backend.P
     _root_.Sum (scope_backend.Storage × scope_store.Shape) (Option U32 × scope_backend.Storage) →
       Prop
   | .inr p => StoreOK L p.2 ∧ TermArenasExtend store p.2 ∧
+      (∀ N, AllCellNames N store → AllCellNames N p.2) ∧
       ∀ r, p.1 = some r → ∀ raw, RawTermDenotes (termCell store) e raw →
         RawTermDenotes (termCell p.2) r (raw.close v depth.val)
   | .inl p => StoreOK L p.1 ∧ TermArenasExtend store p.1 ∧
+      (∀ N, AllCellNames N store → AllCellNames N p.1) ∧
       ∀ raw, RawTermDenotes (termCell store) e raw → ∃ node,
         scope_backend.make_node p.2 = ok (some node) ∧
         RawOfNode (termCell p.1) node (raw.close v depth.val)
@@ -244,6 +246,7 @@ theorem close_atom_ok (target v : U32) :
       verified_scope_engine.close_atom SI store e target depth = ok out →
       StoreOK L store → termCell store target.val = some (.Free v) →
       StoreOK L out.2 ∧ TermArenasExtend store out.2 ∧
+        (∀ N, AllCellNames N store → AllCellNames N out.2) ∧
         ∀ r, out.1 = some r → ∀ raw, RawTermDenotes (termCell store) e raw →
           RawTermDenotes (termCell out.2) r (raw.close v depth.val) := by
   partial_induct verified_scope_engine.close_atom
@@ -252,7 +255,7 @@ theorem close_atom_ok (target v : U32) :
   cases b with
   | false =>
     cases Result.ok_injective h
-    refine ⟨hok, TermArenasExtend.refl _, fun r hr raw hraw => ?_⟩
+    refine ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr raw hraw => ?_⟩
     cases hr
     rw [may_contain_false hok ht hb depth.val raw hraw]
     exact hraw
@@ -261,7 +264,7 @@ theorem close_atom_ok (target v : U32) :
     cases o with
     | some r0 =>
       cases Result.ok_injective h
-      exact ⟨hok, TermArenasExtend.refl _, fun r hr raw hraw => by
+      exact ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr raw hraw => by
         cases hr; exact cached_abstract_some hok ht ho raw hraw⟩
     | none =>
       obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
@@ -274,7 +277,7 @@ theorem close_atom_ok (target v : U32) :
           rename_i i
           cases Result.ok_injective hsm
           simp only [ShapeAt] at hn
-          refine ⟨hok, TermArenasExtend.refl _, fun r hr raw hraw => ?_⟩
+          refine ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr raw hraw => ?_⟩
           cases hr
           have := raw_inv hn hraw
           simp only [RawOfNode] at this
@@ -288,7 +291,7 @@ theorem close_atom_ok (target v : U32) :
           split at hsm
           · rename_i hne
             cases Result.ok_injective hsm
-            refine ⟨hok, TermArenasExtend.refl _, fun r hr raw hraw => ?_⟩
+            refine ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr raw hraw => ?_⟩
             cases hr
             rw [rigid_close depth.val hp hrig hraw ?_]
             · exact hraw
@@ -300,7 +303,7 @@ theorem close_atom_ok (target v : U32) :
             have het : e = target := UScalar.eq_of_val_eq (by simpa using heq)
             subst het
             cases Result.ok_injective hsm
-            refine ⟨hok, TermArenasExtend.refl _, fun raw hraw => ⟨.Bound depth, rfl, ?_⟩⟩
+            refine ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun raw hraw => ⟨.Bound depth, rfl, ?_⟩⟩
             have := raw_inv ht hraw
             simp only [RawOfNode] at this
             subst this
@@ -309,25 +312,25 @@ theorem close_atom_ok (target v : U32) :
           rename_i a b
           simp only [ShapeAt] at hn
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
-          obtain ⟨hst1, hx1, hr1⟩ := ih _ _ _ _ h1 hok ht
+          obtain ⟨hst1, hx1, hn1, hr1⟩ := ih _ _ _ _ h1 hok ht
           cases o1 with
-          | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, fun r hr => by cases hr⟩
+          | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, hn1, fun r hr => by cases hr⟩
           | some va =>
             obtain ⟨⟨o2, st2⟩, h2, hsm⟩ := bind_eq_ok hsm
-            obtain ⟨hst2, hx2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
+            obtain ⟨hst2, hx2, hn2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
             cases o2 with
             | none =>
-              cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun r hr => by cases hr⟩
+              cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun N h => hn2 N (hn1 N h), fun r hr => by cases hr⟩
             | some vb =>
               cases Result.ok_injective hsm
-              refine ⟨hst2, hx1.trans hx2, fun raw hraw => ⟨.App va vb, rfl, ?_⟩⟩
+              refine ⟨hst2, hx1.trans hx2, fun N h => hn2 N (hn1 N h), fun raw hraw => ⟨.App va vb, rfl, ?_⟩⟩
               obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hn hraw
               exact ⟨_, _, rfl, (hr1 va rfl ra ha).mono hx2.cells, hr2 vb rfl rb (hb.mono hx1.cells)⟩
         · -- Bind
           rename_i k a b
           obtain ⟨o1, ho1, hsm⟩ := bind_eq_ok hsm
           cases o1 with
-          | none => cases Result.ok_injective hsm; exact ⟨hok, TermArenasExtend.refl _, fun r hr => by cases hr⟩
+          | none => cases Result.ok_injective hsm; exact ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr => by cases hr⟩
           | some val =>
             have hval : val.val = depth.val + 1 := by
               have := U32.checked_add_bv_spec depth 1#u32
@@ -335,18 +338,18 @@ theorem close_atom_ok (target v : U32) :
               rw [Result.ok_injective ho1] at this
               exact this.2.1
             obtain ⟨⟨o2, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
-            obtain ⟨hst1, hx1, hr1⟩ := ih _ _ _ _ h1 hok ht
+            obtain ⟨hst1, hx1, hn1, hr1⟩ := ih _ _ _ _ h1 hok ht
             cases o2 with
-            | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, fun r hr => by cases hr⟩
+            | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, hn1, fun r hr => by cases hr⟩
             | some va =>
               obtain ⟨⟨o3, st2⟩, h2, hsm⟩ := bind_eq_ok hsm
-              obtain ⟨hst2, hx2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
+              obtain ⟨hst2, hx2, hn2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
               cases o3 with
               | none =>
-                cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun r hr => by cases hr⟩
+                cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun N h => hn2 N (hn1 N h), fun r hr => by cases hr⟩
               | some vb =>
                 cases Result.ok_injective hsm
-                refine ⟨hst2, hx1.trans hx2, fun raw hraw => ?_⟩
+                refine ⟨hst2, hx1.trans hx2, fun N h => hn2 N (hn1 N h), fun raw hraw => ?_⟩
                 cases k with
                 | true =>
                   simp only [ShapeAt, ↓reduceIte] at hn
@@ -367,7 +370,7 @@ theorem close_atom_ok (target v : U32) :
           simp only [ShapeAt] at hn
           obtain ⟨o1, ho1, hsm⟩ := bind_eq_ok hsm
           cases o1 with
-          | none => cases Result.ok_injective hsm; exact ⟨hok, TermArenasExtend.refl _, fun r hr => by cases hr⟩
+          | none => cases Result.ok_injective hsm; exact ⟨hok, TermArenasExtend.refl _, fun _ h => h, fun r hr => by cases hr⟩
           | some val =>
             have hval : val.val = depth.val + 1 := by
               have := U32.checked_add_bv_spec depth 1#u32
@@ -375,25 +378,25 @@ theorem close_atom_ok (target v : U32) :
               rw [Result.ok_injective ho1] at this
               exact this.2.1
             obtain ⟨⟨o2, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
-            obtain ⟨hst1, hx1, hr1⟩ := ih _ _ _ _ h1 hok ht
+            obtain ⟨hst1, hx1, hn1, hr1⟩ := ih _ _ _ _ h1 hok ht
             cases o2 with
-            | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, fun r hr => by cases hr⟩
+            | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, hn1, fun r hr => by cases hr⟩
             | some va =>
               obtain ⟨⟨o3, st2⟩, h2, hsm⟩ := bind_eq_ok hsm
-              obtain ⟨hst2, hx2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
+              obtain ⟨hst2, hx2, hn2, hr2⟩ := ih _ _ _ _ h2 hst1 (hx1.cells _ _ ht)
               cases o3 with
               | none =>
-                cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun r hr => by cases hr⟩
+                cases Result.ok_injective hsm; exact ⟨hst2, hx1.trans hx2, fun N h => hn2 N (hn1 N h), fun r hr => by cases hr⟩
               | some vx =>
                 obtain ⟨⟨o4, st3⟩, h3, hsm⟩ := bind_eq_ok hsm
-                obtain ⟨hst3, hx3, hr3⟩ := ih _ _ _ _ h3 hst2 (hx2.cells _ _ (hx1.cells _ _ ht))
+                obtain ⟨hst3, hx3, hn3, hr3⟩ := ih _ _ _ _ h3 hst2 (hx2.cells _ _ (hx1.cells _ _ ht))
                 cases o4 with
                 | none =>
                   cases Result.ok_injective hsm
-                  exact ⟨hst3, (hx1.trans hx2).trans hx3, fun r hr => by cases hr⟩
+                  exact ⟨hst3, (hx1.trans hx2).trans hx3, fun N h => hn3 N (hn2 N (hn1 N h)), fun r hr => by cases hr⟩
                 | some vb =>
                   cases Result.ok_injective hsm
-                  refine ⟨hst3, (hx1.trans hx2).trans hx3, fun raw hraw => ⟨.Let va vx vb, rfl, ?_⟩⟩
+                  refine ⟨hst3, (hx1.trans hx2).trans hx3, fun N h => hn3 N (hn2 N (hn1 N h)), fun raw hraw => ⟨.Let va vx vb, rfl, ?_⟩⟩
                   obtain ⟨ra, rx, rb, rfl, ha, hxr, hb⟩ := raw_inv hn hraw
                   have := hr3 vb rfl rb ((hb.mono hx1.cells).mono hx2.cells)
                   rw [hval] at this
@@ -403,12 +406,12 @@ theorem close_atom_ok (target v : U32) :
           rename_i pn pi a
           simp only [ShapeAt] at hn
           obtain ⟨⟨o1, st1⟩, h1, hsm⟩ := bind_eq_ok hsm
-          obtain ⟨hst1, hx1, hr1⟩ := ih _ _ _ _ h1 hok ht
+          obtain ⟨hst1, hx1, hn1, hr1⟩ := ih _ _ _ _ h1 hok ht
           cases o1 with
-          | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, fun r hr => by cases hr⟩
+          | none => cases Result.ok_injective hsm; exact ⟨hst1, hx1, hn1, fun r hr => by cases hr⟩
           | some va =>
             cases Result.ok_injective hsm
-            refine ⟨hst1, hx1, fun raw hraw => ⟨.Proj pn pi va, rfl, ?_⟩⟩
+            refine ⟨hst1, hx1, hn1, fun raw hraw => ⟨.Proj pn pi va, rfl, ?_⟩⟩
             obtain ⟨ra, rfl, ha⟩ := raw_inv hn hraw
             exact ⟨_, rfl, hr1 va rfl ra ha⟩
       cases sm with
@@ -417,22 +420,25 @@ theorem close_atom_ok (target v : U32) :
         exact key
       | inl p =>
         obtain ⟨st1, rebuilt⟩ := p
-        obtain ⟨hst1, hx1, hrb⟩ := key
+        obtain ⟨hst1, hx1, hn1, hrb⟩ := key
         obtain ⟨raw, hraw⟩ := hok.terms.decodes e (arenaCell_some_lt hok.terms.store.packed hpe)
         obtain ⟨node, hmk, hrn⟩ := hrb raw hraw
         obtain ⟨⟨o1, st2⟩, hint, h⟩ := bind_eq_ok h
         obtain ⟨hst2, hx2, hf2⟩ := intern_ok hst1 hmk hint
+        have hnames2 : ∀ N, AllCellNames N store → AllCellNames N st2 := fun N hN =>
+          AllCellNames.write hst1 (intern_nodeSpec hst1 hmk hint) (hn1 N hN)
+            (cellNamesIn_of_rawOfNode hrn (RawNamesIn.close v _ (rawNamesIn_of_cells hN hraw)))
         cases o1 with
         | none =>
           cases Result.ok_injective h
-          exact ⟨hst2, hx1.trans hx2, fun r hr => by cases hr⟩
+          exact ⟨hst2, hx1.trans hx2, hnames2, fun r hr => by cases hr⟩
         | some val =>
           obtain ⟨st3, hsave, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           have hx12 := hx1.trans hx2
           have hr2 := found_raw (hf2 val rfl) (hrn.mono hx2.cells)
           obtain ⟨hst3, hc3, hx3⟩ := save_abstract_ok hst2 (hx12.cells _ _ ht) (hraw.mono hx12.cells) hr2 hsave
-          refine ⟨hst3, hx12.trans hx3, fun r hr raw' hraw' => ?_⟩
+          refine ⟨hst3, hx12.trans hx3, fun N hN => (hnames2 N hN).congr hc3, fun r hr raw' hraw' => ?_⟩
           cases hr
           rw [hc3, hraw'.functional hraw]
           exact hr2

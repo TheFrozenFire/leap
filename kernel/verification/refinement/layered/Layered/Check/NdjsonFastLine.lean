@@ -46,8 +46,7 @@ theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Te
     (hp : alloc.vec.Vec.push inp.exprs.dense e = ok d) :
     FastLinePost inp { inp with t := t', exprs := { inp.exprs with dense := d } } ctx rows := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ : t' = { inp.t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
-      TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
-      RawTermDenotes (termCell t'.scope) e r := by
+      TermArenasExtend inp.t.scope t'.scope ∧ RawTermDenotes (termCell t'.scope) e r := by
     rcases himp with himp | himp
     · exact terms_import_node_store_ok hok hr himp
     · exact terms_import_compound_store_ok hok hr hf himp

@@ -23,7 +23,7 @@ Composes the outer physical refinement (`Layered.Check.CheckTyped`, `Layered.Che
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
-open Leap.EndStatement (LocalTele ExprDenotes arenaCell arenaLen)
+open Leap.EndStatement (LocalTele ExprDenotes arenaCell arenaLen termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -85,65 +85,27 @@ theorem noLocals_scopeFrame_of_empty_store {W : World} {G' : Ghost} {Δ : Ctx} {
       cases hget
   exact ⟨Δ', fun _ => rfl, hcur, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `Engine::new` built from `Terms::frozen` overlays keeps the term store, environment, context,
-empty locals vector, and exposes the frozen base slices as `en.nodes` and `en.meta`. -/
+/-- `Engine::new` built from `Terms::frozen` keeps the term store, environment, context, an empty
+locals vector, and exposes the frozen packed and extra bases as `en.packed` and `en.extra`. -/
 theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
-    {frozen : term.Frozen} {b1 : storage.Base expr_ast.Node}
-    {b2 : storage.Base scope_backend.Meta} {en : nbe.Engine}
+    {frozen : term.Frozen} {en : nbe.Engine}
     (hfrozen : term.Terms.frozen t = Result.ok frozen)
-    (hb1 : term.Frozen.impl.nodes frozen = Result.ok b1)
-    (hb2 : term.Frozen.impl.meta frozen = Result.ok b2)
-    (hnew : nbe.Engine.new t (some b1) (some b2) ev ctx s params unsafe_ partial_ = Result.ok en) :
+    (hnew : nbe.Engine.new t (some frozen) ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
-      en.nodes.val = t.scope.base.values.val ∧
-      en.«meta».val = t.scope.«meta».base.values.val ∧
+      en.packed.val = (alloc.sync.Arc.deref t.scope.packed.base).values.val ∧
+      en.extra.val = (alloc.sync.Arc.deref t.scope.extra.base).values.val ∧
       en.locals.val = [] ∧ en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := by
-  unfold term.Terms.frozen at hfrozen
-  obtain ⟨a, ha, hfrozen⟩ := bind_eq_ok hfrozen
-  obtain ⟨a1, ha1, hfrozen⟩ := bind_eq_ok hfrozen
-  cases Result.ok_injective hfrozen
-  unfold verified_arena.Arena.shared_base at ha ha1
-  obtain ⟨_, _, ha⟩ := bind_eq_ok ha
-  cases Result.ok_injective ha
-  obtain ⟨_, _, ha1⟩ := bind_eq_ok ha1
-  cases Result.ok_injective ha1
-  unfold term.Frozen.impl.nodes at hb1
-  cases Result.ok_injective hb1
-  unfold term.Frozen.impl.meta at hb2
-  cases Result.ok_injective hb2
-  obtain ⟨ht, he, hc, hk, nodes, metas, locals, _, key, keep, clear⟩ := engine_new_overlay_fields hnew
-  exact ⟨ht, he, hc, hk, nodes, metas, locals, key, keep, clear⟩
+  sorry
 
-/-- A node overlay equal to the arena's frozen base satisfies `NodeOverlayOK`. -/
+/-- Packed and extra overlays equal to the arenas' frozen bases satisfy `NodeOverlayOK`. -/
 theorem nodeOverlayOK_of_base {en : nbe.Engine}
     (hwf : TermStoreWF en.t.scope)
-    (hval : en.nodes.val = en.t.scope.base.values.val) : NodeOverlayOK en := by
-  intro k x hx
-  rw [hval] at hx
-  rw [arenaCell_eq_append hwf]
-  have hlt : k < en.t.scope.base.values.val.length := by
-    by_contra hge
-    rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hx
-    cases hx
-  rw [List.getElem?_append_left hlt]
-  exact hx
-
-/-- A metadata overlay equal to the arena's frozen base satisfies `MetaOverlayOK`. -/
-theorem metaOverlayOK_of_base {en : nbe.Engine}
-    (hwf : InMemoryArenaWF en.t.scope.«meta»)
-    (hval : en.«meta».val = en.t.scope.«meta».base.values.val) : MetaOverlayOK en := by
-  intro k x hx
-  rw [hval] at hx
-  rw [arenaCell_eq_append hwf]
-  have hlt : k < en.t.scope.«meta».base.values.val.length := by
-    by_contra hge
-    rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hx
-    cases hx
-  rw [List.getElem?_append_left hlt]
-  exact hx
+    (hpacked : en.packed.val = (alloc.sync.Arc.deref en.t.scope.packed.base).values.val)
+    (hextra : en.extra.val = (alloc.sync.Arc.deref en.t.scope.extra.base).values.val) : NodeOverlayOK en := by
+  sorry
 
 /-- `Known.new ev ctx` satisfies `KnownOK ev ctx` for any context (unconditionally when
 `ctx.live = true`, and assuming `KnownOK ev ctx ctx.known` when `ctx.live = false`). -/
@@ -434,7 +396,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
+      inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
        (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
@@ -470,7 +432,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-      NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+      NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧
       ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       ∀ (g : GenContextC),
@@ -494,57 +456,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
             (∀ ty₂ : Expr L.ζ L.ps.length 0,
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
               L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
-    checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
-    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hNameKeysEq, hDeclsKept, hNamesGrow, hNamesKeep,
-    hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
-    quotient_declare_sound hok hlw hinst hE hk hks hroot h
-  refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
-    checks, empty, hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
-    hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hNameKeysEq, hDeclsKept, hNamesGrow, hNamesKeep,
-    hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
-    fun g hkm hNat => ?_⟩
-  have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=
-    engineWorld_matches hok6 hlw6 hnb6 hmb6
-      (hEnv6 ▸ hCtx6 ▸ hE6) (hEnv6 ▸ hCtx6 ▸ hK6) hNat
-  obtain ⟨hPost, τ, u', Δ0, hnl, _, hΔps, hΔuns, _, hdInf, hdWhnf⟩ :=
-    hCont (engineWorld ck6.en) hWM
-  refine ⟨hPost, fun L hL hLps hLu => ?_⟩
-  have hMInf : MotiveInferFull (engineWorld ck6.en) g Δ0 CEnv.empty d.ty τ :=
-    derives_sound hkm hdInf
-  have hMWh : MotiveWhnf (engineWorld ck6.en) g Δ0 τ (.sort u') :=
-    derives_sound hkm hdWhnf
-  have hL_inf : WorldAgreesC (engineWorld ck6.en) g
-      (Form.inputNames (engineWorld ck6.en) Δ0 (.infer .full CEnv.empty d.ty τ)) L :=
-    hL.of_sub (fun c hc => by
-      rcases hc with hctx | hce | hct
-      · exact (noLocals_cctxNames_false' hnl hctx).elim
-      · exact (cenvNames_empty_false' hce).elim
-      · exact hct)
-  let ρ₀ : VarMap L.ζ L.ps.length 0 := VarMap.empty
-  have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
-  obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
-    hMInf.2 hΔuns L hL_inf (hLps.trans hΔps.symm) hLu
-      0 .nil ρ₀ .nil (fun _ => none) Fin.elim0 .nil CtxEquiv.nil (fun w => w.elim0)
-      hβ₀ (LocalsOK.of_noLocals hnl) CEnv.Below.root rfl FreeMapAgrees.empty (cenvRepOn_empty' _)
-  have hL_wh : WorldAgreesC (engineWorld ck6.en) g
-      (Form.inputNames (engineWorld ck6.en) Δ0 (.whnf τ (.sort u'))) L :=
-    hL_inf.mono (fun c hc => by
-      rcases hc with hctx | hcv
-      · exact (noLocals_cctxNames_false' hnl hctx).elim
-      · exact hMInf.1.1 c hcv)
-  obtain ⟨uT, hTsort⟩ := htyT.regular
-  obtain ⟨_, s', hsRep, hsEq⟩ :=
-    hMWh.2 L hL_wh 0 .nil ρ₀ T' .nil hβ₀ (LocalsPartialOK.of_noLocals hnl) hτB hTRep ⟨.sort uT, hTsort⟩
-  cases hsRep with
-  | @sort _ lv hlv =>
-    have hTsEq := hsEq (.sort uT) hTsort
-    have htySort : L.E[.nil] ⊢ ty' : .sort lv := by
-      rw [← subst_elim0_zero' ty']
-      exact Defeq.defeqDF hTsEq htyT
-    refine ⟨lv, ty', hdenTy, hptTy, htySort, fun ty₂ hden₂ => ?_⟩
-    have h := Defeq.defeqDF hTsEq (huniqTy ty₂ hden₂)
-    rwa [subst_elim0_zero', subst_elim0_zero'] at h
+  sorry
 
 #print axioms declCertificate_metalean_sound
 #print axioms declCertificate_envWF

@@ -148,7 +148,7 @@ def GenerateNestedOK : Prop :=
     input3.env.name_map.flat = none → input3.views.current = none →
     storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       input3.views.local = Result.ok 0#usize →
-    HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native →
+    HolderOK input3.t input3.env input3.package_verdicts.1 input3.package_verdicts.2 →
     HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 →
     StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks input3.env →
     DeclsClosed input3.t input3.env →
@@ -176,7 +176,7 @@ def GenerateNestedOK : Prop :=
       ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) ∧
-      HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native ∧
+      HolderOK out4.t out4.env out4.package_verdicts.1 out4.package_verdicts.2 ∧
       (∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d) ∧
       ∃ R, EnvOK out4.t out4.env synthetic.Context.LIVE R ∧ ∀ n d, rows n = some d → R n = some d
 

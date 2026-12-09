@@ -196,7 +196,7 @@ theorem DepFields.trans {a b c : parse.Input} (h1 : DepFields a b) (h2 : DepFiel
 
 /-- An input step keeps the environment, the terms, the checking store and the dependency fields. -/
 def InputFrame (i i' : parse.Input) : Prop :=
-  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i ∧
+  i'.env = i.env ∧ i'.t = i.t ∧ i'.package_verdicts = i.package_verdicts ∧ DepFields i' i ∧
     (i'.context = i.context ∧ i'.context_source = i.context_source ∧ i'.context_reset = i.context_reset ∧
       i'.generations = i.generations ∧ i'.base_verdicts = i.base_verdicts)
 
@@ -473,7 +473,7 @@ def NestedPassFrame : Prop :=
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
     CachedContextOK inp → inp.context_reset = false →
     inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
-    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
@@ -481,7 +481,7 @@ def NestedPassFrame : Prop :=
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
       TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-      HolderOK inp2.t inp.env inp2.checks.verdict_known inp2.checks.native ∧
+      HolderOK inp2.t inp.env inp2.package_verdicts.1 inp2.package_verdicts.2 ∧
       ∃ G', StoreInv (staticWorld inp2.t inp.env inp.context inp.context.known) G' inp2.checks inp.env
 
 /-- The refusals of the nested pass at its two calls, from the same clean idle input as `NestedPassFrame`:
@@ -508,14 +508,14 @@ def NestedPassRefusalFrame : Prop :=
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
     CachedContextOK inp → inp.context_reset = false →
     inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
-    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     (inductive.Nested.new inp inds ctors = ok (.Err e, inp1) →
       inp1 = { inp with t := inp1.t, checks := inp1.checks } ∧
         TermArenasExtend inp.t.scope inp1.t.scope ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
         StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
-        HolderOK inp1.t inp.env inp1.checks.verdict_known inp1.checks.native) ∧
+        HolderOK inp1.t inp.env inp1.package_verdicts.1 inp1.package_verdicts.2) ∧
     (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
       inductive.Nested.replace_ctors nst inp1 = ok (.Err e, nst1, inp2) →
       inp2 = { inp with t := inp2.t, checks := inp2.checks, env := inp2.env } ∧
@@ -524,7 +524,7 @@ def NestedPassRefusalFrame : Prop :=
         inp2.env.decls = inp.env.decls ∧ inp2.env.synthetic_installs = inp.env.synthetic_installs ∧
         NamesGrow inp.env inp2.env ∧ NamesKeep inp.env inp2.env ∧ ArenaExtends inp.env.name_keys inp2.env.name_keys ∧
         NameTablesOK inp2.env ∧ (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp2.env snaps) ∧
-        HolderOK inp2.t inp2.env inp2.checks.verdict_known inp2.checks.native)
+        HolderOK inp2.t inp2.env inp2.package_verdicts.1 inp2.package_verdicts.2)
 
 #print axioms generate_nested_flat
 
@@ -861,12 +861,12 @@ theorem StoreInvAt.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Opt
     (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hst : StoreInvAt inp.t inp.env kn inp.checks)
-    (hv : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native) :
-    VerdictsOK inp.t inp'.env synthetic.Context.LIVE inp.checks.native ∧
+    (hv : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.package_verdicts.2) :
+    VerdictsOK inp.t inp'.env synthetic.Context.LIVE inp.package_verdicts.2 ∧
     StoreInvAt inp.t inp'.env kn inp.checks := by
   obtain ⟨_, _, _, hE'⟩ := reserved_recursor_names_ok h hE
   obtain ⟨_, _, _, ha⟩ := hRN _ _ _ _ hnt h
-  have hv' : VerdictsOK inp.t inp'.env synthetic.Context.LIVE inp.checks.native := fun n hn =>
+  have hv' : VerdictsOK inp.t inp'.env synthetic.Context.LIVE inp.package_verdicts.2 := fun n hn =>
     ha _ _ _ _ n hok hlw hE hE' (ArenaExtends.refl _) (ArenaExtends.refl _) (fun _ _ h => h) (hv n hn)
   refine ⟨hv', ?_⟩
   intro en ht hev hctx hkn

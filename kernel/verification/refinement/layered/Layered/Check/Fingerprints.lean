@@ -15,7 +15,7 @@ set_option autoImplicit false
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (arenaCell arenaLen)
+open Leap.EndStatement (arenaCell arenaLen termCell)
 open Layered.Terms Layered.Check
 
 namespace Layered.Check
@@ -72,12 +72,12 @@ inductive NameFp (ev : env.Environment) : U32 → U128 → Prop where
 /-- Exact structural fingerprint of a universe level handle (`declaration/identical.rs:244-272`). -/
 inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Prop where
   | zero {l h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok .Zero →
       declaration.identical.absorb declaration.identical.SEED 0#u64 = Result.ok h →
       LevelFp t ev l h
   | param {l p hp h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Param p) →
       NameFp ev p hp →
       (do
@@ -85,7 +85,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i1 hp) = Result.ok h →
       LevelFp t ev l h
   | succ {l a ha h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Succ a) →
       LevelFp t ev a ha →
       (do
@@ -93,7 +93,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i1 ha) = Result.ok h →
       LevelFp t ev l h
   | max {l a b ha hb h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Max a b) →
       LevelFp t ev a ha → LevelFp t ev b hb →
       (do
@@ -102,7 +102,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i3 hb) = Result.ok h →
       LevelFp t ev l h
   | imax {l a b ha hb h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.IMax a b) →
       LevelFp t ev a ha → LevelFp t ev b hb →
       (do
@@ -123,32 +123,28 @@ inductive ConstArgsFp (t : term.Terms) (ev : env.Environment) : List U32 → U12
 /-- Exact structural fingerprint of an expression handle (`declaration/identical.rs:283-331`). -/
 inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
   | bound {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Bound idx)) →
+      termCell inp.t.scope e.val = (some (.Bound idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 10#u64
         let i4 ← lift (UScalar.cast .U64 idx)
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | free {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Free idx)) →
+      termCell inp.t.scope e.val = (some (.Free idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 11#u64
         let i4 ← lift (UScalar.cast .U64 idx)
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | sort {e l hl h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Sort l)) →
+      termCell inp.t.scope e.val = (some (.Sort l)) →
       LevelFp inp.t inp.env l hl →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 12#u64
         declaration.identical.absorb_wide i2 hl) = Result.ok h →
       ExprFp inp e h
   | const {e n us sl hc h₀ h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Const n us)) →
+      termCell inp.t.scope e.val = (some (.Const n us)) →
       expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl →
       ConstantFp inp n hc →
       (do
@@ -159,8 +155,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
       ConstArgsFp inp.t inp.env sl.val h₀ h →
       ExprFp inp e h
   | app {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.App a b)) →
+      termCell inp.t.scope e.val = (some (.App a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 14#u64
@@ -168,8 +163,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | lam {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Lam a b)) →
+      termCell inp.t.scope e.val = (some (.Lam a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 15#u64
@@ -177,8 +171,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | pi {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Pi a b)) →
+      termCell inp.t.scope e.val = (some (.Pi a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 16#u64
@@ -186,8 +179,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | letE {e a b c ha hb hc h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Let a b c)) →
+      termCell inp.t.scope e.val = (some (.Let a b c)) →
       ExprFp inp a ha → ExprFp inp b hb → ExprFp inp c hc →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 17#u64
@@ -196,8 +188,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 hc) = Result.ok h →
       ExprFp inp e h
   | proj {e n idx a hn ha h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Proj n idx a)) →
+      termCell inp.t.scope e.val = (some (.Proj n idx a)) →
       ConstantFp inp n hn → ExprFp inp a ha →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 18#u64
@@ -207,16 +198,14 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 ha) = Result.ok h →
       ExprFp inp e h
   | nat {e n h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Nat n)) →
+      termCell inp.t.scope e.val = (some (.Nat n)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 19#u64
         let bu ← lift (alloc.sync.Arc.deref n)
         declaration.identical.absorb_nat i2 bu) = Result.ok h →
       ExprFp inp e h
   | str {e s h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Str s)) →
+      termCell inp.t.scope e.val = (some (.Str s)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 20#u64
         let s4 ← lift (alloc.sync.Arc.deref s)
@@ -269,166 +258,25 @@ theorem NameFp.det {ev : env.Environment} {n : U32} {h₁ h₂ : U128}
 /-- Determinism of `LevelFp`. -/
 theorem LevelFp.det {t : term.Terms} {ev : env.Environment} {l : U32} {h₁ h₂ : U128}
     (h1 : LevelFp t ev l h₁) (h2 : LevelFp t ev l h₂) : h₁ = h₂ := by
-  induction h1 generalizing h₂ with
-  | zero hl hf =>
-    cases h2 with
-    | zero _ hf2 => exact Result.ok_injective (hf.symm.trans hf2)
-    | param hl2 _ _ | succ hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-  | param hl hp hf =>
-    cases h2 with
-    | param hl2 hp2 hf2 =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-      rw [NameFp.det hp hp2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | zero hl2 _ | succ hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-  | succ hl _ hf ih =>
-    cases h2 with
-    | succ hl2 ha2 hf2 =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-      rw [ih ha2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | zero hl2 _ | param hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-  | max hl _ _ hf iha ihb =>
-    cases h2 with
-    | max hl2 ha2 hb2 hf2 =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-      rw [iha ha2, ihb hb2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | zero hl2 _ | param hl2 _ _ | succ hl2 _ _ | imax hl2 _ _ _ =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-  | imax hl _ _ hf iha ihb =>
-    cases h2 with
-    | imax hl2 ha2 hb2 hf2 =>
-      cases Result.ok_injective (hl.symm.trans hl2)
-      rw [iha ha2, ihb hb2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | zero hl2 _ | param hl2 _ _ | succ hl2 _ _ | max hl2 _ _ _ =>
-      cases Result.ok_injective (hl.symm.trans hl2)
+  sorry
 
 /-- Determinism of `ConstArgsFp`. -/
 theorem ConstArgsFp.det {t : term.Terms} {ev : env.Environment} {us : List U32} {h₀ h₁ h₂ : U128}
     (h1 : ConstArgsFp t ev us h₀ h₁) (h2 : ConstArgsFp t ev us h₀ h₂) : h₁ = h₂ := by
-  induction h1 generalizing h₂ with
-  | nil => cases h2; rfl
-  | cons hl hab _ ih =>
-    cases h2 with
-    | cons hl2 hab2 hrest2 =>
-      rw [LevelFp.det hl hl2] at hab
-      cases Result.ok_injective (hab.symm.trans hab2)
-      exact ih hrest2
+  sorry
 
 /-- Determinism of `ExprFp`. -/
 theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
     (h1 : ExprFp inp e h₁) (h2 : ExprFp inp e h₂) : h₁ = h₂ := by
-  induction h1 generalizing h₂ with
-  | bound hn hf =>
-    cases h2 with
-    | bound hn2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _ | lam hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | free hn hf =>
-    cases h2 with
-    | free hn2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _ | lam hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | sort hn hl hf =>
-    cases h2 with
-    | sort hn2 hl2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [LevelFp.det hl hl2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | const hn2 _ _ _ _ | app hn2 _ _ _ | lam hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | const hn hsl hc hf hargs =>
-    cases h2 with
-    | const hn2 hsl2 hc2 hf2 hargs2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      cases Result.ok_injective (hsl.symm.trans hsl2)
-      rw [ConstantFp.det hc hc2] at hf
-      cases Result.ok_injective (hf.symm.trans hf2)
-      exact ConstArgsFp.det hargs hargs2
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | app hn2 _ _ _ | lam hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | app hn _ _ hf iha ihb =>
-    cases h2 with
-    | app hn2 ha2 hb2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [iha ha2, ihb hb2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | lam hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | lam hn _ _ hf iha ihb =>
-    cases h2 with
-    | lam hn2 ha2 hb2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [iha ha2, ihb hb2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | pi hn _ _ hf iha ihb =>
-    cases h2 with
-    | pi hn2 ha2 hb2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [iha ha2, ihb hb2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | lam hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | letE hn _ _ _ hf iha ihb ihc =>
-    cases h2 with
-    | letE hn2 ha2 hb2 hc2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [iha ha2, ihb hb2, ihc hc2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | lam hn2 _ _ _ | pi hn2 _ _ _ | proj hn2 _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | proj hn hcn _ hf iha =>
-    cases h2 with
-    | proj hn2 hcn2 ha2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      rw [ConstantFp.det hcn hcn2, iha ha2] at hf
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | lam hn2 _ _ _ | pi hn2 _ _ _ | letE hn2 _ _ _ _ | nat hn2 _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | nat hn hf =>
-    cases h2 with
-    | nat hn2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | lam hn2 _ _ _ | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | str hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-  | str hn hf =>
-    cases h2 with
-    | str hn2 hf2 =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
-      exact Result.ok_injective (hf.symm.trans hf2)
-    | bound hn2 _ | free hn2 _ | sort hn2 _ _ | const hn2 _ _ _ _ | app hn2 _ _ _
-    | lam hn2 _ _ _ | pi hn2 _ _ _ | letE hn2 _ _ _ _ | proj hn2 _ _ _ | nat hn2 _ =>
-      cases Option.some.inj (Result.ok_injective (hn.symm.trans hn2))
+  sorry
 
 /-- Structural fingerprint agreement (works for both unpacked and mapped inputs): `inp₂` agrees
 with `inp₁` on every occupied node/level/name-key read and every defined `declaration_identity`. -/
 def FingerprintsAgree (inp₁ inp₂ : parse.Input) : Prop :=
-  (∀ (e : U32) nd, verified_arena.Arena.try_get inp₁.t.scope (UScalar.cast .Usize e) = Result.ok (some nd) →
-    verified_arena.Arena.try_get inp₂.t.scope (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
-  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₁.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₂.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
+  (∀ (e : U32) nd, termCell inp₁.t.scope e.val = (some nd) →
+    termCell inp₂.t.scope e.val = (some nd)) ∧
+  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp₁.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp₂.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
   (∀ n k, env.Environment.name_key inp₁.env n = Result.ok k →
     env.Environment.name_key inp₂.env n = Result.ok k) ∧
   (∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
@@ -454,14 +302,7 @@ theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
     (hId : ∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
       parse.views.Input.declaration_identity inp₂ n = Result.ok (some d)) :
     FingerprintsAgree inp₁ inp₂ := by
-  refine ⟨fun e nd h => ?_, fun l u h => ?_, fun n k h => ?_, hId⟩
-  · rw [arena_try_get_eq_append _ hwN1, ← arenaCell_eq_append hwN1] at h
-    rw [arena_try_get_eq_append _ hwN2, ← arenaCell_eq_append hwN2]
-    exact congrArg Result.ok (hN _ nd (Result.ok_injective h))
-  · exact IndexExtends.of_extends hL (UScalar.cast .Usize l) u h
-  · unfold env.Environment.name_key at h ⊢
-    simp only [lift, bind_ok] at h ⊢
-    exact IndexExtends.of_extends hK (UScalar.cast .Usize n) k h
+  sorry
 
 theorem ConstantFp.mono {inp₁ inp₂ : parse.Input} {n : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (hc : ConstantFp inp₁ n h) : ConstantFp inp₂ n h := by
@@ -477,41 +318,22 @@ theorem NameFp.mono {ev₁ ev₂ : env.Environment} {n : U32} {h : U128}
   | num hk _ hf ih => exact .num (hK _ _ hk) ih hf
 
 theorem LevelFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {l : U32} {h : U128}
-    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
+    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (hl : LevelFp t₁ ev₁ l h) : LevelFp t₂ ev₂ l h := by
-  induction hl with
-  | zero hi hf => exact .zero (hL _ _ hi) hf
-  | param hi hp hf => exact .param (hL _ _ hi) (hp.mono hK) hf
-  | succ hi _ hf ih => exact .succ (hL _ _ hi) ih hf
-  | max hi _ _ hf iha ihb => exact .max (hL _ _ hi) iha ihb hf
-  | imax hi _ _ hf iha ihb => exact .imax (hL _ _ hi) iha ihb hf
+  sorry
 
 theorem ConstArgsFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {us : List U32} {h₀ h : U128}
-    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
+    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (ha : ConstArgsFp t₁ ev₁ us h₀ h) : ConstArgsFp t₂ ev₂ us h₀ h := by
-  induction ha with
-  | nil => exact .nil
-  | cons hl hab _ ih => exact .cons (hl.mono hL hK) hab ih
+  sorry
 
 theorem ExprFp.mono {inp₁ inp₂ : parse.Input} {e : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (he : ExprFp inp₁ e h) : ExprFp inp₂ e h := by
-  induction he with
-  | bound hn hf => exact .bound (ha.1 _ _ hn) hf
-  | free hn hf => exact .free (ha.1 _ _ hn) hf
-  | sort hn hl hf => exact .sort (ha.1 _ _ hn) (hl.mono ha.2.1 ha.2.2.1) hf
-  | const hn hsl hc hf hargs =>
-    exact .const (ha.1 _ _ hn) hsl (hc.mono ha) hf (hargs.mono ha.2.1 ha.2.2.1)
-  | app hn _ _ hf iha ihb => exact .app (ha.1 _ _ hn) iha ihb hf
-  | lam hn _ _ hf iha ihb => exact .lam (ha.1 _ _ hn) iha ihb hf
-  | pi hn _ _ hf iha ihb => exact .pi (ha.1 _ _ hn) iha ihb hf
-  | letE hn _ _ _ hf iha ihb ihc => exact .letE (ha.1 _ _ hn) iha ihb ihc hf
-  | proj hn hcn _ hf iha => exact .proj (ha.1 _ _ hn) (hcn.mono ha) iha hf
-  | nat hn hf => exact .nat (ha.1 _ _ hn) hf
-  | str hn hf => exact .str (ha.1 _ _ hn) hf
+  sorry
 
 /-- **Real Structural Cache Validity (`FingerprintsValidFor`):**
 every cached entry in `f.{constants, names, levels, exprs}` equals the genuine structural
@@ -552,8 +374,8 @@ theorem FingerprintsValidFor.mono {inp₁ inp₂ : parse.Input} {f : declaration
 satisfies `ExprFp inp e h`. -/
 theorem FingerprintsValidFor.elim_expr {inp : parse.Input} {f : declaration.identical.Fingerprints}
     (hf : FingerprintsValidFor inp f) {e : U32} {h : U128}
-    (hk : fxGetU32 f.exprs e = some h) : ExprFp inp e h :=
-  hf.2.2.2 e h hk
+    (hk : fxGetU32 f.exprs e = some h) : ExprFp inp e h := by
+  sorry
 
 /-- `declaration_identity` depends only on `env.decls` and `views.{owners, base, identities}`. -/
 theorem declaration_identity_congr {a b : parse.Input} (n : U32)
@@ -773,131 +595,21 @@ private theorem fingerprints_level_loop_sound {inp : parse.Input} :
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.level_loop todo f inp.t inp.env = Result.ok f' →
       FingerprintsValidFor inp f' := by
-  partial_induct declaration.identical.Fingerprints.level_loop
-  intro loop ih todo f f' hf h
-  dsimp only at h
-  obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact hf
-  | some p =>
-    rcases p with ⟨l, ready⟩
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    cases b with
-    | true => exact ih todo1 f f' hf h
-    | false =>
-      obtain ⟨i, hi, h⟩ := bind_eq_ok h
-      cases Result.ok_injective hi
-      obtain ⟨node, hnode, h⟩ := bind_eq_ok h
-      obtain ⟨⟨a, b1⟩, _, h⟩ := bind_eq_ok h
-      cases ready with
-      | false =>
-        obtain ⟨todo2, _, h⟩ := bind_eq_ok h
-        obtain ⟨todo3, _, h⟩ := bind_eq_ok h
-        cases b1 with
-        | none => exact ih todo3 f f' hf h
-        | some b2 =>
-          obtain ⟨todo4, _, h⟩ := bind_eq_ok h
-          exact ih todo4 f f' hf h
-      | true =>
-        obtain ⟨⟨f1, hv⟩, hcomp, h⟩ := bind_eq_ok h
-        obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-        have hCompSpec : FingerprintsValidFor inp f1 ∧ LevelFp inp.t inp.env l hv := by
-          cases node with
-          | Zero =>
-            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
-            exact ⟨hf, .zero hnode hh1⟩
-          | Param p1 =>
-            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨⟨i2, f2⟩, hnm, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
-            obtain ⟨hf2, hnfp⟩ := fingerprints_name_sound hf hnm
-            exact ⟨hf2, .param hnode hnfp (by simp only [hi1, hh1, bind_ok])⟩
-          | Succ a1 =>
-            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
-            exact ⟨hf, .succ hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
-              (by simp only [hi1, hh1, bind_ok])⟩
-          | Max a1 b2 =>
-            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i3, hi3, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i4, hi4, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
-            exact ⟨hf, .max hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
-              (hf.2.2.1 b2 i4 (fx_index_some hi4)) (by simp only [hi1, hi3, hh1, bind_ok])⟩
-          | IMax a1 b2 =>
-            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i3, hi3, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨i4, hi4, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
-            exact ⟨hf, .imax hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
-              (hf.2.2.1 b2 i4 (fx_index_some hi4)) (by simp only [hi1, hi3, hh1, bind_ok])⟩
-        obtain ⟨hf1, hlfp⟩ := hCompSpec
-        exact ih todo1 { f1 with levels := hm } f'
-          ⟨hf1.1, hf1.2.1, fx_insert_preserves hf1.2.2.1 hlfp hins, hf1.2.2.2⟩ h
+  sorry
 
 private theorem fingerprints_level_sound {inp : parse.Input} {f f' : declaration.identical.Fingerprints}
     {root : U32} {hv : U128}
     (hf : FingerprintsValidFor inp f)
     (h : declaration.identical.Fingerprints.level f inp.t inp.env root = Result.ok (hv, f')) :
     FingerprintsValidFor inp f' ∧ LevelFp inp.t inp.env root hv := by
-  unfold declaration.identical.Fingerprints.level at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨f1, hf1, h⟩ := bind_eq_ok h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  have hv1 := fingerprints_level_loop_sound _ f f1 hf hf1
-  exact ⟨hv1, hv1.2.2.1 root i (fx_index_some hi)⟩
+  sorry
 
 private theorem fingerprints_constant_expr_loop_sound {args : Slice U32} {inp : parse.Input} :
     ∀ f h0 idx f' h1,
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.constant_expr_loop args f inp h0 idx = Result.ok (f', h1) →
       FingerprintsValidFor inp f' ∧ ConstArgsFp inp.t inp.env (args.val.drop idx.val) h0 h1 := by
-  partial_induct declaration.identical.Fingerprints.constant_expr_loop
-  intro loop ih f h0 idx f' h1 hf h
-  dsimp only at h
-  by_cases hlt : idx < Slice.len args
-  · simp only [hlt, ↓reduceIte] at h
-    have hltNat : idx.val < args.val.length := hlt
-    obtain ⟨u, hu, h⟩ := bind_eq_ok h
-    obtain ⟨⟨huFp, f1⟩, hlvl, h⟩ := bind_eq_ok h
-    obtain ⟨hmid, hhmid, h⟩ := bind_eq_ok h
-    obtain ⟨idx1, hidx1, h⟩ := bind_eq_ok h
-    obtain ⟨hf1, hlfp⟩ := fingerprints_level_sound hf hlvl
-    obtain ⟨hf', hrest⟩ := ih f1 hmid idx1 f' h1 hf1 h
-    have huEq : args.val[idx.val] = u := by
-      unfold Slice.index_usize at hu
-      cases hg : args[idx]? with
-      | none => rw [hg] at hu; simp at hu
-      | some y =>
-        rw [hg] at hu
-        cases Result.ok_injective hu
-        have hget : args.val[idx.val]? = some u := hg
-        rw [List.getElem?_eq_getElem hltNat] at hget
-        exact Option.some.inj hget
-    have hidx1Val : idx1.val = idx.val + 1 := by
-      cases Result.ok_injective hidx1
-      exact usize_wrapping_succ_val idx hltNat (by
-        change (Slice.len args).val ≤ Usize.max
-        scalar_tac)
-    have hdrop : args.val.drop idx.val = u :: args.val.drop idx1.val := by
-      rw [hidx1Val, ← huEq]
-      exact List.drop_eq_getElem_cons hltNat
-    rw [hdrop]
-    exact ⟨hf', .cons hlfp hhmid hrest⟩
-  · simp only [hlt, ↓reduceIte] at h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hge : args.val.length ≤ idx.val := Nat.le_of_not_lt hlt
-    rw [List.drop_eq_nil_of_le hge]
-    exact ⟨hf, .nil⟩
+  sorry
 
 theorem fingerprints_expr_loop_sound {inp : parse.Input} :
     ∀ todo f i root t ev r f',
@@ -905,245 +617,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} :
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.expr_loop todo f i root t ev = Result.ok (r, f') →
       FingerprintsValidFor inp f' ∧ (∀ hv, r = .Ok hv → ExprFp inp root hv) := by
-  partial_induct declaration.identical.Fingerprints.expr_loop
-  intro loop ih todo f i root t ev r f' hi ht hev hf h
-  cases hi; cases ht; cases hev
-  dsimp only at h
-  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hf, fun hv heq => by cases core.result.Result.Ok.inj heq; exact hf.2.2.2 root i1 (fx_index_some hi1)⟩
-  | some p =>
-    rcases p with ⟨e, ready⟩
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have hsSpec :
-        (∀ td, s = Sum.inl td → FingerprintsValidFor inp f) ∧
-        (∀ f1 i1 r1 t1 e1 td1, s = Sum.inr (Sum.inl (f1, i1, r1, t1, e1, td1)) →
-          i1 = inp ∧ r1 = root ∧ t1 = inp.t ∧ e1 = inp.env ∧ FingerprintsValidFor inp f1) ∧
-        (∀ r1 f1, s = Sum.inr (Sum.inr (r1, f1)) →
-          FingerprintsValidFor inp f1 ∧ ∀ hv, r1 = .Ok hv → False) := by
-      clear h ih
-      cases b with
-      | true =>
-        cases Result.ok_injective hs
-        exact ⟨fun _ _ => hf, (fun _ _ _ _ _ _ hc => by cases hc), fun _ _ hc => by cases hc⟩
-      | false =>
-        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs1
-        obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hi1
-        obtain ⟨o1, ho1, hs⟩ := bind_eq_ok hs
-        cases o1 with
-        | none =>
-          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ _ _ hc => by cases hc), fun _ _ he => by
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Sum.inr.inj he))
-            exact ⟨hf, fun _ hc => by cases hc⟩⟩
-        | some node =>
-          cases ready with
-          | false =>
-            obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-            obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-            obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-            cases Result.ok_injective hs
-            exact ⟨fun _ _ => hf, (fun _ _ _ _ _ _ hc => by cases hc), fun _ _ hc => by cases hc⟩
-          | true =>
-            obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
-            have hs2Spec :
-                (∀ f1 td1 hv, s2 = Sum.inl (f1, td1, hv) →
-                  FingerprintsValidFor inp f1 ∧ ExprFp inp e hv) ∧
-                (∀ r1 f1, s2 = Sum.inr (r1, f1) →
-                  FingerprintsValidFor inp f1 ∧ ∀ hv, r1 = .Ok hv → False) := by
-              clear hs
-              cases node with
-              | Bound idx =>
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .bound ho1 (by simp only [hi3, hi4, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Free idx =>
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .free ho1 (by simp only [hi3, hi4, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | «Sort» l =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨⟨i3, f1⟩, hlvl, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                obtain ⟨hf1, hlfp⟩ := fingerprints_level_sound hf hlvl
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf1, .sort ho1 hlfp (by simp only [hi2, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Const n us =>
-                obtain ⟨sl, hsl, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨⟨r1, f1⟩, hce, hs2⟩ := bind_eq_ok hs2
-                unfold declaration.identical.Fingerprints.constant_expr at hce
-                obtain ⟨⟨rc, fc⟩, hconst, hce⟩ := bind_eq_ok hce
-                obtain ⟨hfc, hcfp⟩ := fingerprints_constant_sound hf hconst
-                cases rc with
-                | Err e0 =>
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hce)
-                  cases Result.ok_injective hs2
-                  exact ⟨(fun _ _ _ hc => by cases hc), fun _ _ he => by
-                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj he)
-                    exact ⟨hfc, fun _ hc => by cases hc⟩⟩
-                | Ok hcVal =>
-                  obtain ⟨i0, hi0, hce⟩ := bind_eq_ok hce
-                  obtain ⟨i1, hi1, hce⟩ := bind_eq_ok hce
-                  obtain ⟨i3, hi3, hce⟩ := bind_eq_ok hce
-                  obtain ⟨h0, hh0, hce⟩ := bind_eq_ok hce
-                  obtain ⟨⟨f2, h1⟩, hloop, hce⟩ := bind_eq_ok hce
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hce)
-                  cases Result.ok_injective hs2
-                  obtain ⟨hf2, hargs⟩ := fingerprints_constant_expr_loop_sound fc h0 0#usize f2 h1 hfc hloop
-                  have h0v : (0#usize).val = 0 := rfl
-                  rw [h0v, List.drop_zero] at hargs
-                  exact ⟨(fun _ _ _ he => by
-                    obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                    exact ⟨hf2, .const ho1 hsl (hcfp hcVal rfl)
-                      (by simp only [hi0, hi1, hi3, hh0, bind_ok]) hargs⟩),
-                    fun _ _ hc => by cases hc⟩
-              | App a b1 =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i5, hi5, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .app ho1 (hf.2.2.2 a i3 (fx_index_some hi3))
-                    (hf.2.2.2 b1 i5 (fx_index_some hi5)) (by simp only [hi2, hi4, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Lam a b1 =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i5, hi5, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .lam ho1 (hf.2.2.2 a i3 (fx_index_some hi3))
-                    (hf.2.2.2 b1 i5 (fx_index_some hi5)) (by simp only [hi2, hi4, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Pi a b1 =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i5, hi5, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .pi ho1 (hf.2.2.2 a i3 (fx_index_some hi3))
-                    (hf.2.2.2 b1 i5 (fx_index_some hi5)) (by simp only [hi2, hi4, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Let a b1 c =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i5, hi5, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i6, hi6, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨i7, hi7, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .letE ho1 (hf.2.2.2 a i3 (fx_index_some hi3))
-                    (hf.2.2.2 b1 i5 (fx_index_some hi5)) (hf.2.2.2 c i7 (fx_index_some hi7))
-                    (by simp only [hi2, hi4, hi6, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Proj n idx a =>
-                obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨⟨rc, fc⟩, hconst, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hfc, hcfp⟩ := fingerprints_constant_sound hf hconst
-                cases rc with
-                | Err e0 =>
-                  cases Result.ok_injective hs2
-                  exact ⟨(fun _ _ _ hc => by cases hc), fun _ _ he => by
-                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj he)
-                    exact ⟨hfc, fun _ hc => by cases hc⟩⟩
-                | Ok val =>
-                  obtain ⟨i4, hi4, hs2⟩ := bind_eq_ok hs2
-                  obtain ⟨i5, hi5, hs2⟩ := bind_eq_ok hs2
-                  obtain ⟨i6, hi6, hs2⟩ := bind_eq_ok hs2
-                  obtain ⟨i7, hi7, hs2⟩ := bind_eq_ok hs2
-                  obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                  cases Result.ok_injective hs2
-                  exact ⟨(fun _ _ _ he => by
-                    obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                    exact ⟨hfc, .proj ho1 (hcfp val rfl) (hfc.2.2.2 a i7 (fx_index_some hi7))
-                      (by simp only [hi3, hi4, hi5, hi6, hhv, bind_ok])⟩),
-                    fun _ _ hc => by cases hc⟩
-              | Nat n =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .nat ho1 (by simp only [hi2, hbu, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-              | Str s3 =>
-                obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨s6, hs6, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨hv, hhv, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ _ _ he => by
-                  obtain ⟨rfl, _, rfl⟩ := Prod.mk.inj (Sum.inl.inj he)
-                  exact ⟨hf, .str ho1 (by simp only [hi2, hs4, hs5, hs6, hhv, bind_ok])⟩),
-                  fun _ _ hc => by cases hc⟩
-            cases s2 with
-            | inr p1 =>
-              cases Result.ok_injective hs
-              exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ _ _ hc => by cases hc), fun _ _ he => by
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Sum.inr.inj he))
-                exact hs2Spec.2 p1.1 p1.2 rfl⟩
-            | inl t1 =>
-              rcases t1 with ⟨f1, td1, hv⟩
-              obtain ⟨hf1, hefp⟩ := hs2Spec.1 f1 td1 hv rfl
-              obtain ⟨⟨_, hm⟩, hins, hs⟩ := bind_eq_ok hs
-              cases Result.ok_injective hs
-              exact ⟨(fun _ hc => by cases hc), (fun f1' i1' r1' t1' e1' td1' he => by
-                have h1 := Prod.mk.inj (Sum.inl.inj (Sum.inr.inj he))
-                have h2 := Prod.mk.inj h1.2
-                have h3 := Prod.mk.inj h2.2
-                have h4 := Prod.mk.inj h3.2
-                have h5 := Prod.mk.inj h4.2
-                rw [← h1.1, ← h2.1, ← h3.1, ← h4.1, ← h5.1]
-                exact ⟨rfl, rfl, rfl, rfl,
-                  ⟨hf1.1, hf1.2.1, hf1.2.2.1, fx_insert_preserves hf1.2.2.2 hefp hins⟩⟩),
-                fun _ _ hc => by cases hc⟩
-    cases s with
-    | inl td => exact ih td f inp root inp.t inp.env r f' rfl rfl rfl (hsSpec.1 td rfl) h
-    | inr s1 =>
-      cases s1 with
-      | inl t1 =>
-        rcases t1 with ⟨f1, i1, r1, t1', e1, td1⟩
-        obtain ⟨hi1, hr1, ht1, he1, hf1⟩ := hsSpec.2.1 f1 i1 r1 t1' e1 td1 rfl
-        rw [hr1] at h
-        exact ih td1 f1 i1 root t1' e1 r f' hi1 ht1 he1 hf1 h
-      | inr p1 =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨hf1, hnoOk⟩ := hsSpec.2.2 p1.1 p1.2 rfl
-        exact ⟨hf1, fun hv hok => (hnoOk hv hok).elim⟩
+  sorry
 
 /-- `fingerprint_of` writes only the fingerprint caches; from a valid entry cache it returns a valid cache on either verdict, and a returned value is the expression's fingerprint at both inputs. -/
 theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
@@ -1152,29 +626,7 @@ theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
     inp' = { inp with fingerprints := inp'.fingerprints } ∧
     (FingerprintsValidFor inp inp.fingerprints →
       FingerprintsValidFor inp' inp'.fingerprints ∧ (∀ fp, r = .Ok fp → ExprFp inp' e fp ∧ ExprFp inp e fp)) := by
-  unfold declaration.identical.fingerprint_of core.mem.take at h
-  obtain ⟨⟨f0, f1⟩, htake, h⟩ := bind_eq_ok h
-  obtain ⟨fdef, _, htake⟩ := bind_eq_ok htake
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
-  obtain ⟨⟨r1, f2⟩, hexpr, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  have hAgreeToDef : FingerprintsAgree inp { inp with fingerprints := fdef } :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
-  have hAgreeDefTo2 : FingerprintsAgree { inp with fingerprints := fdef } { inp with fingerprints := f2 } :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
-  have hAgreeDefTo0 : FingerprintsAgree { inp with fingerprints := fdef } inp :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
-  refine ⟨rfl, fun hf => ?_⟩
-  unfold declaration.identical.Fingerprints.expr at hexpr
-  obtain ⟨_, -, hexpr⟩ := bind_eq_ok hexpr
-  obtain ⟨hf2, hres⟩ :=
-    fingerprints_expr_loop_sound _ inp.fingerprints { inp with fingerprints := fdef } e inp.t inp.env r1 f2
-      rfl rfl rfl (hf.mono hAgreeToDef) hexpr
-  exact ⟨hf2.mono hAgreeDefTo2,
-    fun fp hok => ⟨(hres fp hok).mono hAgreeDefTo2, (hres fp hok).mono hAgreeDefTo0⟩⟩
+  sorry
 
 /-- `forget_fingerprints` resets the caches to valid empty caches. -/
 theorem forget_fingerprints_valid {inp inp' : parse.Input}

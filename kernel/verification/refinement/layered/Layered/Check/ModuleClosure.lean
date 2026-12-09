@@ -32,7 +32,7 @@ def ownerBit (owner : U32) : U64 := U64.wrapping_shl 1#u64 (ownerRemainder owner
 
 theorem includes_iff_closureHas {views : parse.views.ModuleViews} {cur owner : U32}
     {closure : alloc.vec.Vec U64}
-    (stored : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+    (stored : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
       (UScalar.cast .Usize cur) = ok closure) :
     parse.views.ModuleViews.includes views cur owner = ok true ↔
       ClosureHas closure.deref (owner.val / 64) (ownerBit owner) := by
@@ -175,7 +175,7 @@ theorem add_module_loop_parents (imports : Slice U32) (views : parse.views.Modul
         views' = views ∧
         List.Forall₂ (fun key (ord, bits) =>
           moduleMapGet views.modules key = ok (some ord) ∧
-          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
             (UScalar.cast .Usize ord) = ok bits) (imports.val.drop i.val) remaining ∧
         parents'.val = parents.val ++ remaining.map Prod.fst ∧
         ∀ word mask, ClosureHas closure'.deref word mask ↔
@@ -233,7 +233,7 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
   parentClosures : List (U32 × alloc.vec.Vec U64)
   orderedImports : List.Forall₂ (fun key (ord, bits) =>
     moduleMapGet before.modules key = ok (some ord) ∧
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
         (UScalar.cast .Usize ord) = ok bits) imports.val parentClosures
   orderedParents : parents.val = parentClosures.map Prod.fst
   nativeLookup : moduleMapGet before.native_modules moduleIndex = ok nativeIdentity
@@ -429,9 +429,9 @@ private theorem parent_closure_at {before : parse.views.ModuleViews}
     {keys : List U32} {records : List (U32 × alloc.vec.Vec U64)}
     (ordered : List.Forall₂ (fun key (ord, bits) =>
       moduleMapGet before.modules key = ok (some ord) ∧
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
         (UScalar.cast .Usize ord) = ok bits) keys records) :
-    ∀ record ∈ records, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.closures
+    ∀ record ∈ records, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
       (UScalar.cast .Usize record.1) = ok record.2 := by
   induction ordered with
   | nil => simp
@@ -460,7 +460,7 @@ theorem ModuleRegistration.includes_parents {before after : parse.views.ModuleVi
 
 private theorem includes_lookup {views : parse.views.ModuleViews} {cur owner : U32}
     (included : parse.views.ModuleViews.includes views cur owner = ok true) :
-    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
       (UScalar.cast .Usize cur) = ok bits := by
   unfold parse.views.ModuleViews.includes at included
   simp only [lift, bind_ok] at included
@@ -472,7 +472,7 @@ on registered ordinals, links only to the same ordinal or to an earlier one, and
 structure ClosureOrder (views : parse.views.ModuleViews) : Prop where
   length : BaseLenWF views.closures
   stored : ∀ cur : U32, cur.val < views.closures.len.val →
-    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+    ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
       (UScalar.cast .Usize cur) = ok bits
   refl : ∀ cur : U32, cur.val < views.closures.len.val →
     parse.views.ModuleViews.includes views cur cur = ok true

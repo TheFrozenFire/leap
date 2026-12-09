@@ -63,10 +63,10 @@ private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_aren
   rw [arenaCell_eq_append hwf]
   simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
 
-/-- `term.Universes.default` produces a well-formed universe arena with `.Zero` at slot `0`. -/
-theorem universes_default_wf {u : term.Universes}
+/-- `term.Universes.default` produces a well-formed universe arena holding only `.Zero`. -/
+theorem universes_default_spec {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
-    LevelArenaWF u.levels := by
+    LevelArenaWF u.levels ∧ ∀ i nd, arenaCell u.levels i = some nd → nd = .Zero := by
   unfold term.Universes.Insts.CoreDefaultDefault.default at h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
   obtain ⟨m, _, h⟩ := bind_eq_ok h
@@ -126,15 +126,24 @@ theorem universes_default_wf {u : term.Universes}
           obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
           have hbound : arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
           obtain ⟨hw2, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
-          refine ⟨hw2, ?_, by simpa [hlenA] using hzero⟩
-          intro i nd hnd
-          rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
-          · trivial
-          · rw [hcellA] at hprev; cases hprev
+          refine ⟨⟨hw2, ?_, by simpa [hlenA] using hzero⟩, fun i nd hnd => ?_⟩
+          · intro i nd hnd
+            rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
+            · trivial
+            · rw [hcellA] at hprev; cases hprev
+          · rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
+            · rfl
+            · rw [hcellA] at hprev; cases hprev
 
-theorem store_default_levels {s : nbe.Store}
+/-- `term.Universes.default` produces a well-formed universe arena with `.Zero` at slot `0`. -/
+theorem universes_default_wf {u : term.Universes}
+    (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
+    LevelArenaWF u.levels :=
+  (universes_default_spec h).1
+
+theorem store_default_levels_spec {s : nbe.Store}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
-    LevelArenaWF s.u.levels := by
+    LevelArenaWF s.u.levels ∧ ∀ i nd, arenaCell s.u.levels i = some nd → nd = .Zero := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
   iterate 51 obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -143,7 +152,12 @@ theorem store_default_levels {s : nbe.Store}
   iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact universes_default_wf hu
+  exact universes_default_spec hu
+
+theorem store_default_levels {s : nbe.Store}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    LevelArenaWF s.u.levels :=
+  (store_default_levels_spec h).1
 
 /-! ### 2. Reusable Store Invariant (`StoreInv`) and Transport -/
 

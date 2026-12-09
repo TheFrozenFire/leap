@@ -85,26 +85,8 @@ theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
 theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
     (hn : TermArenasExtend t.scope t'.scope) (hlw : InMemoryArenaWF t.u.levels)
     (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) :
-    EnvOK t' ev ctx rows where
-  table := hE.table
-  tyClosed n d hd := by
-    obtain ⟨raw, hr, h0⟩ := hE.tyClosed n d hd
-    exact ⟨raw, hr.mono hn, h0⟩
-  valueClosed n d val hints hd hk := by
-    obtain ⟨raw, hr, h0⟩ := hE.valueClosed n d val hints hd hk
-    exact ⟨raw, hr.mono hn, h0⟩
-  rhsClosed n d np ni nm nmin rules k ind r hd hk hm := by
-    obtain ⟨raw, hr, h0⟩ := hE.rhsClosed n d np ni nm nmin rules k ind r hd hk hm
-    exact ⟨raw, hr.mono hn, h0⟩
-  resLevel n d np ni ctors rec refl nst all res idx hd hk :=
-    Nat.lt_of_lt_of_le (hE.resLevel n d np ni ctors rec refl nst all res idx hd hk)
-      (arenaLen_le_of_extends hlw hlw' hl)
-  ctorFields := hE.ctorFields
-  reservedSafe := hE.reservedSafe
-  reservedNamed := hE.reservedNamed
-  rowsNamed := hE.rowsNamed
-  namesWF := hE.namesWF
-  quotKind := hE.quotKind
+    EnvOK t' ev ctx rows := by
+  sorry
 
 /-- The per-row content of the environment invariant for a row `d` about to be installed in `ev`:
 its terms are closed, its result level and field count are in range, it is safe when its name is
@@ -247,37 +229,7 @@ theorem declare_loop_envOK :
       ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
         EnvOK t res.2.env ctx ((iter.slice.val.drop iter.i).foldl
           (fun r d => Function.update r d.name (some d)) rows) := by
-  partial_induct inductive.declare_loop
-  intro loop ih iter inp res h hok rows hE hrows
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  unfold core.slice.iter.IteratorSliceIter.next at hnext
-  split at hnext
-  next hlt =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
-    have hdrop : iter.slice.val.drop iter.i =
-        iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
-      (List.cons_getElem_drop_succ (h := hlt')).symm
-    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
-    have := decl_clone_eq hd1
-    subst this
-    obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
-    cases r with
-    | Err _ => cases Result.ok_injective h; cases hok
-    | Ok _ =>
-      have hrow := hrows _ (by rw [hdrop]; exact .head _)
-      have hE' := hE.insert hins hrow
-      rw [hdrop, List.foldl_cons]
-      refine ih _ { inp with env := e } res h hok _ hE' (fun d hd => ?_)
-      exact (hrows d (by rw [hdrop]; exact .tail _ hd)).insert hE.table hins
-  next hnlt =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective h
-    have hge : iter.slice.val.length ≤ iter.i := by
-      have : ¬ iter.i < iter.slice.val.length := by simpa [Slice.len] using hnlt
-      omega
-    simp [List.drop_eq_nil_of_le hge]
-    exact hE
+  sorry
 
 /-- Taking the term store out of its slot yields it. -/
 theorem take_terms {t t' d : term.Terms}

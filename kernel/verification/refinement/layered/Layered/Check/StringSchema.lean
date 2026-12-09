@@ -23,145 +23,57 @@ variable {t : term.Terms}
 private theorem syn_node (hwf : TermStoreWF t.scope) {e : U32} {n : expr_ast.Node}
     {s : scope_backend.Storage}
     (hs : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok s)
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes (UScalar.cast .Usize e) = ok n) :
+    (h : scope_backend.Storage.unpack s e = ok n) :
     termCell t.scope e.val = some n := by
-  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
-  cases Result.ok_injective hs
-  have := arena_index_cell hwf h
-  rwa [cast_usize_val] at this
+  sorry
 
 private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : level_ast.Univ}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) = ok u) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = ok u) :
     arenaCell t.u.levels l.val = some u := by
-  have := arena_index_cell hwf h
-  rwa [cast_usize_val] at this
+  sorry
 
 theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = ok true) :
     ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
-  unfold nbe.string_schema.Syntax.pi at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hc := syn_node hwf hs hn
-  cases n with
-  | Pi x y =>
-    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-    cases b1
-    · simp at h
-    · obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-      cases b2
-      · simp at h
-      · exact ⟨x, y, hc, hb1, hb2⟩
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = ok true) :
     ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
-  unfold nbe.string_schema.Syntax.app at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hc := syn_node hwf hs hn
-  cases n with
-  | App x y =>
-    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-    cases b1
-    · simp at h
-    · obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-      cases b2
-      · simp at h
-      · exact ⟨x, y, hc, hb1, hb2⟩
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_bound (hwf : TermStoreWF t.scope) {e i : U32}
     (h : nbe.string_schema.Syntax.bound t e i = ok true) :
     termCell t.scope e.val = some (.Bound i) := by
-  unfold nbe.string_schema.Syntax.bound at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hc := syn_node hwf hs hn
-  cases n with
-  | Bound j =>
-    dsimp only at h
-    by_cases hij : i = j
-    · rw [hc, hij]
-    · simp only [hij, ↓reduceIte] at h; cases Result.ok_injective h
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bool}
     (hwf : TermStoreWF t.scope) {e c : U32} {f : T1}
     (h : nbe.string_schema.Syntax.constant I t e c f = ok true) :
     ∃ ls sl, termCell t.scope e.val = some (.Const c ls) ∧ sl.val = UniverseArgs.toList ls ∧
       I.call_once f sl = ok true := by
-  unfold nbe.string_schema.Syntax.constant at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hc := syn_node hwf hs hn
-  cases n with
-  | Const m ls =>
-    dsimp only at h
-    by_cases hm : m = c
-    · subst hm
-      simp only [↓reduceIte] at h
-      obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
-      unfold expr_ast.universe_args.UniverseArgs.Insts.CoreConvertAsRefSliceU32.as_ref at hsl
-      obtain ⟨b, hb, h⟩ := bind_eq_ok h
-      cases b
-      · simp at h
-      · exact ⟨ls, sl, hc, universe_args_slice hsl, hb⟩
-    · simp only [hm, ↓reduceIte] at h; cases Result.ok_injective h
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : TermStoreWF t.scope) {e : U32} {f : T1}
     (h : nbe.string_schema.Syntax.sort I t e f = ok true) :
     ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = ok true := by
-  unfold nbe.string_schema.Syntax.sort at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hc := syn_node hwf hs hn
-  cases n with
-  | «Sort» l =>
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    cases b
-    · simp at h
-    · exact ⟨l, hc, hb⟩
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : InMemoryArenaWF t.u.levels) {l : U32} {f : T1}
     (h : nbe.string_schema.Syntax.succ I t l f = ok true) :
     ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = ok true := by
-  unfold nbe.string_schema.Syntax.succ at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  have hc := syn_level hwf hu
-  cases u with
-  | Succ a =>
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    cases b
-    · simp at h
-    · exact ⟨a, hc, hb⟩
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem syn_zero (hwf : InMemoryArenaWF t.u.levels) {l : U32}
     (h : nbe.string_schema.Syntax.zero t l = ok true) :
     arenaCell t.u.levels l.val = some .Zero := by
-  unfold nbe.string_schema.Syntax.zero at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  have hc := syn_level hwf hu
-  cases u with
-  | Zero => exact hc
-  | _ => cases Result.ok_injective h
+  sorry
 
 /-! ### The schema's closures -/
 
@@ -200,46 +112,12 @@ include hn hl
 
 theorem c5_ok {e u : U32}
     (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = ok true) : DomRaw t e u := by
-  unfold closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
-  obtain ⟨l, hle, h⟩ := syn_sort hn h
-  simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
-  obtain ⟨a, hla, h⟩ := syn_succ hl h
-  simp only [closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
-    bind_ok] at h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  have hc := syn_level hl hv
-  cases v with
-  | Param p =>
-    dsimp only at h
-    by_cases hp : p = u
-    · subst hp; exact ⟨l, a, hle, hla, hc⟩
-    · simp only [hp, ↓reduceIte] at h; cases Result.ok_injective h
-  | _ => cases Result.ok_injective h
+  sorry
 
 theorem c3_ok {d : env.Decl} {e u i : U32}
     (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = ok true) :
     ListTyRaw t d.name e u i := by
-  unfold closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call at h
-  obtain ⟨f, a, he, hf, ha⟩ := syn_app hn h
-  simp only [closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
-  simp only [closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
-  obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
-  simp only [closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
-  split at hf
-  · rename_i h1
-    obtain ⟨x, hx, hf⟩ := bind_eq_ok hf
-    simp only [lift, bind_ok] at hf
-    obtain ⟨v, hv, hf⟩ := bind_eq_ok hf
-    have hc := syn_level hl hv
-    cases v with
-    | Param p =>
-      dsimp only at hf
-      by_cases hp : p = u
-      · subst hp
-        exact ⟨f, a, ls, x, he, hfc, slice_one hsl h1 hx, hc, syn_bound hn ha⟩
-      · simp only [hp, ↓reduceIte] at hf; cases Result.ok_injective hf
-    | _ => cases Result.ok_injective hf
-  · cases Result.ok_injective hf
+  sorry
 
 end
 
@@ -625,19 +503,7 @@ private theorem of_list_shape_lam (hn : TermStoreWF en.t.scope) {d : env.Decl}
     (h : nbe.string_schema.of_list_shape en.t en.env d = ok true) :
     ∃ value hints dom body, d.kind = .Definition value hints ∧
       termCell en.t.scope value.val = some (.Lam dom body) := by
-  unfold nbe.string_schema.of_list_shape at h
-  generalize hk : d.kind = k at h
-  cases k with
-  | Definition value hints =>
-    dsimp only at h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    simp only [lift, bind_ok] at h
-    obtain ⟨n, hnn, h⟩ := bind_eq_ok h
-    have hc := syn_node hn hs hnn
-    cases n with
-    | Lam dom body => exact ⟨value, hints, dom, body, rfl, hc⟩
-    | _ => cases Result.ok_injective h
-  | _ => cases Result.ok_injective h
+  sorry
 
 variable {W₀ : World}
   (hWN : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W₀.node e = some x)

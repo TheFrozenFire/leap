@@ -873,7 +873,6 @@ private theorem settle_batch_loop_terms_stores (batch : Option parse.PendingBatc
       termLen t'.scope = termLen t.scope ∧
       arenaLen t'.u.levels = arenaLen t.u.levels ∧
       (∀ k, termCell t'.scope k = termCell t.scope k) ∧
-      (∀ k, arenaCell t'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
       (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
       (∀ s ∈ v'.val, s ∈ v.val ∨
         ∃ d ∈ iter.val, ∃ lr pan cov,
@@ -970,14 +969,13 @@ theorem finish_framing
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
     inp'.generations = inp.generations ∧
-    inp'.checks = inp.checks ∧
+    inp'.package_verdicts = inp.package_verdicts ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
     termLen inp'.t.scope = termLen inp.t.scope ∧
     arenaLen inp'.t.u.levels = arenaLen inp.t.u.levels ∧
     (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
-    (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
     inp'.env.decls = inp.env.decls ∧
     inp'.env.name_map = inp.env.name_map ∧
@@ -1132,32 +1130,27 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       LevelArenaWF inp.t.u.levels →
       InstOK inp.t →
       inp.t.scope.base = tBase.scope.base →
-      inp.t.scope.«meta».base = tBase.scope.«meta».base →
       inp.t.u.levels.base = tBase.u.levels.base →
       (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
-      (∀ k, arenaCell inp.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) →
       (∀ k, arenaCell inp.t.u.levels k = arenaCell tBase.u.levels k) →
       parse.Input.dispatch_loop instOnce instMut iter inp work disp = Result.ok (.Ok disp', inp') →
       inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧
       inp'.pending_batch = inp.pending_batch ∧ inp'.views = inp.views ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.checks = inp.checks ∧
+      inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       (∀ k, termCell inp'.t.scope k = termCell tBase.scope k) ∧
-      (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell tBase.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ disp'.val, d ∈ disp.val ∨
         ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : W) (w1 : T1),
           Pwork w0 ∧ Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
           terms.scope.base = tBase.scope.base ∧
-          terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
-          (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           instMut.call_mut w0 (wid, terms, st) = Result.ok (cl, w1) ∧
           parse.checkers.run instOnce cl = Result.ok (.Ok d.handle)) := by
@@ -1267,16 +1260,14 @@ theorem submit_jobs_ok
       inp'.transaction_failed = inp.transaction_failed ∧
       inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
-      tBase.scope.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
+      tBase.scope.tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
       (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
-      (∀ k, arenaCell tBase.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell tBase.u.levels k = arenaCell inp.t.u.levels k) ∧
       arenaLen tBase.u.levels = arenaLen inp.t.u.levels ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
-      (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ inp'.pending.val, ∀ res,
@@ -1285,13 +1276,11 @@ theorem submit_jobs_ok
           (ranges : T0) (okFlag : Bool),
           Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
           terms.scope.base = tBase.scope.base ∧
-          terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
-          (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
             pb.store_budget = Result.ok (res, okFlag)) := by
@@ -1346,10 +1335,9 @@ theorem submit_jobs_ok
     have hBranch :
         self1.env = eSnap ∧ self1.jobs = v3 ∧ self1.views = inp.views ∧
         self1.transaction = inp.transaction ∧ self1.transaction_failed = inp.transaction_failed ∧
-        self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.checks = inp.checks ∧
+        self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.package_verdicts = inp.package_verdicts ∧
         StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
         (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
-        (∀ k, arenaCell self1.t.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
         (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) ∧
         (∀ s ∈ self1.stores.val, Pstore s) ∧
         (∀ d ∈ disp1.val, ∀ res,
@@ -1358,13 +1346,11 @@ theorem submit_jobs_ok
             (ranges : T0) (okFlag : Bool),
             Pstore st ∧
             StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-            terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-            terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+            terms.scope.private = true ∧ terms.u.levels.private = true ∧
+            terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
             terms.scope.base = tFrz.scope.base ∧
-            terms.scope.«meta».base = tFrz.scope.«meta».base ∧
             terms.u.levels.base = tFrz.u.levels.base ∧
             (∀ k, termCell terms.scope k = termCell tFrz.scope k) ∧
-            (∀ k, arenaCell terms.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
             (∀ k, arenaCell terms.u.levels k = arenaCell tFrz.u.levels k) ∧
             parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
               pb.store_budget = Result.ok (res, okFlag)) := by
@@ -2072,13 +2058,13 @@ theorem staticWorld_congr_env_cells
     staticWorld t1 ev1 ctx kn = staticWorld t0 ev0 ctx kn := by
   have hfnL : arenaCell t1.u.levels = arenaCell t0.u.levels := funext hcl
   have hIdxN : ∀ i : Usize,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev1.names i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev0.names i := by
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev0.names i := by
     intro i
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-    have h1 : verified_arena.Arena.try_get ev1.names i = Result.ok (arenaCell ev1.names i.val) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+    have h1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev1.names i = Result.ok (arenaCell ev1.names i.val) := by
       rw [arena_try_get_eq_append i hE1.namesWF, arenaCell_eq_append hE1.namesWF]
-    have h2 : verified_arena.Arena.try_get ev0.names i = Result.ok (arenaCell ev0.names i.val) := by
+    have h2 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev0.names i = Result.ok (arenaCell ev0.names i.val) := by
       rw [arena_try_get_eq_append i hE0.namesWF, arenaCell_eq_append hE0.namesWF]
     unfold verified_arena.Arena.try_get at h1 h2
     simp only [lift, alloc.sync.Arc.deref, bind_ok] at h1 h2 ⊢
@@ -2160,12 +2146,12 @@ theorem staticWorld_congr_env_cells
         (∃ op s, (do
           let a ← env.Environment.impl.names ev1
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ↔
         (∃ op s, (do
           let a ← env.Environment.impl.names ev0
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) := by
       constructor <;> rintro ⟨op, s, hs, hnat⟩ <;> refine ⟨op, s, ?_, hnat⟩ <;>
         (obtain ⟨a, ha, hs⟩ := bind_eq_ok hs; cases Result.ok_injective ha;

@@ -274,7 +274,7 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
     (ownerLookup : ∀ text, SpellingText text → ∀ key, nameGet inp.env text = ok (some key) →
       ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok entry)
     (closure : ∀ current, inp.views.current = some current →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
         (UScalar.cast .Usize current) = ok words) :
     SpellingRouteTotal inp := by
   intro text fixed key raw
@@ -308,7 +308,7 @@ theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (index : ∀ base, inp.views.owners.base = some base →
       ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
     (closure : ∀ current, inp.views.current = some current →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures
+      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
         (UScalar.cast .Usize current) = ok words) :
     SpellingRouteTotal inp :=
   .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure

@@ -7,7 +7,7 @@ set_option autoImplicit false
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (BindingTable arenaCell)
+open Leap.EndStatement (BindingTable arenaCell termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
@@ -80,7 +80,7 @@ def M1InputCoupled (inp : parse.Input) (T : M1Target) : Prop :=
     inp.pending_batch = none ∧
     (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
     ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
+      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2) ∧
     (∀ job ∈ inp.jobs.val,
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       rows job.decl.name = some job.decl ∧
@@ -112,7 +112,7 @@ def M1InputCoupledF (inp : parse.Input) (T : M1Target) : Prop :=
     inp.pending_batch = none ∧
     (∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
     ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
+      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2) ∧
     (∀ job ∈ inp.jobs.val,
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       rows job.decl.name = some job.decl ∧

@@ -271,10 +271,10 @@ theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usi
         simp only [hge, ↓reduceIte]
         exact hget
 
-theorem base_push_index_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usize}
+theorem base_push_index_mono {T : Type} (r : storage.PageRecord T) {b b' : storage.Base T} {x v : T} {i : Usize}
     (hpush : storage.Base.push b x = Result.ok b')
-    (hidx : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = Result.ok v) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i = Result.ok v := by
+    (hidx : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i = Result.ok v) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' i = Result.ok v := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at hidx ⊢
   obtain ⟨o, ho, hidx⟩ := bind_eq_ok hidx
   cases o with
@@ -467,7 +467,7 @@ def ViewsMapsTotal (inp : parse.Input) : Prop :=
   (∀ text, ∃ o, nameGet inp.env text = Result.ok o) ∧
   (∀ n, ∃ o, storage.packed.OwnerMap.owner inp.views.owners n = Result.ok o) ∧
   (∀ cur, inp.views.current = some cur →
-    ∃ cl, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures (UScalar.cast .Usize cur) = Result.ok cl) ∧
+    ∃ cl, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures (UScalar.cast .Usize cur) = Result.ok cl) ∧
   BaseLenWF inp.views.closures
 
 /-- **Active-View Routing Coherence (`ViewRoutingCoherent`):**
@@ -1644,7 +1644,7 @@ def M4InputCoupled (inp : parse.Input) (T : M4Target) : Prop :=
     PendingBatchOK inp rows ∧
     (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
     ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
+      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2) ∧
     (∀ job ∈ inp.jobs.val, JobRowOK inp rows job) ∧
     (∀ j1 ∈ inp.jobs.val, ∀ j2 ∈ inp.jobs.val,
       j1.context.generation = j2.context.generation → j1.context = j2.context) ∧
@@ -1968,7 +1968,7 @@ theorem M4InputCoupled.poisoned_of_clean_extend {inp' : parse.Input} {T : M4Targ
     (hFp : FingerprintsValidFor inp' inp'.fingerprints)
     (hPb : PendingBatchOK inp' rows')
     (hChkInv : (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-      HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native)
+      HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2)
     (hJobsInv : ∀ job ∈ inp'.jobs.val, JobRowOK inp' rows' job)
     (hJobsUniq : ∀ j1 ∈ inp'.jobs.val, ∀ j2 ∈ inp'.jobs.val,
       j1.context.generation = j2.context.generation → j1.context = j2.context) :
@@ -2010,7 +2010,7 @@ theorem m4_coupled_reframe {inp inp' : parse.Input} {T : M4Target}
     (hfp : FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints)
     (hpend : inp'.pending = inp.pending)
     (hpb : inp'.pending_batch = inp.pending_batch)
-    (hst : inp'.stores = inp.stores) (hchk : inp'.checks = inp.checks)
+    (hst : inp'.stores = inp.stores) (hchk : inp'.package_verdicts = inp.package_verdicts)
     (hjb : inp'.jobs = inp.jobs) :
     M4InputCoupled inp' T := by
   obtain ⟨rows, ctx, hrt, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp0,
@@ -2362,9 +2362,9 @@ theorem name_key_spec (inp : parse.Input) (n : U32) :
 
 private theorem arena_index_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
     (hwf : InMemoryArenaWF a)
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a (UScalar.cast .Usize i) = Result.ok v) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at h
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at h
   have htry := arena_try_get_eq_append (UScalar.cast .Usize i) hwf
   unfold verified_arena.Arena.try_get at htry
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at htry h
@@ -2627,10 +2627,10 @@ theorem BasePagesAgree.get_eq {T : Type} {b b' : storage.Base T}
           simp only [hget i]
         · rfl
 
-theorem BasePagesAgree.index_eq {T : Type} {b b' : storage.Base T}
+theorem BasePagesAgree.index_eq {T : Type} (r : storage.PageRecord T) {b b' : storage.Base T}
     (h : BasePagesAgree b b') (i : Usize) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i =
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i := by
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' i =
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   rw [h.get_eq i]
 
@@ -2787,7 +2787,7 @@ theorem BasePagesAgree.get_with_tail_eq {T : Type} {b b' : storage.Base T}
 
 theorem ArenaPagesAgree.try_get_eq {T : Type} {a a' : verified_arena.Arena T}
     (h : ArenaPagesAgree a a') (i : Usize) :
-    verified_arena.Arena.try_get a' i = verified_arena.Arena.try_get a i := by
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a' i = verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i := by
   unfold verified_arena.Arena.try_get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
@@ -2796,9 +2796,9 @@ theorem ArenaPagesAgree.try_get_eq {T : Type} {a a' : verified_arena.Arena T}
 
 theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
     (h : ArenaPagesAgree a a') (i : Usize) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a' i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a' i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
   rw [htl, h.2.get_with_tail_eq i _]
@@ -3102,7 +3102,7 @@ theorem release_checking_memory_coupled_mapped (hArc : ArcGetMutLaw) (hTrim : Pa
       inp.jobs.val = [] ∧
       inp.pending.val = [] ∧
       PoolReleased inp.stores inp'.stores ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       InputPagesAgree { inp with stores := inp'.stores } inp' ∧
       (FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints)) := by
   unfold parse.Input.release_checking_memory at h
@@ -3173,7 +3173,7 @@ theorem release_checking_memory_coupled (hArc : ArcGetMutLaw)
       inp.pending.val = [] ∧
       inp' = { inp with stores := inp'.stores } ∧
       PoolReleased inp.stores inp'.stores ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
       (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
       (∀ {hE : EnvWF T.base.E},
@@ -3338,7 +3338,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
     inp'.views.identities = inp.views.identities ∧
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
     inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧
-    inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧ inp'.fingerprints = inp.fingerprints ∧
+    inp'.package_verdicts = inp.package_verdicts ∧ inp'.jobs = inp.jobs ∧ inp'.fingerprints = inp.fingerprints ∧
     (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
     (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
     (∀ {hE : EnvWF T.base.E},
@@ -3360,7 +3360,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
       inp'.views.identities = inp.views.identities ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
       inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-      inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
+      inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧ inp'.jobs = inp.jobs ∧
       inp'.fingerprints = inp.fingerprints := by
     unfold parse.views.Input.name_native_module at h
     unwind h
@@ -3737,7 +3737,7 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
     (hid : inp'.views.identities = inp.views.identities)
     (hpend : inp'.pending = inp.pending)
     (hpb : inp'.pending_batch = inp.pending_batch)
-    (hst : inp'.stores = inp.stores) (hchk : inp'.checks = inp.checks)
+    (hst : inp'.stores = inp.stores) (hchk : inp'.package_verdicts = inp.package_verdicts)
     (hjb : inp'.jobs = inp.jobs) (hfp : inp'.fingerprints = inp.fingerprints) :
     M4InputCoupled inp' T ∧
     (∀ {hE₀ : EnvWF T.base.E},
@@ -3797,22 +3797,22 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
           (do
             let a ← env.Environment.impl.names inp.env
             let i ← lift (UScalar.cast .Usize n)
-            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
             Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s →
           (do
             let a ← env.Environment.impl.names inp'.env
             let i ← lift (UScalar.cast .Usize n)
-            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
             Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s := by
         intro n s h0
         simp only [env.Environment.impl.names, lift, bind_ok] at h0 ⊢
         obtain ⟨a1, ha1, h0⟩ := bind_eq_ok h0
         cases Result.ok_injective h0
-        unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at ha1 ⊢
-        have hg0 : verified_arena.Arena.try_get inp.env.names (UScalar.cast .Usize n) =
+        unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at ha1 ⊢
+        have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize n) =
             Result.ok (arenaCell inp.env.names (UScalar.cast .Usize n).val) := by
           rw [arena_try_get_eq_append _ a7.namesWF, arenaCell_eq_append a7.namesWF]
-        have hg1 : verified_arena.Arena.try_get inp'.env.names (UScalar.cast .Usize n) =
+        have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize n) =
             Result.ok (arenaCell inp'.env.names (UScalar.cast .Usize n).val) := by
           rw [arena_try_get_eq_append _ hcE'.namesWF, arenaCell_eq_append hcE'.namesWF]
         unfold verified_arena.Arena.try_get at hg0 hg1

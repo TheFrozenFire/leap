@@ -244,7 +244,7 @@ theorem commit_packed {sc S : scope_backend.Storage} {pn : scope_backend.PackedN
   have := hextra.len; have := hnats.len; have := hstrs.len
   refine ⟨⟨hw, hextra.wf, hlevels.1, hwide.1, hnats.wf, hstrs.wf, hfree ▸ hwf.free_bounds,
       by omega, by omega, by omega, by omega, hlevels.2.2, hwide.2.2⟩,
-    ⟨hx, hextra.ext, hlevels.2.1, hwide.2.1, hnats.ext, hstrs.ext, hfree ▸ .refl _⟩, ?_,
+    ⟨hx, hextra.ext, hlevels.2.1, hwide.2.1, hnats.ext, hstrs.ext⟩, ?_,
     by simp only [termLen]; omega⟩
   obtain ⟨old, hold, hsame⟩ := hdec
   refine ⟨old, ?_, hsame⟩
@@ -337,8 +337,8 @@ theorem arenas_transfer {sc S S' : scope_backend.Storage} {node : expr_ast.Node}
   · obtain ⟨a, b, c, d, e, f, g, h1, h2, h3, h4, h5, h6⟩ := hwf
     exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g, hp ▸ h1, hp ▸ he ▸ h2,
       hp ▸ hn ▸ h3, hp ▸ hs ▸ h4, hl ▸ h5, hw ▸ h6⟩
-  · obtain ⟨a, b, c, d, e, f, g⟩ := hx
-    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g⟩
+  · obtain ⟨a, b, c, d, e, f⟩ := hx
+    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f⟩
 
 theorem usize_checked_add_some {x y z : Usize} (h : Usize.checked_add x y = some z) :
     z.val = x.val + y.val := by
@@ -1550,8 +1550,8 @@ theorem nodeSpec_transfer {sc S S' : scope_backend.Storage} {node : expr_ast.Nod
   · obtain ⟨a, b, c, d, e, f, g, h1, h2, h3, h4, h5, h6⟩ := hwf
     exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g, hp ▸ h1, hp ▸ he ▸ h2,
       hp ▸ hn ▸ h3, hp ▸ hs ▸ h4, hl ▸ h5, hw ▸ h6⟩
-  · obtain ⟨a, b, c, d, e, f, g⟩ := hx
-    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g⟩
+  · obtain ⟨a, b, c, d, e, f⟩ := hx
+    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f⟩
 
 /-- After a returned handle, `Storage::node` records it in the hint table, which no arena reads. -/
 private theorem node_tail {sc self2 : scope_backend.Storage} {node : expr_ast.Node} {index : U32}

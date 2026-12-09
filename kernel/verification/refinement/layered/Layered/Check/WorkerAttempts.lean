@@ -17,7 +17,7 @@ theorem WorkerAttempt.retry_state {ev ctx d value th lim t s nextTerms saved r o
     (vf : VerifierFrame) (dead : ctx.live = false) (known : nbe.Known.new ev ctx = Result.ok ctx.known)
     (res : KnownResolutions ev ctx ctx.known)
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (privateFork : t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
+    (privateFork : t.scope.private = true ∧ t.u.levels.private = true)
     (env : EnvOK t ev ctx rows) (closed : DeclsClosed t ev)
     (nat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n → NatReservedOK (staticWorld t ev ctx ctx.known))
     (holder : HolderOK t ev s.verdict_known s.native)
@@ -26,8 +26,7 @@ theorem WorkerAttempt.retry_state {ev ctx d value th lim t s nextTerms saved r o
     (take : nbe.Store.verdicts saved = Result.ok (vs, back))
     (authorize : native.authorized nextTerms ev ctx vs op = Result.ok (b, resumed, updated)) :
     let out := back updated
-    TermsPrivExt t resumed ∧ ArenaExtends t.scope.«meta» resumed.scope.«meta» ∧
-    EnvOK resumed ev ctx rows ∧ DeclsClosed resumed ev ∧
+    TermsPrivExt t resumed ∧ EnvOK resumed ev ctx rows ∧ DeclsClosed resumed ev ∧
     (∀ n, (staticWorld resumed ev ctx ctx.known).authorized n → NatReservedOK (staticWorld resumed ev ctx ctx.known)) ∧
     out.generation = s.generation ∧ HolderOK resumed ev out.verdict_known out.native ∧
     ∃ G', StoreInv (staticWorld resumed ev ctx ctx.known) G' out ev ∧ ∀ lid, G'.locals out.context.val lid = none := by
@@ -80,14 +79,13 @@ theorem WorkerAttempts.success_state {ev ctx d value th lim t s result rows}
     (res : KnownResolutions ev ctx ctx.known) (safe : d.unsafe_ = false)
     (attempts : WorkerAttempts ev ctx d value th lim t s result) (okResult : result.2.2 = .Ok ())
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (privateFork : t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
+    (privateFork : t.scope.private = true ∧ t.u.levels.private = true)
     (env : EnvOK t ev ctx rows) (closed : DeclsClosed t ev)
     (nat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n → NatReservedOK (staticWorld t ev ctx ctx.known))
     (bounds : d.ty.val < termLen t.scope ∧ ∀ v, value = some v → v.val < termLen t.scope)
     (holder : HolderOK t ev s.verdict_known s.native)
     {G} (store : StoreInv (staticWorld t ev ctx ctx.known) G s ev) (empty : ∀ lid, G.locals s.context.val lid = none) :
-    TermsPrivExt t result.1 ∧ ArenaExtends t.scope.«meta» result.1.scope.«meta» ∧
-    result.2.1.generation = s.generation ∧ result.2.1.verdict_known = ctx.known ∧
+    TermsPrivExt t result.1 ∧ result.2.1.generation = s.generation ∧ result.2.1.verdict_known = ctx.known ∧
     HolderOK result.1 ev result.2.1.verdict_known result.2.1.native ∧
     (∃ G', StoreInv (staticWorld result.1 ev ctx ctx.known) G' result.2.1 ev ∧
       ∀ lid, G'.locals result.2.1.context.val lid = none) ∧
@@ -121,16 +119,15 @@ theorem worker_job_success {t nextTerms s out pb job rows}
     (vf : VerifierFrame) (member : job ∈ pb.jobs.val) (saved : SavedStore t pb s)
     (res : KnownResolutions pb.env job.context job.context.known)
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (privateFork : t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
-    (tails : t.scope.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [])
+    (privateFork : t.scope.private = true ∧ t.u.levels.private = true)
+    (tails : t.scope.tail.val = [] ∧ t.u.levels.tail.val = [])
     (env : EnvOK t pb.env job.context rows) (closed : DeclsClosed t pb.env)
     (nat : ∀ n, (staticWorld t pb.env job.context job.context.known).authorized n →
       NatReservedOK (staticWorld t pb.env job.context job.context.known))
     (safe : job.decl.unsafe_ = false)
     (bounds : job.decl.ty.val < termLen t.scope ∧ ∀ v, job.value = some v → v.val < termLen t.scope)
     (run : parse.check_job t pb.env s job = Result.ok (nextTerms, out, .Ok ())) :
-    TermsPrivExt t nextTerms ∧ ArenaExtends t.scope.«meta» nextTerms.scope.«meta» ∧
-    out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧
+    TermsPrivExt t nextTerms ∧ out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧
     HolderOK nextTerms pb.env out.verdict_known out.native ∧
     (∃ G, StoreInv (staticWorld nextTerms pb.env job.context job.context.known) G out pb.env ∧
       ∀ lid, G.locals out.context.val lid = none) ∧
