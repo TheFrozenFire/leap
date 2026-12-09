@@ -456,7 +456,8 @@ private theorem none_val_max : nbe.NONE.val = 4294967295 := by
 /-- Any `StorePostInit` store with `LevelArenaWF`, `NativeOK`, and `SignaturesOK`
 satisfies `StoreInv W Ghost.init s env`. -/
 theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment}
-    (hpost : StorePostInit s) (hpc : s.pruned_cache.slots.val = [])
+    (hpost : StorePostInit s)
+    (hpc : ∀ sl ∈ s.pruned_cache.slots.val, sl.pruned = nbe.ROOT ∧ sl.env = nbe.ROOT)
     (hlvl : LevelArenaWF s.u.levels)
     (hnat : NativeOK W ⟨s, env⟩)
     (hsig : SignaturesOK W Ghost.init ⟨s, env⟩) :
@@ -563,7 +564,7 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
       pruned := ⟨fun env1 nd hget hne => by
           obtain ⟨_, rfl⟩ := henvOnly env1 nd hget
           exact absurd rfl hne,
-        fun sl hsl => by rw [hpc] at hsl; cases hsl⟩
+        fun sl hsl => ⟨fun _ => (hpc sl hsl).2, fun hne => absurd (hpc sl hsl).1 hne⟩⟩
       sparseEnvs := fun sub vs c hm => by rw [hpost.empty.sparse_envs] at hm; cases hm
       sparseKeys := fun k e ht => absurd ht (hpost.empty.sparse_keys k e)
       sparseFrameParent := fun e nd he hfs => by
@@ -641,13 +642,19 @@ private theorem store_default_pruned_cache {s : nbe.Store}
   simp [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new] at hv ⊢
   cases hv; rfl
 
+/-- The pruned cache of a default store has no slots pointing away from the root. -/
+theorem store_default_pruned_root {s : nbe.Store}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    ∀ sl ∈ s.pruned_cache.slots.val, sl.pruned = nbe.ROOT ∧ sl.env = nbe.ROOT := fun sl hsl => by
+  rw [store_default_pruned_cache h] at hsl; cases hsl
+
 /-- `nbe.Store.default` establishes `StoreInv W Ghost.init s env`. -/
 theorem store_default_inv {W : World} {s : nbe.Store} {env : env.Environment}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
     StoreInv W Ghost.init s env ∧ s.context = 0#u32 ∧
       s.signatures.contents.entries = [] ∧ s.native.contents.entries = [] := by
   obtain ⟨hpost, hsig, hnat, _⟩ := store_default_spec h
-  refine ⟨storeInv_of_post_init hpost (store_default_pruned_cache h) (store_default_levels h)
+  refine ⟨storeInv_of_post_init hpost (store_default_pruned_root h) (store_default_levels h)
     (fun n yes hm => by rw [hnat] at hm; cases hm)
     (fun n sig hm => by rw [hsig] at hm; cases hm),
     hpost.empty.context, hsig, hnat⟩
