@@ -1022,7 +1022,7 @@ impl BuildKernel {
         &mut self,
         image: &std::path::Path,
         snapshot: Vec<(u32, crate::artifact::Hash)>,
-        tail: &[(NativeModule, SectionAt)],
+        tail: &[(NativeModule, SectionAt, bool)],
     ) -> Result<(), String> {
         let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
         let replacement = (|| -> Result<Self, String> {
@@ -1034,8 +1034,12 @@ impl BuildKernel {
                 .cloned()
                 .collect();
             new.register_modules(&pending)?;
-            for (m, at) in tail {
-                new.import_section_async(m.clone(), at.clone())?;
+            for (m, at, from_cache) in tail {
+                if *from_cache {
+                    new.import_cached_section_async(m.clone(), at.clone())?;
+                } else {
+                    new.import_section_async(m.clone(), at.clone())?;
+                }
             }
             Ok(new)
         })();
@@ -1974,6 +1978,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
             }
             Stop::Retire => {
                 *LATEST_FROZEN.lock().unwrap() = None;
+                *ROOT_IMAGE_CACHE.lock().unwrap() = None;
                 drop(frozen);
                 drop(kernel);
                 if let Some(map) = endpoint.image.take() {
@@ -1981,7 +1986,6 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
                 }
                 collect_pages();
                 wait_sessions();
-                *ROOT_IMAGE_CACHE.lock().unwrap() = None;
                 return Ok(());
             }
             Stop::Closed => {
@@ -2065,8 +2069,9 @@ const CTRL_FORWARD_COMMIT: u8 = 4;
 /// The base kernel's latest frozen snapshot and how many `ImportSection`s since `LoadBootstrapImage` it includes.
 static LATEST_FROZEN: std::sync::Mutex<Option<(std::sync::Arc<leap_kernel::snapshot::Frozen>, usize)>> = std::sync::Mutex::new(None);
 
-/// Cached read-only mapping of the dependencies' bootstrap image so root sessions reuse it without remapping.
-static ROOT_IMAGE_CACHE: std::sync::Mutex<Option<(std::path::PathBuf, std::sync::Arc<memmap2::Mmap>)>> = std::sync::Mutex::new(None);
+/// Weakly cached read-only mapping of the dependencies' bootstrap image so concurrent root sessions share one mmap
+/// without pinning the mapping after the last root session closes.
+static ROOT_IMAGE_CACHE: std::sync::Mutex<Option<(std::path::PathBuf, std::sync::Weak<memmap2::Mmap>)>> = std::sync::Mutex::new(None);
 
 /// Per-kernel-process trust state enforcing that build modules imported after elaboration begins were actually
 /// committed by the kernel process in this build (or inherited kernel-to-kernel across restages).
@@ -2461,6 +2466,10 @@ fn start_write_image(
     sections: Vec<(u32, crate::artifact::Hash)>,
 ) -> Result<(), String> {
     if *changed || frozen.is_none() {
+        release_checking_memory(kernel)?;
+        if let Some(map) = image.as_deref() {
+            let _ = crate::expr::release_mmap_pages(map);
+        }
         publish_frozen(kernel, frozen, changed, replayed_count)?;
     }
     let f = frozen.clone().expect("the frozen base");
@@ -2471,9 +2480,33 @@ fn start_write_image(
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
         let tmp = path.with_extension("tmp");
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
-        let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
-            .map_err(|e| format!("{}: {e}", path.display()))
-            .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display())));
+        // `write_bootstrap` streams the entire mapped base image sequentially; trim its already-read clean PTEs
+        // periodically so the kernel worker's `RssFile` does not spike by the full image size while lanes run.
+        let done = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+        let res = std::thread::scope(|scope| {
+            let trimmer = image.as_deref().map(|map| {
+                let done_ref = &done;
+                scope.spawn(move || {
+                    let mut finished = done_ref.0.lock().unwrap();
+                    while !*finished {
+                        let (guard, _) = done_ref.1.wait_timeout(finished, std::time::Duration::from_millis(150)).unwrap();
+                        finished = guard;
+                        if !*finished {
+                            let _ = crate::expr::release_mmap_pages(map);
+                        }
+                    }
+                })
+            });
+            let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
+                .map_err(|e| format!("{}: {e}", path.display()))
+                .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display())));
+            *done.0.lock().unwrap() = true;
+            done.1.notify_all();
+            if let Some(handle) = trimmer {
+                let _ = handle.join();
+            }
+            res
+        });
         drop(input);
         drop(f);
         if let Some(map) = image {
@@ -2572,11 +2605,16 @@ fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let mut endpoint = Endpoint::begin(id);
     send(&mut output, &endpoint.response(Ok(id.bytes()), None, false))?;
     let mut no_frozen = None;
-    match requests(&mut kernel, &mut input, &mut output, &mut endpoint, &mut no_frozen, process_trust())? {
+    let res = match requests(&mut kernel, &mut input, &mut output, &mut endpoint, &mut no_frozen, process_trust())? {
         Stop::Closed => Ok(()),
         Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None, true)),
         Stop::Fork(_) | Stop::StartWriteImage(_, _) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
+    };
+    drop(kernel);
+    if let Some(map) = endpoint.image.take() {
+        let _ = crate::expr::release_mmap_pages(&map);
     }
+    res
 }
 
 /// Wait until every session has ended.
@@ -2682,7 +2720,7 @@ fn requests(
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if settles(&request) { tentative.settle(kernel)?; }
-        if !matches!(request, Request::Fork(_)) { endpoint.changed = true; }
+        if !matches!(request, Request::Fork(_) | Request::StartWriteImage(..)) { endpoint.changed = true; }
         let sample_cpu = matches!(
             request,
             Request::BeginModule(_)
@@ -2739,10 +2777,6 @@ fn requests(
                     imports_since_trim += 1;
                     if !in_session() && module.0.is_none() {
                         endpoint.replayed_count += 1;
-                        if imports_since_trim >= 32 {
-                            imports_since_trim = 0;
-                            release_checking_memory(kernel)?;
-                        }
                         endpoint.imports_since_image_trim += 1;
                         if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
                             endpoint.imports_since_image_trim = 0;
@@ -2750,7 +2784,11 @@ fn requests(
                                 let _ = crate::expr::release_mmap_pages(map);
                             }
                         }
-                        publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                        if imports_since_trim >= 32 {
+                            imports_since_trim = 0;
+                            release_checking_memory(kernel)?;
+                            publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                        }
                     }
                     Ok(Vec::new())
                 })
@@ -2773,10 +2811,6 @@ fn requests(
                     imports_since_trim += 1;
                     if !in_session() && module.0.is_none() {
                         endpoint.replayed_count += 1;
-                        if imports_since_trim >= 32 {
-                            imports_since_trim = 0;
-                            release_checking_memory(kernel)?;
-                        }
                         endpoint.imports_since_image_trim += 1;
                         if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
                             endpoint.imports_since_image_trim = 0;
@@ -2784,7 +2818,11 @@ fn requests(
                                 let _ = crate::expr::release_mmap_pages(map);
                             }
                         }
-                        publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                        if imports_since_trim >= 32 {
+                            imports_since_trim = 0;
+                            release_checking_memory(kernel)?;
+                            publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                        }
                     }
                     Ok(Vec::new())
                 })
@@ -2796,7 +2834,6 @@ fn requests(
                     endpoint.imports_since_image_trim = 0;
                     endpoint.replayed_count = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
-                    *ROOT_IMAGE_CACHE.lock().unwrap() = Some((path.clone(), map.clone()));
                     endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
                     if !in_session() && module.0.is_none() {
@@ -3367,12 +3404,12 @@ fn load_bootstrap_image_with(
 
 /// The dependencies' kernel image at `path`, mapped, as an import root's kernel.
 fn load_root_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<(leap_kernel::parse::Input, std::sync::Arc<memmap2::Mmap>), String> {
-    let cached = ROOT_IMAGE_CACHE.lock().unwrap().as_ref().filter(|(p, _)| p == path).map(|(_, m)| m.clone());
+    let cached = ROOT_IMAGE_CACHE.lock().unwrap().as_ref().filter(|(p, _)| p == path).and_then(|(_, w)| w.upgrade());
     let map = match cached {
         Some(m) => m,
         None => {
             let m = map_image(path)?;
-            *ROOT_IMAGE_CACHE.lock().unwrap() = Some((path.to_path_buf(), m.clone()));
+            *ROOT_IMAGE_CACHE.lock().unwrap() = Some((path.to_path_buf(), std::sync::Arc::downgrade(&m)));
             m
         }
     };

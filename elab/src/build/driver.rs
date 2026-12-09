@@ -709,8 +709,13 @@ fn build_with(
             match crate::kernel::worker::BuildKernel::connect(&name) {
                 Ok(mut kernel) => {
                     let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
-                    for (native, at) in extra {
-                        kernel.import_section(native, at).unwrap_or_else(|reason| {
+                    for (native, at, from_cache) in extra {
+                        let res = if from_cache {
+                            kernel.import_cached_section(native, at)
+                        } else {
+                            kernel.import_section(native, at)
+                        };
+                        res.unwrap_or_else(|reason| {
                             panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
                         });
                     }
