@@ -100,6 +100,9 @@ partial def reframeCore (lemmas facts : Array Expr) (h : Expr) (goal : MVarId) :
   let hty ← inferType h
   if ← withReducible (isDefEq tgt hty) then
     goal.assign h; return
+  for f in facts do
+    if ← withReducible (isDefEq tgt (← inferType f)) then
+      goal.assign f; return
   if tgt.getAppFn.isConst && tgt.getAppFn == hty.getAppFn &&
       tgt.getAppNumArgs == hty.getAppNumArgs then
     let saved ← saveState
