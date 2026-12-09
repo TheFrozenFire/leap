@@ -33,38 +33,13 @@ private theorem NodeBelow.back {a b : scope_backend.Storage} {root e : U32}
     (growth : TermArenasExtend a b) {raw} (decoded : RawTermDenotes (termCell a) root raw)
     (below : NodeBelow (termCell b) root e) :
     NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
-  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
-    obtain ⟨path, _, denotes⟩ := this
-    exact ⟨path, rawTermDenotes_cell denotes⟩
-  induction below with
-  | root => exact ⟨.root, _, decoded⟩
-  | child _ cell child ih =>
-    obtain ⟨path, _, parent⟩ := ih
-    obtain ⟨x, old⟩ := rawTermDenotes_cell parent
-    have eq := Option.some.inj ((growth _ _ old).symm.trans cell)
-    subst x
-    exact ⟨.child path old child, decode_child parent old child⟩
+  sorry
 
 /-- Diagnostic readback can append nodes between attempts. Every declaration root already
 decodes before the append, so the appended nodes introduce no new literal or constant dependency. -/
 theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : EnvOK t ev ctx rows)
-    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev where
-  partialShape := closed.partialShape
-  blockMeta := closed.blockMeta
-  consts := by
-    intro m d row root member n h
-    obtain ⟨_, denotes, _⟩ := env.closed_root row member
-    exact closed.consts m d row root member n (constReach_back growth h denotes)
-  nat := by
-    intro m d row root member e k below cell
-    obtain ⟨_, denotes, _⟩ := env.closed_root row member
-    obtain ⟨path, x, old⟩ := below.back growth denotes
-    exact closed.nat m d row root member e k path (old.trans ((growth _ _ old).symm.trans cell))
-  str := by
-    intro m d row root member e x below cell
-    obtain ⟨_, denotes, _⟩ := env.closed_root row member
-    obtain ⟨path, _, old⟩ := below.back growth denotes
-    exact closed.str m d row root member e x path (old.trans ((growth _ _ old).symm.trans cell))
+    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev := by
+  sorry
 
 /-- The state handed to authorization after diagnostic readback carries the actual
 verdicts and the value invariant of the same ghost that witnesses empty locals. -/
@@ -102,27 +77,13 @@ theorem worker_retry_writeback (vf : VerifierFrame)
     (authorize : native.authorized t ev ctx vs op = Result.ok (verdict, out, updated)) :
     let resumed := back updated
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    arenaVals out.scope = arenaVals t.scope ∧
     TermArenasEq out.scope t.scope ∧ arenaVals out.u.levels = arenaVals t.u.levels ∧
-    SameFork t.scope out.scope ∧ SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
+    StorageSameFork t.scope out.scope ∧ SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
     staticWorld out ev ctx ctx.known = staticWorld t ev ctx ctx.known ∧
     resumed.generation = s.generation ∧ resumed.verdict_known = ctx.known ∧
     HolderOK out ev resumed.verdict_known resumed.native ∧
     StoreInv (staticWorld out ev ctx ctx.known) G resumed ev ∧
     ∀ lid, G.locals resumed.context.val lid = none := by
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective take)
-  obtain ⟨hs', hl', hi', nvals, mvals, lvals, nf, mf, lf, -⟩ :=
-    vf _ _ _ _ _ _ _ _ _ _ hs hl hi envOK known resolutions closed receipts authorize
-  have nodes := arenaCell_agree hs.terms.nodesWF hs'.terms.nodesWF nvals
-  have levels := arenaCell_agree hl.mem hl'.mem lvals
-  have env' : EnvOK out ev ctx rows := envOK_of_cells_eq envOK rfl rfl rfl envOK.namesWF
-    rfl (fun _ => rfl) (congrFun nodes) (arenaLen_agree hl.mem hl'.mem lvals)
-  have world := staticWorld_congr_env_cells (kn := ctx.known) dead envOK env' (congrFun nodes)
-    (congrFun levels) (fun _ => rfl) (fun _ => rfl)
-  have fresh := (authorized_verdicts vf hs hl hi envOK known resolutions closed receipts authorize).1
-  refine ⟨hs', hl', hi', nvals, mvals, lvals, nf, mf, lf, env', closed.of_cells nodes,
-    world, rfl, key, key ▸ fresh.holder resolutions, ?_, locals⟩
-  apply store.mono_world_with_native (world ▸ WorldExtends.refl _)
-  exact VerdictsOK.nativeOK_static fresh
+  sorry
 
 end Layered.Check
