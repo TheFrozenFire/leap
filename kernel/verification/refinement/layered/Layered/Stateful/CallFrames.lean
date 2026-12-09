@@ -12,7 +12,9 @@ or a node, building a new input, and the steps of `checkpoint_after_flush`, `com
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check
+open Aeneas Aeneas.Std Result Kernel KernelModel
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
 
@@ -68,8 +70,14 @@ theorem str_name_frame {ev ev' : env.Environment} {pre n : U32} {part : Str}
     ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
       (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
       (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with names := names, name_keys := keys, name_map := map, name_intern := intern,
-        checking_cache := cache, names_ledger := ledger, last_label := label } ∧
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        name_intern := intern
+        checking_cache := cache
+        names_ledger := ledger
+        last_label := label } ∧
       (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
   sorry
 
@@ -80,8 +88,14 @@ theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigin
     ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
       (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
       (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with names := names, name_keys := keys, name_map := map, name_intern := intern,
-        checking_cache := cache, names_ledger := ledger, last_label := label } ∧
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        name_intern := intern
+        checking_cache := cache
+        names_ledger := ledger
+        last_label := label } ∧
       (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
   sorry
 
@@ -222,11 +236,23 @@ theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
       term.Terms.checkpoint t = Result.ok tc ∧
       node_memo.NodeMemo.impl.len core.marker.CopyBool Bool.Insts.CoreDefaultDefault s.dependencies =
         Result.ok deps ∧
-      s' = { s with t := t, env := e, names := im, levels := im1, exprs := im2,
-        transaction := some o, views := mv } ∧
-      cp = { owner := o, parent := s.transaction, terms := tc, names := n, dependencies := deps,
-        dependency_undo := alloc.vec.Vec.len s.dependency_undo, count := s.count,
-        string_package := s.string_package, views := mark } := by
+      s' = { s with
+        t := t
+        env := e
+        names := im
+        levels := im1
+        exprs := im2
+        transaction := some o
+        views := mv } ∧
+      cp = { owner := o
+             parent := s.transaction
+             terms := tc
+             names := n
+             dependencies := deps
+             dependency_undo := alloc.vec.Vec.len s.dependency_undo
+             count := s.count
+             string_package := s.string_package
+             views := mark } := by
   sorry
 
 /-- `commit_checkpoint` (`parse/transaction.rs`) on an owned checkpoint with no view current: after
@@ -245,8 +271,15 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
       parse.IndexMap.commit s1.exprs = Result.ok im2 ∧
       parse.views.ModuleViews.commit s1.views cp.views = Result.ok mv ∧
       (if cp.parent = none then undo.val = [] else undo = s1.dependency_undo) ∧
-      s' = { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv,
-        transaction := cp.parent, dependency_undo := undo, transaction_failed := false } := by
+      s' = { s1 with
+        env := e
+        names := im
+        levels := im1
+        exprs := im2
+        views := mv
+        transaction := cp.parent
+        dependency_undo := undo
+        transaction_failed := false } := by
   sorry
 
 end Layered.Stateful
