@@ -198,16 +198,6 @@ theorem PredChain.extends_le {es : List Entry} {chain : List Pred}
 
 /-- Initial `PredChain` at `K.init`.
 Proof idea: `realizes_seed`. -/
-theorem realizes_pred_seed :
-    Realizes Pred.seed.E (Roles.ofModel Pred.seed.ρ) ([] : List Decl) where
-  declared _ h := by cases h
-  kinds _ h := by cases h
-  count := rfl
-  position _ h := by cases h
-  named _ _ h := by cases h
-  axioms η := by cases η with | there η => cases η
-  outside _ h := by cases h
-
 theorem predChain_init : PredChain List.nil ([Pred.seed]) where
   lenEq := rfl
   headSeed := rfl
@@ -313,31 +303,6 @@ theorem ChainOK.congr {es es' : List Entry} {chain : List Pred} (hc : ChainOK es
 
 theorem inv_entries {k : K} (h : Inv k) : Inv ⟨k.entries, List.nil, false⟩ :=
   ⟨h.rows, h.checks, h.spelled, h.refsInCone, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
-
-theorem inv_take {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) (n : Nat) :
-    Inv ⟨es.take n, List.nil, false⟩ := by
-  have key : ∀ i e, (es.take n)[i]? = some e → es[i]? = some e ∧ (es.take n).take i = es.take i := by
-    intro i e he
-    rw [List.getElem?_take] at he
-    split at he
-    · rename_i hi
-      exact ⟨he, by rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]⟩
-    · cases he
-  refine ⟨?_, ?_, ?_, ?_, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
-  · intro i e he
-    obtain ⟨he', ht⟩ := key i e he
-    change Model.RowsOf ((es.take n).take i) e.decl e.rows
-    rw [ht]; exact h.rows i e he'
-  · intro i e he hck
-    obtain ⟨he', ht⟩ := key i e he
-    change Model.Checks e.spelled ((es.take n).take i) e.decl e.rows
-    rw [ht]; exact h.checks i e he' hck
-  · intro i e he
-    exact h.spelled i e (key i e he).1
-  · intro i e he np types hd hsafe
-    obtain ⟨he', ht⟩ := key i e he
-    change Model.RefsInCone e.spelled ((es.take n).take i) e.decl e.rows
-    rw [ht]; exact h.refsInCone i e he' np types hd hsafe
 
 /-- Append one predecessor to a `ChainOK` covering `es.take j`, along the checked entry `es[j]`. -/
 theorem ChainOK.extend {es : List Entry} {chain : List Pred} {j : Nat}

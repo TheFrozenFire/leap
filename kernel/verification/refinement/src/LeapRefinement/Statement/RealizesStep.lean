@@ -104,6 +104,60 @@ theorem fresh_outside_of_inv {es : List Entry} (hinv : Inv ⟨es, List.nil, fals
   obtain ⟨r, hr, hrn⟩ := List.mem_map.mp hmem
   exact hfresh.2.1 (List.mem_map.mpr ⟨r, List.mem_flatMap.mpr ⟨_, he, hr⟩, hrn.trans hsn⟩)
 
+/-- Every prefix of an invariant history is an invariant history. -/
+theorem inv_take {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) (n : Nat) :
+    Inv ⟨es.take n, List.nil, false⟩ := by
+  have key : ∀ i e, (es.take n)[i]? = some e → es[i]? = some e ∧ (es.take n).take i = es.take i := by
+    intro i e he
+    rw [List.getElem?_take] at he
+    split at he
+    · rename_i hi
+      exact ⟨he, by rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]⟩
+    · cases he
+  refine ⟨?_, ?_, ?_, ?_, ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+  · intro i e he
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.RowsOf ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.rows i e he'
+  · intro i e he hck
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.Checks e.spelled ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.checks i e he' hck
+  · intro i e he
+    exact h.spelled i e (key i e he).1
+  · intro i e he np types hd hsafe
+    obtain ⟨he', ht⟩ := key i e he
+    change Model.RefsInCone e.spelled ((es.take n).take i) e.decl e.rows
+    rw [ht]; exact h.refsInCone i e he' np types hd hsafe
+
+/-- The submitted names of a declaration installed after `es` are unbound in any `P` denoting
+`logical es`. -/
+theorem coord_none_of_rowsOf (P : Pred) {es : List Entry} (hP : P.rows = logical es)
+    {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) :
+    ∀ s ∈ Decl.sigs d, P.ρ.coord s.name = none := by
+  intro s hs
+  obtain ⟨r, hr, hrn⟩ := List.mem_map.mp (primaryNames_subset_rowsOf hrows s.name
+    (List.mem_map_of_mem hs))
+  have hout := (Model.rowsOf_names hrows).2 r hr
+  cases hc : P.ρ.coord s.name with
+  | none => rfl
+  | some rc =>
+    have hmem := (P.denotes.dom s.name).mp ⟨rc, hc⟩
+    rw [hP] at hmem
+    obtain ⟨x, hx, hxn⟩ := List.mem_map.mp hmem
+    exact absurd (List.mem_map.mpr ⟨x, (List.mem_filter.mp hx).1, hxn.trans hrn.symm⟩) hout
+
+/-- The seed predecessor realizes the empty declaration list. -/
+theorem realizes_pred_seed :
+    Realizes Pred.seed.E (Roles.ofModel Pred.seed.ρ) ([] : List Decl) where
+  declared _ h := by cases h
+  kinds _ h := by cases h
+  count := rfl
+  position _ h := by cases h
+  named _ _ h := by cases h
+  axioms η := by cases η with | there η => cases η
+  outside _ h := by cases h
+
 /-! ### `EnvExtends` across `extendPred` -/
 
 /-- Factored inductive-block extension step (keeps `Model/Inductive.lean` untouched for 1c merge):
@@ -123,6 +177,20 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.inductive b.params b.types]) := by
   sorry
 
+/-- `extendBlock` extends `(P.E, P.ρ)`: an unsafe block leaves `P` unchanged, and a safe block
+snocs one entry whose roles extend `P.ρ` (`extendBlock_safe_shape`). -/
+theorem extendBlock_envExtends (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows flagged b rs) (ev : BlockCheckEv P b rs) (hprov : P.Provenance) :
+    EnvExtends P.E (Roles.ofModel P.ρ) (extendBlock P hrows ev hprov).E
+      (Roles.ofModel (extendBlock P hrows ev hprov).ρ) := by
+  cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+  · rw [Model.extendBlock_unsafe P hrows ev hprov hsafe]
+    exact EnvExtends.refl _ _
+  · obtain ⟨ι, I, ρ', heq, hExt, -⟩ := Model.extendBlock_safe_shape P hrows ev hprov hsafe
+    exact (congrArg (fun X : (Σ ζ : Sigs, Σ E : Env ζ, Σ pre : punitEnv.as ⟶ E.as, Model.Roles E pre) =>
+      EnvExtends P.E (Roles.ofModel P.ρ) X.2.1 (Roles.ofModel X.2.2.2)) heq).mpr
+      (EnvExtends.ofModel hExt)
+
 /-- Every `extendPred` step extends `(P.E, P.ρ)` monotonically via `EnvExtends`.
 Proof idea: case split on `d`; flagged/mutual arms return `P` (`EnvExtends.refl`), safe constants
 use `Roles.snocConst_extends`, quotients use `Roles.snocQuotTy_extends` / `Roles.addCoord_extends`,
@@ -132,7 +200,46 @@ theorem extendPred_envExtends (P : Pred) {es : List Entry} (hP : P.rows = logica
     (hprov : P.Provenance) :
     let P' := extendPred P hP hrows ev hprov
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) := by
-  sorry
+  intro P'
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · exact EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ _ sig.name
+        (Model.fresh_of_rowsOfSafeConst P hP hrows))
+    · exact EnvExtends.refl _ _
+  | definition sig v h sf =>
+    cases sf
+    · exact EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ _ sig.name
+        (Model.fresh_of_rowsOfSafeConst P hP hrows))
+    · exact EnvExtends.refl _ _
+    · exact EnvExtends.refl _ _
+  | «theorem» sig v =>
+    exact EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ _ sig.name
+      (Model.fresh_of_rowsOfSafeConst P hP hrows))
+  | «opaque» sig v u =>
+    cases u
+    · exact EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ _ sig.name
+        (Model.fresh_of_rowsOfSafeConst P hP hrows))
+    · exact EnvExtends.refl _ _
+  | quotient sig qk =>
+    cases qk with
+    | type =>
+      exact EnvExtends.ofModel (Model.Roles.snocQuotTy_extends P.ρ _ sig.name
+        (Model.quotFresh P hP hrows))
+    | ctor =>
+      exact EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _
+        (Model.quotFresh P hP hrows) (Model.quotRoleFresh_ctor P hP hrows)
+        (Model.quotSeedPriv_ctor P hP hrows))
+    | lift =>
+      exact EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _
+        (Model.quotFresh P hP hrows) (Model.quotRoleFresh_lift P hP hrows)
+        (Model.quotSeedPriv_lift P hP hrows))
+    | ind =>
+      exact EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _
+        (Model.quotFresh P hP hrows) (Model.quotRoleFresh_ind P hP hrows)
+        (Model.quotSeedPriv_ind P hP hrows))
+  | «inductive» np types => exact extendBlock_envExtends P _ ev hprov
+  | mutualDefs defs sf => exact EnvExtends.refl _ _
 
 /-! ### Routine helpers for safe constant and quotient steps -/
 
@@ -250,35 +357,26 @@ theorem declared_snocConst (P : Pred) {ck : ConstKind} {sig : Signature}
     · obtain ⟨-, v', hv', hdq⟩ := hdef vT hvt hunf
       exact ⟨v'.map _, TypedReads.map_nil hext hwf ev.hnd hv', fun _ => hdq⟩
 
-/-- Common 7-field `Realizes` step for any single safe constant (`axiom`, `definition`, `theorem`,
-`opaque`) pushed onto `P` via `Roles.snocConst`.
-Proof idea:
-- `declared`/`kinds`: earlier entries by `Declared.map`/`KindOK.map` + `hwf`; new entry by `hdecl`/`hkind`.
-- `count`: `P.ζ.length + 1 = 1 + (ds.filter addsEntry).length + 1`.
-- `position`: earlier entries have `s.name ≠ sig.name` (`hfresh` vs `hreal.declared`) and preserve
-  `entryIndex` under `.map (.step .refl)`; new entry has `roleCoord_entryIndex_const_here`.
-- `named`: split `n = sig.name` vs `n ≠ sig.name` (`hreal.named`).
-- `axioms`: `cases η with | here => hax | there η₀ => hreal.axioms η₀`.
-- `outside`: earlier flagged entries have `s.name ≠ sig.name` by `hfreshAll`. -/
-theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : ConstKind}
-    {sig : Signature} (entry : Metalean.Entry P.ζ (.const ck sig.params.length))
+/-- `Realizes` across one new entry `entry` whose role map `ρ'` binds exactly the fresh name
+`sig.name` (at `rcNew`, the new entry's position) on top of `P.ρ`. -/
+theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Signature} {s₁ : Sig}
+    (entry : Metalean.Entry P.ζ s₁) (ρ' : Roles (P.E.snoc entry))
+    (rcNew : RoleCoord (ζ := P.ζ.snoc s₁))
+    (hcoord : ∀ n, ρ'.coord n =
+      if n = sig.name then some rcNew else (P.ρ.coord n).map (RoleCoord.map (.step .refl)))
+    (hext : EnvExtends P.E (Roles.ofModel P.ρ) (P.E.snoc entry) ρ')
+    (hidx : rcNew.entryIndex = P.ζ.length)
     (hfresh : P.ρ.coord sig.name = none)
     (hfreshAll : ∀ d₀ ∈ ds, Decl.safe d₀ = false → ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name)
     (hwf : EnvWF (P.E.snoc entry))
     (hsafe : Decl.safe d = true) (hadds : Decl.addsEntry d = true)
     (hsigs : Decl.sigs d = [sig])
     (hreal : Realizes P.E (Roles.ofModel P.ρ) ds)
-    (hdecl : Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh))
-      sig (Decl.value? d) (Decl.isTheorem d))
-    (hkind : KindOK (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) d)
-    (hax : ∀ (hck : ck = .axiom), d = .axiom sig false) :
-    Realizes (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) (ds ++ [d]) := by
-  have hext : EnvExtends P.E (Roles.ofModel P.ρ) (P.E.snoc entry)
-      (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) :=
-    EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ entry sig.name hfresh)
-  have hcoord : ∀ n, (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)).coord n =
-      if n = sig.name then some (.const ck sig.params.length .here)
-      else (P.ρ.coord n).map (RoleCoord.map (.step .refl)) := fun _ => rfl
+    (hdecl : Declared (P.E.snoc entry) ρ' sig (Decl.value? d) (Decl.isTheorem d))
+    (hkind : KindOK (P.E.snoc entry) ρ' d)
+    (hax : ∀ {nl : Nat} (η : Head (P.ζ.snoc s₁) (.const .axiom nl)),
+      (∃ η₀, η = .there η₀) ∨ (d = .axiom sig false ∧ rcNew = .const .axiom nl η)) :
+    Realizes (P.E.snoc entry) ρ' (ds ++ [d]) := by
   have hfilt : (ds ++ [d]).filter Decl.addsEntry = ds.filter Decl.addsEntry ++ [d] := by
     simp [List.filter_append, hadds]
   have hsafeOf : ∀ d', Decl.addsEntry d' = true → Decl.safe d' = true := by
@@ -341,7 +439,7 @@ theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : C
       rw [hcoord, if_pos rfl] at hrc
       cases hrc
       have := hreal.count
-      change P.ζ.length = _
+      rw [hidx]
       omega
   · intro n rc hrc
     rw [hcoord] at hrc
@@ -355,20 +453,17 @@ theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : C
       · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
       · exact Or.inr ⟨ι, η.map _, s, rfl⟩
   · intro nl η
-    cases η with
-    | here =>
-      have hd := hax rfl
-      subst hd
-      refine ⟨sig, List.mem_append_right _ (List.mem_singleton_self _), ?_⟩
-      rw [hcoord, if_pos rfl]
-    | there η₀ =>
-      obtain ⟨s, hs, hc⟩ := hreal.axioms η₀
+    rcases hax η with ⟨η₀, rfl⟩ | ⟨hd, hrc⟩
+    · obtain ⟨s, hs, hc⟩ := hreal.axioms η₀
       have hsn : s.name ≠ sig.name := hne _ hs rfl s (by simp [Decl.sigs])
       refine ⟨s, List.mem_append_left _ hs, ?_⟩
       rw [hcoord, if_neg hsn]
       change P.ρ.coord s.name = _ at hc
       rw [hc]
       rfl
+    · subst hd
+      refine ⟨sig, List.mem_append_right _ (List.mem_singleton_self _), ?_⟩
+      rw [hcoord, if_pos rfl, hrc]
   · intro d' hd' hs s hss
     rcases List.mem_append.mp hd' with h | h
     · rw [hcoord, if_neg (hfreshAll d' h hs s hss)]
@@ -376,6 +471,38 @@ theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : C
       change P.ρ.coord s.name = none at this
       rw [this]; rfl
     · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
+
+
+/-- Common 7-field `Realizes` step for any single safe constant (`axiom`, `definition`, `theorem`,
+`opaque`) pushed onto `P` via `Roles.snocConst`.
+Proof idea:
+- `declared`/`kinds`: earlier entries by `Declared.map`/`KindOK.map` + `hwf`; new entry by `hdecl`/`hkind`.
+- `count`: `P.ζ.length + 1 = 1 + (ds.filter addsEntry).length + 1`.
+- `position`: earlier entries have `s.name ≠ sig.name` (`hfresh` vs `hreal.declared`) and preserve
+  `entryIndex` under `.map (.step .refl)`; new entry has `roleCoord_entryIndex_const_here`.
+- `named`: split `n = sig.name` vs `n ≠ sig.name` (`hreal.named`).
+- `axioms`: `cases η with | here => hax | there η₀ => hreal.axioms η₀`.
+- `outside`: earlier flagged entries have `s.name ≠ sig.name` by `hfreshAll`. -/
+theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : ConstKind}
+    {sig : Signature} (entry : Metalean.Entry P.ζ (.const ck sig.params.length))
+    (hfresh : P.ρ.coord sig.name = none)
+    (hfreshAll : ∀ d₀ ∈ ds, Decl.safe d₀ = false → ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name)
+    (hwf : EnvWF (P.E.snoc entry))
+    (hsafe : Decl.safe d = true) (hadds : Decl.addsEntry d = true)
+    (hsigs : Decl.sigs d = [sig])
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) ds)
+    (hdecl : Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh))
+      sig (Decl.value? d) (Decl.isTheorem d))
+    (hkind : KindOK (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) d)
+    (hax : ∀ (hck : ck = .axiom), d = .axiom sig false) :
+    Realizes (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) (ds ++ [d]) :=
+  realizes_snoc_general P entry _ (.const ck sig.params.length .here) (fun _ => rfl)
+    (EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ entry sig.name hfresh)) rfl hfresh
+    hfreshAll hwf hsafe hadds hsigs hreal hdecl hkind
+    (fun η => by
+      cases η with
+      | here => exact .inr ⟨hax rfl, rfl⟩
+      | there η₀ => exact .inl ⟨η₀, rfl⟩)
 
 /-- Any safe row `r ∈ P.rows` with `RowReadsT` (and no value requirement) satisfies `Declared`.
 Proof idea: unpack `RowReadsT`, upgrade `Reads` + typing to `TypedReads` via `Reads.coherent P.wf`,
@@ -508,7 +635,99 @@ theorem realizes_step_quot_type (P : Pred) {es : List Entry}
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendQuot P hP hrows ev
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig .type]) := by
-  sorry
+  intro P'
+  have hrows' := hrows
+  obtain ⟨fam, mkName, eqName, -, -, hfr, -, -, -, -, -, -, -, hrs⟩ := hrows'
+  have hfresh : P.ρ.coord sig.name = none := Model.quotFresh P hP hrows
+  have hrmem : (⟨sig.name, sig.params, sig.type, .quotient .type fam eqName, false, false⟩ : Row) ∈
+      P'.rows := by
+    change _ ∈ P.rows ++ rs
+    rw [hrs]; simp
+  have hdecl := declared_of_rowReadsT_no_val P' (P'.denotes.reads _ hrmem) rfl rfl rfl
+  exact realizes_snoc_general (d := .quotient sig .type) P (.quot (Model.quotEqHead P hP hrows))
+    (Roles.ofModel P'.ρ) (.quotTy .here) (fun _ => rfl)
+    (EnvExtends.ofModel (Model.Roles.snocQuotTy_extends P.ρ _ sig.name hfresh)) rfl hfresh
+    (fun d₀ hd₀ _ s₀ hs₀ => fresh_outside_of_inv hinv hfr d₀ hd₀ s₀ hs₀) P'.wf rfl rfl rfl hreal
+    hdecl ⟨.here, by simp [P', Roles.ofModel, Model.extendQuot, Model.Roles.snocQuotTy, quotRole]⟩
+    (fun η => by cases η with | there η₀ => exact .inl ⟨η₀, rfl⟩)
+
+/-- `Realizes` across a role map `ρ'` on the same environment that binds exactly the fresh name
+`sig.name` on top of `P.ρ`, for a declaration that adds no entry. -/
+theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Signature}
+    (ρ' : Roles P.E) (rcNew : RoleCoord (ζ := P.ζ))
+    (hcoord : ∀ n, ρ'.coord n = if n = sig.name then some rcNew else P.ρ.coord n)
+    (hext : EnvExtends P.E (Roles.ofModel P.ρ) P.E ρ')
+    (hfresh : P.ρ.coord sig.name = none)
+    (hfreshAll : ∀ d₀ ∈ ds, Decl.safe d₀ = false → ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name)
+    (hsafe : Decl.safe d = true) (hadds : Decl.addsEntry d = false)
+    (hsigs : Decl.sigs d = [sig])
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) ds)
+    (hdecl : Declared P.E ρ' sig (Decl.value? d) (Decl.isTheorem d))
+    (hkind : KindOK P.E ρ' d) :
+    Realizes P.E ρ' (ds ++ [d]) := by
+  have hfilt : (ds ++ [d]).filter Decl.addsEntry = ds.filter Decl.addsEntry := by
+    simp [List.filter_append, hadds]
+  have hsafeOf : ∀ d', Decl.addsEntry d' = true → Decl.safe d' = true := by
+    intro d' h
+    cases d' with
+    | quotient sig qk => rfl
+    | _ => simpa [Decl.addsEntry] using h
+  have hbound : ∀ d' ∈ ds, Decl.safe d' = true → ∀ s ∈ Decl.sigs d', ∃ rc, P.ρ.coord s.name = some rc := by
+    intro d' hd' hs s hss
+    obtain ⟨-, -, h, -, -, -, hh, -⟩ := hreal.declared d' hd' hs s hss
+    simp only [Roles.head, Roles.ofModel] at hh
+    cases hc : P.ρ.coord s.name with
+    | none => rw [hc] at hh; simp at hh
+    | some rc => exact ⟨rc, rfl⟩
+  have hne : ∀ d' ∈ ds, Decl.safe d' = true → ∀ s ∈ Decl.sigs d', s.name ≠ sig.name := by
+    intro d' hd' hs s hss heq
+    obtain ⟨rc, hrc⟩ := hbound d' hd' hs s hss
+    rw [heq, hfresh] at hrc
+    cases hrc
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro d' hd' hs s hss
+    rcases List.mem_append.mp hd' with h | h
+    · exact Declared.map hext P.wf (hreal.declared d' h hs s hss)
+    · simp only [List.mem_singleton] at h
+      subst h
+      rw [hsigs] at hss
+      simp only [List.mem_singleton] at hss
+      subst hss
+      exact hdecl
+  · intro d' hd' hs
+    rcases List.mem_append.mp hd' with h | h
+    · exact KindOK.map hext (hreal.kinds d' h hs)
+    · simp only [List.mem_singleton] at h; subst h; exact hkind
+  · rw [hfilt]; exact hreal.count
+  · intro i hi
+    revert hi
+    rw [hfilt]
+    intro hi s hss rc hrc
+    have hd' := List.mem_filter.mp (List.getElem_mem hi)
+    have hsn := hne _ hd'.1 (hsafeOf _ hd'.2) s hss
+    rw [hcoord, if_neg hsn] at hrc
+    exact hreal.position i hi s hss rc hrc
+  · intro n rc hrc
+    rw [hcoord] at hrc
+    by_cases hn : n = sig.name
+    · subst hn
+      exact Or.inl ⟨d, List.mem_append_right _ (List.mem_singleton_self _), hsafe,
+        by rw [hsigs]; simp⟩
+    · rw [if_neg hn] at hrc
+      rcases hreal.named n rc hrc with ⟨d', hd', hs, hmem⟩ | h
+      · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
+      · exact Or.inr h
+  · intro nl η
+    obtain ⟨s, hs, hc⟩ := hreal.axioms η
+    have hsn : s.name ≠ sig.name := hne _ hs rfl s (by simp [Decl.sigs])
+    refine ⟨s, List.mem_append_left _ hs, ?_⟩
+    rw [hcoord, if_neg hsn]
+    exact hc
+  · intro d' hd' hs s hss
+    rcases List.mem_append.mp hd' with h | h
+    · rw [hcoord, if_neg (hfreshAll d' h hs s hss)]
+      exact hreal.outside d' h hs s hss
+    · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
 
 /-- Adding a non-type quotient member (`.ctor`, `.lift`, `.ind`) via `extendQuot` preserves `Realizes`.
 Proof idea: `extendQuot_{ctor,lift,ind}_*` keep `P'.E = P.E` and extend `P.ρ` by `Roles.addCoord`
@@ -522,7 +741,41 @@ theorem realizes_step_quot_member (P : Pred) {es : List Entry}
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendQuot P hP hrows ev
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig qk]) := by
-  sorry
+  intro P'
+  have hrows' := hrows
+  obtain ⟨fam, mkName, eqName, -, -, hfr, -, -, -, -, -, -, -, hrs⟩ := hrows'
+  have hfresh : P.ρ.coord sig.name = none := Model.quotFresh P hP hrows
+  have hrmem : (⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩ : Row) ∈
+      P'.rows := by
+    rw [Model.extendQuot_rows]
+    rw [hrs]; simp
+  have hdecl := declared_of_rowReadsT_no_val P' (P'.denotes.reads _ hrmem) rfl rfl rfl
+  have hfreshAll : ∀ d₀ ∈ es.map (·.decl), Decl.safe d₀ = false →
+      ∀ s₀ ∈ Decl.sigs d₀, s₀.name ≠ sig.name :=
+    fun d₀ hd₀ _ s₀ hs₀ => fresh_outside_of_inv hinv hfr d₀ hd₀ s₀ hs₀
+  cases qk with
+  | type => exact absurd rfl hne
+  | ctor =>
+    exact realizes_addCoord_general (d := .quotient sig .ctor) P (Roles.ofModel P'.ρ) _
+      (fun _ => rfl) (EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _ hfresh
+        (Model.quotRoleFresh_ctor P hP hrows) (Model.quotSeedPriv_ctor P hP hrows))) hfresh
+      hfreshAll rfl rfl rfl hreal hdecl
+      ⟨Model.quotFamHead P hP hrows (by decide), by simp [P', Roles.ofModel, Model.extendQuot,
+        Model.Roles.addCoord, quotRole]⟩
+  | lift =>
+    exact realizes_addCoord_general (d := .quotient sig .lift) P (Roles.ofModel P'.ρ) _
+      (fun _ => rfl) (EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _ hfresh
+        (Model.quotRoleFresh_lift P hP hrows) (Model.quotSeedPriv_lift P hP hrows))) hfresh
+      hfreshAll rfl rfl rfl hreal hdecl
+      ⟨Model.quotFamHead P hP hrows (by decide), by simp [P', Roles.ofModel, Model.extendQuot,
+        Model.Roles.addCoord, quotRole]⟩
+  | ind =>
+    exact realizes_addCoord_general (d := .quotient sig .ind) P (Roles.ofModel P'.ρ) _
+      (fun _ => rfl) (EnvExtends.ofModel (Model.Roles.addCoord_extends P.ρ sig.name _ hfresh
+        (Model.quotRoleFresh_ind P hP hrows) (Model.quotSeedPriv_ind P hP hrows))) hfresh
+      hfreshAll rfl rfl rfl hreal hdecl
+      ⟨Model.quotFamHead P hP hrows (by decide), by simp [P', Roles.ofModel, Model.extendQuot,
+        Model.Roles.addCoord, quotRole]⟩
 
 /-- Adding any quotient declaration via `extendPred` preserves `Realizes`.
 Proof idea: case split on `qk`; dispatch `.type` to `realizes_step_quot_type` and `.ctor`/`.lift`/`.ind`
@@ -535,7 +788,10 @@ theorem realizes_step_quot (P : Pred) {es : List Entry}
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
     let P' := extendPred P hP hrows ev hprov
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.quotient sig qk]) := by
-  sorry
+  by_cases hq : qk = .type
+  · subst hq
+    exact realizes_step_quot_type P hinv hP hrows ev hreal
+  · exact realizes_step_quot_member P hinv hP hq hrows ev hreal
 
 /-- Single-step `Realizes` extension along `extendPred` (`stateful-layer-end.md` §2.3).
 Proof idea: dispatch by `d` to `Realizes.snoc_flagged` (using `FreshName` + `P.denotes.dom`),
@@ -548,7 +804,32 @@ theorem realizes_step (P : Pred) {es : List Entry}
     let P' := extendPred P hP hrows ev hprov
     EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) ∧
     Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [d]) := by
-  sorry
+  intro P'
+  refine ⟨extendPred_envExtends P hP hrows ev hprov, ?_⟩
+  have hnone := coord_none_of_rowsOf P hP hrows
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · exact realizes_step_safe_const P hinv hP hrows ev hprov (.inl ⟨sig, rfl⟩) hreal
+    · exact Realizes.snoc_flagged hreal rfl hnone
+  | definition sig v h sf =>
+    cases sf
+    · exact realizes_step_safe_const P hinv hP hrows ev hprov (.inr (.inl ⟨sig, v, h, rfl⟩)) hreal
+    · exact Realizes.snoc_flagged hreal rfl hnone
+    · exact Realizes.snoc_flagged hreal rfl hnone
+  | «theorem» sig v =>
+    exact realizes_step_safe_const P hinv hP hrows ev hprov (.inr (.inr (.inl ⟨sig, v, rfl⟩))) hreal
+  | «opaque» sig v u =>
+    cases u
+    · exact realizes_step_safe_const P hinv hP hrows ev hprov
+        (.inr (.inr (.inr ⟨sig, v, rfl⟩))) hreal
+    · exact Realizes.snoc_flagged hreal rfl hnone
+  | quotient sig qk => exact realizes_step_quot P hinv hP hrows ev hprov hreal
+  | «inductive» np types =>
+    exact (extendBlock_realizes P hinv hP (b := ⟨np, types⟩)
+      (Eq.mp (congrArg (fun x => BlockRows x (flaggedNames es) ⟨np, types⟩ rs) hP.symm) hrows)
+      ev hprov hreal).2
+  | mutualDefs defs sf => exact Realizes.snoc_flagged hreal rfl hnone
 
 /-- Re-inserting flagged declarations whose submitted names are absent from `ρ.coord` lifts
 `Realizes E ρ (ds.filter Decl.safe)` to `Realizes E ρ ds`.
@@ -590,6 +871,28 @@ theorem realizes_fold_depClosedSublist {es es' : List Entry}
     (hck : ∀ e ∈ es', e.checked = true) :
     ∃ P : Pred, P.rows = logical es' ∧
       Realizes P.E (Roles.ofModel P.ρ) (es'.map (·.decl)) := by
-  sorry
+  have hinv' := Model.inv_of_depClosedSublist h hsub
+  suffices H : ∀ i, i ≤ es'.length → ∃ P : Pred, P.rows = logical (es'.take i) ∧ P.Provenance ∧
+      Realizes P.E (Roles.ofModel P.ρ) ((es'.take i).map (·.decl)) by
+    obtain ⟨P, hP, -, hR⟩ := H es'.length (Nat.le_refl _)
+    rw [List.take_length] at hP hR
+    exact ⟨P, hP, hR⟩
+  intro i
+  induction i with
+  | zero => intro _; exact ⟨Pred.seed, rfl, Model.provenance_seed, realizes_pred_seed⟩
+  | succ i ih =>
+    intro hi
+    obtain ⟨P, hP, hprov, hR⟩ := ih (by omega)
+    let r : Fin es'.length := ⟨i, hi⟩
+    have hrows := Model.rowsOf_of_depClosedSublist h hsub r
+    obtain ⟨ev⟩ := Model.checkEv_of_depClosedSublist h hsub r (hck _ (List.getElem_mem _)) P hP
+    obtain ⟨-, hR'⟩ := realizes_step P (inv_take hinv' i) hP hrows ev hprov hR
+    have htake : es'.take (i + 1) = es'.take i ++ [es'[r]] := by
+      rw [List.take_add_one, List.getElem?_eq_getElem hi]; rfl
+    refine ⟨extendPred P hP hrows ev hprov, ?_, Model.extendPred_provenance P hP hrows ev hprov, ?_⟩
+    · rw [htake, Model.logical_append, ← hP]
+      exact Model.extendPred_rows (sp := (es'[r]).spelled) P hP hrows ev hprov
+    · rw [htake, List.map_append]
+      exact hR'
 
 end Leap.Statement
