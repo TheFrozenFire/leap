@@ -2231,9 +2231,27 @@ theorem physLevelTree_rawUnivEval {l : U32} {u : Model.ULevel}
     ∃ ur : Lvl, RawUnivEval srcLevels l ur ∧
       ∀ (φ : Assign) (ψ : Model.Name → Nat), (∀ p nm, decodeName p = some nm → φ p = ψ nm) →
         ur φ = u.eval ψ := by
-  sorry
+  induction h with
+  | zero h => exact ⟨_, .zero h, fun _ _ _ => rfl⟩
+  | succ h _ ih =>
+    obtain ⟨ua, hra, hl⟩ := ih
+    exact ⟨_, .succ h hra, fun φ ψ hφ => by simp [Lvl.succ, Model.ULevel.eval, hl φ ψ hφ]⟩
+  | max h _ _ iha ihb =>
+    obtain ⟨ua, hra, hla⟩ := iha
+    obtain ⟨ub, hrb, hlb⟩ := ihb
+    exact ⟨_, .max h hra hrb, fun φ ψ hφ => by simp [Lvl.max, Model.ULevel.eval, hla φ ψ hφ, hlb φ ψ hφ]⟩
+  | imax h _ _ iha ihb =>
+    obtain ⟨ua, hra, hla⟩ := iha
+    obtain ⟨ub, hrb, hlb⟩ := ihb
+    exact ⟨_, .imax h hra hrb, fun φ ψ hφ => by simp [Lvl.imax, Model.ULevel.eval, hla φ ψ hφ, hlb φ ψ hφ]⟩
+  | param h hdec =>
+    exact ⟨_, .param h, fun φ ψ hφ => by simp only [Lvl.param, Model.ULevel.eval]; exact hφ _ _ hdec⟩
 
 end TreeBridges
+
+theorem level_eval_cast {a b : Nat} (h : a = b) (lv : Level a) (ν : Param b → Nat) :
+    (h ▸ lv : Level b).eval ν = lv.eval (fun i => ν (Fin.cast h i)) := by
+  subst h; rfl
 
 /-- A model level denotation over the decoded parameters is a raw one over the handles. -/
 theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
@@ -2245,7 +2263,22 @@ theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
       ur φ = u.eval ψ)
     {lv : Level psN.length} (h : Model.LvlDenotes psN u lv) :
     LvlDenotes psH ur (hps.length_eq.symm ▸ lv) := by
-  sorry
+  intro ν φ hφ
+  classical
+  let ψ : Model.Name → Nat := fun nm => if hx : ∃ p, decodeName p = some nm then φ hx.choose else 0
+  have hψ : ∀ p nm, decodeName p = some nm → φ p = ψ nm := by
+    intro p nm hd
+    have hx : ∃ p, decodeName p = some nm := ⟨p, hd⟩
+    simp only [ψ, dif_pos hx]
+    rw [hinj _ _ _ hx.choose_spec hd]
+  rw [hlink φ ψ hψ, level_eval_cast]
+  apply h
+  intro i
+  have hi : i.val < psH.length := by have := i.isLt; have := hps.length_eq; omega
+  have hget := forall₂_getElem hps i.val hi i.isLt
+  calc ψ psN[i] = φ psH[i.val] := (hψ _ _ hget).symm
+    _ = ν ⟨i.val, hi⟩ := hφ ⟨i.val, hi⟩
+    _ = ν (Fin.cast hps.length_eq.symm i) := rfl
 
 /-- A name referenced by a cone row resolves in `predBindingTable` to its handle's occurrence, whose
 coordinate is the host's coordinate of the renamed name. -/
