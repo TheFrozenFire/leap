@@ -106,18 +106,31 @@ def DiagExprProjIn (de : nbe.diagnostic.DiagnosticExpr)
   | .Projection _ n _ => n.val < arenaLen names
   | _ => True
 
+/-- Name-blind half of a `DiagnosticKind`: every `Source`/`Mismatch`/`LetTypeMismatch` expression
+handle is `< arenaLen nodes`, and every carried error has no storage yet. -/
+def DiagKindExprPhysOK (kind : nbe.diagnostic.DiagnosticKind)
+    (nodes : verified_arena.Arena expr_ast.Node) : Prop :=
+  match kind with
+  | .Mismatch m => m.e.val < arenaLen nodes ∧ m.a.val < arenaLen nodes
+  | .FunExpected de err | .InvalidProj de err => DiagExprSourceIn de nodes ∧ ErrorNoStorage err
+  | .TypeExpected de | .AppTypeMismatch de _ _ => DiagExprSourceIn de nodes
+  | .LetTypeMismatch e _ _ => e.val < arenaLen nodes
+  | .ExprTypeMismatch _ _ => True
+
+/-- Name-bounded half of a `DiagnosticKind`: every `Projection` name is interned in `names`. -/
+def DiagKindNamesOK (kind : nbe.diagnostic.DiagnosticKind)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  match kind with
+  | .FunExpected de _ | .InvalidProj de _ | .TypeExpected de | .AppTypeMismatch de _ _ =>
+    DiagExprProjIn de names
+  | _ => True
+
 /-- Name-blind half of `FailurePhysOK`: every `Source`/`Mismatch`/`LetTypeMismatch` expression
 handle is `< arenaLen nodes`, and every carried error has no storage yet. -/
 def FailureExprPhysOK (f : nbe.Failure) (nodes : verified_arena.Arena expr_ast.Node) : Prop :=
   match f with
   | .Error err => ErrorNoStorage err
-  | .Diagnostic pd =>
-    match pd.kind with
-    | .Mismatch m => m.e.val < arenaLen nodes ∧ m.a.val < arenaLen nodes
-    | .FunExpected de err | .InvalidProj de err => DiagExprSourceIn de nodes ∧ ErrorNoStorage err
-    | .TypeExpected de | .AppTypeMismatch de _ _ => DiagExprSourceIn de nodes
-    | .LetTypeMismatch e _ _ => e.val < arenaLen nodes
-    | .ExprTypeMismatch _ _ => True
+  | .Diagnostic pd => DiagKindExprPhysOK pd.kind nodes
 
 /-- Name-bounded half of `FailurePhysOK`: every binder and `Projection` name inside `pd` is
 interned in `names`. -/
@@ -127,10 +140,7 @@ def FailureNamesOK (f : nbe.Failure)
   | .Error _ => True
   | .Diagnostic pd =>
     (∀ b ∈ pd.binders.val, ∀ n, b.2.2 = some n → n.val < arenaLen names) ∧
-    match pd.kind with
-    | .FunExpected de _ | .InvalidProj de _ | .TypeExpected de | .AppTypeMismatch de _ _ =>
-      DiagExprProjIn de names
-    | _ => True
+    DiagKindNamesOK pd.kind names
 
 /-- Full failure invariant pairing `FailureExprPhysOK` and `FailureNamesOK`. -/
 structure FailurePhysOK (f : nbe.Failure) (nodes : verified_arena.Arena expr_ast.Node)
@@ -286,7 +296,98 @@ theorem engine_whnf_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.En
     (∀ f, r = .Err f → FailurePhysOK f en'.t.scope.nodes en'.env.names) := by
   sorry
 
-/-- Step 4: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched. -/
+/-- Step 4a (name-blind): `nbe.diagnostic.diagnostic_expr` (`exact_vars` + `quote` loop +
+optional `export_level`/`instantiate_levels` + `subst_many`) preserves `EngineTermsPhysOK`,
+`TermsPrefix`, output bound on `Ok`, and `FailureExprPhysOK` on `Err`. -/
+theorem diagnostic_expr_terms_phys_frame {en en' : nbe.Engine}
+    {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Failure}
+    (hp : EngineTermsPhysOK en) (he : e.val < arenaLen en.t.scope.nodes)
+    (h : nbe.diagnostic.diagnostic_expr en envId e = .ok (r, en')) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ out, r = .Ok out → out.val < arenaLen en'.t.scope.nodes) ∧
+    (∀ f, r = .Err f → FailureExprPhysOK f en'.t.scope.nodes) := by
+  sorry
+
+/-- Step 4a (full): `nbe.diagnostic.diagnostic_expr` preserves `EnginePhysOK`, `TermsPrefix`,
+output bound on `Ok`, and `FailurePhysOK` on `Err`. -/
+theorem diagnostic_expr_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Failure}
+    (hp : EnginePhysOK rows en) (he : e.val < arenaLen en.t.scope.nodes)
+    (h : nbe.diagnostic.diagnostic_expr en envId e = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ out, r = .Ok out → out.val < arenaLen en'.t.scope.nodes) ∧
+    (∀ f, r = .Err f → FailurePhysOK f en'.t.scope.nodes en'.env.names) := by
+  sorry
+
+/-- Step 4b (name-blind): `nbe.diagnostic.diagnostic_term` dispatches to `quote`,
+`diagnostic_expr`, `Terms::app`, and `Terms::node(Proj)`, preserving `EngineTermsPhysOK`,
+`TermsPrefix`, output bound on `Ok`, and `FailureExprPhysOK` on `Err`. -/
+theorem diagnostic_term_terms_phys_frame {en en' : nbe.Engine}
+    {de : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Failure}
+    (hp : EngineTermsPhysOK en) (hde : DiagExprSourceIn de en.t.scope.nodes)
+    (h : nbe.diagnostic.diagnostic_term en de = .ok (r, en')) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ out, r = .Ok out → out.val < arenaLen en'.t.scope.nodes) ∧
+    (∀ f, r = .Err f → FailureExprPhysOK f en'.t.scope.nodes) := by
+  sorry
+
+/-- Step 4b (full): `nbe.diagnostic.diagnostic_term` preserves `EnginePhysOK`, `TermsPrefix`,
+output bound on `Ok`, and `FailurePhysOK` on `Err`. -/
+theorem diagnostic_term_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {de : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Failure}
+    (hp : EnginePhysOK rows en)
+    (hde : DiagExprSourceIn de en.t.scope.nodes ∧ DiagExprProjIn de en.env.names)
+    (h : nbe.diagnostic.diagnostic_term en de = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ out, r = .Ok out → out.val < arenaLen en'.t.scope.nodes) ∧
+    (∀ f, r = .Err f → FailurePhysOK f en'.t.scope.nodes en'.env.names) := by
+  sorry
+
+/-- Step 4c (name-blind): `nbe.diagnostic.build_diagnostic` preserves `EngineTermsPhysOK` and
+`TermsPrefix`, returning an `ErrorNoStorage` error on `Ok` and `FailureExprPhysOK` on `Err`. -/
+theorem build_diagnostic_terms_phys_frame {en en' : nbe.Engine}
+    {kind : nbe.diagnostic.DiagnosticKind}
+    {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure}
+    (hp : EngineTermsPhysOK en)
+    (hkind : DiagKindExprPhysOK kind en.t.scope.nodes)
+    (h : nbe.diagnostic.build_diagnostic en kind = .ok (r, en')) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ err, r = .Ok err → ErrorNoStorage err) ∧
+    (∀ f, r = .Err f → FailureExprPhysOK f en'.t.scope.nodes) := by
+  sorry
+
+/-- Step 4c (full): `nbe.diagnostic.build_diagnostic` preserves `EnginePhysOK` and `TermsPrefix`,
+returning an `ErrorNoStorage` error on `Ok` and `FailurePhysOK` on `Err`. -/
+theorem build_diagnostic_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {kind : nbe.diagnostic.DiagnosticKind}
+    {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure}
+    (hp : EnginePhysOK rows en)
+    (hkind : DiagKindExprPhysOK kind en.t.scope.nodes ∧ DiagKindNamesOK kind en.env.names)
+    (h : nbe.diagnostic.build_diagnostic en kind = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ err, r = .Ok err → ErrorNoStorage err) ∧
+    (∀ f, r = .Err f → FailurePhysOK f en'.t.scope.nodes en'.env.names) := by
+  sorry
+
+/-- Step 4d (name-blind): `nbe.diagnostic.exception` loops over `build_diagnostic` + binder
+quoting, preserving `EngineTermsPhysOK` and `TermsPrefix` and returning an `ErrorNoStorage` error. -/
+theorem exception_terms_phys_frame {en en' : nbe.Engine}
+    {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
+    (hp : EngineTermsPhysOK en) (hf : FailureExprPhysOK f en.t.scope.nodes)
+    (h : nbe.diagnostic.exception en f = .ok (err, en')) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
+  sorry
+
+/-- Step 4d (full): `nbe.diagnostic.exception` preserves `EnginePhysOK` and `TermsPrefix`,
+returning an `ErrorNoStorage` error (discharging `error_attach_phys_ok`'s precondition). -/
+theorem exception_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
+    (hp : EnginePhysOK rows en) (hf : FailurePhysOK f en.t.scope.nodes en.env.names)
+    (h : nbe.diagnostic.exception en f = .ok (err, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
+  sorry
+
+/-- Step 4e: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched. -/
 theorem error_attach_phys_ok {t : term.Terms} {ev : env.Environment}
     {err err' : error_ast.Error error.Diagnostic}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)

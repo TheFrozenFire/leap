@@ -106,8 +106,45 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
 
 /-! ### Constant, flagged, and mutual declarations (`parse.Input.install`) -/
 
+/-- `parse.Input.check_closed` is read-only and verifies `s.t`'s free-variable mask at `root` is 0
+(no free variables in `root`). -/
+theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
+    {nm root : U32} {tm : Model.Term}
+    (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
+    (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
+    root.val < arenaLen s.t.scope.nodes := by
+  sorry
+
+/-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
+(recording `dependency_undo`), verifying every mentioned constant is installed and visible in
+`s.env`, while preserving `Rep` and exact arenas (`s'.t = s.t ∧ s'.env = s.env`). -/
+theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {e : U32} {tm : Model.Term}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hden : DenotesTerm s e tm)
+    (hcall : parse.Input.check_dependencies s e = .ok (r, s')) :
+    s'.t = s.t ∧ s'.env = s.env ∧
+    (r = .Ok () →
+      (∀ n ∈ tm.mentions, ∃ r0 ∈ Model.allRows k.entries, r0.name = n) ∧
+      Rep s' k g ctr) ∧
+    (∀ err, r = .Err err →
+      RepPhysFailed s' g.rows ∧ RepMarks s' k g ctr ∧ RepCachesFailed s' ∧ RepJobsFailed s') := by
+  sorry
+
+/-- `parse.Input.check_universe_scope` updates only universe-scope memo tables while keeping
+`s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`. -/
+theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {root nm : U32} {params : Slice U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hroot : root.val < arenaLen s.t.scope.nodes)
+    (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
+    s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr := by
+  sorry
+
 /-- Deferred/flagged installation (`parse.Input.install`) for a safe constant (`Axiom false`,
-`Definition .safe`, `Theorem`, `Opaque false`):
+`Definition .safe`, `Theorem`, `Opaque false`), chaining `check_closed`, `check_dependencies`,
+`check_universe_scope`, `check_string_literals`, `builtins::validate`, `insert_decl`, and
+job queuing:
 - on `.Ok ()`, appends one unchecked deferred `Entry` (matching `Model.Step.declareDeferred`)
   and preserves `Rep` and `ArenasExtend`;
 - on `.Err _`, preserves the physical failed core (`IndFailCore`-equivalent before
@@ -124,6 +161,27 @@ theorem install_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries d rs ∧
         Rep s' { k with entries := k.entries ++ [⟨d, rs, false, sp⟩] } g' ctr) ∧
+    (∀ err, r = .Err err →
+      ∃ rows', RepPhysFailed s' rows' ∧ RepMarks s' k { g with rows := rows' } ctr ∧
+        RepCachesFailed s' ∧ RepJobsFailed s') := by
+  sorry
+
+/-- `declaration.Input.mutual_definition_block`: installs a non-empty unsafe/partial mutual
+definition block with `checked = true` (`Model.Step.declareNow` on `.mutualDefs`), preserving
+`ArenasExtend`, `Rep` on `Ok`, and the physical failed core on `Err`. -/
+theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawDefs : alloc.vec.Vec declaration.MutualDefinition} {rawSf : declaration.Safety}
+    {defs : List Model.MutualDef} {sf : Model.Safety}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hdefs : List.Forall₂ (DenotesMutualDef s) rawDefs.val defs) (hsf : safetyOfRaw rawSf = sf)
+    (hcall : declaration.Input.mutual_definition_block s rawDefs rawSf = .ok (r, s')) :
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ sp rs g',
+        sp ⊆ Model.spelledNames ∧
+        Model.RowsOf k.entries (.mutualDefs defs sf) rs ∧
+        Rep s' { k with entries := k.entries ++ [⟨.mutualDefs defs sf, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, r = .Err err →
       ∃ rows', RepPhysFailed s' rows' ∧ RepMarks s' k { g with rows := rows' } ctr ∧
         RepCachesFailed s' ∧ RepJobsFailed s') := by
@@ -148,10 +206,45 @@ theorem declare_flagged_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
 
 /-! ### Quotient declarations (`quotient.declare`) -/
 
+/-- Quotient helper 1 (`quotient.check_eq`): verifies the `Eq` inductive type and its `Eq.refl`
+constructor match the standard equality schema in `ck`, preserving `EnginePhysOK` and `TermsPrefix`. -/
+theorem quotient_check_eq_sim {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {eq eu : U32} {eqInfo eqCtor : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en)
+    (hcall : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
+  sorry
+
+/-- Quotient helper 2 (`quotient.check_quotient_type`): builds the expected schema type for
+`kind ∈ {"type", "ctor", "lift", "ind"}` over `(quot, mk, eq, u, v)` and checks definitional
+equality with `d.ty`, preserving `EnginePhysOK` and `TermsPrefix`. -/
+theorem quotient_check_quotient_type_sim {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {d : env.Decl} {kind : Str} {quot mk eq u v : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en)
+    (hcall : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (r, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
+  sorry
+
+/-- Quotient helper 3 (`quotient.check_primitive`): runs `check_eq` and `check_quotient_type`
+on a local default store at `Context::LIVE`, preserving `Rep` on `Ok` and `RepPhysFailed` on `Err`
+with `s'.env = s.env` and `ArenasExtend s s'`. -/
+theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr)
+    (hcall : quotient.check_primitive s d kind quot mk eq = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧
+    (r = .Ok () → Rep s' k g ctr) ∧
+    (∀ err, r = .Err err →
+      RepPhysFailed s' g.rows ∧ RepMarks s' k g ctr ∧ RepCachesFailed s' ∧ RepJobsFailed s') := by
+  sorry
+
 /-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
-`.ind`): on `.Ok ()`, installs the quotient row, checks its schema/type against `k.entries`,
-establishes `Model.RowsOf` and `Model.Checks` (`Model.Step.declareNow`), and preserves `Rep`;
-on `.Err _`, preserves the physical failed core. -/
+`.ind`): chains `check_closed`, `prerequisite`, `quotient_check_primitive_sim`,
+`check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
+`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and the physical failed core on `Err`. -/
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

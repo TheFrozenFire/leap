@@ -720,10 +720,45 @@ def ConeReachable (before : List Model.Entry) (d : Model.Decl) (sp : List Model.
   n ∈ blockHeads ∨ n ∈ privHeads ∨ n ∈ d.mentions ∨ n ∈ sp ∨
     ∃ r ∈ Model.cone sp before d List.nil, r.name = n
 
+/-- Value-level cone closure inside `nbe::Store`: every `Head::Const(n, ..)` and
+`Head::Proj(n, ..)` stored in `st.vals` denotes a name satisfying `ConeReachable`. -/
+def StoreConeClosed (s : parse.Input) (before : List Model.Entry) (d : Model.Decl)
+    (sp blockHeads privHeads : List Model.Name) (st : nbe.Store) : Prop :=
+  ∀ (i : Nat) (slot : nbe.Slot), st.vals.val[i]? = some slot → match slot.val with
+    | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ =>
+      ∃ nm, DenotesName s n nm ∧ ConeReachable before d sp blockHeads privHeads nm
+    | _ => True
+
+/-- §2.9 item 2a (`Proof.Core.induct`): core `Engine` evaluation/inference/whnf preserves
+`StoreConeClosed` whenever every constant in the input term, active `en.locals`, and active
+context spellings `sp` is `ConeReachable` (every unfolding follows a `Row.refs` edge). -/
+theorem core_preserves_storeConeClosed {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {tm : Model.Term}
+    {r : core.result.Result nbe.V nbe.Failure}
+    {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
+    (hrep : Rep s k g ctr) (hp : EnginePhysOK g.rows en)
+    (hden : DenotesTerm s e tm)
+    (hin : ∀ n ∈ tm.mentions, ConeReachable k.entries d sp blockHeads privHeads n)
+    (hst : StoreConeClosed s k.entries d sp blockHeads privHeads en.s)
+    (hcall : nbe.Engine.eval en envId e = .ok (r, en')) :
+    StoreConeClosed s k.entries d sp blockHeads privHeads en'.s := by
+  sorry
+
+/-- §2.9 item 2b (`Proof.Quote` induct): quoting any value from a `StoreConeClosed` store emits
+a term whose constant mentions all satisfy `ConeReachable`. -/
+theorem quote_preserves_coneReachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {en en' : nbe.Engine} {v : nbe.V} {out : U32} {outTm : Model.Term}
+    {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
+    (hrep : Rep s k g ctr) (hp : EnginePhysOK g.rows en)
+    (hst : StoreConeClosed s k.entries d sp blockHeads privHeads en.s)
+    (hcall : nbe.Engine.quote en v = .ok (.Ok out, en'))
+    (hden : DenotesTerm { s with t := en'.t } out outTm) :
+    ∀ n ∈ outTm.mentions, ConeReachable k.entries d sp blockHeads privHeads n := by
+  sorry
+
 /-- §2.9 item 2: every name emitted by an engine call (`ck.whnf`, `ck.infer`, etc.) stays inside
-`ConeReachable` whenever its inputs and active context spellings `sp` do, because `footprintClosed`
-closes inputs and `sp` under `CRowEdge`, and under `Rep` every `CRowEdge` is a `Row.refs` edge
-in `logical k.entries`. -/
+`ConeReachable` whenever its inputs and active context spellings `sp` do, combining
+`core_preserves_storeConeClosed` and `quote_preserves_coneReachable`. -/
 theorem engine_output_cone_reachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
     {inputs : List Model.Term} {out : Model.Term}

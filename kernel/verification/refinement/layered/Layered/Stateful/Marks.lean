@@ -239,9 +239,51 @@ theorem rep_commit_checkpoint_wrong_owner {s s' : parse.Input} {k : Model.K} {g 
     s' = s := by
   sorry
 
-/-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) restores
-full unpoisoned `Rep` at `k.entries.take cut` with `m` popped from `g.marks`, restoring exact
-`arenaVals` of `m.inpC` on all five arenas (`nodes`, `meta`, `u.levels`, `names`, `name_keys`). -/
+/-- Rollback helper 1 (`env.Environment.rollback_transaction`): rolls back `decls`, `names`,
+`name_keys`, `name_map`, and `name_intern` to the exact rows and name arenas of `m.inpC.env`,
+preserving `EnvRows`, `NameKeysOK`, `EnvNamesIn`, and `EnvJournaled` for all outer marks. -/
+theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {k : Model.K} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
+    EnvRows e' m.rowsC ∧ NameKeysOK e' ∧ EnvNamesIn m.rowsC (arenaLen e'.names) ∧
+    arenaVals e'.names = arenaVals m.inpC.env.names ∧
+    arenaVals e'.name_keys = arenaVals m.inpC.env.name_keys := by
+  sorry
+
+/-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
+recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks. -/
+theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMemo Bool}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {k : Model.K} {ctr cut : Nat} {krest : List Nat}
+    {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
+    {undo' : alloc.vec.Vec Usize} {nm : node_memo.NodeMemo Bool}
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
+      (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
+      s.dependency_undo { start := m.cp.dependency_undo } = .ok (iter, undo'))
+    (hloop : parse.transaction.Input.rollback_loop iter s.dependencies m.cp = .ok nm)
+    (htrunc : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault
+      nm m.cp.dependencies = .ok deps') :
+    DepUndoAt { s with dependencies := deps', dependency_undo := undo' } m := by
+  sorry
+
+/-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
+`rest.length + 1`, rolling back to `m.cp.views` restores `ViewsIdle` at depth `rest.length`. -/
+theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Environment}
+    {mv' : parse.views.ModuleViews} {m : SavedMark} {n : Nat}
+    (hv : ViewsIdle s (n + 1))
+    (hcall : parse.views.ModuleViews.rollback s.views t' e' m.cp.views = .ok mv') :
+    ViewsIdle { s with views := mv' } n := by
+  sorry
+
+/-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) composes
+`owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
+`terms_rewind_phys_frame`, `rep_caches_forget_fingerprints`, `rollback_env_restores_rows`,
+`indexIdle_rollback`, `rollback_deps_restores_undo`, and `rollback_views_idle` to restore full
+unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`. -/
 theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
