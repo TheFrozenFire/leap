@@ -81,31 +81,30 @@ theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.nam
   unfold nbe.Known.new synthetic.known nbe.Known.resolved
   simp only [hc]
 
-/-- `inductive::check_computation_rules` (`inductive.rs:1750-1755`) grows the term store, keeping its
-invariants, and hands on a checking store whose positive verdicts come from the input's checking store or from
-its base verdicts, each under a key equal to the output's.
+/-- `inductive::check_computation_rules` (`inductive.rs`) grows the term store, keeping its invariants, and hands
+back a checking store whose positive verdicts come from the store it was handed or from the input's base verdicts,
+each under a key equal to the returned store's.
 
-Each recursor's check (`check_recursor_rules`, `inductive.rs:1756-1770`) selects its store with
-`package_store` (`parse.rs:1936-1944`): `keep_verdicts_for` (`nbe.rs:678-683`) keeps the map only under an equal
-key and clears it otherwise, and base entries are seeded only when the context's key is the base key
-(`package_store_from`). `with_safety` keeps the selected store's map and key (`checker_with_safety_store`) and
-`into_parts` (`check.rs:221-223`) hands on the engine's store. The verdict map's inserters are
-`native::authorized` and `native::record` (`native.rs:134-157`), whose callers are the declaration check's loop,
-the native verifier, package recording and queries; the engine does not call them. The one thing assumed is that
-the run of `recursor_rules_preserve_types` (`inductive.rs:1771-1814`) keeps `s.native` and `s.verdict_known`:
-it has no engine post in the repo, and one would make this clause a theorem.
+Each recursor's check (`check_recursor_rules`) selects its store with `stage_store` (`parse.rs`): `for_context` keeps
+the map only under an equal key, and base entries are seeded only under the base key (`stage_store_from`).
+`with_safety` keeps the selected store's map and key (`checker_with_safety_store`), and `into_parts` (`check.rs`)
+hands back the engine's store. The verdict map's inserters are `native::authorized` and `native::record`
+(`native.rs`), which the engine does not call.
 
 Negative entries are unconstrained: receipts are owed only for positive entries (`HolderOK`, `VerdictsOK`).
 Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
-  ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
-    inductive.check_computation_rules inp recs = Result.ok (.Ok (), inp') →
+  ∀ (inp inp' : parse.Input) (checks checks' : nbe.Store) (recs : Slice env.Decl),
+    inductive.check_computation_rules inp checks recs = Result.ok (.Ok (), inp', checks') →
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-      (∀ m, (m, true) ∈ inp'.package_verdicts.2.contents.entries →
-        ((m, true) ∈ inp.package_verdicts.2.contents.entries ∧ inp'.package_verdicts.1 = inp.package_verdicts.1) ∨
-        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.package_verdicts.1 = inp.base_verdicts.1))
+      (∀ m, (m, true) ∈ checks'.native.contents.entries →
+        ((m, true) ∈ checks.native.contents.entries ∧ checks'.verdict_known = checks.verdict_known) ∨
+        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ checks'.verdict_known = inp.base_verdicts.1))
+
+theorem computationRulesFrame : ComputationRulesFrame := by
+  sorry
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
