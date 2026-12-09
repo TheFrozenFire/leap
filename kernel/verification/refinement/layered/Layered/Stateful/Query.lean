@@ -1,4 +1,5 @@
 import Layered.Stateful.Marks
+import Layered.Stateful.HostBridge
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
