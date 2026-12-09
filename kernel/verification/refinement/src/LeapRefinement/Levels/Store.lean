@@ -32,7 +32,7 @@ theorem LevelArenaWF.zero_denotes {a : Kernel.verified_arena.Arena Kernel.level_
   ⟨.zero, .zero hw.zeroAt0, rfl⟩
 
 /-- Pushing onto an in-memory arena extends all old cells and writes `value` at `arenaLen a`. -/
-theorem level_arena_push_spec {α : Type} {a a' : Kernel.verified_arena.Arena α} {value : α}
+theorem level_arena_push_spec {α : Type} [ArenaRecord α] {a a' : Kernel.verified_arena.Arena α} {value : α}
     (hw : InMemoryArenaWF a) (hbound : arenaLen a < Usize.max)
     (h : Kernel.verified_arena.Arena.push a value = ok a') :
     InMemoryArenaWF a' ∧
