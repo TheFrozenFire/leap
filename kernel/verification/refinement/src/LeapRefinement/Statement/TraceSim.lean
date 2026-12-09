@@ -792,7 +792,8 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
         (ms (i + 1) iid).name rawName = some nm ∧
         (ms (i + 1) iid).readRow rawRow = some row ∧
         row.name = nm ∧
-        ∀ r ∈ allRows k.entries, r.name = nm → row = eraseQuotMetaRow r
+        (∀ r ∈ allRows k.entries, r.name = nm → row = eraseQuotMetaRow r) ∧
+        (k.failed = false → ∃ r ∈ allRows k.entries, r.name = nm)
   | _, _ =>
       k' = k ∧ tids' = tids
 

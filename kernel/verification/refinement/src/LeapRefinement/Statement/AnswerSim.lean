@@ -289,19 +289,20 @@ theorem step_allRows_mono {k k' : K} {c : Model.Call} {o : Model.Outcome} (hs : 
        obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
        exact List.mem_flatMap.mpr ⟨e, List.mem_append_left _ he, hre⟩)
 
-/-- Every simulated event other than an `Ok` rollback of `iid` keeps all installed rows of `iid`. -/
-theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+/-- Every simulated event other than an `Ok` rollback of `iid` leaves `iid`'s state unchanged or takes
+a model step other than a successful rollback. -/
+theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
     {k k' : K} {tids tids' : List TokenId} (hsim : ModelEventSim ms iid i ev k k' tids tids')
     (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) :
-    ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := by
+    k' = k ∨ ∃ c o, Step k c o k' ∧ ¬ (c = .rollback ∧ o = .ok) := by
   obtain ⟨c, ret⟩ := ev
   by_cases hT : Call.targetInput c = some iid
   swap
   · simp only [ModelEventSim, ne_eq, hT, not_false_eq_true, ↓reduceIte] at hsim
     obtain ⟨rfl, -⟩ := hsim
-    exact fun _ h => h
+    exact .inl rfl
   have keep : ∀ {c' : Model.Call} {o : Model.Outcome}, Step k c' o k' → ¬ (c' = .rollback ∧ o = .ok) →
-      ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := fun hs hn => step_allRows_mono hs hn
+      k' = k ∨ ∃ c o, Step k c o k' ∧ ¬ (c = .rollback ∧ o = .ok) := fun hs hn => .inr ⟨_, _, hs, hn⟩
   cases c with
   | newInput t => simp [Call.targetInput] at hT
   | strName iid' p str | numName iid' p n | level iid' u | node iid' e | viewOp iid' op
@@ -311,10 +312,10 @@ theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId}
     unfold ModelEventSim at hsim
     simp only [Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
     first
-      | (obtain ⟨rfl, -⟩ := hsim; exact fun _ h => h)
+      | (obtain ⟨rfl, -⟩ := hsim; exact .inl rfl)
       | (split at hsim <;> first
           | contradiction
-          | (obtain ⟨rfl, -⟩ := hsim; exact fun _ h => h))
+          | (obtain ⟨rfl, -⟩ := hsim; exact .inl rfl))
   | declare iid' raw =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
@@ -376,6 +377,40 @@ theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId}
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, -⟩ := hsim
       exact keep hst (by rintro ⟨-, h⟩; cases h)
+
+/-- Every simulated event other than an `Ok` rollback of `iid` keeps all installed rows of `iid`. -/
+theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} (hsim : ModelEventSim ms iid i ev k k' tids tids')
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) :
+    ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := by
+  rcases modelEventSim_step hsim hno with rfl | ⟨_, _, hs, hn⟩
+  · exact fun _ h => h
+  · exact step_allRows_mono hs hn
+
+/-- A model step from a failed state other than a successful rollback keeps the state failed and its
+entries unchanged. -/
+theorem step_failed_frozen {k k' : K} {c : Model.Call} {o : Model.Outcome} (hs : Step k c o k')
+    (hf : k.failed = true) (hno : ¬ (c = .rollback ∧ o = .ok)) :
+    k'.failed = true ∧ k'.entries = k.entries := by
+  cases hs with
+  | other | refusedBefore | rollbackRefused => exact ⟨hf, rfl⟩
+  | declareRefused | flushRefused | refusedInFlush => exact ⟨rfl, rfl⟩
+  | rollback _ => exact absurd ⟨rfl, rfl⟩ hno
+  | declareIdentical h | declareNow h | declareDeferred h | flush h | query h | checkpoint h
+  | commit h | refusedAfter _ _ h =>
+    rw [hf] at h
+    cases h
+
+/-- Every simulated event other than an `Ok` rollback of `iid` keeps a failed state failed with its
+entries unchanged. -/
+theorem modelEventSim_failed_frozen {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat}
+    {ev : Event} {k k' : K} {tids tids' : List TokenId}
+    (hsim : ModelEventSim ms iid i ev k k' tids tids')
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) (hf : k.failed = true) :
+    k'.failed = true ∧ k'.entries = k.entries := by
+  rcases modelEventSim_step hsim hno with rfl | ⟨_, _, hs, hn⟩
+  · exact ⟨hf, rfl⟩
+  · exact step_failed_frozen hs hf hn
 
 /-- Without a rollback on `iid` between `i₀` and `i`, every row in `allRows (k i₀ iid).entries`
 remains in `allRows (k i iid).entries`.
@@ -582,6 +617,79 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
         · exact Reads.coherent P.wf hnd hΓ hrd h2 (by rw [hsub]; exact htyp₀)
   | mutualDefs defs sf => simp [Decl.safe] at hsd
 
+/-- Without a rollback on `iid` between `i₀` and `i`, a failed state of `iid` stays failed with its
+entries unchanged. -/
+theorem entries_frozen_of_noRollback {tr : Transcript} {ms : Nat → InputId → Meaning}
+    {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
+    (hstep : ∀ i ev iid, tr[i]? = some ev →
+      ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
+    {i₀ i : Nat} {iid : InputId} (hle : i₀ ≤ i) (hi : i ≤ tr.length)
+    (hno : NoRollbackBetween tr iid i₀ i) (hf : (k i₀ iid).failed = true) :
+    (k i iid).failed = true ∧ (k i iid).entries = (k i₀ iid).entries := by
+  induction i, hle using Nat.le_induction with
+  | base => exact ⟨hf, rfl⟩
+  | succ j hle ih =>
+    have hj : j < tr.length := by omega
+    obtain ⟨hf', he'⟩ := ih (by omega) (fun kk ev hk1 hk2 => hno kk ev hk1 (by omega))
+    have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hj
+    have hnr : ¬ ∃ tid, tr[j] = ⟨.rollbackCp iid tid, .Ok ()⟩ := by
+      rintro ⟨tid, htid⟩
+      exact hno j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
+    obtain ⟨hf'', he''⟩ := modelEventSim_failed_frozen (hstep j tr[j] iid hev) hnr hf'
+    exact ⟨hf'', he''.trans he'⟩
+
+/-- `getDecl` answer stability, live case: if `iid` was not failed at the `getDecl` call `j`, an
+installed row named `nm` existed at `j`; without a rollback it stays installed up to `i`, where row
+names are distinct, so every row named `nm` at `i` is that row. -/
+theorem getDecl_rows_stable_live {tr : Transcript} {ms : Nat → InputId → Meaning}
+    {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
+    (hstep : ∀ i ev iid, tr[i]? = some ev →
+      ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
+    {j i : Nat} {iid : InputId} (hji : j + 1 ≤ i) (hi : i ≤ tr.length)
+    (hno : NoRollbackBetween tr iid (j + 1) i) (hinv : Inv (k i iid))
+    (hkeq : k (j + 1) iid = k j iid) {row : Row} {nm : Name}
+    (hin : ∀ r ∈ allRows (k j iid).entries, r.name = nm → row = eraseQuotMetaRow r)
+    (hex : ∃ r ∈ allRows (k j iid).entries, r.name = nm) :
+    ∀ r ∈ allRows (k i iid).entries, r.name = nm → row = eraseQuotMetaRow r := by
+  obtain ⟨r₀, hr₀, hn₀⟩ := hex
+  have hr₀i : r₀ ∈ allRows (k i iid).entries :=
+    allRows_subset_of_noRollback hstep hji hi hno r₀ (by rw [hkeq]; exact hr₀)
+  intro r hr hn
+  obtain rfl : r = r₀ :=
+    List.inj_on_of_nodup_map (allRows_names_nodup (inv_entries hinv)) hr hr₀i (hn.trans hn₀.symm)
+  exact hin r hr₀ hn₀
+
+/-- `getDecl` answer stability, failed case: if `iid` was failed at the `getDecl` call `j`, its entries
+are unchanged up to `i` without a rollback, so the call's agreement with every row named `nm`
+carries over. -/
+theorem getDecl_rows_stable_failed {tr : Transcript} {ms : Nat → InputId → Meaning}
+    {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
+    (hstep : ∀ i ev iid, tr[i]? = some ev →
+      ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
+    {j i : Nat} {iid : InputId} (hji : j + 1 ≤ i) (hi : i ≤ tr.length)
+    (hno : NoRollbackBetween tr iid (j + 1) i)
+    (hkeq : k (j + 1) iid = k j iid) (hf : (k j iid).failed = true) {row : Row} {nm : Name}
+    (hin : ∀ r ∈ allRows (k j iid).entries, r.name = nm → row = eraseQuotMetaRow r) :
+    ∀ r ∈ allRows (k i iid).entries, r.name = nm → row = eraseQuotMetaRow r := by
+  rw [(entries_frozen_of_noRollback hstep hji hi hno (by rw [hkeq]; exact hf)).2, hkeq]
+  exact hin
+
+/-- `getDecl` answer stability: a `getDecl` answer at `j` agrees with every row named `nm` installed
+at any later `i` without a rollback in between. -/
+theorem getDecl_rows_stable {tr : Transcript} {ms : Nat → InputId → Meaning}
+    {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
+    (hstep : ∀ i ev iid, tr[i]? = some ev →
+      ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
+    {j i : Nat} {iid : InputId} (hji : j + 1 ≤ i) (hi : i ≤ tr.length)
+    (hno : NoRollbackBetween tr iid (j + 1) i) (hinv : Inv (k i iid))
+    (hkeq : k (j + 1) iid = k j iid) {row : Row} {nm : Name}
+    (hin : ∀ r ∈ allRows (k j iid).entries, r.name = nm → row = eraseQuotMetaRow r)
+    (hex : (k j iid).failed = false → ∃ r ∈ allRows (k j iid).entries, r.name = nm) :
+    ∀ r ∈ allRows (k i iid).entries, r.name = nm → row = eraseQuotMetaRow r := by
+  cases hf : (k j iid).failed
+  · exact getDecl_rows_stable_live hstep hji hi hno hinv hkeq hin (hex hf)
+  · exact getDecl_rows_stable_failed hstep hji hi hno hkeq hf hin
+
 /-- `RowMatchesE` ignores the quotient ghost names that `eraseQuotMetaRow` forgets. -/
 theorem rowMatchesE_eraseQuotMetaRow {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {row : Row}
     {rc : RoleCoord (ζ := ζ)} (h : RowMatchesE E ρ row rc) :
@@ -637,7 +745,7 @@ clause 4 per-part `Consistent`, and no-rollback `EnvExtends`).
 Proof idea: build `chain` via `trace_sim_core` and define `envAt i hi iid` from
 `(chain i iid)[settledCount (acceptedState (tr.take i) ms iid).decls]`:
 - `EnvWF`, `Realizes`, clause 4, and stability follow directly as in `envAt_of_trace_sim`;
-- clause 3a follows from `ModelEventSim`'s `getDecl` arm, `allRows_subset_of_noRollback`, and
+- clause 3a follows from `ModelEventSim`'s `getDecl` arm, `getDecl_rows_stable`, and
   `inspectAnswerHolds_getDecl_of_model`;
 - clause 3b follows from `queryAnswerHolds_of_modelEventSim`. -/
 theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
@@ -664,6 +772,71 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Me
         i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
         EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
           (envAt i hi iid).2.1 (envAt i hi iid).2.2) := by
-  sorry
+  obtain ⟨chain, hTI, hmono⟩ := trace_sim_core tr ms k tids hinit hstep
+  have hbound : ∀ i, i ≤ tr.length → ∀ iid,
+      settledCount (acceptedState (tr.take i) ms iid).decls < (chain i iid).length := by
+    intro i hi iid
+    obtain ⟨-, -, hc, hs⟩ := hTI i hi iid
+    rw [hc.lenEq]; exact Nat.lt_succ_of_le hs.settledLeChecked
+  let P : (i : Nat) → i ≤ tr.length → InputId → Pred := fun i hi iid =>
+    (chain i iid)[settledCount (acceptedState (tr.take i) ms iid).decls]'(hbound i hi iid)
+  refine ⟨fun i hi iid => ⟨(P i hi iid).ζ, (P i hi iid).E, Roles.ofModel (P i hi iid).ρ⟩, ?_, ?_, ?_⟩
+  · intro i hi iid
+    obtain ⟨hinv, hsq, hc, hs⟩ := hTI i hi iid
+    have hacc : accepted (tr.take i) ms iid =
+        ((k i iid).entries.take (settledCount (acceptedState (tr.take i) ms iid).decls)).map
+          (·.decl) := hs.accepted_eq
+    refine ⟨(P i hi iid).wf, ?_, ?_, ?_⟩
+    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (accepted (tr.take i) ms iid)
+      rw [hacc]
+      exact hc.realizesAt _ (hbound i hi iid)
+    · intro j ev hji hev hinput hsince
+      change InspectAnswerHolds (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
+        (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev
+      rw [hacc]
+      obtain ⟨c, ret⟩ := ev
+      cases c with
+      | inspect iid' op =>
+        cases op with
+        | getDecl rawName =>
+          cases ret with
+          | Err _ => exact trivial
+          | Ok rawRow =>
+            simp only [Event.input, Call.targetInput, Option.getD_some] at hinput
+            subst hinput
+            have hsim := hstep j _ iid' hev
+            simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+              at hsim
+            obtain ⟨hkeq, -, nm, row, hnm, hread, hname, hin, hex⟩ := hsim
+            have hno : NoRollbackBetween tr iid' (j + 1) i := hsince
+            exact inspectAnswerHolds_getDecl_of_model (inv_entries hinv)
+              (hc.rowsAt _ (hbound i hi iid')) (hc.provenanceAt _ (hbound i hi iid'))
+              (hc.realizesAt _ (hbound i hi iid')) hnm hread hname
+              (getDecl_rows_stable hstep hji hi hno hinv hkeq hin hex)
+        | _ => exact trivial
+      | _ => exact trivial
+    · intro ds' hsub hdep hax
+      rw [hacc] at hsub hdep
+      refine consistent_of_part (inv_take (inv_entries hinv) _)
+        (fun e he => hsq e (List.mem_of_mem_take he)) (fun e he => ?_) hsub hdep hax
+      rw [← checkedPrefix_take hs.settledLeChecked] at he
+      exact pred_of_mem_takeWhile he
+  · intro j hj ev hev
+    obtain ⟨-, -, hc, hs⟩ := hTI (j + 1) hj ev.input
+    exact queryAnswerHolds_of_modelEventSim rfl (hstep j ev ev.input hev) (acceptedState_succ hev)
+      hc hs
+  · intro i₀ i hi₀ hi iid hle hnr
+    obtain ⟨h1, -, h3⟩ := hmono i₀ i iid hle hi hnr
+    obtain ⟨-, -, hc, -⟩ := hTI i hi iid
+    have hm₀i : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i iid).length :=
+      lt_of_le_of_lt h1 (hbound i hi iid)
+    have heq : P i₀ hi₀ iid =
+        (chain i iid)[settledCount (acceptedState (tr.take i₀) ms iid).decls]'hm₀i := by
+      rw [List.getElem?_eq_getElem (hbound i₀ hi₀ iid), List.getElem?_eq_getElem hm₀i] at h3
+      exact Option.some.inj h3
+    change EnvExtends (P i₀ hi₀ iid).E (Roles.ofModel (P i₀ hi₀ iid).ρ)
+      (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
+    rw [heq]
+    exact hc.extends_le h1 (hbound i hi iid)
 
 end Leap.Statement
