@@ -382,7 +382,6 @@ pub(crate) fn measure_command(out: &Path, args: &[String]) -> io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::c_void;
 
     /// Process `pid`'s row, its `smaps_rollup` walked when `walk`.
     fn read(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, walk: bool) -> io::Result<Process> {
@@ -425,18 +424,62 @@ mod tests {
         assert_eq!((peaks.peak_module.as_deref(), peaks.peak_pid, peaks.peak_sample), (Some("first"), 101, 7));
     }
 
+    /// Serialize `clone()` tests so `CLONE_VM` never runs concurrently with a private-VM `clone()` child.
+    static CLONE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
+
+    fn read_ack_or_fail(rx: &mut std::io::PipeReader, child: &mut leap_sys::process::ClonedChild, timeout: Duration) {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match leap_sys::process::poll_read(rx.as_raw_fd(), 50) {
+                Ok(true) => {
+                    let mut byte = [0u8; 1];
+                    let n = loop {
+                        match rx.read(&mut byte) {
+                            Ok(n) => break n,
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(e) => panic!("read child ack: {e}"),
+                        }
+                    };
+                    assert_eq!(n, 1, "child closed ack pipe before writing (status: {:?})", child.try_wait());
+                    return;
+                }
+                Ok(false) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("poll child ack pipe: {e}"),
+            }
+            if let Some(status) = child.try_wait().expect("check child status") {
+                panic!("dirty writer child exited before acknowledging memory write (wait status {status:#x})");
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for dirty writer child ack");
+        }
+    }
+
+    fn wait_child_or_fail(child: &mut leap_sys::process::ClonedChild, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().expect("check child status") {
+                assert_eq!(status, 0, "cloned child exited with non-zero wait status {status:#x}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for cloned child {} to exit", child.pid());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_shared_mm_is_counted_once_and_a_fork_has_its_own_pss() {
-        use std::io::Write;
-        use std::os::fd::AsRawFd;
+        let _guard = CLONE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let parent = std::process::id();
         for shared in [true, false] {
-            let (rx, mut tx) = std::io::pipe().unwrap();
-            let child = leap_sys::process::clone_wait_child(shared, rx.as_raw_fd()).unwrap();
+            let (mut child, mut tx) = leap_sys::process::clone_wait_child(shared).unwrap();
             let row = read(child.pid(), Some(parent), &mut FilePss::default(), true);
-            tx.write_all(b"x").unwrap();
-            child.wait().unwrap();
-            drop((rx, tx));
+            let _ = tx.write_all(b"x");
+            drop(tx);
+            wait_child_or_fail(&mut child, CHILD_TIMEOUT);
             let row = row.unwrap();
             assert_eq!(row.shared_vm_with, shared.then_some(parent));
             assert_eq!(row.pss.unwrap() == 0, shared);
@@ -448,25 +491,20 @@ mod tests {
 
     #[test]
     fn private_dirty_memory_grows_by_what_the_process_writes() {
-        use std::io::{Read, Write};
-        use std::os::fd::AsRawFd;
-        let (req_rx, mut req_tx) = std::io::pipe().unwrap();
-        let (mut written_rx, written_tx) = std::io::pipe().unwrap();
-        let child = leap_sys::process::clone_dirty_writer_child(req_rx.as_raw_fd(), written_tx.as_raw_fd(), WRITTEN).unwrap();
-        drop(written_tx);
+        let _guard = CLONE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut child, mut req_tx, mut written_rx) = leap_sys::process::clone_dirty_writer_child(WRITTEN).unwrap();
         let mut file_pss = FilePss::default();
-        let mut private = |walk| read(child.pid(), None, &mut file_pss, walk).unwrap().private.unwrap();
+        let pid = child.pid();
+        let mut private = |walk| read(pid, None, &mut file_pss, walk).unwrap().private.unwrap();
         let before = private(true);
         req_tx.write_all(b"x").unwrap();
-        let mut byte = [0u8; 1];
-        let said = written_rx.read(&mut byte).unwrap();
-        assert_eq!(said, 1, "the child wrote its memory");
+        read_ack_or_fail(&mut written_rx, &mut child, CHILD_TIMEOUT);
         // Between walks, the anonymous memory resident since the last one counts as private dirty memory.
         let between = private(false);
         let after = private(true);
-        req_tx.write_all(b"x").unwrap();
-        child.wait().unwrap();
-        drop((req_rx, req_tx, written_rx));
+        let _ = req_tx.write_all(b"x");
+        drop((req_tx, written_rx));
+        wait_child_or_fail(&mut child, CHILD_TIMEOUT);
         let grown = WRITTEN as u64 * 9 / 10;
         assert!(between >= before + grown, "{before} {between}");
         assert!(after >= before + grown, "{before} {after}");
