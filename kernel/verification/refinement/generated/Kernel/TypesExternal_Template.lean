@@ -38,14 +38,14 @@ axiom core.array.iter.IntoIter (T : Type _) (N : Std.Usize) : Type
     Name pattern: [core::iter::adapters::take_while::TakeWhile]
     Visibility: public -/
 @[rust_type "core::iter::adapters::take_while::TakeWhile"]
-axiom core.iter.adapters.take_while.TakeWhile (I : Type _) (P : Type _) : Type
+axiom core.iter.adapters.take_while.TakeWhile (I : Type _) (P1 : Type _) : Type
 
 /-- [core::iter::adapters::filter::Filter]
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 21:0-21:23
     Name pattern: [core::iter::adapters::filter::Filter]
     Visibility: public -/
 @[rust_type "core::iter::adapters::filter::Filter"]
-axiom core.iter.adapters.filter.Filter (I : Type _) (P : Type _) : Type
+axiom core.iter.adapters.filter.Filter (I : Type _) (P1 : Type _) : Type
 
 /-- [core::iter::adapters::chain::Chain]
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 23:0-23:22
@@ -157,6 +157,13 @@ axiom core.mem.maybe_uninit.MaybeUninit (T : Type _) : Type
 @[rust_type "core::num::error::ParseIntError"]
 axiom core.num.error.ParseIntError : Type
 
+/-- [std::sync::poison::mutex::MutexGuard]
+    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 277:0-277:41
+    Name pattern: [std::sync::poison::mutex::MutexGuard]
+    Visibility: public -/
+@[rust_type "std::sync::poison::mutex::MutexGuard"]
+axiom std.sync.poison.mutex.MutexGuard (T : Type _) : Type
+
 /-- [rustc_hash::FxHasher]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 65:0-65:19
     Name pattern: [rustc_hash::FxHasher]
@@ -170,13 +177,6 @@ axiom rustc_hash.FxHasher : Type
     Visibility: public -/
 @[rust_type "std::sync::poison::PoisonError"]
 axiom std.sync.poison.PoisonError (T : Type _) : Type
-
-/-- [std::sync::poison::mutex::MutexGuard]
-    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 277:0-277:41
-    Name pattern: [std::sync::poison::mutex::MutexGuard]
-    Visibility: public -/
-@[rust_type "std::sync::poison::mutex::MutexGuard"]
-axiom std.sync.poison.mutex.MutexGuard (T : Type _) : Type
 
 /-- [alloc::string::FromUtf8Error]
     Source: '/rustc/library/alloc/src/string.rs', lines 391:0-391:24

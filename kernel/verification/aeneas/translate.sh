@@ -80,7 +80,6 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::parse::artifact::io::section_hash
     leap_kernel::parse::_::fast_lines_block
     leap_kernel::parse::_::fast_line_other
-    leap_kernel::snapshot::pages
     leap_kernel::snapshot::path
     leap_kernel::snapshot::thaw::refused
     leap_kernel::flat::Mapped
