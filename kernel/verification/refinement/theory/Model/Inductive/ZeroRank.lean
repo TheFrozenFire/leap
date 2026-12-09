@@ -514,7 +514,7 @@ theorem specOrigin_no_priv
     rcases hs with hs | hs
     · exact hx j (Or.inl hs)
     · exact specOrigin_no_priv hps hθ hs0 (fun j' hj' => hx j' (Or.inr hj')) j hs
-termination_by x s => sizeOf s
+termination_by _ s => sizeOf s
 
 /-- A term clean of the container's names and private heads. -/
 def SpecClean (N : List Name) (x : OpenTerm) : Prop :=
@@ -646,7 +646,7 @@ theorem specOrigin_no_hit (hθ : ∀ x p, θ x = some p → p ∈ ps)
     | proj h' =>
       exact specOrigin_no_hit hθ hown hocc hs0
         ⟨fun n hn hm => hx.1 n hn (Or.inr hm), fun j hm => hx.2 j (Or.inr hm)⟩ h'
-termination_by x s => sizeOf s
+termination_by _ s => sizeOf s
 
 end SpecClean
 
@@ -683,8 +683,7 @@ theorem openAtDepth_mentionsHd {h : SessionHead} {cb : Nat} {xs : List Nat} {d :
   unfold openAtDepth at hm
   rcases OpenTermH.mentionsHd_mapVars _ 0 hm with h1 | ⟨d', i, h1⟩ | ⟨_, _, h1⟩
   · exact dexprToOpen_mentionsHd d h1
-  · beta_reduce at h1
-    split at h1 <;> exact h1.elim
+  · split at h1 <;> exact h1.elim
   · exact h1.elim
 
 theorem openAtDepth_app (cb : Nat) (xs : List Nat) (f a : DExpr SessionHead) :
@@ -821,5 +820,83 @@ theorem no_child_in_group (hprov : P.Provenance) {rs : List Row} (hlay : BlockLa
       rw [hg, hsibs] at h1
       exact List.mem_of_getElem? h1
     exact specOrigin_no_hit hθ hown' hocc hspec hclean hhit
+
+/-! ### 8. The rank of an all-ordinary registry -/
+
+theorem DExpr.mentions_of_piDomainAt {T : SessionHead → Prop} {L : Bool → SessionHead → Prop} :
+    ∀ (k : Nat) {ct dom : DExpr SessionHead}, DExpr.piDomainAt ct k = some dom →
+      dom.Mentions T L → ct.Mentions T L
+  | 0, .pi d _, dom, h, hm => by
+    simp only [DExpr.piDomainAt, Option.some.injEq] at h; subst h; exact Or.inl hm
+  | k + 1, .pi _ b, dom, h, hm => Or.inr (DExpr.mentions_of_piDomainAt k h hm)
+  | 0, .bound _, _, h, _ | 0, .sort _, _, h, _ | 0, .const _ _, _, h, _ | 0, .app _ _, _, h, _
+  | 0, .lam _ _, _, h, _ | 0, .letE _ _ _, _, h, _ | 0, .proj _ _ _, _, h, _ | 0, .natLit _, _, h, _
+  | 0, .strLit _, _, h, _ => by simp [DExpr.piDomainAt] at h
+  | _ + 1, .bound _, _, h, _ | _ + 1, .sort _, _, h, _ | _ + 1, .const _ _, _, h, _
+  | _ + 1, .app _ _, _, h, _ | _ + 1, .lam _ _, _, h, _ | _ + 1, .letE _ _ _, _, h, _
+  | _ + 1, .proj _ _ _, _, h, _ | _ + 1, .natLit _, _, h, _ | _ + 1, .strLit _, _, h, _ => by
+    simp [DExpr.piDomainAt] at h
+
+/-- A child edge of entry `k` to `k'` is a private mention of `k'` in `k`'s expanded constructors. -/
+theorem child_mentionsPriv (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (k : Fin syn.registry.length)
+    (c : Fin ((nestedStates P b syn bev k).sig.nctors (nestedStates P b syn bev k).sort))
+    (fd : Fin ((nestedStates P b syn bev k).sig.ctors (nestedStates P b syn bev k).sort c).nfields)
+    (his : (nestedCtorValid hlay bev hprov k c).isChild fd = true) (k' : Fin syn.registry.length)
+    (htgt : ((nestedCtorValid hlay bev hprov k c).ordChild fd his).target = .inr k') :
+    MentionsPriv syn.outss b.types.length k.val k'.val := by
+  obtain ⟨idx, hex⟩ := cert_child_exit hlay bev hprov k c fd his k' htgt
+  obtain ⟨ct, dom, hct, hdom, hm⟩ := exit_mentions_priv hlay hex
+  refine ⟨ct, ?_, DExpr.mentions_of_piDomainAt _ hdom hm⟩
+  cases hcts : syn.outss[b.types.length + k.val]? with
+  | none => rw [hcts] at hct; cases hct
+  | some cts =>
+    rw [hcts] at hct
+    simp only [Option.bind_some] at hct
+    simp only [hcts, Option.getD_some]
+    exact List.mem_of_getElem? hct
+
+theorem zero_rank_ordinary (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (hord : ∀ a : Fin syn.registry.length, (bev.entry a).J.nnested = 0) :
+    ∃ (famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
+        Fin syn.registry.length) (rank : Fin syn.registry.length → Nat)
+      (hstate : ∀ k₀ t, StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev (famIdx k₀ t))
+        ((nestedStates P b syn bev k₀).fam t)),
+      (∀ k₀, famIdx k₀ (.inl (nestedStates P b syn bev k₀).sort) = k₀) ∧
+      ∀ k₀, NestedRankAt (nestedStates P b syn bev) (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+        famIdx rank hstate k₀ := by
+  obtain ⟨gp, pos, hown, hlt⟩ :=
+    (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 : GroupOrderOK P.rows b syn)
+  let famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
+      Fin syn.registry.length := fun k₀ t =>
+    match t with
+    | .inl s => sibEntry P b syn bev hprov gp k₀ s
+    | .inr a₁ => Fin.elim0 (a₁.cast (hord k₀))
+  have hstate : ∀ k₀ t, StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev (famIdx k₀ t))
+      ((nestedStates P b syn bev k₀).fam t) := by
+    intro k₀ t
+    cases t with
+    | inl s => exact sibEntry_state P b syn bev hprov gp k₀ s
+    | inr a₁ => exact Fin.elim0 (a₁.cast (hord k₀))
+  refine ⟨famIdx, fun k => pos (gp.groupOf k), hstate,
+    fun k₀ => sibEntry_self P b syn bev hprov hlay gp k₀, fun k₀ => ⟨?_, ?_⟩⟩
+  · intro s₁ c k hSk c_k hc
+    have hgk : gp.groupOf k = gp.groupOf k₀ := (sibEntry_spec P b syn bev hprov gp k₀ s₁).1
+    refine ⟨fun r_k => ?_, fun fd his k' htgt => ?_⟩
+    · dsimp only [famIdx]
+      split
+      · rename_i t heq
+        exact recTarget_sib P b syn bev hprov hlay gp s₁ hSk hgk c_k r_k t heq
+      · rename_i a₁ _
+        exact Fin.elim0 (a₁.cast (hord k₀))
+    · have hne := no_child_in_group P b syn bev hprov hlay gp hown k (hord k) c_k fd his k' htgt
+      have hment := child_mentionsPriv P b syn bev hprov hlay k c_k fd his k' htgt
+      have hgN : ∀ e, gp.groupNested (gp.groupOf e) = 0 := fun e => by
+        rw [(group_of_entry P b syn bev hprov gp e).2.1, hord e]
+      have h := hlt k k' (hgN k) (hgN k') (fun h => hne h.symm) hment
+      change pos (gp.groupOf k') < pos (gp.groupOf k₀)
+      rw [← hgk]; exact h
+  · intro a₁
+    exact Fin.elim0 (a₁.cast (hord k₀))
 
 end Model
