@@ -199,7 +199,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun _ _ h => by rw [ht']; exact h) (fun _ _ h => by rw [ht']; exact h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -361,7 +361,7 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -473,7 +473,7 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -521,7 +521,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
     (hWA : WorldAgreesC (staticWorld mid.t mid.env mid.context mid.context.known) T.g T.K
       (T.toLogicalWorld mid hE₀))
     (hokT : StoreOK t.u.levels t.scope) (hinstT : InstOK t) (hu : t.u = mid.t.u)
-    (hcells : ∀ k, arenaCell t.scope.nodes k = arenaCell pre.t.scope.nodes k)
+    (hcells : ∀ k, termCell t.scope k = termCell pre.t.scope k)
     (hxN : ArenaExtends pre.t.scope.nodes mid.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
     (hxNm : ArenaExtends pre.env.names mid.env.names)
     (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope.nodes rows)
@@ -539,7 +539,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hCmid
   obtain ⟨rows0, -, -, -, -, hE0, -, -, -, -, -, -, -, hStores0, -⟩ := hCpre
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   have hxT : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
   have hlwT : LevelArenaWF t.u.levels := by rw [hu]; exact hlw
   have hxLT : ArenaExtends t.u.levels mid.t.u.levels := by rw [hu]; exact ArenaExtends.refl _
@@ -569,7 +569,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
   have hdecl : (staticWorld t { mid.env with written := none } mid.context mid.context.known).decl =
       (staticWorld mid.t mid.env mid.context mid.context.known).decl := funext fun n => by
     rw [staticWorld_decl_eq_rows hE', staticWorld_decl_eq_rows hE]
-  have hWA' := worldAgreesC_rewind hWA (arenaCell t.scope.nodes) (fun _ => rfl) (fun i x h => hxT i x h)
+  have hWA' := worldAgreesC_rewind hWA (termCell t.scope) (fun _ => rfl) (fun i x h => hxT i x h)
     (fun n d hd => by
       rw [staticWorld_decl_eq_rows hE] at hd
       cases hr : rows n with

@@ -1,5 +1,6 @@
 import Layered.Stateful.Phys
 import Layered.Nbe.Physical.EngineTermsFrame
+import Layered.Check.VerdictProvenance
 
 /-!
 # Pure physical `Engine`, `Checker`, `Error::import`, and `native::authorized` frame lemmas (Milestone 2, `stateful-layer-frame.md` §§3–4)
@@ -22,14 +23,14 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Nbe.Physical
+open Layered.Terms Layered.Check
 
 namespace Layered.Stateful
 
 /-! ### Pure physical `Store`, `Engine`, `Error`, and `Failure` predicates (`stateful-layer-frame.md` §3.1) -/
 
 /-- Name-blind string-handle bound on `nbe::Store`: every `Val::Str(e)` pushed into `s.vals` is
-a valid handle into `nodes`. -/
+a valid handle into the term store `sc`. -/
 def StoreStrIn (s : nbe.Store) (sc : scope_backend.Storage) : Prop :=
   ∀ (i : Nat) (slot : nbe.Slot) (e : U32),
     s.vals.val[i]? = some slot → slot.val = .Str e → e.val < termLen sc
@@ -43,7 +44,7 @@ structure StoreNamesOK (s : nbe.Store)
     | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ => n.val < arenaLen names
     | _ => True
 
-/-- Pure physical invariant of an `nbe::Store` relative to `(nodes, names)`.
+/-- Pure physical invariant of an `nbe::Store` relative to `(sc, names)`.
 Factors into the name-blind handle bound `StoreStrIn` and the name bound `StoreNamesOK`. -/
 structure StorePhysOK (s : nbe.Store) (sc : scope_backend.Storage)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
@@ -391,7 +392,6 @@ theorem diagnostic_verdict_terms_phys_frame {T : Type}
     {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail}
     {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK en)
-    (hf : ∀ f, r = .Err f → FailureExprPhysOK f en.t.scope)
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
   sorry
@@ -405,7 +405,6 @@ theorem diagnostic_verdict_phys_frame {T : Type} {rows : U32 → Option env.Decl
     {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail}
     {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en)
-    (hf : ∀ f, r = .Err f → FailurePhysOK f en.t.scope en.env.names)
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r' = .Err err → ErrorPhysOK err en'.env.names) := by
@@ -635,29 +634,28 @@ theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
     (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
     (hcall : native.authorized t ev ctx vs n = .ok (b, t', vs')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
-    arenaVals t'.scope = arenaVals t.scope ∧
-    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
+    TermArenasEq t'.scope t.scope ∧
     arenaVals t'.u.levels = arenaVals t.u.levels := by
   sorry
 
 /-! ### Step 7: `StorePhysOK` / `StoreStrIn` lifecycle and `Engine::new` establishment -/
 
 /-- `Store::default` satisfies `StorePhysOK` (hence `StoreStrIn` and `StoreNamesOK`) for any
-`nodes` and `names` arenas. -/
+term store and `names` arena. -/
 theorem storePhysOK_default {st : nbe.Store}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.Insts.CoreDefaultDefault.default = .ok st) :
-    StorePhysOK st nodes names := by
+    StorePhysOK st sc names := by
   sorry
 
-/-- `StoreStrIn` is preserved when `nodes` grows (name-blind monotonicity). -/
+/-- `StoreStrIn` is preserved when the term store grows (name-blind monotonicity). -/
 theorem storeStrIn_mono {st : nbe.Store} {t₀ t : term.Terms}
     (hs : StoreStrIn st t₀.scope) (ht : TermsPrefix t₀ t) :
     StoreStrIn st t.scope := by
   sorry
 
-/-- `StorePhysOK` is preserved when `nodes` and `names` grow. -/
+/-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
     (hs : StorePhysOK st t₀.scope e₀.names)
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
@@ -666,57 +664,57 @@ theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.En
 
 /-- `Store::clear` resets all value and level arenas to empty/sentinel slots, establishing `StorePhysOK`. -/
 theorem storePhysOK_clear {st st' : nbe.Store}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.clear st = .ok st') :
-    StorePhysOK st' nodes names := by
+    StorePhysOK st' sc names := by
   sorry
 
 /-- `Store::release_values` keeps only `native`/`signatures`/`generation`/`verdict_known`, establishing `StorePhysOK`. -/
 theorem storePhysOK_release_values {st st' : nbe.Store}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.release_values st = .ok st') :
-    StorePhysOK st' nodes names := by
+    StorePhysOK st' sc names := by
   sorry
 
 /-- `Store::reset_keeping_verdicts` resets value/level arenas while preserving verdicts, establishing `StorePhysOK`. -/
 theorem storePhysOK_reset_keeping_verdicts {st st' : nbe.Store}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.reset_keeping_verdicts st = .ok st') :
-    StorePhysOK st' nodes names := by
+    StorePhysOK st' sc names := by
   sorry
 
 /-- `Store::with_verdicts` builds a fresh store with empty value/level arenas, establishing `StorePhysOK`. -/
 theorem storePhysOK_with_verdicts {known : nbe.Known}
     {vs : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
     {st : nbe.Store}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.with_verdicts known vs = .ok st) :
-    StorePhysOK st nodes names := by
+    StorePhysOK st sc names := by
   sorry
 
 /-- `Store::for_context` preserves `StorePhysOK` on both the generation-hit (reused values) and
 generation-miss (fresh store keeping verdicts) branches. -/
 theorem storePhysOK_for_context {st st' : nbe.Store} {ctx : synthetic.Context}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (hs : StorePhysOK st nodes names)
+    (hs : StorePhysOK st sc names)
     (hcall : nbe.Store.for_context st ctx = .ok st') :
-    StorePhysOK st' nodes names := by
+    StorePhysOK st' sc names := by
   sorry
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreStrIn`
 alone (zero `TermNamesIn` premise). -/
 theorem engine_new_terms_phys_ok {t : term.Terms}
-    {nodesB : Option (storage.Base expr_ast.Node)}
-    {metaB : Option (storage.Base scope_backend.Meta)}
+    {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
     (ht : TermsPhysOK t) (hst : StoreStrIn st t.scope)
-    (hcall : nbe.Engine.new t nodesB metaB ev ctx st params u p = .ok en) :
+    (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
+    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EngineTermsPhysOK en := by
   sorry
 
@@ -724,8 +722,7 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
 worker forks (`base_len > 0`) whenever the input terms, environment, context, store, and
 parameter names satisfy the physical bounds. -/
 theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
-    {t : term.Terms} {nodesB : Option (storage.Base expr_ast.Node)}
-    {metaB : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
@@ -733,7 +730,8 @@ theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
     (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
     (hst : StorePhysOK st t.scope ev.names)
     (hparams : ∀ x ∈ params.val, x.val < arenaLen ev.names)
-    (hcall : nbe.Engine.new t nodesB metaB ev ctx st params u p = .ok en) :
+    (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
+    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EnginePhysOK rows en := by
   sorry
 

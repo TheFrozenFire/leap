@@ -295,7 +295,7 @@ the rows change. -/
 theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {generated : Slice env.Decl}
     {names : Slice U32} {rows : U32 → Option env.Decl}
     (hok : StoreOK input.t.u.levels input.t.scope) (hlw : LevelArenaWF input.t.u.levels) (hinst : InstOK input.t)
-    (hgen : GeneratedReads (arenaCell input.t.scope.nodes) generated.val) (hrows : EnvRows input.env rows)
+    (hgen : GeneratedReads (termCell input.t.scope) generated.val) (hrows : EnvRows input.env rows)
     (h : inductive.verify_recs input recs generated names = Result.ok (.Ok (), out)) :
     ∃ ds : List env.Decl, List.Forall₂ (SuppliedRow generated.val) recs.val ds ∧
       EnvRows out.env (fun n => if n ∈ (generated.val.map (·.name)).filter (fun n => recs.val.all (·.d.name != n))
@@ -305,9 +305,9 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
       out.env.name_intern = input.env.name_intern ∧
       ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-      (∀ actual ∈ recs.val, SuppliedRecCert (arenaCell input.t.scope.nodes) out.t generated.val actual) ∧
+      (∀ actual ∈ recs.val, SuppliedRecCert (termCell input.t.scope) out.t generated.val actual) ∧
       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell input.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
           c ∉ (generated.val.map (·.name)).filter (fun n => recs.val.all (·.d.name != n))) := by
   unfold inductive.verify_recs at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h

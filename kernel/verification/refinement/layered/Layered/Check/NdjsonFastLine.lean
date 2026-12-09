@@ -41,13 +41,13 @@ theorem fastLinePost_refl : FastLinePost inp inp ctx rows :=
 
 /-- A node imported over handles of the expression map, pushed onto its dense part. -/
 theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {d : alloc.vec.Vec U32}
-    (hr : RawOfNode (arenaCell inp.t.scope.nodes) n r) (hf : r.freeBound = 0)
+    (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
     (himp : term.Terms.import_node inp.t n = ok (e, t') ∨ term.Terms.import_compound inp.t n = ok (e, t'))
     (hp : alloc.vec.Vec.push inp.exprs.dense e = ok d) :
     FastLinePost inp { inp with t := t', exprs := { inp.exprs with dense := d } } ctx rows := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ : t' = { inp.t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
       ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) e r := by
+      RawTermDenotes (termCell t'.scope) e r := by
     rcases himp with himp | himp
     · exact terms_import_node_store_ok hok hr himp
     · exact terms_import_compound_store_ok hok hr hf himp
@@ -225,10 +225,10 @@ theorem fast_line_sound {inp inp' : parse.Input} {rest : Slice U8} {o : Option U
     (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
     (h : parse.Input.fast_line inp rest = ok (o, inp')) : FastLinePost inp inp' ctx rows := by
   have hex : ∀ {x v : U32}, parse.IndexMap.next inp.exprs (UScalar.cast .U64 x) = ok (some v) →
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 := fun hn =>
     indexMap_next_ok hT.2.2 hn
   have hex' : ∀ {x : U64} {v : U32}, parse.IndexMap.next inp.exprs x = ok (some v) →
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 := fun hn =>
     indexMap_next_ok hT.2.2 hn
   clear hex
   unfold parse.Input.fast_line at h

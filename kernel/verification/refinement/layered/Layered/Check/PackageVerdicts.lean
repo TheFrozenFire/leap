@@ -242,7 +242,7 @@ theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Inpu
       native.record taken.t taken.env ctx store.native (alloc.vec.Vec.deref ops) = ok (out.t, out.checks.native) ∧
       out = { u with t := out.t, checks := { store with native := out.checks.native } } ∧
       (EnvOK inp.t inp.env ctx rows → StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-      EnvOK out.t inp.env ctx rows ∧ arenaCell out.t.scope.nodes = arenaCell inp.t.scope.nodes ∧
+      EnvOK out.t inp.env ctx rows ∧ termCell out.t.scope = termCell inp.t.scope ∧
       arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env ctx out.checks.native ∧
       HolderOK out.t inp.env out.checks.verdict_known out.checks.native ∧
       arenaVals out.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧ PackingKeep inp.t out.t) := by
@@ -296,7 +296,7 @@ theorem check_block_recorded {inp out : parse.Input} {inds ctors header recs row
       inp.generations.val ≤ recorded.generations.val ∧ CachedContextOK recorded ∧
       (recorded.context = inp.context ∨ inp.generations.val < recorded.context.generation.val) ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
-      EnvOK recorded.t inp.env ctx rows ∧ arenaCell recorded.t.scope.nodes = arenaCell inp.t.scope.nodes ∧
+      EnvOK recorded.t inp.env ctx rows ∧ termCell recorded.t.scope = termCell inp.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK recorded.t inp.env ctx recorded.checks.native ∧
       HolderOK recorded.t inp.env recorded.checks.verdict_known recorded.checks.native ∧
       inductive.check_block_closed recorded (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs = ok (.Ok ()) ∧
@@ -332,14 +332,14 @@ def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe
 theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
     (h : StoreInvAt inp.t inp.env kn inp.checks)
     (shape : recorded = { inp with t := recorded.t, checks := { inp.checks with native := recorded.checks.native } })
-    (hn : arenaCell recorded.t.scope.nodes = arenaCell inp.t.scope.nodes)
+    (hn : termCell recorded.t.scope = termCell inp.t.scope)
     (hl : arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels)
     (hv : VerdictsOK recorded.t inp.env synthetic.Context.LIVE recorded.checks.native) :
     StoreInvAt recorded.t inp.env kn recorded.checks := by
   intro en ht he hc hk
   let src := { en with t := inp.t }
   obtain ⟨G, hs⟩ := h src rfl he hc hk
-  have hn' : arenaCell en.t.scope.nodes = arenaCell inp.t.scope.nodes := ht ▸ hn
+  have hn' : termCell en.t.scope = termCell inp.t.scope := ht ▸ hn
   have hl' : arenaCell en.t.u.levels = arenaCell inp.t.u.levels := ht ▸ hl
   have hw : engineWorld en = engineWorld src := by
     have hm : ∀ n, NativeMatch en.t en.env en.context n ↔ NativeMatch inp.t en.env en.context n :=

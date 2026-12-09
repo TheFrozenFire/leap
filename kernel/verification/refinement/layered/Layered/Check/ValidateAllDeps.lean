@@ -115,7 +115,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
-        (∀ r ∈ sliceRest iter, ∀ c, ConstReach (arenaCell input.t.scope.nodes) r.rhs c → Declared input c) ∧
+        (∀ r ∈ sliceRest iter, ∀ c, ConstReach (termCell input.t.scope) r.rhs c → Declared input c) ∧
         ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a input.t.scope.nodes →
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
           MarksBelow input (arenaLen a) → MarksBelow inp' (arenaLen a) := by
@@ -239,9 +239,9 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
             ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
         MarksBelow inp (arenaLen a) → MarksBelow res.2 (arenaLen a)) ∧
       ∀ n ∈ it.remaining, ∀ d, rows n = some d →
-        (∀ c, ConstReach (arenaCell inp.t.scope.nodes) d.ty c → Declared inp c) ∧
+        (∀ c, ConstReach (termCell inp.t.scope) d.ty c → Declared inp c) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
-          ConstReach (arenaCell inp.t.scope.nodes) r.rhs c → Declared inp c := by
+          ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c := by
   partial_induct inductive.validate_all_loop0
   intro loop ih it inp res h hok hrows hsok hlw hinst hdc
   obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -290,7 +290,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       p.1.views = inp.views ∧ p.1.recording_deps = input1.recording_deps ∧
       (input1.recording_deps = false → p.1.dep_graph = input1.dep_graph) ∧ p.2 = ⟨xs⟩ ∧
       (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
-        ConstReach (arenaCell inp.t.scope.nodes) r.rhs c → Declared inp c) ∧
+        ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c) ∧
       ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
         (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
@@ -372,9 +372,9 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
     ∀ n, SetMem used n → ∀ d, rows n = some d →
-      (∀ c, ConstReach (arenaCell inp.t.scope.nodes) d.ty c → Declared inp c) ∧
+      (∀ c, ConstReach (termCell inp.t.scope) d.ty c → Declared inp c) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
-        ConstReach (arenaCell inp.t.scope.nodes) r.rhs c → Declared inp c := by
+        ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c := by
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h

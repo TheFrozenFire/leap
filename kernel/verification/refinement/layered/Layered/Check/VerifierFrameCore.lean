@@ -61,13 +61,13 @@ theorem LoopPost.pre {rows Δ} {u v : native.Verifier} {res} (g : Step u v) (h :
   ⟨fun p hp => ⟨g.trans (h.1 p hp).1, (h.1 p hp).2⟩, fun w hw => ⟨g.trans (h.2 w hw).1, (h.2 w hw).2⟩⟩
 
 /-- A handle of the verifier's term store. -/
-def Live (v : native.Verifier) (x : U32) : Prop := x.val < arenaLen v.en.t.scope.nodes
+def Live (v : native.Verifier) (x : U32) : Prop := x.val < termLen v.en.t.scope
 
 theorem Live.lift {v w : native.Verifier} {x : U32} (h : Live v x) (g : Step v w) : Live w x :=
   Nat.lt_of_lt_of_le h (arenaLen_le_of_extends g.src.terms.nodesWF g.ext.1.terms.nodesWF g.ext.nodesExt)
 
 theorem Live.raw {v : native.Verifier} {x : U32} (base : TermsPrivExt v.en.t v.en.t) (h : Live v x) :
-    ∃ raw, RawTermDenotes (arenaCell v.en.t.scope.nodes) x raw :=
+    ∃ raw, RawTermDenotes (termCell v.en.t.scope) x raw :=
   base.1.terms.decodes x h
 
 /-- An environment whose rows the verifier's term store closes, as `EnvOK` for some context. -/
@@ -99,8 +99,8 @@ and covers both kinds of refusal: a false verdict, and a failure read back by `d
 def HoldsRefusalFrame (rows : U32 → Option env.Decl) : Prop :=
   ∀ {G Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32},
     VerifierState rows G Δ v.en →
-    ty.val < arenaLen v.en.t.scope.nodes → lhs.val < arenaLen v.en.t.scope.nodes →
-    rhs.val < arenaLen v.en.t.scope.nodes → (∀ p ∈ ctx.val, p.2.val < arenaLen v.en.t.scope.nodes) →
+    ty.val < termLen v.en.t.scope → lhs.val < termLen v.en.t.scope →
+    rhs.val < termLen v.en.t.scope → (∀ p ∈ ctx.val, p.2.val < termLen v.en.t.scope) →
     native.Verifier.holds v ctx ty lhs rhs = ok (none, w) →
     TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
       (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)

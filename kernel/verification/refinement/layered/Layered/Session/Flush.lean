@@ -20,7 +20,7 @@ namespace Layered.Session
 /-- New terms with every node and level cell of the input's terms and the same level-interner base keep the core. -/
 theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {t' : term.Terms}
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
-    (hinst : InstOK t') (hcN : ∀ i, arenaCell t'.scope.nodes i = arenaCell inp.t.scope.nodes i)
+    (hinst : InstOK t') (hcN : ∀ i, termCell t'.scope i = termCell inp.t.scope i)
     (hcL : ∀ i, arenaCell t'.u.levels i = arenaCell inp.t.u.levels i)
     (hmap : t'.u.map.base.flat = inp.t.u.map.base.flat) :
     InputCore { inp with t := t' } rows k := by
@@ -28,7 +28,7 @@ theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k 
     rw [← arenaVals_length hlw.mem, ← arenaVals_length hc.levels.mem,
       arenaVals_eq_of_cells hc.levels.mem hlw.mem hcL]
   have hcl : InputCellsLe inp { inp with t := t' } :=
-    ⟨fun i y hy => by change arenaCell t'.scope.nodes i = _; rw [hcN]; exact hy,
+    ⟨fun i y hy => by change termCell t'.scope i = _; rw [hcN]; exact hy,
       fun i y hy => by change arenaCell t'.u.levels i = _; rw [hcL]; exact hy, fun _ _ h => h,
       fun _ d hd => ⟨d, hd⟩⟩
   obtain ⟨-, -, -, -, u5, u6, u7, u8, u9⟩ := hc.unpacked
@@ -91,7 +91,7 @@ theorem settle_loop_terms (batch : Option parse.PendingBatch) :
       parse.Input.settle_batch_loop iter t b v batch seen earliest panic1 =
         Result.ok (t', b', v', seen', earliest', panic') →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      (∀ k, arenaCell t'.scope.nodes k = arenaCell t.scope.nodes k) ∧
+      (∀ k, termCell t'.scope k = termCell t.scope k) ∧
       (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
       t'.u.map.base.flat = t.u.map.base.flat ∧
       (∀ k, arenaCell t'.scope.meta k = arenaCell t.scope.meta k) := by
@@ -138,7 +138,7 @@ structure SettleFrame (a b : parse.Input) : Prop where
   store : StoreOK b.t.u.levels b.t.scope
   levels : LevelArenaWF b.t.u.levels
   inst : InstOK b.t
-  nodes : ∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k
+  nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
   levelCells : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
   map : b.t.u.map.base.flat = a.t.u.map.base.flat
   env : EnvAgrees b.env a.env
@@ -174,7 +174,7 @@ theorem InputCore.settle {a b : parse.Input} {rows : U32 → Option env.Decl} {k
 theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b : parse.Input}
     (hv : b.views = a.views) (hr : b.root = a.root) (hfp : b.fingerprints = a.fingerprints) (he : b.env = a.env)
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
-    (hcN : ∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k)
+    (hcN : ∀ k, termCell b.t.scope k = termCell a.t.scope k)
     (hcL : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k)
     (hm : b.t.u.map.base.flat = a.t.u.map.base.flat)
     (hcM : ∀ k, arenaCell b.t.scope.meta k = arenaCell a.t.scope.meta k) : SettleFrame a b :=

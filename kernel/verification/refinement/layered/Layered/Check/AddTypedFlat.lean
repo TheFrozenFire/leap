@@ -27,7 +27,7 @@ def BlockRows (rows R : U32 → Option env.Decl) (fresh : List U32) : Prop :=
 /-- A closed term of a store lies in every store extending it. -/
 theorem TermClosed.lt {t t' : term.Terms} {e : U32} (h : TermClosed t e)
     (hx : ArenaExtends t.scope.nodes t'.scope.nodes) (hw : InMemoryArenaWF t'.scope.nodes) :
-    e.val < arenaLen t'.scope.nodes := by
+    e.val < termLen t'.scope := by
   obtain ⟨raw, hr, -⟩ := h
   obtain ⟨x, hx0, -⟩ := rawDenotes_children hr
   exact arenaCell_some_lt hw (hx _ _ hx0)

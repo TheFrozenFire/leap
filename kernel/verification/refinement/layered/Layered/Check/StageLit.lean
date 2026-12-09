@@ -67,7 +67,7 @@ theorem rows_lit_of_declsClosed {t : term.Terms} {ev : env.Environment} {rows : 
     (hnat : g.nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev nm)
     (hstr : g.str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev nm) :
     ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-      RawTermDenotes (arenaCell t.scope.nodes) root raw → ¬ RawHasLit g raw := by
+      RawTermDenotes (termCell t.scope) root raw → ¬ RawHasLit g raw := by
   intro n d hd root hroot raw hraw hl
   have hlook : lookupDeclInMap ev.decls n = Result.ok (some d) := by rw [hr.map n, hd]
   obtain ⟨e, hb, hlit⟩ := RawTermDenotes.litNode hraw hl
@@ -81,7 +81,7 @@ theorem rows_lit_of_declsClosed {t : term.Terms} {ev : env.Environment} {rows : 
 theorem litWorld_engine_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {g : LitGate} (hE : EnvOK en.t en.env ctx rows)
     (hR : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-      RawTermDenotes (arenaCell en.t.scope.nodes) root raw → ¬ RawHasLit g raw) :
+      RawTermDenotes (termCell en.t.scope) root raw → ¬ RawHasLit g raw) :
     LitWorld (engineWorld en) g (fun _ => False) := by
   have hclosed : ∀ n d root, rows n = some d → root ∈ declRoots d → TermClosed en.t root →
       LitTerm (engineWorld en) g (fun _ => False) root := by
@@ -251,7 +251,7 @@ theorem stageGate_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : Nat 
 the block. -/
 theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : alloc.vec.Vec U32}
     {levels : List U32} {np : Nat} {ty : U32} {g : LitGate}
-    (hU : ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw →
+    (hU : ∀ raw, RawTermDenotes (termCell t.scope) ty raw →
       Uniform names.val levels np
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false)
@@ -264,7 +264,7 @@ theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : a
     (hstr : g.str = true →
       inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
         Result.ok true) :
-    ∀ rc, RawTermDenotes (arenaCell t'.scope.nodes) ty rc → ¬ RawHasLit g rc := by
+    ∀ rc, RawTermDenotes (termCell t'.scope) ty rc → ¬ RawHasLit g rc := by
   intro rc hrc hl
   obtain ⟨raw, hraw, -⟩ := hcl
   cases RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)

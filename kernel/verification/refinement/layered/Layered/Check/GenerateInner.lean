@@ -100,7 +100,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
+      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ pqs, List.Forall₂ (VarOK self.en.t.scope.nodes self.en.locals) params.val pqs →
       ∀ m, m ≤ params.val.length → values.val = params.val.take m →
       ck'.gadgets = self.gadgets ∧ ∃ G', QuotePost rows G Δ self.en ck'.en G' := by
@@ -119,7 +119,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
   have hdv : (alloc.vec.Vec.deref values).val = params.val.take m := by
     rw [← hvals]; simp [alloc.vec.Vec.deref]
   have hlen : values.val.length = m := by rw [hvals]; simp; omega
-  have hargs : List.Forall₂ (RawTermDenotes (arenaCell self.en.t.scope.nodes)) (alloc.vec.Vec.deref values).val
+  have hargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
       ((pqs.take m).map fun q => RawTerm.free q.1) := by
     rw [hdv]; exact varOK_args (forall₂_take' m hps)
   have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
@@ -194,7 +194,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
       inductive.check_ctor_param_domains_loop params iter ck np = ok out →
       ∀ ck', out = (.Ok (), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
-      (∀ c ∈ sliceRest iter, c.d.ty.val < arenaLen ck.en.t.scope.nodes) →
+      (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   partial_induct inductive.check_ctor_param_domains_loop
@@ -237,7 +237,7 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
     {params : Slice U32} {np : Usize}
     (h : inductive.check_ctor_param_domains ck ctors params np = ok (.Ok (), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
     ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   unfold inductive.check_ctor_param_domains at h
@@ -258,8 +258,8 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     {out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
       check.Checker × alloc.vec.Vec U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
-    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope.nodes ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.check_formers_and_domains ck inds ctors np params = ok out) :
@@ -280,7 +280,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
           ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = np.val + (inds.val[s]'hs).indices.val ∧
             FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
               (fun c => S c = false) (inds.val[s]'hs).d.ty np.val xs ul ∧
-            (∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+            (∀ k (hk : k < xs.length) xi, termCell out.2.1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by
@@ -329,7 +329,7 @@ def piDoms : RawTerm → List RawTerm
 occurrence of `names` certifies that no leading Π domain has one. -/
 theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
     ∀ ty, inductive.has_recursive_binder_loop names t ev ty = ok false → InMemoryArenaWF t.scope.nodes →
-      ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw → ∀ a ∈ piDoms raw,
+      ∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
         ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   partial_induct inductive.has_recursive_binder_loop
@@ -363,7 +363,7 @@ theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev
 /-- `inductive::has_recursive_ctor` loop (`inductive.rs:1179-1186`). -/
 theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
     ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = ok false → InMemoryArenaWF t.scope.nodes →
-      ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
+      ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
         ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   partial_induct inductive.has_recursive_ctor_loop
@@ -398,7 +398,7 @@ constructor, no leading Π domain of any constructor type has an occurrence of `
 theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : InMemoryArenaWF t.scope.nodes)
     (h : inductive.has_recursive_ctor t ev ctors names = ok false) :
-    ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
+    ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
       ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
   unfold inductive.has_recursive_ctor at h
@@ -921,7 +921,7 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
 /-- A field handle whose local's type is a proposition: it infers to a type whose weak head is
 `Prop`. -/
 def PropField (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (f : U32) : Prop :=
-  ∃ (i ft : U32) (o : Option U32) (τ : CVal), arenaCell en.t.scope.nodes f.val = some (.Free i) ∧
+  ∃ (i ft : U32) (o : Option U32) (τ : CVal), termCell en.t.scope f.val = some (.Free i) ∧
     en.locals.val[i.val]? = some (ft, o) ∧ Replays W T Δ (.infer .io CEnv.empty ft τ) ∧
     Replays W T Δ (.whnf τ (.sort .zero))
 
@@ -1071,9 +1071,9 @@ def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) 
     PeelRaw rc np rbP ∧ OpenedRun en.t.scope.nodes en.locals fields.val fqs ∧
     FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
     (∀ p ∈ pqs, ∀ q ∈ fqs, p.1.val < q.1.val) ∧
-    RawTermDenotes (arenaCell en.t.scope.nodes) ret (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0) ∧
+    RawTermDenotes (termCell en.t.scope) ret (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0) ∧
     ∀ f ∈ fields.val, (∃ args : small_args.Arguments, ArgsOK args ∧
-        List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) (argsVal args)
+        List.Forall₂ (RawTermDenotes (termCell en.t.scope)) (argsVal args)
           (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2 ∧ f ∈ argsVal args) ∨
       PropField W T Δ en f
 
@@ -1084,7 +1084,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     {params : Slice U32} {b : Bool}
     (h : inductive.has_unfixed_data_field ck c params = ok (.Ok b, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) c.d.ty rc)
+    {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (b = false → FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs) := by
@@ -1133,11 +1133,11 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
     {ctors : Slice inductive.Ctor} {params : Slice U32} {result : U32} {b : Bool}
     (h : inductive.eliminates_only_into_prop ck inds ctors params result = ok (.Ok b, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (b = false → term.Terms.positive ck.en.t result = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
-        (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) c0.d.ty rc ∧
+        (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
   unfold inductive.eliminates_only_into_prop at h
   obtain ⟨bp, hbp, h⟩ := bind_eq_ok h

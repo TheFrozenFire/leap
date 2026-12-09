@@ -55,7 +55,7 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
     {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = ok (.Ok decls, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
     (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)

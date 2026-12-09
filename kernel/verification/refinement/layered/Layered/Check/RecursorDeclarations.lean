@@ -158,12 +158,12 @@ checked locals in order. -/
 theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {n : Usize}
     {vs : alloc.vec.Vec U32} (h : inductive.binder_locals ck ty n = ok (.Ok vs, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (hty : ty.val < arenaLen ck.en.t.scope.nodes) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
+    (hty : ty.val < termLen ck.en.t.scope) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' qs, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val qs ∧
       (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
-      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ck'.gadgets ty qs e' ∧
+      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets ty qs e' ∧
         ∀ F, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F →
           RawScoped ck.en.t.scope.nodes ty F → TeleScoped F qs ∧
             RawScoped ck'.en.t.scope.nodes e' (addQs F qs) ∧
@@ -181,7 +181,7 @@ theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : 
     {params levels : Slice U32} {elim : U32} {infos : alloc.vec.Vec inductive.Info}
     (h : inductive.motive_infos ck inds params levels elim = ok (.Ok infos, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
     (hpl : ∀ q ∈ pqs, q.1.val < ck.en.locals.val.length)
     (hL : LocalsScoped ck.en.t.scope.nodes ck.en.locals.val (addQs (fun _ => False) pqs))
@@ -368,7 +368,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = ok (.Ok decls, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
     (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
@@ -384,7 +384,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       self.names = recnames ∧ self.universes = recps ∧ self.k = k ∧ inds.val[0]? = some i0 ∧
       List.Forall₂ (LvlEval (arenaCell ck'.en.t.u.levels)) self.levels.val (paramLevels recps.val) ∧
       pqs.length = i0.params.val ∧ List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) self.params.val pqs ∧
-      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ck'.gadgets i0.d.ty pqs e') ∧
+      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets i0.d.ty pqs e') ∧
       self.motives.val = infos.map (·.motive) ∧
       List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n pqs levels elim i info)
         inds.val infos ∧
@@ -440,7 +440,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hi0v : inds.val[0]? = some i0 := by
     have := Layered.Nbe.slice_index_usize_eq hi0
     simpa using this
-  have hty0 : i0.d.ty.val < arenaLen t.scope.nodes := by
+  have hty0 : i0.d.ty.val < termLen t.scope := by
     rw [hsT]; exact htys i0 (List.mem_of_getElem? hi0v)
   obtain ⟨G1, pqs, hq1, hm1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP⟩ :=
     binder_locals_ok hF hbl hinvT hoT hmeta hty0 (hgI.mono hqT.xN hqT.xL)
@@ -449,7 +449,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     rw [hsT]; exact hcls i hi
   obtain ⟨hTP, -, hLP⟩ := hpeelP.choose_spec.2 (fun _ => False) (fun _ h => h.elim) (fun _ _ _ _ h => h.elim)
     (hclsT i0 (List.mem_of_getElem? hi0v))
-  have htys1 : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck1.en.t.scope.nodes := fun i hi =>
+  have htys1 : ∀ i ∈ inds.val, i.d.ty.val < termLen ck1.en.t.scope := fun i hi =>
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.nodesWF hq1.outer.store.terms.nodesWF hq01.xN)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   obtain ⟨G2, qsM, hq2, hm2, hgI2, hst2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hF hmi hq1.inv hq1.outer hm1 htys1

@@ -74,7 +74,7 @@ theorem SessionReach.node {fullInd : Bool} {p : RustPrefix} {iid : InputId} {e :
   have hRpre := ReachAll.frame (fullInd := fullInd) hR.input hF
   obtain ⟨d, hd⟩ := hRpre iid ij inp hij hpre
   have handles : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels)
-      (arenaLen inp.t.scope.nodes) e := by
+      (termLen inp.t.scope) e := by
     obtain ⟨inp0, h0, hl⟩ := hlive
     rw [hpre] at h0
     cases h0

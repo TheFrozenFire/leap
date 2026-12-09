@@ -219,8 +219,8 @@ theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind 
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
-      ∃ T, RawTermDenotes (arenaCell input.t.scope.nodes) row.ty T)
-    {T : RawTerm} (type : RawTermDenotes (arenaCell input.t.scope.nodes) d.ty T) :
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
     ArenaExtends input.t.scope.nodes output.t.scope.nodes ∧ StoreOK output.t.u.levels output.t.scope ∧
       LevelArenaWF output.t.u.levels ∧ InstOK output.t := by
   obtain ⟨start, s, ps, base, stage, checked, l, -, -, -, -, -, store6, levels6, inst6, nodes6, -, -, sorted, hout⟩ :=
@@ -232,7 +232,7 @@ theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind 
 /-! ### Marks across a growing store -/
 
 theorem DepClosed.present {a : parse.Input} (h : DepClosed a) {u : U32} (hm : DepMarked a u) :
-    ∃ x, arenaCell a.t.scope.nodes u.val = some x := by
+    ∃ x, termCell a.t.scope u.val = some x := by
   unfold DepClosed at h
   unfold DepMarked at hm
   cases hr : a.recording_deps
@@ -269,10 +269,10 @@ theorem LiteralAdmission.grow_cells {a b : parse.Input} (hok : StoreOK a.t.u.lev
   obtain ⟨raw, hraw⟩ := hok.terms.decodes u (arenaCell_some_lt hok.terms.nodesWF hy)
   obtain ⟨e, below, needs⟩ := hl
   obtain ⟨below', x, hx'⟩ := nodeBelow_back hx hraw below
-  have hcell : ∀ z, arenaCell b.t.scope.nodes e.val = some z → arenaCell a.t.scope.nodes e.val = some z :=
+  have hcell : ∀ z, termCell b.t.scope e.val = some z → termCell a.t.scope e.val = some z :=
     fun z hz => by rw [hx' , Option.some.inj ((hx _ _ hx').symm.trans hz)]
-  have needs' : ((∃ k, arenaCell a.t.scope.nodes e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
-      ((∃ s, arenaCell a.t.scope.nodes e.val = some (.Str s)) ∧ nm ∈ strLitNames) := by
+  have needs' : ((∃ k, termCell a.t.scope e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
+      ((∃ s, termCell a.t.scope e.val = some (.Str s)) ∧ nm ∈ strLitNames) := by
     rcases needs with ⟨⟨k, cell⟩, mem⟩ | ⟨⟨s, cell⟩, mem⟩
     · exact .inl ⟨⟨k, hcell _ cell⟩, mem⟩
     · exact .inr ⟨⟨s, hcell _ cell⟩, mem⟩

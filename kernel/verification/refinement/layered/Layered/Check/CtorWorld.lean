@@ -126,13 +126,13 @@ theorem ctorWorld_masked {e₀ e₁ : nbe.Engine} {rows rows₁ : U32 → Option
     (hKn : KnownClean (engineWorld e₀) S) (hStr : StringKnownClean (engineWorld e₀) S)
     (hkm : GenKnownMatch (engineWorld e₀) g)
     (hL : WorldAgreesC (maskWorld (engineWorld e₀) S) g (fun c => S c = false) L)
-    (hLnd : L.nodes = arenaCell e₀.t.scope.nodes) (hLsrc : L.srcLevels = arenaCell e₀.t.u.levels)
+    (hLnd : L.nodes = termCell e₀.t.scope) (hLsrc : L.srcLevels = arenaCell e₀.t.u.levels)
     (hAuthBack : ∀ m occ, L.B.resolve m = some occ → (engineWorld e₁).authorized m →
       (engineWorld e₀).authorized m) :
     WorldSubClosed (maskWorld (engineWorld e₁) S) (engineWorld e₁) S ∧ KnownClean (engineWorld e₁) S ∧
       StringKnownClean (engineWorld e₁) S ∧ GenKnownMatch (engineWorld e₁) g ∧
       WorldAgreesC (maskWorld (engineWorld e₁) S) g (fun c => S c = false)
-        (LogicalWorld.mk L.ζ L.E L.hE L.pre L.B (arenaCell e₁.t.scope.nodes) (arenaCell e₁.t.u.levels)
+        (LogicalWorld.mk L.ζ L.E L.hE L.pre L.B (termCell e₁.t.scope) (arenaCell e₁.t.u.levels)
           L.ps L.hnodup L.unsafe_ L.partial_) := by
   have hDeclClean : ∀ n, S n = false → (engineWorld e₁).decl n = (engineWorld e₀).decl n :=
     fun n => (maskWorld_decl_eq_of_rows hE₀ hE₁ hrows hFresh n).1
@@ -146,7 +146,7 @@ theorem ctorWorld_masked {e₀ e₁ : nbe.Engine} {rows rows₁ : U32 → Option
     (fun n d m hd hsn he => hClosed n d m (by rw [← hDeclClean n hsn]; exact hd) hsn
       (cRowEdge_back_engine hE₀ hxN (hDeclClean n hsn) he)) hKn₁ hStr₁
   have hNatOp : (engineWorld e₁).natOp = (engineWorld e₀).natOp := engineWorld_natOp_of_names hnames
-  refine ⟨hFr.1, hKn₁, hStr₁, hkm₁, worldAgreesC_retarget hL (arenaCell e₁.t.scope.nodes)
+  refine ⟨hFr.1, hKn₁, hStr₁, hkm₁, worldAgreesC_retarget hL (termCell e₁.t.scope)
     (arenaCell e₁.t.u.levels) L.ps L.hnodup L.unsafe_ L.partial_
     (fun e nd h => hxN e nd (by rw [← hLnd]; exact h)) (fun l v h => hxL l v (by rw [← hLsrc]; exact h))
     (fun n d _ hd _ => by rw [← hDeclEq n]; exact hd)

@@ -141,7 +141,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
       inductive.uniform_loop it t ev e np depth seen f args n us s sl = ok r → r = .Ok () →
       it.iter.slice = sl → it.count.val = it.iter.i →
       ∀ j (hj : j < sl.val.length), it.iter.i ≤ j → j < depth.val ∧
-        ∃ b : U32, b.val = depth.val - 1 - j ∧ arenaCell t.scope.nodes (sl.val[j]).val = some (.Bound b) := by
+        ∃ b : U32, b.val = depth.val - 1 - j ∧ termCell t.scope (sl.val[j]).val = some (.Bound b) := by
   partial_induct inductive.uniform_loop
   intro loop ih it r h hr hsl hcnt j hj hij
   beta_reduce at h
@@ -281,23 +281,23 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
     ∀ (e depth : U32) (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher
         alloc.alloc.Global) res,
       inductive.uniform t ev e names levels np depth seen = ok res → res.1 = .Ok () →
-      ∀ (raw : RawTerm) (S : List (U32 × U32)), RawTermDenotes (arenaCell t.scope.nodes) e raw →
-      SeenOK (arenaCell t.scope.nodes) (Uniform names.val levels.val np.val
+      ∀ (raw : RawTerm) (S : List (U32 × U32)), RawTermDenotes (termCell t.scope) e raw →
+      SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)) seen S →
-      (∀ k ∈ S, ∀ r, RawTermDenotes (arenaCell t.scope.nodes) k.1 r → sizeOf raw < sizeOf r) →
+      (∀ k ∈ S, ∀ r, RawTermDenotes (termCell t.scope) k.1 r → sizeOf raw < sizeOf r) →
       depth.val ≤ (stackIds S).card →
       Uniform names.val levels.val np.val
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
         depth.val raw ∧
-      SeenOK (arenaCell t.scope.nodes) (Uniform names.val levels.val np.val
+      SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)) res.2 S := by
   partial_induct inductive.uniform
   intro loop ih e depth seen res h hres raw S hr hseen hS hdepth
   have hpushed := stackIds_push (d := depth) (stackId_absent hr hS)
-  have childDepth : ∀ {i child}, RawTermDenotes (arenaCell t.scope.nodes) i child →
+  have childDepth : ∀ {i child}, RawTermDenotes (termCell t.scope) i child →
       sizeOf child < sizeOf raw → depth.val + 1 < 2 ^ 32 := by
     intro i child hchild hsize
     have room := stackIds_lt (stackId_absent hchild (stack_push (d := depth) hr hS hsize))
@@ -308,7 +308,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
   simp only [Aeneas.Std.uncurry_apply_pair] at h
   split at h
   · rename_i hb
-    have hnew : SeenOK (arenaCell t.scope.nodes) (Uniform names.val levels.val np.val
+    have hnew : SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false))
         seen1 ((e, depth) :: S) := seenOK_insert hseen hmem
@@ -432,7 +432,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
     cases ne with
     | App a b1 =>
       obtain ⟨ra, rb, rfl, hra, hrb⟩ : ∃ ra rb, raw = .app ra rb ∧
-          RawTermDenotes (arenaCell t.scope.nodes) a ra ∧ RawTermDenotes (arenaCell t.scope.nodes) b1 rb := by
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
         cases hr with
         | app hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
         | _ => rename_i hc; rw [hce] at hc; cases hc
@@ -456,7 +456,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       exact ⟨hp, seenOK_close kb hr hp⟩
     | Lam a b1 =>
       obtain ⟨ra, rb, hraw, hra, hrb⟩ : ∃ ra rb, raw = .lam ra rb ∧
-          RawTermDenotes (arenaCell t.scope.nodes) a ra ∧ RawTermDenotes (arenaCell t.scope.nodes) b1 rb := by
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
         cases hr with
         | lam hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
         | _ => rename_i hc; rw [hce] at hc; cases hc
@@ -485,7 +485,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       exact ⟨hp, seenOK_close kb hr hp⟩
     | Pi a b1 =>
       obtain ⟨ra, rb, hraw, hra, hrb⟩ : ∃ ra rb, raw = .pi ra rb ∧
-          RawTermDenotes (arenaCell t.scope.nodes) a ra ∧ RawTermDenotes (arenaCell t.scope.nodes) b1 rb := by
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
         cases hr with
         | pi hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
         | _ => rename_i hc; rw [hce] at hc; cases hc
@@ -565,8 +565,8 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       exact ⟨hp, seenOK_close hnew hr hp⟩
     | Let a b1 c =>
       obtain ⟨ra, rb, rc, rfl, hra, hrb, hrc⟩ : ∃ ra rb rc, raw = .letE ra rb rc ∧
-          RawTermDenotes (arenaCell t.scope.nodes) a ra ∧ RawTermDenotes (arenaCell t.scope.nodes) b1 rb ∧
-          RawTermDenotes (arenaCell t.scope.nodes) c rc := by
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb ∧
+          RawTermDenotes (termCell t.scope) c rc := by
         cases hr with
         | letE hc h1 h2 h3 => rw [hce] at hc; cases hc; exact ⟨_, _, _, rfl, h1, h2, h3⟩
         | _ => rename_i hc; rw [hce] at hc; cases hc
@@ -599,7 +599,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       have hp := Uniform.letE ua ub uc
       exact ⟨hp, seenOK_close kc hr hp⟩
     | Proj n2 i2 a =>
-      obtain ⟨ra, rfl, hra⟩ : ∃ ra, raw = .proj n2 i2 ra ∧ RawTermDenotes (arenaCell t.scope.nodes) a ra := by
+      obtain ⟨ra, rfl, hra⟩ : ∃ ra, raw = .proj n2 i2 ra ∧ RawTermDenotes (termCell t.scope) a ra := by
         cases hr with
         | proj hc h1 => rw [hce] at hc; cases hc; exact ⟨_, rfl, h1⟩
         | _ => rename_i hc; rw [hce] at hc; cases hc
@@ -683,14 +683,14 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
       (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       inductive.check_ctor_params_loop ps names levels iter inp np unsafe_ seen = ok r → r = .Ok () →
-      SeenOK (arenaCell inp.t.scope.nodes) (Uniform names.val levels.val np.val
+      SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
           = ok false)
         (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
           names = ok false)) seen [] →
-      (∀ c ∈ iter.slice.val.drop iter.i, ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) c.d.ty raw) →
+      (∀ c ∈ iter.slice.val.drop iter.i, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw) →
       ∀ c ∈ iter.slice.val.drop iter.i, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧
-        ∀ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw →
           Uniform names.val levels.val np.val
             (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
               names = ok false)
@@ -729,7 +729,7 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
     have hparams : (iter.slice[iter.i]'hlt).d.params.val = ps.val := by
       have := (vec_ne_u32 hb).not.mp (by simpa using hbf)
       simpa using this
-    have hfacts : ∀ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) (iter.slice[iter.i]'hlt).d.ty raw →
+    have hfacts : ∀ raw, RawTermDenotes (termCell inp.t.scope) (iter.slice[iter.i]'hlt).d.ty raw →
         Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             names = ok false)
@@ -745,7 +745,7 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
       have h2 : (iter.slice[iter.i]'hlt).params = np :=
         UScalar.eq_of_val_eq (by simpa using hnpe)
       exact ⟨h1, hparams, h2, hfacts⟩
-    · have hseen1' : SeenOK (arenaCell inp.t.scope.nodes) (Uniform names.val levels.val np.val
+    · have hseen1' : SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             names = ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
@@ -763,10 +763,10 @@ has the block's safety, universe parameters and parameter count, and its written
 the block's types. -/
 theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Ctor} {ps names levels : Slice U32}
     {np : Usize} {unsafe_ : Bool} (hw : InMemoryArenaWF inp.t.scope.nodes) (hnp : np.val < 2 ^ 32)
-    (hdec : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) c.d.ty raw)
+    (hdec : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw)
     (h : inductive.check_ctor_params inp ctors ps np names levels unsafe_ = ok (.Ok ())) :
     ∀ c ∈ ctors.val, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧
-      ∀ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) c.d.ty raw →
+      ∀ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw →
         Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             names = ok false)
@@ -782,7 +782,7 @@ theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Cto
     all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
   cases Result.ok_injective hit
-  have hempty : SeenOK (arenaCell inp.t.scope.nodes) (Uniform names.val levels.val np.val
+  have hempty : SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
       (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
         = ok false)
       (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)

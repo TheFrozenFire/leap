@@ -93,8 +93,8 @@ def RowView.toInfo (r : RowView U32) : InfoView := ⟨r.params, r.ty, r.kind, r.
 
 /-- The cells a check reads. -/
 noncomputable def captureCheck (t : term.Terms) (ev : env.Environment) : CapturedArenas :=
-  ⟨arenaLen ev.name_keys, arenaLen t.u.levels, arenaLen t.scope.nodes,
-    arenaCell ev.name_keys, arenaCell t.u.levels, arenaCell t.scope.nodes⟩
+  ⟨arenaLen ev.name_keys, arenaLen t.u.levels, termLen t.scope,
+    arenaCell ev.name_keys, arenaCell t.u.levels, termCell t.scope⟩
 
 /-- A check of a physical world against a cut: the cut's rows are the physical rows at their names, the check reaches only the cut's safe rows, and the context's spellings name the cut's rows. -/
 structure Ready (h : Cut U32) (a : CapturedArenas) (Wp : Layered.Nbe.World) (g : GenContextC) (K : U32 → Prop) :

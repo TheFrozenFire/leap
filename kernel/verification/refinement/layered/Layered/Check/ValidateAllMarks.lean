@@ -17,7 +17,7 @@ namespace Layered.Check
 
 /-- A root the table in use marks, or a leaf with no constant, child or literal. -/
 def RootMarked (a : parse.Input) (r : U32) : Prop :=
-  DepMarked a r ∨ QuietLeaf (arenaCell a.t.scope.nodes) r
+  DepMarked a r ∨ QuietLeaf (termCell a.t.scope) r
 
 private theorem owner_index' {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok x) :
@@ -35,9 +35,9 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out)
     (hok : out.1 = .Ok ()) (hwf : InMemoryArenaWF self.t.scope.nodes) (ht : self.t = s0.t) :
     (∀ u, Marked self.dep_graph.owner u → Marked out.2.1.dep_graph.owner u) ∧
-      ((Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (arenaCell s0.t.scope.nodes) root) →
-        Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (arenaCell s0.t.scope.nodes) root) := by
-  let nodes := arenaCell s0.t.scope.nodes
+      ((Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (termCell s0.t.scope) root) →
+        Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (termCell s0.t.scope) root) := by
+  let nodes := termCell s0.t.scope
   let P := fun (a : parse.Input) (xs : List U32) => a.t = s0.t →
     (∀ u, Marked a.dep_graph.owner u → Marked out.2.1.dep_graph.owner u) ∧
       ((Marked a.dep_graph.owner root ∨ root ∈ xs ∨ QuietLeaf nodes root) →
@@ -47,7 +47,7 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
     subst eq
     exact ⟨fun _ hu => hu, fun rt => rt.elim .inl (fun h => h.elim (fun h => absurd h List.not_mem_nil) .inr)⟩
   · intro a b tail next e ht' _ _ _ _ hst ih hta
-    have hcellA : arenaCell a.t.scope.nodes = nodes := by rw [hta]
+    have hcellA : termCell a.t.scope = nodes := by rw [hta]
     obtain ⟨mono, rootIh⟩ := ih (ht'.trans hta)
     rcases hst with ⟨hown, hnext, hee⟩ | ⟨v, hv, hlen, hset, x, hx, -, hnext⟩
     · refine ⟨fun u hu => mono u (by rw [hown]; exact hu), fun rt => rootIh ?_⟩
@@ -76,7 +76,7 @@ theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : ow
     (hwf : InMemoryArenaWF self.t.scope.nodes)
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
     (∀ u, Marked self.dep_graph.owner u → Marked self'.dep_graph.owner u) ∧
-      (Marked self'.dep_graph.owner root ∨ QuietLeaf (arenaCell self.t.scope.nodes) root) := by
+      (Marked self'.dep_graph.owner root ∨ QuietLeaf (termCell self.t.scope) root) := by
   unfold parse.Input.check_dependencies_for at h
   obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
@@ -103,14 +103,14 @@ theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : ow
   have fast : ∀ (x : parse.Input), s1 = .inr (.Ok (), x) → (∀ u, Marked x.dep_graph.owner u ↔ Marked v u) →
       rp ≠ core.num.U32.MAX →
       (∀ u, Marked self.dep_graph.owner u → Marked self'.dep_graph.owner u) ∧
-        (Marked self'.dep_graph.owner root ∨ QuietLeaf (arenaCell self.t.scope.nodes) root) := by
+        (Marked self'.dep_graph.owner root ∨ QuietLeaf (termCell self.t.scope) root) := by
     intro x he hm hne
     subst he
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
     exact ⟨fun u hu => (hm u).mpr ((hmv u).mpr hu), .inl ((hm root).mpr ⟨rp, hrp', hne⟩)⟩
   have slow : s1 = .inl () →
       (∀ u, Marked self.dep_graph.owner u → Marked self'.dep_graph.owner u) ∧
-        (Marked self'.dep_graph.owner root ∨ QuietLeaf (arenaCell self.t.scope.nodes) root) := by
+        (Marked self'.dep_graph.owner root ∨ QuietLeaf (termCell self.t.scope) root) := by
     intro he
     subst he
     obtain ⟨⟨tk, v1⟩, -, hk⟩ := bind_eq_ok hk
@@ -191,7 +191,7 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : InMemoryArenaWF a.t.sco
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, DepMarked a u → DepMarked b u) ∧ RootMarked b root := by
   obtain ⟨ht, -, -, hr, -, -, -⟩ := dep_ok wf hdc call
-  have hq : QuietLeaf (arenaCell a.t.scope.nodes) root → RootMarked b root := fun h => .inr (by rw [ht]; exact h)
+  have hq : QuietLeaf (termCell a.t.scope) root → RootMarked b root := fun h => .inr (by rw [ht]; exact h)
   cases hra : a.recording_deps with
   | false =>
     obtain ⟨mono, atRoot⟩ := plain_dep_marks hra wf call

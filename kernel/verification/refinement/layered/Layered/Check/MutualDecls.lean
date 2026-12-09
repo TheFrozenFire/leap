@@ -20,10 +20,10 @@ namespace Layered.Check
 /-- What the walks of `mutual_definitions` establish of a member: its type names declared constants, its value
 declared constants or names in scope, and the literals of both have their support spelled. -/
 def MemberRoots (inp : parse.Input) (scope : List (U32 × Usize)) (q : env.Decl × U32) : Prop :=
-  (∀ n, ConstReach (arenaCell inp.t.scope.nodes) q.1.ty n → Declared inp n) ∧
-  (∀ n, ConstReach (arenaCell inp.t.scope.nodes) q.2 n → Declared inp n ∨ ∃ p ∈ scope, p.1 = n) ∧
-  (∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) q.1.ty nm → Spelled inp.env nm) ∧
-  (∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) q.2 nm → Spelled inp.env nm)
+  (∀ n, ConstReach (termCell inp.t.scope) q.1.ty n → Declared inp n) ∧
+  (∀ n, ConstReach (termCell inp.t.scope) q.2 n → Declared inp n ∨ ∃ p ∈ scope, p.1 = n) ∧
+  (∀ nm, LiteralAt (termCell inp.t.scope) q.1.ty nm → Spelled inp.env nm) ∧
+  (∀ nm, LiteralAt (termCell inp.t.scope) q.2 nm → Spelled inp.env nm)
 
 private theorem call_of_map_err {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
     {x : Result (core.result.Result T E × parse.Input)} {r : core.result.Result T E} {s : parse.Input} {f : O} {v : T}
@@ -156,19 +156,19 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
       refine ⟨fun q hq => ?_, selfE, hscE, hspE, iter2, hi2, hl2'⟩
       rcases List.mem_cons.mp hq with rfl | hq
       · refine ⟨fun n hn => ?_, fun n hn => ?_, fun nm hl => ?_, fun nm hl => ?_⟩
-        · have hn' : ConstReach (arenaCell self.t.scope.nodes) d.ty n := ht ▸ hn
+        · have hn' : ConstReach (termCell self.t.scope) d.ty n := ht ▸ hn
           rcases hr1 n hn' with hd | ⟨p, hp, -⟩
           · exact (declared_congr hvw he).mp hd
           · rw [hsc0] at hp
             cases hp
-        · have hn' : ConstReach (arenaCell self.t.scope.nodes) value n := ht ▸ hn
+        · have hn' : ConstReach (termCell self.t.scope) value n := ht ▸ hn
           rcases hr2 n hn' with hd | ⟨p, hp, hpn⟩
           · exact .inl ((declared_congr hvw he).mp hd)
           · rw [hsc1] at hp
             exact .inr ⟨p, hp, hpn⟩
-        · have hl' : LiteralAt (arenaCell self.t.scope.nodes) d.ty nm := ht ▸ hl
+        · have hl' : LiteralAt (termCell self.t.scope) d.ty nm := ht ▸ hl
           exact he ▸ hl1 nm hl'
-        · have hl' : LiteralAt (arenaCell self.t.scope.nodes) value nm := ht ▸ hl
+        · have hl' : LiteralAt (termCell self.t.scope) value nm := ht ▸ hl
           exact he ▸ (hl2 nm hl' : Spelled self.env nm)
       · exact hroots q (by rw [hrest, hsl]; exact hq)
     · exact absurd rfl (hnot y)

@@ -65,7 +65,7 @@ theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
     (hrec : self.recording_deps = true) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
-      ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+      ∀ n, ConstReach (termCell self.t.scope) root n → Declared self n := by
   unfold DepClosed at hdc
   simp only [hrec, ↓reduceIte] at hdc
   obtain ⟨h1, h2, h3, h0, h4, h5, -⟩ := dep_for_ok hid hwf hdc.1 h
@@ -80,8 +80,8 @@ theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Optio
     (hsafe : d.unsafe_ = false) (hpart : d.«partial» = false)
     (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    (∀ n, ConstReach (arenaCell inp.t.scope.nodes) d.ty n → Declared inp n) ∧
-      ∀ v, value = some v → ∀ n, ConstReach (arenaCell inp.t.scope.nodes) v n → Declared inp n := by
+    (∀ n, ConstReach (termCell inp.t.scope) d.ty n → Declared inp n) ∧
+      ∀ v, value = some v → ∀ n, ConstReach (termCell inp.t.scope) v n → Declared inp n := by
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
   cases r0

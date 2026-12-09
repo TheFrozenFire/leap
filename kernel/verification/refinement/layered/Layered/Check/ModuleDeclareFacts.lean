@@ -1414,8 +1414,8 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
-      ∃ T, RawTermDenotes (arenaCell input.t.scope.nodes) row.ty T)
-    {T : RawTerm} (hT : RawTermDenotes (arenaCell input.t.scope.nodes) d.ty T)
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (hT : RawTermDenotes (termCell input.t.scope) d.ty T)
     (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
     (∃ u v, T = quotSigRaw kind quot mk eq u v) ∧
     (kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq)) ∧
@@ -1577,7 +1577,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     cases done
     cases Result.ok_injective guardEq
     have inRows key row (found : env.Environment.get input.env key = Result.ok (.Ok row)) :
-        ∃ T', RawTermDenotes (arenaCell t1.scope.nodes) row.ty T' := by
+        ∃ T', RawTermDenotes (termCell t1.scope) row.ty T' := by
       rw [scope1]
       exact rows key row found
     have hEqRes : StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
@@ -1608,7 +1608,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
   | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
   | Ok _ =>
   have hckt : base.en.t = t2 := checker_new_terms baseAt
-  have hTck : RawTermDenotes (arenaCell base.en.t.scope.nodes) d.ty T := by
+  have hTck : RawTermDenotes (termCell base.en.t.scope) d.ty T := by
     rw [hckt]
     exact hT.mono nodes2
   obtain ⟨hTsig, _⟩ := check_quotient_type_sig (hckt ▸ store2) hTck checkedAt

@@ -24,8 +24,8 @@ theorem DeclsClosed.install_plain {a b t d rows declName}
     (h : DeclsClosed t a) (env : EnvRows a rows) (out : EnvRows b (Function.update rows declName (some d)))
     (fresh : rows declName = none) (map : b.name_map = a.name_map) (keys : b.name_keys = a.name_keys)
     (partial_ : d.«partial» = false) (plain : plainKind d.kind)
-    (consts : ∀ root ∈ declRoots d, ∀ n, ConstReach (arenaCell t.scope.nodes) root n → ∃ x, rows n = some x)
-    (literals : ∀ root ∈ declRoots d, ∀ nm, LiteralAt (arenaCell t.scope.nodes) root nm → Spelled a nm) :
+    (consts : ∀ root ∈ declRoots d, ∀ n, ConstReach (termCell t.scope) root n → ∃ x, rows n = some x)
+    (literals : ∀ root ∈ declRoots d, ∀ nm, LiteralAt (termCell t.scope) root nm → Spelled a nm) :
     DeclsClosed t b := by
   have keep {n x} (hw : rows n = some x) : lookupDeclInMap b.decls n = Result.ok (some x) := by
     have ne : n ≠ declName := by rintro rfl; rw [fresh] at hw; cases hw

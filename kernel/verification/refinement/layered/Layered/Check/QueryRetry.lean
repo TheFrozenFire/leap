@@ -44,7 +44,7 @@ theorem weak_head_frameIn {v : nbe.V} {r : core.result.Result nbe.V (error_ast.E
 theorem read_back_frameIn {v : nbe.V} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (inv : Inv (worldIn A en) G Δ en) (outer : OuterOKIn A rows en) (hv : ValAt G Δ (EngineRd en) en.d v)
     (call : nbe.Engine.read_back en v = Result.ok (r, out)) :
-    ∃ G', ReadbackPostIn A rows G Δ en out G' ∧ ∀ x, r = .Ok x → x.val < arenaLen out.t.scope.nodes := by
+    ∃ G', ReadbackPostIn A rows G Δ en out G' ∧ ∀ x, r = .Ok x → x.val < termLen out.t.scope := by
   unfold nbe.Engine.read_back at call
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨G1, pre, hout, hf⟩ := quote_valIn inv outer hv run
@@ -71,10 +71,10 @@ theorem infer_term_frameIn {e : U32} {chk : Bool} {r : core.result.Result nbe.V 
 /-! ### The checker's operations -/
 
 theorem reduce_frameIn {ck ck' : check.Checker} {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (inv : Inv (worldIn A ck.en) G Δ ck.en) (outer : OuterOKIn A rows ck.en) (he : e.val < arenaLen ck.en.t.scope.nodes)
+    (inv : Inv (worldIn A ck.en) G Δ ck.en) (outer : OuterOKIn A rows ck.en) (he : e.val < termLen ck.en.t.scope)
     (call : check.Checker.reduce ck e = Result.ok (r, ck')) :
     ∃ G', ReadbackPostIn A rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      ∀ x, r = .Ok x → x.val < arenaLen ck'.en.t.scope.nodes := by
+      ∀ x, r = .Ok x → x.val < termLen ck'.en.t.scope := by
   unfold check.Checker.reduce at call
   obtain ⟨b, -, call⟩ := bind_eq_ok call
   split at call
@@ -104,7 +104,7 @@ theorem infer_frameIn {ck ck' : check.Checker} {e : U32} {chk : Bool}
     (inv : Inv (worldIn A ck.en) G Δ ck.en) (outer : OuterOKIn A rows ck.en)
     (call : check.Checker.infer ck e chk = Result.ok (r, ck')) :
     ∃ G', ReadbackPostIn A rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      ∀ x, r = .Ok x → x.val < arenaLen ck'.en.t.scope.nodes := by
+      ∀ x, r = .Ok x → x.val < termLen ck'.en.t.scope := by
   unfold check.Checker.infer at call
   obtain ⟨⟨r1, en1⟩, h1, call⟩ := bind_eq_ok call
   obtain ⟨G1, p1, v1⟩ := infer_term_frameIn inv outer h1
@@ -410,20 +410,20 @@ opened locals is a checker step. -/
 theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U32}
     {n : Usize} {ls bs : alloc.vec.Vec U32} {ta : RawTerm}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (hloc : ck.en.locals.val = []) (hta : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e ta)
+    (hloc : ck.en.locals.val = []) (hta : RawTermDenotes (termCell ck.en.t.scope) e ta)
     (hrun : OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs) :
     ∃ r, bs.val = [r] ∧ QuotePost rows G Δ ck.en ck1.en G ∧ ck1.en.«meta».val = [] ∧
-      r.val < arenaLen ck1.en.t.scope.nodes ∧
+      r.val < termLen ck1.en.t.scope ∧
       ∀ {G2 : Ghost} {ck2 ck3 : check.Checker} {w0 w : U32} {lam : Bool},
         QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → ck2.en.«meta» = ck1.en.«meta» →
-        w0.val < arenaLen ck2.en.t.scope.nodes → ls.val ≠ [] →
+        w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
         check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 lam = Result.ok (w, ck3) →
         QuotePost rows G2 Δ ck2.en ck3.en G2 := by
   cases hrun with
   | @cons _ _ _ _ _ _ q1 c1 ls' bodyA r1 t1 bs' _ _ _ hsA hsubA hpushA _ hrun2 =>
   cases hrun2 with
   | nil =>
-  have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
+  have hnil : List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) (alloc.vec.Vec.new U32).val
       ([] : List RawTerm) := .nil
   have hne0 : (alloc.vec.Vec.new U32).val ≠ [] → ck.en.locals.val ≠ [] := fun h => absurd rfl h
   obtain ⟨hpA, hmA, -, hneA, tbA, fsA, htbA, hfsA⟩ := openSteps_post hF hsA hinv ho hmeta hta hnil hne0
@@ -477,7 +477,7 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
     {q : parse.query.Query} {n : Usize} {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {op : U32} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) (hloc : ck.en.locals.val = []) (hw : ck.en.wanted = none)
-    (hops : ∀ x ∈ queryOperands q, x.val < arenaLen ck.en.t.scope.nodes)
+    (hops : ∀ x ∈ queryOperands q, x.val < termLen ck.en.t.scope)
     (h : parse.query.answer ck q n = Result.ok (r, ck')) (hw' : ck'.en.wanted = some op) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   unfold parse.query.answer at h
@@ -532,7 +532,7 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
       obtain rfl : r1 = i2 := by simpa using e2
       obtain ⟨⟨r3, c3⟩, hstep, h4⟩ := bind_eq_ok h3
       have hframe : ∃ G2, ReadbackPostIn true rows G Δ c2.en c3.en G2 ∧
-          ∀ x, r3 = .Ok x → x.val < arenaLen c3.en.t.scope.nodes := by
+          ∀ x, r3 = .Ok x → x.val < termLen c3.en.t.scope := by
         first
           | exact (reduce_frameIn (A := true) hp1.inv (hp1.outer.toIn true) hr1 hstep).imp fun _ h => ⟨h.1, h.2.2⟩
           | exact (infer_frameIn (A := true) hp1.inv (hp1.outer.toIn true) hstep).imp fun _ h => ⟨h.1, h.2.2⟩
@@ -566,7 +566,7 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
 
 /-- An authorization that keeps the cells keeps the world read off the terms. -/
 theorem staticWorld_of_cells {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
-    (hn : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) (hl : arenaCell t'.u.levels = arenaCell t.u.levels) :
+    (hn : termCell t'.scope = termCell t.scope) (hl : arenaCell t'.u.levels = arenaCell t.u.levels) :
     staticWorld t' ev ctx kn = staticWorld t ev ctx kn := by
   have hm : ∀ n, NativeMatch t' ev ctx n ↔ NativeMatch t ev ctx n := fun n =>
     ⟨NativeMatch.of_equal_cells hn.symm hl.symm, NativeMatch.of_equal_cells hn hl⟩
@@ -603,7 +603,7 @@ theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR 
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)} {op : U32} {b : Bool}
     {hm : NativeVerdicts}
     (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) (hR : KnownResolutions ev synthetic.Context.LIVE kn)
-    (st : QueryState rows ev kn t s) (hops : ∀ x ∈ queryOperands q, x.val < arenaLen t.scope.nodes)
+    (st : QueryState rows ev kn t s) (hops : ∀ x ∈ queryOperands q, x.val < termLen t.scope)
     (pass : QueryPass ev params q n t s ck r ck' (some op))
     (auth : native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = Result.ok (b, t2, hm)) :
     QueryState rows ev kn t2 { ck'.en.s with native := hm } ∧ ArenaExtends t.scope.nodes t2.scope.nodes ∧
@@ -648,7 +648,7 @@ theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR
     (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) (hR : KnownResolutions ev synthetic.Context.LIVE kn)
     {t : term.Terms} {s : nbe.Store} {out : term.Terms × nbe.Store}
     (hp : QueryPasses ev params q n t s out) :
-    QueryState rows ev kn t s → (∀ x ∈ queryOperands q, x.val < arenaLen t.scope.nodes) →
+    QueryState rows ev kn t s → (∀ x ∈ queryOperands q, x.val < termLen t.scope) →
       QueryState rows ev kn out.1 out.2 ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧
         ArenaExtends t.u.levels out.1.u.levels := by
   induction hp with
@@ -700,13 +700,13 @@ theorem query_last_pass_state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) 
         EnvOK ready.t ready.env synthetic.Context.LIVE rows → DeclsClosed ready.t ready.env →
         HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
         (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
-        (∀ x ∈ queryOperands q, x.val < arenaLen ready.t.scope.nodes) →
+        (∀ x ∈ queryOperands q, x.val < termLen ready.t.scope) →
         ∃ kn, nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn ∧
           KnownResolutions ready.env synthetic.Context.LIVE kn ∧ QueryState rows ready.env kn t s ∧
           (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
             NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) ∧
           ArenaExtends ready.t.scope.nodes t.scope.nodes ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
-          ∀ x ∈ queryOperands q, x.val < arenaLen t.scope.nodes) := by
+          ∀ x ∈ queryOperands q, x.val < termLen t.scope) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, last, hout⟩ := query_last_pass run
   refine ⟨ready, store, t, s, ck, ck', start, passes, last, hout, ?_⟩
   intro hok hlw hinst hE hc base pool hops

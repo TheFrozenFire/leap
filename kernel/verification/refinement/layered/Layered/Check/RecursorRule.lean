@@ -61,7 +61,7 @@ theorem rule_loop_ok (self : inductive.Recursors) (N0 : verified_arena.Arena exp
       res.1 = { ck with en := { ck.en with t := res.1.en.t } } ∧
         StoreOK res.1.en.t.u.levels res.1.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes res.1.en.t.scope.nodes ∧
         res.1.en.t.u = ck.en.t.u ∧ res.2.val.take ihs.val.length = ihs.val ∧
-        List.Forall₂ (RawTermDenotes (arenaCell res.1.en.t.scope.nodes)) (res.2.val.drop ihs.val.length)
+        List.Forall₂ (RawTermDenotes (termCell res.1.en.t.scope)) (res.2.val.drop ihs.val.length)
           (D.map (ihRaw self.levels.val (P ++ M ++ Mi))) := by
   partial_induct inductive.Recursors.rule_loop
   intro loop ih iter ck ihs res h D hD hok hx0 hloc
@@ -97,7 +97,7 @@ theorem rule_loop_ok (self : inductive.Recursors) (N0 : verified_arena.Arena exp
     cases hiv
     have mono : ∀ {l : List U32} {rs : List RawTerm} {t : term.Terms},
         ArenaExtends N0 t.scope.nodes → List.Forall₂ (RawTermDenotes (arenaCell N0)) l rs →
-        List.Forall₂ (RawTermDenotes (arenaCell t.scope.nodes)) l rs :=
+        List.Forall₂ (RawTermDenotes (termCell t.scope)) l rs :=
       fun hx hl => hl.imp (fun _ _ hr => hr.mono hx)
     obtain ⟨⟨r, t1⟩, hc, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -190,7 +190,7 @@ theorem rule_ok {self : inductive.Recursors} {ck ck' : check.Checker} {ctor mino
     row.ctor = ctor ∧ row.nfields = Slice.len fields ∧ ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ck'.en.t.u = ck.en.t.u ∧
-      RawTermDenotes (arenaCell ck'.en.t.scope.nodes) row.rhs (ruleRaw self.levels.val Pv Mv Miv P M Mi Fv Fr m D) := by
+      RawTermDenotes (termCell ck'.en.t.scope) row.rhs (ruleRaw self.levels.val Pv Mv Miv P M Mi Fv Fr m D) := by
   unfold inductive.Recursors.rule at h
   obtain ⟨iter, hit, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
@@ -207,7 +207,7 @@ theorem rule_ok {self : inductive.Recursors} {ck ck' : check.Checker} {ctor mino
   have hx0c := hx0.trans hxc
   have mono : ∀ {l : List U32} {rs : List RawTerm} {t : term.Terms},
       ArenaExtends N0 t.scope.nodes → List.Forall₂ (RawTermDenotes (arenaCell N0)) l rs →
-      List.Forall₂ (RawTermDenotes (arenaCell t.scope.nodes)) l rs :=
+      List.Forall₂ (RawTermDenotes (termCell t.scope)) l rs :=
     fun hx hl => hl.imp (fun _ _ hr => hr.mono hx)
   have hlocc : c.en.locals = ck.en.locals := by rw [hc]
   obtain ⟨⟨rhs, t⟩, h1, h⟩ := bind_eq_ok h

@@ -79,7 +79,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       d.params.val.length = (if kind = toStr "lift" then 2 else 1) ∧
       arenaCell ck6.en.t.u.levels u.val = d.params.val[0]?.map level_ast.Univ.Param ∧
       (kind = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = d.params.val[1]?.map level_ast.Univ.Param) ∧
-      RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty (quotSigRaw kind quot mk eq u v) ∧
+      RawTermDenotes (termCell inp.t.scope) d.ty (quotSigRaw kind quot mk eq u v) ∧
       (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧ dq.unsafe_ = false ∧
         dq.«partial» = false) ∧
       ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, rows mk = some dm ∧ dm.kind = .Quot "ctor" ∧
@@ -90,8 +90,8 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
           np.val = 2 ∧ ni.val = 1 ∧ ctors.val = [c]) ∧
         eqi.params.val.length = 1 ∧ rows c = some eqc ∧
         arenaCell ck6.en.t.u.levels eu.val = eqi.params.val[0]?.map level_ast.Univ.Param ∧
-        RawTermDenotes (arenaCell inp.t.scope.nodes) eqi.ty (eqTypeRaw eu) ∧
-        RawTermDenotes (arenaCell inp.t.scope.nodes) eqc.ty TC ∧
+        RawTermDenotes (termCell inp.t.scope) eqi.ty (eqTypeRaw eu) ∧
+        RawTermDenotes (termCell inp.t.scope) eqc.ty TC ∧
         RawLvlMap (LevelSubst (arenaCell ck6.en.t.u.levels) eqc.params.val (eqi.params.val.map Lvl.param)) TC
           (eqReflRaw eq eu)) ∧
       d.unsafe_ = false ∧ d.«partial» = false ∧
@@ -437,8 +437,8 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     have hsc2 : t2.scope = inp.t.scope := by rw [ht2]; exact hscope1
     obtain ⟨TI, hTI0, -⟩ := hE3.tyClosed _ _ (hrow hr2)
     obtain ⟨TC, hTC0, -⟩ := hE3.tyClosed _ _ (hrow hr4)
-    have hTI : RawTermDenotes (arenaCell eqck.en.t.scope.nodes) val.ty TI := by rw [hckt0, hsc2]; exact hTI0
-    have hTC : RawTermDenotes (arenaCell eqck.en.t.scope.nodes) val1.ty TC := by rw [hckt0, hsc2]; exact hTC0
+    have hTI : RawTermDenotes (termCell eqck.en.t.scope) val.ty TI := by rw [hckt0, hsc2]; exact hTI0
+    have hTC : RawTermDenotes (termCell eqck.en.t.scope) val1.ty TC := by rw [hckt0, hsc2]; exact hTC0
     unfold check.Checker.into_parts nbe.Engine.into_parts at hip1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hip1)
     obtain ⟨hTIeq, hmap, hgE, hxN, hxL, hokE, hwE, hiE⟩ := check_eq_sound (hckt0 ▸ hok2) (hckt0 ▸ hw2) (hckt0 ▸ hin2) hTI hTC
@@ -446,7 +446,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     cases take_terms ht5
     obtain ⟨hckt, hcke, hckc, hckk, hckkn, hckn, hckm, -⟩ := checker_new_fields hck
     obtain ⟨T, hT, hT0⟩ := hclosed
-    have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
+    have hTck : RawTermDenotes (termCell ck.en.t.scope) d.ty T := by
       rw [hckt]
       exact hT.mono (fun i x hc => hxN i x (by rw [hckt0, hsc2]; exact hc))
     obtain ⟨hTsig, ck6, l6, hg6, hne6, hx6, hs6, hok6, hT6, hinf⟩ := check_quotient_type_sig (hckt ▸ hokE) hTck hcqt

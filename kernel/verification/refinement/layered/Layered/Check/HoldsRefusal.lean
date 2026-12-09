@@ -109,9 +109,9 @@ local macro "refusal_exit " fin:term:max dn:term:max p:term:max c:ident : tactic
 whether a check returned `Ok(false)` or a refusal was read back. -/
 theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32}
     (state : VerifierState rows G Δ v.en)
-    (ht : ty.val < arenaLen v.en.t.scope.nodes) (hl : lhs.val < arenaLen v.en.t.scope.nodes)
-    (hr : rhs.val < arenaLen v.en.t.scope.nodes)
-    (domains : ∀ pair ∈ ctx.val, pair.2.val < arenaLen v.en.t.scope.nodes)
+    (ht : ty.val < termLen v.en.t.scope) (hl : lhs.val < termLen v.en.t.scope)
+    (hr : rhs.val < termLen v.en.t.scope)
+    (domains : ∀ pair ∈ ctx.val, pair.2.val < termLen v.en.t.scope)
     (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (none, w)) :
     TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
       (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by

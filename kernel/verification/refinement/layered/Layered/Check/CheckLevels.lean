@@ -58,8 +58,8 @@ theorem level_allowed_usesOnly {en : nbe.Engine} {l : U32} {ps : alloc.vec.Vec U
 
 /-- A set of nodes closed under children whose levels use only `ps` holds terms whose levels use only `ps`. -/
 theorem closedClean_termLevelsIn {en : nbe.Engine} {ps : List U32} {F : U32 → Prop}
-    (hF : ClosedClean (arenaCell en.t.scope.nodes) (NodeLevelsOK (fun l => (engineWorld en).LevelUsesOnly l ps)) F) :
-    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (arenaCell en.t.scope.nodes) x raw → F x →
+    (hF : ClosedClean (termCell en.t.scope) (NodeLevelsOK (fun l => (engineWorld en).LevelUsesOnly l ps)) F) :
+    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell en.t.scope) x raw → F x →
       TermLevelsIn (engineWorld en) ps x := by
   intro x raw hr
   induction hr with
@@ -183,9 +183,9 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
         o2 root t3 seen = Result.ok r → r = .Ok () → InMemoryArenaWF t3.scope.nodes →
-      WalkOK (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen todo.val →
+      WalkOK (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        ClosedClean (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
+        ClosedClean (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
   partial_induct parse.query.check_levels_loop0
   intro loop ih todo t3 seen r h hr hw hinv
   beta_reduce at h
@@ -201,10 +201,10 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
   simp only [Aeneas.Std.uncurry_apply_pair] at h
   have he1 : SetMem seen1 e := (hmem e).mpr (.inl rfl)
   have finish : ∀ (todo2 : alloc.vec.Vec U32), loop todo2 t3 seen1 = Result.ok r →
-      WalkOK (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen1 todo2.val →
+      WalkOK (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen1 todo2.val →
       (∀ x ∈ todo1.val, x ∈ todo2.val) →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        ClosedClean (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
+        ClosedClean (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
     intro todo2 hl hw2 hsub
     obtain ⟨F, hF1, hF2, hF3⟩ := ih _ _ _ _ hl hr hw hw2
     refine ⟨F, fun x hx => hF1 x ((hmem x).mpr (.inr hx)), fun x hx => ?_, hF3⟩
@@ -215,7 +215,7 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
       subst hx
       exact hF1 _ he1
   have hold : ∀ (extra : List U32) x, SetMem seen x →
-      ∃ n, arenaCell t3.scope.nodes x.val = some n ∧ LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params) n ∧
+      ∃ n, termCell t3.scope x.val = some n ∧ LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params) n ∧
         ∀ c ∈ nodeChildren n, SetMem seen1 c ∨ c ∈ todo1.val ++ extra := by
     intro extra x hx
     obtain ⟨n, hn, hc, hch⟩ := hinv x hx
@@ -238,7 +238,7 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
         todo2.val = todo1.val ++ extra → LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params) n →
         (∀ c ∈ nodeChildren n, c ∈ extra) →
         ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-          ClosedClean (arenaCell t3.scope.nodes) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
+          ClosedClean (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) F := by
       intro todo2 extra hl hv hcl hch
       refine finish todo2 hl (fun x hx => ?_) (fun x hx => by rw [hv]; exact List.mem_append_left _ hx)
       rw [hv]
@@ -342,7 +342,7 @@ theorem check_levels_sound {ck : check.Checker} {root : U32}
   obtain ⟨F, -, hF2, hF3⟩ := check_levels_loop_ok _ _ _ _ h rfl hok.terms.nodesWF
     (fun x hx => absurd hx (hnone x))
   have hroot : F root := hF2 root (List.mem_singleton_self root)
-  have hF : ClosedClean (arenaCell ck.en.t.scope.nodes)
+  have hF : ClosedClean (termCell ck.en.t.scope)
       (NodeLevelsOK (fun l => (engineWorld ck.en).LevelUsesOnly l ck.en.params.val)) F := by
     intro x hx
     obtain ⟨n, hn, hcl, hch⟩ := hF3 x hx

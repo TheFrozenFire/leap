@@ -36,7 +36,7 @@ theorem worker_checkpoint_frame {a checked b : term.Terms} {base : Usize × Usiz
     b.u.levels.base = a.u.levels.base ∧ b.scope.nodes.private = true ∧
     b.scope.«meta».private = true ∧ b.u.levels.private = true ∧
     b.scope.nodes.tail.val = [] ∧ b.scope.«meta».tail.val = [] ∧ b.u.levels.tail.val = [] ∧
-    (∀ k, arenaCell b.scope.nodes k = arenaCell a.scope.nodes k) ∧
+    (∀ k, termCell b.scope k = termCell a.scope k) ∧
     (∀ k, arenaCell b.scope.«meta» k = arenaCell a.scope.«meta» k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
   obtain ⟨hs, hl, hi, nb, mb, lb, np, mp, lp, -, -⟩ := growth
@@ -69,7 +69,7 @@ theorem worker_signature_frame {a b : term.Terms} {ev ctx decl verdict}
     b.u.levels.base = a.u.levels.base ∧ b.scope.nodes.private = true ∧
     b.scope.«meta».private = true ∧ b.u.levels.private = true ∧
     b.scope.nodes.tail.val = [] ∧ b.scope.«meta».tail.val = [] ∧ b.u.levels.tail.val = [] ∧
-    (∀ k, arenaCell b.scope.nodes k = arenaCell a.scope.nodes k) ∧
+    (∀ k, termCell b.scope k = termCell a.scope k) ∧
     (∀ k, arenaCell b.scope.«meta» k = arenaCell a.scope.«meta» k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
   obtain ⟨_, _, _, start, validate, stop, branch⟩ := worker_signature_calls run

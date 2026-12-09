@@ -30,8 +30,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       EnvOK t' inp.env synthetic.Context.LIVE rows' → EnvOK t' inp.env ctx rows')
     (hKI : nbe.Known.new inp.env ctx = ok kn) (hKO : KnownOK inp.env ctx kn) (hWI : WorldOf inp.t inp.env ctx kn W)
     (hstI : StoreInv W G s inp.env) (hNat : ∀ n, W.authorized n → NatReservedOK W)
-    (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen inp.t.scope.nodes)
-    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen inp.t.scope.nodes)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen inp.t.scope)
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen inp.t.scope)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
     {i0 : inductive.Ind} (hi0 : inds.val[0]? = some i0)
     {levels : alloc.vec.Vec U32} {t : term.Terms}
@@ -64,7 +64,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
         ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
-          (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
@@ -73,7 +73,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
           (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
           ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ ValueFree ck1.en.locals pqs) ∧
       params.val.length = i0.params.val ∧
-      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
+      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)

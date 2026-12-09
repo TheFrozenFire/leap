@@ -37,7 +37,7 @@ Theorems II.A / II.B. -/
 noncomputable def RustRawState.toRawState (S : RustRawState) : RawState where
   W := staticWorld S.inp.t S.inp.env S.inp.context S.inp.context.known
   g := S.g
-  nodes := arenaCell S.inp.t.scope.nodes
+  nodes := termCell S.inp.t.scope
   srcLevels := arenaCell S.inp.t.u.levels
   resOcc := S.resOcc
   eqAt := S.eqAt
@@ -85,13 +85,13 @@ noncomputable def input_new_seed
     simp only [hlive, Bool.false_eq_true, ↓reduceIte]
   have hEnt := input_new_entry_sound (K := fun _ => True) hnew hkn
   have hWA := hEnt.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hNodesEq : (initLogicalWorld inputNewSrcLevels).nodes = arenaCell inp.t.scope.nodes :=
+  have hNodesEq : (initLogicalWorld inputNewSrcLevels).nodes = termCell inp.t.scope :=
     hEnt.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   have hLvlsEq : (initLogicalWorld inputNewSrcLevels).srcLevels = arenaCell inp.t.u.levels :=
     hEnt.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   have hAg : WorldAgreesC (RustRawState.ofNew inp).toRawState.W emptyGen (fun _ => True)
       (LogicalWorld.mk punitSigs punitEnv punitEnv_wf .refl emptyBinding
-        (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels) List.nil .nil false false) := by
+        (termCell inp.t.scope) (arenaCell inp.t.u.levels) List.nil .nil false false) := by
     rw [← hNodesEq, ← hLvlsEq]
     exact hWA
   exact
@@ -293,7 +293,7 @@ private theorem cTermNames_of_extends {N₁ N₂ : Nat → Option expr_ast.Node}
     | _ => simp_all
 
 private theorem termClosed_no_frees {t : term.Terms} {e : U32}
-    (hc : TermClosed t e) : ∀ f, ¬ CTermFrees (fun x => arenaCell t.scope.nodes x.val) e f := by
+    (hc : TermClosed t e) : ∀ f, ¬ CTermFrees (fun x => termCell t.scope x.val) e f := by
   obtain ⟨raw, hr, hfb⟩ := hc
   exact (freeBound_zero_iff_noFrees (fun _ => rfl) hr).mp hfb
 
@@ -351,13 +351,13 @@ def RustRawStateInv (S : RustRawState) (rows : U32 → Option env.Decl) : Prop :
   (∀ n occ, S.resOcc n = some occ → ∃ d, rows n = some d) ∧
   RawTraceReaders S.inp ∧
   (∀ n d, rows n = some d →
-    (∀ m, CTermNames (fun x => arenaCell S.inp.t.scope.nodes x.val) d.ty m → ∃ dm, rows m = some dm) ∧
+    (∀ m, CTermNames (fun x => termCell S.inp.t.scope x.val) d.ty m → ∃ dm, rows m = some dm) ∧
     (∀ val hints, d.kind = .Definition val hints →
-      ∀ m, CTermNames (fun x => arenaCell S.inp.t.scope.nodes x.val) val m → ∃ dm, rows m = some dm) ∧
+      ∀ m, CTermNames (fun x => termCell S.inp.t.scope x.val) val m → ∃ dm, rows m = some dm) ∧
     (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
       (∃ dm, rows ind = some dm) ∧
       ∀ r ∈ rules.val, (∃ dm, rows r.ctor = some dm) ∧
-        ∀ m, CTermNames (fun x => arenaCell S.inp.t.scope.nodes x.val) r.rhs m → ∃ dm, rows m = some dm) ∧
+        ∀ m, CTermNames (fun x => termCell S.inp.t.scope x.val) r.rhs m → ∃ dm, rows m = some dm) ∧
     (∀ ind np nf, d.kind = .Constructor ind np nf → ∃ dm, rows ind = some dm) ∧
     (∀ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx →
       (∀ c ∈ ctors.val, ∃ dm, rows c = some dm) ∧ (∀ a ∈ all.val, ∃ dm, rows a = some dm)))
@@ -490,13 +490,13 @@ private theorem level_or_node_step_sound {S₁ S₂ : RustRawState} {rows : U32 
       (fun _ _ h => h) (by rw [hinp']) (by rw [hinp']) (.inl ⟨hctxEq, by rw [hinp']; exact id⟩)
       (fun j hj => .inl (by rw [hinp'] at hj; exact hj)) (by rw [hinp']; exact hPb1) hStores1
   have hSelf2 : ∀ n d, rows n = some d →
-      (∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) d.ty m → ∃ dm, rows m = some dm) ∧
+      (∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) d.ty m → ∃ dm, rows m = some dm) ∧
       (∀ val hints, d.kind = .Definition val hints →
-        ∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) val m → ∃ dm, rows m = some dm) ∧
+        ∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) val m → ∃ dm, rows m = some dm) ∧
       (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
         (∃ dm, rows ind = some dm) ∧
         ∀ r ∈ rules.val, (∃ dm, rows r.ctor = some dm) ∧
-          ∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) r.rhs m → ∃ dm, rows m = some dm) ∧
+          ∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) r.rhs m → ∃ dm, rows m = some dm) ∧
       (∀ ind np nf, d.kind = .Constructor ind np nf → ∃ dm, rows ind = some dm) ∧
       (∀ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx →
         (∀ c ∈ ctors.val, ∃ dm, rows c = some dm) ∧ (∀ a ∈ all.val, ∃ dm, rows a = some dm)) := by
@@ -554,10 +554,10 @@ private theorem declare_flush_step_sound
     (hResEq : S₂.resOcc = Function.update S₁.resOcc sig.name (some occNew))
     (hOccFresh : ∀ m, S₁.resOcc m ≠ some occNew)
     (hAuthClean : ∀ m, m ≠ sig.name → (S₁.toRawState.W.authorized m ↔ S₂.toRawState.W.authorized m))
-    (hTyRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) sig.ty m →
+    (hTyRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) sig.ty m →
       S₁.toRawState.W.decl m ≠ none)
     (hValRefs : ∀ v, value = some v →
-      ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) v m →
+      ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) v m →
       S₁.toRawState.W.decl m ≠ none) :
     ∃ (dRow : env.Decl),
       dRow.name = sig.name ∧ dRow.params = sig.params ∧ dRow.ty = sig.ty ∧ dRow.kind = k ∧
@@ -663,7 +663,7 @@ private theorem declare_flush_step_sound
     simpa only [RustRawState.toRawState, hCtx2] using cert
   obtain ⟨mode, deps, flag⟩ := flush_literal_fields hMapErrOk hflush
   have ready' := readyMid.flush hEMid hntMid hLiveMid frame (flush_verdict_fields hMapErrOk hflush).2 mode deps flag
-  have hcn12 : ∀ idx, arenaCell S₂.inp.t.scope.nodes idx = arenaCell S₁.inp.t.scope.nodes idx :=
+  have hcn12 : ∀ idx, termCell S₂.inp.t.scope idx = termCell S₁.inp.t.scope idx :=
     fun idx => by rw [hcn2, htMid]
   have hcl12 : ∀ idx, arenaCell S₂.inp.t.u.levels idx = arenaCell S₁.inp.t.u.levels idx :=
     fun idx => by rw [hcl2, htMid]
@@ -859,18 +859,18 @@ private theorem declare_flush_step_sound
         intro hEq; cases Option.some.inj hEq; exact hOccFresh m hm),
        hResInj2⟩
   have hSelf2 : ∀ n d, rows2 n = some d →
-      (∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) d.ty m → ∃ dm, rows2 m = some dm) ∧
+      (∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) d.ty m → ∃ dm, rows2 m = some dm) ∧
       (∀ val hints, d.kind = .Definition val hints →
-        ∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) val m → ∃ dm, rows2 m = some dm) ∧
+        ∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) val m → ∃ dm, rows2 m = some dm) ∧
       (∀ np ni nm nmin rules kk ind, d.kind = .Recursor np ni nm nmin rules kk ind →
         (∃ dm, rows2 ind = some dm) ∧
         ∀ r ∈ rules.val, (∃ dm, rows2 r.ctor = some dm) ∧
-          ∀ m, CTermNames (fun x => arenaCell S₂.inp.t.scope.nodes x.val) r.rhs m → ∃ dm, rows2 m = some dm) ∧
+          ∀ m, CTermNames (fun x => termCell S₂.inp.t.scope x.val) r.rhs m → ∃ dm, rows2 m = some dm) ∧
       (∀ ind np nf, d.kind = .Constructor ind np nf → ∃ dm, rows2 ind = some dm) ∧
       (∀ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx →
         (∀ c ∈ ctors.val, ∃ dm, rows2 c = some dm) ∧ (∀ a ∈ all.val, ∃ dm, rows2 a = some dm)) := by
-    have hNodesEq : (fun x : U32 => arenaCell S₂.inp.t.scope.nodes x.val) =
-        (fun x : U32 => arenaCell S₁.inp.t.scope.nodes x.val) := funext fun x => hcn12 x.val
+    have hNodesEq : (fun x : U32 => termCell S₂.inp.t.scope x.val) =
+        (fun x : U32 => termCell S₁.inp.t.scope x.val) := funext fun x => hcn12 x.val
     rw [hNodesEq]
     intro n d hd
     by_cases hn : n = sig.name
@@ -969,7 +969,7 @@ inductive RustRawTrace : RustRawState → RustRawState → Type 1 where
   | snocNode {S₀ S₁ S₂ : RustRawState} {nd : expr_ast.Node} {idx : U32}
       (prev : RustRawTrace S₀ S₁)
       (hcall : parse.Input.node S₁.inp nd = Result.ok (idx, S₂.inp))
-      (hraw : ∃ raw, RawOfNode (arenaCell S₁.inp.t.scope.nodes) nd raw)
+      (hraw : ∃ raw, RawOfNode (termCell S₁.inp.t.scope) nd raw)
       (hg : S₂.g = S₁.g)
       (hResEq : S₂.resOcc = S₁.resOcc)
       (hMeta : RawMetaPreserved S₁.toRawState S₂.toRawState) :
@@ -996,7 +996,7 @@ inductive RustRawTrace : RustRawState → RustRawState → Type 1 where
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler")
       (hAuthClean : ∀ m, m ≠ sig.name →
         (S₁.toRawState.W.authorized m ↔ S₂.toRawState.W.authorized m))
-      (hTyRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) sig.ty m →
+      (hTyRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) sig.ty m →
         S₁.toRawState.W.decl m ≠ none) :
       RustRawTrace S₀ S₂
   | snocOpaqueFlush {S₀ S₁ S₂ : RustRawState} {inpMid : parse.Input}
@@ -1019,9 +1019,9 @@ inductive RustRawTrace : RustRawState → RustRawState → Type 1 where
         S₂.g.resolve `String.ofList ≠ some sig.name)
       (hAuthClean : ∀ m, m ≠ sig.name →
         (S₁.toRawState.W.authorized m ↔ S₂.toRawState.W.authorized m))
-      (hTyRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) sig.ty m →
+      (hTyRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) sig.ty m →
         S₁.toRawState.W.decl m ≠ none)
-      (hValRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) val m →
+      (hValRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) val m →
         S₁.toRawState.W.decl m ≠ none) :
       RustRawTrace S₀ S₂
   | snocDefFlush {S₀ S₁ S₂ : RustRawState} {inpMid : parse.Input}
@@ -1043,9 +1043,9 @@ inductive RustRawTrace : RustRawState → RustRawState → Type 1 where
         S₂.g.resolve `Bool.true ≠ some sig.name ∧ S₂.g.resolve `Bool.false ≠ some sig.name)
       (hAuthClean : ∀ m, m ≠ sig.name →
         (S₁.toRawState.W.authorized m ↔ S₂.toRawState.W.authorized m))
-      (hTyRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) sig.ty m →
+      (hTyRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) sig.ty m →
         S₁.toRawState.W.decl m ≠ none)
-      (hValRefs : ∀ m, CTermNames (fun x => arenaCell S₁.inp.t.scope.nodes x.val) val m →
+      (hValRefs : ∀ m, CTermNames (fun x => termCell S₁.inp.t.scope x.val) val m →
         S₁.toRawState.W.decl m ≠ none)
       (hStrOfList : S₂.g.resolve `String.ofList = some sig.name →
         ∃ (nStr : U32) (dStr : DeclInfo) (dom cod : U32) (us : expr_ast.universe_args.UniverseArgs),
@@ -1483,7 +1483,7 @@ private theorem declare_flush_known_empty
     (hflush : parse.Input.flush inpMid = Result.ok (.Ok (), inp₂)) :
     inp₂.context.known = S₁.inp.context.known ∧
     inp₂.env.name_map = S₁.inp.env.name_map ∧
-    (∀ idx, arenaCell inp₂.t.scope.nodes idx = arenaCell S₁.inp.t.scope.nodes idx) ∧
+    (∀ idx, termCell inp₂.t.scope idx = termCell S₁.inp.t.scope idx) ∧
     (∀ idx, arenaCell inp₂.env.names idx = arenaCell S₁.inp.env.names idx) ∧
     rows sig.name = none := by
   obtain ⟨hJobs1, _, _, _, hVwLoc1, hLive1, _, hok1, hlw1, hinst1, hnt1, hknOK1, hE1, _⟩ := hInv₁
@@ -1699,18 +1699,18 @@ theorem rust_sorryAx_def_footprint_witness
     input_node_sound (nd := .«Sort» u1) (raw := .sort u1) hok5 hlw5 hinst5 hE5 rfl hndType0
   obtain ⟨hinp7, _, hok7, hlw7, hinst7, hxN7, _, hDenB07, hE7⟩ :=
     input_node_sound (nd := .Bound 0#u32) (raw := .bound 0) hok6 hlw6 hinst6 hE6 rfl hndB0
-  have hPropCell7 : arenaCell inp₇.t.scope.nodes eProp.val = some (.«Sort» u0) :=
+  have hPropCell7 : termCell inp₇.t.scope eProp.val = some (.«Sort» u0) :=
     hxN7 _ _ (hxN6 _ _ (match hDenProp5 with | .sort h => h))
-  have hType0Cell7 : arenaCell inp₇.t.scope.nodes eType0.val = some (.«Sort» u1) :=
+  have hType0Cell7 : termCell inp₇.t.scope eType0.val = some (.«Sort» u1) :=
     hxN7 _ _ (match hDenType6 with | .sort h => h)
   obtain ⟨hinp8, _, _, _, _, hxN8, _, hDenSorry8, _⟩ :=
     input_node_sound (nd := .Pi eProp eB0) (raw := .pi (.sort u0) (.bound 0)) hok7 hlw7 hinst7 hE7
       ⟨.sort u0, .bound 0, rfl, .sort hPropCell7, hDenB07⟩ hndSorryTy
-  have hPropCell8 : arenaCell inp₈.t.scope.nodes eProp.val = some (.«Sort» u0) := hxN8 _ _ hPropCell7
-  have hType0Cell8 : arenaCell inp₈.t.scope.nodes eType0.val = some (.«Sort» u1) := hxN8 _ _ hType0Cell7
-  have hSorryCells8 : ∃ tS bS kB, arenaCell inp₈.t.scope.nodes eSorryTy.val = some (.Pi tS bS) ∧
-      arenaCell inp₈.t.scope.nodes tS.val = some (.«Sort» u0) ∧
-      arenaCell inp₈.t.scope.nodes bS.val = some (.Bound kB) := by
+  have hPropCell8 : termCell inp₈.t.scope eProp.val = some (.«Sort» u0) := hxN8 _ _ hPropCell7
+  have hType0Cell8 : termCell inp₈.t.scope eType0.val = some (.«Sort» u1) := hxN8 _ _ hType0Cell7
+  have hSorryCells8 : ∃ tS bS kB, termCell inp₈.t.scope eSorryTy.val = some (.Pi tS bS) ∧
+      termCell inp₈.t.scope tS.val = some (.«Sort» u0) ∧
+      termCell inp₈.t.scope bS.val = some (.Bound kB) := by
     cases hDenSorry8 with
     | pi hpi h1 h2 =>
       rename_i tS bS
@@ -1804,9 +1804,9 @@ theorem rust_sorryAx_def_footprint_witness
     · subst hms; simp only [resOcc10, Function.update, ↓reduceDIte] at hm
       exact hNeOcc (Option.some.inj hm).symm
     · simp only [resOcc10, Function.update, hms, ↓reduceDIte] at hm; cases hm
-  have hType0Cell10 : arenaCell inp₁₀.t.scope.nodes eType0.val = some (.«Sort» u1) := by
+  have hType0Cell10 : termCell inp₁₀.t.scope eType0.val = some (.«Sort» u1) := by
     rw [hcn10_8]; exact hType0Cell8
-  have hPropCell10 : arenaCell inp₁₀.t.scope.nodes eProp.val = some (.«Sort» u0) := by
+  have hPropCell10 : termCell inp₁₀.t.scope eProp.val = some (.«Sort» u0) := by
     rw [hcn10_8]; exact hPropCell8
   let resOcc12 : U32 → Option Occurrence := Function.update resOcc10 nmDef (some occDef)
   let S12 : RustRawState := ⟨inp₁₂, emptyGen, resOcc12, fun _ _ => False, fun _ _ _ _ => False, fun _ _ _ _ => False⟩

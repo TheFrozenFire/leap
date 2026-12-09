@@ -29,7 +29,7 @@ private theorem quotient_eq_terms {t t' start : term.Terms} {e : env.Environment
     {ck checked : check.Checker} {rest : nbe.Store}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
     (read : ∀ key row, env.Environment.get e key = ok (.Ok row) →
-      ∃ T, RawTermDenotes (arenaCell t.scope.nodes) row.ty T)
+      ∃ T, RawTermDenotes (termCell t.scope) row.ty T)
     (family : env.Environment.get e a = ok (.Ok former))
     (constructor : env.Environment.get e b = ok (.Ok ctor))
     (level : term.Terms.level t (.Param param) = ok (eu, start))
@@ -69,8 +69,8 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = ok (.Ok row) →
-      ∃ T, RawTermDenotes (arenaCell input.t.scope.nodes) row.ty T)
-    {T : RawTerm} (type : RawTermDenotes (arenaCell input.t.scope.nodes) d.ty T) :
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
     ∃ start s ps base stage checked l,
       nbe.Store.Insts.CoreDefaultDefault.default = ok s ∧
       check.Checker.new start input.env synthetic.Context.LIVE s ps = ok base ∧
@@ -78,7 +78,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       ArenaExtends input.t.scope.nodes stage.en.t.scope.nodes ∧
       ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
-      RawTermDenotes (arenaCell stage.en.t.scope.nodes) d.ty T ∧
+      RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
       check.Checker.infer_sort stage d.ty true = ok (.Ok l, checked) ∧ output.t = checked.en.t := by
   unfold quotient.check_primitive at run
   obtain ⟨_, liftFlag, run⟩ := bind_eq_ok run
@@ -186,7 +186,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       cases done
       cases Result.ok_injective guardEq
       have inRows key row (found : env.Environment.get input.env key = ok (.Ok row)) :
-          ∃ T, RawTermDenotes (arenaCell t1.scope.nodes) row.ty T := by
+          ∃ T, RawTermDenotes (termCell t1.scope) row.ty T := by
         rw [scope1]
         exact rows key row found
       obtain ⟨store2, levels2, inst2, nodes2, univs2⟩ :=
@@ -204,7 +204,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
   obtain ⟨⟨_, _⟩, returned, run⟩ := bind_eq_ok run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   have terms := quotient_checker_terms baseAt
-  have typeAt : RawTermDenotes (arenaCell base.en.t.scope.nodes) d.ty T := by
+  have typeAt : RawTermDenotes (termCell base.en.t.scope) d.ty T := by
     rw [terms]
     exact type.mono nodes2
   obtain ⟨stage, grew, locals, nodes, scope, storeAt, typeAt, accepted⟩ :=
@@ -231,8 +231,8 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, prior key = some row →
-      ∃ T, RawTermDenotes (arenaCell input.t.scope.nodes) row.ty T)
-    {T : RawTerm} (type : RawTermDenotes (arenaCell input.t.scope.nodes) d.ty T) :
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
     ∃ e start s ps base stage checked l,
       nbe.Store.Insts.CoreDefaultDefault.default = ok s ∧
       check.Checker.new start e synthetic.Context.LIVE s ps = ok base ∧
@@ -240,7 +240,7 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       ArenaExtends input.t.scope.nodes stage.en.t.scope.nodes ∧
       ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
-      RawTermDenotes (arenaCell stage.en.t.scope.nodes) d.ty T ∧
+      RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
       check.Checker.infer_sort stage d.ty true = ok (.Ok l, checked) ∧ output.t = checked.en.t := by
   obtain ⟨_, _, _, _, e, _, _, _, _, _, _, _, named, _, primitive, _⟩ := quotient_replayed_calls call
   have namedTable : EnvRows e prior := by

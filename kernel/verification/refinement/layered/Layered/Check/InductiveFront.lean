@@ -151,7 +151,7 @@ theorem inductive_generate_inner_of_front
         ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
             (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-          (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
@@ -159,7 +159,7 @@ theorem inductive_generate_inner_of_front
         ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
       GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
-      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
+      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = Result.ok true)
@@ -188,7 +188,7 @@ theorem inductive_generate_inner_of_front
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-          RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+          RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
       ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
@@ -202,7 +202,7 @@ theorem inductive_generate_inner_of_front
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
-      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
+      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
       (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
       (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
@@ -359,7 +359,7 @@ theorem inductive_generate_inner_of_front
       ∃ xs, xs.length = i.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
         FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i.params.val xs ul ∧
-        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+        (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i.params.val k (xs[k]'hk) := by
@@ -383,11 +383,11 @@ theorem inductive_generate_inner_of_front
     intro s
     obtain ⟨raw, hraw, hfb0⟩ := (hfs2 _ (List.getElem_mem s.isLt)).1
     have hMonoU32 : ∀ {e : U32} {r : RawTerm},
-        RawTermDenotes (arenaCell inp2.t.scope.nodes) e r →
-        RawTermDenotes (arenaCell ck1.en.t.scope.nodes) e r := by
+        RawTermDenotes (termCell inp2.t.scope) e r →
+        RawTermDenotes (termCell ck1.en.t.scope) e r := by
       intro e r hr
-      have hndW : ∀ u : U32, ∀ nd, arenaCell inp2.t.scope.nodes u.val = some nd →
-          arenaCell ck1.en.t.scope.nodes u.val = some nd := fun u nd hnd => by
+      have hndW : ∀ u : U32, ∀ nd, termCell inp2.t.scope u.val = some nd →
+          termCell ck1.en.t.scope u.val = some nd := fun u nd hnd => by
         simpa [staticWorld, engineWorld] using hX1.node u nd (by simpa [staticWorld] using hnd)
       induction hr with
       | bound hc => exact .bound (hndW _ _ hc)

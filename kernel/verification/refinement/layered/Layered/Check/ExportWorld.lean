@@ -119,7 +119,7 @@ theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted
     {decls : List env.Decl} {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node}
     {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
-    (hLn : L.nodes = arenaCell t.scope.nodes) (hLs : L.srcLevels = arenaCell t.u.levels)
+    (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
     (hN₀ : ArenaExtends T₀ t.scope.nodes)
     (hS : ∀ sp ∈ litSpellings, ¬ S sp) (hR4 : ∀ g ∈ decls, R4 g.name = some g)
     (hgd : gd ∈ decls) (hd : SuppliedRow decls a d) (hgn : gd.name = a.d.name)
@@ -193,7 +193,7 @@ place. -/
 theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : List env.Decl}
     {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node} {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
-    (hWn : ∀ e, node e = arenaCell t.scope.nodes e.val) (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hWn : ∀ e, node e = termCell t.scope e.val) (hN₀ : ArenaExtends T₀ t.scope.nodes)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g) (hgd : gd ∈ decls) (hd : SuppliedRow decls a d)
     (hgn : gd.name = a.d.name) (hcert : SuppliedRecCert (arenaCell T₀) t decls a)
     (hdec : (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
@@ -218,7 +218,7 @@ theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : Lis
   subst hg'g
   have hkd : withInduct a.d.kind g'.kind = .Recursor ap ai am an rules ak i4 := by rw [hka, hvk]; rfl
   have xfer : ∀ {e e' : U32} {raw rawg : RawTerm} {R : U32 → U32 → Prop}, RawTermDenotes (arenaCell T₀) e raw →
-      RawTermDenotes (arenaCell t.scope.nodes) e' rawg → RawLvlMap R raw rawg →
+      RawTermDenotes (termCell t.scope) e' rawg → RawLvlMap R raw rawg →
       ∀ m, CTermNames node e m → CTermNames node e' m := fun hr hrg hmap m hm =>
     cTermNames_of_constIn hWn hrg ((rawLvlMap_constIn hmap m).mp (constIn_of_cTermNames hWn hm (hr.mono hN₀)))
   refine ⟨fun m hm => ?_, fun np ni nm nmin rules' k ind hk => ?_⟩
@@ -280,8 +280,8 @@ theorem export_world_agrees {W Wo : Layered.Nbe.World} {g : GenContextC} {K : U3
     (hW : ∀ n, W.decl n = (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n).map declInfo)
     (hWo : ∀ n, Wo.decl n = (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
       (fun n => if n ∈ omitted then none else dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n) n).map declInfo)
-    (hWn : ∀ e, W.node e = arenaCell t.scope.nodes e.val)
-    (hLn : L.nodes = arenaCell t.scope.nodes) (hLs : L.srcLevels = arenaCell t.u.levels)
+    (hWn : ∀ e, W.node e = termCell t.scope e.val)
+    (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
     (hN₀ : ArenaExtends T₀ t.scope.nodes)
     (hSup : List.Forall₂ (SuppliedRow decls) recs dsSup) (hsupNodup : (recs.map (·.d.name)).Nodup)
     (hmeta : ∀ dm ∈ dsMeta, dm.name ∉ omitted ∧ ∀ a ∈ recs, dm.name ≠ a.d.name)

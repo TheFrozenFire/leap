@@ -250,7 +250,7 @@ def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 
     (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) : Prop :=
   ∃ (T : LocalTable) (infos : List inductive.Info) (e0 : U32) (params : List U32)
     (opens : List (List (U32 × RawTerm))),
-    PiPeel (engineWorld ck8.en) T Δ (arenaCell ck8.en.t.scope.nodes) ck8.gadgets i0.d.ty Pv e0 ∧
+    PiPeel (engineWorld ck8.en) T Δ (termCell ck8.en.t.scope) ck8.gadgets i0.d.ty Pv e0 ∧
     Pv.length = i0.params.val ∧
     List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) params Pv ∧
     List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck8.en) T Δ ck8.en ck8.gadgets n Pv levels elim i info)
@@ -289,7 +289,7 @@ def CtorRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive �
     (ct : inductive.Ctor) (occ : Occurrence) : Prop :=
   let E₁ := E₀.snoc (.inductive I)
   let B := (E₁.get .here).block
-  let nodesCk3 := arenaCell ck3.en.t.scope.nodes
+  let nodesCk3 := termCell ck3.en.t.scope
   let levelsCk3 := arenaCell ck3.en.t.u.levels
   B₁.resolve ct.d.name = some occ →
   ∃ (ty₀ : Expr (ζ₀.snoc (.inductive ι)) ps.length 0)
@@ -398,17 +398,17 @@ def CtorsOrdMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.
   ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
     ∃ (j : Nat) (hj : j < ctors.length) (hjs : j < shapes.length),
       (∀ (xs : List U32) (sF : CtorWalkState) (ef : U32),
-        CtorTele (arenaCell ck3.en.t.scope.nodes)
+        CtorTele (termCell ck3.en.t.scope)
           (CtorStep rowsF (engineWorld ck3.en) T Δ ck3 npU paramsS ul .Positive indsS lvlsS)
           ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) (ctors[j]'hj).d.ty xs sF ef →
         OpenedRun ck3.en.t.scope.nodes ck3.en.locals xs sF.1 →
-        CtorOrdMatch B₀ (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnd (engineWorld ck3.en)
+        CtorOrdMatch B₀ (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnd (engineWorld ck3.en)
           T Δ I hnl np s c (ctors[j]'hj) (shapes[j]'hjs).val sF.1) ∧
-      (∀ hnp : ι.nparams = np, CtorRigidMatch B₀ (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnd
+      (∀ hnp : ι.nparams = np, CtorRigidMatch B₀ (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnd
         I hnl np hnp s c (ctors[j]'hj) (shapes[j]'hjs).val) ∧
       names[s.val]? = some (ctors[j]'hj).induct ∧
-      CtorRecUnused (arenaCell ck3.en.t.scope.nodes) np (ctors[j]'hj) (shapes[j]'hjs).val ∧
-      CtorRecMatch B₀ (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnd I h0 hnl np s c
+      CtorRecUnused (termCell ck3.en.t.scope) np (ctors[j]'hj) (shapes[j]'hjs).val ∧
+      CtorRecMatch B₀ (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnd I h0 hnl np s c
         (ctors[j]'hj) (shapes[j]'hjs).val names lvls
 
 /-- `c` fills one of the `Known` slots whose names the strengthening keeps in every masked world
@@ -469,7 +469,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
         i.all.val = header.names.val) →
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) →
       parse.Input.record_package_verdicts input1 = Result.ok recorded → recorded.env = input1.env →
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes →
+      termCell recorded.t.scope = termCell input1.t.scope →
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels →
       input3.t = recorded.t → input3.checks = recorded.checks →
       (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
@@ -531,7 +531,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                   ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
                     FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                       (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-                    (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+                    (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
                       ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
                     ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
                       (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) →
@@ -563,7 +563,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 Δ5.params = i0.d.params.val → Δ5.unsafe_ = i0.d.unsafe_ → Δ5.partial_ = false →
                 (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
                   (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-                    RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+                    RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
                     FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) →
                 t7.scope = ck5.en.t.scope → t7.instance_params = ck5.en.t.instance_params →
                 ArenaExtends ck5.en.t.u.levels t7.u.levels →
@@ -651,20 +651,20 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                   (ds.foldl
                                     (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                                     rows))) n)) →
-                      (∀ actual ∈ recs.val, SuppliedRecCert (arenaCell out4.t.scope.nodes) out.t decls.val actual) →
+                      (∀ actual ∈ recs.val, SuppliedRecCert (termCell out4.t.scope) out.t decls.val actual) →
                       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind,
                         actual.d.kind = .Recursor np ni nm nmin rules k ind →
-                        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw →
+                        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell out4.t.scope) r.rhs raw →
                           ∀ c, ConstIn c raw → c ∉ omittedNames decls.val recs.val) →
                   (∀ n ∈ blockNames inds.val ctors.val recs.val, ∀ d,
                     env.Environment.get out.env n = Result.ok (.Ok d) →
-                    (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw →
+                    (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw →
                       c ∉ omittedNames decls.val recs.val) ∧
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-                      ∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+                      ∀ raw, RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
                         c ∉ omittedNames decls.val recs.val) →
                   DepClosed out →
-                  (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) →
+                  (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) →
                   ArenaExtends input.t.scope.nodes out4.t.scope.nodes → ArenaExtends input.t.u.levels out4.t.u.levels →
                   ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
                   (∀ d ∈ decls.val, rows d.name = none) →
@@ -726,7 +726,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                         ι.nctors ⟨0, h0'⟩ = 1 ∧
                           ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val) ∧
                       (∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-                        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+                        RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
                         FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
                         (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
                         (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -742,9 +742,9 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                 (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-                              ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+                              ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
                           (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
                           CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -754,7 +754,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                 (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
                               CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -768,7 +768,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
                           c ∈ inds.val.map (·.d.name)) ∧
-                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                       ∃ (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
@@ -784,7 +784,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                         CtorRowBind B₁ dec
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-                          (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
+                          (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
                       RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
                         (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val ∧
                       (∀ n dRaw occ, rows n = some dRaw →

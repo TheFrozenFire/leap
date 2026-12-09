@@ -24,7 +24,7 @@ private theorem syn_node (hwf : InMemoryArenaWF t.scope.nodes) {e : U32} {n : ex
     {s : scope_backend.Storage}
     (hs : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok s)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes (UScalar.cast .Usize e) = ok n) :
-    arenaCell t.scope.nodes e.val = some n := by
+    termCell t.scope e.val = some n := by
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
   cases Result.ok_injective hs
   have := arena_index_cell hwf h
@@ -39,7 +39,7 @@ private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : leve
 theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : InMemoryArenaWF t.scope.nodes)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = ok true) :
-    ∃ x y, arenaCell t.scope.nodes e.val = some (.Pi x y) ∧ I1.call_once a x = ok true ∧
+    ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
   unfold nbe.string_schema.Syntax.pi at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -60,7 +60,7 @@ theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
 theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : InMemoryArenaWF t.scope.nodes)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = ok true) :
-    ∃ x y, arenaCell t.scope.nodes e.val = some (.App x y) ∧ I1.call_once a x = ok true ∧
+    ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = ok true ∧
       I2.call_once b y = ok true := by
   unfold nbe.string_schema.Syntax.app at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -80,7 +80,7 @@ theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
 
 theorem syn_bound (hwf : InMemoryArenaWF t.scope.nodes) {e i : U32}
     (h : nbe.string_schema.Syntax.bound t e i = ok true) :
-    arenaCell t.scope.nodes e.val = some (.Bound i) := by
+    termCell t.scope e.val = some (.Bound i) := by
   unfold nbe.string_schema.Syntax.bound at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   simp only [lift, bind_ok] at h
@@ -97,7 +97,7 @@ theorem syn_bound (hwf : InMemoryArenaWF t.scope.nodes) {e i : U32}
 theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bool}
     (hwf : InMemoryArenaWF t.scope.nodes) {e c : U32} {f : T1}
     (h : nbe.string_schema.Syntax.constant I t e c f = ok true) :
-    ∃ ls sl, arenaCell t.scope.nodes e.val = some (.Const c ls) ∧ sl.val = UniverseArgs.toList ls ∧
+    ∃ ls sl, termCell t.scope e.val = some (.Const c ls) ∧ sl.val = UniverseArgs.toList ls ∧
       I.call_once f sl = ok true := by
   unfold nbe.string_schema.Syntax.constant at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -122,7 +122,7 @@ theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bo
 theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : InMemoryArenaWF t.scope.nodes) {e : U32} {f : T1}
     (h : nbe.string_schema.Syntax.sort I t e f = ok true) :
-    ∃ l, arenaCell t.scope.nodes e.val = some (.«Sort» l) ∧ I.call_once f l = ok true := by
+    ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = ok true := by
   unfold nbe.string_schema.Syntax.sort at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   simp only [lift, bind_ok] at h
@@ -167,18 +167,18 @@ theorem syn_zero (hwf : InMemoryArenaWF t.u.levels) {l : U32}
 
 /-- `e` is `Sort (succ (param u))`. -/
 def DomRaw (t : term.Terms) (e u : U32) : Prop :=
-  ∃ l a, arenaCell t.scope.nodes e.val = some (.«Sort» l) ∧ arenaCell t.u.levels l.val = some (.Succ a) ∧
+  ∃ l a, termCell t.scope e.val = some (.«Sort» l) ∧ arenaCell t.u.levels l.val = some (.Succ a) ∧
     arenaCell t.u.levels a.val = some (.Param u)
 
 /-- `e` is `c.{param u} (bound i)`. -/
 def ListTyRaw (t : term.Terms) (c e u i : U32) : Prop :=
-  ∃ f a ls l0, arenaCell t.scope.nodes e.val = some (.App f a) ∧
-    arenaCell t.scope.nodes f.val = some (.Const c ls) ∧ UniverseArgs.toList ls = [l0] ∧
-    arenaCell t.u.levels l0.val = some (.Param u) ∧ arenaCell t.scope.nodes a.val = some (.Bound i)
+  ∃ f a ls l0, termCell t.scope e.val = some (.App f a) ∧
+    termCell t.scope f.val = some (.Const c ls) ∧ UniverseArgs.toList ls = [l0] ∧
+    arenaCell t.u.levels l0.val = some (.Param u) ∧ termCell t.scope a.val = some (.Bound i)
 
 /-- `e` is `c` at no universe arguments. -/
 def ConstMonoRaw (t : term.Terms) (c e : U32) : Prop :=
-  ∃ ls, arenaCell t.scope.nodes e.val = some (.Const c ls) ∧ UniverseArgs.toList ls = []
+  ∃ ls, termCell t.scope e.val = some (.Const c ls) ∧ UniverseArgs.toList ls = []
 
 private theorem slice_one {sl : Slice U32} {l : List U32} (hsl : sl.val = l) {x : U32}
     (h1 : Slice.len sl = 1#usize) (hx : Slice.index_usize sl 0#usize = ok x) : l = [x] := by
@@ -304,7 +304,7 @@ include hn hl
 
 theorem c_typeOne {d : env.Decl}
     (h : closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d = ok true) :
-    d.params.val = [] ∧ ∃ l a, arenaCell t.scope.nodes d.ty.val = some (.«Sort» l) ∧
+    d.params.val = [] ∧ ∃ l a, termCell t.scope d.ty.val = some (.«Sort» l) ∧
       arenaCell t.u.levels l.val = some (.Succ a) ∧ arenaCell t.u.levels a.val = some .Zero := by
   unfold closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -319,8 +319,8 @@ theorem c_typeOne {d : env.Decl}
 
 theorem c_ofListDom {d d1 : env.Decl} {e : U32}
     (h : closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, d1) e = ok true) :
-    ∃ f ch ls l0, arenaCell t.scope.nodes e.val = some (.App f ch) ∧
-      arenaCell t.scope.nodes f.val = some (.Const d.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
+    ∃ f ch ls l0, termCell t.scope e.val = some (.App f ch) ∧
+      termCell t.scope f.val = some (.Const d.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
       arenaCell t.u.levels l0.val = some .Zero ∧ ConstMonoRaw t d1.name ch := by
   unfold closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨f, ch, he, hf, hc⟩ := syn_app hn h
@@ -362,7 +362,7 @@ theorem c_constMono9 {d : env.Decl} {e : U32}
 
 theorem c_listSig {d : env.Decl} {u : U32}
     (h : closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t)) u = ok true) :
-    ∃ a b, arenaCell t.scope.nodes d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ DomRaw t b u := by
+    ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ DomRaw t b u := by
   unfold closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
@@ -371,7 +371,7 @@ theorem c_listSig {d : env.Decl} {u : U32}
 
 theorem c_nilSig {d d1 : env.Decl} {u : U32}
     (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = ok true) :
-    ∃ a b, arenaCell t.scope.nodes d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ ListTyRaw t d1.name b u 0#u32 := by
+    ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ ListTyRaw t d1.name b u 0#u32 := by
   unfold closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
@@ -380,9 +380,9 @@ theorem c_nilSig {d d1 : env.Decl} {u : U32}
 
 theorem c_consSig {d d1 : env.Decl} {u : U32}
     (h : closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = ok true) :
-    ∃ a1 b1 a2 b2 a3 b3, arenaCell t.scope.nodes d.ty.val = some (.Pi a1 b1) ∧ DomRaw t a1 u ∧
-      arenaCell t.scope.nodes b1.val = some (.Pi a2 b2) ∧ arenaCell t.scope.nodes a2.val = some (.Bound 0#u32) ∧
-      arenaCell t.scope.nodes b2.val = some (.Pi a3 b3) ∧ ListTyRaw t d1.name a3 u 1#u32 ∧
+    ∃ a1 b1 a2 b2 a3 b3, termCell t.scope d.ty.val = some (.Pi a1 b1) ∧ DomRaw t a1 u ∧
+      termCell t.scope b1.val = some (.Pi a2 b2) ∧ termCell t.scope a2.val = some (.Bound 0#u32) ∧
+      termCell t.scope b2.val = some (.Pi a3 b3) ∧ ListTyRaw t d1.name a3 u 1#u32 ∧
       ListTyRaw t d1.name b3 u 2#u32 := by
   unfold closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a1, b1, hd, ha1, hb1⟩ := syn_pi hn h
@@ -453,25 +453,25 @@ theorem matches_schema_ok {bs : Array (Option env.Decl) 10#usize}
       bs.val[8]? = some (some dZero) ∧ bs.val[9]? = some (some dSucc) ∧
       (∀ d ∈ [dStr, dOfList, dChar, dOfNat, dList, dNil, dCons, dNat, dZero, dSucc],
         d.unsafe_ = false ∧ d.«partial» = false) ∧
-      (dStr.params.val = [] ∧ ∃ l a, arenaCell t.scope.nodes dStr.ty.val = some (.«Sort» l) ∧
+      (dStr.params.val = [] ∧ ∃ l a, termCell t.scope dStr.ty.val = some (.«Sort» l) ∧
         arenaCell t.u.levels l.val = some (.Succ a) ∧ arenaCell t.u.levels a.val = some .Zero) ∧
-      (dOfList.params.val = [] ∧ ∃ a b, arenaCell t.scope.nodes dOfList.ty.val = some (.Pi a b) ∧
-        (∃ f ch ls l0, arenaCell t.scope.nodes a.val = some (.App f ch) ∧
-          arenaCell t.scope.nodes f.val = some (.Const dList.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
+      (dOfList.params.val = [] ∧ ∃ a b, termCell t.scope dOfList.ty.val = some (.Pi a b) ∧
+        (∃ f ch ls l0, termCell t.scope a.val = some (.App f ch) ∧
+          termCell t.scope f.val = some (.Const dList.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
           arenaCell t.u.levels l0.val = some .Zero ∧ ConstMonoRaw t dChar.name ch) ∧
         ConstMonoRaw t dStr.name b) ∧
-      (dChar.params.val = [] ∧ ∃ l a, arenaCell t.scope.nodes dChar.ty.val = some (.«Sort» l) ∧
+      (dChar.params.val = [] ∧ ∃ l a, termCell t.scope dChar.ty.val = some (.«Sort» l) ∧
         arenaCell t.u.levels l.val = some (.Succ a) ∧ arenaCell t.u.levels a.val = some .Zero) ∧
-      (dOfNat.params.val = [] ∧ ∃ a b, arenaCell t.scope.nodes dOfNat.ty.val = some (.Pi a b) ∧
+      (dOfNat.params.val = [] ∧ ∃ a b, termCell t.scope dOfNat.ty.val = some (.Pi a b) ∧
         ConstMonoRaw t dNat.name a ∧ ConstMonoRaw t dChar.name b) ∧
-      (∃ u, dList.params.val = [u] ∧ ∃ a b, arenaCell t.scope.nodes dList.ty.val = some (.Pi a b) ∧
+      (∃ u, dList.params.val = [u] ∧ ∃ a b, termCell t.scope dList.ty.val = some (.Pi a b) ∧
         DomRaw t a u ∧ DomRaw t b u) ∧
-      (∃ u, dNil.params.val = [u] ∧ ∃ a b, arenaCell t.scope.nodes dNil.ty.val = some (.Pi a b) ∧
+      (∃ u, dNil.params.val = [u] ∧ ∃ a b, termCell t.scope dNil.ty.val = some (.Pi a b) ∧
         DomRaw t a u ∧ ListTyRaw t dList.name b u 0#u32) ∧
       (∃ u, dCons.params.val = [u] ∧ ∃ a1 b1 a2 b2 a3 b3,
-        arenaCell t.scope.nodes dCons.ty.val = some (.Pi a1 b1) ∧ DomRaw t a1 u ∧
-        arenaCell t.scope.nodes b1.val = some (.Pi a2 b2) ∧ arenaCell t.scope.nodes a2.val = some (.Bound 0#u32) ∧
-        arenaCell t.scope.nodes b2.val = some (.Pi a3 b3) ∧ ListTyRaw t dList.name a3 u 1#u32 ∧
+        termCell t.scope dCons.ty.val = some (.Pi a1 b1) ∧ DomRaw t a1 u ∧
+        termCell t.scope b1.val = some (.Pi a2 b2) ∧ termCell t.scope a2.val = some (.Bound 0#u32) ∧
+        termCell t.scope b2.val = some (.Pi a3 b3) ∧ ListTyRaw t dList.name a3 u 1#u32 ∧
         ListTyRaw t dList.name b3 u 2#u32) := by
   unfold nbe.string_schema.matches_schema at h
   obtain ⟨s0, h0, h⟩ := bind_eq_ok h
@@ -624,7 +624,7 @@ private theorem slot_row {k : Option U32} {d : env.Decl} (h : k.bind rows = some
 private theorem of_list_shape_lam (hn : InMemoryArenaWF en.t.scope.nodes) {d : env.Decl}
     (h : nbe.string_schema.of_list_shape en.t en.env d = ok true) :
     ∃ value hints dom body, d.kind = .Definition value hints ∧
-      arenaCell en.t.scope.nodes value.val = some (.Lam dom body) := by
+      termCell en.t.scope value.val = some (.Lam dom body) := by
   unfold nbe.string_schema.of_list_shape at h
   generalize hk : d.kind = k at h
   cases k with
@@ -640,7 +640,7 @@ private theorem of_list_shape_lam (hn : InMemoryArenaWF en.t.scope.nodes) {d : e
   | _ => cases Result.ok_injective h
 
 variable {W₀ : World}
-  (hWN : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W₀.node e = some x)
+  (hWN : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W₀.node e = some x)
   (hWL : ∀ (l : U32) u, LvlEval (arenaCell en.t.u.levels) l u → W₀.level l = some u)
 
 include hWL in

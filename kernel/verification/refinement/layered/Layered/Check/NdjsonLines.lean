@@ -97,9 +97,9 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hndNew : decl.params.val.Nodup)
       (occNew : Occurrence)
       (ty₀ : Expr T.ζ decl.params.val.length 0)
-      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      (htyD : ExprDenotes T.E .all T.B (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         decl.params.val hndNew .nil (fun _ => none) decl.ty ty₀)
-      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) decl.ty ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (termCell inp.t.scope) decl.ty ty₀)
       (gCk : GenContextC)
       (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
         ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →
@@ -215,7 +215,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
             (ty₀.map (.step .refl)){fun i : Param decl.params.val.length => ls[i.val]'(by have := i.isLt; omega)} typ))
       (hPropProj : ∀ hE₁ : EnvWF (T.E.snoc (.quot ηeq)),
         PropProjMotiveOK (LogicalWorld.mk _ (T.E.snoc (.quot ηeq)) hE₁ T.pre.step B₁
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
       ReadStep inst k s T line s' ⟨g₁, K₁, _, T.E.snoc (.quot ηeq), T.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
   /-- A member of the quotient package, with the premises of the typed `declareQuotMember`. -/
   | quotMember {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
@@ -249,9 +249,9 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hndNew : dParams.val.Nodup)
       (occNew : Occurrence)
       (ty₀ : Expr T.ζ dParams.val.length 0)
-      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      (htyD : ExprDenotes T.E .all T.B (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         dParams.val hndNew .nil (fun _ => none) dTy ty₀)
-      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) dTy ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (termCell inp.t.scope) dTy ty₀)
       (gCk : GenContextC)
       (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
         ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →

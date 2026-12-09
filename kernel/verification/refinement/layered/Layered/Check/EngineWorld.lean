@@ -56,7 +56,7 @@ def VerifierFrame : Prop :=
 /-- The world read off an engine. -/
 noncomputable def engineWorld (en : nbe.Engine) : World := by
   classical exact
-  { node := fun e => arenaCell en.t.scope.nodes e.val
+  { node := fun e => termCell en.t.scope e.val
     srcLevel := fun l => arenaCell en.t.u.levels l.val
     level := fun l => if h : ∃ u, LvlEval (arenaCell en.t.u.levels) l u then some h.choose else none
     decl := fun n => if h : ∃ d, nbe.View.decl (engineView en) n = ok (.Ok d) then some (declInfo h.choose)
@@ -102,7 +102,7 @@ theorem engineWorld_srcLevels (hw : InMemoryArenaWF en.t.u.levels) :
 
 /-- The engine's node overlay agrees with its term arena. -/
 def NodeOverlayOK (en : nbe.Engine) : Prop :=
-  ∀ k x, en.nodes.val[k]? = some x → arenaCell en.t.scope.nodes k = some x
+  ∀ k x, en.nodes.val[k]? = some x → termCell en.t.scope k = some x
 
 private theorem slice_get_eq' {α : Type} {s : Slice α} {i : Usize} {o : Option α}
     (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
@@ -202,7 +202,7 @@ engine constructed over those four static components. -/
 noncomputable def staticWorld (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context)
     (kn : nbe.Known) : World := by
   classical exact
-  { node := fun e => arenaCell t.scope.nodes e.val
+  { node := fun e => termCell t.scope e.val
     srcLevel := fun l => arenaCell t.u.levels l.val
     level := fun l => if h : ∃ u, LvlEval (arenaCell t.u.levels) l u then some h.choose else none
     decl := fun n =>

@@ -38,7 +38,7 @@ namespace Layered.Check
 and every local's type in `ck.en.locals` is an in-bounds node handle. -/
 def CheckerPrivExt (t₀ : term.Terms) (ck : check.Checker) : Prop :=
   TermsPrivExt t₀ ck.en.t ∧
-  ∀ p ∈ ck.en.locals.val, p.1.val < arenaLen ck.en.t.scope.nodes
+  ∀ p ∈ ck.en.locals.val, p.1.val < termLen ck.en.t.scope
 
 private theorem checkerPrivExt_set_t {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
     (hCk : CheckerPrivExt t₀ ck) (hExt : TermsPrivExt ck.en.t t') :
@@ -56,9 +56,9 @@ private theorem vec_push_mem_iff {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 
 theorem checker_local_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker} {ty r : U32}
     {val binder : Option U32}
-    (hCk : CheckerPrivExt t₀ ck) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hCk : CheckerPrivExt t₀ ck) (hty : ty.val < termLen ck.en.t.scope)
     (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
-    CheckerPrivExt t₀ ck' ∧ r.val < arenaLen ck'.en.t.scope.nodes := by
+    CheckerPrivExt t₀ ck' ∧ r.val < termLen ck'.en.t.scope := by
   unfold check.Checker.local at h
   obtain ⟨⟨i, e⟩, hpush, h⟩ := bind_eq_ok h
   unfold nbe.Engine.push_local at hpush
@@ -94,7 +94,7 @@ theorem checker_named_const_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker
     {n : Str} {us : Slice U32} {res : U32}
     (hCk : CheckerPrivExt t₀ ck)
     (h : check.Checker.named_const ck n us = Result.ok (.Ok res, ck')) :
-    CheckerPrivExt t₀ ck' ∧ res.val < arenaLen ck'.en.t.scope.nodes := by
+    CheckerPrivExt t₀ ck' ∧ res.val < termLen ck'.en.t.scope := by
   unfold check.Checker.named_const at h
   obtain ⟨r, _, h⟩ := bind_eq_ok h
   cases r with
@@ -153,9 +153,9 @@ private theorem bind_loop0_priv_ext {self : check.Checker}
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 o2 body lambda first last first1 last1 lo = Result.ok res →
       TermsPrivExt t₀ t →
-      body.val < arenaLen t.scope.nodes →
-      (∀ p ∈ v1.val, p.1.val < arenaLen t.scope.nodes) →
-      TermsPrivExt t₀ res.1 ∧ res.2.val < arenaLen res.1.scope.nodes := by
+      body.val < termLen t.scope →
+      (∀ p ∈ v1.val, p.1.val < termLen t.scope) →
+      TermsPrivExt t₀ res.1 ∧ res.2.val < termLen res.1.scope := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body res h hExt hbod hloc
   obtain ⟨⟨o3, iter1⟩, _, h⟩ := bind_eq_ok h
@@ -167,10 +167,10 @@ private theorem bind_loop0_priv_ext {self : check.Checker}
     cases Result.ok_injective hs1
     obtain ⟨i6, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨ty, _⟩, hidx, h⟩ := bind_eq_ok h
-    have htyLt : ty.val < arenaLen t.scope.nodes :=
+    have htyLt : ty.val < termLen t.scope :=
       hloc _ (by simpa [alloc.vec.Vec.deref] using slice_index_mem hidx)
     obtain ⟨⟨t3, ty1⟩, htyStep, h⟩ := bind_eq_ok h
-    have ht3 : TermsPrivExt t t3 ∧ ty1.val < arenaLen t3.scope.nodes := by
+    have ht3 : TermsPrivExt t t3 ∧ ty1.val < termLen t3.scope := by
       split at htyStep
       · obtain ⟨_, _, htyStep⟩ := bind_eq_ok htyStep
         obtain ⟨⟨ty2, t4⟩, habs, htyStep⟩ := bind_eq_ok htyStep
@@ -179,12 +179,12 @@ private theorem bind_loop0_priv_ext {self : check.Checker}
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htyStep)
         exact ⟨TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1, htyLt⟩
     have hle3 := arenaLen_le_of_extends hExt.1.terms.nodesWF ht3.1.1.terms.nodesWF ht3.1.nodesExt
-    have hbod3 : body.val < arenaLen t3.scope.nodes := Nat.lt_of_lt_of_le hbod hle3
+    have hbod3 : body.val < termLen t3.scope := Nat.lt_of_lt_of_le hbod hle3
     obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
     obtain ⟨⟨body1, t4⟩, hnode, h⟩ := bind_eq_ok h
     obtain ⟨rty, hrty⟩ := ht3.1.1.terms.decodes ty1 ht3.2
     obtain ⟨rbod, hrbod⟩ := ht3.1.1.terms.decodes body hbod3
-    have hrawNd : ∃ rn, RawOfNode (arenaCell t3.scope.nodes) nd rn := by
+    have hrawNd : ∃ rn, RawOfNode (termCell t3.scope) nd rn := by
       split at hnd
       · cases Result.ok_injective hnd; exact ⟨.lam rty rbod, rty, rbod, rfl, hrty, hrbod⟩
       · cases Result.ok_injective hnd; exact ⟨.pi rty rbod, rty, rbod, rfl, hrty, hrbod⟩
@@ -206,9 +206,9 @@ private theorem bind_loop1_priv_ext {self : check.Checker}
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 body lambda = Result.ok res →
       TermsPrivExt t₀ t →
-      body.val < arenaLen t.scope.nodes →
-      (∀ p ∈ v1.val, p.1.val < arenaLen t.scope.nodes) →
-      TermsPrivExt t₀ res.1 ∧ res.2.val < arenaLen res.1.scope.nodes := by
+      body.val < termLen t.scope →
+      (∀ p ∈ v1.val, p.1.val < termLen t.scope) →
+      TermsPrivExt t₀ res.1 ∧ res.2.val < termLen res.1.scope := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body res h hExt hbod hloc
   obtain ⟨⟨o2, iter1⟩, _, h⟩ := bind_eq_ok h
@@ -229,13 +229,13 @@ private theorem bind_loop1_priv_ext {self : check.Checker}
       cases Result.ok_injective hs2
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨ty, _⟩, hidx, h⟩ := bind_eq_ok h
-      have htyLt : ty.val < arenaLen t3.scope.nodes :=
+      have htyLt : ty.val < termLen t3.scope :=
         Nat.lt_of_lt_of_le (hloc _ (by simpa [alloc.vec.Vec.deref] using slice_index_mem hidx)) hle3
       obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
       obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
       obtain ⟨rty, hrty⟩ := hExt3.1.terms.decodes ty htyLt
       obtain ⟨rbod, hrbod⟩ := hExt3.1.terms.decodes body1 hbod1
-      have hrawNd : ∃ rn, RawOfNode (arenaCell t3.scope.nodes) n1 rn := by
+      have hrawNd : ∃ rn, RawOfNode (termCell t3.scope) n1 rn := by
         split at hn1
         · cases Result.ok_injective hn1; exact ⟨.lam rty rbod, rty, rbod, rfl, hrty, hrbod⟩
         · cases Result.ok_injective hn1; exact ⟨.pi rty rbod, rty, rbod, rfl, hrty, hrbod⟩
@@ -248,14 +248,14 @@ private theorem bind_loop1_priv_ext {self : check.Checker}
 
 theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     {vars : Slice U32} {body r : U32} {lambda : Bool}
-    (hCk : CheckerPrivExt t₀ ck) (hbod : body.val < arenaLen ck.en.t.scope.nodes)
+    (hCk : CheckerPrivExt t₀ ck) (hbod : body.val < termLen ck.en.t.scope)
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
-    CheckerPrivExt t₀ ck' ∧ r.val < arenaLen ck'.en.t.scope.nodes := by
+    CheckerPrivExt t₀ ck' ∧ r.val < termLen ck'.en.t.scope := by
   unfold check.Checker.bind at h
   obtain ⟨o, _, h⟩ := bind_eq_ok h
   obtain ⟨o1, _, h⟩ := bind_eq_ok h
   obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
-  have hInr : ∀ p, sm = Sum.inr p → CheckerPrivExt t₀ p.2 ∧ p.1.val < arenaLen p.2.en.t.scope.nodes := by
+  have hInr : ∀ p, sm = Sum.inr p → CheckerPrivExt t₀ p.2 ∧ p.1.val < termLen p.2.en.t.scope := by
     intro p hEq
     cases o with
     | none => rw [hEq] at hsm; cases Result.ok_injective hsm
@@ -302,32 +302,32 @@ theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
 
 private theorem checker_apps_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
     {f r : U32} {args : Slice U32}
-    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < arenaLen ck.en.t.scope.nodes)
-    (hargs : ∀ a ∈ args.val, a.val < arenaLen ck.en.t.scope.nodes)
+    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < termLen ck.en.t.scope)
+    (hargs : ∀ a ∈ args.val, a.val < termLen ck.en.t.scope)
     (h : term.Terms.apps ck.en.t f args = Result.ok (r, t')) :
-    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < arenaLen t'.scope.nodes := by
+    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < termLen t'.scope := by
   obtain ⟨hExt, hr⟩ := terms_apps_priv_ext (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hf hargs h
   exact ⟨checkerPrivExt_set_t hCk hExt, hr⟩
 
 private theorem checker_app_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
     {f a r : U32}
-    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < arenaLen ck.en.t.scope.nodes)
-    (ha : a.val < arenaLen ck.en.t.scope.nodes)
+    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < termLen ck.en.t.scope)
+    (ha : a.val < termLen ck.en.t.scope)
     (h : term.Terms.app ck.en.t f a = Result.ok (r, t')) :
-    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < arenaLen t'.scope.nodes := by
+    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < termLen t'.scope := by
   obtain ⟨hExt, hr⟩ := terms_app_priv_ext (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hf ha h
   exact ⟨checkerPrivExt_set_t hCk hExt, hr⟩
 
 private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
-    {x : U32} (hx : x.val < arenaLen t₀.scope.nodes)
+    {x : U32} (hx : x.val < termLen t₀.scope)
     (hwf0 : InMemoryArenaWF t₀.scope.nodes) :
-    x.val < arenaLen t₁.scope.nodes :=
+    x.val < termLen t₁.scope :=
   Nat.lt_of_lt_of_le hx (arenaLen_le_of_extends hwf0 hExt.1.terms.nodesWF hExt.2.2.2.2.2.2.2.2.2.1)
 
 private theorem checker_lt_trans {t₀ t₁ : term.Terms} {ck₁ ck₂ : check.Checker}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ ck₂.en.t) (h12 : ck₁.en.t = t₁)
-    {x : U32} (hx : x.val < arenaLen ck₁.en.t.scope.nodes) :
-    x.val < arenaLen ck₂.en.t.scope.nodes :=
+    {x : U32} (hx : x.val < termLen ck₁.en.t.scope) :
+    x.val < termLen ck₂.en.t.scope :=
   lt_of_priv_ext h2 (h12 ▸ hx) h1.1.terms.nodesWF
 
 /-- `builtins.expected_type` preserves `CheckerPrivExt` on every return. A refusal comes from a failed `named_const`
@@ -347,8 +347,8 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
   obtain ⟨hEt1, hpropLt1⟩ := terms_node_priv_ext hEt hprop (r := .sort 0#u32) rfl
   obtain ⟨hEt2, htypeLt2⟩ := terms_node_priv_ext hEt1 htype (r := .sort one) rfl
   obtain ⟨hEt3, hsortLt3⟩ := terms_node_priv_ext hEt2 hsort (r := .sort u) rfl
-  have hpropLt3 : prop.val < arenaLen t3.scope.nodes := by
-    have h12 : prop.val < arenaLen t2.scope.nodes := by
+  have hpropLt3 : prop.val < termLen t3.scope := by
+    have h12 : prop.val < termLen t2.scope := by
       have hEt12 := (terms_node_priv_ext (TermsPrivExt.of_base hEt1.1 hEt1.2.1 hEt1.2.2.1) htype (r := .sort one) rfl).1
       have hle := arenaLen_le_of_extends hEt1.1.terms.nodesWF hEt2.1.terms.nodesWF hEt12.nodesExt
       omega
@@ -359,7 +359,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     checkerPrivExt_set_t hCk hEt3
   have hGrow : ∀ {cA cB : check.Checker} {x : U32},
       CheckerPrivExt t₀ cA → TermsPrivExt cA.en.t cB.en.t →
-      x.val < arenaLen cA.en.t.scope.nodes → x.val < arenaLen cB.en.t.scope.nodes :=
+      x.val < termLen cA.en.t.scope → x.val < termLen cB.en.t.scope :=
     fun hA hAB hx => lt_of_priv_ext hAB hx hA.1.1.terms.nodesWF
   -- Helper: track `CheckerPrivExt t3 c` (which gives both `CheckerPrivExt t₀ c` and `TermsPrivExt t3 c.en.t`!).
   have hCk3_self : CheckerPrivExt t3 { ck with en := { ck.en with t := t3 } } :=
@@ -368,16 +368,16 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     fun hc => ⟨hCk3.1.trans hc.1, hc.2⟩
   -- Short helpers over `CheckerPrivExt cA.en.t` to avoid repeating `lt_of_priv_ext` chains:
   have mkLoc : ∀ {c1 c2 : check.Checker} {ty x : U32},
-      CheckerPrivExt t3 c1 → ty.val < arenaLen c1.en.t.scope.nodes →
+      CheckerPrivExt t3 c1 → ty.val < termLen c1.en.t.scope →
       check.Checker.local c1 ty none none = Result.ok (x, c2) →
-      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < arenaLen c2.en.t.scope.nodes := by
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
     intro c1 c2 ty x hc1 hty hloc
     obtain ⟨hc2, hx⟩ := checker_local_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hty hloc
     exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
   have mkConst : ∀ {c1 c2 : check.Checker} {s0 : Str} {us : Slice U32} {x : U32},
       CheckerPrivExt t3 c1 →
       check.Checker.named_const c1 s0 us = Result.ok (.Ok x, c2) →
-      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < arenaLen c2.en.t.scope.nodes := by
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
     intro c1 c2 s0 us x hc1 hnc
     obtain ⟨hc2, hx⟩ := checker_named_const_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
     exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
@@ -389,31 +389,31 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
       ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
     exact ⟨hc1.1.trans hc2.1, hc2.2⟩
   have mkBind : ∀ {c1 c2 : check.Checker} {vs : Slice U32} {bd x : U32},
-      CheckerPrivExt t3 c1 → bd.val < arenaLen c1.en.t.scope.nodes →
+      CheckerPrivExt t3 c1 → bd.val < termLen c1.en.t.scope →
       check.Checker.bind c1 vs bd false = Result.ok (x, c2) →
-      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < arenaLen c2.en.t.scope.nodes := by
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
     intro c1 c2 vs bd x hc1 hbd hbn
     obtain ⟨hc2, hx⟩ := checker_bind_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hbd hbn
     exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
   have mkApps : ∀ {c1 : check.Checker} {t' : term.Terms} {f x : U32} {args : Slice U32},
-      CheckerPrivExt t3 c1 → f.val < arenaLen c1.en.t.scope.nodes →
-      (∀ a ∈ args.val, a.val < arenaLen c1.en.t.scope.nodes) →
+      CheckerPrivExt t3 c1 → f.val < termLen c1.en.t.scope →
+      (∀ a ∈ args.val, a.val < termLen c1.en.t.scope) →
       term.Terms.apps c1.en.t f args = Result.ok (x, t') →
-      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < arenaLen t'.scope.nodes := by
+      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < termLen t'.scope := by
     intro c1 t' f x args hc1 hf ha happ
     obtain ⟨hE, hx⟩ := terms_apps_priv_ext (TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1) hf ha happ
     exact ⟨checkerPrivExt_set_t hc1 hE, hE, hx⟩
   have mkApp : ∀ {c1 : check.Checker} {t' : term.Terms} {f a x : U32},
-      CheckerPrivExt t3 c1 → f.val < arenaLen c1.en.t.scope.nodes →
-      a.val < arenaLen c1.en.t.scope.nodes →
+      CheckerPrivExt t3 c1 → f.val < termLen c1.en.t.scope →
+      a.val < termLen c1.en.t.scope →
       term.Terms.app c1.en.t f a = Result.ok (x, t') →
-      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < arenaLen t'.scope.nodes := by
+      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < termLen t'.scope := by
     intro c1 t' f a x hc1 hf ha happ
     obtain ⟨hE, hx⟩ := terms_app_priv_ext (TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1) hf ha happ
     exact ⟨checkerPrivExt_set_t hc1 hE, hE, hx⟩
   have liftLt : ∀ {c1 c2 : check.Checker} {x : U32},
       CheckerPrivExt t3 c1 → TermsPrivExt c1.en.t c2.en.t →
-      x.val < arenaLen c1.en.t.scope.nodes → x.val < arenaLen c2.en.t.scope.nodes :=
+      x.val < termLen c1.en.t.scope → x.val < termLen c2.en.t.scope :=
     fun h1 h12 hx => lt_of_priv_ext h12 hx h1.1.1.terms.nodesWF
   -- Now walk the branches of `builtins.expected_type`:
   obtain ⟨b, _, h⟩ := bind_eq_ok h
@@ -585,14 +585,14 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
               obtain ⟨hCk3', hE3, hy3⟩ := mkLoc hCk2 (liftLt hCk1 hE2 ha1) h3
               obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
               obtain ⟨⟨relTy, ck4⟩, h4, hs3⟩ := bind_eq_ok hs3
-              have hprop3' : prop.val < arenaLen ck3.en.t.scope.nodes :=
+              have hprop3' : prop.val < termLen ck3.en.t.scope :=
                 liftLt hCk3_self hCk3'.1 hpropLt3
               obtain ⟨hCk4, hE4, hrelTy4⟩ := mkBind hCk3' hprop3' h4
               obtain ⟨⟨rel, ck5⟩, h5, hs3⟩ := bind_eq_ok hs3
               obtain ⟨hCk5, hE5, hrel5⟩ := mkLoc hCk4 hrelTy4 h5
               obtain ⟨s5, hs5, hs3⟩ := bind_eq_ok hs3
               obtain ⟨⟨rxy, t4⟩, h6, hs3⟩ := bind_eq_ok hs3
-              have hxy5 : ∀ z ∈ s5.val, z.val < arenaLen ck5.en.t.scope.nodes := by
+              have hxy5 : ∀ z ∈ s5.val, z.val < termLen ck5.en.t.scope := by
                 cases Result.ok_injective hs5
                 intro z hz; simp [Array.val_to_slice, Array.make] at hz
                 rcases hz with rfl | rfl
@@ -609,7 +609,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                 obtain ⟨hCk7, hE7, hval7⟩ := mkConst hCk6 h8
                 obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
                 obtain ⟨⟨q, t5⟩, h9, hs3⟩ := bind_eq_ok hs3
-                have har7 : ∀ z ∈ s7.val, z.val < arenaLen ck7.en.t.scope.nodes := by
+                have har7 : ∀ z ∈ s7.val, z.val < termLen ck7.en.t.scope := by
                   cases Result.ok_injective hs7
                   intro z hz; simp [Array.val_to_slice, Array.make] at hz
                   rcases hz with rfl | rfl
@@ -631,7 +631,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                   have hE3_8 : TermsPrivExt ck3.en.t ck8.en.t :=
                     hE4.trans (hE5.trans (hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8)))))
                   have hE5_8 : TermsPrivExt ck5.en.t ck8.en.t := hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8)))
-                  have har9 : ∀ z ∈ s9.val, z.val < arenaLen ck8.en.t.scope.nodes := by
+                  have har9 : ∀ z ∈ s9.val, z.val < termLen ck8.en.t.scope := by
                     cases Result.ok_injective hs9
                     intro z hz; simp [Array.val_to_slice, Array.make] at hz
                     rcases hz with rfl | rfl | rfl
@@ -641,7 +641,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                   obtain ⟨hCk8a, hE8a, hqx⟩ := mkApps hCk8 hval1_8 har9 h11
                   obtain ⟨s10, hs10, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨⟨qy, t7⟩, h12, hs3⟩ := bind_eq_ok hs3
-                  have har10 : ∀ z ∈ s10.val, z.val < arenaLen t6.scope.nodes := by
+                  have har10 : ∀ z ∈ s10.val, z.val < termLen t6.scope := by
                     cases Result.ok_injective hs10
                     intro z hz; simp [Array.val_to_slice, Array.make] at hz
                     rcases hz with rfl | rfl | rfl
@@ -657,7 +657,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                     obtain ⟨hCk9, hE9, hval2_9⟩ := mkConst hCk8b h13
                     obtain ⟨s12, hs12, hs3⟩ := bind_eq_ok hs3
                     obtain ⟨⟨eq, t8⟩, h14, hs3⟩ := bind_eq_ok hs3
-                    have har12 : ∀ z ∈ s12.val, z.val < arenaLen ck9.en.t.scope.nodes := by
+                    have har12 : ∀ z ∈ s12.val, z.val < termLen ck9.en.t.scope := by
                       cases Result.ok_injective hs12
                       intro z hz; simp [Array.val_to_slice, Array.make] at hz
                       rcases hz with rfl | rfl | rfl
@@ -709,7 +709,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
               obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
               obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
               obtain ⟨⟨iff, t5⟩, h4, hs2⟩ := bind_eq_ok hs2
-              have har5 : ∀ z ∈ s5.val, z.val < arenaLen ck3.en.t.scope.nodes := by
+              have har5 : ∀ z ∈ s5.val, z.val < termLen ck3.en.t.scope := by
                 cases Result.ok_injective hs5
                 intro z hz; simp [Array.val_to_slice, Array.make] at hz
                 rcases hz with rfl | rfl
@@ -756,7 +756,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
                   obtain ⟨hCk5, hE5, hval1_5⟩ := mkConst hCk4 h6
                   obtain ⟨s7, hs7, hs2⟩ := bind_eq_ok hs2
                   obtain ⟨⟨eq, t6⟩, h7, hs2⟩ := bind_eq_ok hs2
-                  have har7 : ∀ z ∈ s7.val, z.val < arenaLen ck5.en.t.scope.nodes := by
+                  have har7 : ∀ z ∈ s7.val, z.val < termLen ck5.en.t.scope := by
                     cases Result.ok_injective hs7
                     intro z hz; simp [Array.val_to_slice, Array.make] at hz
                     rcases hz with rfl | rfl | rfl
@@ -856,7 +856,7 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
           obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
           obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
           obtain ⟨⟨r1, t5⟩, h4, hs⟩ := bind_eq_ok hs
-          have har3 : ∀ z ∈ s3.val, z.val < arenaLen ck3.en.t.scope.nodes := by
+          have har3 : ∀ z ∈ s3.val, z.val < termLen ck3.en.t.scope := by
             cases Result.ok_injective hs3
             intro z hz; simp [Array.val_to_slice, Array.make] at hz
             rcases hz with rfl | rfl
@@ -1381,13 +1381,13 @@ def FormOutInBase (N : Nat) : Form → Prop
   | _ => True
 
 private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
-    {e : U32} {nd : expr_ast.Node} (hc : arenaCell t.scope.nodes e.val = some nd) :
+    {e : U32} {nd : expr_ast.Node} (hc : termCell t.scope e.val = some nd) :
     match nd with
-    | .App f a => f.val < arenaLen t.scope.nodes ∧ a.val < arenaLen t.scope.nodes
-    | .Lam d b => d.val < arenaLen t.scope.nodes ∧ b.val < arenaLen t.scope.nodes
-    | .Pi d b => d.val < arenaLen t.scope.nodes ∧ b.val < arenaLen t.scope.nodes
-    | .Let ty v b => ty.val < arenaLen t.scope.nodes ∧ v.val < arenaLen t.scope.nodes ∧ b.val < arenaLen t.scope.nodes
-    | .Proj _ _ s => s.val < arenaLen t.scope.nodes
+    | .App f a => f.val < termLen t.scope ∧ a.val < termLen t.scope
+    | .Lam d b => d.val < termLen t.scope ∧ b.val < termLen t.scope
+    | .Pi d b => d.val < termLen t.scope ∧ b.val < termLen t.scope
+    | .Let ty v b => ty.val < termLen t.scope ∧ v.val < termLen t.scope ∧ b.val < termLen t.scope
+    | .Proj _ _ s => s.val < termLen t.scope
     | _ => True := by
   have hlt := arenaCell_some_lt hok.terms.nodesWF hc
   obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
@@ -1404,12 +1404,12 @@ private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.level
 private theorem node_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
     (hwf0 : InMemoryArenaWF t₀.scope.nodes) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
-    {e : U32} {nd : expr_ast.Node} (he : e.val < arenaLen t₀.scope.nodes)
+    {e : U32} {nd : expr_ast.Node} (he : e.val < termLen t₀.scope)
     (h1 : (staticWorld t₁ ev ctx kn).node e = some nd) :
     (staticWorld t₀ ev ctx kn).node e = some nd := by
   obtain ⟨nd0, h0⟩ := arenaCell_of_lt hwf0 he
   have h1' := hxN e.val nd0 h0
-  change arenaCell t₁.scope.nodes e.val = some nd at h1
+  change termCell t₁.scope e.val = some nd at h1
   rw [h1'] at h1; cases h1; exact h0
 
 private theorem srcLevel_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -1478,7 +1478,7 @@ private theorem args_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx :
 private theorem avoids_iff_of_lt {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
-    {e : U32} {i : Nat} (he : e.val < arenaLen t₀.scope.nodes) :
+    {e : U32} {i : Nat} (he : e.val < termLen t₀.scope) :
     Avoids (staticWorld t₀ ev ctx kn) e i ↔ Avoids (staticWorld t₁ ev ctx kn) e i := by
   constructor
   · intro h
@@ -1537,8 +1537,8 @@ private theorem lamsTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
     {e b : U32} {k : Nat} (h : LamsTo (staticWorld t₁ ev ctx kn) e k b)
-    (he : e.val < arenaLen t₀.scope.nodes) :
-    LamsTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < arenaLen t₀.scope.nodes := by
+    (he : e.val < termLen t₀.scope) :
+    LamsTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < termLen t₀.scope := by
   induction h with
   | zero => exact ⟨.zero, he⟩
   | succ hc _ ih =>
@@ -1551,8 +1551,8 @@ private theorem pisTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
     {e b : U32} {k : Nat} (h : PisTo (staticWorld t₁ ev ctx kn) e k b)
-    (he : e.val < arenaLen t₀.scope.nodes) :
-    PisTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < arenaLen t₀.scope.nodes := by
+    (he : e.val < termLen t₀.scope) :
+    PisTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < termLen t₀.scope := by
   induction h with
   | zero => exact ⟨.zero, he⟩
   | succ hc _ ih =>
@@ -1589,11 +1589,11 @@ theorem absentArg_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment
     AbsentArg (staticWorld t₀ ev ctx kn) n i := by
   obtain ⟨d, val, hints, k, body, t, dom, rest, hd, hdk, hsafe, hlams, hik, havB, hpis, hpi, havR⟩ := h
   have hd0 : (staticWorld t₀ ev ctx kn).decl n = some d := hd
-  have hDeclTyLt : d.ty.val < arenaLen t₀.scope.nodes := by
+  have hDeclTyLt : d.ty.val < termLen t₀.scope := by
     obtain ⟨r, hr, rfl⟩ := decl_to_rows hE0 hd0
     obtain ⟨raw, hraw, _⟩ := hE0.tyClosed n r hr
     exact rawTermDenotes_lt hok0.terms.nodesWF hraw
-  have hDeclValLt : val.val < arenaLen t₀.scope.nodes := by
+  have hDeclValLt : val.val < termLen t₀.scope := by
     obtain ⟨r, hr, rfl⟩ := decl_to_rows hE0 hd0
     obtain ⟨raw, hraw, _⟩ := hE0.valueClosed n r val hints hr hdk
     exact rawTermDenotes_lt hok0.terms.nodesWF hraw
@@ -2519,12 +2519,12 @@ private theorem stringTypeSchema_restrict_arenas {t₀ t₁ : term.Terms} {ev : 
     (hE0 : EnvOK t₀ ev ctx rows)
     (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
-    {e : U32} (he : e.val < arenaLen t₀.scope.nodes)
+    {e : U32} (he : e.val < termLen t₀.scope)
     (h : (staticWorld t₁ ev ctx kn).StringTypeSchema e) :
     (staticWorld t₀ ev ctx kn).StringTypeSchema e := by
   let W₀ := staticWorld t₀ ev ctx kn
   let W₁ := staticWorld t₁ ev ctx kn
-  let N := arenaLen t₀.scope.nodes
+  let N := termLen t₀.scope
   let L := arenaLen t₀.u.levels
   have hDeclTyLt : ∀ n d, W₀.decl n = some d → d.ty.val < N := fun n d hd => by
     obtain ⟨r, hr, rfl⟩ := decl_to_rows hE0 hd
@@ -2611,9 +2611,9 @@ theorem derives_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels) :
     ∀ {Δ : Ctx} {f : Form},
       Derives (staticWorld t₁ ev ctx kn) Δ f →
-      LocalsInBase (arenaLen t₀.scope.nodes) Δ →
-      FormInBase (arenaLen t₀.scope.nodes) f →
-      Derives (staticWorld t₀ ev ctx kn) Δ f ∧ FormOutInBase (arenaLen t₀.scope.nodes) f := by
+      LocalsInBase (termLen t₀.scope) Δ →
+      FormInBase (termLen t₀.scope) f →
+      Derives (staticWorld t₀ ev ctx kn) Δ f ∧ FormOutInBase (termLen t₀.scope) f := by
   have hW0Eq : staticWorld t₀ ev ctx kn =
       { staticWorld t₁ ev ctx kn with
         node := (staticWorld t₀ ev ctx kn).node
@@ -2622,18 +2622,18 @@ theorem derives_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     unfold staticWorld; dsimp only
     congr 1; funext n; apply propext
     rw [nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL]
-  have hDeclTyLt : ∀ n d, (staticWorld t₁ ev ctx kn).decl n = some d → d.ty.val < arenaLen t₀.scope.nodes :=
+  have hDeclTyLt : ∀ n d, (staticWorld t₁ ev ctx kn).decl n = some d → d.ty.val < termLen t₀.scope :=
     fun n d hd => by
       obtain ⟨r, hr, rfl⟩ := decl_to_rows (t := t₀) (kn := kn) hE0 hd
       obtain ⟨raw, hraw, _⟩ := hE0.tyClosed n r hr
       exact rawTermDenotes_lt hok0.terms.nodesWF hraw
   have hDeclValLt : ∀ n d val hints, (staticWorld t₁ ev ctx kn).decl n = some d →
-      d.kind = .Definition val hints → val.val < arenaLen t₀.scope.nodes := fun n d val hints hd hk => by
+      d.kind = .Definition val hints → val.val < termLen t₀.scope := fun n d val hints hd hk => by
     obtain ⟨r, hr, rfl⟩ := decl_to_rows (t := t₀) (kn := kn) hE0 hd
     obtain ⟨raw, hraw, _⟩ := hE0.valueClosed n r val hints hr hk
     exact rawTermDenotes_lt hok0.terms.nodesWF hraw
   have hDeclRhsLt : ∀ n d np ni nm nmin rules k ind rule, (staticWorld t₁ ev ctx kn).decl n = some d →
-      d.kind = .Recursor np ni nm nmin rules k ind → rule ∈ rules.val → rule.rhs.val < arenaLen t₀.scope.nodes :=
+      d.kind = .Recursor np ni nm nmin rules k ind → rule ∈ rules.val → rule.rhs.val < termLen t₀.scope :=
     fun n d np ni nm nmin rules k ind rule hd hk hmem => by
       obtain ⟨r, hr, rfl⟩ := decl_to_rows (t := t₀) (kn := kn) hE0 hd
       obtain ⟨raw, hraw, _⟩ := hE0.rhsClosed n r np ni nm nmin rules k ind rule hr hk hmem
@@ -2649,7 +2649,7 @@ theorem derives_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     (nd₀ := (staticWorld t₀ ev ctx kn).node)
     (sl₀ := (staticWorld t₀ ev ctx kn).srcLevel)
     (lv₀ := (staticWorld t₀ ev ctx kn).level)
-    (N := arenaLen t₀.scope.nodes) (L := arenaLen t₀.u.levels)
+    (N := termLen t₀.scope) (L := arenaLen t₀.u.levels)
     (fun he h => node_down hok0.terms.nodesWF hxN he h)
     (fun {e nd} h => by cases nd <;> exact children_lt_of_storeOK hok0 h)
     (fun h => hok0.terms.levelsIn _ _ h)
@@ -2724,7 +2724,7 @@ private theorem signaturesOK_init_restrict_arenas {t₀ t₁ : term.Terms} {ev :
   obtain ⟨hp, ha⟩ := hSig1 n sig hm
   refine ⟨fun i hi hb => ?_, fun i hi hb => absentArg_restrict_arenas hok0 hE0 hxN (ha i hi hb)⟩
   intro Δ hcur _
-  have hLoc : LocalsInBase (arenaLen t₀.scope.nodes) Δ := fun lid l hl => by
+  have hLoc : LocalsInBase (termLen t₀.scope) Δ := fun lid l hl => by
     have := hcur lid; rw [hl] at this; cases this
   exact (derives_restrict_arenas hok0 hlw0 hE0 hxN hxL (hp i hi hb Δ hcur trivial) hLoc trivial).1
 

@@ -146,16 +146,16 @@ private theorem independent_loop_ok :
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
       inductive.independent_loop todo t e indices first seen = ok r → r = Sum.inl () →
       InMemoryArenaWF t.scope.nodes → InMemoryArenaWF t.scope.meta →
-      IndepWalkOK (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val seen todo.val →
+      IndepWalkOK (termCell t.scope) (arenaCell t.scope.meta) first indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        IndepClosed (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val F := by
+        IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val F := by
   partial_induct inductive.independent_loop
   intro loop ih todo t e indices first seen r h hr hw hwm hinv
   beta_reduce at h
   obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
-  have closeF : ∀ (F : U32 → Prop), IndepClosed (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first
-      indices.val F → IndepClosed (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val
+  have closeF : ∀ (F : U32 → Prop), IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first
+      indices.val F → IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val
         (fun x => F x ∨ ∃ m, arenaCell t.scope.meta x.val = some m ∧ m.free.val ≤ first.val) := by
     intro F hF x hx
     rcases hx with hx | hx
@@ -182,11 +182,11 @@ private theorem independent_loop_ok :
   have finish : ∀ (todo2 : alloc.vec.Vec U32)
       (seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
       loop todo2 t e indices first seen1 = ok r →
-      IndepWalkOK (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val seen1 todo2.val →
+      IndepWalkOK (termCell t.scope) (arenaCell t.scope.meta) first indices.val seen1 todo2.val →
       (∀ x ∈ todo1.val, x ∈ todo2.val) → (∀ x, SetMem seen x → SetMem seen1 x) →
       (SetMem seen1 e1 ∨ ∃ m, arenaCell t.scope.meta e1.val = some m ∧ m.free.val ≤ first.val) →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        IndepClosed (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val F := by
+        IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val F := by
     intro todo2 seen1 hl hw2 hsub hseen he1
     obtain ⟨F, hF1, hF2, hF3⟩ := ih _ _ _ _ _ _ _ hl hr hw hwm hw2
     refine ⟨fun x => F x ∨ ∃ m, arenaCell t.scope.meta x.val = some m ∧ m.free.val ≤ first.val,
@@ -202,7 +202,7 @@ private theorem independent_loop_ok :
   have hold : ∀ (seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (extra : List U32), (∀ x, SetMem seen x → SetMem seen1 x) →
       (SetMem seen1 e1 ∨ ∃ m, arenaCell t.scope.meta e1.val = some m ∧ m.free.val ≤ first.val) →
-      ∀ x, SetMem seen x → ∃ n, arenaCell t.scope.nodes x.val = some n ∧ FreeClean indices.val n ∧
+      ∀ x, SetMem seen x → ∃ n, termCell t.scope x.val = some n ∧ FreeClean indices.val n ∧
         ∀ c ∈ nodeChildren n, SetMem seen1 c ∨ c ∈ todo1.val ++ extra ∨
           ∃ m, arenaCell t.scope.meta c.val = some m ∧ m.free.val ≤ first.val := by
     intro seen1 extra hseen he1 x hx
@@ -242,7 +242,7 @@ private theorem independent_loop_ok :
     have key : ∀ (todo2 : alloc.vec.Vec U32) (extra : List U32), loop todo2 t e indices first seen1 = ok r →
         todo2.val = todo1.val ++ extra → FreeClean indices.val n → (∀ c ∈ nodeChildren n, c ∈ extra) →
         ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-          IndepClosed (arenaCell t.scope.nodes) (arenaCell t.scope.meta) first indices.val F := by
+          IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val F := by
       intro todo2 extra hl hv hcl hch
       refine finish todo2 seen1 hl (fun x hx => ?_) (fun x hx => by rw [hv]; exact List.mem_append_left _ hx)
         hsub1 (.inl he1)
@@ -324,9 +324,9 @@ private theorem fieldIndex_of {t : term.Terms} {x i : U32}
 term mentions none of the free locals the field handles are. -/
 theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Terms} {e : U32}
     {fields : Slice U32} {raw : RawTerm} (hok : TermStoreOK L t.scope)
-    (hr : RawTermDenotes (arenaCell t.scope.nodes) e raw)
+    (hr : RawTermDenotes (termCell t.scope) e raw)
     (h : inductive.independent t e fields = ok (.Ok ())) :
-    ∀ x ∈ fields.val, ∀ i, arenaCell t.scope.nodes x.val = some (.Free i) → ¬ FreeIn i raw := by
+    ∀ x ∈ fields.val, ∀ i, termCell t.scope x.val = some (.Free i) → ¬ FreeIn i raw := by
   unfold inductive.independent at h
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
   obtain ⟨indices, hind, h⟩ := bind_eq_ok h

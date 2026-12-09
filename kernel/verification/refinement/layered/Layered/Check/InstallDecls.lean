@@ -36,7 +36,7 @@ abbrev UninterpGood (inp : parse.Input) (scope : List (U32 × Usize)) (x : expr_
 def UClosed (inp : parse.Input) (scope : List (U32 × Usize))
     (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (todo : List U32) :
     Prop :=
-  ∀ u, hashSetMem seen u → ∃ x, arenaCell inp.t.scope.nodes u.val = some x ∧ UninterpGood inp scope x ∧
+  ∀ u, hashSetMem seen u → ∃ x, termCell inp.t.scope u.val = some x ∧ UninterpGood inp scope x ∧
     ∀ c ∈ nodeChildren x, hashSetMem seen c ∨ c ∈ todo
 
 abbrev USeen := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -80,7 +80,7 @@ theorem uclosed_skip {inp : parse.Input} {scope : List (U32 × Usize)} {seen see
 theorem uclosed_fresh {inp : parse.Input} {scope : List (U32 × Usize)} {seen seen1 : USeen} {tail todo' : List U32}
     {e root : U32} {x : expr_ast.Node} (hcl : UClosed inp scope seen (tail ++ [e]))
     (hmem : ∀ u, hashSetMem seen1 u ↔ u = e ∨ hashSetMem seen u)
-    (hx : arenaCell inp.t.scope.nodes e.val = some x) (hg : UninterpGood inp scope x)
+    (hx : termCell inp.t.scope e.val = some x) (hg : UninterpGood inp scope x)
     (htail : ∀ c ∈ tail, c ∈ todo') (hch : ∀ c ∈ nodeChildren x, c ∈ todo')
     (hroot : hashSetMem seen root ∨ root ∈ tail ++ [e]) :
     UClosed inp scope seen1 todo' ∧ (hashSetMem seen1 root ∨ root ∈ todo') := by
@@ -100,7 +100,7 @@ theorem uclosed_fresh {inp : parse.Input} {scope : List (U32 × Usize)} {seen se
 
 /-- A closed walk with nothing pending: every constant below a visited node is declared or in scope. -/
 theorem UClosed.reach {inp : parse.Input} {scope : List (U32 × Usize)} {seen : USeen}
-    (h : UClosed inp scope seen ([])) {u n : U32} (hr : ConstReach (arenaCell inp.t.scope.nodes) u n) :
+    (h : UClosed inp scope seen ([])) {u n : U32} (hr : ConstReach (termCell inp.t.scope) u n) :
     hashSetMem seen u → Declared inp n ∨ ∃ p ∈ scope, p.1 = n := by
   induction hr with
   | here hx hn =>
@@ -117,7 +117,7 @@ theorem UClosed.reach {inp : parse.Input} {scope : List (U32 × Usize)} {seen : 
 /-- A closed walk with nothing pending: every literal below a visited node has its support spelled. -/
 theorem UClosed.literal {inp : parse.Input} {scope : List (U32 × Usize)} {seen : USeen}
     (h : UClosed inp scope seen ([])) {u : U32} (hm : hashSetMem seen u) {nm : Lean.Name}
-    (hl : LiteralAt (arenaCell inp.t.scope.nodes) u nm) : Spelled inp.env nm := by
+    (hl : LiteralAt (termCell inp.t.scope) u nm) : Spelled inp.env nm := by
   obtain ⟨e, below, needs⟩ := hl
   have hit : hashSetMem seen e := by
     clear needs
@@ -209,7 +209,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
       simp only [lift] at hidx
       cases Result.ok_injective hidx
       obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
-      have hcell : arenaCell inp0.t.scope.nodes e.val = some nd := by
+      have hcell : termCell inp0.t.scope e.val = some nd := by
         have hc0 := arena_index_cell hwf hnd
         rwa [U32.cast_Usize_val_eq] at hc0
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -381,8 +381,8 @@ theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32}
     (hc : self.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm)
     (h : parse.Input.check_uninterpreted_expr self root params scope rej = Result.ok (.Ok (), self')) :
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
-      (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
-      (∀ nm, LiteralAt (arenaCell self.t.scope.nodes) root nm → Spelled self.env nm) := by
+      (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
+      (∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm) := by
   unfold parse.Input.check_uninterpreted_expr at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
@@ -432,8 +432,8 @@ structure IChecked (inp s : parse.Input) : Prop where
 /-- A root whose constants are declared or are the row `self` itself, and whose literals have their support
 spelled. -/
 def RootOK (inp : parse.Input) (self root : U32) : Prop :=
-  (∀ n, ConstReach (arenaCell inp.t.scope.nodes) root n → Declared inp n ∨ n = self) ∧
-    ∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) root nm → Spelled inp.env nm
+  (∀ n, ConstReach (termCell inp.t.scope) root n → Declared inp n ∨ n = self) ∧
+    ∀ nm, LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm
 
 theorem LiteralAdmission.tables {a b : parse.Input} (eq : DepTablesEq b a) (flag : b.string_package = a.string_package)
     (lit : LiteralAdmission a) : LiteralAdmission b := by
@@ -501,8 +501,8 @@ theorem IChecked.dep_for {inp s s' : parse.Input} {root owner self : U32} (hk : 
 theorem IChecked.uninterp {inp s s' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
     {rej : Bool} (hk : IChecked inp s) (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
     (h : parse.Input.check_uninterpreted_expr s root params scope rej = Result.ok (.Ok (), s')) :
-    IChecked inp s' ∧ (∀ n, ConstReach (arenaCell inp.t.scope.nodes) root n → Declared inp n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
-      ∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) root nm → Spelled inp.env nm := by
+    IChecked inp s' ∧ (∀ n, ConstReach (termCell inp.t.scope) root n → Declared inp n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
+      ∀ nm, LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm := by
   have ht := hk.t
   have he := hk.env
   obtain ⟨⟨sp, hsp⟩, hc', hreach, hlits⟩ := uninterp_ok (he ▸ hnt) (ht ▸ hwf) hk.literals.cached h
@@ -540,9 +540,9 @@ theorem DeclsClosed.insert_row {t : term.Terms} {a b : env.Environment} {rows : 
     (h : DeclsClosed t a) (hrows : EnvRows a rows) (out : EnvRows b (Function.update rows d.name (some d)))
     (fresh : rows d.name = none) (map : b.name_map = a.name_map) (keys : b.name_keys = a.name_keys)
     (part : d.«partial» = true → plainKind d.kind) (hmeta : declMeta d = [])
-    (consts : ∀ root ∈ declRoots d, ∀ n, ConstReach (arenaCell t.scope.nodes) root n →
+    (consts : ∀ root ∈ declRoots d, ∀ n, ConstReach (termCell t.scope) root n →
       (∃ x, rows n = some x) ∨ n = d.name)
-    (literals : ∀ root ∈ declRoots d, ∀ nm, LiteralAt (arenaCell t.scope.nodes) root nm → Spelled a nm) :
+    (literals : ∀ root ∈ declRoots d, ∀ nm, LiteralAt (termCell t.scope) root nm → Spelled a nm) :
     DeclsClosed t b := by
   have keep {n x} (hw : rows n = some x) : lookupDeclInMap b.decls n = Result.ok (some x) := by
     have ne : n ≠ d.name := by rintro rfl; rw [fresh] at hw; cases hw
@@ -639,7 +639,7 @@ theorem submit_facts (hArc : ArcBaseGetMutLaw) {a b : parse.Input} {budget : Usi
     DeclsClosed b.t b.env ∧ DepClosed b ∧ LiteralAdmission b := by
   obtain ⟨-, -, hrd, hdeps, hown, -, -, -, hcells, -, hdecls, hmap, -, -, -, hkeys, -, -⟩ :=
     submit_dep_frame (fun r t t' hh => settle_map_err_ok hh) hArc hok hlw hinst hnt h
-  have hfn : arenaCell b.t.scope.nodes = arenaCell a.t.scope.nodes := funext hcells
+  have hfn : termCell b.t.scope = termCell a.t.scope := funext hcells
   have hkn : arenaCell b.env.name_keys = arenaCell a.env.name_keys := funext hkeys
   have spell {nm} : Spelled a.env nm → Spelled b.env nm := by
     simpa only [Spelled, nameGet, hdecls, hmap, hkn] using (id : Spelled a.env nm → Spelled a.env nm)

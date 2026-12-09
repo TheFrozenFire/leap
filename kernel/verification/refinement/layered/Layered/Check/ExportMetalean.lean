@@ -49,7 +49,7 @@ theorem export_kept {W₀ W : Layered.Nbe.World} {g₀ g : GenContextC} {K₀ K 
     (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀) (hL : WorldAgreesC W g K L)
     (hE₀ : EnvOK T₀ ev₀ synthetic.Context.LIVE rows)
     (hW₀ : ∀ n, W₀.decl n = (rows n).map declInfo) (hW : ∀ n, W.decl n = (RG n).map declInfo)
-    (hL₀n : L₀.nodes = arenaCell T₀.scope.nodes) (hLn : L.nodes = arenaCell T.scope.nodes)
+    (hL₀n : L₀.nodes = termCell T₀.scope) (hLn : L.nodes = termCell T.scope)
     (hx : ArenaExtends T₀.scope.nodes T.scope.nodes)
     (hOld : ∀ n dRaw occ, rows n = some dRaw → L.B.resolve n = some occ → L₀.B.resolve n = some occ)
     (hfresh : ∀ c ∈ omitted, rows c = none)
@@ -165,8 +165,8 @@ theorem export_world_agrees_of_gen {W₀ Wo : Layered.Nbe.World} {g₀ g : GenCo
     (hWo : ∀ n, Wo.decl n = (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
       (fun n => if n ∈ omittedNames decls recs then none else
         dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n) n).map declInfo)
-    (hWn : ∀ e, Wo.node e = arenaCell T.scope.nodes e.val)
-    (hL₀n : L₀.nodes = arenaCell T₀.scope.nodes) (hLn : L.nodes = arenaCell T.scope.nodes)
+    (hWn : ∀ e, Wo.node e = termCell T.scope e.val)
+    (hL₀n : L₀.nodes = termCell T₀.scope) (hLn : L.nodes = termCell T.scope)
     (hLs : L.srcLevels = arenaCell T.u.levels)
     (hx : ArenaExtends T₀.scope.nodes T.scope.nodes) (hN4 : ArenaExtends T4.scope.nodes T.scope.nodes)
     (hOld : ∀ n dRaw occ, rows n = some dRaw → L.B.resolve n = some occ → L₀.B.resolve n = some occ)
@@ -175,18 +175,18 @@ theorem export_world_agrees_of_gen {W₀ Wo : Layered.Nbe.World} {g₀ g : GenCo
     (hSup : List.Forall₂ (SuppliedRow decls) recs dsSup) (hsupNodup : (recs.map (·.d.name)).Nodup)
     (hmeta : ∀ dm ∈ dsMeta, dm.name ∉ omittedNames decls recs ∧ ∀ a ∈ recs, dm.name ≠ a.d.name)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g)
-    (hcert : ∀ a ∈ recs, SuppliedRecCert (arenaCell T4.scope.nodes) T decls a)
+    (hcert : ∀ a ∈ recs, SuppliedRecCert (termCell T4.scope) T decls a)
     (hrecs : ∀ a ∈ recs, a.d.«partial» = false ∧ a.d.params.val.Nodup)
     (hdeclF : ∀ g ∈ decls, g.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
       g.kind = .Recursor np ni nm nmin rules k ind →
         ind ∉ omittedNames decls recs ∧ ∀ r ∈ rules.val, r.ctor ∉ omittedNames decls recs)
-    (hsupAvoid : ∀ a ∈ recs, (∀ raw, RawTermDenotes (arenaCell T4.scope.nodes) a.d.ty raw → ∀ c, ConstIn c raw →
+    (hsupAvoid : ∀ a ∈ recs, (∀ raw, RawTermDenotes (termCell T4.scope) a.d.ty raw → ∀ c, ConstIn c raw →
         c ∉ omittedNames decls recs) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell T4.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs)
-    (hsupDec : ∀ a ∈ recs, (∃ raw, RawTermDenotes (arenaCell T4.scope.nodes) a.d.ty raw) ∧
+        RawTermDenotes (termCell T4.scope) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs)
+    (hsupDec : ∀ a ∈ recs, (∃ raw, RawTermDenotes (termCell T4.scope) a.d.ty raw) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
-        RawTermDenotes (arenaCell T4.scope.nodes) r.rhs raw)
+        RawTermDenotes (termCell T4.scope) r.rhs raw)
     (hnew : ∀ n d, dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         R4 n = some d → rows n ≠ some d → (∀ a ∈ recs, a.d.name ≠ n) → n ∉ omittedNames decls recs →
       (∃ raw, RawTermDenotes L.nodes d.ty raw) ∧
@@ -256,7 +256,7 @@ theorem export_new_rows {T₀ T : term.Terms} {outEnv : env.Environment} {rows :
                 Function.update r c.d.name (some (ctorRow np c)))
               (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n)))
     (hav : ∀ n ∈ blockNames inds ctors recs, ∀ d, env.Environment.get outEnv n = Result.ok (.Ok d) →
-      ∀ raw, RawTermDenotes (arenaCell T.scope.nodes) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs)
+      ∀ raw, RawTermDenotes (termCell T.scope) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs)
     (hcI : ∀ i ∈ inds, TermClosed T₀ i.d.ty) (hcC : ∀ c ∈ ctors, TermClosed T₀ c.d.ty)
     (hx : ArenaExtends T₀.scope.nodes T.scope.nodes) :
     ∀ n d, dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -266,8 +266,8 @@ theorem export_new_rows {T₀ T : term.Terms} {outEnv : env.Environment} {rows :
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n =
           some d →
       rows n ≠ some d → (∀ a ∈ recs, a.d.name ≠ n) → n ∉ omittedNames decls recs →
-      (∃ raw, RawTermDenotes (arenaCell T.scope.nodes) d.ty raw) ∧
-      (∀ raw, RawTermDenotes (arenaCell T.scope.nodes) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs) ∧
+      (∃ raw, RawTermDenotes (termCell T.scope) d.ty raw) ∧
+      (∀ raw, RawTermDenotes (termCell T.scope) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs) ∧
       (∀ val hints, d.kind ≠ .Definition val hints) ∧
       (∀ np ni nm nmin rules k ind, d.kind ≠ .Recursor np ni nm nmin rules k ind) := by
   intro n d hd hold hnr hno
@@ -281,8 +281,8 @@ theorem export_new_rows {T₀ T : term.Terms} {outEnv : env.Environment} {rows :
   have fin : ∀ (ty : U32) (k : env.Kind), d.ty = ty → d.kind = k → n ∈ blockNames inds ctors recs →
       TermClosed T₀ ty → (∀ val hints, k ≠ .Definition val hints) →
       (∀ np ni nm nmin rules kk ind, k ≠ .Recursor np ni nm nmin rules kk ind) →
-      (∃ raw, RawTermDenotes (arenaCell T.scope.nodes) d.ty raw) ∧
-      (∀ raw, RawTermDenotes (arenaCell T.scope.nodes) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs) ∧
+      (∃ raw, RawTermDenotes (termCell T.scope) d.ty raw) ∧
+      (∀ raw, RawTermDenotes (termCell T.scope) d.ty raw → ∀ c, ConstIn c raw → c ∉ omittedNames decls recs) ∧
       (∀ val hints, d.kind ≠ .Definition val hints) ∧
       (∀ np ni nm nmin rules k ind, d.kind ≠ .Recursor np ni nm nmin rules k ind) := by
     rintro ty k rfl rfl hbn ⟨raw, hr, -⟩ hk1 hk2
@@ -339,7 +339,7 @@ theorem inductive_add_export_metalean_sound
     (hKOut : nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut)
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC (staticWorld input.t input.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell input.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 recorded input3 : parse.Input)
@@ -358,7 +358,7 @@ theorem inductive_add_export_metalean_sound
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input1.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -370,7 +370,7 @@ theorem inductive_add_export_metalean_sound
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = Result.ok false)
@@ -478,7 +478,7 @@ theorem inductive_add_export_metalean_sound
         ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
             (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-          (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
@@ -486,7 +486,7 @@ theorem inductive_add_export_metalean_sound
         ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
       GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
-      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
+      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = Result.ok true)
@@ -515,7 +515,7 @@ theorem inductive_add_export_metalean_sound
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-          RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+          RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
       ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
@@ -529,7 +529,7 @@ theorem inductive_add_export_metalean_sound
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
-      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
+      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
       (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
       (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
@@ -604,20 +604,20 @@ theorem inductive_add_export_metalean_sound
                                   (ds.foldl
                                     (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                                     rows))) n)) ∧
-                      (∀ actual ∈ recs.val, SuppliedRecCert (arenaCell out4.t.scope.nodes) out.t decls.val actual) ∧
+                      (∀ actual ∈ recs.val, SuppliedRecCert (termCell out4.t.scope) out.t decls.val actual) ∧
                       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind,
                         actual.d.kind = .Recursor np ni nm nmin rules k ind →
-                        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw →
+                        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell out4.t.scope) r.rhs raw →
                           ∀ c, ConstIn c raw → c ∉ omittedNames decls.val recs.val) ∧
                   (∀ n ∈ blockNames inds.val ctors.val recs.val, ∀ d,
                     env.Environment.get out.env n = Result.ok (.Ok d) →
-                    (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw →
+                    (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw →
                       c ∉ omittedNames decls.val recs.val) ∧
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-                      ∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+                      ∀ raw, RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
                         c ∉ omittedNames decls.val recs.val) ∧
                   DepClosed out ∧
-                  (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
+                  (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) ∧
                   ArenaExtends input.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input.t.u.levels out4.t.u.levels ∧
                   ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
                   (∀ d ∈ decls.val, rows d.name = none) ∧
@@ -652,7 +652,7 @@ theorem inductive_add_export_metalean_sound
                       GenKnownMatch (engineWorld ck1.en) g_ck1 →
                       WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
                         (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                          (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
+                          (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                       (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
@@ -668,7 +668,7 @@ theorem inductive_add_export_metalean_sound
                         ι.nctors ⟨0, h0'⟩ = 1 ∧
                           ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val) →
                       (∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-                        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+                        RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
                         FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
                         (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
                         (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -684,9 +684,9 @@ theorem inductive_add_export_metalean_sound
                                 (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-                              ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+                              ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
                           (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
                           CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -696,7 +696,7 @@ theorem inductive_add_export_metalean_sound
                                 (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
                               CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -710,7 +710,7 @@ theorem inductive_add_export_metalean_sound
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
                           c ∈ inds.val.map (·.d.name)) →
-                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                       ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
@@ -728,7 +728,7 @@ theorem inductive_add_export_metalean_sound
                         CtorRowBind B₁ dec
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-                          (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
+                          (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
                       RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
                         (Slice.len inds.slice) (Slice.len selfRec.minors) k inds.val hnsorts ctors.val decls.val →
                       (∀ n dRaw occ, rows n = some dRaw →
@@ -814,14 +814,14 @@ theorem inductive_add_export_metalean_sound
                       let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
                       let L_ck1 : LogicalWorld :=
                         LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                          (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+                          (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
                       (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
                       InductiveBlockWF L₀.E I ∧
                       Entry.SetSupported L₀.E (.inductive I) ∧
                       ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
                         let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
                           (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                          (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+                          (termCell out.t.scope) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
                         WorldAgreesC W₁ g₁ K₁
                           (L₁.drop (· ∈ omittedNames decls.val recs.val) (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val))) ∧
                         ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁,
@@ -1055,7 +1055,7 @@ theorem inductive_add_export_metalean_sound
   have hTr : KnownAgrees ck3.en.known ck1.en.known (stageGate ck1.en.known ck3.en.known) ∧
       KnownAgrees ck1.en.known ck3.en.known (stageGate ck1.en.known ck3.en.known) ∧
       LitWorld (engineWorld ck3.en) (stageGate ck1.en.known ck3.en.known) (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc →
         ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
@@ -1157,10 +1157,10 @@ theorem inductive_add_export_metalean_sound
     obtain ⟨c, hc, he⟩ := List.mem_map.mp (hrs r hr)
     rw [← he]
     exact hCtorNot c hc
-  have hsupAvoid : ∀ a ∈ recs.val, (∀ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) a.d.ty raw → ∀ c,
+  have hsupAvoid : ∀ a ∈ recs.val, (∀ raw, RawTermDenotes (termCell out4.t.scope) a.d.ty raw → ∀ c,
         ConstIn c raw → c ∉ omittedNames decls.val recs.val) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+        RawTermDenotes (termCell out4.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
           c ∉ omittedNames decls.val recs.val := by
     intro a ha
     refine ⟨fun raw hr c hc => ?_, hrulesAv a ha⟩
@@ -1175,9 +1175,9 @@ theorem inductive_add_export_metalean_sound
       exact (hav a'.d.name ((hused _).mpr (List.mem_append_right _ (List.mem_map_of_mem ha'))) _ hget).1 raw
         (hr.mono hxNF) c hc
     · exact absurd rfl (hne a ha)
-  have hsupDec : ∀ a ∈ recs.val, (∃ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) a.d.ty raw) ∧
+  have hsupDec : ∀ a ∈ recs.val, (∃ raw, RawTermDenotes (termCell out4.t.scope) a.d.ty raw) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
-        RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw := by
+        RawTermDenotes (termCell out4.t.scope) r.rhs raw := by
     intro a ha
     obtain ⟨⟨raw, hr, -⟩, hrules⟩ := hcR a ha
     refine ⟨⟨raw, hr.mono hxN14⟩, fun np ni nm nmin rules k ind hk r hr' => ?_⟩

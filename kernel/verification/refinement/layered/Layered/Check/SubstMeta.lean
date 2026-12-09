@@ -101,8 +101,8 @@ private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : sco
 
 theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
-    (he : RawTermDenotes (arenaCell a.scope.nodes) e te)
-    (hv : List.Forall₂ (RawTermDenotes (arenaCell a.scope.nodes)) vs.val args)
+    (he : RawTermDenotes (termCell a.scope) e te)
+    (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
     (call : term.Terms.subst_many a e vs = ok (i, b)) :
     StorageGrowth a.scope b.scope := by
   unfold term.Terms.subst_many term.scope_adapter.many at call
@@ -125,8 +125,8 @@ theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
 
 theorem terms_subst_many_meta_ext {a b : term.Terms} {e i : U32} {vs : Slice U32}
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
-    (he : RawTermDenotes (arenaCell a.scope.nodes) e te)
-    (hv : List.Forall₂ (RawTermDenotes (arenaCell a.scope.nodes)) vs.val args)
+    (he : RawTermDenotes (termCell a.scope) e te)
+    (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
     (call : term.Terms.subst_many a e vs = ok (i, b)) :
     ArenaExtends a.scope.«meta» b.scope.«meta» :=
   (terms_subst_many_growth hok he hv call).2.cells hok.terms.metasWF (terms_subst_many_ok hok he hv call).2.1.terms.metasWF

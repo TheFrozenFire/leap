@@ -113,10 +113,10 @@ def SameSeen (N : Nat → Option expr_ast.Node)
 term, and the seen set keeps only such pairs. -/
 theorem same_term_ok (t : term.Terms) :
     ∀ (a b : U32) seen out, inductive.same_term t a b seen = ok out →
-      InMemoryArenaWF t.scope.nodes → SameSeen (arenaCell t.scope.nodes) seen →
-      SameSeen (arenaCell t.scope.nodes) out.2 ∧
-        (out.1 = true → ∀ ra rb, RawTermDenotes (arenaCell t.scope.nodes) a ra →
-          RawTermDenotes (arenaCell t.scope.nodes) b rb → ra = rb) := by
+      InMemoryArenaWF t.scope.nodes → SameSeen (termCell t.scope) seen →
+      SameSeen (termCell t.scope) out.2 ∧
+        (out.1 = true → ∀ ra rb, RawTermDenotes (termCell t.scope) a ra →
+          RawTermDenotes (termCell t.scope) b rb → ra = rb) := by
   partial_induct inductive.same_term
   intro loop ih a b seen out h hw hS
   dsimp only at h
@@ -146,9 +146,9 @@ theorem same_term_ok (t : term.Terms) :
       have key : (∃ x y u v, s1 = .inl (x, y, u, v) ∧
           ((n = .App x y ∧ n1 = .App u v) ∨ (n = .Lam x y ∧ n1 = .Lam u v) ∨ (n = .Pi x y ∧ n1 = .Pi u v))) ∨
         (∃ p, s1 = .inr (.inl p) ∧ p = (n, n1)) ∨
-        (∃ p, s1 = .inr (.inr p) ∧ SameSeen (arenaCell t.scope.nodes) p.1 ∧
-          (p.2 = true → ∀ ra rb, RawTermDenotes (arenaCell t.scope.nodes) a ra →
-            RawTermDenotes (arenaCell t.scope.nodes) b rb → ra = rb)) := by
+        (∃ p, s1 = .inr (.inr p) ∧ SameSeen (termCell t.scope) p.1 ∧
+          (p.2 = true → ∀ ra rb, RawTermDenotes (termCell t.scope) a ra →
+            RawTermDenotes (termCell t.scope) b rb → ra = rb)) := by
         split at hs1 <;> (try split at hs1)
         all_goals first
           | (cases Result.ok_injective hs1; exact .inl ⟨_, _, _, _, rfl, by simp⟩)
@@ -206,9 +206,9 @@ theorem same_term_ok (t : term.Terms) :
                  exact ⟨hS, fun hf => by cases hf⟩
              · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
                exact ⟨hS, fun hf => by cases hf⟩)
-      have hK : SameSeen (arenaCell t.scope.nodes) seen1 ∧
-          (same = true → ∀ ra rb, RawTermDenotes (arenaCell t.scope.nodes) a ra →
-            RawTermDenotes (arenaCell t.scope.nodes) b rb → ra = rb) := by
+      have hK : SameSeen (termCell t.scope) seen1 ∧
+          (same = true → ∀ ra rb, RawTermDenotes (termCell t.scope) a ra →
+            RawTermDenotes (termCell t.scope) b rb → ra = rb) := by
         rcases key with ⟨x, y, u, v, rfl, hk⟩ | ⟨p, rfl, rfl⟩ | ⟨p, rfl, hp1, hp2⟩
         · obtain ⟨⟨b2, sn1⟩, h1, hs2⟩ := bind_eq_ok hs2
           try simp only [Aeneas.Std.uncurry_apply_pair] at hs2

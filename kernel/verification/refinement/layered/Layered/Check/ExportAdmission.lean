@@ -98,9 +98,9 @@ theorem export_validate_avoid (hbv : BuiltinsValidateFrame) {input input5 input6
       (alloc.vec.Vec.deref ils) = Result.ok input6)
     (hval : inductive.validate_all input6 used = Result.ok (.Ok (), out)) :
     ∀ n, SetMem used n → ∀ d, env.Environment.get out.env n = Result.ok (.Ok d) →
-      (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted := by
+        RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted := by
   obtain ⟨hinp6, -, -, -, -, dsm, hdsm, hE6⟩ := install_inductive_metadata_ok hmeta hE5 hres5
     (fun i hi => hfs5 i (by rw [vec_deref_val] at hi; exact hi))
   rw [vec_deref_val, vec_deref_val] at hdsm
@@ -206,17 +206,17 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
                     Function.update r c.d.name (some (ctorRow i0.params c)))
                   (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                     rows))) n)) ∧
-      (∀ actual ∈ recs.val, SuppliedRecCert (arenaCell out4.t.scope.nodes) out.t decls.val actual) ∧
+      (∀ actual ∈ recs.val, SuppliedRecCert (termCell out4.t.scope) out.t decls.val actual) ∧
       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell out4.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
           c ∉ omittedNames decls.val recs.val) ∧
       (∀ n, SetMem used n → ∀ d, env.Environment.get out.env n = Result.ok (.Ok d) →
-        (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw →
+        (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw →
           c ∉ omittedNames decls.val recs.val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-          RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+          RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
             c ∉ omittedNames decls.val recs.val) ∧
-      DepClosed out ∧ (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
+      DepClosed out ∧ (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) ∧
       (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
         TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
@@ -233,7 +233,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
           (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
             d.unsafe_ = false ∧ d.«partial» = false) ∧
           ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t') := by
-  have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
+  have hgen : GeneratedReads (termCell out4.t.scope) (alloc.vec.Vec.deref decls).val := by
     rw [vec_deref_val]
     intro d hd
     obtain ⟨⟨raw, hr, -⟩, -, hrhs, -⟩ := hRow4 d hd
@@ -503,7 +503,7 @@ theorem inductive_add_export_generate_inner
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input1.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -515,7 +515,7 @@ theorem inductive_add_export_generate_inner
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = Result.ok false)

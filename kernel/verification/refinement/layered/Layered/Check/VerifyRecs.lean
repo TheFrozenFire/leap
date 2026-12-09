@@ -36,8 +36,8 @@ theorem verify_rec_rhss_ok (v us : alloc.vec.Vec U32) (vals : List Lvl) (Id : Pr
       ArenaExtends i.t.scope.nodes out.1.t.scope.nodes ∧ ArenaExtends i.t.u.levels out.1.t.u.levels ∧
       StoreOK out.1.t.u.levels out.1.t.scope ∧ LevelArenaWF out.1.t.u.levels ∧ InstOK out.1.t ∧
       ∃ new, out.2.val = rhss.val ++ new ∧
-        List.Forall₂ (fun (r : env.Rule) (h : U32) => ∀ raw, RawTermDenotes (arenaCell i.t.scope.nodes) r.rhs raw →
-          ∃ raw', RawTermDenotes (arenaCell out.1.t.scope.nodes) h raw' ∧
+        List.Forall₂ (fun (r : env.Rule) (h : U32) => ∀ raw, RawTermDenotes (termCell i.t.scope) r.rhs raw →
+          ∃ raw', RawTermDenotes (termCell out.1.t.scope) h raw' ∧
             RawLvlMap (LevelSubst (arenaCell out.1.t.u.levels) v.val vals) raw raw' ∧ (Id → raw' = raw))
           (sliceRest iter) new := by
   partial_induct inductive.verify_rec_loop0_loop0
@@ -88,10 +88,10 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
       (out : _root_.Sum parse.Input (error_ast.Error error.Diagnostic)),
       inductive.verify_rec_loop0_loop1 iter i i1 v i2 ap ai am an rules ak i3 b b1 o v1 i4 v2 i5 ep ei em en er ek
         i6 b2 b3 o1 us actual_ty rhss seen s s1 = Result.ok out →
-      ∀ i', out = .inl i' → InMemoryArenaWF i.t.scope.nodes → SameSeen (arenaCell i.t.scope.nodes) seen →
+      ∀ i', out = .inl i' → InMemoryArenaWF i.t.scope.nodes → SameSeen (termCell i.t.scope) seen →
       i' = i ∧ ∀ p ∈ (sliceRest iter.fst).zip (sliceRest iter.snd), ∀ ra rb,
-        RawTermDenotes (arenaCell i.t.scope.nodes) p.1 ra →
-        RawTermDenotes (arenaCell i.t.scope.nodes) p.2.rhs rb → ra = rb := by
+        RawTermDenotes (termCell i.t.scope) p.1 ra →
+        RawTermDenotes (termCell i.t.scope) p.2.rhs rb → ra = rb := by
   partial_induct inductive.verify_rec_loop0_loop1
   intro loop ih iter seen out h i' hout hw hS
   subst hout
@@ -150,17 +150,17 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
       out = { input with t := out.t } ∧ ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
       ArenaExtends input.t.u.levels out.t.u.levels ∧ StoreOK out.t.u.levels out.t.scope ∧
       LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-      (∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) i1 raw →
-        RawTermDenotes (arenaCell out.t.scope.nodes) i4 rawg →
+      (∀ raw rawg, RawTermDenotes (termCell input.t.scope) i1 raw →
+        RawTermDenotes (termCell out.t.scope) i4 rawg →
         RawLvlMap (LevelSubst (arenaCell out.t.u.levels) v.val (paramLevels v2.val)) raw rawg) ∧
-      (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) p.1.rhs raw →
-        RawTermDenotes (arenaCell out.t.scope.nodes) p.2.rhs rawg →
+      (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (termCell input.t.scope) p.1.rhs raw →
+        RawTermDenotes (termCell out.t.scope) p.2.rhs rawg →
         RawLvlMap (LevelSubst (arenaCell out.t.u.levels) v.val (paramLevels v2.val)) raw rawg) ∧
       (v.val = v2.val →
-        (∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) i1 raw →
-          RawTermDenotes (arenaCell out.t.scope.nodes) i4 rawg → raw = rawg) ∧
-        ∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) p.1.rhs raw →
-          RawTermDenotes (arenaCell out.t.scope.nodes) p.2.rhs rawg → raw = rawg) := by
+        (∀ raw rawg, RawTermDenotes (termCell input.t.scope) i1 raw →
+          RawTermDenotes (termCell out.t.scope) i4 rawg → raw = rawg) ∧
+        ∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (termCell input.t.scope) p.1.rhs raw →
+          RawTermDenotes (termCell out.t.scope) p.2.rhs rawg → raw = rawg) := by
   partial_induct inductive.verify_rec_loop0
   intro loop ih iter out h
   obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -238,7 +238,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
             (hxN1.trans hxN7)
         refine ⟨hi7, hxNA, hxLT.trans (hxL1.trans hxL7), hok7, hlw7, hinst7, fun raw rawg hr hrg => ?_,
           fun p hp raw rawg hr hrg => ?_, fun hv => ⟨fun raw rawg hr hrg => ?_, fun p hp raw rawg hr hrg => ?_⟩⟩
-        · have hrT : RawTermDenotes (arenaCell t.scope.nodes) i1 raw := by rw [hscT]; exact hr
+        · have hrT : RawTermDenotes (termCell t.scope) i1 raw := by rw [hscT]; exact hr
           obtain ⟨raw', hr', hmap⟩ := hraw1 raw hrT
           rw [vec_deref_val] at hmap
           rw [← hsame rfl raw' rawg (hr'.mono hxN7) hrg]
@@ -251,7 +251,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           rw [vec_deref_val, hnew] at hpairs
           simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hpairs
           obtain ⟨y, hy, hS⟩ := forall₂_zip_comp hF hpairs p hp
-          have hr1 : RawTermDenotes (arenaCell t1.scope.nodes) p.1.rhs raw := hr.mono (by
+          have hr1 : RawTermDenotes (termCell t1.scope) p.1.rhs raw := hr.mono (by
             have : t.scope = input.t.scope := hscT
             exact (show ArenaExtends input.t.scope.nodes t.scope.nodes by rw [this]; exact ArenaExtends.refl _).trans hxN1)
           obtain ⟨raw', hr', hmap, -⟩ := hy raw hr1
@@ -259,7 +259,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           exact hmap
         · obtain ⟨hae, hte⟩ := instantiate_levels_identity hlwT
             (by rw [vec_deref_val, vec_deref_val, hv]; exact hcells) hia
-          have hrT : RawTermDenotes (arenaCell t.scope.nodes) i1 raw := by rw [hscT]; exact hr
+          have hrT : RawTermDenotes (termCell t.scope) i1 raw := by rw [hscT]; exact hr
           obtain ⟨raw', hr', -⟩ := hraw1 raw hrT
           rw [← hsame rfl raw' rawg (hr'.mono hxN7) hrg]
           rw [hae, hte] at hr'
@@ -272,7 +272,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           rw [vec_deref_val, hnew] at hpairs
           simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hpairs
           obtain ⟨y, hy, hS⟩ := forall₂_zip_comp hF hpairs p hp
-          have hr1 : RawTermDenotes (arenaCell t1.scope.nodes) p.1.rhs raw := hr.mono (by
+          have hr1 : RawTermDenotes (termCell t1.scope) p.1.rhs raw := hr.mono (by
             have : t.scope = input.t.scope := hscT
             exact (show ArenaExtends input.t.scope.nodes t.scope.nodes by rw [this]; exact ArenaExtends.refl _).trans hxN1)
           obtain ⟨raw', hr', -, hid'⟩ := hy raw hr1
@@ -368,19 +368,19 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
         input' = { input with t := input'.t } ∧ ArenaExtends input.t.scope.nodes input'.t.scope.nodes ∧
         ArenaExtends input.t.u.levels input'.t.u.levels ∧ StoreOK input'.t.u.levels input'.t.scope ∧
         LevelArenaWF input'.t.u.levels ∧ InstOK input'.t ∧
-        (∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) actual.d.ty raw →
-          RawTermDenotes (arenaCell input'.t.scope.nodes) val.ty rawg →
+        (∀ raw rawg, RawTermDenotes (termCell input.t.scope) actual.d.ty raw →
+          RawTermDenotes (termCell input'.t.scope) val.ty rawg →
           RawLvlMap (LevelSubst (arenaCell input'.t.u.levels) actual.d.params.val (paramLevels val.params.val))
             raw rawg) ∧
-        (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) p.1.rhs raw →
-          RawTermDenotes (arenaCell input'.t.scope.nodes) p.2.rhs rawg →
+        (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (termCell input.t.scope) p.1.rhs raw →
+          RawTermDenotes (termCell input'.t.scope) p.2.rhs rawg →
           RawLvlMap (LevelSubst (arenaCell input'.t.u.levels) actual.d.params.val (paramLevels val.params.val))
             raw rawg) ∧
         ((actual.d.params.val = val.params.val ∧
-          (∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) actual.d.ty raw →
-            RawTermDenotes (arenaCell input'.t.scope.nodes) val.ty rawg → raw = rawg) ∧
-          (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) p.1.rhs raw →
-            RawTermDenotes (arenaCell input'.t.scope.nodes) p.2.rhs rawg → raw = rawg)) ∨
+          (∀ raw rawg, RawTermDenotes (termCell input.t.scope) actual.d.ty raw →
+            RawTermDenotes (termCell input'.t.scope) val.ty rawg → raw = rawg) ∧
+          (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (termCell input.t.scope) p.1.rhs raw →
+            RawTermDenotes (termCell input'.t.scope) p.2.rhs rawg → raw = rawg)) ∨
          (inductive.params_within input.t actual.d.ty (alloc.vec.Vec.deref actual.d.params) = Result.ok true ∧
           ∀ r ∈ rules.val, inductive.params_within input.t r.rhs (alloc.vec.Vec.deref actual.d.params) =
             Result.ok true)) := by
@@ -548,16 +548,16 @@ def SuppliedRecCert (nodes₀ : Nat → Option expr_ast.Node) (t : term.Terms) (
       rules.val.length = er.val.length ∧
       (∀ p ∈ rules.val.zip er.val, p.1.ctor = p.2.ctor ∧ p.1.nfields = p.2.nfields) ∧
       (∀ raw, RawTermDenotes nodes₀ actual.d.ty raw →
-        ∃ rawg, RawTermDenotes (arenaCell t.scope.nodes) val.ty rawg ∧
+        ∃ rawg, RawTermDenotes (termCell t.scope) val.ty rawg ∧
           RawLvlMap (LevelSubst (arenaCell t.u.levels) actual.d.params.val (paramLevels val.params.val)) raw rawg) ∧
       (∀ p ∈ rules.val.zip er.val, ∀ raw, RawTermDenotes nodes₀ p.1.rhs raw →
-        ∃ rawg, RawTermDenotes (arenaCell t.scope.nodes) p.2.rhs rawg ∧
+        ∃ rawg, RawTermDenotes (termCell t.scope) p.2.rhs rawg ∧
           RawLvlMap (LevelSubst (arenaCell t.u.levels) actual.d.params.val (paramLevels val.params.val)) raw rawg) ∧
       ((actual.d.params.val = val.params.val ∧
         (∀ raw, RawTermDenotes nodes₀ actual.d.ty raw →
-          RawTermDenotes (arenaCell t.scope.nodes) val.ty raw) ∧
+          RawTermDenotes (termCell t.scope) val.ty raw) ∧
         ∀ p ∈ rules.val.zip er.val, ∀ raw, RawTermDenotes nodes₀ p.1.rhs raw →
-          RawTermDenotes (arenaCell t.scope.nodes) p.2.rhs raw) ∨
+          RawTermDenotes (termCell t.scope) p.2.rhs raw) ∨
        ∀ hnd : actual.d.params.val.Nodup,
         (∀ raw, RawTermDenotes nodes₀ actual.d.ty raw →
           raw.LevelsOK (fun l => ∃ u, UnivDenotes (arenaCell t.u.levels) actual.d.params.val hnd l u)) ∧
@@ -597,11 +597,11 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
     ∀ (iter : core.slice.iter.Iter inductive.Rec) (input out : parse.Input),
       inductive.verify_recs_loop0 generated names iter input = Result.ok (.inl out) →
       StoreOK input.t.u.levels input.t.scope → LevelArenaWF input.t.u.levels → InstOK input.t →
-      GeneratedReads (arenaCell input.t.scope.nodes) generated.val →
+      GeneratedReads (termCell input.t.scope) generated.val →
       out = { input with t := out.t } ∧ ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
       ArenaExtends input.t.u.levels out.t.u.levels ∧ StoreOK out.t.u.levels out.t.scope ∧
       LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-      ∀ actual ∈ sliceRest iter, SuppliedRecCert (arenaCell input.t.scope.nodes) out.t generated.val actual := by
+      ∀ actual ∈ sliceRest iter, SuppliedRecCert (termCell input.t.scope) out.t generated.val actual := by
   partial_induct inductive.verify_recs_loop0
   intro loop ih iter input out h hok hlw hinst hgen
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -623,7 +623,7 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
     cases u
     obtain ⟨val, hv, hname, hus, hlen, ap, ai, am, an, rules, ak, i3, er, ek, i4, hk, hvk, rfl, hrl, hpairs, hi1, hxN1,
       hxL1, hok1, hlw1, hinst1, hty, hrules, hbr⟩ := verify_rec_ok hok hlw hinst hvr
-    have hgen1 : GeneratedReads (arenaCell input1.t.scope.nodes) generated.val := fun v hv' =>
+    have hgen1 : GeneratedReads (termCell input1.t.scope) generated.val := fun v hv' =>
       ⟨(hgen v hv').1.imp fun _ h => h.mono hxN1,
         fun ep ei em en er ek i4 hk r hr => ((hgen v hv').2 ep ei em en er ek i4 hk r hr).imp fun _ h => h.mono hxN1⟩
     obtain ⟨hout, hxN2, hxL2, hok2, hlw2, hinst2, hall⟩ := ih iter1 input1 out h2 hok1 hlw1 hinst1 hgen1
