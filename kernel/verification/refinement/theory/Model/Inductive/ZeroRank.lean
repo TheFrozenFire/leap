@@ -1219,7 +1219,7 @@ section TemplateSec
 
 /-- At an ordinary field of a member of `k₀`'s group, the installing step's constructor has a
 domain at the same position, and the matched head is `none`. -/
-theorem primary_template (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+theorem primary_template (hprov : P.Provenance)
     (gp : GroupPartition P.rows syn.registry) {k₀ e : Fin syn.registry.length}
     (i : Installed P (bev.entry k₀).η) (s₁ : Fin (bev.entry k₀).J.nsorts)
     (hSk : StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev e)
@@ -1263,8 +1263,9 @@ theorem primary_template (hprov : P.Provenance) {rs : List Row} (hlay : BlockLay
   unfold matchedHead
   split
   · rename_i sib a'' ht _
-    rw [if_neg]
+    rw [ite_eq_right_iff]
     rintro ⟨ha', _, hsib⟩
+    exfalso
     have hmemS : sib ∈ i'.b.types.map (·.sig.name) := by
       have := List.mem_of_getElem? hsib
       rwa [hsibs] at this
@@ -1272,8 +1273,9 @@ theorem primary_template (hprov : P.Provenance) {rs : List Row} (hlay : BlockLay
     obtain ⟨t, ht', rfl⟩ := List.mem_map.mp hmemS
     exact List.mem_append_left _ (List.mem_map_of_mem ht')
   · rename_i τ a'' ht _
-    rw [if_neg]
+    rw [ite_eq_right_iff]
     rintro ⟨hτ, _⟩
+    exfalso
     exact hbad (.priv τ) ht (List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨τ, hτ⟩, rfl⟩))
       (fun n hn => by cases hn)
   · rfl
@@ -1363,7 +1365,7 @@ theorem mentionsOutside_none {t : SessionHead} :
     rcases hs with hh | hh
     · left
       split
-      · rw [if_neg (by simp)]; exact hh
+      · simp only [reduceCtorEq, ↓reduceIte]; exact hh
       · exact hh
     · exact Or.inr hh
 
@@ -1432,7 +1434,7 @@ theorem zero_rank_nested_of (hprov : P.Provenance) {rs : List Row} (hlay : Block
     · obtain ⟨idx, hex⟩ := cert_child_exit hlay bev hprov k c_k fd his k' htgt
       obtain ⟨bCt, bDom, hbC, hbD, hm⟩ := exit_mentions_priv hlay hex
       obtain ⟨tCt, tDom, htC, htD, hnone⟩ :=
-        primary_template P b syn bev hprov hlay gp (inst k₀) s₁ hSk c_k fd
+        primary_template P b syn bev hprov gp (inst k₀) s₁ hSk c_k fd
       have hsk : (syn.registry[k]).key.containerSort < (gp.groupSibs (gp.groupOf k₀)).length := by
         have hJ : (bev.entry k).J = (bev.entry k₀).J := hSk.sig_eq
         rw [← (group_of_entry P b syn bev hprov gp k).2.2, hlenS, ← (installed_dims (inst k₀)).1, ← hJ]
