@@ -1090,8 +1090,10 @@ pub struct Exts {
     /// Zygote's running `ParserExtension.State` (tracking syntax categories) and `(ext_idx, decode, add)` for
     /// pre-decoding built modules' `OLeanEntry.parser` entries.
     zygote_parser_decode: Option<(usize, State, State, State)>,
-    /// Dependency images whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
-    warmed_parser_images: rustc_hash::FxHashSet<usize>,
+    /// Dependency `(image, private)` slices whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
+    warmed_parser_images: rustc_hash::FxHashSet<(usize, bool)>,
+    /// Dependency images where at least one `OLeanEntry.parser` entry failed pre-decoding before pending initializers ran.
+    unwarmable_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
@@ -1123,8 +1125,10 @@ pub struct Exts {
     /// Decoded `KeyedDeclsAttribute.AttributeEntry` results pre-computed once in the zygote,
     /// keyed by `(ext_idx, alpha_addr)` so forked lanes reuse them without re-running `evalConstCheck`.
     cached_keyed_decodes: FxHashMap<(usize, usize), State>,
-    /// Dependency image indices whose `KeyedDeclsAttribute` entries have already been pre-decoded in the zygote.
-    warmed_keyed_images: rustc_hash::FxHashSet<usize>,
+    /// Dependency `(image, private)` slices whose `KeyedDeclsAttribute` entries have already been pre-decoded in the zygote.
+    warmed_keyed_images: rustc_hash::FxHashSet<(usize, bool)>,
+    /// Dependency images where at least one `KeyedDeclsAttribute` entry failed pre-decoding before pending initializers ran.
+    unwarmable_keyed_images: rustc_hash::FxHashSet<usize>,
     /// Verified static `addEntry` closure addresses for `mkSimpExt` and `instanceExtension`, allowing
     /// `scoped_state` to invoke their native Rust fast paths directly without interpreter dispatch.
     simp_add_fn: Option<usize>,
@@ -1243,6 +1247,15 @@ impl Exts {
         self.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
         std::mem::forget(self.library_search.take());
+    }
+
+    #[inline(always)]
+    fn needs_scope_catch_up(&self, i: usize) -> bool {
+        let n = self.scope_log.len();
+        if n == 0 || self.scope_seen.get(&i).copied().unwrap_or(0) == n {
+            return false;
+        }
+        self.scoped_descrs.as_ref().is_none_or(|m| m.contains_key(&i))
     }
 
     fn has_unresolved_ir_unknown(&self) -> bool {
@@ -1746,7 +1759,10 @@ struct PinnedCatchUp {
 /// With the revisions through which the states hold the module's records: those of the states they came from.
 fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(ExtensionStates, Marks)> {
     let behind: Vec<usize> = pinned.states.keys().copied()
-        .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
+        .filter(|i| {
+            pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log
+                && rt.host.exts.scoped_descrs.as_ref().is_none_or(|m| m.contains_key(i))
+        }).collect();
     let mut states = pinned.states.clone();
     let module = { let e = rt.elab(); e.m.st_ref().names.display(e.module).to_string() };
     let records = record_key(&module);
@@ -9316,7 +9332,7 @@ lean_rt::prim! {
                         return None;
                     }
                 }
-                if ex.scope_seen.get(&i).copied().unwrap_or(0) != ex.scope_log.len() {
+                if ex.needs_scope_catch_up(i) {
                     return None;
                 }
                 None
@@ -9331,7 +9347,7 @@ lean_rt::prim! {
                 && (rt.host.exts.version_scopes[v - 1] == 0
                     || rt.host.exts.version_scopes[v - 1] == rt.host.exts.realizations.active()))
             {
-                if rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0) == rt.host.exts.scope_log.len()
+                if !rt.host.exts.needs_scope_catch_up(i)
                     && !pending_records(rt, i)
                     && let Some(s) = rt.host.exts.base.get(&i)
                 {
@@ -9629,7 +9645,7 @@ fn with_persistent_state_fast<C: Core, T>(
         if !exts.retired.is_empty() && env.engine() {
             return None;
         }
-        if exts.scope_seen.get(&i).copied().unwrap_or(0) != exts.scope_log.len() {
+        if exts.needs_scope_catch_up(i) {
             return None;
         }
     }
@@ -10499,9 +10515,7 @@ fn ordinary_ext_state_addr<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>, idx: us
             return Ok(Some(rt.host.exts.versions[v - 1].get(&idx).map(State::addr)));
         }
     }
-    if rt.host.exts.scope_seen.get(&idx).copied().unwrap_or(0) != rt.host.exts.scope_log.len()
-        || pending_records(rt, idx)
-    {
+    if pending_records(rt, idx) {
         return Ok(None);
     }
     Ok(Some(rt.host.exts.base.get(&idx).map(State::addr)))
@@ -10586,7 +10600,13 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         return Ok(except_error(&format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors")));
     }
     let v = match rt.arity(f).expect("a function with IR") {
-        0 if !rt.inits.contains_key(&f) && is_regular_init_cached(rt, env, f, n)? => {
+        0 if !rt.inits.contains_key(&f)
+            && !(direct
+                && rt.host.imported_regular_inits_ready
+                && (f as usize) < rt.host.imported_fns_len
+                && !rt.host.exts.resolved_ir.contains_key(&f)
+                && !rt.host.imported_regular_inits.contains(&f))
+            && is_regular_init_cached(rt, env, f, n)? => {
             return Ok(except_error(&format!("cannot evaluate `[init]` declaration '{}' in the same module", n.to_string())));
         }
         0 => {
