@@ -15,8 +15,7 @@ row a reserved name resolves to is safe, and every row is named in the name aren
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

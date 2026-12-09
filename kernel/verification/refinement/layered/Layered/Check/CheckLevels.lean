@@ -12,8 +12,7 @@ accepted walk over a well-formed store certifies `TermLevelsIn` of the result in
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.EndStatement
 open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

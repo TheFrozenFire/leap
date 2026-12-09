@@ -13,8 +13,7 @@ it is.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Leap.EndStatement
 open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check

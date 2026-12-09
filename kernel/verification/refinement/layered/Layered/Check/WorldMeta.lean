@@ -11,8 +11,7 @@ bound gives `HasFree`.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
 open Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

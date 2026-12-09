@@ -13,8 +13,7 @@ literal expansions whose support spellings are kept, read the same under the sma
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.EndStatement
 open Leap.Refinement.Levels Layered.Terms Layered.Nbe Metalean Metalean.Checker.Value
 
 namespace Layered.Check

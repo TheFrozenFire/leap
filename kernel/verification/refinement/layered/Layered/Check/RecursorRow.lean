@@ -11,8 +11,7 @@ by the admitted block, these binder lists form the chain `recrType_assemble` con
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
-open Metalean.Checker.Value
-open Leap.EndStatement hiding World
+open Metalean.Checker.Value Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes listToFinFun
     publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders recrHeadSpecWithPerm)

@@ -5,8 +5,7 @@ import Layered.Nbe.Motives
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Layered.Nbe
-open Leap.EndStatement hiding World
+open Aeneas Aeneas.Std Result Kernel Layered.Nbe Leap.EndStatement
 
 namespace Layered.Check
 

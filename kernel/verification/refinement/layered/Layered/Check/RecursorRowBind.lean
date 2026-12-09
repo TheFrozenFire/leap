@@ -17,8 +17,7 @@ recursive fields with an empty argument telescope only.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
-open Metalean.Checker.Value
-open Leap.EndStatement hiding World
+open Metalean.Checker.Value Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
     denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
     recrHeadSpecWithPerm)
