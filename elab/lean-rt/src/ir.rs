@@ -713,7 +713,7 @@ mod tests {
             Obj::<Array<lean::IrParam>>::empty(),
             Obj::<lean::IrType>::object(),
             Obj::<lean::IrFnBody>::unreachable(),
-            Obj::<lean::IrDeclInfo>::none(),
+            Obj::<lean::IrDeclInfo>::new(Obj::none(), Obj::small(0), Obj::small(0)),
         ).persist();
         for (ret, ext) in [(Ty::Tagged, None), (Ty::Void, Some(vec!["lean_io_prim".to_string(), String::new()]))] {
             let head = DeclHead::new(Obj::<lean::Name>::anonymous_impl().persist(), params.clone(), ret, ext.clone());
@@ -739,7 +739,7 @@ mod tests {
             Obj::<Array<lean::IrParam>>::empty(),
             Obj::<lean::IrType>::object(),
             Obj::<lean::IrFnBody>::unreachable(),
-            Obj::<lean::IrDeclInfo>::none(),
+            Obj::<lean::IrDeclInfo>::new(Obj::none(), Obj::small(0), Obj::small(0)),
         );
         let mut head = Head::new(declaration);
         assert!(head.decoded.get().is_none());
@@ -799,13 +799,13 @@ mod tests {
         let ret = Obj::<lean::IrType>::object();
         let body = Obj::<lean::IrFnBody>::unreachable();
         let clean = Obj::<lean::IrDecl>::fdecl(
-            name.clone(), params.clone(), ret.clone(), body.clone(), Obj::<lean::IrDeclInfo>::none(),
+            name.clone(), params.clone(), ret.clone(), body.clone(), Obj::<lean::IrDeclInfo>::new(Obj::none(), Obj::small(0), Obj::small(0)),
         );
         assert_eq!(decode_head(clean.borrow()).sorry_dep(), None);
 
         let culprit = Obj::<lean::Name>::of_str("Test.hasSorry");
         let dirty = Obj::<lean::IrDecl>::fdecl(
-            name, params, ret, body, Obj::<lean::IrDeclInfo>::some(culprit),
+            name, params, ret, body, Obj::<lean::IrDeclInfo>::new(Obj::some(culprit), Obj::small(0), Obj::small(0)),
         );
         assert_eq!(decode_head(dirty.borrow()).sorry_dep().as_deref(), Some("Test.hasSorry"));
     }

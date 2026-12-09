@@ -466,7 +466,7 @@ mod tests {
             for lit in [1u32, 0] {
                 let _ = Obj::from_word(lean_cadical_solver_add(sp, lit) as u64);
             }
-            let clause = Obj::<Array<Any>>::array_of([Obj::scalar((-1i32) as u32 as usize), Obj::scalar(2)]).into_raw();
+            let clause = Obj::<Array<Any>>::array_of([Obj::scalar((-1i32) as u32 as usize), Obj::scalar(2)].into_iter()).into_raw();
             let _ = Obj::from_word(lean_cadical_solver_clause(sp, clause) as u64);
             drop(Obj::from_word(clause as u64));
 

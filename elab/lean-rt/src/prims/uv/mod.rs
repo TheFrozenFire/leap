@@ -120,10 +120,12 @@ mod tests {
 
     fn call(rt: &mut Rt<NoHost>, name: &str, args: Vec<Value>) -> Obj {
         let f = rt.find_str(name).unwrap_or_else(|| panic!("missing extern {name}"));
-        rt.call_values(f, args).unwrap_or_else(|e| panic!("{name} trapped: {e}"))
+        rt.call_values(f, args).unwrap_or_else(|e| panic!("{name} trapped: {e:?}"))
     }
 
     fn world() -> Value { Value::Obj(Obj::scalar(0)) }
+    fn is_ok(o: Ref<'_>) -> bool { !o.is_scalar() && o.tag() == 0 }
+    fn is_err(o: Ref<'_>) -> bool { !o.is_scalar() && o.tag() == 1 }
 
     #[test]
     fn uv_436_contracts() {
@@ -133,40 +135,40 @@ mod tests {
         // `Loop.configure` returns `IO Unit` (`EST.Out.ok ()`: tag 0 heap ctor, not scalar 0).
         let opts = Obj::ctor(0, [], 2);
         let res = call(&mut rt, "Std.Internal.UV.Loop.configure", vec![Value::Obj(opts), world()]);
-        assert_eq!(res.borrow().heap_tag(), Some(0), "Loop.configure must return EST.Out.ok");
+        assert!(is_ok(res.borrow()), "Loop.configure must return EST.Out.ok");
         assert_eq!(res.borrow().field(0).unbox(), 0);
 
         // `System.osSetPriority` out-of-range i64 returns `EST.Out.error` (tag 1).
-        let res = call(&mut rt, "Std.Internal.UV.System.osSetPriority", vec![Value::U64(0), Value::U64((i32::MAX as i64 + 1) as u64), world()]);
-        assert_eq!(res.borrow().heap_tag(), Some(1), "out-of-range priority must error");
+        let res = call(&mut rt, "Std.Internal.UV.System.osSetPriority", vec![Value::Scalar(0), Value::Scalar((i32::MAX as i64 + 1) as u64), world()]);
+        assert!(is_err(res.borrow()), "out-of-range priority must error");
 
         // `System.random` > 0x7FFF_FFFF returns `EST.Out.error` (UV_E2BIG) without allocating.
-        let res = call(&mut rt, "Std.Internal.UV.System.random", vec![Value::U64(0x8000_0000), world()]);
-        assert_eq!(res.borrow().heap_tag(), Some(1), "oversized random request must error");
+        let res = call(&mut rt, "Std.Internal.UV.System.random", vec![Value::Scalar(0x8000_0000), world()]);
+        assert!(is_err(res.borrow()), "oversized random request must error");
 
         // `TCP.Socket.recv?` with size 0 returns `EST.Out.error` (invalidArgument), and `waitAcceptable` before
         // `listen` returns `EST.Out.error` (invalidArgument).
         let sock_res = call(&mut rt, "Std.Internal.UV.TCP.Socket.new", vec![world()]);
-        assert_eq!(sock_res.borrow().heap_tag(), Some(0));
+        assert!(is_ok(sock_res.borrow()));
         let sock = sock_res.borrow().field(0).to_owned();
-        let recv0 = call(&mut rt, "Std.Internal.UV.TCP.Socket.recv?", vec![Value::Obj(sock.clone()), Value::U64(0), world()]);
-        assert_eq!(recv0.borrow().heap_tag(), Some(1), "tcp_recv(0) must error");
+        let recv0 = call(&mut rt, "Std.Internal.UV.TCP.Socket.recv?", vec![Value::Obj(sock.clone()), Value::Scalar(0), world()]);
+        assert!(is_err(recv0.borrow()), "tcp_recv(0) must error");
         let wait_acc = call(&mut rt, "Std.Internal.UV.TCP.Socket.waitAcceptable", vec![Value::Obj(sock.clone()), world()]);
-        assert_eq!(wait_acc.borrow().heap_tag(), Some(1), "waitAcceptable on non-listening socket must error");
+        assert!(is_err(wait_acc.borrow()), "waitAcceptable on non-listening socket must error");
 
         // `UDP.Socket.recv` with size 0 returns `EST.Out.error` (invalidArgument).
         let udp_res = call(&mut rt, "Std.Internal.UV.UDP.Socket.new", vec![world()]);
-        assert_eq!(udp_res.borrow().heap_tag(), Some(0));
+        assert!(is_ok(udp_res.borrow()));
         let usock = udp_res.borrow().field(0).to_owned();
-        let urecv0 = call(&mut rt, "Std.Internal.UV.UDP.Socket.recv", vec![Value::Obj(usock.clone()), Value::U64(0), world()]);
-        assert_eq!(urecv0.borrow().heap_tag(), Some(1), "udp_recv(0) must error");
+        let urecv0 = call(&mut rt, "Std.Internal.UV.UDP.Socket.recv", vec![Value::Obj(usock.clone()), Value::Scalar(0), world()]);
+        assert!(is_err(urecv0.borrow()), "udp_recv(0) must error");
 
         // `Timer.mk` with timeout 0 & repeating=true starts, cancels, and stops cleanly without leaking.
-        let t_res = call(&mut rt, "Std.Internal.UV.Timer.mk", vec![Value::U64(0), Value::U8(1), world()]);
-        assert_eq!(t_res.borrow().heap_tag(), Some(0));
+        let t_res = call(&mut rt, "Std.Internal.UV.Timer.mk", vec![Value::Scalar(0), Value::Scalar(1), world()]);
+        assert!(is_ok(t_res.borrow()));
         let t = t_res.borrow().field(0).to_owned();
         let p_res = call(&mut rt, "Std.Internal.UV.Timer.next", vec![Value::Obj(t.clone()), world()]);
-        assert_eq!(p_res.borrow().heap_tag(), Some(0));
+        assert!(is_ok(p_res.borrow()));
         let _ = call(&mut rt, "Std.Internal.UV.Timer.cancel", vec![Value::Obj(t.clone()), world()]);
         let _ = call(&mut rt, "Std.Internal.UV.Timer.stop", vec![Value::Obj(t.clone()), world()]);
         drop((p_res, t, t_res, urecv0, usock, udp_res, wait_acc, recv0, sock, sock_res, res));
