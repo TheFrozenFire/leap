@@ -157,10 +157,10 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
 evaluated at any `P` denoting and realizing a prefix `es.take mIdx` with provenance.
 Proof idea:
 - If `P.ρ.coord row.name = some rc`, `P.denotes.dom` puts some `row' ∈ P.rows = logical (es.take mIdx)`
-  with `row'.name = row.name`; `allRows_names_nodup h` forces `row = row'`, so
+  with `row'.name = row.name`; `allRows_names_nodup h` forces `row = eraseQuotMetaRow row'`, so
   `rowMatchesE_of_pred` (on `es.take mIdx` with `hprov` and `hreal`) discharges `RowMatchesE`.
 - If `row.name ∈ Decl.primaryNames d` for some flagged `d ∈ ds`, `primaryNames_subset_rowsOf` gives
-  `row' ∈ e.rows` with `row'.name = row.name`; `allRows_names_nodup h` forces `row = row'`,
+  `row' ∈ e.rows` with `row'.name = row.name`; `allRows_names_nodup h` forces `row = eraseQuotMetaRow row'`,
   and `flagged_row_of_rowsOf` discharges `row.unsafeFlag = true ∨ row.partialFlag = true`. -/
 theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
     {mIdx : Nat} {P : Pred} (hP : P.rows = logical (es.take mIdx)) (hprov : P.Provenance)
@@ -168,7 +168,7 @@ theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, Li
     {m : Meaning} {iid : InputId} {rawName : U32} {rawRow : Kernel.env.Decl}
     {nm : Name} {row : Row}
     (hnm : m.name rawName = some nm) (hread : m.readRow rawRow = some row)
-    (hnameEq : row.name = nm) (hin : ∀ r ∈ allRows es, r.name = nm → row = r) :
+    (hnameEq : row.name = nm) (hin : ∀ r ∈ allRows es, r.name = nm → row = eraseQuotMetaRow r) :
     InspectAnswerHolds P.E (Roles.ofModel P.ρ) ((es.take mIdx).map (·.decl)) m
       ⟨.inspect iid (.getDecl rawName), .Ok rawRow⟩ := by
   sorry
