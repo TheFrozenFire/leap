@@ -87,11 +87,19 @@ private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s :
     simp only [↓reduceIte] at hl
     exact Prod.mk.inj (Result.ok_injective hl.symm)
   obtain ⟨rfl, rfl⟩ := hle
+  dsimp only [uncurry] at hc
   obtain ⟨⟨c0, hslot, hcCls⟩, _, _, _, _, _, _, _⟩ :=
-    constant_spec hinv.clearable hinv.cache.heads (by simp [U32.max, U32.numBits]) hc
-  have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.nodes e1.«meta»
-      e1.env e1.context e1.known) := rfl
-  have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 (hcCls _ rfl)
+    constant_spec hinv.clearable hinv.cache.heads hinv.world.declMetaClass
+      (by simp [U32.max, U32.numBits]) hc
+  have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.packed e1.extra
+      e1.decl_meta e1.env e1.known) := rfl
+  let vwE : nbe.View := nbe.View.mk e1.t e1.s e1.packed e1.extra (Slice.from [] (by simp)) e1.env e1.known
+  have hvwE : vwE.decl_meta.val = [] := by simp [vwE, Slice.from_val]
+  have hcls0 : nbe.View.class (nbe.View.mk e1.t e1.s e1.packed e1.extra e1.decl_meta e1.env e1.known) n =
+      ok c0 := by
+    rw [hinv.world.declMetaClass _ vwE n rfl rfl rfl hvwE]
+    exact hcCls vwE rfl hvwE
+  have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 hcls0
   cases hr with
   | neutral hsv hhd _ =>
     rw [hslot] at hsv
@@ -354,12 +362,14 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
     | Ok val =>
       obtain ⟨text, vOut, hWNode, hOutR, hOutCl, hOutO, hOutEv⟩ := hlistPost
       obtain ⟨⟨r2, self3⟩, hparts, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨rfl, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
+      obtain ⟨hpP, hokP, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
       cases r2 with
       | Err err =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp02, (by receipt)⟩
+        exact ⟨G2, hp02.trans hpP, hpartsPost⟩
       | Ok parts =>
+        have hself3 := hokP parts rfl
+        subst self3
         rcases parts with ⟨_, _, _, _, of_list⟩
         have hKnOl := hpartsPost.2.2.2.2
         have hWrapOl : W.StringWrapper of_list := hWrap of_list hKnOl.1

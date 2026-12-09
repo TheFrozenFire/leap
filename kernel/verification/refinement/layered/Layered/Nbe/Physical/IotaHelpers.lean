@@ -122,10 +122,10 @@ private theorem forall₂_mem_readsVal {R : Rd} {vs : List nbe.V} {vals : List C
 
 private theorem decl_info_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View} {n : U32} {d : env.Decl}
     (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
-    (hd : nbe.View.decl vw n = ok (.Ok d)) :
+    (hd : env.Environment.get_opt en.env n = ok (some d)) :
     ∃ di, W.decl n = some di ∧ di.params = d.params.val ∧ di.ty = d.ty ∧
       di.kind = d.kind ∧ di.unsafe_ = d.unsafe_ ∧ di.partial_ = d.«partial» :=
-  hinv.world.decl vw n d hvw hd
+  hinv.world.decl vw n d hvw (by unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hd)
 
 private theorem lvlsReads_mono {R R' : Rd} {l : nbe.List} {us : List Lvl}
     (h : R.LvlsReads l us) (hx : StoreExtends R R') : R'.LvlsReads l us := by
@@ -241,13 +241,16 @@ theorem k_constructor_step {W : World} {fs : Proof.Core.Functions}
                     have hnot : ¬ (UScalar.cast .Usize i1).val < params.val := by
                       rwa [UScalar.lt_equiv] at hlt
                     rw [cast_u32_usize_val, hi1Eq] at hnot; omega
-                  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+                  obtain ⟨⟨r2, enD⟩, hr2, h⟩ := bind_eq_ok h
+                  obtain ⟨hpD, hokD⟩ := hp2.inv.of_decl hr2
                   cases r2 with
                   | Err e =>
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                    exact ⟨G2, hp12, (by receipt)⟩
+                    exact ⟨G2, hp12.trans hpD, (by receipt)⟩
                   | Ok declI =>
-                    dsimp only at h
+                    obtain ⟨henD, hgetI⟩ := hokD declI rfl
+                    subst enD
+                    dsimp only [uncurry] at h
                     cases hkind : declI.kind with
                     | Inductive inp ini ctors rec refl nst all res idx =>
                       rw [hkind] at h
@@ -260,7 +263,7 @@ theorem k_constructor_step {W : World} {fs : Proof.Core.Functions}
                         have hHead : ctors.val.head? = some ctor := by
                           have := slice_first_spec hoCtor
                           simpa [alloc.vec.Vec.deref] using this.symm
-                        obtain ⟨di, hdi, _, _, hdiKind, _, _⟩ := decl_info_spec hp2.inv hvw hr2
+                        obtain ⟨di, hdi, _, _, hdiKind, _, _⟩ := decl_info_spec hp2.inv hvw hgetI
                         rw [hkind] at hdiKind
                         obtain ⟨⟨cV, self3⟩, hconst, h⟩ := bind_eq_ok h
                         obtain ⟨G3, cCls, hp3, hFitsC, hcR, hcO⟩ :=
@@ -562,7 +565,7 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
             usableBy_trans htyU ((hp2.ghost.valOrigin htyR).symm ▸ hty'U)
           have hG2m : G2.handles.val major = G.handles.val major :=
             hp12.ghost.valOrigin hRead
-          have hdecline2 : ∀ {enX Gx} {rX : core.result.Result nbe.V nbe.Failure},
+          have hdecline2 : ∀ {enX Gx} {rX : core.result.Result nbe.V nbe.Fail},
               EnginePost W G Δ en enX Gx →
               (rX = .Ok major ∧ en' = enX) →
               ∃ G', EnginePost W G Δ en en' G' ∧
@@ -607,29 +610,32 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                       exact ⟨G3, hp13, (by receipt)⟩
                     | Ok isProp =>
-                      obtain ⟨vw4, hvw4, h⟩ := bind_eq_ok h
-                      simp only [hvw4, bind_ok] at h
-                      obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
+                      obtain ⟨vw4, hvw4⟩ : ∃ vw, nbe.Engine.view self3 = ok vw := ⟨_, rfl⟩
+                      obtain ⟨⟨rDecl, enD⟩, hrDecl, h⟩ := bind_eq_ok h
+                      obtain ⟨hpD, hokD⟩ := hp3.inv.of_decl hrDecl
                       cases rDecl with
                       | Err e =>
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        exact ⟨G3, hp13, (by receipt)⟩
+                        exact ⟨G3, hp13.trans hpD, (by receipt)⟩
                       | Ok dInd =>
-                        dsimp only at h
+                        obtain ⟨henD, hgetInd⟩ := hokD dInd rfl
+                        subst enD
+                        dsimp only [uncurry] at h
                         cases hkind : dInd.kind with
                         | Inductive params ni ctors rec refl nst all res idx =>
                           rw [hkind] at h
-                          obtain ⟨di, hdi, hdiParams, _, hdiKind, _, _⟩ := decl_info_spec hp3.inv hvw4 hrDecl
+                          obtain ⟨di, hdi, hdiParams, _, hdiKind, _, _⟩ := decl_info_spec hp3.inv hvw4 hgetInd
                           rw [hkind] at hdiKind
                           obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
                           have hs1Post :
                               (∀ res1 en1, s1 = .inr (res1, en1) →
-                                res1 = .Ok major ∧ en1 = self3) := by
+                                res1 = .Ok major ∧ en1 = self3) ∧
+                              (∀ e5, s1 = .inl e5 → e5 = self3) := by
                             cases isProp with
                             | true =>
                               simp only [↓reduceIte] at hs1
                               cases Result.ok_injective hs1
-                              intro _ _ hc; cases hc
+                              exact ⟨(fun _ _ hc => by cases hc), (fun _ hc => by cases hc; rfl)⟩
                             | false =>
                               simp only [Bool.false_eq_true, ↓reduceIte] at hs1
                               obtain ⟨b2, _, hs1⟩ := bind_eq_ok hs1
@@ -637,16 +643,19 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                               | true =>
                                 simp only [↓reduceIte] at hs1
                                 cases Result.ok_injective hs1
-                                intro _ _ hc; cases hc; exact ⟨rfl, rfl⟩
+                                exact ⟨(fun _ _ hc => by cases hc; exact ⟨rfl, rfl⟩), (fun _ hc => by cases hc)⟩
                               | false =>
                                 simp only [Bool.false_eq_true, ↓reduceIte] at hs1
                                 cases Result.ok_injective hs1
-                                intro _ _ hc; cases hc
+                                exact ⟨(fun _ _ hc => by cases hc), (fun _ hc => by cases hc; rfl)⟩
                           cases s1 with
                           | inr p1 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            exact hdecline2 hp13 (hs1Post _ _ rfl)
-                          | inl _ =>
+                            exact hdecline2 hp13 (hs1Post.1 _ _ rfl)
+                          | inl e5 =>
+                            have he5 := hs1Post.2 e5 rfl
+                            subst e5
+                            dsimp only at h
                             obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
                             have hs2Post :
                                 (∀ res1 en1, s2 = .inr (res1, en1) →
@@ -701,19 +710,23 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                               have hPosOrProp := hs2Post.2 rfl
                               obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
                               have hctorAt : ctors.val[0]? = some ctor := vec_index_usize_eq hctor
-                              obtain ⟨rCtor, hrCtor, h⟩ := bind_eq_ok h
+                              obtain ⟨⟨rCtor, enC⟩, hrCtor, h⟩ := bind_eq_ok h
+                              obtain ⟨hpC, hokC⟩ := hp3.inv.of_decl hrCtor
                               cases rCtor with
                               | Err e =>
                                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                exact ⟨G3, hp13, (by receipt)⟩
+                                exact ⟨G3, hp13.trans hpC, (by receipt)⟩
                               | Ok dCtor =>
-                                dsimp only at h
+                                obtain ⟨henC, hgetCtor⟩ := hokC dCtor rfl
+                                subst enC
+                                dsimp only [uncurry] at h
                                 cases hckind : dCtor.kind with
                                 | Constructor cparent cparams fields =>
                                   rw [hckind] at h
                                   obtain ⟨cd, hcd, _, _, hcdKind, _, _⟩ :=
-                                    decl_info_spec hp3.inv hvw4 hrCtor
+                                    decl_info_spec hp3.inv hvw4 hgetCtor
                                   rw [hckind] at hcdKind
+                                  simp only [hvw4, bind_ok] at h
                                   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
                                   simp only [lift, bind_ok] at h
                                   have hi1Eq : i1.val = bvs.length :=
@@ -994,11 +1007,11 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
 theorem fields_are_proofs_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     FieldsAreProofsClosureSpec W
-      (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once (Proof.Core.body fs)) := by
+      (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once (Proof.Core.body fs)) := by
   unfold FieldsAreProofsClosureSpec
   intro G Δ en en' p x P a r hinv hpR hPi hpB hxR hxB hpA hxA h
-  rw [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.eq_body] at h
-  core_opaque dsimp only [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.body] at h
+  rw [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.eq_body] at h
+  core_opaque dsimp only [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.body] at h
   obtain ⟨⟨r0, en1⟩, hinst, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, hinstPost⟩ := ih.instantiate hinv hpR hPi hxR hpB hxB hpA hxA hinst
   cases r0 with
@@ -1120,7 +1133,12 @@ theorem fields_are_proofs_step {W : World} {fs : Proof.Core.Functions}
             cases r0c with
             | Err _ =>
               obtain ⟨e, rfl, hbf⟩ := hres
-              exact ⟨G5, hp15, (by receipt)⟩
+              have hdom5 : ValAt G5 Δ (EngineRd en5) self3.d dV := by
+                have h4 := ValAt.post hp4 hdomV
+                rw [hp4.sameD] at h4
+                exact ValAt.mono hp5.ext hp5.ghost h4
+              exact ⟨G5, hp15, binder_failure_failureIn (en := { en5 with d := self3.d }) (u0 := ())
+                (FailureIn.of_rd_failure (en := en5) (u := ()) (u' := ()) rfl rfl hcallPost) hdom5 hbf⟩
             | Ok b =>
               subst hres
               cases b with
@@ -1150,8 +1168,7 @@ theorem proof_only_structure_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ProofOnlyLoopSpec W (Proof.Core.proof_only_structure_loop (Proof.Core.body fs)) := by
   unfold ProofOnlyLoopSpec
-  intro G Δ iter en induct ls sp params ctors i v i1 params1 i2 b b1 i3 v1 i4 i5 b2 b3 oId
-    ty start s s1 e c e1 c1 s2 s3 e2 c2 bvs targs T o out
+  intro G Δ iter en ty start bvs targs T o out
     hinv hle hEndLe hSpArgs hfor htargsB htyR hTB hoA htyU hbvsU h
   rw [Proof.Core.proof_only_structure_loop.eq_body] at h
   core_opaque dsimp only [Proof.Core.proof_only_structure_loop.body] at h
@@ -1161,7 +1178,7 @@ theorem proof_only_structure_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hfPost⟩ := ih.fields_are_proofs hinv htyR hTB (htyU Δ hoA) hf
     cases Result.ok_injective h
     have heqSE : iter.start.val = iter.«end».val := by omega
-    refine ⟨fun res en' hc => ?_, (fun _ _ hc => by cases hc)⟩
+    refine ⟨fun res en' hc => ?_, (fun _ _ _ _ hc => by cases hc)⟩
     cases hc
     rw [heqSE, list_take_drop_nil]
     cases r0 with
@@ -1191,124 +1208,81 @@ theorem proof_only_structure_loop_step {W : World} {fs : Proof.Core.Functions}
     have haValMem : targs[iter.start.val]'hltTargs ∈ targs := List.getElem_mem hltTargs
     obtain ⟨⟨rWh, self1⟩, hwh, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hwhPost⟩ := ih.whnf hinv htyR hTB (htyU Δ hoA) hwh
-    obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
-    have hStep :
-        (∀ res en1, s4 = .inl (res, en1) →
-          ProofOnlyLoopPost W G Δ en en1 o T ((targs.take iter.«end».val).drop iter.start.val) res) ∧
-        (∀ self2 val1,
-          s4 = .inr (self2, induct, ls, sp, params, ctors, i, v, i1, params1, i2, b, b1, i3, v1,
-            i4, i5, b2, b3, oId, val1, start, iter1, s, s1, e, c, e1, c1, s2, s3, e2, c2) →
-          ∃ G2 P T', EnginePost W G Δ en self2 G2 ∧
-            IsPi P ∧ ReadsVal (EngineRd self2) val1 T' ∧ T'.Below self2.d.val ∧
-            UsableBy o (G2.handles.val val1) ∧
-            Evidence W G2.locals o (.whnf T P) ∧
-            Evidence W G2.locals o (.inst P (targs[iter.start.val]'hltTargs) T')) := by
-      cases rWh with
-      | Err err =>
-        cases Result.ok_injective hs4
-        exact ⟨fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩, (fun _ _ hc => by cases hc)⟩
-      | Ok pV =>
-        obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
-        obtain ⟨vw2, hvw2, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨b4, hb4, hs4⟩ := bind_eq_ok hs4
-        cases b4 with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs4
-          cases Result.ok_injective hs4
-          exact ⟨fun _ _ hc => by cases hc; exact ⟨G1, hp1, trivial⟩, (fun _ _ hc => by cases hc)⟩
-        | true =>
-          simp only [↓reduceIte] at hs4
-          have hIsPi : IsPi P := view_is_pi_true hvw2 hPR hb4
-          have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
-          have haVU1 : UsableBy o (G1.handles.val aV) :=
-            (hp1.ghost.valOrigin haVRead).symm ▸ hbvsU aV haVMem
-          obtain ⟨⟨rInst, self2⟩, hinst, hs4⟩ := bind_eq_ok hs4
-          obtain ⟨G2, hp2, hinstPost⟩ := ih.instantiate hp1.inv hPR hIsPi
-            (haVRead.mono hp1.ext) (hPSc _ (hp1.sameD.symm ▸ hTB))
-            (hp1.sameD.symm ▸ htargsB _ haValMem) (hPUo Δ hoA) (haVU1 Δ hoA) hinst
-          have hp12 := hp1.trans hp2
-          cases rInst with
-          | Err err =>
-            cases Result.ok_injective hs4
-            exact ⟨fun _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩, (fun _ _ hc => by cases hc)⟩
-          | Ok val1 =>
-            cases Result.ok_injective hs4
-            obtain ⟨T', hT'R, hT'Sc, hT'U, hT'Ev⟩ := hinstPost
-            have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
-              origin_join_refines_of_parts hPUo haVU1
-            refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
-            cases hc
-            exact ⟨G2, P, T', hp12, hIsPi, hT'R,
-              hT'Sc _ ⟨hPSc _ (hp12.sameD.symm ▸ hTB), hp12.sameD.symm ▸ htargsB _ haValMem⟩,
-              usableBy_trans hJoinRef hT'U,
-              fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow),
-              fun Δ' hcur hallow => hT'Ev Δ' hcur (hJoinRef Δ' hallow)⟩
-    cases s4 with
-    | inl p1 =>
-      rcases p1 with ⟨res, en1⟩
+    cases rWh with
+    | Err err =>
       cases Result.ok_injective h
-      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact hStep.1 res en1 rfl)⟩
-    | inr t =>
-      rcases t with ⟨self2, induct', ls', sp', params', ctors', i', v', i1', params1', i2',
-        b', b1', i3', v1', i4', i5', b2', b3', oId', val1, start', iter1', s', s1', e', c',
-        e1', c1', s2', s3', e2', c2'⟩
-      -- Note: all fields of `t` match the original ones except `self2, val1, iter1`
-      have htEq : (self2, induct', ls', sp', params', ctors', i', v', i1', params1', i2',
-          b', b1', i3', v1', i4', i5', b2', b3', oId', val1, start', iter1', s', s1', e', c',
-          e1', c1', s2', s3', e2', c2') =
-          (self2, induct, ls, sp, params, ctors, i, v, i1, params1, i2, b, b1, i3, v1,
-            i4, i5, b2, b3, oId, val1, start, iter1, s, s1, e, c, e1, c1, s2, s3, e2, c2) := by
-        cases rWh with
-        | Err _ => cases Result.ok_injective hs4
-        | Ok pV =>
-          obtain ⟨vw2, _, hs4⟩ := bind_eq_ok hs4
-          obtain ⟨b4, _, hs4⟩ := bind_eq_ok hs4
-          cases b4 with
-          | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs4; cases Result.ok_injective hs4
-          | true =>
-            simp only [↓reduceIte] at hs4
-            obtain ⟨⟨rInst, _⟩, _, hs4⟩ := bind_eq_ok hs4
-            cases rInst with
-            | Err _ => cases Result.ok_injective hs4
-            | Ok _ => cases Sum.inr.inj (Result.ok_injective hs4); rfl
-      cases htEq
-      obtain ⟨G2, P, T', hp12, hIsPi, hT'R, hT'B, hT'U, hWhEv, hInstEv⟩ := hStep.2 self2 val1 rfl
-      have hSpArgs2 : ∀ j < iter1.«end».val, self2.s.spine_args.val[start.val + j]? = bvs[j]? := by
-        intro j hj
-        have hj' : j < iter.«end».val := hiter1E ▸ hj
-        have hltJ : j < bvs.length := Nat.lt_of_lt_of_le hj' hEndLe
-        have hg0 := hSpArgs j hj'
-        rw [List.getElem?_eq_getElem hltJ] at hg0 ⊢
-        exact hp12.ext.spine_args _ _ hg0
-      have hbvsU2 : ∀ u ∈ bvs, UsableBy o (G2.handles.val u) := fun u hu => by
-        obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
-        rw [hp12.ghost.valOrigin hru]; exact hbvsU u hu
-      have hrec := ih.proof_only_structure_loop hp12.inv (by rw [hiter1S, hiter1E]; omega) (hiter1E ▸ hEndLe) hSpArgs2
-        (hfor.imp (fun _ _ hr => hr.mono hp12.ext))
-        (fun a ha => hp12.sameD.symm ▸ htargsB a ha) hT'R hT'B hoA hT'U hbvsU2 h
-      have hcombine : ∀ res en',
-          ProofOnlyLoopPost W G2 Δ self2 en' o T' ((targs.take iter1.«end».val).drop iter1.start.val) res →
-          ProofOnlyLoopPost W G Δ en en' o T ((targs.take iter.«end».val).drop iter.start.val) res := by
-        intro res en' ⟨G3, hp3, hpost⟩
-        have hp13 := hp12.trans hp3
-        refine ⟨G3, hp13, ?_⟩
-        cases res with
-        | Err _ => receipt
-        | Ok bRes =>
-          cases bRes with
-          | false => trivial
-          | true =>
-            obtain ⟨Tf, hMany, hFields⟩ := hpost
-            rw [hiter1E, hiter1S] at hMany
-            rw [list_take_drop_cons hlt (hfor.length_eq ▸ hEndLe)]
-            refine ⟨Tf, fun Δ' hcur hallow => ?_, hFields⟩
-            exact .instManyCons
-              ((hWhEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
-              hIsPi
-              ((hInstEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
-              (hMany Δ' hcur hallow)
-      exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
-        fun res en' hc => hcombine res en' (hrec.2 res en' hc)⟩
+      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+    | Ok pV =>
+      obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
+      obtain ⟨vw2, hvw2, h⟩ := bind_eq_ok h
+      obtain ⟨b4, hb4, h⟩ := bind_eq_ok h
+      cases b4 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        cases Result.ok_injective h
+        exact ⟨(fun _ _ hc => by cases hc), (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, trivial⟩)⟩
+      | true =>
+        simp only [↓reduceIte] at h
+        have hIsPi : IsPi P := view_is_pi_true hvw2 hPR hb4
+        have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
+        have haVU1 : UsableBy o (G1.handles.val aV) :=
+          (hp1.ghost.valOrigin haVRead).symm ▸ hbvsU aV haVMem
+        obtain ⟨⟨rInst, self2⟩, hinst, h⟩ := bind_eq_ok h
+        obtain ⟨G2, hp2, hinstPost⟩ := ih.instantiate hp1.inv hPR hIsPi
+          (haVRead.mono hp1.ext) (hPSc _ (hp1.sameD.symm ▸ hTB))
+          (hp1.sameD.symm ▸ htargsB _ haValMem) (hPUo Δ hoA) (haVU1 Δ hoA) hinst
+        have hp12 := hp1.trans hp2
+        cases rInst with
+        | Err err =>
+          cases Result.ok_injective h
+          exact ⟨(fun _ _ hc => by cases hc), (fun _ _ _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩)⟩
+        | Ok val1 =>
+          obtain ⟨T', hT'R, hT'Sc, hT'U, hT'Ev⟩ := hinstPost
+          have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
+            origin_join_refines_of_parts hPUo haVU1
+          have hT'B : T'.Below self2.d.val :=
+            hT'Sc _ ⟨hPSc _ (hp12.sameD.symm ▸ hTB), hp12.sameD.symm ▸ htargsB _ haValMem⟩
+          have hT'Uo : UsableBy o (G2.handles.val val1) := usableBy_trans hJoinRef hT'U
+          have hWhEv : Evidence W G2.locals o (.whnf T P) :=
+            fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow)
+          have hInstEv : Evidence W G2.locals o (.inst P (targs[iter.start.val]'hltTargs) T') :=
+            fun Δ' hcur hallow => hT'Ev Δ' hcur (hJoinRef Δ' hallow)
+          have hSpArgs2 : ∀ j < iter1.«end».val, self2.s.spine_args.val[start.val + j]? = bvs[j]? := by
+            intro j hj
+            have hj' : j < iter.«end».val := hiter1E ▸ hj
+            have hltJ : j < bvs.length := Nat.lt_of_lt_of_le hj' hEndLe
+            have hg0 := hSpArgs j hj'
+            rw [List.getElem?_eq_getElem hltJ] at hg0 ⊢
+            exact hp12.ext.spine_args _ _ hg0
+          have hbvsU2 : ∀ u ∈ bvs, UsableBy o (G2.handles.val u) := fun u hu => by
+            obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
+            rw [hp12.ghost.valOrigin hru]; exact hbvsU u hu
+          have hrec := ih.proof_only_structure_loop hp12.inv (by rw [hiter1S, hiter1E]; omega)
+            (hiter1E ▸ hEndLe) hSpArgs2 (hfor.imp (fun _ _ hr => hr.mono hp12.ext))
+            (fun a ha => hp12.sameD.symm ▸ htargsB a ha) hT'R hT'B hoA hT'Uo hbvsU2 h
+          have hcombine : ∀ res en',
+              ProofOnlyLoopPost W G2 Δ self2 en' o T' ((targs.take iter1.«end».val).drop iter1.start.val) res →
+              ProofOnlyLoopPost W G Δ en en' o T ((targs.take iter.«end».val).drop iter.start.val) res := by
+            intro res en' ⟨G3, hp3, hpost⟩
+            have hp13 := hp12.trans hp3
+            refine ⟨G3, hp13, ?_⟩
+            cases res with
+            | Err _ => receipt
+            | Ok bRes =>
+              cases bRes with
+              | false => trivial
+              | true =>
+                obtain ⟨Tf, hMany, hFields⟩ := hpost
+                rw [hiter1E, hiter1S] at hMany
+                rw [list_take_drop_cons hlt (hfor.length_eq ▸ hEndLe)]
+                refine ⟨Tf, fun Δ' hcur hallow => ?_, hFields⟩
+                exact .instManyCons
+                  ((hWhEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  hIsPi
+                  ((hInstEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  (hMany Δ' hcur hallow)
+          exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
+            fun res en' it' bk hc => hcombine res en' (hrec.2 res en' it' bk hc)⟩
 
 theorem proof_only_structure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
@@ -1317,18 +1291,21 @@ theorem proof_only_structure_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' induct ls sp us bvs targs o r hinv hlvls hspR hbvs htargsB hparamsLe hoA hbvsU h
   rw [Proof.Core.proof_only_structure.eq_body] at h
   core_opaque dsimp only [Proof.Core.proof_only_structure.body] at h
-  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
+  obtain ⟨⟨rDecl, enD⟩, hrDecl, h⟩ := bind_eq_ok h
+  obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
   cases rDecl with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    exact ⟨G, hpD, (by receipt)⟩
   | Ok dInd =>
-    dsimp only at h
+    obtain ⟨henD, hgetInd⟩ := hokD dInd rfl
+    subst enD
+    obtain ⟨vw, hvw⟩ : ∃ vw, nbe.Engine.view en = ok vw := ⟨_, rfl⟩
+    dsimp only [uncurry] at h
     cases hkind : dInd.kind with
     | Inductive params ni ctors rec refl nst all res idx =>
       rw [hkind] at h
-      obtain ⟨di, hdi, _, _, hdiKind, _, _⟩ := decl_info_spec hinv hvw hrDecl
+      obtain ⟨di, hdi, _, _, hdiKind, _, _⟩ := decl_info_spec hinv hvw hgetInd
       rw [hkind] at hdiKind
       obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
       have hctorAt : ctors.val[0]? = some ctor := vec_index_usize_eq hctor
@@ -1365,7 +1342,7 @@ theorem proof_only_structure_step {W : World} {fs : Proof.Core.Functions}
             simpa [cast_u32_usize_val] using this)
           hfor1 (fun a ha => hp1.sameD.symm ▸ htargsB a ha) hT0R (hT0Cl _)
           hoA (by rw [hT0O]; exact fun _ _ => trivial) hbvsU1 hs1
-        have hfinish : ∀ {rX : core.result.Result Bool nbe.Failure},
+        have hfinish : ∀ {rX : core.result.Result Bool nbe.Fail},
             ProofOnlyLoopPost W G1 Δ self1 en' o T0 (targs.take params.val) rX →
             ∃ G', EnginePost W G Δ en en' G' ∧
               match rX with
@@ -1392,9 +1369,9 @@ theorem proof_only_structure_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact hfinish (by simpa using hloop.1 _ _ rfl)
         | inr p =>
-          rcases p with ⟨r0, en0⟩
+          rcases p with ⟨r0, en0, it, bk⟩
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact hfinish (by simpa using hloop.2 _ _ rfl)
+          exact hfinish (by simpa using hloop.2 _ _ _ _ rfl)
     | _ =>
       rw [hkind] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1417,64 +1394,51 @@ theorem major_premise_loop_step {W : World} {fs : Proof.Core.Functions}
       List.drop_eq_nil_of_le (by rw [← hfor.length_eq, hiEq])
     obtain ⟨⟨rWh, self1⟩, hwh, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hwhPost⟩ := ih.whnf hinv htyR hTB (htyU Δ hoA) hwh
-    obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
-    have hs0Post :
-        (∀ res en1, s0 = .inl (res, en1) →
-          MajorPremiseLoopPost W G Δ en en1 o T (preVals.drop iter.iter.i) res) ∧
-        (∀ res en1, s0 = .inr (res, en1) →
-          MajorPremiseLoopPost W G Δ en en1 o T (preVals.drop iter.iter.i) res) := by
-      cases rWh with
-      | Err err =>
-        cases Result.ok_injective hs0
-        exact ⟨fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩, (fun _ _ hc => by cases hc)⟩
-      | Ok pV =>
-        obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
-        obtain ⟨vw, hvw, hs0⟩ := bind_eq_ok hs0
-        obtain ⟨bPi, hbPi, hs0⟩ := bind_eq_ok hs0
-        cases bPi with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs0
-          obtain ⟨⟨f, self2⟩, hmfe, hs0⟩ := bind_eq_ok hs0
-          have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) pre.val preVals :=
-            hfor.imp (fun _ _ hr => hr.mono hp1.ext)
-          have hallow1 : ∀ u ∈ pre.val, (G1.handles.val u).Allows Δ := fun u hu => by
-            obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
-            rw [hp1.ghost.valOrigin hru]; exact hpreU u hu Δ hoA
-          obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
-            (fun a ha => hp1.sameD.symm ▸ hpreB a ha) hmfe
-          cases Result.ok_injective hs0
-          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩),
-            fun _ _ hc => by cases hc⟩
-        | true =>
-          simp only [↓reduceIte] at hs0
-          have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
-          have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
-          obtain ⟨⟨rDom, self2⟩, hdom, hs0⟩ := bind_eq_ok hs0
-          obtain ⟨G2, hp2, hdomPost⟩ := ih.lam_domain hp1.inv hPR (.inr hIsPi)
-            (hPSc _ (hp1.sameD.symm ▸ hTB)) (hPUo Δ hoA) hdom
-          have hp12 := hp1.trans hp2
-          cases Result.ok_injective hs0
-          refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
-          cases hc
-          refine ⟨G2, hp12, ?_⟩
-          cases rDom with
-          | Err _ => receipt
-          | Ok domV =>
-            obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
-            rw [hdropNil]
-            refine ⟨T, P, D, hDR, fun k ⟨hTk, _⟩ => hDSc k (hPSc k hTk),
-              usableBy_trans hPUo hDU,
-              fun _ _ _ => .instManyNil,
-              fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow),
-              hIsPi,
-              fun Δ' hcur hallow => hDEv Δ' hcur (hPUo Δ' hallow)⟩
-    cases s0 with
-    | inl p =>
+    cases rWh with
+    | Err err =>
       cases Result.ok_injective h
-      exact ⟨(fun _ _ hc => by cases hc; exact hs0Post.1 _ _ rfl), (fun _ _ hc => by cases hc)⟩
-    | inr p =>
-      cases Result.ok_injective h
-      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact hs0Post.2 _ _ rfl)⟩
+      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+    | Ok pV =>
+      obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
+      obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+      obtain ⟨bPi, hbPi, h⟩ := bind_eq_ok h
+      cases bPi with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨f, self2⟩, hmfe, h⟩ := bind_eq_ok h
+        have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) pre.val preVals :=
+          hfor.imp (fun _ _ hr => hr.mono hp1.ext)
+        have hallow1 : ∀ u ∈ pre.val, (G1.handles.val u).Allows Δ := fun u hu => by
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
+          rw [hp1.ghost.valOrigin hru]; exact hpreU u hu Δ hoA
+        obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
+          (fun a ha => hp1.sameD.symm ▸ hpreB a ha) hmfe
+        cases Result.ok_injective h
+        exact ⟨(fun _ _ hc => by cases hc),
+          (fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩)⟩
+      | true =>
+        simp only [↓reduceIte] at h
+        have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
+        have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
+        obtain ⟨⟨rDom, self2⟩, hdom, h⟩ := bind_eq_ok h
+        obtain ⟨G2, hp2, hdomPost⟩ := ih.lam_domain hp1.inv hPR (.inr hIsPi)
+          (hPSc _ (hp1.sameD.symm ▸ hTB)) (hPUo Δ hoA) hdom
+        have hp12 := hp1.trans hp2
+        cases Result.ok_injective h
+        refine ⟨fun _ _ hc => ?_, (fun _ _ hc => by cases hc)⟩
+        cases hc
+        refine ⟨G2, hp12, ?_⟩
+        cases rDom with
+        | Err _ => receipt
+        | Ok domV =>
+          obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
+          rw [hdropNil]
+          refine ⟨T, P, D, hDR, fun k ⟨hTk, _⟩ => hDSc k (hPSc k hTk),
+            usableBy_trans hPUo hDU,
+            fun _ _ _ => .instManyNil,
+            fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow),
+            hIsPi,
+            fun Δ' hcur hallow => hDEv Δ' hcur (hPUo Δ' hallow)⟩
   · have hltPre : iter.iter.i < pre.val.length := hSliceEq ▸ hlt
     have hltVals : iter.iter.i < preVals.length := hfor.length_eq ▸ hltPre
     let aV := iter.iter.slice.val[iter.iter.i]'hlt
@@ -1487,133 +1451,95 @@ theorem major_premise_loop_step {W : World} {fs : Proof.Core.Functions}
     have haValMem : preVals[iter.iter.i]'hltVals ∈ preVals := List.getElem_mem hltVals
     obtain ⟨⟨rWh, self1⟩, hwh, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hwhPost⟩ := ih.whnf hinv htyR hTB (htyU Δ hoA) hwh
-    obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
-    have hs0Post :
-        (∀ res en1, s0 = .inl (res, en1) →
-          MajorPremiseLoopPost W G Δ en en1 o T (preVals.drop iter.iter.i) res) ∧
-        (∀ self2 val1, s0 = .inr (self2, n, levels, val1, iter1) →
-          ∃ G2 P T', EnginePost W G Δ en self2 G2 ∧
-            IsPi P ∧ ReadsVal (EngineRd self2) val1 T' ∧
-            ScopedBy (fun k => T.Below k ∧ (preVals[iter.iter.i]'hltVals).Below k) T' ∧
-            UsableBy o (G2.handles.val val1) ∧
-            Evidence W G2.locals o (.whnf T P) ∧
-            Evidence W G2.locals o (.inst P (preVals[iter.iter.i]'hltVals) T')) := by
-      cases rWh with
-      | Err err =>
-        cases Result.ok_injective hs0
-        exact ⟨fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩, (fun _ _ hc => by cases hc)⟩
-      | Ok pV =>
-        obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
-        obtain ⟨vw, hvw, hs0⟩ := bind_eq_ok hs0
-        obtain ⟨bPi, hbPi, hs0⟩ := bind_eq_ok hs0
-        cases bPi with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs0
-          obtain ⟨s1, hs1, hs0⟩ := bind_eq_ok hs0
-          obtain ⟨hs1Val, _⟩ := slice_range_to_val hs1
-          obtain ⟨⟨f, self2⟩, hmfe, hs0⟩ := bind_eq_ok hs0
-          have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) s1.val
-              (preVals.take iter.count.val) := by
-            rw [hs1Val]
-            exact forall₂_take (hfor.imp (fun _ _ hr => hr.mono hp1.ext)) iter.count.val
-          have hallow1 : ∀ u ∈ s1.val, (G1.handles.val u).Allows Δ := fun u hu => by
-            rw [hs1Val] at hu
-            have huPre := List.mem_of_mem_take hu
-            obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor huPre
-            rw [hp1.ghost.valOrigin hru]; exact hpreU u huPre Δ hoA
-          obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
-            (fun a ha => hp1.sameD.symm ▸ hpreB a (List.mem_of_mem_take ha)) hmfe
-          cases Result.ok_injective hs0
-          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩),
-            fun _ _ hc => by cases hc⟩
-        | true =>
-          simp only [↓reduceIte] at hs0
-          have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
-          have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
-          have haVU1 : UsableBy o (G1.handles.val aV) :=
-            (hp1.ghost.valOrigin haVRead).symm ▸ hpreU aV haVMem
-          obtain ⟨⟨rInst, self2⟩, hinst, hs0⟩ := bind_eq_ok hs0
-          obtain ⟨G2, hp2, hinstPost⟩ := ih.instantiate hp1.inv hPR hIsPi
-            (haVRead.mono hp1.ext) (hPSc _ (hp1.sameD.symm ▸ hTB))
-            (hp1.sameD.symm ▸ hpreB _ haValMem) (hPUo Δ hoA) (haVU1 Δ hoA) hinst
-          have hp12 := hp1.trans hp2
-          cases rInst with
-          | Err err =>
-            cases Result.ok_injective hs0
-            exact ⟨fun _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩, (fun _ _ hc => by cases hc)⟩
-          | Ok val1 =>
-            cases Result.ok_injective hs0
-            obtain ⟨T', hT'R, hT'Sc, hT'U, hT'Ev⟩ := hinstPost
-            have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
-              origin_join_refines_of_parts hPUo haVU1
-            refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
-            cases hc
-            exact ⟨G2, P, T', hp12, hIsPi, hT'R,
-              fun k ⟨hTk, haK⟩ => hT'Sc k ⟨hPSc k hTk, haK⟩,
-              usableBy_trans hJoinRef hT'U,
-              fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow),
-              fun Δ' hcur hallow => hT'Ev Δ' hcur (hJoinRef Δ' hallow)⟩
-    cases s0 with
-    | inl p =>
+    cases rWh with
+    | Err err =>
       cases Result.ok_injective h
-      exact ⟨(fun _ _ hc => by cases hc; exact hs0Post.1 _ _ rfl), (fun _ _ hc => by cases hc)⟩
-    | inr t =>
-      rcases t with ⟨self2, n', levels', val1, iter1'⟩
-      have htEq : (self2, n', levels', val1, iter1') = (self2, n, levels, val1, iter1) := by
-        cases rWh with
-        | Err _ => cases Result.ok_injective hs0
-        | Ok _ =>
-          obtain ⟨vw, _, hs0⟩ := bind_eq_ok hs0
-          obtain ⟨bPi, _, hs0⟩ := bind_eq_ok hs0
-          cases bPi with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hs0
-            obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
-            obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
-            cases Result.ok_injective hs0
-          | true =>
-            simp only [↓reduceIte] at hs0
-            obtain ⟨⟨rInst, _⟩, _, hs0⟩ := bind_eq_ok hs0
-            cases rInst with
-            | Err _ => cases Result.ok_injective hs0
-            | Ok _ => cases Sum.inr.inj (Result.ok_injective hs0); rfl
-      cases htEq
-      obtain ⟨G2, P, T', hp12, hIsPi, hT'R, hT'Sc, hT'U, hWhEv, hInstEv⟩ := hs0Post.2 self2 val1 rfl
-      have hpreU2 : ∀ u ∈ pre.val, UsableBy o (G2.handles.val u) := fun u hu => by
-        obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
-        rw [hp12.ghost.valOrigin hru]; exact hpreU u hu
-      have hrec := ih.major_premise_loop hp12.inv (lvlsReads_mono hlvls hp12.ext)
-        (by rw [hiter1S]; exact hSliceEq) (by omega) (by omega)
-        (hfor.imp (fun _ _ hr => hr.mono hp12.ext))
-        (fun a ha => hp12.sameD.symm ▸ hpreB a ha)
-        hT'R (hT'Sc _ ⟨hp12.sameD.symm ▸ hTB, hp12.sameD.symm ▸ hpreB _ haValMem⟩)
-        hoA hT'U hpreU2 h
-      have hcombine : ∀ res en',
-          MajorPremiseLoopPost W G2 Δ self2 en' o T' (preVals.drop iter1.iter.i) res →
-          MajorPremiseLoopPost W G Δ en en' o T (preVals.drop iter.iter.i) res := by
-        intro res en' ⟨G3, hp3, hpost⟩
-        have hp13 := hp12.trans hp3
-        refine ⟨G3, hp13, ?_⟩
-        cases res with
-        | Err _ => receipt
-        | Ok domV =>
-          obtain ⟨Tf, P', D, hDR, hDSc, hDU, hMany, hWh', hPi', hDom'⟩ := hpost
-          rw [hiter1I] at hDSc hMany
-          have hDropCons : preVals.drop iter.iter.i =
-              (preVals[iter.iter.i]'hltVals) :: preVals.drop (iter.iter.i + 1) :=
-            List.drop_eq_getElem_cons hltVals
-          rw [hDropCons]
-          refine ⟨Tf, P', D, hDR, ?_, hDU, fun Δ' hcur hallow => ?_, hWh', hPi', hDom'⟩
-          · intro k ⟨hTk, hall⟩
-            exact hDSc k ⟨hT'Sc k ⟨hTk, hall _ (List.mem_cons_self ..)⟩,
-              fun a ha => hall a (List.mem_cons_of_mem _ ha)⟩
-          · exact .instManyCons
-              ((hWhEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
-              hIsPi
-              ((hInstEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
-              (hMany Δ' hcur hallow)
-      exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
-        fun res en' hc => hcombine res en' (hrec.2 res en' hc)⟩
+      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+    | Ok pV =>
+      obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
+      obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+      obtain ⟨bPi, hbPi, h⟩ := bind_eq_ok h
+      cases bPi with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        obtain ⟨hs1Val, _⟩ := slice_range_to_val hs1
+        obtain ⟨⟨f, self2⟩, hmfe, h⟩ := bind_eq_ok h
+        have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) s1.val
+            (preVals.take iter.count.val) := by
+          rw [hs1Val]
+          exact forall₂_take (hfor.imp (fun _ _ hr => hr.mono hp1.ext)) iter.count.val
+        have hallow1 : ∀ u ∈ s1.val, (G1.handles.val u).Allows Δ := fun u hu => by
+          rw [hs1Val] at hu
+          have huPre := List.mem_of_mem_take hu
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor huPre
+          rw [hp1.ghost.valOrigin hru]; exact hpreU u huPre Δ hoA
+        obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
+          (fun a ha => hp1.sameD.symm ▸ hpreB a (List.mem_of_mem_take ha)) hmfe
+        cases Result.ok_injective h
+        exact ⟨(fun _ _ hc => by cases hc),
+          (fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩)⟩
+      | true =>
+        simp only [↓reduceIte] at h
+        have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
+        have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
+        have haVU1 : UsableBy o (G1.handles.val aV) :=
+          (hp1.ghost.valOrigin haVRead).symm ▸ hpreU aV haVMem
+        obtain ⟨⟨rInst, self2⟩, hinst, h⟩ := bind_eq_ok h
+        obtain ⟨G2, hp2, hinstPost⟩ := ih.instantiate hp1.inv hPR hIsPi
+          (haVRead.mono hp1.ext) (hPSc _ (hp1.sameD.symm ▸ hTB))
+          (hp1.sameD.symm ▸ hpreB _ haValMem) (hPUo Δ hoA) (haVU1 Δ hoA) hinst
+        have hp12 := hp1.trans hp2
+        cases rInst with
+        | Err err =>
+          cases Result.ok_injective h
+          exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩)⟩
+        | Ok val1 =>
+          obtain ⟨T', hT'R, hT'Sc0, hT'U0, hT'Ev⟩ := hinstPost
+          have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
+            origin_join_refines_of_parts hPUo haVU1
+          have hT'Sc : ScopedBy (fun k => T.Below k ∧ (preVals[iter.iter.i]'hltVals).Below k) T' :=
+            fun k ⟨hTk, haK⟩ => hT'Sc0 k ⟨hPSc k hTk, haK⟩
+          have hT'U : UsableBy o (G2.handles.val val1) := usableBy_trans hJoinRef hT'U0
+          have hWhEv : Evidence W G2.locals o (.whnf T P) :=
+            fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow)
+          have hInstEv : Evidence W G2.locals o (.inst P (preVals[iter.iter.i]'hltVals) T') :=
+            fun Δ' hcur hallow => hT'Ev Δ' hcur (hJoinRef Δ' hallow)
+          have hpreU2 : ∀ u ∈ pre.val, UsableBy o (G2.handles.val u) := fun u hu => by
+            obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
+            rw [hp12.ghost.valOrigin hru]; exact hpreU u hu
+          have hrec := ih.major_premise_loop hp12.inv (lvlsReads_mono hlvls hp12.ext)
+            (by rw [hiter1S]; exact hSliceEq) (by omega) (by omega)
+            (hfor.imp (fun _ _ hr => hr.mono hp12.ext))
+            (fun a ha => hp12.sameD.symm ▸ hpreB a ha)
+            hT'R (hT'Sc _ ⟨hp12.sameD.symm ▸ hTB, hp12.sameD.symm ▸ hpreB _ haValMem⟩)
+            hoA hT'U hpreU2 h
+          have hcombine : ∀ res en',
+              MajorPremiseLoopPost W G2 Δ self2 en' o T' (preVals.drop iter1.iter.i) res →
+              MajorPremiseLoopPost W G Δ en en' o T (preVals.drop iter.iter.i) res := by
+            intro res en' ⟨G3, hp3, hpost⟩
+            have hp13 := hp12.trans hp3
+            refine ⟨G3, hp13, ?_⟩
+            cases res with
+            | Err _ => receipt
+            | Ok domV =>
+              obtain ⟨Tf, P', D, hDR, hDSc, hDU, hMany, hWh', hPi', hDom'⟩ := hpost
+              rw [hiter1I] at hDSc hMany
+              have hDropCons : preVals.drop iter.iter.i =
+                  (preVals[iter.iter.i]'hltVals) :: preVals.drop (iter.iter.i + 1) :=
+                List.drop_eq_getElem_cons hltVals
+              rw [hDropCons]
+              refine ⟨Tf, P', D, hDR, ?_, hDU, fun Δ' hcur hallow => ?_, hWh', hPi', hDom'⟩
+              · intro k ⟨hTk, hall⟩
+                exact hDSc k ⟨hT'Sc k ⟨hTk, hall _ (List.mem_cons_self ..)⟩,
+                  fun a ha => hall a (List.mem_cons_of_mem _ ha)⟩
+              · exact .instManyCons
+                  ((hWhEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  hIsPi
+                  ((hInstEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  (hMany Δ' hcur hallow)
+          exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
+            fun res en' hc => hcombine res en' (hrec.2 res en' hc)⟩
 
 theorem major_premise_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
@@ -1644,7 +1570,7 @@ theorem major_premise_step {W : World} {fs : Proof.Core.Functions}
       (hfor.imp (fun _ _ hr => hr.mono hp1.ext))
       (fun a ha => hp1.sameD.symm ▸ hpreB a ha) hT0R (hT0Cl _)
       hoA (by rw [hT0O]; exact fun _ _ => trivial) hpreU1 hs0
-    have hfinish : ∀ {rX : core.result.Result nbe.V nbe.Failure},
+    have hfinish : ∀ {rX : core.result.Result nbe.V nbe.Fail},
         MajorPremiseLoopPost W G1 Δ self1 en' o T0 preVals rX →
         ∃ G', EnginePost W G Δ en en' G' ∧
           match rX with
@@ -1681,8 +1607,7 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConstructorOfFamilyLoopSpec W (Proof.Core.constructor_of_family_loop (Proof.Core.body fs)) := by
   unfold ConstructorOfFamilyLoopSpec
-  intro G Δ iter en induct levels sp params expected expected1 en_ el esp cs es
-    s s1 e c s2 s3 e1 c1 cVs eVs cArgs eArgs o out
+  intro G Δ iter en cs es cVs eVs cArgs eArgs o out
     hinv hle hEndC hEndE hCArgs hEArgs hforC hforE hcB heB hoA hcU heU h
   rw [Proof.Core.constructor_of_family_loop.eq_body] at h
   core_opaque dsimp only [Proof.Core.constructor_of_family_loop.body] at h
@@ -1690,7 +1615,7 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
   rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hiter1S, hiter1E⟩
   · cases Result.ok_injective h
     have heqSE : iter.start.val = iter.«end».val := by omega
-    refine ⟨fun en' hc => ?_, (fun _ _ hc => by cases hc)⟩
+    refine ⟨fun en' hc => ?_, (fun _ _ _ _ hc => by cases hc)⟩
     cases hc
     rw [heqSE, list_take_drop_nil, list_take_drop_nil]
     exact ⟨G, EnginePost.refl hinv, fun _ _ _ => .convArgsNil⟩
@@ -1728,23 +1653,20 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hconvPost⟩ := ih.conv_types hinv hcaR heaR
       (hcB _ (List.getElem_mem hltCArgs)) (heB _ (List.getElem_mem hltEArgs))
       (hcU caV hcaMem Δ hoA) (heU eaV heaMem Δ hoA) hconv
-    obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+    dsimp only [uncurry] at h
     cases rConv with
     | Err err =>
-      cases Result.ok_injective hs4
       cases Result.ok_injective h
-      exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h), (fun _ hf => by cases hf; receipt)⟩)⟩
+      exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h), (fun _ hf => by cases hf; receipt)⟩)⟩
     | Ok eqB =>
       cases eqB with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hs4
-        cases Result.ok_injective hs4
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
         cases Result.ok_injective h
         exact ⟨(fun _ hc => by cases hc),
-          (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩)⟩
+          (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩)⟩
       | true =>
-        simp only [↓reduceIte] at hs4
-        cases Result.ok_injective hs4
+        simp only [↓reduceIte] at h
         have hCArgs1 : ∀ j < iter1.«end».val, self1.s.spine_args.val[cs.val + j]? = cVs[j]? := by
           intro j hj
           have hj' : j < iter.«end».val := hiter1E ▸ hj
@@ -1771,7 +1693,7 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
           (hforE.imp (fun _ _ hr => hr.mono hp1.ext))
           (fun a ha => hp1.sameD.symm ▸ hcB a ha) (fun a ha => hp1.sameD.symm ▸ heB a ha)
           hoA hcU1 heU1 h
-        refine ⟨fun en' hc => ?_, fun res en' hc => ?_⟩
+        refine ⟨fun en' hc => ?_, fun res en' it' bk hc => ?_⟩
         · obtain ⟨G2, hp2, hEvRest⟩ := hrec.1 en' hc
           have hp12 := hp1.trans hp2
           rw [hiter1E, hiter1S] at hEvRest
@@ -1784,7 +1706,7 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
           rcases ConversionEvidence.mono_locals hp2.ghost.locals hConv1 Δ' hcur (hJoinRef Δ' hallow) with hdirT | hdirF
           · exact .convArgsCons (dir := true) (fun _ => hdirT) (fun h => by cases h) (hEvRest Δ' hcur hallow)
           · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => hdirF) (hEvRest Δ' hcur hallow)
-        · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' hc
+        · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' it' bk hc
           exact ⟨G2, hp1.trans hp2, hfalse⟩
 
 theorem constructor_of_family_step {W : World} {fs : Proof.Core.Functions}
@@ -1818,7 +1740,7 @@ theorem constructor_of_family_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨G1, hp1, trivial⟩
         · dsimp only at h; rw [ite_eq_right hne] at h
           have henEq : en_ = induct := UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hne)
-          subst henEq
+          subst en_
           cases hE'R with
           | neutral hsv' hhR hespR =>
             rw [hsv] at hsv'; cases hsv'
@@ -1826,7 +1748,7 @@ theorem constructor_of_family_step {W : World} {fs : Proof.Core.Functions}
             | const helR =>
               rename_i iargs eus
               obtain ⟨eVs, heVs, hforE⟩ := SpineHandles.of_reads hespR
-              obtain ⟨_, hNeuU⟩ := hp1.inv.neuOrigin expW (.Const en_ el cls) esp eVs hsv heVs
+              obtain ⟨_, hNeuU⟩ := hp1.inv.neuOrigin expW (.Const induct el cls) esp eVs hsv heVs
               obtain ⟨iLen, hiLen, h⟩ := bind_eq_ok h
               simp only [lift, bind_ok] at h
               have hiLenEq : iLen.val = eVs.length := view_spine_len_spec hvw heVs hiLen
@@ -1893,9 +1815,9 @@ theorem constructor_of_family_step {W : World} {fs : Proof.Core.Functions}
                     exact fun Δ' hcur hallow =>
                       (hE'Ev.mono_locals (hp2.trans hp3).ghost.locals) Δ' hcur (hEU Δ' hallow)
                   | inr p =>
-                    rcases p with ⟨r0, en0⟩
+                    rcases p with ⟨r0, en0, it, bk⟩
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                    obtain ⟨G3, hp3, hfalse, hferr⟩ := hloop.2 r0 en0 rfl
+                    obtain ⟨G3, hp3, hfalse, hferr⟩ := hloop.2 r0 en0 it bk rfl
                     refine ⟨G3, hp12.trans hp3, ?_⟩
                     cases r0 with
                     | Err _ => receipt
@@ -1918,8 +1840,7 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     SameFamilyLoopSpec W (Proof.Core.same_family_instance_loop (Proof.Core.body fs)) := by
   unfold SameFamilyLoopSpec
-  intro G Δ iter en actual expected actual1 expected1 an al asp en_ el esp as_ es len
-    s s1 e c s2 s3 e1 c1 s4 s5 e2 c2 aVs eVs aArgs eArgs o out
+  intro G Δ iter en as_ es aVs eVs aArgs eArgs o out
     hinv hle hEndA hEndE hAArgs hEArgs hforA hforE haB heB hoA haU heU h
   rw [Proof.Core.same_family_instance_loop.eq_body] at h
   core_opaque dsimp only [Proof.Core.same_family_instance_loop.body] at h
@@ -1927,7 +1848,7 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
   rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hiter1S, hiter1E⟩
   · cases Result.ok_injective h
     have heqSE : iter.start.val = iter.«end».val := by omega
-    refine ⟨fun en' hc => ?_, (fun _ _ hc => by cases hc)⟩
+    refine ⟨fun en' hc => ?_, (fun _ _ _ _ hc => by cases hc)⟩
     cases hc
     rw [heqSE, list_take_drop_nil, list_take_drop_nil]
     exact ⟨G, EnginePost.refl hinv, fun _ _ _ => .convArgsNil⟩
@@ -1965,23 +1886,20 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hconvPost⟩ := ih.conv_types hinv haR heR
       (haB _ (List.getElem_mem hltAArgs)) (heB _ (List.getElem_mem hltEArgs))
       (haU aV haMem Δ hoA) (heU eV heMem Δ hoA) hconv
-    obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
+    dsimp only [uncurry] at h
     cases rConv with
     | Err err =>
-      cases Result.ok_injective hs6
       cases Result.ok_injective h
-      exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h), (fun _ hf => by cases hf; receipt)⟩)⟩
+      exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h), (fun _ hf => by cases hf; receipt)⟩)⟩
     | Ok eqB =>
       cases eqB with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at hs6
-        cases Result.ok_injective hs6
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
         cases Result.ok_injective h
         exact ⟨(fun _ hc => by cases hc),
-          (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩)⟩
+          (fun _ _ _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩)⟩
       | true =>
-        simp only [↓reduceIte] at hs6
-        cases Result.ok_injective hs6
+        simp only [↓reduceIte] at h
         have hAArgs1 : ∀ j < iter1.«end».val, self1.s.spine_args.val[as_.val + j]? = aVs[j]? := by
           intro j hj
           have hj' : j < iter.«end».val := hiter1E ▸ hj
@@ -2008,7 +1926,7 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
           (hforE.imp (fun _ _ hr => hr.mono hp1.ext))
           (fun a ha => hp1.sameD.symm ▸ haB a ha) (fun a ha => hp1.sameD.symm ▸ heB a ha)
           hoA haU1 heU1 h
-        refine ⟨fun en' hc => ?_, fun res en' hc => ?_⟩
+        refine ⟨fun en' hc => ?_, fun res en' it' bk hc => ?_⟩
         · obtain ⟨G2, hp2, hEvRest⟩ := hrec.1 en' hc
           have hp12 := hp1.trans hp2
           rw [hiter1E, hiter1S] at hEvRest
@@ -2021,7 +1939,7 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
           rcases ConversionEvidence.mono_locals hp2.ghost.locals hConv1 Δ' hcur (hJoinRef Δ' hallow) with hdirT | hdirF
           · exact .convArgsCons (dir := true) (fun _ => hdirT) (fun h => by cases h) (hEvRest Δ' hcur hallow)
           · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => hdirF) (hEvRest Δ' hcur hallow)
-        · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' hc
+        · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' it' bk hc
           exact ⟨G2, hp1.trans hp2, hfalse⟩
 
 theorem same_family_instance_step {W : World} {fs : Proof.Core.Functions}
@@ -2186,9 +2104,9 @@ theorem same_family_instance_step {W : World} {fs : Proof.Core.Functions}
                                 ((hE'Ev.mono_locals (hp3.trans hp4).ghost.locals) Δ' hcur (hG1e ▸ hRefR Δ' hallow))
                                 hLenArgs hConvEv'
                             | inr p =>
-                              rcases p with ⟨r0, en0⟩
+                              rcases p with ⟨r0, en0, it, bk⟩
                               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                              obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r0 en0 rfl
+                              obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r0 en0 it bk rfl
                               refine ⟨G4, hp13.trans hp4, ?_⟩
                               cases r0 with
                               | Err _ => receipt

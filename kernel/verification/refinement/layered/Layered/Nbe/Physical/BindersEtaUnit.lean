@@ -43,8 +43,9 @@ private theorem EnginePost.trans_withD {W G Δ G1 G2} {en e1 e2 : nbe.Engine} {d
     ghost := h1.ghost.trans h2.ghost h1.ext
     sameEnv := h2.sameEnv.trans h1.sameEnv
     sameT := h2.sameT.trans h1.sameT
-    sameNodes := h2.sameNodes.trans h1.sameNodes
-    sameMeta := h2.sameMeta.trans h1.sameMeta
+    samePacked := h2.samePacked.trans h1.samePacked
+    sameExtra := h2.sameExtra.trans h1.sameExtra
+    sameDeclMeta := h2.sameDeclMeta.trans h1.sameDeclMeta
     sameKnown := h2.sameKnown.trans h1.sameKnown
     sameLocalsVec := h2.sameLocalsVec.trans h1.sameLocalsVec
     sameContext := h2.sameContext.trans h1.sameContext
@@ -238,13 +239,13 @@ private theorem scoped_evidence_mono_be {W G1 G2} {o1 o2 : LocalOrigin} {sc : Na
 theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvPisLoopSpec W
-      (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop
+      (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
         (Proof.Core.body fs)) := by
   unfold ConvPisLoopSpec
   intro G Δ v v1 v' v1' en en' i ax ay r hinv hvR hv1R hpiX hpiY haxB hayB hvA hv1A h
-  rw [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.eq_body] at h
+  rw [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.body] at h
+    [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.body] at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   cases b with
   | true =>
@@ -256,13 +257,14 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨G, (EnginePost.refl hinv).withD_self, fun _ _ _ _ => .inl .convRefl⟩
   | false =>
     obtain ⟨⟨rSc, e1⟩, hsc, h2⟩ := bind_eq_ok h
-    obtain ⟨he1Eq, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
-    rw [he1Eq] at h2
+    obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
     cases rSc with
     | Err eSc =>
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-      exact ⟨G, (EnginePost.refl hinv).withD_self, (by receipt)⟩
+      exact ⟨G, hpSc.withD_self, (by receipt)⟩
     | Ok bSc =>
+      have he1Eq := hokSc bSc rfl
+      subst e1
       cases bSc with
       | true =>
         obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
@@ -272,10 +274,11 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨i1, _, h2⟩ := bind_eq_ok h2
         obtain ⟨i2, _, h2⟩ := bind_eq_ok h2
         split at h2
-        · obtain ⟨_, _, h2⟩ := bind_eq_ok h2
-          obtain ⟨_, _, h2⟩ := bind_eq_ok h2
+        · obtain ⟨⟨_, e2f⟩, hfd, h2⟩ := bind_eq_ok h2
           obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-          exact ⟨G, (EnginePost.refl hinv).withD_self, (by receipt)⟩
+          exact ⟨G, (EnginePost.of_fail_depth_limit hinv hfd).withD_self,
+            FailureIn.of_rd_failure (en := en') (u := ()) (u' := ()) rfl rfl
+        (FailureIn.of_plain (fail_depth_limit_plain hfd))⟩
         · obtain ⟨⟨r1, e2⟩, hld1, h2⟩ := bind_eq_ok h2
           obtain ⟨G2, hp2, hld1Post⟩ := ih.lam_domain hinv hvR (.inr hpiX) haxB hvA hld1
           cases r1 with
@@ -594,13 +597,13 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
 theorem conv_pis_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvPisClosureSpec W
-      (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut
+      (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
         (Proof.Core.body fs)) := by
   unfold ConvPisClosureSpec
   intro G Δ v v1 en i ax ay r c' b0 b1 b2 hinv hvR hv1R hpiX hpiY haxB hayB hvA hv1A h
-  rw [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.eq_body] at h
+  rw [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.body] at h
+    [Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.body] at h
   obtain ⟨⟨r1, v2, v3, e1⟩, hloop, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   refine ⟨fun c1 => rfl, ?_⟩
@@ -672,13 +675,13 @@ theorem body_type_step {W : World} {fs : Proof.Core.Functions}
 theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvLambdasLoopSpec W
-      (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop
+      (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
         (Proof.Core.body fs)) := by
   unfold ConvLambdasLoopSpec
   intro G Δ v v1 v' v1' en en' i ax ay r hinv hvR hv1R hlamX hlamY haxB hayB hvA hv1A h
-  rw [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.eq_body] at h
+  rw [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.body] at h
+    [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.body] at h
   obtain ⟨d1, σ1, b1, rfl⟩ : ∃ d1 σ1 b1, ax = .lam d1 σ1 b1 := by
     cases ax <;> simp [IsLam] at hlamX; exact ⟨_, _, _, rfl⟩
   obtain ⟨d2, σ2, b2, rfl⟩ : ∃ d2 σ2 b2, ay = .lam d2 σ2 b2 := by
@@ -694,13 +697,14 @@ theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨G, (EnginePost.refl hinv).withD_self, fun _ _ _ _ => .inl .convRefl⟩
   | false =>
     obtain ⟨⟨rSc, e1⟩, hsc, h2⟩ := bind_eq_ok h
-    obtain ⟨he1Eq, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
-    rw [he1Eq] at h2
+    obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
     cases rSc with
     | Err eSc =>
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-      exact ⟨G, (EnginePost.refl hinv).withD_self, (by receipt)⟩
+      exact ⟨G, hpSc.withD_self, (by receipt)⟩
     | Ok bSc =>
+      have he1Eq := hokSc bSc rfl
+      subst e1
       cases bSc with
       | true =>
         obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
@@ -710,10 +714,11 @@ theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨i1, _, h2⟩ := bind_eq_ok h2
         obtain ⟨i2, _, h2⟩ := bind_eq_ok h2
         split at h2
-        · obtain ⟨_, _, h2⟩ := bind_eq_ok h2
-          obtain ⟨_, _, h2⟩ := bind_eq_ok h2
+        · obtain ⟨⟨_, e2f⟩, hfd, h2⟩ := bind_eq_ok h2
           obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-          exact ⟨G, (EnginePost.refl hinv).withD_self, (by receipt)⟩
+          exact ⟨G, (EnginePost.of_fail_depth_limit hinv hfd).withD_self,
+            FailureIn.of_rd_failure (en := en') (u := ()) (u' := ()) rfl rfl
+        (FailureIn.of_plain (fail_depth_limit_plain hfd))⟩
         · obtain ⟨⟨r1, e2⟩, hld1, h2⟩ := bind_eq_ok h2
           obtain ⟨G2, hp2, hld1Post⟩ := ih.lam_domain hinv hvR (.inl ⟨d1, σ1, b1, rfl⟩) haxB hvA hld1
           cases r1 with
@@ -1099,13 +1104,13 @@ theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
 theorem conv_lambdas_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvLambdasClosureSpec W
-      (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut
+      (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
         (Proof.Core.body fs)) := by
   unfold ConvLambdasClosureSpec
   intro G Δ v v1 en i ax ay r c' b0 b1 b2 hinv hvR hv1R hlamX hlamY haxB hayB hvA hv1A h
-  rw [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.eq_body] at h
+  rw [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.body] at h
+    [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.body] at h
   obtain ⟨⟨r1, v2, v3, e1⟩, hloop, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   refine ⟨fun c1 => rfl, ?_⟩
@@ -1132,14 +1137,14 @@ theorem conv_lambdas_step {W : World} {fs : Proof.Core.Functions}
 theorem conv_eta_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvEtaClosureSpec W
-      (Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once
+      (Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once
         (Proof.Core.body fs)) := by
   unfold ConvEtaClosureSpec
   intro G Δ lam other xv en en' d b σ ch args vx o r
     hinv hlamR hothR hxvR hlamB hothB hxvB hoA hlamUs hothUs hxvUs h
-  rw [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.eq_body] at h
+  rw [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.body] at h
+    [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.body] at h
   obtain ⟨⟨r0, e1⟩, happ1, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, happ1Post⟩ := ih.apply hinv hlamR hxvR hlamB hxvB (hlamUs Δ hoA) (hxvUs Δ hoA) happ1
   cases r0 with
@@ -1373,7 +1378,12 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
                 cases r0 with
                 | Err _ =>
                   obtain ⟨e, rfl, hbf⟩ := hrEq
-                  receipt
+                  have hdom7 : ValAt G7 Δ (EngineRd e7) e5.d dlV := by
+                    have h6 := ValAt.post hp6 hdomV
+                    rw [hp6.sameD] at h6
+                    exact ValAt.mono hp7.ext hp7.ghost h6
+                  exact binder_failure_failureIn (en := { e7 with d := e5.d }) (u0 := ())
+                    (FailureIn.of_rd_failure (en := e7) (u := ()) (u' := ()) rfl rfl hcallPost) hdom7 hbf
                 | Ok bRes =>
                   subst hrEq
                   intro hbRes Δ' hcur hal'
@@ -1451,175 +1461,131 @@ theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta_loop (Proof.Core.body fs)) := by
   unfold ConvStructureEtaLoopSpec
-  intro G Δ iter en x y c sp induct params fields tx ty start
-    e c1 s s1 e1 c2 s2 s3 e2 c3 s4 s5 e3 c4 ax yVs yargs o out
-    hinv hxR haxB hle hEnd hF32 hLen hYArgs hforY hargsB hoA hxUs hyUs h
+  intro G Δ iter en x induct params start ax yVs yargs o out
+    hinv hxR haxB hle hF32 hLen hYArgs hforY hargsB hoA hxUs hyUs h
   rw [Proof.Core.conv_structure_eta_loop.eq_body] at h
   core_opaque dsimp only [Proof.Core.conv_structure_eta_loop.body] at h
   obtain ⟨⟨opt, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases range_next_usize_be hnext with ⟨rfl, hge⟩ | ⟨rfl, hStartLt, hStart1, hEnd1⟩
-  · rw [hEnd] at hge
-    cases Result.ok_injective h
-    refine ⟨fun en' hc => ?_, fun _ _ hc => by cases hc⟩
+  · cases Result.ok_injective h
+    refine ⟨fun en' hc => ?_, fun _ _ _ _ hc => by cases hc⟩
     cases hc
     have hEq : params.val + iter.start.val = yargs.length := by omega
     refine ⟨G, EnginePost.refl hinv, fun _ _ _ => ?_⟩
     rw [hEq, List.drop_length]
     exact .etaConvFieldsNil
-  · rw [hEnd] at hStartLt hEnd1
-    obtain ⟨iU32, hiU32, h⟩ := bind_eq_ok h
+  · obtain ⟨iU32, hiU32, h⟩ := bind_eq_ok h
     have hiU32Val : iU32.val = iter.start.val := by
       simp only [lift] at hiU32; cases Result.ok_injective hiU32
       exact u32_cast_usize_val_be (by omega)
     obtain ⟨⟨r0, e1'⟩, hproj, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hprojPost⟩ := ih.project hinv hxR haxB (hxUs Δ hoA) hproj
-    obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
-    have hs6Spec :
-        (∀ r' en', s6 = .inl (r', en') →
-          ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r' = .Ok val → val = false) ∧
-            ∀ f, r' = .Err f → FailureIn W G' Δ en' f) ∧
-        (∀ en2, s6 = .inr (en2, x, y, c, sp, induct, params, fields, tx, ty,
-            start, iter1, e, c1, s, s1, e1, c2, s2, s3, e2, c3, s4, s5, e3, c4) →
-          ∃ G2 p a, EnginePost W G Δ en en2 G2 ∧
-            yargs[params.val + iter.start.val]? = some a ∧
-            Evidence W G2.locals o (.project ax induct iter.start.val p) ∧
-            ConversionEvidence W G2.locals o p a) := by
-      cases r0 with
-      | Err eErr =>
-        cases Result.ok_injective hs6
-        exact ⟨fun _ _ hc => by cases hc; exact ⟨G1, hp1, (fun _ hok => by cases hok), (fun _ hf => by cases hf; receipt)⟩,
-          fun _ hc => by cases hc⟩
-      | Ok pv =>
-        obtain ⟨p, hpR, hpSc, hpUs, hpEv⟩ := hprojPost
-        rw [hiU32Val] at hpEv
-        obtain ⟨i1, hi1, hs6⟩ := bind_eq_ok hs6
-        obtain ⟨i2, hi2, hs6⟩ := bind_eq_ok hs6
-        obtain ⟨fieldV, hfieldIdx, hs6⟩ := bind_eq_ok hs6
-        have hIdx0 : en.s.spine_args.val[start.val + params.val + iter.start.val]? =
-            yVs[params.val + iter.start.val]? := hYArgs iter.start.val hStartLt
-        have hltY : params.val + iter.start.val < yargs.length := by omega
-        have hltYVs : params.val + iter.start.val < yVs.length := by rw [hforY.length_eq]; exact hltY
-        have endFit : start.val + params.val + iter.start.val ≤ Usize.max := by
-          have entry := hIdx0.trans (List.getElem?_eq_getElem hltYVs)
-          exact (Nat.le_of_lt (List.getElem?_eq_some_iff.mp entry).1).trans en.s.spine_args.slice.property
-        have hi1Val : i1.val = start.val + params.val := by
-          rw [← Result.ok_injective hi1]
-          exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
-        have hi2Val : i2.val = start.val + params.val + iter.start.val := by
-          rw [← Result.ok_injective hi2,
-            Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rwa [hi1Val]), hi1Val]
-        have hIdx1 : e1'.s.spine_args.val[i2.val]? = some fieldV := vec_index_usize_be hfieldIdx
-        obtain ⟨a, haGet⟩ : ∃ a, yargs[params.val + iter.start.val]? = some a :=
-          ⟨yargs[params.val + iter.start.val]'hltY, List.getElem?_eq_getElem hltY⟩
-        obtain ⟨fv0, hfv0Get⟩ : ∃ fv0, yVs[params.val + iter.start.val]? = some fv0 :=
-          ⟨yVs[params.val + iter.start.val]'hltYVs, List.getElem?_eq_getElem hltYVs⟩
-        have hfvEq : fv0 = fieldV := by
-          rw [hfv0Get] at hIdx0
-          have h1 := hp1.ext.spine_args _ _ hIdx0
-          rw [← hi2Val] at h1
-          exact Option.some.inj (h1.symm.trans hIdx1)
-        subst hfvEq
-        have hfvR0 : ReadsVal (EngineRd en) fv0 a := forall₂_getElem_be hforY hfv0Get haGet
-        have hfvR1 : ReadsVal (EngineRd e1') fv0 a := hfvR0.mono hp1.ext
-        have hG1fv : G1.handles.val fv0 = G.handles.val fv0 := hp1.ghost.valOrigin hfvR0
-        have hfvMem : fv0 ∈ yVs := List.mem_of_getElem? hfv0Get
-        have haMem : a ∈ yargs := List.mem_of_getElem? haGet
-        obtain ⟨⟨r1, e2'⟩, hconv, hs6⟩ := bind_eq_ok hs6
-        obtain ⟨G2, hp2, hconvPost⟩ := ih.conv hp1.inv hpR hfvR1
-          (hp1.sameD.symm ▸ hpSc en.d.val haxB)
-          (hp1.sameD.symm ▸ hargsB a haMem)
-          ((hpUs.trans hxUs) Δ hoA) (hG1fv.symm ▸ (hyUs fv0 hfvMem) Δ hoA) hconv
-        have hp12 := hp1.trans hp2
-        obtain ⟨s7, hs7, hs6⟩ := bind_eq_ok hs6
-        have hs6Eq : s6 = s7 := by
-          cases s7 <;> exact (Result.ok_injective hs6).symm
-        subst hs6Eq
-        cases r1 with
-        | Err eErr =>
-          cases Result.ok_injective hs7
-          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, hp12, (fun _ hok => by cases hok), (fun _ hf => by cases hf; receipt)⟩),
-            (fun _ hc => by cases hc)⟩
-        | Ok b1 =>
-          cases b1 with
-          | false =>
-            cases Result.ok_injective hs7
-            exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, hp12, (fun _ hok => by cases hok; rfl), (fun _ hf => by cases hf)⟩),
-              (fun _ hc => by cases hc)⟩
-          | true =>
-            cases Result.ok_injective hs7
-            refine ⟨(fun _ _ hc => by cases hc), fun en2 hc => ?_⟩
-            cases hc
-            have hconvEv := hconvPost rfl
-            refine ⟨G2, p, a, hp12, haGet,
-              fun Δ' hcur hal' => (Evidence.mono_locals hp2.ghost.locals hpEv) Δ' hcur (hxUs Δ' hal'),
-              fun Δ' hcur hal' => hconvEv Δ' hcur
-                (LocalOrigin.join_allows_refines
-                  ((hpUs.trans hxUs) Δ' hal') (hG1fv.symm ▸ hyUs fv0 hfvMem Δ' hal')).1⟩
-    cases s6 with
-    | inl pErr =>
-      rcases pErr with ⟨r', en'⟩
+    cases r0 with
+    | Err eErr =>
       cases Result.ok_injective h
-      refine ⟨(fun _ hc => by cases hc), fun r'' en'' hc => ?_⟩
-      cases hc
-      exact hs6Spec.1 r' en' rfl
-    | inr t =>
-      have htEq : ∃ en2, t = (en2, x, y, c, sp, induct, params, fields, tx, ty,
-          start, iter1, e, c1, s, s1, e1, c2, s2, s3, e2, c3, s4, s5, e3, c4) := by
-        cases r0 with
-        | Err _ => cases Result.ok_injective hs6
-        | Ok _ =>
-          obtain ⟨_, _, hs6⟩ := bind_eq_ok hs6
-          obtain ⟨_, _, hs6⟩ := bind_eq_ok hs6
-          obtain ⟨_, _, hs6⟩ := bind_eq_ok hs6
-          obtain ⟨⟨r1, e2'⟩, _, hs6⟩ := bind_eq_ok hs6
-          obtain ⟨s7, hs7, hs6⟩ := bind_eq_ok hs6
-          have : Sum.inr t = s7 := by cases s7 <;> exact (Result.ok_injective hs6).symm
-          rw [← this] at hs7
-          cases r1 with
-          | Err _ => cases Result.ok_injective hs7
-          | Ok b1 =>
-            cases b1 with
-            | false => cases Result.ok_injective hs7
-            | true => exact ⟨e2', (Sum.inr.inj (Result.ok_injective hs7)).symm⟩
-      obtain ⟨en2, rfl⟩ := htEq
-      obtain ⟨G2, p, a, hp12, haGet, hpEv2, hconvEv2⟩ := hs6Spec.2 en2 rfl
-      have hYArgs2 : ∀ j < fields.val, en2.s.spine_args.val[start.val + params.val + j]? = yVs[params.val + j]? := by
-        intro j hj
-        have hlt : params.val + j < yVs.length := by rw [hforY.length_eq]; omega
-        obtain ⟨u, hu⟩ : ∃ u, yVs[params.val + j]? = some u :=
-          ⟨yVs[params.val + j]'hlt, List.getElem?_eq_getElem hlt⟩
-        have h0 := hYArgs j hj
-        rw [hu] at h0 ⊢
-        exact hp12.ext.spine_args _ _ h0
-      have hforY2 : List.Forall₂ (ReadsVal (EngineRd en2)) yVs yargs :=
-        hforY.imp (fun _ _ hr => hr.mono hp12.ext)
-      have hG2x : G2.handles.val x = G.handles.val x := hp12.ghost.valOrigin hxR
-      have hyUs2 : ∀ u ∈ yVs, UsableBy o (G2.handles.val u) := fun u hu => by
-        obtain ⟨_, hru⟩ := forall₂_mem_reads_be hforY hu
-        rw [hp12.ghost.valOrigin hru]; exact hyUs u hu
-      have hrec := ih.conv_structure_eta_loop hp12.inv (hxR.mono hp12.ext)
-        (hp12.sameD.symm ▸ haxB) (by omega) hEnd1 hF32 hLen hYArgs2 hforY2
-        (fun a' ha' => hp12.sameD.symm ▸ hargsB a' ha') hoA (hG2x.symm ▸ hxUs) hyUs2 h
-      refine ⟨fun en' hout => ?_, fun r' en' hout => ?_⟩
-      · obtain ⟨G3, hp3, hrestEv⟩ := hrec.1 en' hout
-        refine ⟨G3, hp12.trans hp3, fun Δ' hcur hal' => ?_⟩
-        have hdrop : yargs.drop (params.val + iter.start.val) =
-            a :: yargs.drop (params.val + (iter.start.val + 1)) := by
-          have hlt : params.val + iter.start.val < yargs.length := by omega
-          have hcons := List.drop_eq_getElem_cons hlt
-          have haEl : yargs[params.val + iter.start.val]'hlt = a :=
-            Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans haGet)
-          rw [hcons, haEl, Nat.add_assoc]
-        rw [hdrop]
-        have hp3' := (Evidence.mono_locals hp3.ghost.locals hpEv2) Δ' hcur hal'
-        have hconv3' := conv_ev_mono_be hp3.ghost.locals hconvEv2 Δ' hcur hal'
-        have hrest' := hrestEv Δ' hcur hal'
-        rw [hStart1] at hrest'
-        rcases hconv3' with hC | hC
-        · exact .etaConvFieldsCons (dir := true) hp3' (fun _ => hC) (fun hc => by cases hc) hrest'
-        · exact .etaConvFieldsCons (dir := false) hp3' (fun hc => by cases hc) (fun _ => hC) hrest'
-      · obtain ⟨G3, hp3, hfalse⟩ := hrec.2 r' en' hout
-        exact ⟨G3, hp12.trans hp3, hfalse⟩
+      exact ⟨(fun _ hc => by cases hc), fun _ _ _ _ hc => by
+        cases hc; exact ⟨G1, hp1, (fun _ hok => by cases hok), (fun _ hf => by cases hf; receipt)⟩⟩
+    | Ok pv =>
+      obtain ⟨p, hpR, hpSc, hpUs, hpEv⟩ := hprojPost
+      rw [hiU32Val] at hpEv
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+      obtain ⟨fieldV, hfieldIdx, h⟩ := bind_eq_ok h
+      have hIdx0 : en.s.spine_args.val[start.val + params.val + iter.start.val]? =
+          yVs[params.val + iter.start.val]? := hYArgs iter.start.val hStartLt
+      have hltY : params.val + iter.start.val < yargs.length := by omega
+      have hltYVs : params.val + iter.start.val < yVs.length := by rw [hforY.length_eq]; exact hltY
+      have endFit : start.val + params.val + iter.start.val ≤ Usize.max := by
+        have entry := hIdx0.trans (List.getElem?_eq_getElem hltYVs)
+        exact (Nat.le_of_lt (List.getElem?_eq_some_iff.mp entry).1).trans en.s.spine_args.slice.property
+      have hi1Val : i1.val = start.val + params.val := by
+        rw [← Result.ok_injective hi1]
+        exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+      have hi2Val : i2.val = start.val + params.val + iter.start.val := by
+        rw [← Result.ok_injective hi2,
+          Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rwa [hi1Val]), hi1Val]
+      have hIdx1 : e1'.s.spine_args.val[i2.val]? = some fieldV := vec_index_usize_be hfieldIdx
+      obtain ⟨a, haGet⟩ : ∃ a, yargs[params.val + iter.start.val]? = some a :=
+        ⟨yargs[params.val + iter.start.val]'hltY, List.getElem?_eq_getElem hltY⟩
+      obtain ⟨fv0, hfv0Get⟩ : ∃ fv0, yVs[params.val + iter.start.val]? = some fv0 :=
+        ⟨yVs[params.val + iter.start.val]'hltYVs, List.getElem?_eq_getElem hltYVs⟩
+      have hfvEq : fv0 = fieldV := by
+        rw [hfv0Get] at hIdx0
+        have h1 := hp1.ext.spine_args _ _ hIdx0
+        rw [← hi2Val] at h1
+        exact Option.some.inj (h1.symm.trans hIdx1)
+      subst hfvEq
+      have hfvR0 : ReadsVal (EngineRd en) fv0 a := forall₂_getElem_be hforY hfv0Get haGet
+      have hfvR1 : ReadsVal (EngineRd e1') fv0 a := hfvR0.mono hp1.ext
+      have hG1fv : G1.handles.val fv0 = G.handles.val fv0 := hp1.ghost.valOrigin hfvR0
+      have hfvMem : fv0 ∈ yVs := List.mem_of_getElem? hfv0Get
+      have haMem : a ∈ yargs := List.mem_of_getElem? haGet
+      obtain ⟨⟨r1, en2⟩, hconv, h⟩ := bind_eq_ok h
+      obtain ⟨G2, hp2, hconvPost⟩ := ih.conv hp1.inv hpR hfvR1
+        (hp1.sameD.symm ▸ hpSc en.d.val haxB)
+        (hp1.sameD.symm ▸ hargsB a haMem)
+        ((hpUs.trans hxUs) Δ hoA) (hG1fv.symm ▸ (hyUs fv0 hfvMem) Δ hoA) hconv
+      have hp12 := hp1.trans hp2
+      dsimp only [uncurry] at h
+      cases r1 with
+      | Err eErr =>
+        cases Result.ok_injective h
+        exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ hc => by
+          cases hc; exact ⟨G2, hp12, (fun _ hok => by cases hok), (fun _ hf => by cases hf; receipt)⟩)⟩
+      | Ok b1 =>
+        cases b1 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          cases Result.ok_injective h
+          exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ hc => by
+            cases hc; exact ⟨G2, hp12, (fun _ hok => by cases hok; rfl), (fun _ hf => by cases hf)⟩)⟩
+        | true =>
+          simp only [↓reduceIte] at h
+          have hconvEv2 : ConversionEvidence W G2.locals o p a := fun Δ' hcur hal' =>
+            hconvPost rfl Δ' hcur
+              (LocalOrigin.join_allows_refines
+                ((hpUs.trans hxUs) Δ' hal') (hG1fv.symm ▸ hyUs fv0 hfvMem Δ' hal')).1
+          have hpEv2 : Evidence W G2.locals o (.project ax induct iter.start.val p) :=
+            fun Δ' hcur hal' => (Evidence.mono_locals hp2.ghost.locals hpEv) Δ' hcur (hxUs Δ' hal')
+          have hYArgs2 : ∀ j < iter1.«end».val,
+              en2.s.spine_args.val[start.val + params.val + j]? = yVs[params.val + j]? := by
+            intro j hj
+            have hj' : j < iter.«end».val := by rw [hEnd1] at hj; exact hj
+            have hlt : params.val + j < yVs.length := by rw [hforY.length_eq]; omega
+            obtain ⟨u, hu⟩ : ∃ u, yVs[params.val + j]? = some u :=
+              ⟨yVs[params.val + j]'hlt, List.getElem?_eq_getElem hlt⟩
+            have h0 := hYArgs j hj'
+            rw [hu] at h0 ⊢
+            exact hp12.ext.spine_args _ _ h0
+          have hforY2 : List.Forall₂ (ReadsVal (EngineRd en2)) yVs yargs :=
+            hforY.imp (fun _ _ hr => hr.mono hp12.ext)
+          have hG2x : G2.handles.val x = G.handles.val x := hp12.ghost.valOrigin hxR
+          have hyUs2 : ∀ u ∈ yVs, UsableBy o (G2.handles.val u) := fun u hu => by
+            obtain ⟨_, hru⟩ := forall₂_mem_reads_be hforY hu
+            rw [hp12.ghost.valOrigin hru]; exact hyUs u hu
+          have hrec := ih.conv_structure_eta_loop hp12.inv (hxR.mono hp12.ext)
+            (hp12.sameD.symm ▸ haxB) (by rw [hStart1, hEnd1]; omega) (by rw [hEnd1]; exact hF32)
+            (by rw [hEnd1]; exact hLen) hYArgs2 hforY2
+            (fun a' ha' => hp12.sameD.symm ▸ hargsB a' ha') hoA (hG2x.symm ▸ hxUs) hyUs2 h
+          refine ⟨fun en' hout => ?_, fun r' en' it' bk hout => ?_⟩
+          · obtain ⟨G3, hp3, hrestEv⟩ := hrec.1 en' hout
+            refine ⟨G3, hp12.trans hp3, fun Δ' hcur hal' => ?_⟩
+            have hdrop : yargs.drop (params.val + iter.start.val) =
+                a :: yargs.drop (params.val + (iter.start.val + 1)) := by
+              have hcons := List.drop_eq_getElem_cons hltY
+              have haEl : yargs[params.val + iter.start.val]'hltY = a :=
+                Option.some.inj ((List.getElem?_eq_getElem hltY).symm.trans haGet)
+              rw [hcons, haEl, Nat.add_assoc]
+            rw [hdrop]
+            have hp3' := (Evidence.mono_locals hp3.ghost.locals hpEv2) Δ' hcur hal'
+            have hconv3' := conv_ev_mono_be hp3.ghost.locals hconvEv2 Δ' hcur hal'
+            have hrest' := hrestEv Δ' hcur hal'
+            rw [hStart1] at hrest'
+            rcases hconv3' with hC | hC
+            · exact .etaConvFieldsCons (dir := true) hp3' (fun _ => hC) (fun hc => by cases hc) hrest'
+            · exact .etaConvFieldsCons (dir := false) hp3' (fun hc => by cases hc) (fun _ => hC) hrest'
+          · obtain ⟨G3, hp3, hfalse⟩ := hrec.2 r' en' it' bk hout
+            exact ⟨G3, hp12.trans hp3, hfalse⟩
 
 /-! ### 11. `conv_structure_eta` -/
 
@@ -1647,14 +1613,19 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
         | false =>
           have hNotTyX : ¬ IsTypeV ax := view_is_type_spec hvw hxR hbTy
-          obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
+          obtain ⟨⟨rDecl, enD⟩, hrDecl, h⟩ := bind_eq_ok h
+          obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
           cases rDecl with
           | Err _ =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+            exact ⟨G, hpD, (by receipt)⟩
           | Ok declVal =>
-            obtain ⟨cd, hcdW, _, _, hcdKind, _, _⟩ := hinv.world.decl vw c declVal hvw hrDecl
-            dsimp only at h
+            obtain ⟨henD, hgetDecl⟩ := hokD declVal rfl
+            subst enD
+            obtain ⟨cd, hcdW, _, _, hcdKind, _, _⟩ := hinv.world.decl vw c declVal hvw
+              (by unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hgetDecl)
+            dsimp only [uncurry] at h
+            try simp only [hvw, bind_ok] at h
             cases hk : declVal.kind with
             | Constructor induct params fields =>
               rw [hk] at hcdKind h
@@ -1759,15 +1730,15 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
                             rw [hstartVal, Nat.add_assoc]
                             exact hyArgsGet (params.val + j) (by omega)
                           have hloop := ih.conv_structure_eta_loop hp13.inv (hxR.mono hp13.ext)
-                            (hp13.sameD.symm ▸ haxB) (Nat.zero_le _) rfl hF32 hYargsLen.symm
+                            (hp13.sameD.symm ▸ haxB) (Nat.zero_le _) hF32 hYargsLen.symm
                             hYArgs3 (hforY.imp (fun _ _ hr => hr.mono hp13.ext))
                             (fun a ha => hp13.sameD.symm ▸ hyBel en.d.val hayB a ha)
                             hoJoinA (hG3x.symm ▸ huX) hyUs3 hs1
                           cases s1 with
                           | inr p =>
-                            rcases p with ⟨r', en''⟩
+                            rcases p with ⟨r', en'', it, bk⟩
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' rfl
+                            obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' it bk rfl
                             refine ⟨G4, hp13.trans hp4, ?_⟩
                             cases r' with
                             | Err _ => receipt
@@ -1867,14 +1838,19 @@ theorem conv_unit_step {W : World} {fs : Proof.Core.Functions}
                   exact ⟨G2, hp12, fun hc => by cases hc⟩
                 | true =>
                   have hNonrec : NonrecStructure W ind := hp2.inv.world.nonrecStructure vw2 ind hvw2 hbNr
-                  obtain ⟨rDeclI, hrDeclI, h⟩ := bind_eq_ok h
+                  obtain ⟨⟨rDeclI, enI⟩, hrDeclI, h⟩ := bind_eq_ok h
+                  obtain ⟨hpI, hokI⟩ := hp2.inv.of_decl hrDeclI
                   cases rDeclI with
                   | Err _ =>
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                    exact ⟨G2, hp12, (by receipt)⟩
+                    exact ⟨G2, hp12.trans hpI, (by receipt)⟩
                   | Ok declI =>
-                    obtain ⟨di, hdiW, _, _, hdiKind, _, _⟩ := hp2.inv.world.decl vw2 ind declI hvw2 hrDeclI
-                    dsimp only at h
+                    obtain ⟨henI, hgetDeclI⟩ := hokI declI rfl
+                    subst enI
+                    obtain ⟨di, hdiW, _, _, hdiKind, _, _⟩ := hp2.inv.world.decl vw2 ind declI hvw2
+                      (by unfold nbe.View.decl; rw [(view_spec hvw2).2.2.2.2.1]; exact hgetDeclI)
+                    dsimp only [uncurry] at h
+                    try simp only [hvw2, bind_ok] at h
                     cases hkI : declI.kind with
                     | Inductive params ni ctors rec refl nst all res idx =>
                       rw [hkI] at hdiKind h
@@ -1901,13 +1877,19 @@ theorem conv_unit_step {W : World} {fs : Proof.Core.Functions}
                           rw [← hforT.length_eq, ← hi1Val, ← hi2Val, hEqU]
                         obtain ⟨ctor, hctorIdx, h⟩ := bind_eq_ok h
                         have hctorGet : ctors.val[0]? = some ctor := vec_index_usize_be hctorIdx
-                        obtain ⟨rDeclC, hrDeclC, h⟩ := bind_eq_ok h
+                        obtain ⟨⟨rDeclC, enC⟩, hrDeclC, h⟩ := bind_eq_ok h
+                        obtain ⟨hpC, hokC⟩ := hp2.inv.of_decl hrDeclC
                         cases rDeclC with
                         | Err _ =>
                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                          exact ⟨G2, hp12, (by receipt)⟩
+                          exact ⟨G2, hp12.trans hpC, (by receipt)⟩
                         | Ok declC =>
-                          obtain ⟨cd, hcdW, _, _, hcdKind, _, _⟩ := hp2.inv.world.decl vw2 ctor declC hvw2 hrDeclC
+                          obtain ⟨henC, hgetDeclC⟩ := hokC declC rfl
+                          subst enC
+                          obtain ⟨cd, hcdW, _, _, hcdKind, _, _⟩ := hp2.inv.world.decl vw2 ctor declC hvw2
+                            (by unfold nbe.View.decl; rw [(view_spec hvw2).2.2.2.2.1]; exact hgetDeclC)
+                          dsimp only [uncurry] at h
+                          try simp only [hvw2, bind_ok] at h
                           obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
                           cases b3 with
                           | false =>

@@ -1,6 +1,7 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesE
 import Layered.Nbe.Physical.InvBatchE
+import LeapRefinement.Terms.NodeEq
 
 /-!
 # Batch E (4/4): Main Conversion Driver (`Conv.lean`)
@@ -72,8 +73,8 @@ private theorem origin_allows_locals_cv {o : LocalOrigin} {Δ : Ctx} {L}
     (h : o.Allows Δ) : o.Allows { Δ with locals := L } := by
   cases o <;> exact h
 
-private theorem result_map_done_spec {r : core.result.Result Bool nbe.Failure}
-    {r' : core.result.Result nbe.Step nbe.Failure}
+private theorem result_map_done_spec {r : core.result.Result Bool nbe.Fail}
+    {r' : core.result.Result nbe.Step nbe.Fail}
     (h : core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r () = ok r') :
     match r with
     | .Ok b => r' = .Ok (.Done b)
@@ -148,7 +149,7 @@ private theorem proj_head_info_cv {W G Δ} {en : nbe.Engine} {v sx : nbe.V}
     rw [hslot] at hsv; cases hsv
 
 private def ConvStepPost (W : World) (G : Ghost) (Δ : Ctx) (e2 : nbe.Engine) (x y : nbe.V)
-    (ax ay : CVal) (r : core.result.Result nbe.Step nbe.Failure) (G2 : Ghost) : Prop :=
+    (ax ay : CVal) (r : core.result.Result nbe.Step nbe.Fail) (G2 : Ghost) : Prop :=
   match r with
   | .Err f => FailureIn W G2 Δ e2 f
   | .Ok (.Done b) =>
@@ -164,7 +165,7 @@ private def ConvStepPost (W : World) (G : Ghost) (Δ : Ctx) (e2 : nbe.Engine) (x
         (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))
 
 private theorem conv_step_post_mono {W G G1 G2 Δ} {en e1 e2 : nbe.Engine} {x y : nbe.V}
-    {ax ay : CVal} {r : core.result.Result nbe.Step nbe.Failure}
+    {ax ay : CVal} {r : core.result.Result nbe.Step nbe.Fail}
     (hxR : ReadsVal (EngineRd en) x ax) (hyR : ReadsVal (EngineRd en) y ay)
     (hp1 : EnginePost W G Δ en e1 G1)
     (hp2 : EnginePost W G1 Δ e1 e2 G2)
@@ -222,14 +223,67 @@ private theorem vec_index_usize_of_get_cv {α : Type} {v : alloc.vec.Vec α} {i 
   have hget : v[i.val]? = some x := by simpa [alloc.vec.Vec.getElem?_Nat_eq] using h
   rw [hget]
 
+/-- The String-to-bytes model is injective. -/
+private theorem strOfString_inj_cv {a b : String} {x : Str}
+    (ha : StdModel.strOfString a = ok x) (hb : StdModel.strOfString b = ok x) : a = b := by
+  unfold StdModel.strOfString at ha hb
+  dsimp only at ha hb
+  split at ha
+  · split at hb
+    · have hx := (Result.ok_injective ha).trans (Result.ok_injective hb).symm
+      have hv := congrArg (fun s : Str => s.val.map UScalar.val) hx
+      have e1 : ∀ (f : UInt8 → U8), (∀ y, (f y).val = y.toNat) → ∀ l : List UInt8,
+          (l.map f).map UScalar.val = l.map UInt8.toNat := by
+        intro f hf l; rw [List.map_map]; exact List.map_congr_left (fun y _ => hf y)
+      simp only [Slice.from_val] at hv
+      rw [e1 _ (fun _ => rfl), e1 _ (fun _ => rfl)] at hv
+      have hl : a.toByteArray.toList = b.toByteArray.toList := by
+        have hinj : Function.Injective UInt8.toNat := fun b1 b2 h => by
+          rw [← @UInt8.ofNat_toNat b1, ← @UInt8.ofNat_toNat b2, h]
+        exact (List.map_injective_iff.mpr hinj) hv
+      have hda := Leap.Refinement.Terms.byteArray_toList_eq_data_toList a.toByteArray
+      have hdb := Leap.Refinement.Terms.byteArray_toList_eq_data_toList b.toByteArray
+      exact String.toByteArray_inj.mp (ByteArray.ext (Array.ext' (hda.symm.trans (hl.trans hdb))))
+    · simp at hb
+  · simp at ha
+
+/-- The literal bytes a view reads for a string node are the bytes of the world's string. -/
+private theorem str_literal_world_cv {W G Δ} {en : nbe.Engine} {vw : nbe.View} {e : U32}
+    {sa : alloc.sync.Arc String} {s1 : Str}
+    (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
+    (hsa : W.node e = some (.Str sa)) (h : nbe.View.str_literal vw e = ok s1) :
+    StdModel.strOfString sa = ok s1 := by
+  have h0 := h
+  unfold nbe.View.str_literal at h0
+  obtain ⟨st, -, h0⟩ := bind_eq_ok h0
+  obtain ⟨pn, hpn, -⟩ := bind_eq_ok h0
+  obtain ⟨n, hWn, hB, hF, hS, hC, hA, hL, hP, hLet, hPr, hN, hStr⟩ := hinv.world.packed vw e pn hvw hpn
+  rw [hsa] at hWn
+  cases hWn
+  cases hk : pn.kind with
+  | Str =>
+    obtain ⟨s, hs, hlit⟩ := hStr hk
+    cases hs
+    exact hlit s1 h
+  | Bound => cases hB hk
+  | Free => cases hF hk
+  | «Sort» => cases hS hk
+  | Const => obtain ⟨us, hus, -⟩ := hC hk; cases hus
+  | App => cases hA hk
+  | Lam => cases hL hk
+  | Pi => cases hP hk
+  | Let => obtain ⟨v, b, hv, -⟩ := hLet hk; cases hv
+  | Proj => obtain ⟨tn, idx, hv, -⟩ := hPr hk; cases hv
+  | Nat => obtain ⟨bv, hv, -⟩ := hN hk; cases hv
+
 private theorem has_nat_predecessor_mono_cv {W G G1 Δ} {en e1 : nbe.Engine} {vw : nbe.View} {v : nbe.V}
     (hp : EnginePost W G Δ en e1 G1)
     (hvw : nbe.Engine.view en = ok vw)
     (hhas : nbe.View.has_nat_predecessor vw v = ok true) :
     ∃ vw1, nbe.Engine.view e1 = ok vw1 ∧ nbe.View.has_nat_predecessor vw1 v = ok true := by
   let vw1 : nbe.View :=
-    { t := e1.t, s := e1.s, nodes := e1.nodes, «meta» := e1.«meta»,
-      env := e1.env, context := e1.context, known := e1.known }
+    { t := e1.t, s := e1.s, packed := e1.packed, extra := e1.extra,
+      decl_meta := e1.decl_meta, env := e1.env, known := e1.known }
   have hvw1 : nbe.Engine.view e1 = ok vw1 := rfl
   refine ⟨vw1, hvw1, ?_⟩
   unfold nbe.View.has_nat_predecessor at hhas ⊢
@@ -346,7 +400,7 @@ theorem conv_cold_step {W : World} {fs : Proof.Core.Functions}
                     (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
                     (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
         -- Helper for neutral-lam / lam-neutral / lam-lam / neutral-nat / nat-neutral / neutral-str / str-neutral
-        have hInlRefl : ∀ {P : core.result.Result nbe.Step nbe.Failure → nbe.Engine → Prop},
+        have hInlRefl : ∀ {P : core.result.Result nbe.Step nbe.Fail → nbe.Engine → Prop},
             ok (Sum.inl e1) = ok s →
             (∀ e2, s = .inl e2 → ∃ G2, EnginePost W G1 Δ e1 e2 G2) ∧
             (∀ r' e2, s = .inr (r', e2) → P r' e2) := fun hhs => by
@@ -1608,7 +1662,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
           | .Ok (.Done b) =>
             b = true → ConversionEvidence W G1.locals ((G.handles.val x).join (G.handles.val y)) ax ay
           | .Ok (.Next _ _) => False) := by
-    have hInl0 : ∀ {P : core.result.Result nbe.Step nbe.Failure → nbe.Engine → Prop},
+    have hInl0 : ∀ {P : core.result.Result nbe.Step nbe.Fail → nbe.Engine → Prop},
         ok (Sum.inl (en.env, en.context)) = ok s →
         (∀ e c, s = .inl (e, c) → e = en.env ∧ c = en.context) ∧
         (∀ r' e1, s = .inr (r', e1) → P r' e1) := fun hhs => by
@@ -1714,8 +1768,8 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
           | neutral hsv _ _ | lam hsv _ | pi hsv _ | lamType hsv _ _ | sort hsv _ | nat hsv _ | unused hsv =>
             rw [hslotY] at hsv; cases hsv
         subst haxEq; subst hayEq
-        obtain ⟨na, hna, hs⟩ := bind_eq_ok hs
-        obtain ⟨nb, hnb, hs⟩ := bind_eq_ok hs
+        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+        obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
         obtain ⟨b1, hb1, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
         refine ⟨(fun _ _ hc => by cases hc), fun r' e1' hc => ?_⟩
@@ -1724,12 +1778,13 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
         subst hb1T
         obtain ⟨sa, hsa⟩ := hinv.extra.valsStr x a hslotX
         obtain ⟨sb, hsb⟩ := hinv.extra.valsStr y b hslotY
-        have hnaW := hinv.world.node vw a na hvw hna
-        have hnbW := hinv.world.node vw b nb hvw hnb
-        have hnaEq : na = .Str sa := Option.some.inj (hnaW.symm.trans hsa)
-        have hnbEq : nb = .Str sb := Option.some.inj (hnbW.symm.trans hsb)
-        rw [hnaEq, hnbEq] at hb1
-        have hsEq : sa = sb := node_str_eq_true hb1
+        have hlitA := str_literal_world_cv hinv hvw hsa hs1
+        have hlitB := str_literal_world_cv hinv hvw hsb hs2
+        have h12 : s1 = s2 := by
+          unfold Str.Insts.CoreCmpPartialEqStr.eq at hb1
+          exact of_decide_eq_true (Result.ok_injective hb1)
+        subst h12
+        have hsEq : sa = sb := strOfString_inj_cv hlitA hlitB
         subst hsEq
         exact fun _ _ _ => .inl (.convStrEq hsa hsb)
       | _ => exact hInl0 hs
@@ -1941,7 +1996,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                   exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact hs5Spec.2 r' e2 rfl)⟩
                 | inl e2 =>
                   obtain ⟨G2, hp2⟩ := hs5Spec.1 e2 rfl
-                  have hKeepS5 : ∀ {P : core.result.Result nbe.Step nbe.Failure → nbe.Engine → Prop},
+                  have hKeepS5 : ∀ {P : core.result.Result nbe.Step nbe.Fail → nbe.Engine → Prop},
                       ok (Sum.inl e2) = ok s4 →
                       (∀ e', s4 = .inl e' → ∃ G', EnginePost W G Δ en e' G') ∧
                       (∀ r' e', s4 = .inr (r', e') → P r' e') := fun hhs => by
@@ -2074,13 +2129,13 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
 theorem conv_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvClosureSpec W
-      (Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once
+      (Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
         (Proof.Core.body fs)) := by
   unfold ConvClosureSpec
   intro G Δ en en' x y ax ay r hinv hxR hyR haxB hayB hxA hyA h
-  rw [Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once.eq_body] at h
+  rw [Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.eq_body] at h
   core_opaque dsimp only
-    [Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once.body] at h
+    [Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.body] at h
   exact ih.conv_step hinv hxR hyR haxB hayB hxA hyA h
 
 /-! ### 5. `conv_loop0` -/
@@ -2171,15 +2226,16 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
         (fun _ _ hc => by cases hc)⟩
     | false =>
       obtain ⟨⟨rSc, e1⟩, hsc, hs⟩ := bind_eq_ok hs
-      obtain ⟨he1Eq, hscSound⟩ := Inv.of_same_closure hinv hx1R hy1R hsc
-      rw [he1Eq] at hs
+      obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hx1R hy1R hsc
       cases rSc with
-      | Err _ =>
+      | Err eSc =>
         cases Result.ok_injective hs
         exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ _ _ _ _ _ hc => by cases hc),
           (fun _ _ _ _ _ hc => by cases hc),
-          (fun _ _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv, (fun _ hok => by cases hok), (fun _ hf => by cases hf; receipt)⟩)⟩
+          (fun _ _ hc => by cases hc; exact ⟨G, hpSc, (fun _ hok => by cases hok), (fun _ hf => by cases hf; exact hfiSc eSc rfl)⟩)⟩
       | Ok bSc =>
+        have he1Eq := hokSc bSc rfl
+        subst e1
         cases bSc with
         | true =>
           cases Result.ok_injective hs

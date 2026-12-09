@@ -73,23 +73,28 @@ theorem const_type_step {W : World} {fs : Proof.Core.Functions}
     subst husEq
     exact ⟨G, EnginePost.refl hinv, T, hT, hcl, hGv, hev⟩
   | none =>
-    obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-    simp only [hvw, bind_ok] at h
-    obtain ⟨rd, hrd, h⟩ := bind_eq_ok h
+    obtain ⟨⟨rd, en1⟩, hrd, h⟩ := bind_eq_ok h
+    obtain ⟨hpD, hokD⟩ := hinv.of_decl hrd
     cases rd with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+      exact ⟨G, hpD, (by receipt)⟩
     | Ok val =>
+      obtain ⟨hen1, hget⟩ := hokD val rfl
+      subst en1
+      obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+      simp only [hvw, bind_ok] at h
+      have hrd : nbe.View.decl vw n = ok (some val) := by
+        unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hget
       obtain ⟨di, hdi, hdiP, hdiTy, _, _, _⟩ := hinv.world.decl vw n val hvw hrd
       obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
       by_cases hne : (alloc.vec.Vec.len val.params != Slice.len sl) = true
       · simp only [hne, ↓reduceIte] at h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, en2⟩, hf, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+        exact ⟨G, EnginePost.of_fail hinv hf, (by receipt)⟩
       · simp only [hne] at h
         have hlenVal : val.params.val.length = sl.val.length := by
           simpa [bne_iff_ne] using hne
@@ -227,11 +232,11 @@ theorem head_type_step {W : World} {fs : Proof.Core.Functions}
 theorem value_type_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ValueTypeClosureSpec W
-      (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.eq_body]
   intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
-  core_opaque dsimp only [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.body] at h
   obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
   refine ⟨G1, hp1, ?_⟩
   cases r with
@@ -244,7 +249,7 @@ theorem value_type_closure_step {W : World} {fs : Proof.Core.Functions}
 private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
     {fs : Proof.Core.Functions} (hc : CoreContract W fs)
     {v : nbe.V} {hd : nbe.Head} {sp : U32} {ch : CHead} {args : List CVal} {vs : List nbe.V}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp))
     (hh : Reads (EngineRd en) .head hd ch)
@@ -260,9 +265,9 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
       match o with
       | none =>
         let (r0, self1) ← nbe.Engine.guarded
-          ({ call_once := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs } :
+          ({ call_once := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs } :
             core.ops.function.FnOnce nbe.Engine.value_type.closure nbe.Engine
-              ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))
+              ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
           en (hd, sp)
         match r0 with
         | core.result.Result.Ok val =>
@@ -301,14 +306,14 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
           ∃ τ, ReadsVal (EngineRd self1) val τ ∧ ScopedBy (CVal.neutral ch args).Below τ ∧
             UsableBy (G.handles.val v) (G1.handles.val val) ∧
             Evidence W G1.locals (G.handles.val v) (.vtype .io (.neutral ch args) τ) := by
-      rcases guarded_spec hinv hguard with ⟨e0, rfl, hp⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
-      · exact ⟨G, hp, trivial⟩
+      rcases guarded_spec hinv hguard with ⟨rfl, hp, hfi⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
+      · exact ⟨G, hp, hfi⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
-          hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+          hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hcallOut⟩ := hc.value_type_c hinv1 hh
           (fun n ls c heq => hinv.valsClass v hd sp n ls c hsv heq) hsp hbvs hbel hallow hheadUs hargUs hcall
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-          hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+          hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r0 with
         | Err _ => receipt
@@ -453,18 +458,21 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
     cases hread with
     | nat hsv' _ =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r0, self0⟩, hr0, h⟩ := bind_eq_ok h
+      obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+        exact ⟨G, hp0, (by receipt)⟩
       | Ok val =>
+        have hself0 : self0 = en := hok0 val rfl
+        subst self0
         simp only [lift, bind_ok] at h
         obtain ⟨⟨v3, self1⟩, hnamed, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hres : W.ReservedSafe W.known.nat val := by
           rw [← hinv.world.known]
-          exact hinv.world.knownReserved vw en.known.nat (toStr "Nat") val hvw (.inl ⟨rfl, rfl⟩) hr0
+          exact hinv.world.knownReserved en.known.nat (toStr "Nat") val en (.inl ⟨rfl, rfl⟩) hr0
         have hempty : (Array.to_slice (Std.Array.empty U32)).val = [] := by
           simp [Array.to_slice, Std.Array.empty]
         obtain ⟨G1, c, hp1, hfit, hv3R, hGv3⟩ := Inv.of_named_empty hinv hempty hnamed
@@ -487,9 +495,9 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
           fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
     | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
   | Unused =>
-    obtain ⟨f, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨f, en1⟩, hf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    exact ⟨G, EnginePost.of_fail_str hinv hf, FailureIn.of_plain (fail_str_plain hf)⟩
   | Pi d env1 body =>
     cases hread with
     | pi hsv' henvR =>

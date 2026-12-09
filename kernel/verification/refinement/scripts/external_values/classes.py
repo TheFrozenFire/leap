@@ -196,9 +196,10 @@ import Kernel
 open Aeneas Aeneas.Std Result Kernel Leap.Host
 """
 # Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper,
-# a helper running, branching on or passing on its function argument, a device in the type `Classical.choice` reads
-# (directly, through a `let`, a wrapper, a local or higher-order function, or a type-valued definition), and a
-# specification read back by projection or eliminator.
+# a helper running, branching on or passing on its function argument, a device in a type `Classical.choice` reads
+# (directly, through a `let`, a wrapper, a local or higher-order function, a structure field, a match or recursor, a
+# type-valued definition or an inductive type's constructor), and a specification read back by projection or
+# eliminator.
 REFUSAL_CONTROLS = {
     "Lift": "def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a\n",
     "Decide": "noncomputable def branch (a : alloc.sync.Arc U32) : Bool :=\n"
@@ -268,6 +269,30 @@ REFUSAL_CONTROLS = {
                     "  @decide (Nonempty (f x)) (Classical.propDecidable _)\n"
                     "noncomputable def polyFnBypass (a : alloc.sync.Arc U32) : Bool :=\n"
                     "  choosePoly (fun T => T) { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }\n",
+    "DecideBox": "structure Box where\n  α : Type\n"
+                 "noncomputable def decideBox (a : alloc.sync.Arc U32) : Bool :=\n"
+                 "  @decide (Nonempty (Box.α ⟨{ u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }⟩)) (Classical.propDecidable _)\n",
+    "ChoicePacked": "structure Packed where\n  α : Type\n  val : α → Nat\n  ne : Nonempty α\n"
+                    "noncomputable def pickNat (p : Packed) : Nat := p.val (Classical.choice p.ne)\n"
+                    "noncomputable def choicePacked (a : alloc.sync.Arc U32) : Nat :=\n"
+                    "  pickNat ⟨{ m : Nat // m = (sizeOf (alloc.sync.Arc.get_mut Unit a)) }, Subtype.val, ⟨⟨(sizeOf (alloc.sync.Arc.get_mut Unit a)), rfl⟩⟩⟩\n",
+    "ChoiceField": "structure S where\n  pick : (α : Type) → Nonempty α → (α → Nat) → Nat\n"
+                   "noncomputable def inst : S := ⟨fun _ ne v => v (Classical.choice ne)⟩\n"
+                   "noncomputable def choiceField (a : alloc.sync.Arc U32) : Nat :=\n"
+                   "  inst.pick { m : Nat // m = (sizeOf (alloc.sync.Arc.get_mut Unit a)) } ⟨⟨(sizeOf (alloc.sync.Arc.get_mut Unit a)), rfl⟩⟩ Subtype.val\n",
+    "ChoiceMatch": "structure Packed where\n  α : Type\n  val : α → Nat\n  ne : Nonempty α\n"
+                   "noncomputable def pickMatch (p : Packed) : Nat :=\n"
+                   "  match p with\n  | ⟨_, val, ne⟩ => val (Classical.choice ne)\n"
+                   "noncomputable def choiceMatch (a : alloc.sync.Arc U32) : Nat :=\n"
+                   "  pickMatch ⟨{ m : Nat // m = (sizeOf (alloc.sync.Arc.get_mut Unit a)) }, Subtype.val, ⟨⟨(sizeOf (alloc.sync.Arc.get_mut Unit a)), rfl⟩⟩⟩\n",
+    "ChoiceRec": "structure Packed where\n  α : Type\n  val : α → Nat\n  ne : Nonempty α\n"
+                 "noncomputable def choiceRec (a : alloc.sync.Arc U32) : Nat :=\n"
+                 "  Packed.rec (motive := fun _ => Nat) (fun _ val ne => val (Classical.choice ne))\n"
+                 "    (⟨{ m : Nat // m = (sizeOf (alloc.sync.Arc.get_mut Unit a)) }, Subtype.val, ⟨⟨(sizeOf (alloc.sync.Arc.get_mut Unit a)), rfl⟩⟩⟩ : Packed)\n",
+    "DecideClosedType": "def TT : Type := { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit 0#u32)) = 0 }\n"
+                        "noncomputable def decideClosedType : Bool := @decide (Nonempty TT) (Classical.propDecidable _)\n",
+    "InductiveCtor": "inductive W where\n  | mk (x : { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit 0#u32)) = 0 })\n"
+                     "noncomputable def decideInductive : Bool := @decide (Nonempty W) (Classical.propDecidable _)\n",
     "ReadBack": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
                 "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
                 "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
@@ -295,8 +320,7 @@ def refusal_premise(output):
         control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
         proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        expected = {"ReadBack": "Leap.Host.Equation.source", "ReadBackRec": "Leap.Host.Equation.casesOn"}.get(
-            label, "alloc.sync.Arc.get_mut")
+        expected = "alloc.sync.Arc.get_mut"
         if proc.returncode != 1 or f"reaches the refused symbol {expected}" not in proc.stdout:
             errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
     return errors
