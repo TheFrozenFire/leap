@@ -102,49 +102,6 @@ def mkDummySub (eventIdx : Nat) (nm : U32) (d : Kernel.env.Decl)
     postArenas := arenas
   }
 
-/-! ### M1·B1/H11 (`InHouseShellOps`): pre-dispatch `finish`, `finish` Err without poison, 3-row partial coverage -/
-
-/-- Positive control (M1·B1/H11): opening `finish` on an unpoisoned `Input` with a queued
-job `j` untouched and `pending = []`, `pending_batch = none` satisfies `FinishBatchPost`
-(without requiring `drained inp'` to hold at batch start). -/
-theorem sep_B1_preDispatchFinishOk (inp : Kernel.parse.Input) (j : Kernel.parse.Job)
-    (hp : inp.pending.val = []) (hb : inp.pending_batch = none)
-    (_hj : inp.jobs.val = [j]) (_hf : inp.transaction_failed = false) :
-    FinishBatchPost inp inp (.Ok ()) := by
-  simp [FinishBatchPost, EnvCellsEq, TermsExtend, hp, hb]
-
-/-- Positive control (M1·B1/H11): failing `finish` returning `.Err err` on an unpoisoned
-`Input` with `pending_batch = some batch` and `inp'.transaction_failed = false` satisfies
-`FinishBatchPost` (poison is set by outer `transaction_result`, not `finish`). -/
-theorem sep_B1_finishErrNoPoison (inp inp' : Kernel.parse.Input)
-    (batch : Kernel.parse.PendingBatch) (err : KernelError)
-    (hb : inp.pending_batch = some batch)
-    (hpend' : inp'.pending.val = []) (hbatch' : inp'.pending_batch = none)
-    (hjobs' : inp'.jobs = inp.jobs) (hfail : inp.transaction_failed = false)
-    (hfail' : inp'.transaction_failed = false) (henv' : EnvCellsEq inp.env inp'.env)
-    (ht' : TermsExtend inp.t inp'.t)
-    (hviews' : inp'.views = inp.views) (htx' : inp'.transaction = inp.transaction) :
-    FinishBatchPost inp inp' (.Err err) := by
-  refine ⟨hpend', hbatch', hjobs', by rw [hfail', hfail], henv', ht', hviews', htx', ?_⟩
-  rw [hb]
-  refine ⟨[], ?_, Or.inr (Or.inr trivial)⟩
-  intro _ h; cases h
-
-/-- Negative separator (M1·B1/H11): in a 3-job batch (`P, idProp, D`), a worker run list
-covering only indices `[0, 0, 2]` (omitting index 1) cannot satisfy `FinishBatchPost`'s
-full original-index coverage requirement. -/
-theorem sep_B1_threeRowPartialCoverage (st₀ st₁ : Kernel.nbe.Store) :
-    let idx0 : Fin 3 := ⟨0, by decide⟩
-    let idx2 : Fin 3 := ⟨2, by decide⟩
-    let runs : List (Kernel.nbe.Store × List (Fin 3) × Kernel.nbe.Store) :=
-      [(st₀, [idx0, idx0, idx2], st₁)]
-    ¬ (∀ idx : Fin 3, ∃ r ∈ runs, idx ∈ r.2.1) := by
-  intro idx0 idx2 runs hall
-  obtain ⟨r, hr, hmem⟩ := hall ⟨1, by decide⟩
-  simp only [runs, List.mem_singleton] at hr
-  subst r
-  simp [idx0, idx2] at hmem
-
 /-! ### M1·B2 (`BindingTable.resolve` & `support`, `indDecor` scope invariance) -/
 
 /-- Shared 3-axiom fixture keys: `0 ↦ Root`, `1 ↦ "P"`, `2 ↦ "r"`, `3 ↦ "s"`, `4 ↦ "False_"`,

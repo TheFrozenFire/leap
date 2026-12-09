@@ -1218,7 +1218,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
             hcmut, hrRun⟩
       · exact Or.inr hnew
 
-/-- **Direct `parse.Input.submit_jobs` soundness (zero `submitBatchLaws` — uses ONLY `poolRunAndWaitLaw`):**
+/-- **Direct `parse.Input.submit_jobs` soundness (uses only `hPool`):**
 when `submit_jobs` returns `.Ok ()`, it clears `jobs`, installs `pending_batch = some pb` with
 `pb.jobs.val = inp.jobs.val`, exports the frozen `tBase` (`tail = []`), preserves `decls`/`name_map`/
 `checking_cache`/`FlushNameTablesOK`/`EnvOK`/`arenaCell` on BOTH `pb.env` and `inp'`, and attributes
@@ -1471,7 +1471,7 @@ theorem submit_jobs_ok
       hokS, hlwS, hinstS, fun k => (hcnS k).trans (hcnF k), fun k => (hcmS k).trans (hcmF k),
       fun k => (hclS k).trans (hclF k), hPsS, hWrkS⟩
 
-/-- **Direct `parse.Input.submit` soundness (zero `submitBatchLaws`):**
+/-- **Direct `parse.Input.submit` soundness:**
 first drains any prior pending batch via `finish`, then if `jobs` is non-empty calls `submit_jobs`. -/
 theorem submit_ok
     (hMapErrOk : ∀ r t t',
@@ -1964,7 +1964,7 @@ theorem submit_dep_frame
         by rw [heEq, hev2]; exact hntS,
         fun n d hg => get_dependency_ok_of_views_decls_cache hvF hccF hdF hg⟩
 
-/-- **Direct `parse.Input.flush` soundness (zero `finishBatchLaws`/`submitBatchLaws`):**
+/-- **Direct `parse.Input.flush` soundness:**
 when `parse.Input.flush inp = Result.ok (.Ok (), inp')`, it checks `transaction_failed = false`,
 runs `submit` (draining any prior pending batch and dispatching `inp.jobs`), runs `finish`
 (draining the newly dispatched batch), checks `clique_complete`, and leaves `inp'` completely

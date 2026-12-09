@@ -47,7 +47,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `declareOk`, duplicate | `declare_ok_dispatch` (identical arm, `inp' = inp`) | a comparator lemma for `identical.rs` giving `PhysDuplicate` | W4 | 2 |
 | `declareErr` | `transaction_result` sets the poison | row-keeping on every partial-install `Err` path (constants, quotient, mutual; inductive with W1) | W4, W1 | 2 |
 | `flushOk` | `flush_ok` (EPS:3822) | MapErrOkLaw | W4, W3 | 2 |
-| `flushErr` | `transaction_result` | row-keeping of `submit`/`finish` on error (direct, not the `InHouseShellOps` laws) | W4 | 2 |
+| `flushErr` | `transaction_result` | row-keeping of `check_queued_with_order` and `settle_batch` on error | W4 | 2 |
 | `checkpointOk` | `Transaction.lean` checkpoint lemmas, `flush_idle` (`Transaction.lean:382`) | non-idle opening flush | W4 | 2 |
 | `checkpointErr` | as above | the refusals after a successful flush (identity exhaustion, `begin_transaction`) | W4 | 2 |
 | `commitOk`, `commitErrOwned` | `Transaction.lean` commit lemmas, `nested_transaction_trace` (`Transaction.lean:1142`) | the owned refusal is the flush's | W4 | 2 |
