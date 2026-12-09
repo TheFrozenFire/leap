@@ -54,13 +54,19 @@ theorem from_image_seed {img : alloc.sync.Arc Kernel.flat.Image}
     (h : Kernel.snapshot.thaw.from_image img threads = Result.ok (.Ok input)) :
     (∀ m yes, (m, yes) ∉ input.base_verdicts.2.contents.entries) ∧ input.stores.val = [] := by
   unfold Kernel.snapshot.thaw.from_image at h
-  iterate 62 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 50 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  iterate 32 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨input0, e_input, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  have hin := Result.ok_injective h
+  obtain ⟨input1, e_input1, hfin⟩ := bind_eq_ok h
+  have hin := Result.ok_injective hfin
   simp only [core.result.Result.Ok.injEq] at hin
   subst hin
+  obtain ⟨_, _, rfl⟩ := refresh_context_shape e_input1
   obtain ⟨h1, h2⟩ := input_new_seed e_input
   exact ⟨h1, h2⟩
 
@@ -70,12 +76,13 @@ theorem thaw_seed {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
     {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp) :
     inp.stores.val = [] := by
   unfold Kernel.snapshot.thaw.thaw at h
-  iterate 19 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 9 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨input0, hnew, h⟩ := bind_eq_ok h
   iterate 15 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨input1, hv, h⟩ := bind_eq_ok h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, hfin⟩ := bind_eq_ok h
+  obtain ⟨_, _, rfl⟩ := refresh_context_shape hfin
   unfold Kernel.parse.Input.thaw_views at hv
   obtain ⟨_, _, hv⟩ := bind_eq_ok hv
   cases Result.ok_injective hv

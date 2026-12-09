@@ -2416,16 +2416,22 @@ theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
 
 /-! ### The input a loaded image gives -/
 
-/-- `refresh_context` without forcing keeps the environment. -/
-theorem refresh_context_env {self r : Kernel.parse.Input}
-    (h : Kernel.parse.views.Input.refresh_context self false = ok r) : r.env = self.env := by
+/-- `refresh_context` without forcing changes only the spelling context and its generation. -/
+theorem refresh_context_shape {self r : Kernel.parse.Input}
+    (h : Kernel.parse.views.Input.refresh_context self false = ok r) :
+    ∃ c g, r = { self with context := c, generations := g } := by
   unfold Kernel.parse.views.Input.refresh_context at h
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   iterate 6 (obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h)
   split at h
-  · cases Result.ok_injective h; rfl
+  · cases Result.ok_injective h; exact ⟨_, _, rfl⟩
   · iterate 4 (obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h)
-    cases Result.ok_injective h; rfl
+    cases Result.ok_injective h; exact ⟨_, _, rfl⟩
+
+theorem refresh_context_env {self r : Kernel.parse.Input}
+    (h : Kernel.parse.views.Input.refresh_context self false = ok r) : r.env = self.env := by
+  obtain ⟨_, _, rfl⟩ := refresh_context_shape h
+  rfl
 
 /-- A returned `from_image` input's declaration map: the dense map over the `DECLS` base that
 `base` builds and the `DECL_INDEX` index. -/
