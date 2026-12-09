@@ -70,16 +70,14 @@ role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 # (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
 vm_slots() { role_slots "$(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv")"; }
 
-# The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
+# The host's slots in the pool (ids host-*): each runs one job in place on the host, in leap.slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
-# REMOTE_BUILD=check) in leap.slice, host-k1 and host-k2 for the kernel session's in kp.slice. A lease takes a free host
-# slot before any VM. Jobs that read the shared data run on VMs: a job in place reads the host's working copy of it,
-# which a regeneration changes under it, not a published generation (shared_pin).
+# REMOTE_BUILD=check). A lease takes a free host slot before any VM. Jobs that read the shared data run on VMs: a job in
+# place reads the host's working copy of it, which a regeneration changes under it, not a published generation (shared_pin).
 is_host() { [[ $1 == host-* ]]; }
-host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
-host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
-# host_jobs SLOT: parallel Lean and cargo jobs, matching kp.slice's 6-CPU quota so throttled jobs don't pile onto the load.
-host_jobs() { case $1 in host-k*) echo 6 ;; *) nproc ;; esac; }
+host_slice() { echo leap.slice; }
+host_memory() { echo 14G; }
+host_jobs() { nproc; }
 
 # host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
 # systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
