@@ -157,9 +157,9 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
         Some((native, image))
     }).collect();
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    // Pure-data scoped extensions (`simpExtension`, `instanceExtension`, `grindExt`) never run `evalConst` or
-    // touch pending initializers, so they can warm the full shared dependency-image prefix; extensions whose
-    // `decode` evaluates constants stop before any image with pending initializers (`assert_initializers_pending`).
+    // Pure-data scoped extensions never evaluate constants; parser and keyed-decl extensions stop only before
+    // images whose pre-decode failed before pending initializers ran (`unwarmable_*_images`). Reading any
+    // uninitialized `[init]` constant is refused by `Rt::uninitialized`, preserving `assert_initializers_pending`.
     const PURE_DATA_SCOPED_EXTENSIONS: &[&str] = &[
         "Lean.Meta.simpExtension",
         "Lean.Meta.instanceExtension",
@@ -173,11 +173,24 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
                 Some((image, private))
             }).collect()
     }).collect();
-    let no_init_chains: Vec<Vec<(usize, bool)>> = full_chains.iter().map(|chain| {
-        chain.iter().copied()
-            .take_while(|&(image, _)| !rt.host.pending_inits.get(&image).is_some_and(|v| !v.is_empty()))
-            .collect()
-    }).collect();
+    let parser_chains: Vec<Vec<(usize, bool)>> = if rt.host.exts.unwarmable_parser_images.is_empty() {
+        Vec::new()
+    } else {
+        full_chains.iter().map(|chain| {
+            chain.iter().copied()
+                .take_while(|&(image, _)| !rt.host.exts.unwarmable_parser_images.contains(&image))
+                .collect()
+        }).collect()
+    };
+    let keyed_chains: Vec<Vec<(usize, bool)>> = if rt.host.exts.unwarmable_keyed_images.is_empty() {
+        Vec::new()
+    } else {
+        full_chains.iter().map(|chain| {
+            chain.iter().copied()
+                .take_while(|&(image, _)| !rt.host.exts.unwarmable_keyed_images.contains(&image))
+                .collect()
+        }).collect()
+    };
     // Pick up to `MAX_PREFIXES` deepest entry-array prefixes shared by at least `min_readers` targets (or all
     // targets when fewer than `MIN_READERS`), so one small target (e.g. `Batteries.Init`) does not truncate
     // warming for hundreds of Mathlib modules that share `Init + Std + Lean`.
@@ -192,7 +205,15 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     }
     let mut out = Vec::new();
     for &ext_name in WARMED_SCOPED_EXTENSIONS {
-        let chains = if PURE_DATA_SCOPED_EXTENSIONS.contains(&ext_name) { &full_chains } else { &no_init_chains };
+        let chains = if PURE_DATA_SCOPED_EXTENSIONS.contains(&ext_name) {
+            &full_chains
+        } else if ext_name == "Lean.Parser.parserExtension" && !parser_chains.is_empty() {
+            &parser_chains
+        } else if ext_name != "Lean.Parser.parserExtension" && !keyed_chains.is_empty() {
+            &keyed_chains
+        } else {
+            &full_chains
+        };
         let table = image_entry_table(rt, ext_name)?;
         let mut nodes = vec![Node { count: 0, depth: 0, example: 0, children: FxHashMap::default() }];
         for (ti, chain) in chains.iter().enumerate() {
@@ -434,6 +455,59 @@ pub(in crate::elab::lean_meta) fn warm_source_map_base<C: Core>(rt: &mut Rt<H<C>
     Ok(())
 }
 
+/// Select a small covering set of targets from `targets` whose views together cover all dependency images
+/// exporting `Lean.Parser.parserExtension` entries that are imported by at least two targets.
+pub(in crate::elab::lean_meta) fn parser_decode_cover_targets<C: Core>(
+    rt: &mut Rt<H<C>>,
+    e: &crate::elab::Elab<crate::meta::Meta>,
+    targets: &[u32],
+) -> R<Vec<u32>> {
+    if targets.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let table = image_entry_table(rt, "Lean.Parser.parserExtension")?;
+    let present: FxHashSet<usize> = table.present().iter().copied().collect();
+    if present.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = &e.m.st.names;
+    let images: FxHashMap<Name, usize> = module_indices(rt).iter().filter_map(|(text, &image)| {
+        if !present.contains(&image) { return None; }
+        let mut native = Name::ANON;
+        for component in text.split('.') { native = names.find_str(native, component)?; }
+        Some((native, image))
+    }).collect();
+    let modules = e.m.modules.as_ref().expect("the build's modules");
+    let mut counts: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut target_images: Vec<Vec<usize>> = Vec::with_capacity(targets.len());
+    for &target in targets {
+        let visible = modules.visible(target);
+        let mut imgs = Vec::new();
+        for (module, _) in modules.import_order(target, &visible) {
+            if let Some(&img) = images.get(&module) {
+                *counts.entry(img).or_default() += 1;
+                imgs.push(img);
+            }
+        }
+        target_images.push(imgs);
+    }
+    let mut uncovered: FxHashSet<usize> = counts.into_iter().filter_map(|(img, c)| (c >= 2).then_some(img)).collect();
+    const MAX_COVER: usize = 8;
+    let mut cover = Vec::new();
+    while !uncovered.is_empty() && cover.len() < MAX_COVER {
+        let Some((best_idx, best_gain)) = target_images.iter().enumerate()
+            .map(|(i, imgs)| (i, imgs.iter().filter(|img| uncovered.contains(img)).count()))
+            .max_by_key(|&(_, gain)| gain)
+        else { break };
+        if best_gain == 0 { break; }
+        cover.push(targets[best_idx]);
+        for img in &target_images[best_idx] {
+            uncovered.remove(img);
+        }
+    }
+    Ok(cover)
+}
+
 /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries exported by dependency images visible in the
 /// current target view once in the zygote, avoiding per-lane `mkParserOfConstant` on images outside warmed prefixes.
 pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
@@ -445,74 +519,73 @@ pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt
     let visible = rt.host.exts.visible.clone();
     let mut todo: Vec<(usize, bool)> = Vec::new();
     for &m in table.present() {
-        if rt.host.pending_inits.get(&m).is_some_and(|v| !v.is_empty()) {
-            continue;
-        }
-        if rt.host.exts.warmed_parser_images.contains(&m) {
-            continue;
-        }
         let Some(priv_vis) = visible.as_ref().and_then(|v| v.get(&m).copied()) else {
             continue;
         };
-        todo.push((m, priv_vis));
+        for &private in if priv_vis { &[false, true][..] } else { &[false][..] } {
+            if !rt.host.exts.warmed_parser_images.contains(&(m, private)) {
+                todo.push((m, private));
+            }
+        }
     }
-    if todo.is_empty() {
-        return Ok(());
-    }
-    let module_name = rt.elab().module;
-    let env = environment(rt, module_name)?;
-    let opts = super::super::options::header(rt)?;
-    let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
-    ensure_zygote_parser_decode(rt, &ctx)?;
-    let Some((_, mut pstate, decode_fn, add_fn)) = rt.host.exts.zygote_parser_decode.clone() else {
-        return Ok(());
-    };
-    for (m, priv_vis) in todo {
-        rt.host.exts.warmed_parser_images.insert(m);
-        for private in if priv_vis { &[false, true][..] } else { &[false][..] } {
-            let Some(arr) = table.get(m, *private) else { continue };
-            let arr_ref = arr.get();
-            for k in 0..arr_ref.array_size() {
-                let entry = arr_ref.array_get(k);
-                let global = entry.obj_tag() == 0;
-                let alpha = entry.field(if global { 0 } else { 1 });
-                let alpha_tag = alpha.obj_tag();
-                if alpha_tag == 3 {
-                    let key = alpha.addr();
-                    if rt.host.exts.cached_parser_decodes.contains_key(&key) {
-                        continue;
-                    }
-                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
-                        pstate.clone().into_obj(),
-                        alpha.to_owned(),
-                        ctx.clone().into_obj(),
-                        Obj::scalar(0),
-                    ]);
-                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser decode") {
-                        beta.borrow().lasting();
-                        if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
-                            published.borrow().lasting();
-                            rt.host.exts.cached_parser_decodes.insert(key, State::from(published));
+    if !todo.is_empty() {
+        let module_name = rt.elab().module;
+        let env = environment(rt, module_name)?;
+        let opts = super::super::options::header(rt)?;
+        let ctx = State::from(Obj::ctor(0, [env.into_obj(), opts.erase()], 0));
+        ensure_zygote_parser_decode(rt, &ctx)?;
+        if let Some((_, mut pstate, decode_fn, add_fn)) = rt.host.exts.zygote_parser_decode.clone() {
+            for (m, private) in todo {
+                rt.host.exts.warmed_parser_images.insert((m, private));
+                let Some(arr) = table.get(m, private) else { continue };
+                let arr_ref = arr.get();
+                for k in 0..arr_ref.array_size() {
+                    let entry = arr_ref.array_get(k);
+                    let global = entry.obj_tag() == 0;
+                    let alpha = entry.field(if global { 0 } else { 1 });
+                    let alpha_tag = alpha.obj_tag();
+                    if alpha_tag == 3 {
+                        let key = alpha.addr();
+                        if rt.host.exts.cached_parser_decodes.contains_key(&key) {
+                            continue;
                         }
-                    }
-                } else if alpha_tag == 2 {
-                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
-                        pstate.clone().into_obj(),
-                        alpha.to_owned(),
-                        ctx.clone().into_obj(),
-                        Obj::scalar(0),
-                    ]);
-                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser category") {
-                        if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
-                            pstate = State::from(next);
+                        let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                            pstate.clone().into_obj(),
+                            alpha.to_owned(),
+                            ctx.clone().into_obj(),
+                            Obj::scalar(0),
+                        ]);
+                        let mut ok = false;
+                        if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser decode") {
+                            beta.borrow().lasting();
+                            if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                                published.borrow().lasting();
+                                rt.host.exts.cached_parser_decodes.insert(key, State::from(published));
+                                ok = true;
+                            }
+                        }
+                        if !ok {
+                            rt.host.exts.unwarmable_parser_images.insert(m);
+                        }
+                    } else if alpha_tag == 2 {
+                        let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                            pstate.clone().into_obj(),
+                            alpha.to_owned(),
+                            ctx.clone().into_obj(),
+                            Obj::scalar(0),
+                        ]);
+                        if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image parser category") {
+                            if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
+                                pstate = State::from(next);
+                            }
                         }
                     }
                 }
             }
+            if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
+                *saved = pstate;
+            }
         }
-    }
-    if let Some((_, ref mut saved, _, _)) = rt.host.exts.zygote_parser_decode {
-        *saved = pstate;
     }
     warm_image_keyed_decodes(rt)?;
     Ok(())
@@ -543,21 +616,19 @@ fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         return Ok(());
     }
     let mut ctx: Option<State> = None;
-    let mut newly_warmed = FxHashSet::default();
+    let mut newly_warmed: FxHashSet<(usize, bool)> = FxHashSet::default();
     for (idx, ext_name, decode_fn) in keyed_exts {
         let table = image_entry_table(rt, &ext_name)?;
         let mut todo: Vec<(usize, bool)> = Vec::new();
         for &m in table.present() {
-            if rt.host.pending_inits.get(&m).is_some_and(|v| !v.is_empty()) {
-                continue;
-            }
-            if rt.host.exts.warmed_keyed_images.contains(&m) {
-                continue;
-            }
             let Some(priv_vis) = visible.as_ref().and_then(|v| v.get(&m).copied()) else {
                 continue;
             };
-            todo.push((m, priv_vis));
+            for &private in if priv_vis { &[false, true][..] } else { &[false][..] } {
+                if !rt.host.exts.warmed_keyed_images.contains(&(m, private)) {
+                    todo.push((m, private));
+                }
+            }
         }
         if todo.is_empty() {
             continue;
@@ -573,32 +644,35 @@ fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
                 created
             }
         };
-        for (m, priv_vis) in todo {
-            newly_warmed.insert(m);
-            for private in if priv_vis { &[false, true][..] } else { &[false][..] } {
-                let Some(arr) = table.get(m, *private) else { continue };
-                let arr_ref = arr.get();
-                for k in 0..arr_ref.array_size() {
-                    let entry = arr_ref.array_get(k);
-                    let global = entry.obj_tag() == 0;
-                    let alpha = entry.field(if global { 0 } else { 1 });
-                    let key = (idx, alpha.addr());
-                    if rt.host.exts.cached_keyed_decodes.contains_key(&key) {
-                        continue;
+        for (m, private) in todo {
+            newly_warmed.insert((m, private));
+            let Some(arr) = table.get(m, private) else { continue };
+            let arr_ref = arr.get();
+            for k in 0..arr_ref.array_size() {
+                let entry = arr_ref.array_get(k);
+                let global = entry.obj_tag() == 0;
+                let alpha = entry.field(if global { 0 } else { 1 });
+                let key = (idx, alpha.addr());
+                if rt.host.exts.cached_keyed_decodes.contains_key(&key) {
+                    continue;
+                }
+                let out = rt.apply_obj(decode_fn.clone().into_obj(), [
+                    Obj::scalar(0),
+                    alpha.to_owned(),
+                    c.clone().into_obj(),
+                    Obj::scalar(0),
+                ]);
+                let mut ok = false;
+                if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image keyed decode") {
+                    beta.borrow().lasting();
+                    if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
+                        published.borrow().lasting();
+                        rt.host.exts.cached_keyed_decodes.insert(key, State::from(published));
+                        ok = true;
                     }
-                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
-                        Obj::scalar(0),
-                        alpha.to_owned(),
-                        c.clone().into_obj(),
-                        Obj::scalar(0),
-                    ]);
-                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote image keyed decode") {
-                        beta.borrow().lasting();
-                        if let Ok(published) = realize::imported_state(rt, beta.borrow(), Ref::scalar(0)) {
-                            published.borrow().lasting();
-                            rt.host.exts.cached_keyed_decodes.insert(key, State::from(published));
-                        }
-                    }
+                }
+                if !ok {
+                    rt.host.exts.unwarmable_keyed_images.insert(m);
                 }
             }
         }

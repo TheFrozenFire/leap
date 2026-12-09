@@ -2891,6 +2891,14 @@ pub fn plan_build_warm_layers(e: &Elab<crate::meta::Meta>, targets: &[u32]) {
     env::lifetimes::plan_build_warm_layers(&mut meta.rt, e, targets);
 }
 
+pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
+    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
+    env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' parser decode cover: {t}");
+        Vec::new()
+    })
+}
+
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {

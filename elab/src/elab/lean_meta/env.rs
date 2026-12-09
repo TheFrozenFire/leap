@@ -1090,8 +1090,10 @@ pub struct Exts {
     /// Zygote's running `ParserExtension.State` (tracking syntax categories) and `(ext_idx, decode, add)` for
     /// pre-decoding built modules' `OLeanEntry.parser` entries.
     zygote_parser_decode: Option<(usize, State, State, State)>,
-    /// Dependency images whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
-    warmed_parser_images: rustc_hash::FxHashSet<usize>,
+    /// Dependency `(image, private)` slices whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
+    warmed_parser_images: rustc_hash::FxHashSet<(usize, bool)>,
+    /// Dependency images where at least one `OLeanEntry.parser` entry failed pre-decoding before pending initializers ran.
+    unwarmable_parser_images: rustc_hash::FxHashSet<usize>,
     /// Build-module import layers already warmed in the zygote for shared scoped-extension checkpoints.
     warmed_build_layers: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
@@ -1123,8 +1125,10 @@ pub struct Exts {
     /// Decoded `KeyedDeclsAttribute.AttributeEntry` results pre-computed once in the zygote,
     /// keyed by `(ext_idx, alpha_addr)` so forked lanes reuse them without re-running `evalConstCheck`.
     cached_keyed_decodes: FxHashMap<(usize, usize), State>,
-    /// Dependency image indices whose `KeyedDeclsAttribute` entries have already been pre-decoded in the zygote.
-    warmed_keyed_images: rustc_hash::FxHashSet<usize>,
+    /// Dependency `(image, private)` slices whose `KeyedDeclsAttribute` entries have already been pre-decoded in the zygote.
+    warmed_keyed_images: rustc_hash::FxHashSet<(usize, bool)>,
+    /// Dependency images where at least one `KeyedDeclsAttribute` entry failed pre-decoding before pending initializers ran.
+    unwarmable_keyed_images: rustc_hash::FxHashSet<usize>,
     /// Verified static `addEntry` closure addresses for `mkSimpExt` and `instanceExtension`, allowing
     /// `scoped_state` to invoke their native Rust fast paths directly without interpreter dispatch.
     simp_add_fn: Option<usize>,
