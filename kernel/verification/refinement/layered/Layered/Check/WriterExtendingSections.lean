@@ -206,11 +206,15 @@ def WriteStrsExtendingSpec : Prop :=
             arenaCell input.t.scope.strs i = some s →
             decodeStr b dir i = some s
 
-/-- `hashes_from_base_table`: from a table built over `H` (`TableSlotsOK`), recovers `H` in its first
-`baseLen` slots of a zero vector of length `totalLen`. -/
+/-- `hashes_from_base_table`: from a base table whose nonzero slots name ids of `H` under their
+hashes (the slot clause of `BaseHashTableOK`), a returning call recovers `H` in its first `|H|` slots
+of a vector of length `totalLen`; its own assertions give each id once and every id. -/
 def HashesFromBaseTableSpec : Prop :=
   ∀ (old : Slice U64) (baseLen totalLen : Usize) (hs : alloc.vec.Vec U32) (H : List Nat),
-    TableSlotsOK (old.val.map (·.val)) H →
+    (∀ s (hsl : s < old.val.length), (old.val[s]'hsl).val ≠ 0 →
+      0 < (old.val[s]'hsl).val % 2 ^ 32 ∧
+      ∃ hlt : (old.val[s]'hsl).val % 2 ^ 32 - 1 < H.length,
+        (old.val[s]'hsl).val / 2 ^ 32 = H[(old.val[s]'hsl).val % 2 ^ 32 - 1]'hlt) →
     H.length = baseLen.val →
     baseLen.val ≤ totalLen.val →
     snapshot.encode.hashes_from_base_table old baseLen totalLen = Result.ok hs →
@@ -308,6 +312,7 @@ def WriteDeclsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (x0 x1 : flat.writer.Writer W)
     (p0 p1 : snapshot.encode.Pools) (tn : Usize) (idx : alloc.vec.Vec U32),
+    SortUnstableByLaw →
     SinkFollows wi si abs →
     WriterStoreOK input →
     ExtendingBaseOK input baseImg →
@@ -337,6 +342,7 @@ def WriteHintsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (x0 x1 : flat.writer.Writer W)
     (nodeCount nameCount totalKeys : U32),
+    SortUnstableByKeyLaw →
     SinkFollows wi si abs →
     WriterStoreOK input →
     ExtendingBaseOK input baseImg →
@@ -376,7 +382,7 @@ theorem extending_writer_decodes_of_sections
     (hPacked : WritePackedNodesExtendingSpec) (hExtra : WriteExtraExtendingSpec)
     (hLevelArgs : WriteLevelArgsExtendingSpec) (hWideMasks : WriteWideMasksExtendingSpec)
     (hNats : WriteNatsExtendingSpec) (hStrs : WriteStrsExtendingSpec)
-    (hDecode : PackedDecodeRoundTripSpec) (hHashes : HashesFromBaseTableSpec)
+    (hDecode : PackedDecodeRoundTripSpec)
     (hLevels : WriteLevelsExtendingSpec) (hNames : WriteNamesExtendingSpec)
     (hDecls : WriteDeclsExtendingSpec) (hTable : StorageTableSpec)
     (hHints : WriteHintsExtendingSpec) :
