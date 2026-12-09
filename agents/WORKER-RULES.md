@@ -65,7 +65,7 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 - Mathlib and heartbeats: thread:delegated-task:command%3Amcp%3A85b67c49-6848-42be-a3ae-98c7091f793e%3Adelegate-task%3A5d01e2a2-fc10-4c1d-a9e2-cd06ab29135a
 - Lean package, releases and Lean versions: thread:delegated-task:command%3Amcp%3A606ea925-4daf-46c8-91a3-41a56e5f4392%3Adelegate-task%3A47a2b5de-f347-48d5-b0d1-5ec3aab93d2d
 - module artifacts and memory: thread:delegated-task:command%3Amcp%3Ab9099e6c-f58f-4296-9c82-5e65c6a4affa%3Adelegate-task%3A9fe577a1-5223-47fc-a672-f4c92cd5f98f
-- infra (land and the CI): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
+- infra (land and the CI): thread:delegated-task:command%3Amcp%3A2aa1cfcb-ab8a-4536-adba-4cd531137ea7%3Adelegate-task%3Ac4d20a47-8da1-4433-baa3-bd5e44dcf63c
 
 ## Checked by land
 
