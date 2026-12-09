@@ -26,7 +26,7 @@ theorem linkedReturns {K V S A H : Type} (eqK : core.cmp.Eq K)
   simp [std.collections.hash.map.HashMap.reserve, actual, room, bytes]
 
 theorem requests (size : Nat) (hs : size ≤ 2^64-1) :
-    max (size / 54 / 64) 64 ≤ 5337599558365032 ∧
+    max (size / 54 / 24) 64 ≤ 14233598822306752 ∧
     max (size / 54 / 128) 64 ≤ 2668799779182516 := by omega
 
 /-- On the resize branch the capacity bias for an existing table is bounded, even with tombstones. -/
@@ -34,16 +34,16 @@ theorem resizeRequest (items full : Nat) (resize : full / 2 < items) :
     max items (full + 1) ≤ 2 * items := by omega
 
 theorem siteLayout (localCount additional cap buckets entrySize : Nat)
-    (hn : localCount ≤ 1) (ha : additional ≤ 5337599558365032)
+    (hn : localCount ≤ 1) (ha : additional ≤ 14233598822306752)
     (hc : cap ≤ 2 * (localCount + additional)) (he : entrySize ≤ 40)
     (policy : buckets ≤ 16 ∨ buckets = (cap * 8 / 7).nextPowerOfTwo) :
-    cap * 8 ≤ 2^64 - 1 ∧ buckets ≤ 2^54 ∧
+    cap * 8 ≤ 2^64 - 1 ∧ buckets ≤ 2^55 ∧
     buckets * entrySize + 15 + buckets + 16 ≤ (2^63-1) - 15 := by
-  have adjusted : cap * 8 / 7 ≤ 2^54 := by omega
-  have rounding : buckets ≤ 2^54 := by
+  have adjusted : cap * 8 / 7 ≤ 2^55 := by omega
+  have rounding : buckets ≤ 2^55 := by
     rcases policy with small | rfl
     · omega
-    · exact Nat.nextPowerOfTwo_le adjusted ⟨54, rfl⟩
+    · exact Nat.nextPowerOfTwo_le adjusted ⟨55, rfl⟩
   have h := Nat.mul_le_mul rounding he
   norm_num at h ⊢
   omega

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate typed host instructions and consuming equations from the stamped Lean image."""
+import contextlib
 import csv
 import hashlib
+import io
 from pathlib import Path
 import re
 import sys
@@ -40,6 +42,28 @@ REFUSED = {
     "nbe.Store.size",
     "storage.page_cache.unlock",
 }
+
+
+def refusal(roots):
+    """The `refuse_in_cores` command over `roots` and the refused symbols the stamped image defines."""
+    text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
+    present = sorted(n for n in REFUSED
+                     if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
+    if not roots:
+        raise ValueError("no generated definition to check against the refused symbols")
+    return "\nrefuse_in_cores [" + ", ".join(present) + "] in [" + ", ".join(sorted(set(roots))) + "]"
+
+
+def checked_defs(emit):
+    """Run `emit`, print its output, and follow it with the refusal check over every definition it printed."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        emit()
+    text = buffer.getvalue()
+    head, end = text.rstrip().rsplit("\n", 1)
+    print(head)
+    print(refusal(re.findall(r"^def ([^\s(:]+)", text, re.M)))
+    print(end)
 
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
@@ -536,6 +560,7 @@ public import LeapRefinement.Host.BodyComposition
 public import LeapRefinement.Host.Repeat
 public import LeapRefinement.Models.Host
 public meta import LeapRefinement.Host.Derive
+public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
@@ -978,6 +1003,7 @@ def emit_boundary():
              "commitCp": "commitCore", "rollbackCp": "rollbackCore", "inferUnder": "inferCore",
              "whnfUnder": "whnfCore", "defEqUnder": "defEqCore"}
     witnesses, frames, equations, checks = [], [], [], []
+    lifted = []
     for i, match in enumerate(arms):
         arm, args, obs = match.groups()
         pat = "." + arm + args
@@ -1013,6 +1039,8 @@ def emit_boundary():
         prefix, suffix = content[:eq.start()], content[eq.end():].strip()
         original, output = eq[1], eq[2]
         args_only = original.partition(" ")[2]
+        if arm not in cores:
+            lifted.append(original.split()[0])
         body = (cores[arm] + " " + args_only) if arm in cores else (
             f"Implementation.lift (σ := signature) (call := sourceCall) ({original})")
         if arm == "checkpoint":
@@ -1036,6 +1064,7 @@ module
 
 public import LeapRefinement.EndStatement.Calls
 public import LeapRefinement.Host.Generated
+public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
@@ -1083,9 +1112,9 @@ theorem sourceEq_iff_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) :
   · rintro ⟨received, hm, h⟩
     obtain ⟨used, eq, recover⟩ := arm.body.factors.recover received arm.value [] h
     apply recover
-    simpa [eq] using hm
-
-end Leap.EndStatement""".rstrip())
+    simpa [eq] using hm""".rstrip())
+    print(refusal(lifted))
+    print("\nend Leap.EndStatement")
 
 
 if __name__ == "__main__":
@@ -1096,6 +1125,6 @@ if __name__ == "__main__":
         bodies = declarations()
         emit_instructions(bodies, instructions(bodies))
     elif not sys.argv[1:]:
-        main()
+        checked_defs(main)
     else:
         sys.exit("usage: gen-host-graph.py [boundary|instructions]")
