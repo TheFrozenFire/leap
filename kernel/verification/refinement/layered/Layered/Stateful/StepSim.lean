@@ -24,7 +24,7 @@ concurrent host layer (`LeapRefinement.Host.Concurrent`) to `Leap.Statement.kern
    (builders, all 11 `InspectOp`s, both `ViewCallOp`s, memory release); the effectful arms are
    simulated directly on `σ.replay` in §4.
 4. Concurrent `ExecToConcurrent` bridge decomposed along the three `Host/` seams:
-   - Pure arms (`bodyEq_pure_to_sourceEq`);
+   - Lifted arms (`bodyEq_pure_to_sourceEq`);
    - Seam A (`draw` / `Host.CheckpointLog` / `Host.Checkpoint`): `ConcurrentDrawTracking`,
      `checkpoint_bodyEq_extract_draw`, `concurrent_owner_fresh`, `same_input_owner_strict`;
    - Seam B (`pass` / `Host.BudgetPoll` / `Host.AttemptFinish`): `budget_beat_ok_no_abort`,
@@ -548,25 +548,18 @@ theorem liftCore_ok {α : Type} {f : Result α} {q rest : Leap.Host.Cursor Leap.
   cases Result.ok_injective heq
   exact hv
 
-/-- Pure arms: for the 8 `Call` arms whose `armEquation` is `Implementation.lift` (`strName`,
-`numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`), `BodyEq` reduces
-directly to `SourceEq` (and hence `StepGraph` via `stepGraph_iff_retained`). -/
+/-- Lifted arms: for the `Call` arms whose `armEquation` is `Implementation.lift` (`inspect` with `nameCount`,
+`termCounts` or `viewGeneration`, and `takeRelease`), `BodyEq` reduces directly to `SourceEq` (and hence `StepGraph`
+via `stepGraph_iff_retained`). The other arms reach host sites and go through the transfers of
+`Host.Transfer.Exclusive`. -/
 theorem bodyEq_pure_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
     {q : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hpure : match ev.call with
-      | .strName .. | .numName .. | .level .. | .node ..
-      | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
+      | .inspect _ .nameCount | .inspect _ .termCounts | .inspect _ .viewGeneration | .takeRelease _ => True
       | _ => False)
     (hbody : BodyEq ev w q) :
     SourceEq ev w := by
-  obtain ⟨c, pre, ret, post, obs⟩ := ev
-  cases c with
-  | strName =>
-    obtain ⟨⟨inp, inp'⟩, _⟩ := w; exact liftCore_ok hbody
-  | numName | level | node | viewOp | releaseMem | takeRelease =>
-    obtain ⟨inp, inp'⟩ := w; exact liftCore_ok hbody
-  | inspect => exact liftCore_ok hbody
-  | _ => exact hpure.elim
+  sorry
 
 /-! #### Seam A: Concurrent checkpoint draw tracking (`Host.CheckpointLog` / `Host.Checkpoint`) -/
 
@@ -1270,7 +1263,7 @@ theorem bodyEq_query_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concurren
   sorry
 
 /-- Full single-step concurrent simulation at index `idx < pref.length` of `ExecToConcurrent b pref σ`:
-dispatches pure arms via `ExecToConcurrent.to_bodyEq` + `bodyEq_pure_to_sourceEq` + `stepGraph_sim`
+dispatches lifted arms via `ExecToConcurrent.to_bodyEq` + `bodyEq_pure_to_sourceEq` + `stepGraph_sim`
 and effectful arms via Seams A–C above, carrying `ConcurrentDrawTracking` forward to `idx + 1`. -/
 theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)

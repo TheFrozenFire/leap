@@ -172,8 +172,6 @@ import Layered.Session.DeclareInner
 import Layered.Session.FailureOK
 import Layered.Session.Flush
 import Layered.Session.FootIn
-import Layered.Session.FormerSite
-import Layered.Session.FormerSiteRuns
 import Layered.Session.Import
 import Layered.Session.Install
 import Layered.Session.InstallFrames
@@ -203,7 +201,6 @@ import Layered.Session.FlushReady
 import Layered.Session.FingerprintBridge
 import Layered.Session.ReachGrow
 import Layered.Session.ReachNames
-import Layered.Session.ReachNew
 import Layered.Session.ReachLocal
 import Layered.Session.ReachFlush
 import Layered.Session.DeclsCut
