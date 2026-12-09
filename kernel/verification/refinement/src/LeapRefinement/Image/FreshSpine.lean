@@ -677,6 +677,33 @@ theorem hints_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {nc 
   exact hints_loop_frame hs _ _ _ _ h
 
 
+/-- Section `j` of a finished writer's stream is its view of section `j`. -/
+theorem closedSecs_getD {done : List (List U8)} {cur : List U8} (hle : done.length ≤ 20)
+    {j : Nat} (hj : j < 20) :
+    (closedSecs done cur).getD j List.nil = secView done cur j := by
+  unfold closedSecs openAt secView
+  by_cases h1 : done.length + 1 < 21
+  · rw [ite_eq_left h1]
+    simp only
+    by_cases hj1 : j < done.length
+    · rw [dite_eq_left hj1, List.getD_eq_getElem?_getD, List.append_assoc,
+        List.getElem?_append_left hj1, List.getElem?_eq_getElem hj1]
+      rfl
+    · rw [dite_eq_right hj1]
+      by_cases hj2 : j = done.length
+      · subst hj2
+        simp
+      · rw [ite_eq_right hj2, List.getD_eq_getElem?_getD, List.append_assoc, List.getElem?_append_right (by omega)]
+        simp only [List.singleton_append, List.getElem?_cons]
+        rw [ite_eq_right (by omega)]
+        simp only [List.getElem?_replicate]
+        split <;> rfl
+  · rw [ite_eq_right h1]
+    have h20 : done.length = 20 := by omega
+    simp only
+    rw [dite_eq_left (by omega), List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+    rfl
+
 end frames
 
 end Leap.Image

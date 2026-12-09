@@ -669,15 +669,15 @@ def PrunedCacheOK (G : Ghost) (R : Rd) : Prop :=
       UsableBy (G.handles.env env1) (G.handles.env nd.pruned)) ∧
   (∀ (sl : nbe.PrunedSlot),
     sl ∈ R.s.pruned_cache.slots.val →
-    sl.env ≠ nbe.ROOT →
-    sl.pruned ≠ nbe.ROOT ∧
-    ∃ (σ σ' : CEnv) (pnd : Rd.EnvCore),
-      EnvRep R sl.env σ ∧ EnvRep R sl.pruned σ' ∧ R.envAt sl.pruned = some pnd ∧
-      pnd.frame_start ≠ nbe.NONE ∧ isDenseFrameWord pnd.frame_start = false ∧
-      pnd.len.val ≤ 64 ∧
-      σ'.substOpt = σ.substOpt ∧ σ'.Restricts σ ∧
-      (∀ i, i < 64 → pnd.presence.val.testBit i = true → σ'.cell i = σ.cell i) ∧
-      UsableBy (G.handles.env sl.env) (G.handles.env sl.pruned))
+    (sl.pruned = nbe.ROOT → sl.env = nbe.ROOT) ∧
+    (sl.pruned ≠ nbe.ROOT →
+      ∃ (σ σ' : CEnv) (pnd : Rd.EnvCore),
+        EnvRep R sl.env σ ∧ EnvRep R sl.pruned σ' ∧ R.envAt sl.pruned = some pnd ∧
+        pnd.frame_start ≠ nbe.NONE ∧ isDenseFrameWord pnd.frame_start = false ∧
+        pnd.len.val ≤ 64 ∧
+        σ'.substOpt = σ.substOpt ∧ σ'.Restricts σ ∧
+        (∀ i, i < 64 → pnd.presence.val.testBit i = true → σ'.cell i = σ.cell i) ∧
+        UsableBy (G.handles.env sl.env) (G.handles.env sl.pruned)))
 
 /-- Soundness invariant for canonical sparse-environment deduplication (`s.sparse_envs`). -/
 def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
@@ -729,8 +729,8 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
       R.s.envs.val[e0.val]? = some raw ∨
       (raw.pruned = nbe.ROOT ∧
         (frameWord raw.link = nbe.NONE ∨ isDenseFrameWord (frameWord raw.link) = true)))
-    (hprunedCache : ∀ sl, sl ∈ R'.s.pruned_cache.slots.val → sl.env ≠ nbe.ROOT →
-      sl ∈ R.s.pruned_cache.slots.val)
+    (hprunedCache : ∀ sl, sl ∈ R'.s.pruned_cache.slots.val →
+      (sl.env ≠ nbe.ROOT ∨ sl.pruned ≠ nbe.ROOT) → sl ∈ R.s.pruned_cache.slots.val)
     (hspEnvs : ∀ s vs c, ((s, vs), c) ∈ R'.s.sparse_envs.contents.entries →
       ((s, vs), c) ∈ R.s.sparse_envs.contents.entries)
     (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
@@ -765,11 +765,15 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
       exact ⟨σ, σ', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
         by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩
     · exact absurd hp0 hne,
-    fun sl hsl hne => by
-      obtain ⟨hpne, σ, σ', pnd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-        hk.pruned.2 sl (hprunedCache sl hsl hne) hne
-      exact ⟨hpne, σ, σ', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
-        by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩⟩
+    fun sl hsl =>
+      ⟨fun hp0 => by
+        by_contra hene
+        exact (hk.pruned.2 sl (hprunedCache sl hsl (.inl hene))).1 hp0 |> hene,
+       fun hpne => by
+        obtain ⟨σ, σ', pnd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
+          (hk.pruned.2 sl (hprunedCache sl hsl (.inr hpne))).2 hpne
+        exact ⟨σ, σ', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
+          by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩⟩⟩
   sparseEnvs subst values canonical hm := by
     obtain ⟨fo, σ', hsub, hrep, hso, hall, hcell, hu⟩ := hk.sparseEnvs subst values canonical (hspEnvs _ _ _ hm)
     have hmapEq : values.val.map (fun p => G'.handles.val p.2) =

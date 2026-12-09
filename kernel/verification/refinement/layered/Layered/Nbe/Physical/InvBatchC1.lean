@@ -95,9 +95,9 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with unfolded := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with unfolded := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -139,11 +139,11 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
       (hinv.cache.substLevels.mono hx rfl) (hinv.cache.substLists.mono hx rfl)
       ⟨hinv.cache.extended.mono hx (fun _ h => h), hinv.cache.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
-      (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
+      (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -197,9 +197,9 @@ theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Opti
     (hinv : Inv W G Δ en)
     (hlv : LocalValuesOK G Δ { en with local_values := lv' }) :
     EnginePost W G Δ en { en with local_values := lv' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable
       localEvalClearable := hinv.localEvalClearable
@@ -432,10 +432,46 @@ private theorem push_closed_frame_spec {vw : nbe.View} {start : U32} {mask : U64
       exact List.mem_of_getElem? htake
     simpa using List.mem_map_of_mem (f := (·, false)) hmemSl
 
+private theorem pow2_eq_of_testBit {m i : Nat} (hp : m.isPowerOfTwo)
+    (hb : m.testBit i = true) : m = 2 ^ i := by
+  obtain ⟨k, rfl⟩ := hp
+  rw [Nat.testBit_two_pow] at hb
+  have hik : k = i := by simpa using hb
+  subst hik; rfl
+
+private theorem ne_pow2_of_not_isPowerOfTwo {m i : Nat} (hp : ¬ m.isPowerOfTwo) :
+    m ≠ 2 ^ i := fun heq => hp ⟨i, heq⟩
+
+private theorem env_node_sparse_frame_start_spec {n : nbe.EnvNode} {s : U32}
+    (h : nbe.EnvNode.frame_start n = ok s)
+    (hne : frameWord n.link ≠ nbe.NONE) (hd : isDenseFrameWord (frameWord n.link) = false) :
+    s = frameWord n.link := by
+  unfold nbe.EnvNode.frame_start at h
+  rw [env_link_mask_val, bind_ok] at h
+  cases Result.ok_injective h
+  have hge : ¬ n.link.val < 1073741824 := fun hlt => hne (frameWord_of_lt hlt)
+  have hz : (n.link &&& DENSE_FRAME_MASK) = 0#u32 := by
+    by_contra hne0
+    have hfw : frameWord n.link = DENSE_FRAME_MASK ||| (n.link &&& 0x3fffffff#u32) := by
+      unfold frameWord; simp [hge, hne0]
+    have hfwNe : frameWord n.link ≠ nbe.NONE := hne
+    have hfwBit : (frameWord n.link &&& DENSE_FRAME_MASK) ≠ 0#u32 := by
+      intro hz0
+      have h31 := congrArg (fun x : U32 => x.val.testBit 31) hz0
+      rw [hfw] at h31
+      have hdm31 : DENSE_FRAME_MASK.val.testBit 31 = true := by decide
+      simp [Nat.testBit_and, Nat.testBit_or, hdm31] at h31
+    have hdt : isDenseFrameWord (frameWord n.link) = true := by
+      unfold isDenseFrameWord
+      simp [bne_iff_ne, hfwNe, hfwBit]
+    rw [hdt] at hd; cases hd
+  unfold frameWord
+  simp [hge, hz]
+
 private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
-    {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known} :
+    {s : nbe.Store} {e : env.Environment} {k : nbe.Known} :
     ∀ {e1 : nbe.EnvId} {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
-      nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo' →
+      nbe.View.push_env_values_loop0 self t s e k e1 todo = ok todo' →
       ∃ added, todo'.val = todo.val ++ added ∧ ∀ x d, (x, d) ∈ added → d = false := by
   partial_induct nbe.View.push_env_values_loop0
   intro loop ih e1 todo todo' h
@@ -444,22 +480,33 @@ private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
   obtain ⟨en, _, h⟩ := bind_eq_ok h
   split at h
   · obtain ⟨node, _, h⟩ := bind_eq_ok h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
     split at h
-    · obtain ⟨b, _, h⟩ := bind_eq_ok h
+    · obtain ⟨b1, _, h⟩ := bind_eq_ok h
       split at h
-      · obtain ⟨df, _, h⟩ := bind_eq_ok h
+      · obtain ⟨i2, _, h⟩ := bind_eq_ok h
         obtain ⟨s1, _, h⟩ := bind_eq_ok h
         obtain ⟨iter, _, h⟩ := bind_eq_ok h
         refine ⟨_, push_env_values_loop0_loop0_spec h, fun x d hm => ?_⟩
         simp only [List.mem_map, Prod.mk.injEq] at hm
         obtain ⟨_, _, _, rfl⟩ := hm; rfl
-      · obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
-        obtain ⟨a1, h1, hf1, _⟩ := push_closed_frame_spec hcf
-        obtain ⟨a2, h2, hf2⟩ := ih h
-        refine ⟨a1 ++ a2, by rw [h2, h1, List.append_assoc], fun x d hm => ?_⟩
-        rcases List.mem_append.mp hm with hmem | hmem
-        · exact hf1 x d hmem
-        · exact hf2 x d hmem
+      · obtain ⟨b2, _, h⟩ := bind_eq_ok h
+        split at h
+        · obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+          obtain ⟨a2, h2, hf2⟩ := ih h
+          refine ⟨(node.value, false) :: a2, by rw [h2, vec_push_eq hpush, List.append_assoc]; rfl,
+            fun x d hm => ?_⟩
+          rcases List.mem_cons.mp hm with heq | hmem
+          · cases heq; rfl
+          · exact hf2 x d hmem
+        · obtain ⟨i2, _, h⟩ := bind_eq_ok h
+          obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+          obtain ⟨a1, h1, hf1, _⟩ := push_closed_frame_spec hcf
+          obtain ⟨a2, h2, hf2⟩ := ih h
+          refine ⟨a1 ++ a2, by rw [h2, h1, List.append_assoc], fun x d hm => ?_⟩
+          rcases List.mem_append.mp hm with hmem | hmem
+          · exact hf1 x d hmem
+          · exact hf2 x d hmem
     · obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
       obtain ⟨a2, h2, hf2⟩ := ih h
       refine ⟨(node.value, false) :: a2, by rw [h2, vec_push_eq hpush, List.append_assoc]; rfl,
@@ -471,13 +518,13 @@ private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
     exact ⟨[], by simp, fun _ _ hm => nomatch hm⟩
 
 private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
-    {t : term.Terms} {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known}
+    {t : term.Terms} {s : nbe.Store} {e : env.Environment} {k : nbe.Known}
     (henvs : s.envs = R₀.s.envs) (hfv : s.frame_values = R₀.s.frame_values)
     {rk : RKind} {h0 : rk.Handle} {c0 : rk.Code} (hrep : Reads R₀ rk h0 c0) :
     match rk, h0, c0 with
     | .env, e1, σ =>
       ∀ {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
-        nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo' →
+        nbe.View.push_env_values_loop0 self t s e k e1 todo = ok todo' →
         ∃ added, todo'.val = todo.val ++ added ∧
           (∀ x d, (x, d) ∈ added → d = false) ∧
           ∀ (i : Nat) (a : CVal), σ.cells[i]? = some (some a) →
@@ -514,7 +561,11 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
     have hget2 := vec_index_usize_eq_c1 hnd
     rw [henvs, cast_u32_usize_val] at hget2
     rw [hget] at hget2; cases hget2
-    simp only [hf, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hbFalse : b = false := by
+      rw [env_node_is_frame_spec hb, hf]; simp
+    subst hbFalse
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
     obtain ⟨added, htodo', hfalse, hcov⟩ := ihp h
     refine ⟨(en.value, false) :: added, by rw [htodo', vec_push_eq hpush, List.append_assoc]; rfl, ?_, ?_⟩
@@ -549,40 +600,33 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
       have hget2 := vec_index_usize_eq_c1 hnd
       rw [henvs, cast_u32_usize_val] at hget2
       rw [hget] at hget2; cases hget2
-      have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
-      simp only [hneB, ↓reduceIte] at h
       obtain ⟨b, hb, h⟩ := bind_eq_ok h
       have hbTrue : b = true := by
-        unfold nbe.is_dense_frame at hb
-        simp only [hneB, ↓reduceIte] at hb
-        obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
-        have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
-        subst hdfEq
-        simp only [lift, bind_ok] at hb
-        cases Result.ok_injective hb
-        simpa [isDenseFrameWord, hneB] using hdense
+        rw [env_node_is_frame_spec hb]; exact decide_eq_true hne
       subst hbTrue
       simp only [↓reduceIte] at h
-      obtain ⟨df, hdf, h⟩ := bind_eq_ok h
-      have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
-      subst hdfEq
+      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      have hb1True : b1 = true := (env_node_is_dense_spec hb1).trans hdense
+      subst hb1True
+      simp only [↓reduceIte] at h
+      obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+      have hi2Eq : i2 = frameWord en.link &&& ~~~DENSE_FRAME_MASK :=
+        env_node_frame_start_spec hi2 hdense
+      have hi2Val : i2.val = (frameWord en.link).val - DENSE_FRAME_MASK.val := by
+        rw [hi2Eq]; exact dense_word_clear_mask hge
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
       unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
       cases Result.ok_injective hiter
       have hloop := push_env_values_loop0_loop0_spec h
-      have hstartVal : (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK)).val =
-          en.frame_start.val - DENSE_FRAME_MASK.val := by
-        rw [cast_u32_usize_val, dense_word_clear_mask hge]
-      have hsum : (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK)).val +
-          (UScalar.cast .Usize en.len).val ≤ Usize.max := by
-        rw [hstartVal, cast_u32_usize_val]
+      have hsum : (UScalar.cast .Usize i2).val + (UScalar.cast .Usize en.len).val ≤ Usize.max := by
+        rw [cast_u32_usize_val, cast_u32_usize_val, hi2Val]
         have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
         rw [half] at hfit ⊢
         rcases System.Platform.numBits_eq with hbits | hbits <;>
           simp only [Usize.max, UScalarTy.numBits, Usize.numBits, hbits] <;> omega
       obtain ⟨_, _, hs1Val⟩ := vec_index_range_spec hs1
-      rw [usize_wrapping_add_val _ _ hsum, hstartVal, cast_u32_usize_val] at hs1Val
+      rw [usize_wrapping_add_val _ _ hsum, cast_u32_usize_val, cast_u32_usize_val, hi2Val] at hs1Val
       refine ⟨(s1.val.drop 0).map (·, false), hloop, ?_, ?_⟩
       · intro x d hm
         simp only [List.mem_map, Prod.mk.injEq] at hm
@@ -601,9 +645,9 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
           unfold denseFrameValue at hfvI
           have hmemS1 : vs[i]'hvs ∈ s1.val := by
             rw [hs1Val]
-            have htake : ((s.frame_values.val.drop (en.frame_start.val - DENSE_FRAME_MASK.val)).take
-                ((en.frame_start.val - DENSE_FRAME_MASK.val) + en.len.val -
-                  (en.frame_start.val - DENSE_FRAME_MASK.val)))[i]? = some (vs[i]'hvs) := by
+            have htake : ((s.frame_values.val.drop ((frameWord en.link).val - DENSE_FRAME_MASK.val)).take
+                (((frameWord en.link).val - DENSE_FRAME_MASK.val) + en.len.val -
+                  ((frameWord en.link).val - DENSE_FRAME_MASK.val)))[i]? = some (vs[i]'hvs) := by
               rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, hfv, hfvI]
             exact List.mem_of_getElem? htake
           refine ⟨vs[i]'hvs, haEq ▸ hreads i hvs, ?_⟩
@@ -632,56 +676,88 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
       have hget2 := vec_index_usize_eq_c1 hnd
       rw [henvs, cast_u32_usize_val] at hget2
       rw [hget] at hget2; cases hget2
-      have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
-      simp only [hneB, ↓reduceIte] at h
       obtain ⟨b, hb, h⟩ := bind_eq_ok h
-      have hbFalse : b = false := by
-        unfold nbe.is_dense_frame at hb
-        simp only [hneB, ↓reduceIte] at hb
-        obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
-        have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
-        subst hdfEq
-        simp only [lift, bind_ok] at hb
-        cases Result.ok_injective hb
-        simpa [isDenseFrameWord, hneB] using hdense
-      subst hbFalse
+      have hbTrue : b = true := by
+        rw [env_node_is_frame_spec hb]; exact decide_eq_true hne
+      subst hbTrue
+      simp only [↓reduceIte] at h
+      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      have hb1False : b1 = false := (env_node_is_dense_spec hb1).trans hdense
+      subst hb1False
       simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
-      obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
-      obtain ⟨a2, ha2, hf2⟩ := push_env_values_loop0_extends h
-      refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
-      · intro x d hm
-        rcases List.mem_append.mp hm with h1 | h2
-        · exact hf1 x d h1
-        · exact hf2 x d h2
-      · intro i a ha
-        dsimp only [CEnv.cells] at ha
-        have hi : i < cells.length := (List.getElem?_eq_some_iff.mp ha).1
-        have hbit : fr.mask.val.testBit i = true := by
-          cases htb : fr.mask.val.testBit i with
-          | true => rfl
-          | false =>
-            have hn := (hnone i hi).mpr htb
-            rw [ha] at hn; cases hn
-        have hi64 : i < 64 := by
-          by_contra hge
-          have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
-          have hfalse : fr.mask.val.testBit i = false :=
-            Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
-          rw [hfalse] at hbit; cases hbit
-        have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
-          bitsBelow_lt_of_testBit hi64 hbit
-        have hisSome := hsome i a ha
-        cases hfvI : frameValue R₀.s fr i with
-        | none => rw [hfvI] at hisSome; simp at hisSome
-        | some v =>
-          have hvRead := hfvReads i a ha v hfvI
-          have hfrStart : en.frame_start = fr.start := congrArg FrameRegion.start hfr
-          have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
-          have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
-            rw [hfv, hfrStart, hfrMask]; exact hfvI
-          have hmem1 := hcov1 (sparse_word_lt_mask hne hdense) (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
-          exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
+      obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+      have hb2Eq : (b2 = true) = en.presence.val.isPowerOfTwo := by
+        have hsp := core.num.U64.is_power_of_two.spec en.presence
+        rw [hb2, WP.spec_ok] at hsp
+        exact hsp
+      have hfrStart : frameWord en.link = fr.start := congrArg FrameRegion.start hfr
+      have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
+      have hfrInline : en.value = fr.inlineVal := congrArg FrameRegion.inlineVal hfr
+      cases b2 with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+        obtain ⟨a2, ha2, hf2⟩ := push_env_values_loop0_extends h
+        refine ⟨(en.value, false) :: a2, by rw [ha2, vec_push_eq hpush, List.append_assoc]; rfl, ?_, ?_⟩
+        · intro x d hm
+          rcases List.mem_cons.mp hm with heq | hmem
+          · cases heq; rfl
+          · exact hf2 x d hmem
+        · intro i a ha
+          dsimp only [CEnv.cells] at ha
+          have hi : i < cells.length := (List.getElem?_eq_some_iff.mp ha).1
+          have hbit : fr.mask.val.testBit i = true := by
+            cases htb : fr.mask.val.testBit i with
+            | true => rfl
+            | false =>
+              have hn := (hnone i hi).mpr htb
+              rw [ha] at hn; cases hn
+          have hpow : fr.mask.val = 2 ^ i := pow2_eq_of_testBit (hfrMask ▸ (hb2Eq ▸ rfl)) hbit
+          have hfvI : frameValue R₀.s fr i = some en.value := by
+            unfold frameValue; simp [hpow, hfrInline]
+          exact ⟨en.value, hfvReads i a ha en.value hfvI, by simp⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+        have hi2Eq : i2 = fr.start := (env_node_sparse_frame_start_spec hi2 hne hdense).trans hfrStart
+        obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+        obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
+        obtain ⟨a2, ha2, hf2⟩ := push_env_values_loop0_extends h
+        refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
+        · intro x d hm
+          rcases List.mem_append.mp hm with h1 | h2
+          · exact hf1 x d h1
+          · exact hf2 x d h2
+        · intro i a ha
+          dsimp only [CEnv.cells] at ha
+          have hi : i < cells.length := (List.getElem?_eq_some_iff.mp ha).1
+          have hbit : fr.mask.val.testBit i = true := by
+            cases htb : fr.mask.val.testBit i with
+            | true => rfl
+            | false =>
+              have hn := (hnone i hi).mpr htb
+              rw [ha] at hn; cases hn
+          have hi64 : i < 64 := by
+            by_contra hge
+            have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
+            have hfalse : fr.mask.val.testBit i = false :=
+              Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
+            rw [hfalse] at hbit; cases hbit
+          have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
+            bitsBelow_lt_of_testBit hi64 hbit
+          have hnePow : fr.mask.val ≠ 2 ^ i := ne_pow2_of_not_isPowerOfTwo (hfrMask ▸ (hb2Eq ▸ Bool.false_ne_true))
+          have hisSome := hsome i a ha
+          cases hfvI : frameValue R₀.s fr i with
+          | none => rw [hfvI] at hisSome; simp at hisSome
+          | some v =>
+            have hvRead := hfvReads i a ha v hfvI
+            have hfvI' : R₀.s.frame_values.val[fr.start.val + bitsBelow fr.mask.val i]? = some v := by
+              unfold frameValue at hfvI; simp only [hnePow, ↓reduceIte] at hfvI; exact hfvI
+            have hgetS : s.frame_values.val[i2.val + bitsBelow en.presence.val i]? = some v := by
+              rw [hfv, hi2Eq, hfrMask]; exact hfvI'
+            have hmem1 := hcov1 (hi2Eq ▸ hfrStart ▸ sparse_word_lt_mask hne hdense)
+              (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+            exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
     · simp only [hpos, ↓reduceIte] at h
       cases Result.ok_injective h
       have hlen0 : en.len.val = 0 := by
@@ -705,73 +781,109 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
     have hget2 := vec_index_usize_eq_c1 hnd
     rw [henvs, cast_u32_usize_val] at hget2
     rw [hget] at hget2; cases hget2
-    have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
-    simp only [hneB, ↓reduceIte] at h
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    have hbFalse : b = false := by
-      unfold nbe.is_dense_frame at hb
-      simp only [hneB, ↓reduceIte] at hb
-      obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
-      have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
-      subst hdfEq
-      simp only [lift, bind_ok] at hb
-      cases Result.ok_injective hb
-      simpa [isDenseFrameWord, hneB] using hdense
-    subst hbFalse
+    have hbTrue : b = true := by
+      rw [env_node_is_frame_spec hb]; exact decide_eq_true hne
+    subst hbTrue
+    simp only [↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    have hb1False : b1 = false := (env_node_is_dense_spec hb1).trans hdense
+    subst hb1False
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
-    obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
-    obtain ⟨a2, ha2, hf2, hcov2⟩ := ihp h
-    refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
-    · intro x d hm
-      rcases List.mem_append.mp hm with h1 | h2
-      · exact hf1 x d h1
-      · exact hf2 x d h2
-    · intro i a ha
-      dsimp only [CEnv.cells] at ha
-      by_cases hi : i < cells.length
-      · rw [List.getElem?_append_left hi] at ha
-        have hbit : fr.mask.val.testBit i = true := by
-          cases htb : fr.mask.val.testBit i with
-          | true => rfl
-          | false =>
-            have hn := (hnone i hi).mpr htb
-            rw [ha] at hn; cases hn
-        have hi64 : i < 64 := by
-          by_contra hge
-          have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
-          have hfalse : fr.mask.val.testBit i = false :=
-            Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
-          rw [hfalse] at hbit; cases hbit
-        have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
-          bitsBelow_lt_of_testBit hi64 hbit
-        have hisSome := hsome i a ha
-        cases hfvI : frameValue R₀.s fr i with
-        | none => rw [hfvI] at hisSome; simp at hisSome
-        | some v =>
-          have hvRead := hfvReads i a ha v hfvI
-          have hfrStart : en.frame_start = fr.start := congrArg FrameRegion.start hfr
-          have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
-          have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
-            rw [hfv, hfrStart, hfrMask]; exact hfvI
-          have hmem1 := hcov1 (sparse_word_lt_mask hne hdense) (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
-          exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
-      · rw [List.getElem?_append_right (Nat.le_of_not_lt hi)] at ha
-        obtain ⟨v, hv, hmem2⟩ := hcov2 (i - cells.length) a ha
-        exact ⟨v, hv, List.mem_append_right _ hmem2⟩
+    obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+    have hb2Eq : (b2 = true) = en.presence.val.isPowerOfTwo := by
+      have hsp := core.num.U64.is_power_of_two.spec en.presence
+      rw [hb2, WP.spec_ok] at hsp
+      exact hsp
+    have hfrStart : frameWord en.link = fr.start := congrArg FrameRegion.start hfr
+    have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
+    have hfrInline : en.value = fr.inlineVal := congrArg FrameRegion.inlineVal hfr
+    cases b2 with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+      obtain ⟨a2, ha2, hf2, hcov2⟩ := ihp h
+      refine ⟨(en.value, false) :: a2, by rw [ha2, vec_push_eq hpush, List.append_assoc]; rfl, ?_, ?_⟩
+      · intro x d hm
+        rcases List.mem_cons.mp hm with heq | hmem
+        · cases heq; rfl
+        · exact hf2 x d hmem
+      · intro i a ha
+        dsimp only [CEnv.cells] at ha
+        by_cases hi : i < cells.length
+        · rw [List.getElem?_append_left hi] at ha
+          have hbit : fr.mask.val.testBit i = true := by
+            cases htb : fr.mask.val.testBit i with
+            | true => rfl
+            | false =>
+              have hn := (hnone i hi).mpr htb
+              rw [ha] at hn; cases hn
+          have hpow : fr.mask.val = 2 ^ i := pow2_eq_of_testBit (hfrMask ▸ (hb2Eq ▸ rfl)) hbit
+          have hfvI : frameValue R₀.s fr i = some en.value := by
+            unfold frameValue; simp [hpow, hfrInline]
+          exact ⟨en.value, hfvReads i a ha en.value hfvI, by simp⟩
+        · rw [List.getElem?_append_right (Nat.le_of_not_lt hi)] at ha
+          obtain ⟨v, hv, hmem⟩ := hcov2 (i - cells.length) a ha
+          exact ⟨v, hv, List.mem_cons_of_mem _ hmem⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+      have hi2Eq : i2 = fr.start := (env_node_sparse_frame_start_spec hi2 hne hdense).trans hfrStart
+      obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+      obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
+      obtain ⟨a2, ha2, hf2, hcov2⟩ := ihp h
+      refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
+      · intro x d hm
+        rcases List.mem_append.mp hm with h1 | h2
+        · exact hf1 x d h1
+        · exact hf2 x d h2
+      · intro i a ha
+        dsimp only [CEnv.cells] at ha
+        by_cases hi : i < cells.length
+        · rw [List.getElem?_append_left hi] at ha
+          have hbit : fr.mask.val.testBit i = true := by
+            cases htb : fr.mask.val.testBit i with
+            | true => rfl
+            | false =>
+              have hn := (hnone i hi).mpr htb
+              rw [ha] at hn; cases hn
+          have hi64 : i < 64 := by
+            by_contra hge
+            have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
+            have hfalse : fr.mask.val.testBit i = false :=
+              Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
+            rw [hfalse] at hbit; cases hbit
+          have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
+            bitsBelow_lt_of_testBit hi64 hbit
+          have hnePow : fr.mask.val ≠ 2 ^ i := ne_pow2_of_not_isPowerOfTwo (hfrMask ▸ (hb2Eq ▸ Bool.false_ne_true))
+          have hisSome := hsome i a ha
+          cases hfvI : frameValue R₀.s fr i with
+          | none => rw [hfvI] at hisSome; simp at hisSome
+          | some v =>
+            have hvRead := hfvReads i a ha v hfvI
+            have hfvI' : R₀.s.frame_values.val[fr.start.val + bitsBelow fr.mask.val i]? = some v := by
+              unfold frameValue at hfvI; simp only [hnePow, ↓reduceIte] at hfvI; exact hfvI
+            have hgetS : s.frame_values.val[i2.val + bitsBelow en.presence.val i]? = some v := by
+              rw [hfv, hi2Eq, hfrMask]; exact hfvI'
+            have hmem1 := hcov1 (hi2Eq ▸ hfrStart ▸ sparse_word_lt_mask hne hdense)
+              (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+            exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
+        · rw [List.getElem?_append_right (Nat.le_of_not_lt hi)] at ha
+          obtain ⟨v, hv, hmem⟩ := hcov2 (i - cells.length) a ha
+          exact ⟨v, hv, List.mem_append_right _ hmem⟩
   | _ => trivial
 
-private theorem push_env_values_loop0_spec {R₀ : Rd} {self : nbe.View}
-    {t : term.Terms} {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known}
-    (henvs : s.envs = R₀.s.envs) (hfv : s.frame_values = R₀.s.frame_values)
-    {e1 : nbe.EnvId} {σ : CEnv} (hrep : EnvRep R₀ e1 σ)
+private theorem push_env_values_loop0_spec {R₀ : Rd} {vw : nbe.View} {e1 : nbe.EnvId} {σ : CEnv}
     {todo todo' : alloc.vec.Vec (nbe.V × Bool)}
-    (h : nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo') :
+    (henvs : vw.s.envs = R₀.s.envs) (hfv : vw.s.frame_values = R₀.s.frame_values)
+    (hrep : EnvRep R₀ e1 σ)
+    (h : nbe.View.push_env_values vw e1 todo = ok todo') :
     ∃ added, todo'.val = todo.val ++ added ∧
       (∀ x d, (x, d) ∈ added → d = false) ∧
       ∀ (i : Nat) (a : CVal), σ.cells[i]? = some (some a) →
-        ∃ v, ReadsVal R₀ v a ∧ (v, false) ∈ added :=
-  push_env_values_loop0_spec_aux henvs hfv hrep h
+        ∃ v, ReadsVal R₀ v a ∧ (v, false) ∈ added := by
+  unfold nbe.View.push_env_values at h
+  exact push_env_values_loop0_spec_aux henvs hfv hrep h
 
 private theorem push_spine_args_spec {R₀ : Rd} {vw : nbe.View} {sp : U32}
     {todo todo' : alloc.vec.Vec (nbe.V × Bool)}
@@ -989,9 +1101,9 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
       {o : Option Bool} {b1 : Bool} {mode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget}
       {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
       {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
-      {root : nbe.V} {res : Bool} {s' : nbe.Store},
+      {oFail : Option nbe.Failure} {root : nbe.V} {res : Bool} {s' : nbe.Store},
       nbe.Engine.closed_loop_loop self todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2
-        a b3 i4 v4 o1 b4 root = ok (res, s') →
+        a b3 i4 v4 o1 b4 oFail root = ok (res, s') →
       (∃ cl0, s = { en₀.s with closed := cl0 }) →
       ClosedListOK (EngineRd en₀) s.closed.val →
       PendingOK (EngineRd en₀) s.closed.val todo.val →
@@ -1000,7 +1112,7 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
           (∀ (u : nbe.V), s.closed.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
           (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true)))) := by
   partial_induct nbe.Engine.closed_loop_loop
-  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 root res s'
+  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 oFail root res s'
     h hsEq hclOK hpendOK
   obtain ⟨cl0, rfl⟩ := hsEq
   dsimp only at h
@@ -1480,17 +1592,12 @@ theorem Inv.of_closed {W G Δ} {en en' : nbe.Engine} {root : nbe.V} {b : Bool}
         simpa [alloc.vec.Vec.deref, cast_u32_usize_val] using Result.ok_injective ho
       exact hinv.extra.closed root hget
 
-theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Failure}
+theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :
     EnginePost W G Δ en en' G := by
   unfold nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, self1⟩, hhb, h⟩ := bind_eq_ok h
-  have h1 : EnginePost W G Δ en self1 G := by
-    unfold nbe.Engine.heartbeat at hhb
-    obtain ⟨⟨r0, b0⟩, _, hhb⟩ := bind_eq_ok hhb
-    obtain ⟨r1', _, hhb⟩ := bind_eq_ok hhb
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hhb)
-    exact hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+  have h1 : EnginePost W G Δ en self1 G := hinv.of_heartbeat hhb
   cases r1 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1502,12 +1609,14 @@ theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Resu
       exact h1
     · split at h
       · obtain ⟨d, _, h⟩ := bind_eq_ok h
-        obtain ⟨f, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨f, self2⟩, hf, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
+        have h1' : EnginePost W G Δ en { self1 with aborted := true } G :=
+          h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
+        exact h1'.trans (EnginePost.of_fail h1'.inv hf)
       · obtain ⟨i, _, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
+        exact h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
 
 theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bool}
     (hinv : Inv W G Δ en) (h : nbe.Engine.impl.string_expansion_supported en = ok (b, en')) :
@@ -1529,9 +1638,9 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
         (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
         (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol) := fun hb =>
       hinv.world.stringSchemaSupported (hb ▸ hsup) W (.refl W)
-    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
+    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
     exact
-      { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+      { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         levels := hinv.levels
         clearable := hinv.clearable
         localEvalClearable := hinv.localEvalClearable
@@ -1552,7 +1661,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
 /-- A successful string type lookup supplies the schema for every string cell in the world.
 The support test uses `Inv.extra.strSupported` on a cached true result and
 `WorldMatches.stringSchemaSupported` when it computes the result. A new engine starts with an empty flag. -/
-theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result nbe.V nbe.Failure}
+theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.string_type en = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
@@ -1565,22 +1674,24 @@ theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result 
   obtain ⟨frame, schema⟩ := Inv.of_string_expansion_supported hinv htest
   cases supported with
   | false =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact ⟨G, frame, (by receipt)⟩
+    obtain ⟨⟨f, self2⟩, hf, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, frame.trans (EnginePost.of_fail_str frame.inv hf), (by receipt)⟩
   | true =>
-    obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-    obtain ⟨nameResult, hr, h⟩ := bind_eq_ok h
+    obtain ⟨⟨nameResult, self2⟩, hr, h⟩ := bind_eq_ok h
+    obtain ⟨hpKnown, hKnownOk⟩ := frame.inv.of_known hr
     cases nameResult with
     | Err err =>
-      cases Result.ok_injective h
-      exact ⟨G, frame, (by receipt)⟩
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, frame.trans hpKnown, (by receipt)⟩
     | Ok n =>
+      have hself2Eq : self2 = tested := hKnownOk n rfl
+      subst self2
       simp only [lift, bind_ok] at h
       obtain ⟨⟨v, built⟩, hnamed, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have known : W.Known W.known.string n :=
-        frame.inv.world.known ▸ frame.inv.world.knownDecl vw tested.known.string _ n hvw (by simp) hr
+        frame.inv.world.known ▸ frame.inv.world.knownDecl tested.known.string _ n tested (by simp) hr
       obtain ⟨G', cls, post, fits, read, origin⟩ := Inv.of_named_empty frame.inv
         (by simp [Array.to_slice, Std.Array.empty]) hnamed
       exact ⟨G', frame.trans post, n, _, known, ⟨cls, fits, rfl⟩, read,
@@ -1589,9 +1700,9 @@ theorem string_type_step {W G Δ} {en en' : nbe.Engine} {r : core.result.Result 
 #print axioms string_type_step
 
 theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Failure}
+    {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.string_parts en = ok (r, en')) :
-    en' = en ∧
+    EnginePost W G Δ en en' G ∧ (∀ x, r = .Ok x → en' = en) ∧
       match r with
       | .Err f => FailureIn W G Δ en' f
       | .Ok (ch, ni, co, cn, ol) =>
@@ -1599,47 +1710,59 @@ theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
         W.Known W.known.list_cons co ∧ W.Known W.known.char_of_nat cn ∧
         W.Known W.known.string_of_list ol := by
   unfold nbe.Engine.string_parts at h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r0, self1⟩, hr0, h⟩ := bind_eq_ok h
+  obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
   cases r0 with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, (by receipt)⟩
+    exact ⟨hp0, (fun _ hc => by cases hc), (by receipt)⟩
   | Ok ch =>
-    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
-    simp only [hv1, bind_ok] at h
-    obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+    have hself1 : self1 = en := hok0 ch rfl
+    subst self1
+    obtain ⟨⟨r1, self2⟩, hr1, h⟩ := bind_eq_ok h
+    obtain ⟨hp1, hok1⟩ := hinv.of_known hr1
     cases r1 with
     | Err e =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, (by receipt)⟩
+      exact ⟨hp1, (fun _ hc => by cases hc), (by receipt)⟩
     | Ok ni =>
-      obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+      have hself2 : self2 = en := hok1 ni rfl
+      subst self2
+      obtain ⟨⟨r2, self3⟩, hr2, h⟩ := bind_eq_ok h
+      obtain ⟨hp2, hok2⟩ := hinv.of_known hr2
       cases r2 with
       | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, (by receipt)⟩
+        exact ⟨hp2, (fun _ hc => by cases hc), (by receipt)⟩
       | Ok co =>
-        obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
+        have hself3 : self3 = en := hok2 co rfl
+        subst self3
+        obtain ⟨⟨r3, self4⟩, hr3, h⟩ := bind_eq_ok h
+        obtain ⟨hp3, hok3⟩ := hinv.of_known hr3
         cases r3 with
         | Err e =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨rfl, (by receipt)⟩
+          exact ⟨hp3, (fun _ hc => by cases hc), (by receipt)⟩
         | Ok cn =>
-          obtain ⟨r4, hr4, h⟩ := bind_eq_ok h
+          have hself4 : self4 = en := hok3 cn rfl
+          subst self4
+          obtain ⟨⟨r4, self5⟩, hr4, h⟩ := bind_eq_ok h
+          obtain ⟨hp4, hok4⟩ := hinv.of_known hr4
           cases r4 with
           | Err e =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨rfl, (by receipt)⟩
+            exact ⟨hp4, (fun _ hc => by cases hc), (by receipt)⟩
           | Ok ol =>
+            have hself5 : self5 = en := hok4 ol rfl
+            subst self5
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hkn := hinv.world.known
-            refine ⟨rfl,
-              hkn ▸ hinv.world.knownDecl v en.known.char_ _ ch hv (by simp) hr0,
-              hkn ▸ hinv.world.knownDecl v1 en.known.list_nil _ ni hv1 (by simp) hr1,
-              hkn ▸ hinv.world.knownDecl v1 en.known.list_cons _ co hv1 (by simp) hr2,
-              hkn ▸ hinv.world.knownDecl v1 en.known.char_of_nat _ cn hv1 (by simp) hr3,
-              hkn ▸ hinv.world.knownDecl v1 en.known.string_of_list _ ol hv1 (by simp) hr4⟩
+            exact ⟨EnginePost.refl hinv, (fun _ _ => rfl),
+              hkn ▸ hinv.world.knownDecl en.known.char_ _ ch en (by simp) hr0,
+              hkn ▸ hinv.world.knownDecl en.known.list_nil _ ni en (by simp) hr1,
+              hkn ▸ hinv.world.knownDecl en.known.list_cons _ co en (by simp) hr2,
+              hkn ▸ hinv.world.knownDecl en.known.char_of_nat _ cn en (by simp) hr3,
+              hkn ▸ hinv.world.knownDecl en.known.string_of_list _ ol en (by simp) hr4⟩
 
 theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe.List} {us : List Lvl}
     (hinv : Inv W G Δ en)
@@ -1684,14 +1807,14 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
       (hinv.cache.substRoots_mono hx (.refl _ _) (by rw [heq]))
       (by rw [heq])
       (hinv.cache.keyEnv.mono_same hx (.refl _ _)
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
+        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
       (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
   refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
     ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h0 => hx.lvl h0⟩⟩
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        (by rw [heq]) (by rw [heq]) (by rw [heq])
+        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       levels := by rw [heq]; exact hinv.levels
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -1735,157 +1858,6 @@ theorem Inv.of_named_one_zero {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slic
   have h0 : (EngineRd en).LvlReads 0#u32 Lvl.zero := LvlEval.zero_of_wf hinv.levels
   exact Inv.of_named hinv (hs ▸ List.Forall₂.cons h0 .nil) h
 
-/-! ### 4. `Rev Chars` UTF-8 Reverse Iteration Helpers -/
-
-/-- Canonical UTF-8 byte sequence (as Aeneas `U8` values) for a `List Char`. -/
-def charsBytes (cs : List Char) : List U8 :=
-  (String.ofList cs).toByteArray.toList.map
-    (fun b => U8.ofNatCore b.toNat (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega))
-
-/-- `iter` is a `Rev Chars` iterator whose remaining unconsumed prefix is `rem`. -/
-def RevCharsRem (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (rem : List Char) : Prop :=
-  iter.iter.iter.i = 0 ∧ iter.iter.iter.slice.val = charsBytes rem
-
-theorem rev_chars_init {text : String} {s7 : Str}
-    {c : core.str.iter.Chars} {iter : core.iter.adapters.rev.Rev core.str.iter.Chars}
-    (hs7 : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref text = ok s7)
-    (hc : core.str.Str.chars s7 = ok c)
-    (hi : core.iter.traits.iterator.Iterator.rev.trait_default
-      core.iter.traits.iterator.IteratorChars
-      core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar c = ok iter) :
-    RevCharsRem iter text.toList := by
-  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref StdModel.strOfString at hs7
-  dsimp only at hs7
-  split at hs7
-  · cases Result.ok_injective hs7
-    unfold core.str.Str.chars at hc
-    cases Result.ok_injective hc
-    unfold core.iter.traits.iterator.Iterator.rev.trait_default at hi
-    cases Result.ok_injective hi
-    refine ⟨rfl, ?_⟩
-    simp only [charsBytes, Slice.from_val, String.ofList_toList]
-  · simp at hs7
-
-private theorem map_uint8_ofNat_u8_ofNatCore (bs : List UInt8) :
-    (bs.map (fun b => U8.ofNatCore b.toNat (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega))).map
-      (fun b => UInt8.ofNat b.val) = bs := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    simp only [List.map_cons, ih]
-    congr 1
-    apply UInt8.eq_of_toBitVec_eq
-    simp [UInt8.ofNat]
-
-private theorem byteArray_toList_loop_eq_c1 (b : ByteArray) (i : Nat) (acc : List UInt8) :
-    ByteArray.toList.loop b i acc = acc.reverse ++ b.data.toList.drop i := by
-  rw [ByteArray.toList.loop.eq_1]
-  by_cases hi : i < b.size
-  · simp only [hi, ↓reduceIte]
-    have ih := byteArray_toList_loop_eq_c1 b (i + 1) (b.get! i :: acc)
-    rw [ih]
-    have hlt : i < b.data.toList.length := by rw [Array.length_toList]; exact hi
-    have hget : b.get! i = b.data.toList[i] := by
-      change b.data[i]! = b.data.toList[i]
-      rw [getElem!_pos b.data i hi, Array.getElem_toList]
-    rw [hget, List.reverse_cons, List.append_assoc, List.singleton_append,
-      ← List.cons_getElem_drop_succ (h := hlt)]
-  · simp only [hi, ↓reduceIte]
-    have hge : b.data.toList.length ≤ i := by rw [Array.length_toList]; exact Nat.le_of_not_lt hi
-    simp only [List.drop_eq_nil_of_le hge, List.append_nil]
-termination_by b.size - i
-
-private theorem byteArray_toList_eq_data_toList_c1 (b : ByteArray) :
-    b.toList = b.data.toList := by
-  simpa [ByteArray.toList] using byteArray_toList_loop_eq_c1 b 0 []
-
-private theorem byteArray_toList_append (a b : ByteArray) :
-    (a ++ b).toList = a.toList ++ b.toList := by
-  rw [byteArray_toList_eq_data_toList_c1, byteArray_toList_eq_data_toList_c1,
-    byteArray_toList_eq_data_toList_c1]
-  rw [ByteArray.data_append, Array.toList_append]
-
-private theorem charsBytes_append (xs ys : List Char) :
-    charsBytes (xs ++ ys) = charsBytes xs ++ charsBytes ys := by
-  simp only [charsBytes, ← List.map_append]
-  congr 1
-  have hstr : String.ofList (xs ++ ys) = String.ofList xs ++ String.ofList ys := by
-    simp [String.ofList_append]
-  rw [hstr, String.toByteArray_append, byteArray_toList_append]
-
-private theorem charsBytes_singleton_length (c : Char) :
-    (charsBytes [c]).length = c.utf8Size := by
-  simp only [charsBytes, List.length_map, ByteArray.length_toList, String.size_toByteArray]
-  have hsing : String.ofList [c] = "".push c := rfl
-  rw [hsing, String.utf8ByteSize_push, String.utf8ByteSize_empty, Nat.zero_add]
-
-theorem rev_chars_next_spec {iter iter1 : core.iter.adapters.rev.Rev core.str.iter.Chars}
-    {rem : List Char} {o : Option Char}
-    (hrem : RevCharsRem iter rem)
-    (h : core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
-      core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar iter = ok (o, iter1)) :
-    match o with
-    | none => rem = []
-    | some c => ∃ init, rem = init ++ [c] ∧ RevCharsRem iter1 init := by
-  rcases iter with ⟨⟨⟨sl, i0⟩⟩⟩
-  obtain ⟨hi0, hslice⟩ := hrem
-  simp only at hi0 hslice
-  subst hi0
-  unfold core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next at h
-  unfold core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar at h
-  dsimp only at h
-  obtain ⟨⟨o0, c1⟩, hnb, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar.next_back at hnb
-  dsimp only at hnb
-  cases hrev : rem.reverse with
-  | nil =>
-    have hnil : rem = [] := List.reverse_eq_nil_iff.mp hrev
-    subst hnil
-    have hlen0 : ¬ (0 < sl.val.length) := by rw [hslice]; simp [charsBytes]
-    rw [ite_eq_right hlen0] at hnb
-    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hnb)
-    rfl
-  | cons c initRev =>
-    have hremEq : rem = initRev.reverse ++ [c] := by
-      have := congrArg List.reverse hrev
-      simpa [List.reverse_cons] using this
-    have hslEq : sl.val = charsBytes initRev.reverse ++ charsBytes [c] := by
-      rw [hslice, hremEq, charsBytes_append]
-    have hcPos : 0 < c.utf8Size := Char.utf8Size_pos c
-    have hlenPos : 0 < sl.val.length := by
-      rw [hslEq, List.length_append, charsBytes_singleton_length]; omega
-    rw [ite_eq_left hlenPos] at hnb
-    obtain ⟨text, htext, hnb⟩ := bind_eq_ok hnb
-    have htextEq : text = String.ofList (initRev.reverse ++ [c]) := by
-      unfold StdModel.stringOfStr at htext
-      have hdrop : sl.val.drop 0 = charsBytes (initRev.reverse ++ [c]) := by
-        rw [List.drop_zero, hslEq, ← charsBytes_append]
-      have hba : ByteArray.mk ((List.map (fun b => UInt8.ofNat b.val)
-          (charsBytes (initRev.reverse ++ [c]))).toArray) =
-          (String.ofList (initRev.reverse ++ [c])).toByteArray := by
-        unfold charsBytes
-        rw [map_uint8_ofNat_u8_ofNatCore, byteArray_toList_eq_data_toList_c1, Array.toArray_toList]
-      have hutf8 : String.fromUTF8? (String.ofList (initRev.reverse ++ [c])).toByteArray =
-          some (String.ofList (initRev.reverse ++ [c])) := by
-        rw [String.fromUTF8?, dite_eq_left_of_eq_true (eq_true (String.ofList (initRev.reverse ++ [c])).isValidUTF8)]
-        rfl
-      simp only [Slice.from_val, hdrop, hba, hutf8] at htext
-      exact (Result.ok_injective htext).symm
-    rw [htextEq, String.toList_ofList, List.getLast?_concat] at hnb
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
-    refine ⟨initRev.reverse, hremEq, rfl, ?_⟩
-    simp only [Slice.from_val, hslEq, List.length_append,
-      charsBytes_singleton_length, Nat.add_sub_cancel, List.take_left]
-
-theorem cast_fromChar_u32_val (c : Char) :
-    (UScalar.cast_fromChar .U32 c).val = c.toNat := by
-  unfold UScalar.cast_fromChar
-  change (BitVec.ofNat 32 c.toNat).toNat = c.toNat
-  rw [BitVec.toNat_ofNat]
-  have hlt : c.toNat < 2 ^ 32 := by have := c.val.toBitVec.isLt; exact this
-  exact Nat.mod_eq_of_lt hlt
-
 /-! ### 5. `Derives` / `Evidence` WHNF + `asNat` Composition Helpers -/
 
 theorem Derives.whnf_trans {W Δ v1 v2 v3}
@@ -1917,18 +1889,24 @@ theorem Evidence.asNat_of_whnf {W L o v1 v2 k}
 
 /-! ### 6. `native_count` and `verified_shift.shift_right` Arithmetic Soundness -/
 
-theorem native_count_spec {n : num_bigint.biguint.BigUint} {op : Str} {u : U32}
-    (h : nbe.native_count n op = ok (.Ok u)) : u.val = n.val := by
-  unfold nbe.native_count at h
+theorem native_count_spec {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {op : Str} {u : U32}
+    (h : nbe.Engine.native_count en n op = ok (.Ok u, en')) : en' = en ∧ u.val = n.val := by
+  unfold nbe.Engine.native_count at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  unfold core.option.Option.ok_or_else at h
   cases o with
   | none =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
   | some u0 =>
-    cases Result.ok_injective h
-    exact num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u32_value n u ho
+    obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases h1
+    exact ⟨rfl, num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u32_value n u ho⟩
 
 private theorem digitsValue_set_tail (ds : List U32) (i : Nat) (x : U32) (hlt : i < ds.length) :
     num_bigint.biguint.BigUint.digitsValue ((ds.set i x).drop i) =

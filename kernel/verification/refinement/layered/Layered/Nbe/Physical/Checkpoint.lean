@@ -314,7 +314,7 @@ theorem table_match_capacity_spec {T : Type} {C : core.marker.Copy T} {D : core.
 
 private theorem pruned_cache_clear_spec {pc pc' : nbe.PrunedCache}
     (h : nbe.PrunedCache.clear pc = ok pc') :
-    ∀ sl ∈ pc'.slots.val, sl.env = nbe.ROOT := by
+    ∀ sl ∈ pc'.slots.val, sl.env = nbe.ROOT ∧ sl.pruned = nbe.ROOT := by
   unfold nbe.PrunedCache.clear at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   unfold alloc.vec.Vec.is_empty at hb
@@ -341,7 +341,7 @@ private theorem pruned_cache_clear_spec {pc pc' : nbe.PrunedCache}
     simp only [vec_mk_val] at hmem
     have heq := (List.mem_replicate.mp (hfill.2 ▸ hmem)).2
     subst heq
-    apply UScalar.eq_of_val_eq; unfold nbe.ROOT core.default.DefaultU32.default; rfl
+    refine ⟨?_, ?_⟩ <;> (apply UScalar.eq_of_val_eq; unfold nbe.ROOT core.default.DefaultU32.default; rfl)
 
 /-! ### 4. `ReductionCheckpoint.restore` Specification (`scoped_whnf` Rollback) -/
 
@@ -754,7 +754,9 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (fun _ _ h => hcpExVars ▸ h)
           (fun f hf => hcpFids ▸ heiFidsSub f hf)
           (fun _ _ h => .inl h)
-          (fun sl hmem hne => absurd (pruned_cache_clear_spec hpc sl hmem) hne)
+          (fun sl hmem hne => by
+            obtain ⟨h1, h2⟩ := pruned_cache_clear_spec hpc sl hmem
+            exact hne.elim (absurd h1) (absurd h2))
           (fun _ _ _ h => hcpSpEnvs ▸ h)
           (fun _ _ h => hcpSpKeys ▸ h)
         levelEqs := fun a' b' r' hlk => by
