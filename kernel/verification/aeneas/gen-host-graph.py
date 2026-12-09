@@ -37,7 +37,9 @@ REFUSED = {
     "std.sync.once_lock.OnceLock.take",
     "std.sync.poison.mutex.Mutex.new",
     "std.sync.poison.mutex.Mutex.lock",
+    "core.mem.size_of_val",
     "nbe.Store.size",
+    "snapshot.pages.decoded_bytes",
     "storage.page_cache.unlock",
 }
 
@@ -95,15 +97,14 @@ LAYOUT = {"core.mem.size_of", "core.mem.size_of_val"}
 CAPACITY = {"alloc.vec.Vec.capacity", "std.collections.hash.map.HashMap.capacity"}
 
 
-def check_site_functions(bodies):
-    """`Store::size` is one site: its body reaches capacity and layout reads and pure code only, and
-    `parse::check_one` is its only reader. `page_cache::unlock` is the drop of its guard."""
+def pure_closure(bodies, roots, allowed, methods, label):
+    """The functions `roots` reach (trait dictionaries are passed, not followed): each names no host boundary and no
+    refused or opaque symbol outside `allowed`, and calls no dictionary method outside `methods`."""
     graph = callees(bodies)
     _, linked = linked_declarations()
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
-    # Trait dictionaries are passed, not called; a call into one is a method on a dictionary parameter, refused below.
     dictionary = {name for name, body in bodies.items() if body.partition(":=")[2].lstrip().startswith("{")}
-    closure, stack = set(), ["nbe.Store.size"]
+    closure, stack = set(), list(roots)
     while stack:
         name = stack.pop()
         if name in closure or name in dictionary:
@@ -112,16 +113,42 @@ def check_site_functions(bodies):
         stack.extend(graph[name])
     for name in sorted(closure):
         body = bodies[name].partition(":=")[2]
-        if methods := re.findall(r"(?<![\w.])\w+Inst\d*\.\w+", body):
-            raise ValueError(f"Store::size calls the dictionary methods {methods} in {name}")
-        for symbol in set(token.findall(body)) - dictionary:
-            if symbol in BOUNDARIES or (symbol in REFUSED and symbol not in CAPACITY):
-                raise ValueError(f"Store::size reaches the site symbol {symbol} through {name}")
-            if linked.get(symbol, ("",))[0] == "axiom" and symbol not in LAYOUT:
-                raise ValueError(f"Store::size reaches the opaque symbol {symbol} through {name}")
+        if called := [m for m in re.findall(r"(?<![\w.])\w+Inst\d*\.(\w+)", body) if m not in methods]:
+            raise ValueError(f"{label} calls the dictionary methods {called} in {name}")
+        for symbol in set(token.findall(body)) - dictionary - allowed - set(roots):
+            if symbol in BOUNDARIES or symbol in REFUSED:
+                raise ValueError(f"{label} reaches the site symbol {symbol} through {name}")
+            if linked.get(symbol, ("",))[0] == "axiom":
+                raise ValueError(f"{label} reaches the opaque symbol {symbol} through {name}")
+    return graph
+
+
+def check_site_functions(bodies):
+    """The whole-function sites read only what their replies are allowed to depend on, from their one reader:
+    `Store::size` (capacity and layout reads, read by `parse::check_one`) and `snapshot::pages::decoded_bytes`
+    (layout, `String::capacity` and `BigUint::bits`, through the page records' `decoded_bytes` from
+    `Cache::decode_page`). `page_cache::unlock` is the drop of its guard."""
+    graph = pure_closure(bodies, ["nbe.Store.size"], LAYOUT | CAPACITY, set(), "Store::size")
     readers = sorted(name for name, called in graph.items() if "nbe.Store.size" in called)
     if readers != ["parse.check_one"]:
         raise ValueError(f"Store::size has readers besides parse::check_one: {readers}")
+
+    footprints = sorted(n for n in bodies if n.endswith("Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes")
+                        or n == "snapshot.pages.Footprint.indirect_bytes.default")
+    pure_closure(bodies, ["snapshot.pages.decoded_bytes", *footprints],
+                 LAYOUT | {"alloc.string.String.capacity", "num_bigint.biguint.BigUint.bits"},
+                 {"indirect_bytes"}, "decoded_bytes")
+    wrappers = sorted(name for name, called in graph.items() if "snapshot.pages.decoded_bytes" in called)
+    for name in wrappers:
+        body = " ".join(bodies[name].partition(":=")[2].split())
+        if not name.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes") or not re.fullmatch(
+                r"do snapshot\.pages\.decoded_bytes (?:[\w.]+|\([\w. ]+\)) page", body):
+            raise ValueError(f"{name} is not a page record's delegation to decoded_bytes: {body}")
+    record_calls = sorted(name for name, body in bodies.items()
+                          if re.search(r"(?<![\w.])\w+Inst\d*\.decoded_bytes(?![\w.])", body.partition(":=")[2]))
+    if record_calls != ["storage.page_cache.Cache.decode_page"]:
+        raise ValueError(f"PageRecord::decoded_bytes has callers besides Cache::decode_page: {record_calls}")
+
     unlock = " ".join(bodies["storage.page_cache.unlock"].partition(":=")[2].split())
     if unlock != "do core.mem.drop guard" or "(guard : std.sync.poison.mutex.MutexGuard" not in bodies["storage.page_cache.unlock"]:
         raise ValueError(f"page_cache::unlock is not the drop of its guard: {unlock}")
@@ -488,6 +515,63 @@ def {label} (checkOne : body_impl% for parse.check_one) :
             impl = label + " checkOne"
 
 
+
+def page_record_kinds(bodies):
+    """The page record element types of the image, imageless ones included: each `PageRecord` impl's constructor
+    name, element type and dictionary, read from its `decoded_bytes`."""
+    kinds = []
+    suffix = ".Insts.Leap_kernelStoragePageRecord.decoded_bytes"
+    for name in sorted(n for n in bodies if n.endswith(suffix)):
+        prefix = name.removesuffix(".decoded_bytes")
+        element = re.search(r"\(\w+ : Slice (.+?)\) :\s*Result", " ".join(bodies[name].split()))
+        if not element:
+            raise ValueError(f"{name}: no page argument")
+        kinds.append((prefix.removesuffix(".Insts.Leap_kernelStoragePageRecord").rsplit(".", 1)[-1], element[1], prefix))
+    if not kinds:
+        raise ValueError("no PageRecord implementation in the image")
+    if len({ctor for ctor, _, _ in kinds}) != len(kinds):
+        raise ValueError(f"page record kinds share a name: {[ctor for ctor, _, _ in kinds]}")
+    return kinds
+
+
+def kind_definitions(bodies):
+    """The page record kinds of the image, the two once-cell levels of the page cache and the mutex kinds."""
+    kinds = page_record_kinds(bodies)
+    lines = ["inductive PageRecordKind where"]
+    lines += [f"  | {ctor}" for ctor, _, _ in kinds]
+    lines += ["", "abbrev PageRecordKind.Elem : PageRecordKind → Type"]
+    lines += [f"  | .{ctor} => {element}" for ctor, element, _ in kinds]
+    lines += ["", "def PageRecordKind.record : (k : PageRecordKind) → storage.PageRecord k.Elem"]
+    lines += [f"  | .{ctor} => {prefix}" for ctor, _, prefix in kinds]
+    lines += ["""
+/-- The page cache's two once-cell levels: a super-block of page slots, and a decoded page. -/
+inductive OnceLockLevel where
+  | super | page
+
+abbrev OnceLockLevel.Value (k : PageRecordKind) : OnceLockLevel → Type
+  | .super => Slice (std.sync.once_lock.OnceLock (Slice k.Elem))
+  | .page => Slice k.Elem
+
+/-- The initializer closure `Cache::get` passes at each level. -/
+abbrev OnceLockLevel.Closure (k : PageRecordKind) : OnceLockLevel → Type
+  | .super => storage.page_cache.Cache.get.closure k.Elem
+  | .page => storage.page_cache.Cache.get.closure_1 k.Elem
+
+def OnceLockLevel.init (k : PageRecordKind) :
+    (l : OnceLockLevel) → core.ops.function.FnOnce (l.Closure k) Unit (l.Value k)
+  | .super => storage.page_cache.Cache.get.closure.Insts.CoreOpsFunctionFnOnceTupleBoxSliceOnceLockBoxSlice k.record
+  | .page => storage.page_cache.Cache.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleBoxSlice k.record
+
+/-- A page cache's resident ledger, or a claim queue of the worker dispatch. -/
+inductive MutexKind where
+  | residents (k : PageRecordKind)
+  | claimQueue
+
+abbrev MutexKind.Value : MutexKind → Type
+  | .residents k => storage.page_cache.Residents k.Elem
+  | .claimQueue => Std.Usize × Std.Usize"""]
+    return "\n".join(lines)
+
 def emit_instructions(bodies, sites):
     signatures = dict(parse_template_decls(GEN / "FunsExternal_Template.lean")[0])
     types = (GEN / "Types.lean").read_text()
@@ -550,6 +634,51 @@ def emit_instructions(bodies, sites):
     replies.append("  | .pass_check_check_declaration_loop => limits.CancelToken")
     calls.append("  | .pass_check_check_declaration_loop, token => ok token")
 
+    # Capacity reads on the term store's hint maps and caches, and the two whole-function sites.
+    fx = "rustc_hash.FxBuildHasher alloc.alloc.Global"
+    for tag, key in (("hintTailCapacity", "Std.U32"), ("cacheCapacity", "Std.U128")):
+        ctors.append(f"  | {tag}")
+        args.append(f"  | .{tag} => std.collections.hash.map.HashMap {key} Std.U32 {fx}")
+        replies.append(f"  | .{tag} => Std.Usize")
+        calls.append(f"  | .{tag}, m => std.collections.hash.map.HashMap.capacity m")
+    ctors.append("  | storeSize")
+    args.append("  | .storeSize => nbe.Store")
+    replies.append("  | .storeSize => Std.Usize")
+    calls.append("  | .storeSize, s => nbe.Store.size s")
+    ctors.append("  | decodedBytes (k : PageRecordKind)")
+    args.append("  | .decodedBytes k => Slice k.Elem")
+    replies.append("  | .decodedBytes _ => Std.Usize")
+    calls.append("  | .decodedBytes k, page => k.record.decoded_bytes page")
+
+    # The std synchronization cells of the page cache and the claim queues (host-interface.md, the generic rows).
+    once = "std.sync.once_lock.OnceLock"
+    mutex = "std.sync.poison.mutex"
+    for ctor, arg, reply, call in (
+        ("onceLockNew (k : PageRecordKind) (l : OnceLockLevel)", ".onceLockNew k l => Unit",
+         f".onceLockNew k l => {once} (l.Value k)", f".onceLockNew k l, () => {once}.new (l.Value k)"),
+        ("onceLockGetOrInit (k : PageRecordKind) (l : OnceLockLevel)",
+         f".onceLockGetOrInit k l => {once} (l.Value k) × l.Closure k", ".onceLockGetOrInit k l => l.Value k",
+         f".onceLockGetOrInit k l, (c, f) => {once}.get_or_init (l.init k) c f"),
+        ("onceLockGetMut (k : PageRecordKind)", f".onceLockGetMut k => {once} (OnceLockLevel.super.Value k)",
+         f".onceLockGetMut k => Option (OnceLockLevel.super.Value k) × "
+         f"(Option (OnceLockLevel.super.Value k) → {once} (OnceLockLevel.super.Value k))",
+         f".onceLockGetMut _, c => {once}.get_mut c"),
+        ("onceLockTake (k : PageRecordKind)", f".onceLockTake k => {once} (OnceLockLevel.page.Value k)",
+         f".onceLockTake k => Option (OnceLockLevel.page.Value k) × {once} (OnceLockLevel.page.Value k)",
+         f".onceLockTake _, c => {once}.take c"),
+        ("mutexNew (m : MutexKind)", ".mutexNew m => m.Value", f".mutexNew m => {mutex}.Mutex m.Value",
+         f".mutexNew _, v => {mutex}.Mutex.new v"),
+        ("mutexLock (m : MutexKind)", f".mutexLock m => {mutex}.Mutex m.Value",
+         f".mutexLock m => core.result.Result ({mutex}.MutexGuard m.Value) "
+         f"(std.sync.poison.PoisonError ({mutex}.MutexGuard m.Value))", f".mutexLock _, m => {mutex}.Mutex.lock m"),
+        ("mutexUnlock (k : PageRecordKind)", f".mutexUnlock k => {mutex}.MutexGuard (storage.page_cache.Residents k.Elem)",
+         ".mutexUnlock _ => Unit", ".mutexUnlock _, g => storage.page_cache.unlock g"),
+    ):
+        ctors.append("  | " + ctor)
+        args.append("  | " + arg)
+        replies.append("  | " + reply)
+        calls.append("  | " + call)
+
     print("""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
 module
 
@@ -578,7 +707,9 @@ abbrev catchInstruction {S O R F : Type} (_ : core.ops.function.FnOnce F (S × O
   ⟨core.ops.function.FnOnce F (S × O) (R × O) × S × O × F, core.result.Result R Unit × O,
    fun (inst, s, o, f) => parse.catch_worker inst s o f⟩
 
-inductive Site where""")
+{kinds}
+
+inductive Site where""".replace("{kinds}", kind_definitions(bodies)))
     print("\n".join(ctors))
     for name, body in (("Arg", args), ("Reply", replies)):
         print(f"\ndef {name} : Site → Type\n" + "\n".join(body))
