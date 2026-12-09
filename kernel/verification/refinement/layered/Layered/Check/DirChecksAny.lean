@@ -378,4 +378,269 @@ theorem encode_dir_checks_fresh {input : parse.Input} {bootstrap : Slice U8} {so
   · rw [show DISPLAY_TABLE = 16 from rfl, show NAMES = 8 from rfl, cDT, cS, ← hdh]; exact hcapD
 
 
+/-! ### Extending sections -/
+
+/-- The bytes `Image::section_bytes` returns of a loaded base image: `count × width` of them. -/
+theorem base_section_len {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
+    (hl : Loaded all d img) {id : Usize} (h1 : 1 ≤ id.val) (h20 : id.val ≤ sectionCount) {s : Slice U8}
+    (h : flat.Image.section_bytes img id = Result.ok s) :
+    s.val.length = d.countOf id.val * widths.getD (id.val - 1) 0 := by
+  obtain ⟨mapped, f, hobs, hd, himg⟩ := hl
+  have hsp := section_bytes_spec mapped all hobs hd himg id h1 h20
+  rw [h, WP.spec_ok] at hsp
+  have hle := rangeOf_le hd h1 h20
+  rw [bytesOf_size] at hle
+  rw [hsp]
+  simp only [Directory.lo, Directory.hi, Directory.rangeOf, List.getD_eq_getElem?_getD] at hle ⊢
+  simp [List.slice]; omega
+
+/-- `Image::records` of a loaded base image: the section's record count. -/
+theorem base_records {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
+    (hl : Loaded all d img) {id : Usize} (h1 : 1 ≤ id.val) (h20 : id.val ≤ sectionCount) {n : Usize}
+    (h : flat.Image.records img id = Result.ok n) : n.val = d.countOf id.val := by
+  obtain ⟨mapped, f, hobs, hd, himg⟩ := hl
+  have hsp := records_spec mapped all hobs hd himg id h1 h20
+  rw [h, WP.spec_ok] at hsp
+  exact hsp
+
+/-- `write_extra` extending a loaded base image: the base section, then eight bytes per record
+past it, so eight bytes per record in all. -/
+theorem write_extra_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.extra ≤ Usize.max) (hle : d.countOf EXTRA ≤ arenaLen inp.t.scope.extra)
+    {out out' : flat.writer.Writer W} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_extra wi si out inp (some img) = Result.ok (.Ok (), out')) :
+    ∃ n done' cur', scope_backend.Storage.extra_len inp.t.scope = Result.ok n ∧
+      WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.EXTRA.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.EXTRA.val - 1)).length =
+        (secView done cur (flat.EXTRA.val - 1)).length + 8 * n.val := by
+  unfold snapshot.encode.write_extra at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hst
+  obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+  obtain ⟨⟨r, out1⟩, hput, hst⟩ := bind_eq_ok hst
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hst
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    obtain ⟨start, hstart, hst⟩ := bind_eq_ok hst
+    cases Result.ok_injective hst
+    simp only at h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    rcases s2 with out2 | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide) hs1
+      have hst0 := base_records hl (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide) hstart
+      rw [sec_EXTRA_val] at hslen hst0
+      unfold scope_backend.Storage.extra_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, ho2, hn2⟩ := write_extra_loop_count hs _ _ _ _ _ hx1 hs2
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
+      have hw : widths.getD (2 - 1) 0 = 8 := by decide
+      have hle' : d.countOf 2 ≤ arenaLen inp.t.scope.extra := hle
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]
+      dsimp only
+      omega
+    · cases Result.ok_injective h
+      exact absurd rfl (write_extra_loop_frame hs _ _ _ hs2)
+
+/-- `write_level_args` extending a loaded base image: the base section, then 4 bytes per record past
+it, so 4 bytes per record in all. -/
+theorem write_level_args_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.level_args ≤ Usize.max) (hle : d.countOf LEVEL_ARGS ≤ arenaLen inp.t.scope.level_args)
+    {out out' : flat.writer.Writer W} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_level_args wi si out inp (some img) = Result.ok (.Ok (), out')) :
+    ∃ n done' cur', scope_backend.Storage.level_args_len inp.t.scope = Result.ok n ∧
+      WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.LEVEL_ARGS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.LEVEL_ARGS.val - 1)).length =
+        (secView done cur (flat.LEVEL_ARGS.val - 1)).length + 4 * n.val := by
+  unfold snapshot.encode.write_level_args at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hst
+  obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+  obtain ⟨⟨r, out1⟩, hput, hst⟩ := bind_eq_ok hst
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hst
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    obtain ⟨start, hstart, hst⟩ := bind_eq_ok hst
+    cases Result.ok_injective hst
+    simp only at h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    rcases s2 with out2 | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide) hs1
+      have hst0 := base_records hl (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide) hstart
+      rw [sec_LEVEL_ARGS_val] at hslen hst0
+      unfold scope_backend.Storage.level_args_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, ho2, hn2⟩ := write_level_args_loop_count hs _ _ _ _ _ hx1 hs2
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
+      have hw : widths.getD (3 - 1) 0 = 4 := by decide
+      have hle' : d.countOf 3 ≤ arenaLen inp.t.scope.level_args := hle
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]
+      dsimp only
+      omega
+    · cases Result.ok_injective h
+      exact absurd rfl (write_level_args_loop_frame hs _ _ _ hs2)
+
+/-- `write_wide_masks` extending a loaded base image: the base section, then 8 bytes per record past
+it, so 8 bytes per record in all. -/
+theorem write_wide_masks_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.wide_masks ≤ Usize.max) (hle : d.countOf WIDE_MASKS ≤ arenaLen inp.t.scope.wide_masks)
+    {out out' : flat.writer.Writer W} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_wide_masks wi si out inp (some img) = Result.ok (.Ok (), out')) :
+    ∃ n done' cur', scope_backend.Storage.wide_masks_len inp.t.scope = Result.ok n ∧
+      WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.WIDE_MASKS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.WIDE_MASKS.val - 1)).length =
+        (secView done cur (flat.WIDE_MASKS.val - 1)).length + 8 * n.val := by
+  unfold snapshot.encode.write_wide_masks at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hst
+  obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+  obtain ⟨⟨r, out1⟩, hput, hst⟩ := bind_eq_ok hst
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hst
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    obtain ⟨start, hstart, hst⟩ := bind_eq_ok hst
+    cases Result.ok_injective hst
+    simp only at h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    rcases s2 with out2 | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide) hs1
+      have hst0 := base_records hl (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide) hstart
+      rw [sec_WIDE_MASKS_val] at hslen hst0
+      unfold scope_backend.Storage.wide_masks_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, ho2, hn2⟩ := write_wide_masks_loop_count hs _ _ _ _ _ hx1 hs2
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
+      have hw : widths.getD (4 - 1) 0 = 8 := by decide
+      have hle' : d.countOf 4 ≤ arenaLen inp.t.scope.wide_masks := hle
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]
+      dsimp only
+      omega
+    · cases Result.ok_injective h
+      exact absurd rfl (write_wide_masks_loop_frame hs _ _ _ hs2)
+
+/-- `write_nats` extending a loaded base image: the base section, then 12 bytes per record past
+it, so 12 bytes per record in all. -/
+theorem write_nats_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.nats ≤ Usize.max) (hle : d.countOf NATS ≤ arenaLen inp.t.scope.nats)
+    {out out' : flat.writer.Writer W} {pool pool' : snapshot.encode.Pools} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_nats wi si out inp (some img) pool = Result.ok (.Ok (), out', pool')) :
+    ∃ n done' cur', scope_backend.Storage.nats_len inp.t.scope = Result.ok n ∧
+      WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.NATS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.NATS.val - 1)).length =
+        (secView done cur (flat.NATS.val - 1)).length + 12 * n.val := by
+  unfold snapshot.encode.write_nats at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hst
+  obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+  obtain ⟨⟨r, out1⟩, hput, hst⟩ := bind_eq_ok hst
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hst
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    obtain ⟨start, hstart, hst⟩ := bind_eq_ok hst
+    cases Result.ok_injective hst
+    simp only at h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    rcases s2 with ⟨out2, pool2⟩ | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide) hs1
+      have hst0 := base_records hl (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide) hstart
+      rw [sec_NATS_val] at hslen hst0
+      unfold scope_backend.Storage.nats_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, ho2, hn2⟩ := write_nats_loop_count hs _ _ _ _ _ _ _ hx1 hs2
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
+      have hw : widths.getD (5 - 1) 0 = 12 := by decide
+      have hle' : d.countOf 5 ≤ arenaLen inp.t.scope.nats := hle
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]
+      dsimp only
+      omega
+    · cases Result.ok_injective h
+      exact absurd rfl (write_nats_loop_frame hs _ _ _ _ hs2)
+
+/-- `write_strs` extending a loaded base image: the base section, then 12 bytes per record past
+it, so 12 bytes per record in all. -/
+theorem write_strs_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.strs ≤ Usize.max) (hle : d.countOf STRS ≤ arenaLen inp.t.scope.strs)
+    {out out' : flat.writer.Writer W} {pool pool' : snapshot.encode.Pools} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_strs wi si out inp (some img) pool = Result.ok (.Ok (), out', pool')) :
+    ∃ n done' cur', scope_backend.Storage.strs_len inp.t.scope = Result.ok n ∧
+      WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.STRS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.STRS.val - 1)).length =
+        (secView done cur (flat.STRS.val - 1)).length + 12 * n.val := by
+  unfold snapshot.encode.write_strs at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hst
+  obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+  obtain ⟨⟨r, out1⟩, hput, hst⟩ := bind_eq_ok hst
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hst
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    obtain ⟨start, hstart, hst⟩ := bind_eq_ok hst
+    cases Result.ok_injective hst
+    simp only at h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    rcases s2 with ⟨out2, pool2⟩ | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide) hs1
+      have hst0 := base_records hl (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide) hstart
+      rw [sec_STRS_val] at hslen hst0
+      unfold scope_backend.Storage.strs_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, ho2, hn2⟩ := write_strs_loop_count hs _ _ _ _ _ _ _ hx1 hs2
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_⟩
+      have hw : widths.getD (6 - 1) 0 = 12 := by decide
+      have hle' : d.countOf 6 ≤ arenaLen inp.t.scope.strs := hle
+      rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]
+      dsimp only
+      omega
+    · cases Result.ok_injective h
+      exact absurd rfl (write_strs_loop_frame hs _ _ _ _ hs2)
+
 end Layered.Check
