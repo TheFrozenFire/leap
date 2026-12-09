@@ -2225,13 +2225,13 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         | some d =>
           have hmLt : m.val < arenaLen inp.env.names := hE.rowsNamed m d hr
           obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
-          have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp'.env.names (UScalar.cast .Usize m) =
-              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp.env.names (UScalar.cast .Usize m) := by
-            unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-            have hg0 : verified_arena.Arena.try_get inp.env.names (UScalar.cast .Usize m) =
+          have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize m) =
+              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize m) := by
+            unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+            have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize m) =
                 Result.ok (arenaCell inp.env.names (UScalar.cast .Usize m).val) := by
               rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
-            have hg1 : verified_arena.Arena.try_get inp'.env.names (UScalar.cast .Usize m) =
+            have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize m) =
                 Result.ok (arenaCell inp'.env.names (UScalar.cast .Usize m).val) := by
               rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
             unfold verified_arena.Arena.try_get at hg0 hg1
@@ -2251,7 +2251,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             have hs1' : (do
               let a ← env.Environment.impl.names inp.env
               let i ← lift (UScalar.cast .Usize m)
-              let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+              let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
               Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
               rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
             split
@@ -2331,13 +2331,13 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         | some d =>
           have hmLt : m.val < arenaLen inp.env.names := hE.rowsNamed m d hr
           obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
-          have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp'.env.names (UScalar.cast .Usize m) =
-              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp.env.names (UScalar.cast .Usize m) := by
-            unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-            have hg0 : verified_arena.Arena.try_get inp.env.names (UScalar.cast .Usize m) =
+          have hIdxEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize m) =
+              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize m) := by
+            unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+            have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize m) =
                 Result.ok (arenaCell inp.env.names (UScalar.cast .Usize m).val) := by
               rw [arena_try_get_eq_append _ hE.namesWF, arenaCell_eq_append hE.namesWF]
-            have hg1 : verified_arena.Arena.try_get inp'.env.names (UScalar.cast .Usize m) =
+            have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize m) =
                 Result.ok (arenaCell inp'.env.names (UScalar.cast .Usize m).val) := by
               rw [arena_try_get_eq_append _ hE'.namesWF, arenaCell_eq_append hE'.namesWF]
             unfold verified_arena.Arena.try_get at hg0 hg1
@@ -2357,7 +2357,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             have hs1' : (do
               let a ← env.Environment.impl.names inp.env
               let i ← lift (UScalar.cast .Usize m)
-              let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+              let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
               Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s1 := by
               rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs1
             split

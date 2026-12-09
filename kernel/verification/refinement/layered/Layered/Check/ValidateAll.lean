@@ -98,7 +98,7 @@ theorem reserved_shape_reserved {x : Str} (hx : x ∈ reservedTexts) :
 when it is safe. -/
 theorem validate_shape_safe {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {nm : alloc.sync.Arc Str} {p : Usize × builtins.Shape}
-    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
       (UScalar.cast .Usize d.name) = ok nm)
     (hs : builtins.reserved_shape nm = ok (some p))
     (h : builtins.validate t ev ctx d = ok (.Ok (), t')) :

@@ -15,7 +15,7 @@ rule out a literal occurrence in a field of an accepted constructor.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms Leap.Refinement.Fixpoint
-open Leap.EndStatement (arenaCell)
+open Leap.EndStatement (arenaCell termCell)
 open Layered.Terms Layered.Nbe
 
 namespace Layered.Check

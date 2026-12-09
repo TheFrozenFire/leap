@@ -54,22 +54,22 @@ private theorem worldExtends_staticWorld_dead
       (do
         let a ← env.Environment.impl.names ev₀
         let i ← lift (UScalar.cast .Usize n)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
         Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s →
       (do
         let a ← env.Environment.impl.names ev₁
         let i ← lift (UScalar.cast .Usize n)
-        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+        let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
         Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s := by
     intro n s h0
     simp only [env.Environment.impl.names, lift, bind_ok] at h0 ⊢
     obtain ⟨a1, ha1, h0⟩ := bind_eq_ok h0
     cases Result.ok_injective h0
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at ha1 ⊢
-    have hg0 : verified_arena.Arena.try_get ev₀.names (UScalar.cast .Usize n) =
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at ha1 ⊢
+    have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev₀.names (UScalar.cast .Usize n) =
         Result.ok (arenaCell ev₀.names (UScalar.cast .Usize n).val) := by
       rw [arena_try_get_eq_append _ hE₀.namesWF, arenaCell_eq_append hE₀.namesWF]
-    have hg1 : verified_arena.Arena.try_get ev₁.names (UScalar.cast .Usize n) =
+    have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev₁.names (UScalar.cast .Usize n) =
         Result.ok (arenaCell ev₁.names (UScalar.cast .Usize n).val) := by
       rw [arena_try_get_eq_append _ hE₁.namesWF, arenaCell_eq_append hE₁.namesWF]
     unfold verified_arena.Arena.try_get at hg0 hg1
@@ -156,13 +156,13 @@ theorem staticWorld_natOp_of_cell {t0 t1 : term.Terms} {ev0 ev1 : env.Environmen
     {kn0 kn1 : nbe.Known} {n : U32} (hwf0 : InMemoryArenaWF ev0.names) (hwf1 : InMemoryArenaWF ev1.names)
     (hcn : arenaCell ev1.names n.val = arenaCell ev0.names n.val) :
     (staticWorld t1 ev1 ctx1 kn1).natOp n = (staticWorld t0 ev0 ctx0 kn0).natOp n := by
-  have hIdxN : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev1.names (UScalar.cast .Usize n) =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev0.names (UScalar.cast .Usize n) := by
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-    have h1 : verified_arena.Arena.try_get ev1.names (UScalar.cast .Usize n) =
+  have hIdxN : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev0.names (UScalar.cast .Usize n) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+    have h1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev1.names (UScalar.cast .Usize n) =
         Result.ok (arenaCell ev1.names (UScalar.cast .Usize n).val) := by
       rw [arena_try_get_eq_append _ hwf1, arenaCell_eq_append hwf1]
-    have h2 : verified_arena.Arena.try_get ev0.names (UScalar.cast .Usize n) =
+    have h2 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev0.names (UScalar.cast .Usize n) =
         Result.ok (arenaCell ev0.names (UScalar.cast .Usize n).val) := by
       rw [arena_try_get_eq_append _ hwf0, arenaCell_eq_append hwf0]
     unfold verified_arena.Arena.try_get at h1 h2
@@ -174,14 +174,14 @@ theorem staticWorld_natOp_of_cell {t0 t1 : term.Terms} {ev0 ev1 : env.Environmen
         (do
           let a ← env.Environment.impl.names ev1
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧
         native.Op.of s = Result.ok (some op)) ↔
       (∃ op s,
         (do
           let a ← env.Environment.impl.names ev0
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧
         native.Op.of s = Result.ok (some op)) := by
     constructor <;> rintro ⟨op, s, hs, hnat⟩ <;> refine ⟨op, s, ?_, hnat⟩ <;>

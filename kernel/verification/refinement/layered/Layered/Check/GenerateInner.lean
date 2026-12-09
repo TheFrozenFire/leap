@@ -514,7 +514,7 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
 #print axioms declare_constructors_ok
 
 theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
-    (h : verified_arena.Arena.try_get a i = ok (some x)) : arenaCell a i.val = some x := by
+    (h : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = ok (some x)) : arenaCell a i.val = some x := by
   unfold arenaCell
   split
   · dsimp only
@@ -525,7 +525,7 @@ theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} 
           have : 0 < 2 ^ System.Platform.numBits := by positivity
           omega
         omega) = i := UScalar.eq_of_val_eq rfl
-    have h' : verified_arena.Arena.try_get a (Usize.ofNatCore i.val (by
+    have h' : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a (Usize.ofNatCore i.val (by
         have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
           simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
           have : 0 < 2 ^ System.Platform.numBits := by positivity

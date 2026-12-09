@@ -7,7 +7,7 @@ set_option autoImplicit false
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (BindingTable arenaCell)
+open Leap.EndStatement (BindingTable arenaCell termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check

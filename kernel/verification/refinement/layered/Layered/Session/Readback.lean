@@ -21,7 +21,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Nbe Layered.Nbe.Physical
-open Leap.EndStatement (arenaLen arenaCell)
+open Leap.EndStatement (arenaLen arenaCell termCell)
 
 namespace Layered.Session
 

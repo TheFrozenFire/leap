@@ -463,12 +463,12 @@ theorem get_with_tail_nil {T : Type} (b : storage.Base T) (i : Usize) {s : Slice
 
 /-- An arena of the layout reads its base below the base's length and its tail from there. -/
 theorem try_get_layout {T : Type} {a : verified_arena.Arena T} (hl : ArenaLayout a) (i : Usize) :
-    verified_arena.Arena.try_get a i =
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i =
       if i.val < a.base.len.val then storage.Base.get a.base i
       else Result.ok a.tail.val[i.val - a.base.len.val]? := by
   have hbl := hl.base.len
   have hbd := hl.bounded
-  unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+  unfold verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record storage.Base.get_with_tail
   simp only [lift, alloc.sync.Arc.deref, bind_ok, slice_get_val, alloc.vec.Vec.deref, Slice.from_val]
   cases hf : a.base.flat with
   | none =>
@@ -626,7 +626,7 @@ theorem freeze_cells {T : Type} {a a' : verified_arena.Arena T} (arc : ArcBaseGe
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     BaseLayout a'.base ∧
       (∀ fl, a'.base.flat = some fl → ∃ f, a.base.flat = some f ∧ fl.pages = f.pages) ∧
-      ∀ i, storage.Base.get a'.base i = verified_arena.Arena.try_get a i := by
+      ∀ i, storage.Base.get a'.base i = verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i := by
   unfold verified_arena.Arena.freeze at h
   simp only [alloc.vec.Vec.is_empty, bind_ok] at h
   by_cases he : a.tail.val.isEmpty = true
@@ -656,7 +656,7 @@ theorem seal_shared_cells {T : Type} {a a' : verified_arena.Arena T} {b1 : stora
     (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
     BaseLayout b1 ∧ CacheFamily b1 ∧
-      ∀ i x, verified_arena.Arena.try_get a i = Result.ok (some x) →
+      ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
         storage.Base.get b1 i = Result.ok (some x) := by
   unfold verified_arena.Arena.seal_shared at h
   split at h
@@ -743,7 +743,7 @@ theorem renew_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b) (hc : C
 /-- An arena built over a base reads the base. -/
 theorem from_base_get {T : Type} {b : storage.Base T} {a : verified_arena.Arena T}
     (h : verified_arena.Arena.from_base b = Result.ok a) (i : Usize) :
-    verified_arena.Arena.try_get a i = storage.Base.get b i := by
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = storage.Base.get b i := by
   unfold verified_arena.Arena.from_base at h
   simp only [lift, alloc.sync.Arc.new, bind_ok] at h
   cases Result.ok_injective h
@@ -753,7 +753,7 @@ theorem from_base_get {T : Type} {b : storage.Base T} {a : verified_arena.Arena 
 
 /-- A cell is a returning read at its index. -/
 theorem try_get_of_cell {T : Type} {a : verified_arena.Arena T} {n : Nat} {x : T}
-    (h : arenaCell a n = some x) : ∃ i : Usize, i.val = n ∧ verified_arena.Arena.try_get a i = Result.ok (some x) := by
+    (h : arenaCell a n = some x) : ∃ i : Usize, i.val = n ∧ verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) := by
   unfold arenaCell at h
   split at h
   · rename_i hn
@@ -769,9 +769,9 @@ theorem try_get_of_cell {T : Type} {a : verified_arena.Arena T} {n : Nat} {x : T
 
 /-- An arena index returns exactly the returning reads. -/
 theorem index_iff_try_get {T : Type} {a : verified_arena.Arena T} {i : Usize} {x : T} :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = Result.ok x ↔
-      verified_arena.Arena.try_get a i = Result.ok (some x) := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x ↔
+      verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
     verified_arena.Arena.try_get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   constructor
@@ -792,7 +792,7 @@ cache premise that the frozen and thawed copies of the arena read. -/
 structure BaseKeeps {T : Type} (a : verified_arena.Arena T) (b : storage.Base T) : Prop where
   layout : BaseLayout b
   cache : CacheFamily b
-  reads : ∀ i x, verified_arena.Arena.try_get a i = Result.ok (some x) →
+  reads : ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
     storage.Base.get b i = Result.ok (some x)
 
 theorem BaseKeeps.renew {T : Type} {a : verified_arena.Arena T} {b b' : storage.Base T}

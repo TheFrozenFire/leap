@@ -303,13 +303,11 @@ private theorem independent_loop_ok :
 open Classical in
 /-- The local index the closure of `independent` reads off a field handle. -/
 noncomputable def fieldIndex (t : term.Terms) (x : U32) : U32 :=
-  if h : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope (UScalar.cast .Usize x) =
-    ok (.Free i) then Classical.choose h else 0#u32
+  if h : ∃ i, termCell t.scope x.val = some (.Free i) then Classical.choose h else 0#u32
 
 private theorem fieldIndex_of {t : term.Terms} {x i : U32}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope (UScalar.cast .Usize x) =
-      ok (.Free i)) : fieldIndex t x = i := by
-  have hex : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope
+    (h : termCell t.scope x.val = some (.Free i)) : fieldIndex t x = i := by
+  have hex : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.scope
       (UScalar.cast .Usize x) = ok (.Free i) := ⟨i, h⟩
   unfold fieldIndex
   split

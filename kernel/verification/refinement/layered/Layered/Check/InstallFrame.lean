@@ -429,7 +429,7 @@ theorem reserved_shape_axiom_name {a1 : Str} {arity : Usize}
 private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
     (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
-      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
         (UScalar.cast .Usize d.name) = ok s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))

@@ -762,7 +762,7 @@ theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
       cases Result.ok_injective hi0
       obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
       have hc := arena_index_cell hw.mem
-        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels _ = ok node from hget)
+        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels _ = ok node from hget)
       rw [cast_usize_val] at hc
       exact arenaCell_some_lt hw.mem hc
     · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'

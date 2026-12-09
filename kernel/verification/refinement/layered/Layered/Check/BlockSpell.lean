@@ -152,8 +152,8 @@ private theorem bind_eq_of {α β : Type} {x : Result α} {f : α → Result β}
 environment with the same declarations and the same key at the name. -/
 theorem recursor_family_env {ev ev' : env.Environment} {n : U32} {o : Option U32}
     (hd : ev'.decls = ev.decls)
-    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n))
+    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.name_keys (UScalar.cast .Usize n))
     (h : env.Environment.recursor_family ev n = Result.ok o) : env.Environment.recursor_family ev' n = Result.ok o := by
   have hL : ∀ (family : U32) (part : alloc.sync.Arc Str) (bytes : Slice U8) (val bi : Usize) (i i1 i2 i3 i4 : U8)
       (s : Str) r, env.Environment.recursor_family_loop ev n family part bytes val bi i i1 i2 i3 i4 s = Result.ok r →
@@ -223,8 +223,8 @@ theorem recursor_family_env {ev ev' : env.Environment} {n : U32} {o : Option U32
 /-- `Environment::taken` (`env.rs:607-609`) reads the rows and the name's key: its result carries to an environment with
 the same rows and the same key at the name. -/
 theorem taken_env {ev ev' : env.Environment} {n : U32} {b : Bool} (hd : ev'.decls = ev.decls)
-    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n))
+    (hk : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.name_keys (UScalar.cast .Usize n))
     (h : env.Environment.taken ev n = Result.ok b) : env.Environment.taken ev' n = Result.ok b := by
   unfold env.Environment.taken at h ⊢
   simp only [lift, bind_ok] at h ⊢
@@ -244,8 +244,8 @@ theorem taken_env {ev ev' : env.Environment} {n : U32} {b : Bool} (hd : ev'.decl
 /-- A name step keeps the key of a name that has one. -/
 theorem NameStep.key_index {ev ev' : env.Environment} {n : U32} {k : env.NameKey} (hs : NameStep ev ev')
     (hnt : NameTablesOK ev) (hk : arenaCell ev.name_keys n.val = some k) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.name_keys (UScalar.cast .Usize n) =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.name_keys (UScalar.cast .Usize n) := by
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.name_keys (UScalar.cast .Usize n) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.name_keys (UScalar.cast .Usize n) := by
   have h1 : arenaCell ev.name_keys (UScalar.cast .Usize n).val = some k := by rw [cast_usize_val]; exact hk
   have h2 : arenaCell ev'.name_keys (UScalar.cast .Usize n).val = some k := hs.2.2.2.2 _ _ h1
   rw [arena_index_of_cell hnt.2.1 h1, arena_index_of_cell hs.2.2.1.2.1 h2]

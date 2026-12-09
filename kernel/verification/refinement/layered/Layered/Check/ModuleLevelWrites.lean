@@ -33,7 +33,7 @@ abbrev rememberLevel (encoder : Encoder) (source localId : U32) :=
 
 abbrev levelNode (encoder : Encoder) (source : U32) : Result Universe := do
   let index ← lift (UScalar.cast .Usize source)
-  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index encoder.input.t.u.levels index
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record encoder.input.t.u.levels index
 
 /-- The parameter flag is read from the same existing universe row as the
 child reference. -/

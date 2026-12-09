@@ -135,19 +135,17 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
     rw [hv]
     simp
 
-private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.Environment}
+private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool}
     (hw : TermStoreWF t.scope) :
     ∀ (todo : alloc.vec.Vec U32)
-      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (r : Bool),
-      inductive.has_occ_loop names todo t ev seen = ok r → r = false →
-      WalkOK (termCell t.scope) (NodeClean names.val
-        (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-        (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : Bool × alloc.vec.Vec U32 ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
+      inductive.has_occ_walk_loop names todo t seen natLit strLit = ok out → out.1 = false →
+      WalkOK (termCell t.scope) (NodeClean names.val (¬ natLit = true) (¬ strLit = true))
         seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        ClosedClean (termCell t.scope) (NodeClean names.val
-          (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
+        ClosedClean (termCell t.scope) (NodeClean names.val (¬ natLit = true) (¬ strLit = true)) F := by
   sorry
 
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`

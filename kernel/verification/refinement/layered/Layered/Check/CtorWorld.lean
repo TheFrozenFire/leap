@@ -13,7 +13,7 @@ the masked phase-1 world with the predecessor logical world carries to phase 2.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
-open Leap.EndStatement (fixedSpellings arenaCell)
+open Leap.EndStatement (fixedSpellings arenaCell termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 

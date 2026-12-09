@@ -14,7 +14,7 @@ on the slots the derivation rules read outside the gated literals.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms
-open Leap.EndStatement (arenaCell)
+open Leap.EndStatement (arenaCell termCell)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

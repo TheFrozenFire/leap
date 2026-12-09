@@ -127,7 +127,7 @@ abbrev rememberTermId (encoder : Encoder) (source id : U32) :=
 abbrev termNode (encoder : Encoder) (source : U32) : Result Node := do
   let storage ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref encoder.input.t
   let index ← lift (UScalar.cast .Usize source)
-  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index storage.nodes index
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record storage.nodes index
 
 abbrev termIdPresent (encoder : Encoder) (source : U32) : Result Bool :=
   std.collections.hash.map.HashMap.contains_key core.cmp.EqU32 U32.Insts.CoreHashHash

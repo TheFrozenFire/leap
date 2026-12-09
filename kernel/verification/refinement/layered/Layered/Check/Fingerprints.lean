@@ -15,7 +15,7 @@ set_option autoImplicit false
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (arenaCell arenaLen)
+open Leap.EndStatement (arenaCell arenaLen termCell)
 open Layered.Terms Layered.Check
 
 namespace Layered.Check
@@ -72,12 +72,12 @@ inductive NameFp (ev : env.Environment) : U32 → U128 → Prop where
 /-- Exact structural fingerprint of a universe level handle (`declaration/identical.rs:244-272`). -/
 inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Prop where
   | zero {l h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok .Zero →
       declaration.identical.absorb declaration.identical.SEED 0#u64 = Result.ok h →
       LevelFp t ev l h
   | param {l p hp h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Param p) →
       NameFp ev p hp →
       (do
@@ -85,7 +85,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i1 hp) = Result.ok h →
       LevelFp t ev l h
   | succ {l a ha h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Succ a) →
       LevelFp t ev a ha →
       (do
@@ -93,7 +93,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i1 ha) = Result.ok h →
       LevelFp t ev l h
   | max {l a b ha hb h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.Max a b) →
       LevelFp t ev a ha → LevelFp t ev b hb →
       (do
@@ -102,7 +102,7 @@ inductive LevelFp (t : term.Terms) (ev : env.Environment) : U32 → U128 → Pro
         declaration.identical.absorb_wide i3 hb) = Result.ok h →
       LevelFp t ev l h
   | imax {l a b ha hb h} :
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) =
         Result.ok (.IMax a b) →
       LevelFp t ev a ha → LevelFp t ev b hb →
       (do
@@ -123,32 +123,28 @@ inductive ConstArgsFp (t : term.Terms) (ev : env.Environment) : List U32 → U12
 /-- Exact structural fingerprint of an expression handle (`declaration/identical.rs:283-331`). -/
 inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
   | bound {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Bound idx)) →
+      termCell inp.t.scope e.val = (some (.Bound idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 10#u64
         let i4 ← lift (UScalar.cast .U64 idx)
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | free {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Free idx)) →
+      termCell inp.t.scope e.val = (some (.Free idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 11#u64
         let i4 ← lift (UScalar.cast .U64 idx)
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | sort {e l hl h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Sort l)) →
+      termCell inp.t.scope e.val = (some (.Sort l)) →
       LevelFp inp.t inp.env l hl →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 12#u64
         declaration.identical.absorb_wide i2 hl) = Result.ok h →
       ExprFp inp e h
   | const {e n us sl hc h₀ h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Const n us)) →
+      termCell inp.t.scope e.val = (some (.Const n us)) →
       expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl →
       ConstantFp inp n hc →
       (do
@@ -159,8 +155,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
       ConstArgsFp inp.t inp.env sl.val h₀ h →
       ExprFp inp e h
   | app {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.App a b)) →
+      termCell inp.t.scope e.val = (some (.App a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 14#u64
@@ -168,8 +163,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | lam {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Lam a b)) →
+      termCell inp.t.scope e.val = (some (.Lam a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 15#u64
@@ -177,8 +171,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | pi {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Pi a b)) →
+      termCell inp.t.scope e.val = (some (.Pi a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 16#u64
@@ -186,8 +179,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | letE {e a b c ha hb hc h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Let a b c)) →
+      termCell inp.t.scope e.val = (some (.Let a b c)) →
       ExprFp inp a ha → ExprFp inp b hb → ExprFp inp c hc →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 17#u64
@@ -196,8 +188,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 hc) = Result.ok h →
       ExprFp inp e h
   | proj {e n idx a hn ha h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Proj n idx a)) →
+      termCell inp.t.scope e.val = (some (.Proj n idx a)) →
       ConstantFp inp n hn → ExprFp inp a ha →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 18#u64
@@ -207,16 +198,14 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 ha) = Result.ok h →
       ExprFp inp e h
   | nat {e n h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Nat n)) →
+      termCell inp.t.scope e.val = (some (.Nat n)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 19#u64
         let bu ← lift (alloc.sync.Arc.deref n)
         declaration.identical.absorb_nat i2 bu) = Result.ok h →
       ExprFp inp e h
   | str {e s h} :
-      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
-        Result.ok (some (.Str s)) →
+      termCell inp.t.scope e.val = (some (.Str s)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 20#u64
         let s4 ← lift (alloc.sync.Arc.deref s)
@@ -284,10 +273,10 @@ theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
 /-- Structural fingerprint agreement (works for both unpacked and mapped inputs): `inp₂` agrees
 with `inp₁` on every occupied node/level/name-key read and every defined `declaration_identity`. -/
 def FingerprintsAgree (inp₁ inp₂ : parse.Input) : Prop :=
-  (∀ (e : U32) nd, verified_arena.Arena.try_get inp₁.t.scope (UScalar.cast .Usize e) = Result.ok (some nd) →
-    verified_arena.Arena.try_get inp₂.t.scope (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
-  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₁.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₂.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
+  (∀ (e : U32) nd, termCell inp₁.t.scope e.val = (some nd) →
+    termCell inp₂.t.scope e.val = (some nd)) ∧
+  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp₁.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp₂.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
   (∀ n k, env.Environment.name_key inp₁.env n = Result.ok k →
     env.Environment.name_key inp₂.env n = Result.ok k) ∧
   (∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
@@ -329,15 +318,15 @@ theorem NameFp.mono {ev₁ ev₂ : env.Environment} {n : U32} {h : U128}
   | num hk _ hf ih => exact .num (hK _ _ hk) ih hf
 
 theorem LevelFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {l : U32} {h : U128}
-    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
+    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (hl : LevelFp t₁ ev₁ l h) : LevelFp t₂ ev₂ l h := by
   sorry
 
 theorem ConstArgsFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {us : List U32} {h₀ h : U128}
-    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
+    (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (ha : ConstArgsFp t₁ ev₁ us h₀ h) : ConstArgsFp t₂ ev₂ us h₀ h := by
   sorry

@@ -48,14 +48,9 @@ theorem unknown_constant_congr {ev ev' : env.Environment} (hn : ev'.names = ev.n
     env.Environment.unknown_constant ev' n = env.Environment.unknown_constant ev n := by
   simp only [env.Environment.unknown_constant, hn]
 
-theorem get_closure_2_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
-    env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
-      env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () := by
-  sorry
-
-theorem get_closure_3_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
-    env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
-      env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () := by
+theorem get_closure_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
+    env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
+      env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () := by
   sorry
 
 theorem env_get_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)

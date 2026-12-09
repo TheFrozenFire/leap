@@ -2362,9 +2362,9 @@ theorem name_key_spec (inp : parse.Input) (n : U32) :
 
 private theorem arena_index_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
     (hwf : InMemoryArenaWF a)
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a (UScalar.cast .Usize i) = Result.ok v) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at h
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at h
   have htry := arena_try_get_eq_append (UScalar.cast .Usize i) hwf
   unfold verified_arena.Arena.try_get at htry
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at htry h
@@ -2787,7 +2787,7 @@ theorem BasePagesAgree.get_with_tail_eq {T : Type} {b b' : storage.Base T}
 
 theorem ArenaPagesAgree.try_get_eq {T : Type} {a a' : verified_arena.Arena T}
     (h : ArenaPagesAgree a a') (i : Usize) :
-    verified_arena.Arena.try_get a' i = verified_arena.Arena.try_get a i := by
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a' i = verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i := by
   unfold verified_arena.Arena.try_get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
@@ -2796,9 +2796,9 @@ theorem ArenaPagesAgree.try_get_eq {T : Type} {a a' : verified_arena.Arena T}
 
 theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
     (h : ArenaPagesAgree a a') (i : Usize) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a' i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a' i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
   rw [htl, h.2.get_with_tail_eq i _]
@@ -3797,22 +3797,22 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
           (do
             let a ← env.Environment.impl.names inp.env
             let i ← lift (UScalar.cast .Usize n)
-            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
             Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s →
           (do
             let a ← env.Environment.impl.names inp'.env
             let i ← lift (UScalar.cast .Usize n)
-            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+            let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
             Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s := by
         intro n s h0
         simp only [env.Environment.impl.names, lift, bind_ok] at h0 ⊢
         obtain ⟨a1, ha1, h0⟩ := bind_eq_ok h0
         cases Result.ok_injective h0
-        unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at ha1 ⊢
-        have hg0 : verified_arena.Arena.try_get inp.env.names (UScalar.cast .Usize n) =
+        unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at ha1 ⊢
+        have hg0 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp.env.names (UScalar.cast .Usize n) =
             Result.ok (arenaCell inp.env.names (UScalar.cast .Usize n).val) := by
           rw [arena_try_get_eq_append _ a7.namesWF, arenaCell_eq_append a7.namesWF]
-        have hg1 : verified_arena.Arena.try_get inp'.env.names (UScalar.cast .Usize n) =
+        have hg1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record inp'.env.names (UScalar.cast .Usize n) =
             Result.ok (arenaCell inp'.env.names (UScalar.cast .Usize n).val) := by
           rw [arena_try_get_eq_append _ hcE'.namesWF, arenaCell_eq_append hcE'.namesWF]
         unfold verified_arena.Arena.try_get at hg0 hg1

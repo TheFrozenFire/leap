@@ -90,13 +90,13 @@ private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
   have hNG : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
   have hIG : ∀ k, internGet ev' k = internGet ev k := fun k => by unfold internGet; rw [hi]
   have hIdxN : ∀ i : Usize,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i := by
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names i := by
     intro i
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-    have h1 : verified_arena.Arena.try_get ev'.names i = Result.ok (arenaCell ev'.names i.val) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+    have h1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev'.names i = Result.ok (arenaCell ev'.names i.val) := by
       rw [arena_try_get_eq_append i hwn', arenaCell_eq_append hwn']
-    have h2 : verified_arena.Arena.try_get ev.names i = Result.ok (arenaCell ev.names i.val) := by
+    have h2 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev.names i = Result.ok (arenaCell ev.names i.val) := by
       rw [arena_try_get_eq_append i hwn, arenaCell_eq_append hwn]
     unfold verified_arena.Arena.try_get at h1 h2
     simp only [lift, alloc.sync.Arc.deref, bind_ok] at h1 h2 ⊢
@@ -108,8 +108,8 @@ private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
     · simp [hp]
     · simp only [hp, ↓reduceIte]
       have hcast : ∀ i1 : Usize,
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i1 =
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i1 := hIdxN
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.names i1 =
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names i1 := hIdxN
       congr 1; funext i1; rw [hcast i1]
   have hKD : ∀ k, keyDisplay ev' k = keyDisplay ev k := by
     intro k; cases k <;> simp only [keyDisplay, hJD]
@@ -135,13 +135,13 @@ theorem flushNameTablesOK_of_cells_eq {ev ev' : env.Environment}
   obtain ⟨hwn, hwk, hlen, hroot, hempty, hng, hdisp⟩ := hnt
   have hNG : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
   have hIdxN : ∀ i : Usize,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i := by
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names i := by
     intro i
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-    have h1 : verified_arena.Arena.try_get ev'.names i = Result.ok (arenaCell ev'.names i.val) := by
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
+    have h1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev'.names i = Result.ok (arenaCell ev'.names i.val) := by
       rw [arena_try_get_eq_append i hwn', arenaCell_eq_append hwn']
-    have h2 : verified_arena.Arena.try_get ev.names i = Result.ok (arenaCell ev.names i.val) := by
+    have h2 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev.names i = Result.ok (arenaCell ev.names i.val) := by
       rw [arena_try_get_eq_append i hwn, arenaCell_eq_append hwn]
     unfold verified_arena.Arena.try_get at h1 h2
     simp only [lift, alloc.sync.Arc.deref, bind_ok] at h1 h2 ⊢
@@ -153,8 +153,8 @@ theorem flushNameTablesOK_of_cells_eq {ev ev' : env.Environment}
     · simp [hp]
     · simp only [hp, ↓reduceIte]
       have hcast : ∀ i1 : Usize,
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i1 =
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i1 := hIdxN
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev'.names i1 =
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names i1 := hIdxN
       congr 1; funext i1; rw [hcast i1]
   have hKD : ∀ k, keyDisplay ev' k = keyDisplay ev k := by
     intro k; cases k <;> simp only [keyDisplay, hJD]

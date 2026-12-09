@@ -14,7 +14,7 @@ displays a `Nat` constructor name; and a literal kind the gate opens has a suppo
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
-open Leap.EndStatement (arenaCell lookupDeclInMap)
+open Leap.EndStatement (arenaCell lookupDeclInMap termCell)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 open Layered.Session (bv joinBytes fixed_plain display_denotes denotes_inj denotes_display bv_inj plainNameB
   plainName_of PlainName)

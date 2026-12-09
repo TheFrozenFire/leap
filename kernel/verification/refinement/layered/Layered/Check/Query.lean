@@ -307,16 +307,14 @@ inductive OpenSteps (q : Usize) :
   | done {c ls e} : OpenSteps q c ls e 0 c ls e
   | lamFirst {c ls e ty b ty1 t1 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
-        Result.ok (.Lam ty b) →
+      termCell c.en.t.scope e.val = some (.Lam ty b) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       check.Checker.local { c with en := { c.en with t := t1 } } ty1 none none = Result.ok (x, c1) →
       alloc.vec.Vec.push ls x = Result.ok ls1 →
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letFirst {c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
-        Result.ok (.Let ty v b) →
+      termCell c.en.t.scope e.val = some (.Let ty v b) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       term.Terms.subst_many t1 v (alloc.vec.Vec.deref ls) = Result.ok (v1, t2) →
       check.Checker.local { c with en := { c.en with t := t2 } } ty1 (some v1) none = Result.ok (x, c1) →
@@ -324,13 +322,11 @@ inductive OpenSteps (q : Usize) :
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | lamLater {c ls e ty b k c' ls' body} :
       q ≠ 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
-        Result.ok (.Lam ty b) →
+      termCell c.en.t.scope e.val = some (.Lam ty b) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letLater {c ls e ty v b k c' ls' body} :
       q ≠ 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
-        Result.ok (.Let ty v b) →
+      termCell c.en.t.scope e.val = some (.Let ty v b) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
 
 /-- The binder loop of `open` (`parse/query.rs:111-135`) peels the binders from position `i` to `n`. -/

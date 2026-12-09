@@ -59,8 +59,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
 /-- `Checker::is_whnf` accepts a Π node. -/
 theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = ok true := by
-  have hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ck.en.t.scope (UScalar.cast .Usize e) =
-      ok (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
+  have hi : termCell ck.en.t.scope e.val = some (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
   unfold check.Checker.is_whnf term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   simp only [lift, bind_ok, hi]
 

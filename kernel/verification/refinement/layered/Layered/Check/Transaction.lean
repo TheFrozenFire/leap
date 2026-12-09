@@ -738,13 +738,13 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
 
 theorem arena_index_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index b i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i := by
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
   have ha := arena_try_get_eq_append i hwa
   have hb := arena_try_get_eq_append i hwb
   unfold verified_arena.Arena.try_get at ha hb
   simp only [alloc.sync.Arc.deref, lift, bind_ok] at ha hb
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
   simp only [alloc.sync.Arc.deref, lift, bind_ok]
   rw [ha, hb]
   simp only [arenaVals] at hv

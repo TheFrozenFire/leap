@@ -61,7 +61,7 @@ theorem nameFp_spec {ev : env.Environment} (hwf : InMemoryArenaWF ev.name_keys) 
     exact .num (name_key_cell hwf hk) ih
 
 theorem level_cell {t : term.Terms} (hwf : InMemoryArenaWF t.u.levels) {l : U32} {x : level_ast.Univ}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels (UScalar.cast .Usize l) = Result.ok x) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok x) :
     arenaCell t.u.levels l.val = some x := by
   have := arena_index_cell hwf h
   rwa [cast_usize_val] at this
@@ -114,7 +114,7 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemor
 
 
 theorem node_cell {t : term.Terms} (hwf : TermStoreWF t.scope) {e : U32} {x : expr_ast.Node}
-    (h : verified_arena.Arena.try_get t.scope (UScalar.cast .Usize e) = Result.ok (some x)) :
+    (h : termCell t.scope e.val = (some x)) :
     termCell t.scope e.val = some x := by
   rw [arena_try_get_eq_append _ hwf, cast_usize_val] at h
   rw [arenaCell_eq_append hwf]

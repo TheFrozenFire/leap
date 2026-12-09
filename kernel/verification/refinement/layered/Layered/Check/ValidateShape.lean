@@ -83,7 +83,7 @@ def ShapeKind (ev : env.Environment) (d : env.Decl) : builtins.Shape → Prop
 shape's kind; an inductive is its own single-member family with the reserved constructor names. -/
 theorem validate_shape_kind {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {nm : alloc.sync.Arc Str} {a : Usize} {sh : builtins.Shape}
-    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
       (UScalar.cast .Usize d.name) = ok nm)
     (hs : builtins.reserved_shape nm = ok (some (a, sh)))
     (h : builtins.validate t ev ctx d = ok (.Ok (), t')) : ShapeKind ev d sh := by
@@ -174,7 +174,7 @@ theorem ctors_match_loop_inr (ctors : Slice U32) (ev : env.Environment) (exp : b
     ∀ (i : Usize), builtins.ctors_match_loop ctors ev exp i = ok (Sum.inr ()) →
       ∀ (j : Usize), i.val ≤ j.val → j.val < ctors.val.length →
         ∃ c nm, ctors.val[j.val]? = some c ∧
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize c) = ok nm ∧
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize c) = ok nm ∧
           builtins.Ctors.name exp j = ok nm := by
   partial_induct builtins.ctors_match_loop
   intro loop ih i h j hij hj
@@ -215,9 +215,9 @@ theorem ctors_match_loop_inr (ctors : Slice U32) (ev : env.Environment) (exp : b
 theorem ctors_match_nat {ev : env.Environment} {ctors : Slice U32}
     (h : builtins.ctors_match ev ctors .Nat = ok true) :
     ∃ z s, ctors.val = [z, s] ∧
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize z) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize z) =
         ok (toStr "Nat.zero") ∧
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names (UScalar.cast .Usize s) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize s) =
         ok (toStr "Nat.succ") := by
   unfold builtins.ctors_match at h
   simp only [builtins.Ctors.len, bind_ok] at h

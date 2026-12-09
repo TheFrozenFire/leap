@@ -60,7 +60,7 @@ theorem reserved_shape_quot {x : Str}
 only when it is safe, and leaves the terms unchanged. -/
 theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {nm : alloc.sync.Arc Str} {k : String}
-    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
+    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
       (UScalar.cast .Usize d.name) = ok nm)
     (hq : builtins.quotient_name nm = ok true) (hs : builtins.reserved_shape nm = ok none)
     (hk : d.kind = .Quot k)
@@ -91,10 +91,10 @@ theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx :
 /-- An occupied cell of an in-memory arena is what indexing it returns. -/
 theorem arena_index_of_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
     (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some x) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = ok x := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
   simp only [alloc.sync.Arc.deref, lift, bind_ok]
-  have ht : verified_arena.Arena.try_get a i = ok (arenaCell a i.val) := by
+  have ht : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = ok (arenaCell a i.val) := by
     rw [arena_try_get_eq_append i hw, arenaCell_eq_append hw]
   unfold verified_arena.Arena.try_get at ht
   simp only [alloc.sync.Arc.deref, lift, bind_ok] at ht

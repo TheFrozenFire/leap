@@ -135,8 +135,8 @@ theorem staticWorld_extends_grow {t0 t1 : term.Terms} {ev0 ev1 : env.Environment
     (hSub : ∀ n d, rows0 n = some d → rows1 n = some d) :
     WorldExtends (staticWorld t0 ev0 ctx kn) (staticWorld t1 ev1 ctx kn) := by
   have hIdxMono : ∀ i v,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev0.names i = Result.ok v →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev1.names i = Result.ok v :=
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev0.names i = Result.ok v →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names i = Result.ok v :=
     IndexExtends.of_extends hxNm
   have hNatMono : ∀ n op,
       (staticWorld t0 ev0 ctx kn).natOp n = some op →
@@ -153,7 +153,7 @@ theorem staticWorld_extends_grow {t0 t1 : term.Terms} {ev0 ev1 : env.Environment
       have hs1 : (do
           let a ← env.Environment.impl.names ev1
           let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
+          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
           Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s0 := by
         rw [env.Environment.impl.names, bind_ok, lift, bind_ok, hIdxMono _ _ ha1, bind_ok]; exact hs0
       split

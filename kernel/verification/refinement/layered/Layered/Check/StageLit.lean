@@ -15,7 +15,7 @@ no literal of a kind whose support names are not all spelled.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
-open Leap.EndStatement (arenaCell lookupDeclInMap)
+open Leap.EndStatement (arenaCell lookupDeclInMap termCell)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

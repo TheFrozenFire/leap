@@ -28,7 +28,7 @@ private theorem syn_node (hwf : TermStoreWF t.scope) {e : U32} {n : expr_ast.Nod
   sorry
 
 private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : level_ast.Univ}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = ok u) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = ok u) :
     arenaCell t.u.levels l.val = some u := by
   sorry
 

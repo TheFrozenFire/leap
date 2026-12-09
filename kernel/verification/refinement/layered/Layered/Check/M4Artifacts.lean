@@ -4860,10 +4860,10 @@ theorem m4_register_installed_singleton_coupled {inp inp' : parse.Input} {T : M4
     (hFreshPmc : ∀ orig ∈ inp.views.partial_definitions.val, orig.name ≠ n)
     (hPreFp : ∃ inp0 : parse.Input,
       FingerprintsValidFor inp0 inp.fingerprints ∧
-      (∀ (e : U32) nd, verified_arena.Arena.try_get inp0.t.scope (UScalar.cast .Usize e) = Result.ok (some nd) →
-        verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
-      (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp0.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
-        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
+      (∀ (e : U32) nd, termCell inp0.t.scope e.val = (some nd) →
+        termCell inp.t.scope e.val = (some nd)) ∧
+      (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp0.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
       (∀ q k, env.Environment.name_key inp0.env q = Result.ok k →
         env.Environment.name_key inp.env q = Result.ok k) ∧
       (∀ q di, parse.views.Input.declaration_identity inp0 q = Result.ok (some di) →
@@ -5342,10 +5342,10 @@ theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
               have heq := hTxOk self2 h; subst heq
               have hPreFp1 : ∃ inp0 : parse.Input,
                   FingerprintsValidFor inp0 self1.fingerprints ∧
-                  (∀ (e : U32) nd, verified_arena.Arena.try_get inp0.t.scope (UScalar.cast .Usize e) = Result.ok (some nd) →
-                    verified_arena.Arena.try_get self1.t.scope (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
-                  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp0.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
-                    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index self1.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
+                  (∀ (e : U32) nd, termCell inp0.t.scope e.val = (some nd) →
+                    termCell self1.t.scope e.val = (some nd)) ∧
+                  (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record inp0.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
+                    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record self1.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
                   (∀ q k, env.Environment.name_key inp0.env q = Result.ok k →
                     env.Environment.name_key self1.env q = Result.ok k) ∧
                   (∀ q di, parse.views.Input.declaration_identity inp0 q = Result.ok (some di) →

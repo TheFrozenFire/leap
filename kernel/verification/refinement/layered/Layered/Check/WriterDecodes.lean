@@ -772,7 +772,7 @@ theorem encode_eq_some_reply {W : Type} (wi : core.io.write.Write W) (si : core.
 def ArenaUncachedMatches {T : Type} [ArenaRecord T] (a : verified_arena.Arena T) : Prop :=
   ∀ i : Nat, i < arenaLen a →
     ∃ v, arenaCell a i = some v ∧
-      ∀ iu : Usize, iu.val = i → ArenaUncached ArenaRecord.record a iu v
+      ∀ iu : Usize, iu.val = i → ArenaUncached Leap.EndStatement.ArenaRecord.record a iu v
 
 /-- Flat-aware invariants of the writer's input stores (`RepM` + `Layered.Terms.TermStoreOK` at the
 caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.flat = some _`) tables.

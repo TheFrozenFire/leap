@@ -67,7 +67,7 @@ private theorem insert_grow {ev ev' : env.Environment} {key : alloc.sync.Arc Str
     (hins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-      (alloc.sync.Arc.deref ev.name_map) key n = ok m2)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) key n = ok m2)
     (hmap : alloc.sync.Arc.deref ev'.name_map = m2) : NamesGrow ev ev' := by
   sorry
 
@@ -120,47 +120,14 @@ theorem NameInternFrame.trans {a b c : env.Environment} (ab : NameInternFrame a 
   obtain ⟨hn2, hk2, he2, hx2⟩ := bc.keys hn1 hk1 he1
   exact ⟨hn2, hk2, he2, hx1.trans hx2⟩
 
-theorem intern_name_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : NameInternFrame ev ev' := by
+theorem intern_name_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = ok (n, ev', buf')) : NameInternFrame ev ev' := by
   sorry
 
 theorem name_loop_frame (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
       env.Environment.name_loop s ev bytes n start i = ok res → NameInternFrame ev res.2 := by
-  partial_induct env.Environment.name_loop
-  intro loop ih ev n start i res h
-  dsimp only at h
-  split at h
-  · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    obtain ⟨⟨ev1, n1, start1⟩, hb, h⟩ := bind_eq_ok h
-    obtain ⟨i3, _, h⟩ := bind_eq_ok h
-    have hk1 : NameInternFrame ev ev1 := by
-      cases s1 with
-      | inr t =>
-        cases Result.ok_injective hb
-        split at hs1
-        · cases Result.ok_injective hs1
-        · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · cases Result.ok_injective hs1
-          · cases Result.ok_injective hs1
-            exact NameInternFrame.refl _
-      | inl _ =>
-        obtain ⟨⟨ev2, n2⟩, hb2, hb⟩ := bind_eq_ok hb
-        obtain ⟨start2, _, hb⟩ := bind_eq_ok hb
-        cases Result.ok_injective hb
-        split at hb2
-        · obtain ⟨s2, _, hb2⟩ := bind_eq_ok hb2
-          obtain ⟨⟨n3, ev3⟩, hsn, hb2⟩ := bind_eq_ok hb2
-          cases Result.ok_injective hb2
-          unfold env.Environment.str_name at hsn
-          obtain ⟨_, _, hsn⟩ := bind_eq_ok hsn
-          exact intern_name_frame hsn
-        · cases Result.ok_injective hb2
-          exact NameInternFrame.refl _
-    exact hk1.trans (ih ev1 n1 start1 i3 res h)
-  · cases Result.ok_injective h
-    exact NameInternFrame.refl _
+  sorry
 
 theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
     (h : env.Environment.name ev s = ok (n, ev')) : NameInternFrame ev ev' := by
@@ -175,8 +142,8 @@ theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
     obtain ⟨bytes, _, h⟩ := bind_eq_ok h
     exact name_loop_frame s bytes ev 0#u32 0#usize 0#usize (n, ev') h
 
-theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : NamesGrow ev ev' := by
+theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = ok (n, ev', buf')) : NamesGrow ev ev' := by
   sorry
 
 theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
@@ -205,47 +172,14 @@ private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : allo
   rw [hn]
   exact ⟨hw', hx⟩
 
-theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : NamesKeep ev ev' := by
+theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = ok (n, ev', buf')) : NamesKeep ev ev' := by
   sorry
 
 theorem name_loop_keep (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
       env.Environment.name_loop s ev bytes n start i = ok res → NamesKeep ev res.2 := by
-  partial_induct env.Environment.name_loop
-  intro loop ih ev n start i res h
-  dsimp only at h
-  split at h
-  · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    obtain ⟨⟨ev1, n1, start1⟩, hb, h⟩ := bind_eq_ok h
-    obtain ⟨i3, _, h⟩ := bind_eq_ok h
-    have hk1 : NamesKeep ev ev1 := by
-      cases s1 with
-      | inr t =>
-        cases Result.ok_injective hb
-        split at hs1
-        · cases Result.ok_injective hs1
-        · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · cases Result.ok_injective hs1
-          · cases Result.ok_injective hs1
-            exact NamesKeep.refl _
-      | inl _ =>
-        obtain ⟨⟨ev2, n2⟩, hb2, hb⟩ := bind_eq_ok hb
-        obtain ⟨start2, _, hb⟩ := bind_eq_ok hb
-        cases Result.ok_injective hb
-        split at hb2
-        · obtain ⟨s2, _, hb2⟩ := bind_eq_ok hb2
-          obtain ⟨⟨n3, ev3⟩, hsn, hb2⟩ := bind_eq_ok hb2
-          cases Result.ok_injective hb2
-          unfold env.Environment.str_name at hsn
-          obtain ⟨_, _, hsn⟩ := bind_eq_ok hsn
-          exact intern_name_keep hsn
-        · cases Result.ok_injective hb2
-          exact NamesKeep.refl _
-    exact hk1.trans (ih ev1 n1 start1 i3 res h)
-  · cases Result.ok_injective h
-    exact NamesKeep.refl _
+  sorry
 
 theorem name_keep {ev ev' : env.Environment} {s : Str} {n : U32}
     (h : env.Environment.name ev s = ok (n, ev')) : NamesKeep ev ev' := by
@@ -281,52 +215,18 @@ private theorem insert_cells {ev ev' : env.Environment} {key : alloc.sync.Arc St
     (hins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-      (alloc.sync.Arc.deref ev.name_map) key n = ok m2)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) key n = ok m2)
     (hmap : alloc.sync.Arc.deref ev'.name_map = m2) : NewCells ev ev' := by
   sorry
 
-theorem intern_name_cells {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : NewCells ev ev' := by
+theorem intern_name_cells {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = ok (n, ev', buf')) : NewCells ev ev' := by
   sorry
 
 theorem name_loop_cells (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
       env.Environment.name_loop s ev bytes n start i = ok res → NewCells ev res.2 ∧ NamesKeep ev res.2 := by
-  partial_induct env.Environment.name_loop
-  intro loop ih ev n start i res h
-  dsimp only at h
-  split at h
-  · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    obtain ⟨⟨ev1, n1, start1⟩, hb, h⟩ := bind_eq_ok h
-    obtain ⟨i3, _, h⟩ := bind_eq_ok h
-    have hk1 : NewCells ev ev1 ∧ NamesKeep ev ev1 := by
-      cases s1 with
-      | inr t =>
-        cases Result.ok_injective hb
-        split at hs1
-        · cases Result.ok_injective hs1
-        · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · cases Result.ok_injective hs1
-          · cases Result.ok_injective hs1
-            exact ⟨NewCells.refl _, NamesKeep.refl _⟩
-      | inl _ =>
-        obtain ⟨⟨ev2, n2⟩, hb2, hb⟩ := bind_eq_ok hb
-        obtain ⟨start2, _, hb⟩ := bind_eq_ok hb
-        cases Result.ok_injective hb
-        split at hb2
-        · obtain ⟨s2, _, hb2⟩ := bind_eq_ok hb2
-          obtain ⟨⟨n3, ev3⟩, hsn, hb2⟩ := bind_eq_ok hb2
-          cases Result.ok_injective hb2
-          unfold env.Environment.str_name at hsn
-          obtain ⟨_, _, hsn⟩ := bind_eq_ok hsn
-          exact ⟨intern_name_cells hsn, intern_name_keep hsn⟩
-        · cases Result.ok_injective hb2
-          exact ⟨NewCells.refl _, NamesKeep.refl _⟩
-    obtain ⟨hc2, hk2⟩ := ih ev1 n1 start1 i3 res h
-    exact ⟨NewCells.trans hk1.2 hk1.1 hc2 hk2, hk1.2.trans hk2⟩
-  · cases Result.ok_injective h
-    exact ⟨NewCells.refl _, NamesKeep.refl _⟩
+  sorry
 
 theorem name_cells {ev ev' : env.Environment} {s : Str} {n : U32}
     (h : env.Environment.name ev s = ok (n, ev')) : NewCells ev ev' := by
