@@ -7,7 +7,6 @@ open Lean Elab Command Aeneas Aeneas.Std
 
 /-- External axioms classified as unused in the decoder and artifact host-refinement rows. -/
 private def unusedExternals : List Name := [
-  ``alloc.io.buffered.bufwriter.BufWriter,
   ``alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.fold,
   ``alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold,
   ``core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold,
@@ -15,28 +14,13 @@ private def unusedExternals : List Name := [
   ``core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.fold,
   ``core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.fold,
   ``core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.fold,
-  ``core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.fold,
   ``core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.fold,
   ``core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.fold,
   ``core.iter.traits.iterator.Iterator.fold.default,
   ``core.io.write.Write.write_all.default,
   ``json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.fold,
-  ``snapshot.BOOTSTRAP_SOURCE,
-  ``snapshot.Backing,
-  ``snapshot.KEPT_BASES,
-  ``snapshot.create,
-  ``snapshot.from_export_image,
-  ``snapshot.load_bootstrap_mapped,
-  ``snapshot.load_bootstrap_mapped_root,
-  ``snapshot.load_mapped,
   ``snapshot.path,
-  ``snapshot.prune_bases,
-  ``snapshot.write,
-  ``snapshot.write_bootstrap,
-  ``snapshot.write_image,
-  ``std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.fold,
-  ``std.fs.File,
-  ``std.path.PathBuf]
+  ``std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.fold]
 
 run_cmd do
   let env ← getEnv
