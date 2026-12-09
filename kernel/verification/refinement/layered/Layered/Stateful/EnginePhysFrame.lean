@@ -559,9 +559,9 @@ elab "phys_clear_calls" : tactic => withMainContext do
       try g ← g.clear ld.fvarId catch _ => pure ()
   replaceMainGoal [g]
 
-/-- Rewrite the facts with the branch equations `x.field = v` of the current case. -/
+/-- Rewrite the other facts with the branch equations `x.field = v` of the current case. -/
 elab "phys_subst_fields" : tactic => withMainContext do
-  let mut hs : Array Term := #[]
+  let mut eqs : Array FVarId := #[]
   for ld in ← getLCtx do
     if ld.isImplementationDetail then continue
     let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | continue
@@ -569,9 +569,16 @@ elab "phys_subst_fields" : tactic => withMainContext do
     let some n := lhs.getAppFn.constName? | continue
     unless (← getEnv).isProjectionFn n do continue
     unless lhs.getAppNumArgs > 0 && lhs.appArg!.isFVar do continue
-    hs := hs.push (← Term.exprToSyntax ld.toExpr)
-  unless hs.isEmpty do
-    evalTactic (← `(tactic| try simp only [$[$hs:term],*] at *))
+    eqs := eqs.push ld.fvarId
+  if eqs.isEmpty then return
+  let lemmas ← eqs.mapM fun e => Term.exprToSyntax (.fvar e)
+  let mut targets : Array Term := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail || eqs.contains ld.fvarId then continue
+    unless ← isProp ld.type do continue
+    targets := targets.push (← Term.exprToSyntax ld.toExpr)
+  evalTactic (← `(tactic| try simp only [$[$lemmas:term],*, reduceCtorEq, true_implies, false_implies,
+    implies_true, forall_const, Option.some.injEq, forall_eq'] at $[$targets:term]* ⊢))
 
 /-- Close a carrier obligation from the facts in context: unfold carriers, split conjunctions in the
 facts and in the goal, and close each part by a fact. -/
@@ -581,11 +588,12 @@ macro "phys_close_core" : tactic =>
     | assumption
     | (phys_clear_calls
        try subst_vars
-       phys_subst_fields
-       phys_unfold at *
+       try phys_unfold at *
+       try casesm* _ ∧ _, ∃ _, _
+       try phys_subst_fields
        try casesm* _ ∧ _, ∃ _, _
        repeat' first | assumption | rfl | apply And.intro
-       all_goals first | assumption | exact True.intro | rfl | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
+       all_goals first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
 
 /-- The parts of a carrier obligation `phys_close_core` leaves open, for error reports. -/
 def physResidue (g : MVarId) : TacticM MessageData := do
@@ -593,8 +601,9 @@ def physResidue (g : MVarId) : TacticM MessageData := do
   setGoals [g]
   try
     evalTactic (← `(tactic| try subst_vars))
-    evalTactic (← `(tactic| phys_subst_fields))
     evalTactic (← `(tactic| try phys_unfold at *))
+    evalTactic (← `(tactic| try casesm* _ ∧ _, ∃ _, _))
+    evalTactic (← `(tactic| try phys_subst_fields))
     evalTactic (← `(tactic| try casesm* _ ∧ _, ∃ _, _))
     evalTactic (← `(tactic| repeat' first | assumption | rfl | apply And.intro))
     evalTactic (← `(tactic| all_goals try first | assumption | rfl | trivial))
