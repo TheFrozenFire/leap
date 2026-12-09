@@ -934,7 +934,22 @@ theorem storage_free_variable_phys_frame {t : term.Terms} {s' : scope_backend.St
     let t' := { t with scope := s' }
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧
     (∀ e, oe = some e → e.val < termLen t'.scope) := by
-  sorry
+  intro t'
+  have hspec := free_variable_spec ht.store.terms.store hcall
+  cases oe with
+  | none =>
+    have hs : s' = t.scope := hspec
+    subst hs
+    exact ⟨ht, hn, TermsPrefix.refl t, fun e he => by cases he⟩
+  | some i =>
+    obtain ⟨hok', hx⟩ := free_variable_store_ok ht.store hcall
+    obtain ⟨old, hold, -⟩ := hspec.2.2.1
+    refine ⟨⟨hok', ht.levels, ht.inst.scope_grow rfl hx⟩,
+      ⟨hn.levels, node_push_names_ph ht.store hspec hn.nodes trivial⟩,
+      termsPrefix_of_extend_ph ht.store.terms.store hok'.terms.store hx ht.levels.mem ht.levels.mem
+        (ArenaExtends.refl _), fun e he => ?_⟩
+    cases he
+    exact termCell_some_lt hok'.terms.store.packed hold
 
 /-- `scope_adapter.close` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
 theorem terms_close_phys_frame {t t' : term.Terms}
