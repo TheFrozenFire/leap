@@ -929,6 +929,12 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
         match o with
         | some x => x = a ∧ ∀ y, back (some y) = y
         | none => back none = a
+  /-- Assumes the build targets a 64-bit platform. -/
+  platform64 : System.Platform.numBits = 64
+  /-- Assumes `core::mem::size_of::<T>()` returns, for every `T`: in Rust it is a compile-time constant. -/
+  sizeOfTotal : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n
+  /-- Assumes `core::mem::size_of::<usize>()` is `8`, the 64-bit target. -/
+  sizeOfUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
