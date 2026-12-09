@@ -30,7 +30,8 @@ theorem replace_rows {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {
 
 /-- Rows are read off the declaration map once the checking tables are dropped. -/
 theorem EnvRows.restore {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (h : EnvRows ev rows)
-    (hd : ev'.decls = ev.decls) (hc : ev'.checking_cache = none) : EnvRows ev' rows where
+    (hd : ∀ n, lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n) (hc : ev'.checking_cache = none) :
+    EnvRows ev' rows where
   map n := by rw [hd]; exact h.map n
   names := h.names
   dense c _ e := by rw [hc] at e; cases e
@@ -40,17 +41,18 @@ theorem EnvRows.restore {ev ev' : env.Environment} {rows : U32 → Option env.De
   metaPresent c _ e := by rw [hc] at e; cases e
 
 /-- `Input::with_saved_decls`: an accepted step runs on the input with its declarations held, and
-afterwards the declarations are the saved ones while the names and terms are the step's. -/
+afterwards the declarations read as the saved ones while the names and terms are the step's. -/
 theorem with_saved_decls_ok {T T1 : Type}
     {inst : core.ops.function.FnOnce T1 parse.Input
       (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
     {inp inp' : parse.Input} {f : T1} {x : T}
     (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp')) :
-    ∃ inp0 inp1, inp0.env.decls = inp.env.decls ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
+    ∃ inp0 inp1, (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
       inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
       inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧ inp0.t = inp.t ∧
       inp0.package_verdicts = inp.package_verdicts ∧ inst.call_once f inp0 = Result.ok (.Ok x, inp1) ∧
-      inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
+      (∀ n, lookupDeclInMap inp'.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp'.env.checking_cache = none ∧
+      inp'.env.names = inp1.env.names ∧
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.package_verdicts = inp1.package_verdicts := by
   sorry

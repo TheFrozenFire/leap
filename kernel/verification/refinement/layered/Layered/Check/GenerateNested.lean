@@ -223,7 +223,7 @@ theorem generate_auxiliary_split {inp out : parse.Input} {checks checksOut : nbe
 
 /-- `with_saved_decls` around the auxiliary generation of `generate_nested` (`parse.rs`): the auxiliary run
 starts from the input with its declarations saved and the transaction marked failed, and afterwards the
-declarations are the saved ones, the checking cache is empty, and the names, terms and the rest are the auxiliary
+declarations read as the saved ones, the checking cache is empty, and the names, terms and the rest are the auxiliary
 run's, with the transaction flag restored and the context refreshed. -/
 theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.generate_nested.closure_1}
     {x : Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl}
@@ -231,7 +231,7 @@ theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.ge
       Result.ok (.Ok x, inp', c')) :
     ∃ (inp0 inp1 : parse.Input) (checks1 : nbe.Store),
       inp0 = { inp with env := inp0.env, transaction_failed := true } ∧
-      inp0.env.decls = inp.env.decls ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
+      (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
       inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
       inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧
       inductive.generate_auxiliary inp0 f.1 f.2.1 f.2.2.1 f.2.2.2.1 (alloc.vec.Vec.deref f.2.2.2.2.1)
@@ -242,7 +242,7 @@ theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.ge
         transaction_failed := inp.transaction_failed
         context := inp'.context
         generations := inp'.generations } ∧
-      inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
+      (∀ n, lookupDeclInMap inp'.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern := by
   sorry
@@ -294,7 +294,7 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
 /-- Restoring the saved declarations after a step that grew the terms and interned names: the rows are
 the saved ones, read over the grown terms and the grown, consistent name tables. -/
 theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hd : ev'.decls = ev.decls)
+    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hd : ∀ n, lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n)
     (hc : ev'.checking_cache = none) (hx : ArenaExtends ev.names ev'.names) (hnt : NameTablesOK ev') :
     EnvOK t ev' ctx rows where
   table := hE.table.restore hd hc
@@ -342,7 +342,7 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
     (hgC : TermsGrow input3.t inpC.t) (hxC : ArenaExtends input3.env.names inpC.env.names)
     (hntC : NameTablesOK inpC.env) (hresC : res.val < arenaLen inpC.t.u.levels)
     (hrowsC : ∀ d ∈ decls.val, RowOK inpC.t inpC.env d)
-    (hd4 : input4.env.decls = input3.env.decls) (hc4 : input4.env.checking_cache = none)
+    (hd4 : ∀ n, lookupDeclInMap input4.env.decls n = lookupDeclInMap input3.env.decls n) (hc4 : input4.env.checking_cache = none)
     (hn4 : input4.env.names = inpC.env.names) (hm4 : input4.env.name_map = inpC.env.name_map)
     (hk4 : input4.env.name_keys = inpC.env.name_keys) (hi4 : input4.env.name_intern = inpC.env.name_intern)
     (ht4 : input4.t = inpC.t)

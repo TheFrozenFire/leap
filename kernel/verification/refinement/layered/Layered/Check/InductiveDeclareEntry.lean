@@ -335,7 +335,7 @@ theorem inductive_declare_entry_sound
                           ArenaExtends inp.env.names inp1.env.names ∧
                           TermArenasExtend out4.t.scope inp1.t.scope ∧
                           ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
-                          (inp1.package_verdicts = out4.package_verdicts ∧
+                          (after.package_verdicts = out4.package_verdicts ∧
                             nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
                           (∀ W', NativeOK W' ⟨checked, inp1.env⟩ → StoreInv W' Ghost.init checked inp1.env) ∧
                           HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 ∧

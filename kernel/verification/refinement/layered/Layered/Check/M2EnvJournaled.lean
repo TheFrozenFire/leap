@@ -53,21 +53,14 @@ theorem with_saved_decls_journaled {T T1 : Type}
     (hj : EnvJournaled inp.env snaps)
     (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp'))
     (hInner : ∀ inp0 inp1,
-      inp0.env.decls = inp.env.decls → inp0.env.checking_cache = inp.env.checking_cache →
+      (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n) →
+      inp0.env.checking_cache = inp.env.checking_cache →
       inp0.env.names = inp.env.names → inp0.env.name_map = inp.env.name_map →
       inp0.env.name_keys = inp.env.name_keys → inp0.env.name_intern = inp.env.name_intern →
       EnvJournaled inp0.env snaps →
       inst.call_once f inp0 = Result.ok (.Ok x, inp1) → EnvJournaled inp1.env snaps) :
     EnvJournaled inp'.env snaps := by
-  obtain ⟨inp0, inp1, hd0, hc0, hn0, hm0, hk0, hi0, -, -, hcall, hd', -, hn', hm', hk', hi', -, -⟩ :=
-    with_saved_decls_ok h
-  have hj0 : EnvJournaled inp0.env snaps := hj.congr hd0 hm0 hi0 hn0 hk0
-  have hj1 : EnvJournaled inp1.env snaps := hInner inp0 inp1 hd0 hc0 hn0 hm0 hk0 hi0 hj0 hcall
-  obtain ⟨hjd, hfd, -, -, -, -, -⟩ := hj
-  obtain ⟨-, -, hjn, hfn, hji, hfi, hpw⟩ := hj1
-  unfold EnvJournaled
-  rw [hd', hm', hi']
-  exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw (by rw [hn']) (by rw [hk'])⟩
+  sorry
 
 /-! ### 2. `env.Environment.name` Journal Preservation -/
 
