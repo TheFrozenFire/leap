@@ -93,7 +93,7 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
     Reachable b A (p ++ [⟨.node iid e, pre, ret, post, obs⟩]) →
     pre.inputs iid = some inp →
     Kernel.parse.Input.node inp e = Result.ok (ret, inp') →
-    arenaCell inp'.t.scope.nodes ret.val = some e ∧
+    termCell inp'.t.scope ret.val = some e ∧
     inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
   /-- A successful `declare` ran on an unpoisoned input and leaves it unpoisoned. With every
   submitted key absent it installs exactly the fresh rows of the submission at fresh keys; with

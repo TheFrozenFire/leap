@@ -10,6 +10,7 @@ public import LeapRefinement.Terms.Arena
 public import LeapRefinement.Terms.Subst
 public import LeapRefinement.Terms.NodeEq
 public import LeapRefinement.Terms.CalculusBridge
+public import LeapRefinement.Terms.Unpack
 public import LeapRefinement.Levels.Compare
 public import LeapRefinement.Levels.Universe
 public import LeapRefinement.Levels.Store
