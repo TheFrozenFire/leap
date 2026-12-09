@@ -49,7 +49,8 @@ theorem row_of_first_constructor {inp : parse.Input} {n ctor : U32}
 noncomputable abbrev copyBucket (inp : parse.Input) (display : U32) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) inp.views.copies display
+    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+    PairU32VecU32.Insts.Leap_kernelStoragePageRecord inp.views.copies display
 
 /-- The selected slice preserves bucket order, including an empty bucket. -/
 theorem quotient_member_slice {inp : parse.Input} {quot display : U32} {kind : Str} {out : Option U32}
@@ -97,7 +98,8 @@ theorem check_quotient_member_ok {inp : parse.Input} {quot display : U32} {kind 
 noncomputable abbrev memberRow (inp : parse.Input) (candidate : U32) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) inp.env.decls candidate
+    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+    PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord inp.env.decls candidate
 
 def QuotientMemberAt (inp : parse.Input) (quot : U32) (kind : Str) (candidate : U32) : Prop :=
   ∃ (d : env.Decl) (k : String), memberRow inp candidate = ok (some d) ∧ d.kind = .Quot k ∧
@@ -218,12 +220,12 @@ private theorem ctorChoice {ctor : Option U32} {inp : parse.Input} {stage : Sum 
 /-- Successful declaration preserves the actual arguments, environments and returned terms of each admission check. -/
 theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
     (call : quotient.declare inp d kind = ok (.Ok (), out)) :
-    ∃ spelling display first quot selected mk atMk eq atEq ctor checked t envOut,
+    ∃ spelling display first quot selected mk atMk eq atEq ctor checked t,
     parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
     quotient.primitive_name kind = ok (.Ok spelling) ∧
     ((inp.root = false ∧ first = inp ∧ display = d.name) ∨
       (inp.root = true ∧ parse.views.Input.display_name inp d.name = ok (display, first))) ∧
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index first.env.names
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord first.env.names
         (UScalar.cast .Usize display) = ok spelling ∧
     ((kind = toStr "type" ∧ quot = d.name ∧ selected = first) ∨
      (kind ≠ toStr "type" ∧ quotient.prerequisite first (toStr "Quot") = ok (quot, selected))) ∧
@@ -237,8 +239,7 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
     quotient.check_primitive atEq d kind quot mk (some eq) = ok (.Ok (), checked) ∧
     (kind ≠ toStr "type" → parse.views.Input.check_quotient_member checked quot kind display = ok (.Ok ())) ∧
     builtins.validate checked.t checked.env synthetic.Context.LIVE d = ok (.Ok (), t) ∧
-    env.Environment.insert checked.env d = ok (.Ok (), envOut) ∧
-    out = {checked with t, env := envOut} := by
+    parse.Input.insert_decl_arc {checked with t} d = ok (.Ok (), out) := by
   unfold quotient.declare at call
   obtain ⟨r, closed, call⟩ := bind_eq_ok call
   cases r with
@@ -320,11 +321,11 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
     cases rv with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
     | Ok _ =>
-    obtain ⟨⟨rv, envOut⟩, insert, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, closed, primitiveName, route, named, family, nameMk,
+    obtain ⟨d', hd', call⟩ := bind_eq_ok call
+    cases Result.ok_injective hd'
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, closed, primitiveName, route, named, family, nameMk,
       fun ne => qvis (by simp [ne]), fun el => mvis (eflags el), nameEq, eqvis, ctorEq,
-      cvis, primitive, fun ne => member (by simp [ne]), validate, insert, rfl⟩
+      cvis, primitive, fun ne => member (by simp [ne]), validate, call⟩
 
 
 set_option maxHeartbeats 1500000 in
@@ -443,10 +444,10 @@ theorem quotient_prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n :
 test is forced by the one-constructor check on Eq in the successful primitive admission. -/
 theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
     (root : inp.root = false) (call : quotient.declare inp d kind = ok (.Ok (), out)) :
-    ∃ spelling quot mk eq ctor eA eB eC checked t envOut,
+    ∃ spelling quot mk eq ctor eA eB eC checked t,
     parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
     quotient.primitive_name kind = ok (.Ok spelling) ∧
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp.env.names
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names
         (UScalar.cast .Usize d.name) = ok spelling ∧
     ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
      (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = ok (quot, eA))) ∧
@@ -462,11 +463,10 @@ theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {k
     (kind ≠ toStr "type" → storage.packed.OwnerMap.owner checked.views.owners quot = ok checked.views.current ∧
       parse.views.Input.quotient_member checked quot kind d.name = ok none) ∧
     builtins.validate checked.t checked.env synthetic.Context.LIVE d = ok (.Ok (), t) ∧
-    env.Environment.insert checked.env d = ok (.Ok (), envOut) ∧
-    out = {checked with t, env := envOut} := by
-  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, oc, checked, t, e,
+    parse.Input.insert_decl_arc {checked with t} d = ok (.Ok (), out) := by
+  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, oc, checked, t,
     closed, primName, route, named, family, nameMk, qvis, mvis, nameEq, eqvis, firstCtor,
-    cvis, primitive, member, validate, inserted, returned⟩ := quotient_declare_calls call
+    cvis, primitive, member, validate, inserted⟩ := quotient_declare_calls call
   rcases route with ⟨_, sameFirst, sameDisplay⟩ | ⟨live, _⟩
   case inr => simp [root] at live
   subst first display
@@ -481,9 +481,9 @@ theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {k
   obtain ⟨eB, foundMk, rfl⟩ := quotient_prerequisite_nonroot (inp := {inp with env := eA}) root nameMk
   obtain ⟨eC, foundEq, rfl⟩ := quotient_prerequisite_nonroot (inp := {inp with env := eB}) root nameEq
   obtain ⟨ctor, actual⟩ := check_primitive_first_constructor primitive
-  exact ⟨_, _, _, _, _, _, _, _, _, _, _, closed, primName, named, pick, foundMk, foundEq,
+  exact ⟨_, _, _, _, _, _, _, _, _, _, closed, primName, named, pick, foundMk, foundEq,
     qvis, mvis, eqvis, actual, cvis _ (Result.ok_injective (firstCtor.symm.trans actual)),
-    primitive, fun hk => check_quotient_member_ok (member hk), validate, inserted, returned⟩
+    primitive, fun hk => check_quotient_member_ok (member hk), validate, inserted⟩
 
 
 unseal Result in
@@ -497,7 +497,7 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
     ∃ k kind spelling quot e mk eq,
       d.kind = .Quot k ∧ StdModel.strOfString k = ok kind ∧
       quotient.primitive_name kind = ok (.Ok spelling) ∧
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp.env.names
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names
         (UScalar.cast .Usize display) = ok spelling ∧
       quotient.family inp d = ok (some quot) ∧
       (((kind = toStr "lift" ∨ kind = toStr "ind") ∧ ∃ mkDisplay,
@@ -742,7 +742,8 @@ noncomputable abbrev displayLookup (inp : parse.Input) (text : Str) :=
   storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) inp.env.name_map text
+    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
+    PairArcStrU32.Insts.Leap_kernelStoragePageRecord inp.env.name_map text
 
 def BucketSelected (inp : parse.Input) (display : U32) (candidates : List U32) : Prop :=
   (copyBucket inp display = ok none ∧ candidates = [display]) ∨

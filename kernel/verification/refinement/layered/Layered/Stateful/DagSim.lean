@@ -5,25 +5,19 @@ import LeapRefinement.Statement.ConsistencyBridge
 /-!
 # Milestone 6d multi-process DAG simulation outline (`Layered.Stateful.DagSim`)
 
-Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the parameterized site order
-`lt : Model.DagSite → Model.DagSite → Prop` of `Model.Module.Dag` (`DagTransition`,
-`dag_model_sound`), without modifying any end-statement file:
-1. Parameterized site order `DagOrder` (`lt`, `wf`, `runMono`) with both concrete instances:
-   - `DagOrder.lex` (lexicographic `Model.DagSite.lt`);
-   - `DagOrder.ofRank` (rank-based `InvImage (· < ·) rank` for any `rank : Model.DagSite → Nat`
-     increasing along each run).
-2. M6 call/event/transcript surface (`CallM6`, `EventM6`, `TranscriptM6`), parameterized causal
-   wiring `DagWiringP ord F`, `HasBlake3CollisionM6`, `ReadableM6`, `ReadableDagP`, `DepClosedM6`,
-   and `AnswerHoldsM6`.
-3. Certified product registry (`CertSection`, `CertSnapshot`, `CertFrozen`, `CertReg`) and
+Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the rank-based site order
+`InvImage (· < ·) W.rank` over `Model.Module.Dag` (`DagTransition`, `dag_model_sound`):
+1. M6 call/event/transcript surface (`CallM6`, `EventM6`, `TranscriptM6`), rank-based causal
+   wiring `DagWiring F` (`rank : Model.DagSite → Nat`, `rankStep`, `acyclic`), `HasBlake3CollisionM6`,
+   `ReadableM6`, `ReadableDag`, `DepClosedM6`, and `AnswerHoldsM6`.
+2. Certified product registry (`CertSection`, `CertSnapshot`, `CertFrozen`, `CertReg`) and
    M6 host simulation invariant (`HostStateM6`, `HostObsM6`, `HostFrameBetweenM6`, `HostSimM6`,
    with per-input `ctr : InputId → Nat`).
-4. Single-site DAG simulation lemmas (`dag_step_local`, `dag_step_import`,
+3. Single-site DAG simulation lemmas (`dag_step_local`, `dag_step_import`,
    `dag_step_loadBootstrap`, `dag_step_thaw`) connecting `Layered.Stateful.Module` to
    `Model.DagTransition` and `Model.dag_transition_preserves`.
-5. Well-founded strong induction along `ord.wf` (`dag_readable`, `dag_trace_sim`) and
-   parameterized top-level assembly (`kernel_sound_dag_of_order`), instantiated for both
-   `DagOrder.lex` (`kernel_sound_dag_lex`) and `DagOrder.ofRank` (`kernel_sound_dag_rank`).
+4. Well-founded strong induction along `W.wf` (`dag_trace_sim`) and top-level assembly
+   (`kernel_sound_dag`).
 -/
 
 namespace Layered.Stateful
@@ -31,39 +25,7 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
   Layered.Session
 
-/-! ### 1. Parameterized site order (`DagOrder`) — lexicographic and rank-based instances -/
-
-/-- A well-founded strict order on `Model.DagSite` that increases strictly along every run.
-Unifies today's lexicographic `DagSite.lt` and a rank-based `InvImage (· < ·) rank` wiring. -/
-structure DagOrder where
-  lt : Model.DagSite → Model.DagSite → Prop
-  wf : WellFounded lt
-  runMono : ∀ r s₁ s₂, s₁ < s₂ → lt ⟨r, s₁⟩ ⟨r, s₂⟩
-
-theorem DagOrder.runLt (ord : DagOrder) (r s : Nat) : ord.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
-  ord.runMono r s (s + 1) (Nat.lt_succ_self s)
-
-/-- Lexicographic `DagOrder` (`Model.DagSite.lt`). -/
-def DagOrder.lex : DagOrder where
-  lt := Model.DagSite.lt
-  wf := Model.DagSite.lt_wf
-  runMono := fun _ _ _ h => Or.inr ⟨rfl, h⟩
-
-/-- Rank-based `DagOrder` (`InvImage (· < ·) rank`) for any `rank : Model.DagSite → Nat` that
-strictly increases along every step of every run. -/
-def DagOrder.ofRank (rank : Model.DagSite → Nat)
-    (hstep : ∀ r s, rank ⟨r, s⟩ < rank ⟨r, s + 1⟩) : DagOrder where
-  lt := InvImage (· < ·) rank
-  wf := InvImage.wf rank Nat.lt_wfRel.wf
-  runMono := fun r s₁ s₂ h => by
-    induction s₂ with
-    | zero => exact False.elim (Nat.not_lt_zero s₁ h)
-    | succ s₂ ih =>
-      rcases Nat.lt_succ_iff_lt_or_eq.mp h with hlt | rfl
-      · exact Nat.lt_trans (ih hlt) (hstep r s₂)
-      · exact hstep r s₁
-
-/-! ### 2. M6 call/event surface, parameterized `DagWiringP`, `ReadableDagP`, and `DepClosedM6` -/
+/-! ### 1. M6 call/event surface, rank-based `DagWiring`, `ReadableDag`, and `DepClosedM6` -/
 
 abbrev ModuleTokenId := Nat
 abbrev FrozenId := Nat
@@ -161,12 +123,15 @@ theorem hasBlake3CollisionM6_iff_not_noHashCollision (F : List TranscriptM6) :
     obtain ⟨s₁, h₁, s₂, h₂, hEq, hne⟩ := h
     exact ⟨s₁, h₁, s₂, h₂, hne, hEq⟩
 
-/-- Causal wiring of a finite acyclic family `F` parameterized by an arbitrary `ord : DagOrder`.
-Instantiates cleanly to both `DagOrder.lex` and `DagOrder.ofRank`. -/
-structure DagWiringP (ord : DagOrder) (F : List TranscriptM6) where
+/-- Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
+`rank` increases strictly along every step of every run and along every import or snapshot edge,
+covering concurrent processes sharing a cache or artifact store. -/
+structure DagWiring (F : List TranscriptM6) where
+  rank : Model.DagSite → Nat
+  rankStep : ∀ r s, rank ⟨r, s⟩ < rank ⟨r, s + 1⟩
   importSrc : Model.DagSite → Option Model.DagSite
   snapshotSrc : Model.DagSite → Option Model.DagSite
-  acyclic : ∀ s t, (importSrc s = some t ∨ snapshotSrc s = some t) → ord.lt t s
+  acyclic : ∀ s t, (importSrc s = some t ∨ snapshotSrc s = some t) → rank t < rank s
   importMatch : ∀ (k i : Nat) (trK : TranscriptM6) (iid : InputId)
       (arg : Model.ModuleArg) (bytes : List UInt8) (hash : Model.Digest) (prov : Model.Provenance),
       F[k]? = some trK →
@@ -232,7 +197,23 @@ structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Pr
 
 /-- Family-wide `ReadableDagP`: `ReadableM6` per run, plus exact handle-meaning inheritance across
 `thaw` and `loadBootstrapMapped{,Root}`. -/
-structure ReadableDagP (ord : DagOrder) (F : List TranscriptM6) (W : DagWiringP ord F)
+/-- Strict site order induced by a rank-based `DagWiring`. -/
+def DagWiring.lt {F : List TranscriptM6} (W : DagWiring F) : Model.DagSite → Model.DagSite → Prop :=
+  InvImage (· < ·) W.rank
+
+theorem DagWiring.wf {F : List TranscriptM6} (W : DagWiring F) : WellFounded W.lt :=
+  InvImage.wf W.rank Nat.lt_wfRel.wf
+
+theorem DagWiring.runMono {F : List TranscriptM6} (W : DagWiring F) (r s₁ s₂ : Nat)
+    (h : s₁ < s₂) : W.lt ⟨r, s₁⟩ ⟨r, s₂⟩ := by
+  induction s₂ with
+  | zero => exact False.elim (Nat.not_lt_zero s₁ h)
+  | succ s₂ ih =>
+    rcases Nat.lt_succ_iff_lt_or_eq.mp h with hlt | rfl
+    · exact Nat.lt_trans (ih hlt) (W.rankStep r s₂)
+    · exact W.rankStep r s₁
+
+structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) : Prop where
   perRun : ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → ReadableM6 tr (ms k)
   thawInherits : ∀ (k i j : Nat) (tr : TranscriptM6) (fid : FrozenId)
@@ -355,16 +336,16 @@ structure CertFrozen (emitted : List (List UInt8)) (fr : snapshot.thaw.Frozen) :
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF ∧
     RepFrozen fr kF
 
-/-- Product registry certified at every site strictly below `cur` in `ord.lt`. -/
-structure CertReg (ord : DagOrder) (F : List TranscriptM6) (cur : Model.DagSite) : Prop where
+/-- Product registry certified at every site strictly below `cur` in `W.lt`. -/
+structure CertReg {F : List TranscriptM6} (W : DagWiring F) (cur : Model.DagSite) : Prop where
   sections : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (cpJ : ModuleTokenId)
       (argJ : Model.ModuleArg) (provJ : Model.Provenance) (bytes : List UInt8) (h : Model.Digest),
-      ord.lt t cur → F[t.run]? = some trJ →
+      W.lt t cur → F[t.run]? = some trJ →
       trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ : EventM6) →
       CertSection (emittedSectionsM6 F) bytes h
   snapshots : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String)
       (secs : List (Model.ModIdx × Model.Digest)) (tc : Model.Digest) (bytes : List UInt8),
-      ord.lt t cur → F[t.run]? = some trJ →
+      W.lt t cur → F[t.run]? = some trJ →
       trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6) →
       CertSnapshot (emittedSectionsM6 F) bytes secs tc
 
@@ -403,7 +384,7 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : HostStateM6)
 /-- Local (non-import, non-bootstrap-load, non-thaw) M6 step: preserves `HostSimM6`, builds
 `Model.DagTransition.localStep`, and certifies any emitted section (`commit_encodes`), snapshot
 (`writeBootstrap`), or frozen state (`freeze_sim`). -/
-theorem dag_step_local {ord : DagOrder} {F : List TranscriptM6} {cur : Model.DagSite}
+theorem dag_step_local {F : List TranscriptM6} (W : DagWiring F) {cur : Model.DagSite}
     {st st' : HostStateM6} {k : InputId → Model.KM} {g : InputId → RepGhost}
     {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {stateAt : Model.DagSite → Model.KM} {iid : InputId}
@@ -414,23 +395,23 @@ theorem dag_step_local {ord : DagOrder} {F : List TranscriptM6} {cur : Model.Dag
     (hnoImp : ∀ M bytes h, c ≠ .importModule M bytes h)
     (hmem : ∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h →
       bytes ∈ emittedSectionsM6 F) :
-    Model.DagTransition blake3M6 (emittedSectionsM6 F) ord.lt stateAt cur (k iid) kNext ∧
+    Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur (k iid) kNext ∧
     Model.KM.Inv kNext ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kNext := by
   sorry
 
 /-- Certified module import step (`import_realizes` + `CertReg.sections` + `Model.Module.ImportSound`):
-from an earlier site `src = W.importSrc cur` with `ord.lt src cur`, produces `importRen : Model.Renaming`,
+from an earlier site `src = W.importSrc cur` with `W.lt src cur`, produces `importRen : Model.Renaming`,
 steps `Model.DagTransition.importFrom`, and preserves `KM.Inv`, `ArtifactsCertified`, and `RepM`. -/
-theorem dag_step_import {ord : DagOrder} {F : List TranscriptM6} {W : DagWiringP ord F}
+theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     {cur src : Model.DagSite} {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {prov : parse.artifact.manifest.Provenance}
     {stateAt : Model.DagSite → Model.KM}
     (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hreg : CertReg ord F cur)
-    (hlt : ord.lt src cur)
+    (hreg : CertReg W cur)
+    (hlt : W.lt src cur)
     (hsrc : W.importSrc cur = some src)
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
     (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
@@ -447,12 +428,12 @@ theorem dag_step_import {ord : DagOrder} {F : List TranscriptM6} {W : DagWiringP
   sorry
 
 /-- Certified bootstrap load step (`CertReg.snapshots` + `Model.DagTransition.loadBootstrapFrom`):
-from an earlier quiescent snapshot site `src = W.snapshotSrc cur` (`ord.lt src cur`), produces a
+from an earlier quiescent snapshot site `src = W.snapshotSrc cur` (`W.lt src cur`), produces a
 fresh input at `kW.loadBootstrap isRoot` preserving `KM.Inv`, `ArtifactsCertified`, and `RepM`. -/
-theorem dag_step_loadBootstrap {ord : DagOrder} {F : List TranscriptM6} {cur src : Model.DagSite}
+theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F} {cur src : Model.DagSite}
     {bytes : List UInt8} {secs : List (Model.ModIdx × Model.Digest)} {tc : Model.Digest}
     (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
-    (hlt : ord.lt src cur)
+    (hlt : W.lt src cur)
     (hsnap : CertSnapshot (emittedSectionsM6 F) bytes secs tc) :
     ∃ (kW : Model.KM) (s' : parse.Input) (g' : RepGhost),
       kW.Quiescent ∧
@@ -463,15 +444,15 @@ theorem dag_step_loadBootstrap {ord : DagOrder} {F : List TranscriptM6} {cur src
       RepM s' (kW.loadBootstrap isRoot) g' 0 := by
   sorry
 
-/-- Certified in-run `thaw` step (`thaw_sim` + `ord.runMono` + `Model.DagTransition.thawFrom`):
-from an earlier `freeze` at `j < i` in the same run (`ord.lt ⟨k, j⟩ ⟨k, i⟩` via `ord.runMono`),
+/-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
+from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`),
 produces a fresh input at `kF.thaw` preserving `KM.Inv`, `ArtifactsCertified`, and `RepM`. -/
-theorem dag_step_thaw {ord : DagOrder} {F : List TranscriptM6} {runIdx j i : Nat}
+theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Nat}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
     (hj : j < i)
     (hcertF : CertFrozen (emittedSectionsM6 F) fr)
     (hcall : snapshot.thaw.thaw fr threads = .ok s') :
-    ord.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩ ∧
+    W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩ ∧
     ∃ (kF : Model.FrozenK) (g' : RepGhost),
       kF.Quiescent ∧
       Model.KM.Inv kF.thaw ∧
@@ -482,31 +463,30 @@ theorem dag_step_thaw {ord : DagOrder} {F : List TranscriptM6} {runIdx j i : Nat
 
 /-! ### 5. Well-founded DAG trace simulation (`dag_readable`, `dag_trace_sim`) -/
 
-/-- Abstract M6 execution predicate parameterized by `ord` (stands in for `RunsM6` without
-modifying the end-statement files). -/
+/-- Abstract M6 execution predicate (`RunsM6` lifted over a family `F`). -/
 def RunsM6Family (b : BuildIdentity) (F : List TranscriptM6) : Prop :=
   b.kernel = extractedImage ∧
   ∀ tr ∈ F, ∀ (i : Nat) (ev : EventM6), tr[i]? = some ev → True
 
-/-- Abstract settled-declaration pass over an acyclic M6 family `F` wired under `ord : DagOrder`
-(`acceptedDag` in `stateful-layer-m6.md` §4.1, defined by well-founded recursion on `ord.wf`). -/
-noncomputable def acceptedDagP (ord : DagOrder) (F : List TranscriptM6) (_W : DagWiringP ord F)
+/-- Settled-declaration pass over an acyclic M6 family `F` wired under `W : DagWiring F`
+(`acceptedDag` in `stateful-layer-m6.md` §4.1, defined by well-founded recursion on `W.wf`). -/
+noncomputable def acceptedDag (F : List TranscriptM6) (_W : DagWiring F)
     (_ms : Nat → Nat → InputId → Meaning) (_importRen : Model.DagSite → Model.Renaming)
     (_k _i : Nat) (_iid : InputId) : List Model.Decl :=
   []
 
-/-- Strong-induction DAG trace simulation along `ord.wf`: either `F` exhibits an explicit BLAKE3
+/-- Strong-induction DAG trace simulation along `W.wf`: either `F` exhibits an explicit BLAKE3
 collision, or there exist handle meanings `ms`, import renamings `importRen`, and per-site `KM`
-states satisfying `ReadableDagP`, `KM.Inv`, `ArtifactsCertified`, and `Model.Sound` at every site
+states satisfying `ReadableDag`, `KM.Inv`, `ArtifactsCertified`, and `Model.Sound` at every site
 of every run. -/
-theorem dag_trace_sim {ord : DagOrder} {b : BuildIdentity}
-    {F : List TranscriptM6} (W : DagWiringP ord F)
+theorem dag_trace_sim {b : BuildIdentity}
+    {F : List TranscriptM6} (W : DagWiring F)
     (hruns : RunsM6Family b F) :
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming)
       (kAt : Nat → Nat → InputId → Model.KM),
-      ReadableDagP ord F W ms ∧
+      ReadableDag F W ms ∧
       (∀ (k i : Nat) (tr : TranscriptM6) (iid : InputId),
         F[k]? = some tr → i ≤ tr.length →
         Model.KM.Inv (kAt k i iid) ∧
@@ -515,7 +495,7 @@ theorem dag_trace_sim {ord : DagOrder} {b : BuildIdentity}
         Model.Sound (kAt k i iid).toK) := by
   sorry
 
-/-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` (lex & rank instances) -/
+/-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` -/
 
 private theorem canonicalQuotTypeAt_fam_mem {qk : Model.QuotKind} {fam mkName eqName : Model.Name}
     {ps : List Model.Name} (hne : qk ≠ .type) (hlen : ps.length = Model.quotArity qk) :
@@ -1009,16 +989,16 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
       exact (List.mem_filter.mp hs).1
     exact Model.K_consistent hinv' P (by rw [hcp]; exact hP) hstd'
 
-/-- Conclusion of the unconditional multi-process DAG soundness theorem parameterized by
-`ord : DagOrder` (`stateful-layer-m6.md` §4.1). -/
-def KernelSoundDagConclusion (ord : DagOrder) (b : BuildIdentity) : Prop :=
+/-- Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
+`DagWiring` (`stateful-layer-m6.md` §4.1). -/
+def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous b ∧
-  ∀ (F : List TranscriptM6) (W : DagWiringP ord F),
+  ∀ (F : List TranscriptM6) (W : DagWiring F),
     RunsM6Family b F →
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming),
-      ReadableDagP ord F W ms ∧
+      ReadableDag F W ms ∧
       ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr →
         ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
             Σ ζ : Metalean.Sigs, Σ E : Metalean.Env ζ, Roles E),
@@ -1026,13 +1006,13 @@ def KernelSoundDagConclusion (ord : DagOrder) (b : BuildIdentity) : Prop :=
             let E := (envAt i hi iid).2.1
             let ρ := (envAt i hi iid).2.2
             Metalean.EnvWF E ∧
-            Realizes E ρ (acceptedDagP ord F W ms importRen k i iid) ∧
+            Realizes E ρ (acceptedDag F W ms importRen k i iid) ∧
             (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid →
               SinceLastRollbackM6 tr iid j i →
-              AnswerHoldsM6 E ρ (acceptedDagP ord F W ms importRen k i iid)
+              AnswerHoldsM6 E ρ (acceptedDag F W ms importRen k i iid)
                 (ms k (j + 1) iid) ev) ∧
-            (∀ ds', ds'.Sublist (acceptedDagP ord F W ms importRen k i iid) →
-              DepClosedM6 (acceptedDagP ord F W ms importRen k i iid) ds' →
+            (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
+              DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
               StandardAxioms ds' →
               ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
                 Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
@@ -1041,23 +1021,10 @@ def KernelSoundDagConclusion (ord : DagOrder) (b : BuildIdentity) : Prop :=
             EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
               (envAt i hi iid).2.1 (envAt i hi iid).2.2)
 
-/-- Parameterized unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1),
-working for ANY `ord : DagOrder` (`DagOrder.lex` or `DagOrder.ofRank`). -/
-theorem kernel_sound_dag_of_order (ord : DagOrder) (b : BuildIdentity)
-    (host : ExtractionAndHostPremises b) :
-    KernelSoundDagConclusion ord b := by
+/-- Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
+`DagWiring`. -/
+theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
+    KernelSoundDagConclusion b := by
   sorry
-
-/-- Lexicographic instantiation (`Model.DagSite.lt`) of `kernel_sound_dag_of_order`. -/
-theorem kernel_sound_dag_lex (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
-    KernelSoundDagConclusion DagOrder.lex b :=
-  kernel_sound_dag_of_order DagOrder.lex b host
-
-/-- Rank-based instantiation (`InvImage (· < ·) rank`) of `kernel_sound_dag_of_order`. -/
-theorem kernel_sound_dag_rank (rank : Model.DagSite → Nat)
-    (hstep : ∀ r s, rank ⟨r, s⟩ < rank ⟨r, s + 1⟩)
-    (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
-    KernelSoundDagConclusion (DagOrder.ofRank rank hstep) b :=
-  kernel_sound_dag_of_order (DagOrder.ofRank rank hstep) b host
 
 end Layered.Stateful
