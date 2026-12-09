@@ -515,17 +515,25 @@ def ZeroRankGroupOf (nst : inductive.Nested) (aux : U32) (g : Fin nst.groups.val
 structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
     (rows : U32 → Option env.Decl) (k_np : Usize) (k_all g_auxs us p_args : Slice U32)
     (t' : term.Terms) (tmap : U32 → Option U32)
-    (family : List (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor)) : Prop where
+    (family : List (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor)) : Type where
   kInds : alloc.vec.Vec inductive.Ind
   kCtors : alloc.vec.Vec inductive.Ctor
   kIndsLen : kInds.val.length = k_all.val.length
   kIndsMatch : ∀ (idx : Nat) j ind, k_all.val[idx]? = some j → kInds.val[idx]? = some ind →
     rows j = some ind.d ∧ ind.all.val = k_all.val ∧
+    ind.nested = 0#usize ∧ ind.recursive = false ∧ ind.reflexive = false ∧
     ∃ rec refl nstC all res lv, all.val = k_all.val ∧
       ind.d.kind = .Inductive ind.params ind.indices ind.ctors rec refl nstC all res lv
-  kCtorsMatch : ∀ c ∈ kCtors.val,
-    c.induct ∈ k_all.val ∧ rows c.d.«name» = some c.d ∧
-    ∃ p, c.d.kind = .Constructor c.induct p c.fields
+  kCtorsExact :
+    List.Forall₂ (fun (spec : inductive.Ind × Nat × U32) (c : inductive.Ctor) =>
+      rows spec.2.2 = some c.d ∧
+      c.induct = spec.1.d.«name» ∧
+      c.index.val = spec.2.1 ∧
+      c.params = spec.1.params ∧
+      ∃ p, c.d.kind = .Constructor spec.1.d.«name» p c.fields)
+      (kInds.val.flatMap fun ind =>
+        ind.ctors.val.zipIdx.map fun (cn, cidx) => (ind, cidx, cn))
+      kCtors.val
   tmpl0 : inductive.Nested
   tmpl : inductive.Nested
   r1Run : ∃ checks0 checks1 s1 s2 skipVec,
@@ -598,9 +606,9 @@ theorem zero_rank_nested_family_spec {nst : inductive.Nested} {s s' : parse.Inpu
 the post-check `Terms.rewind` via its existential term store `t_g` extending `s.t`. -/
 def ZeroRankGroupOK (nst : inductive.Nested) (s : parse.Input) (rows : U32 → Option env.Decl)
     (pos : Fin nst.groups.val.length → Nat) (g : Fin nst.groups.val.length) : Prop :=
-  ∃ occ head p_args container us cd k_np k_ix k_cs k_rec k_refl k_nested k_all k_res k_lv
+  ∃ aux₀ occ head p_args container us cd k_np k_ix k_cs k_rec k_refl k_nested k_all k_res k_lv
       g_auxs t_g0 t_g tmap family,
-    nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val]? = some (g_auxs.val[0]?.getD 0#u32, occ) ∧
+    nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val]? = some (aux₀, occ) ∧
     SpineOf s.t.scope occ head p_args ∧
     termCell s.t.scope head.val = some (.Const container us) ∧
     rows container = some cd ∧
