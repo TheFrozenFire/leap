@@ -1,0 +1,517 @@
+import Model.Native.Ops
+import LeapRefinement.Terms.Store
+import Layered.Nbe.Physical.InitEngine
+import Layered.Nbe.Sound.DerivesSound
+
+/-!
+# Native Arithmetic Verifier Bridge — Core State, Builders, and `holds → ClosedCheck`
+
+Packed-store (`termCell` / `TermCellsExtend`) foundation connecting `Kernel.native.Verifier`
+(`kernel/src/native.rs`) to `Model.Native.ClosedCheck` (`theory/Model/Native/`):
+
+1. `natFreeWorld`: nat-free physical world over packed `termCell t.scope` and `arenaCell t.u.levels`.
+2. `VState` / `VExt`: physical verifier invariant preserved across every builder and `Verifier.holds`,
+   keeping `env`, `context`, `known`, `u`, `one`, `nat`, `zero`, `succ`, `boolean` fixed while
+   growing `t.scope` monotonically (`TermCellsExtend`) and bumping `next`.
+3. `DenotesHead` / `PeanoMatch` / `BoolsMatch`: ties `Verifier`'s `U32` handles to `Model.Native.Peano`
+   and `Model.Native.Bools` in any agreeing `LogicalWorld` `L` (`L.ps = List.nil`, `L.unsafe_ = false`).
+4. `VRead` & `VTeles`: reading open verifier terms under fresh placeholder IDs `ps : List U32`
+   into `Expr L.ζ 0 ps.length` and `Ctx L.ζ 0 0 ps.length`, monotone under `TermCellsExtend`
+   and weakening (`ps ++ [p]`).
+5. Primitive builder lemmas (`v_c`, `v_c1`, `v_hole`, `v_lit`, `v_prop`, `v_app`, `v_app2`,
+   `v_succ`, `v_zero`, `v_nat`, `v_bool_type`, `v_bool_lit`, `v_bool_arrow2`, `v_arrow`,
+   `v_konst`, `v_pi`, `v_lam`) and the master schema theorem `holds_closedCheck` (plus
+   `typed_closedCheck` and `congruence_closedCheck`).
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Metalean
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Model.Native
+
+namespace Layered.Stateful.Native
+
+/-! ### 1. Nat-free physical world and verifier state -/
+
+/-- Convert an extracted `env.Decl` into the evaluator's `DeclInfo`. -/
+def declInfoOf (d : env.Decl) : DeclInfo :=
+  ⟨d.params.val, d.ty, d.kind, d.unsafe_, d.«partial»⟩
+
+/-- Nat-free physical world read from packed `(t, ev, kn)` (`authorized := fun _ => False`). -/
+noncomputable def natFreeWorld (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) :
+    Layered.Nbe.World := by
+  classical exact
+  { node := fun e => termCell t.scope e.val
+    srcLevel := fun l => arenaCell t.u.levels l.val
+    level := fun l => if h : ∃ u, LvlEval (arenaCell t.u.levels) l u then some h.choose else none
+    decl := fun n =>
+      if h : ∃ d : env.Decl, env.Environment.get ev n = Result.ok (.Ok d)
+      then some (declInfoOf h.choose) else none
+    known := kn
+    natOp := fun n =>
+      if h : ∃ op s, arenaCell ev.names n.val = some s ∧ native.Op.of s = Result.ok (some op)
+      then some h.choose else none
+    authorized := fun _ => False }
+
+/-- Update `L.nodes` to a newer packed term store while keeping `E`, `B`, `srcLevels`, `ps`, and flags fixed. -/
+noncomputable def withTerms (L : LogicalWorld) (t : term.Terms) : LogicalWorld :=
+  { L with nodes := termCell t.scope }
+
+/-- Physical invariant of a `native.Verifier` engine in a closed nat-free checking frame. -/
+structure VState (G : Ghost) (Δ : Layered.Nbe.Ctx) (v : native.Verifier) : Prop where
+  inv : Inv (natFreeWorld v.en.t v.en.env v.en.known) G Δ v.en
+  closed : Δ.params = List.nil ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
+    Δ.depth = 0 ∧ Δ.context = 0
+  emptySlices : v.en.packed.val = List.nil ∧ v.en.extra.val = List.nil ∧ v.en.locals.val = List.nil
+  levelZero : arenaCell v.en.t.u.levels 0 = some .Zero
+  levelOne : arenaCell v.en.t.u.levels v.one.val = some (.Succ 0#u32)
+
+/-- Monotonicity relation between two `native.Verifier` states within one `Verifier.op` run:
+only `v.en.t.scope` grows and `v.next` advances (never wrapping). -/
+structure VExt (v w : native.Verifier) : Prop where
+  cells : TermCellsExtend v.en.t.scope w.en.t.scope
+  uEq : w.en.t.u = v.en.t.u
+  envEq : w.en.env = v.en.env
+  ctxEq : w.en.context = v.en.context
+  knownEq : w.en.known = v.en.known
+  oneEq : w.one = v.one
+  natEq : w.nat = v.nat
+  zeroEq : w.zero = v.zero
+  succEq : w.succ = v.succ
+  boolEq : w.boolean = v.boolean
+  nextLe : v.next.val ≤ w.next.val
+
+theorem VExt.refl (v : native.Verifier) : VExt v v :=
+  ⟨fun _ _ h => h, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _⟩
+
+theorem VExt.trans {u v w : native.Verifier} (h₁ : VExt u v) (h₂ : VExt v w) : VExt u w :=
+  ⟨fun i nd hi => h₂.cells i nd (h₁.cells i nd hi),
+   h₂.uEq.trans h₁.uEq, h₂.envEq.trans h₁.envEq, h₂.ctxEq.trans h₁.ctxEq,
+   h₂.knownEq.trans h₁.knownEq, h₂.oneEq.trans h₁.oneEq, h₂.natEq.trans h₁.natEq,
+   h₂.zeroEq.trans h₁.zeroEq, h₂.succEq.trans h₁.succEq, h₂.boolEq.trans h₁.boolEq,
+   Nat.le_trans h₁.nextLe h₂.nextLe⟩
+
+/-- `CFootprint` is monotone under `VExt` (growing `t.scope` preserves every existing `CTermNames`
+and `CRowEdge`, while leaving `env` and `known` unchanged). -/
+theorem cfootprint_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 → Prop} {n : U32}
+    (h : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K n) (hext : VExt v w) :
+    CFootprint (natFreeWorld w.en.t w.en.env w.en.known) g K n := by
+  sorry
+
+/-- `VExt` lifts a `WorldAgreesC` witness on `natFreeWorld` from `v` to `w` (provided `K` is
+invariant, e.g. names constants of existing rows / spellings). -/
+theorem worldAgreesC_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 → Prop}
+    {L : LogicalWorld}
+    (hL : WorldAgreesC (natFreeWorld v.en.t v.en.env v.en.known) g K (withTerms L v.en.t))
+    (hext : VExt v w)
+    (hclosed : ∀ n m, CRowEdge (natFreeWorld w.en.t w.en.env w.en.known) n m →
+      CRowEdge (natFreeWorld v.en.t v.en.env v.en.known) n m) :
+    WorldAgreesC (natFreeWorld w.en.t w.en.env w.en.known) g K (withTerms L w.en.t) := by
+  sorry
+
+/-! ### 2. Closed head denotations, Peano/Bools coupling, and open placeholder readings -/
+
+/-- Constant handle `n` instantiated at `k` copies of level `1` (`Level.succ .zero`) denotes
+closed expression `h : Expr L.ζ 0 0` in `L`. -/
+def DenotesHead (L : LogicalWorld) (n : U32) (k : Nat) (h : Expr L.ζ 0 0) : Prop :=
+  ∃ occ rc, L.B.resolve n = some occ ∧ L.B.coord occ = some rc ∧
+    denoteCoord (ℓ := 0) L.E L.B rc (List.replicate k (.succ .zero)) = some h
+
+/-- Every constant returned by `native.Closure.get c text = Result.ok (some d)` lies in `CFootprint`
+of `K₀` in `natFreeWorld v.en.t v.en.env v.en.known`. -/
+def ClosureInFootprint (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (c : native.Closure) : Prop :=
+  ∀ text d, native.Closure.get c text = Result.ok (some d) →
+    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ d
+
+/-- Any safe declaration `n` in `CFootprint` with universe arity `k` denotes a closed head
+`h : Expr L.ζ 0 0` at `k` copies of level `1` (from `WorldAgreesC.resolvesSafeFoot` +
+`RowReadsAsC`). -/
+theorem denotesHead_of_safe_footprint {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {n : U32} {d : DeclInfo} {k : Nat}
+    (hL : WorldAgreesC (natFreeWorld v.en.t v.en.env v.en.known) g K₀ (withTerms L v.en.t))
+    (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ n)
+    (hdecl : (natFreeWorld v.en.t v.en.env v.en.known).decl n = some d)
+    (hsafe : d.Safe) (harity : d.params.length = k) :
+    ∃ h : Expr L.ζ 0 0, DenotesHead L n k h := by
+  sorry
+
+/-- Coupling of `v`'s `Nat`/`Nat.zero`/`Nat.succ` handles to a `Model.Native.Peano L.E`
+matching `litN L.E L.B`, with all three handles in `CFootprint`. -/
+structure PeanoMatch (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (L : LogicalWorld) (P : Peano L.E) : Prop where
+  footNat : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ v.nat
+  footZero : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ v.zero
+  footSucc : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ v.succ
+  nat : DenotesHead L v.nat 0 P.nat
+  zero : DenotesHead L v.zero 0 P.zero
+  succ : DenotesHead L v.succ 0 P.succ
+  litEq : ∀ k : Nat, litN L.E L.B k = some (P.lit k)
+
+/-- Coupling of `v.boolean = some (b, ff, tt)` to `Bools L.E`, with all three handles in `CFootprint`. -/
+structure BoolsMatch (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (L : LogicalWorld) (b ff tt : U32) (Bl : Bools L.E) : Prop where
+  footBool : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ b
+  footFf : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ ff
+  footTt : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ tt
+  bool : DenotesHead L b 0 Bl.bool
+  ff : DenotesHead L ff 0 Bl.ff
+  tt : DenotesHead L tt 0 Bl.tt
+
+/-- Bundle of a closed, safe `LogicalWorld` `L` coupled to `v` with Peano/Bool heads and
+nat-free world agreement at footprint root `K₀` (every constant in `Closure.of` lies in `CFootprint`). -/
+structure VWorld (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (L : LogicalWorld) (P : Peano L.E) (Bl : Option (Bools L.E)) : Prop where
+  psEmpty : L.ps = List.nil
+  safe : L.unsafe_ = false
+  srcLevels : L.srcLevels = arenaCell v.en.t.u.levels
+  agrees : WorldAgreesC (natFreeWorld v.en.t v.en.env v.en.known) g K₀ (withTerms L v.en.t)
+  peano : PeanoMatch v g K₀ L P
+  bools : match v.boolean, Bl with
+    | none, none => True
+    | some (b, ff, tt), some B => BoolsMatch v g K₀ L b ff tt B
+    | _, _ => False
+
+theorem VWorld.mono {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    (hW : VWorld v g K₀ L P Bl) (hext : VExt v w)
+    (hclosed : ∀ n m, CRowEdge (natFreeWorld w.en.t w.en.env w.en.known) n m →
+      CRowEdge (natFreeWorld v.en.t v.en.env v.en.known) n m) :
+    VWorld w g K₀ L P Bl where
+  psEmpty := hW.psEmpty
+  safe := hW.safe
+  srcLevels := by rw [hext.uEq]; exact hW.srcLevels
+  agrees := worldAgreesC_of_vext hW.agrees hext hclosed
+  peano :=
+    { footNat := by rw [hext.natEq]; exact cfootprint_of_vext hW.peano.footNat hext
+      footZero := by rw [hext.zeroEq]; exact cfootprint_of_vext hW.peano.footZero hext
+      footSucc := by rw [hext.succEq]; exact cfootprint_of_vext hW.peano.footSucc hext
+      nat := by rw [hext.natEq]; exact hW.peano.nat
+      zero := by rw [hext.zeroEq]; exact hW.peano.zero
+      succ := by rw [hext.succEq]; exact hW.peano.succ
+      litEq := hW.peano.litEq }
+  bools := by
+    have hb := hW.bools
+    rw [hext.boolEq]
+    cases hv : v.boolean with
+    | none => rw [hv] at hb; cases Bl <;> exact hb
+    | some t =>
+      rcases t with ⟨b, ff, tt⟩
+      rw [hv] at hb
+      cases Bl with
+      | none => exact hb
+      | some B =>
+        exact ⟨cfootprint_of_vext hb.footBool hext, cfootprint_of_vext hb.footFf hext,
+          cfootprint_of_vext hb.footTt hext, hb.bool, hb.ff, hb.tt⟩
+
+/-- Under `VState`, all declarations in `v.en.env` are closed in `v.en.t.scope`, so `VExt`
+preserves `VWorld` with no extra `CRowEdge` side condition. -/
+theorem VState.vworld_mono {G : Ghost} {Δ : Layered.Nbe.Ctx} {v w : native.Verifier}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl) (hext : VExt v w) :
+    VWorld w g K₀ L P Bl := by
+  sorry
+
+/-- Convert a `Metalean.Ctx` (no `let` bindings) into a `LocalTele`. -/
+def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → LocalTele ζ ℓ k k
+  | 0, .nil => .nil
+  | _ + 1, .snoc Γ A => (localTeleOfCtx Γ).snocVar A
+
+/-- Map the `i`-th placeholder ID `ps[i]` to `Var i : Var ps.length` (`0` = outermost). -/
+def placeholderMap : (ps : List U32) → U32 → Option (Var ps.length)
+  | List.nil, _ => none
+  | p :: ps, q =>
+      if q = p then some ⟨0, by simp⟩
+      else (placeholderMap ps q).map fun v => ⟨v.val + 1, by simp⟩
+
+/-- Physical handle `e : U32` in `t.scope` reads as open expression `E_e : Expr L.ζ 0 ps.length`
+under placeholder list `ps` and telescope `Γ`, with all its constants inside `CFootprint` of `K₀`. -/
+def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
+    (ps : List U32) (Γ : Metalean.Ctx L.ζ 0 0 ps.length) (e : U32) (E_e : Expr L.ζ 0 ps.length) : Prop :=
+  ps.Nodup ∧
+  (∀ p ∈ ps, p.val < v.next.val) ∧
+  (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
+    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
+  ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
+    (localTeleOfCtx Γ) (placeholderMap ps) e E_e
+
+/-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
+distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
+under the prefix `ps.take i`. -/
+inductive VTeles (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop) :
+    (ctx : List (U32 × U32)) → Metalean.Ctx L.ζ 0 0 ctx.length → Prop where
+  | nil : VTeles L v g K₀ List.nil .nil
+  | snoc {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
+      {p dom : U32} {D : Expr L.ζ 0 ctx.length} :
+      VTeles L v g K₀ ctx Γ →
+      p ∉ ctx.map Prod.fst →
+      p.val < v.next.val →
+      VRead L v g K₀ (ctx.map Prod.fst) (by simpa using Γ) dom (by simpa using D) →
+      VTeles L v g K₀ (ctx ++ [(p, dom)]) (by simpa [List.length_append] using Γ.snoc D)
+
+theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
+    (h : VRead L v g K₀ ps Γ e E_e) (hext : VExt v w) :
+    VRead L w g K₀ ps Γ e E_e := by
+  sorry
+
+theorem VRead.wk {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
+    {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
+    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val) :
+    VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc D) e
+      (by simpa [List.length_append] using E_e.wk) := by
+  sorry
+
+theorem VTeles.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
+    (h : VTeles L v g K₀ ctx Γ) (hext : VExt v w) :
+    VTeles L w g K₀ ctx Γ := by
+  sorry
+
+/-! ### 3. Primitive `Verifier` builder lemmas -/
+
+theorem v_c {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {n i : U32} {h : Expr L.ζ 0 0}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ n)
+    (hhead : DenotesHead L n 0 h)
+    (hcall : native.Verifier.c v n = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.w h) := by
+  sorry
+
+theorem v_c1 {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {n i : U32} {k : Usize} {h : Expr L.ζ 0 0}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ n)
+    (hhead : DenotesHead L n k.val h)
+    (hcall : native.Verifier.c1 v n k = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.w h) := by
+  sorry
+
+theorem v_hole {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {D : Expr L.ζ 0 ps.length} {p i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ q ∈ ps, q.val < v.next.val)
+    (hcall : native.Verifier.hole v = Result.ok ((p, i), w)) :
+    VState G Δ w ∧ VExt v w ∧ p = v.next ∧ p ∉ ps ∧ p.val < w.next.val ∧
+    VRead L w g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc D) i
+      (by simpa [List.length_append] using (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))) := by
+  sorry
+
+theorem v_lit {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {k i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.lit v k = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (P.L k.val) := by
+  sorry
+
+theorem v_prop {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.prop v = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i Model.Native.prop := by
+  sorry
+
+theorem v_app {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {f i : U32} {args : Slice U32} {fE : Expr L.ζ 0 ps.length} {argsE : List (Expr L.ζ 0 ps.length)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hf : VRead L v g K₀ ps Γ f fE)
+    (hargs : List.Forall₂ (VRead L v g K₀ ps Γ) args.val argsE)
+    (hcall : native.Verifier.app v f args = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.ap fE argsE) := by
+  sorry
+
+theorem v_app2 {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {f a b i : U32} {fE : Expr L.ζ 0 0} {aE bE : Expr L.ζ 0 ps.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ f)
+    (hhead : DenotesHead L f 0 fE)
+    (ha : VRead L v g K₀ ps Γ a aE) (hb : VRead L v g K₀ ps Γ b bE)
+    (hcall : native.Verifier.app2 v f a b = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.ap₂ (Model.Native.w fE) aE bE) := by
+  sorry
+
+theorem v_nat {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.impl.nat v = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i P.N := by
+  sorry
+
+theorem v_zero {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.impl.zero v = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i P.Z := by
+  sorry
+
+theorem v_succ {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {a i : U32} {aE : Expr L.ζ 0 ps.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (ha : VRead L v g K₀ ps Γ a aE)
+    (hcall : native.Verifier.impl.succ v a = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (P.S aE) := by
+  sorry
+
+theorem v_bool_type {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)} {b : U32}
+    (hW : VWorld v g K₀ L P Bl)
+    (hcall : native.Verifier.bool_type v = Result.ok (some b)) :
+    ∃ (B : Bools L.E) (ff tt : U32),
+      Bl = some B ∧ v.boolean = some (b, ff, tt) ∧ BoolsMatch v g K₀ L b ff tt B := by
+  sorry
+
+theorem v_bool_lit {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {bit : Bool} {i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.bool_lit v bit = Result.ok (some i, w)) :
+    ∃ B : Bools L.E, Bl = some B ∧
+      VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (B.BL bit) := by
+  sorry
+
+theorem v_bool_arrow2 {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
+    (hcall : native.Verifier.bool_arrow2 v = Result.ok (some i, w)) :
+    ∃ B : Bools L.E, Bl = some B ∧
+      VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (BitsHeads.boolArrow2 B) := by
+  sorry
+
+theorem v_arrow {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {dom body i : U32} {dE bE : Expr L.ζ 0 ps.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hd : VRead L v g K₀ ps Γ dom dE) (hb : VRead L v g K₀ ps Γ body bE)
+    (hcall : native.Verifier.arrow v dom body = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.arrow dE bE) := by
+  sorry
+
+theorem v_konst {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {dom body i : U32} {dE bE : Expr L.ζ 0 ps.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hd : VRead L v g K₀ ps Γ dom dE) (hb : VRead L v g K₀ ps Γ body bE)
+    (hcall : native.Verifier.konst v dom body = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (Model.Native.konst dE bE) := by
+  sorry
+
+theorem v_pi {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {p dom body i : U32} {dE : Expr L.ζ 0 ps.length} {bE : Expr L.ζ 0 (ps.length + 1)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hd : VRead L v g K₀ ps Γ dom dE)
+    (hb : VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc dE) body
+      (by simpa [List.length_append] using bE))
+    (hcall : native.Verifier.pi v p dom body = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (.forallE dE bE) := by
+  sorry
+
+theorem v_lam {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {p dom body i : U32} {dE : Expr L.ζ 0 ps.length} {bE : Expr L.ζ 0 (ps.length + 1)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hd : VRead L v g K₀ ps Γ dom dE)
+    (hb : VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc dE) body
+      (by simpa [List.length_append] using bE))
+    (hcall : native.Verifier.lam v p dom body = Result.ok (i, w)) :
+    VState G Δ w ∧ VExt v w ∧ VRead L w g K₀ ps Γ i (.lam dE bE) := by
+  sorry
+
+/-! ### 4. Master `Verifier.holds` → `Model.Native.ClosedCheck` bridge -/
+
+/-- `holds_loop` abstracts every placeholder in `ctx` from right to left, producing closed
+handles `(pi, l, r)` that denote `(Γ.pi T, Γ.lam lhsE, Γ.lam rhsE)` in `L` under `List.nil`. -/
+theorem holds_loop_denotes {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ctx : Slice (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.val.length}
+    {ty lhs rhs pi l r : U32} {T lhsE rhsE : Expr L.ζ 0 ctx.val.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (htele : VTeles L v g K₀ ctx.val Γ)
+    (hty : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) ty (by simpa using T))
+    (hlhs : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) lhs (by simpa using lhsE))
+    (hrhs : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) rhs (by simpa using rhsE))
+    (hcall : native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = Result.ok (w, pi, l, r)) :
+    VState G Δ w ∧ VExt v w ∧
+    VRead L w g K₀ List.nil .nil pi (Γ.pi T) ∧
+    VRead L w g K₀ List.nil .nil l (Γ.lam lhsE) ∧
+    VRead L w g K₀ List.nil .nil r (Γ.lam rhsE) := by
+  sorry
+
+/-- Master schema bridge (`Verifier.holds` → `Model.Native.ClosedCheck`): combines
+`holds_loop_denotes`, `nbe.Engine.check_decl_type` / `check_decl_value` / `eval_term` /
+`types_agree` (over `natFreeWorld`), and `DerivesSound` (`schemaCert_at_readings`) to produce
+`ClosedCheck L.E Γ T lhsE rhsE` while preserving `VState` and `VExt`. -/
+theorem holds_closedCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ctx : Slice (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.val.length}
+    {ty lhs rhs : U32} {T lhsE rhsE : Expr L.ζ 0 ctx.val.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (htele : VTeles L v g K₀ ctx.val Γ)
+    (hty : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) ty (by simpa using T))
+    (hlhs : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) lhs (by simpa using lhsE))
+    (hrhs : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) rhs (by simpa using rhsE))
+    (hcall : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ ClosedCheck L.E Γ T lhsE rhsE := by
+  sorry
+
+/-- `Verifier.typed` is `holds ctx ty e e`, yielding reflexive `ClosedCheck L.E Γ T eE eE`. -/
+theorem typed_closedCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {ctx : Slice (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.val.length}
+    {ty e : U32} {T eE : Expr L.ζ 0 ctx.val.length}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (htele : VTeles L v g K₀ ctx.val Γ)
+    (hty : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) ty (by simpa using T))
+    (he : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) e (by simpa using eE))
+    (hcall : native.Verifier.typed v ctx ty e = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧ ClosedCheck L.E Γ T eE eE := by
+  exact holds_closedCheck hst hW htele hty he he (by simpa [native.Verifier.typed] using hcall)
+
+/-- `Verifier.congruence f ty` checks `∀ a b : Nat, f a b : ty` (i.e. reflexive `ClosedCheck`
+over `tele2 P.N P.N`). -/
+theorem congruence_closedCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {f ty : U32} {fE tyE : Expr L.ζ 0 0}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hfootF : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ f)
+    (hheadF : DenotesHead L f 0 fE)
+    (hty : VRead L v g K₀ List.nil .nil ty tyE)
+    (hcall : native.Verifier.congruence v f ty = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧
+      ClosedCheck L.E (tele2 P.N P.N) (Model.Native.w tyE)
+        (ap₂ (Model.Native.w fE) (Model.Native.v 0) (Model.Native.v 1))
+        (ap₂ (Model.Native.w fE) (Model.Native.v 0) (Model.Native.v 1)) := by
+  sorry
+
+end Layered.Stateful.Native

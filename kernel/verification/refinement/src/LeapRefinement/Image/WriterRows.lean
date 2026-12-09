@@ -67,8 +67,33 @@ def nodeView : Kernel.expr_ast.Node → Option (NodeView Nat)
 /-- A display string as text. -/
 def displayView (s : Str) : Option String := String.fromUTF8? ⟨(s.val.map (·.val.toUInt8)).toArray⟩
 
-/-- The decoded rows `r` are the rows the fresh writer encodes from `input`. -/
-structure WriterRows (input : Kernel.parse.Input) (r : ImageRows) : Prop where
+/-- The format a load checks against, parameterized by whether a bootstrap registry is expected
+(`formatOfWith false source fp = formatOf source fp`). -/
+def formatOfWith (bootstrap : Bool) (source : U64 × U64) (fp : U64) : ImageFormat :=
+  { formatOf source fp with bootstrap := bootstrap }
+
+/-- The 4-table tail of `readModule nameBound` (`Image/Bootstrap.lean`) that decodes
+`MappedArtifactRows.encoded_tables` (`storage/packed.rs:343-345`), consuming all bytes. -/
+def decodeArtifactTables (nameBound : Nat) (bs : List UInt8) :
+    Option (List Nat × List (Nat × Nat) × List Nat × List BootRow) :=
+  let go : Cursor (List Nat × List (Nat × Nat) × List Nat × List BootRow) := do
+    let names ← readU32Table
+    let levels ← readLevelTable
+    let terms ← readU32Table
+    let n ← readCount 44
+    let rows ← (List.range n).mapM fun _ => readRow nameBound
+    pure (names, levels, terms, rows)
+  (go.run bs).bind fun (v, rest) => if rest = [] then some v else none
+
+/-- The wire byte of a manifest provenance (`artifact/io/bootstrap.rs:35-39`). -/
+def provenanceByte : Kernel.parse.artifact.manifest.Provenance → Nat
+  | .Source => 0
+  | .StandIn => 1
+  | .StockBootstrap => 2
+
+/-- The decoded rows `r` are the rows the image encoder writes from `input` with registry `reg`. -/
+structure WriterRowsWith (input : Kernel.parse.Input) (reg : Option RegistryProjection)
+    (r : ImageRows) : Prop where
   keys : (arenaList input.env.name_keys).map (·.bind keyView) = r.keys.toList.map some
   display : (arenaList input.env.names).map (·.bind displayView) = r.display.toList.map some
   levels : (arenaList input.t.u.levels).map (·.map levelView) = r.levels.toList.map some
@@ -80,7 +105,11 @@ structure WriterRows (input : Kernel.parse.Input) (r : ImageRows) : Prop where
       | none => .nonreturn
     | none => .absent
   count : r.count = input.count.val
-  registry : r.registry = none
+  registry : r.registry = reg
+
+/-- The decoded rows `r` are the rows the encoder writes from `input` with an empty bootstrap section. -/
+abbrev WriterRows (input : Kernel.parse.Input) (r : ImageRows) : Prop :=
+  WriterRowsWith input none r
 
 /-- Every name text of the input is UTF-8: each display string, and each string component of a name key. Rust
 guarantees it by the type `str`, which the extraction represents as bytes. -/
@@ -283,8 +312,9 @@ theorem rows_ext : ∀ {l l' : List (RowView Nat)}, l.Pairwise (·.name < ·.nam
 
 /-- `WriterRows` determines the rows a decode can return: two rows with strictly increasing declaration names (as
 `IndexIntegrity` has them) whose declarations each have a 32-bit name and denote a kernel declaration are equal. -/
-theorem writerRows_unique {input : Kernel.parse.Input} {r r' : ImageRows} (h : WriterRows input r)
-    (h' : WriterRows input r') (hs : r.decls.toList.Pairwise (·.name < ·.name))
+theorem writerRowsWith_unique {input : Kernel.parse.Input} {reg : Option RegistryProjection}
+    {r r' : ImageRows} (h : WriterRowsWith input reg r)
+    (h' : WriterRowsWith input reg r') (hs : r.decls.toList.Pairwise (·.name < ·.name))
     (hs' : r'.decls.toList.Pairwise (·.name < ·.name))
     (hk : ∀ row ∈ r.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome)
     (hk' : ∀ row ∈ r'.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome) : r = r' := by
@@ -292,7 +322,7 @@ theorem writerRows_unique {input : Kernel.parse.Input} {r r' : ImageRows} (h : W
     Array.ext' (List.map_injective_iff.mpr (fun _ _ h => Option.some.inj h) e)
   have hdecls : r.decls = r'.decls := by
     -- each row of one side is a row of the other, read through the lookup at its key
-    have side : ∀ {r r' : ImageRows}, WriterRows input r → WriterRows input r' →
+    have side : ∀ {r r' : ImageRows}, WriterRowsWith input reg r → WriterRowsWith input reg r' →
         r.decls.toList.Pairwise (·.name < ·.name) →
         (∀ row ∈ r.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome) →
         ∀ x ∈ r.decls.toList, x ∈ r'.decls.toList := by
@@ -322,5 +352,13 @@ theorem writerRows_unique {input : Kernel.parse.Input} {r r' : ImageRows} (h : W
   exact ⟨lift (h.keys.symm.trans h'.keys), lift (h.display.symm.trans h'.display),
     lift (h.levels.symm.trans h'.levels), lift (h.nodes.symm.trans h'.nodes), hdecls,
     h.count.trans h'.count.symm, h.registry.trans h'.registry.symm⟩
+
+/-- `WriterRows` determines the rows a decode can return. -/
+theorem writerRows_unique {input : Kernel.parse.Input} {r r' : ImageRows} (h : WriterRows input r)
+    (h' : WriterRows input r') (hs : r.decls.toList.Pairwise (·.name < ·.name))
+    (hs' : r'.decls.toList.Pairwise (·.name < ·.name))
+    (hk : ∀ row ∈ r.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome)
+    (hk' : ∀ row ∈ r'.decls.toList, (u32? row.name).isSome ∧ (declK row).isSome) : r = r' :=
+  writerRowsWith_unique h h' hs hs' hk hk'
 
 end Leap.Image
