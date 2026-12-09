@@ -29,6 +29,7 @@ BOUNDARIES = {
 REFUSED = {
     "alloc.sync.Arc.get_mut",
     "alloc.vec.Vec.capacity",
+    "alloc.string.String.capacity",
     "std.collections.hash.map.HashMap.capacity",
     "std.sync.once_lock.OnceLock.new",
     "std.sync.once_lock.OnceLock.get_or_init",
@@ -36,7 +37,6 @@ REFUSED = {
     "std.sync.once_lock.OnceLock.take",
     "std.sync.poison.mutex.Mutex.new",
     "std.sync.poison.mutex.Mutex.lock",
-    "std.sync.poison.mutex.Mutex.get_mut",
     "nbe.Store.size",
     "storage.page_cache.unlock",
 }

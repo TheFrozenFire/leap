@@ -1051,10 +1051,6 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.fold
   core.ops.function.FnMut F (B × json.Value) B) :
   json.Elements → B → F → Result B
 
-axiom snapshot.pages.decoded_bytes
-  {T : Type _} (FootprintInst : snapshot.pages.Footprint T) :
-  Slice T → Result Std.Usize
-
 axiom snapshot.path : std.path.Path → Result std.path.PathBuf
 
 /-- The host constructs an io::Error of kind Other with the supplied message. -/
@@ -1421,12 +1417,6 @@ def std.sync.poison.mutex.Mutex.lock {T : Type} (m : std.sync.poison.mutex.Mutex
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) :=
   ok (.Ok ⟨m.cell, m.init⟩)
 
-@[rust_fun "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::get_mut"]
-def std.sync.poison.mutex.Mutex.get_mut {T : Type} (m : std.sync.poison.mutex.Mutex T) :
-    Result ((core.result.Result T (std.sync.poison.PoisonError T)) ×
-      (core.result.Result T (std.sync.poison.PoisonError T) → std.sync.poison.mutex.Mutex T)) :=
-  ok (.Ok m.init, fun _ => m)
-
 /-- The guard's value as its holder has it. -/
 @[rust_fun
   "std::sync::poison::mutex::{core::ops::deref::Deref<std::sync::poison::mutex::MutexGuard<'0, @T>, @T>}::deref"]
@@ -1455,3 +1445,21 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
 
 @[rust_fun "std::process::id"]
 axiom std.process.id : Result Std.U32
+
+/-- [core::mem::size_of_val]:
+    Source: '/rustc/library/core/src/mem/mod.rs', lines 410:0-410:53
+    Name pattern: [core::mem::size_of_val]
+    Visibility: public -/
+@[rust_fun "core::mem::size_of_val"]
+axiom core.mem.size_of_val {T : Type _} : T → Result Std.Usize
+
+/-- [alloc::string::{alloc::string::String}::capacity]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 1207:4-1207:41
+    Name pattern: [alloc::string::{alloc::string::String}::capacity]
+    Visibility: public
+    Proof device: the length. No trusted object depends on it: `gen-host-graph.py` refuses every
+    generated body core and arm equation that reaches it. -/
+@[rust_fun "alloc::string::{alloc::string::String}::capacity"]
+def alloc.string.String.capacity (s : String) : Result Std.Usize :=
+  do let bytes ← alloc.string.String.as_bytes s; ok (Slice.len bytes)
+

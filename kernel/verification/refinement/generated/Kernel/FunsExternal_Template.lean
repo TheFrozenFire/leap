@@ -89,11 +89,11 @@ axiom core.iter.traits.iterator.Iterator.min.default
     Visibility: public -/
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::position"]
 axiom core.iter.traits.iterator.Iterator.position.default
-  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (IteratorInst :
+  {Self : Type _} {P1 : Type _} {Clause0_Item : Type _} (IteratorInst :
   core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P
+  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P1
   Clause0_Item Bool) :
-  Self → P → Result ((Option Std.Usize) × Self)
+  Self → P1 → Result ((Option Std.Usize) × Self)
 
 /-- [core::iter::traits::iterator::Iterator::find]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 2971:4-2974:38
@@ -101,11 +101,11 @@ axiom core.iter.traits.iterator.Iterator.position.default
     Visibility: public -/
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::find"]
 axiom core.iter.traits.iterator.Iterator.find.default
-  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (IteratorInst :
+  {Self : Type _} {P1 : Type _} {Clause0_Item : Type _} (IteratorInst :
   core.iter.traits.iterator.Iterator Self Clause0_Item)
   (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst : core.ops.function.FnMut
-  P Clause0_Item Bool) :
-  Self → P → Result ((Option Clause0_Item) × Self)
+  P1 Clause0_Item Bool) :
+  Self → P1 → Result ((Option Clause0_Item) × Self)
 
 /-- [core::iter::traits::iterator::Iterator::any]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 2897:4-2900:37
@@ -137,11 +137,11 @@ axiom core.iter.traits.iterator.Iterator.all.default
     Visibility: public -/
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::take_while"]
 axiom core.iter.traits.iterator.Iterator.take_while.default
-  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (IteratorInst :
+  {Self : Type _} {P1 : Type _} {Clause0_Item : Type _} (IteratorInst :
   core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  Self → P → Result (core.iter.adapters.take_while.TakeWhile Self P)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  Self → P1 → Result (core.iter.adapters.take_while.TakeWhile Self P1)
 
 /-- [core::iter::traits::iterator::Iterator::filter]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 966:4-969:38
@@ -149,11 +149,11 @@ axiom core.iter.traits.iterator.Iterator.take_while.default
     Visibility: public -/
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::filter"]
 axiom core.iter.traits.iterator.Iterator.filter.default
-  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (IteratorInst :
+  {Self : Type _} {P1 : Type _} {Clause0_Item : Type _} (IteratorInst :
   core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  Self → P → Result (core.iter.adapters.filter.Filter Self P)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  Self → P1 → Result (core.iter.adapters.filter.Filter Self P1)
 
 /-- [core::iter::traits::iterator::Iterator::map]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 845:4-848:34
@@ -241,10 +241,10 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::filter"]
 axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.filter
-  {T : Type _} {P : Type _} {N : Std.Usize}
-  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P T Bool) :
-  core.array.iter.IntoIter T N → P → Result (core.iter.adapters.filter.Filter
-    (core.array.iter.IntoIter T N) P)
+  {T : Type _} {P1 : Type _} {N : Std.Usize}
+  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P1 T Bool) :
+  core.array.iter.IntoIter T N → P1 → Result (core.iter.adapters.filter.Filter
+    (core.array.iter.IntoIter T N) P1)
 
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::take_while]:
     Source: '/rustc/library/core/src/array/iter.rs', lines 241:0-241:51
@@ -252,10 +252,10 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.filter
 @[rust_fun
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::take_while"]
 axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.take_while
-  {T : Type _} {P : Type _} {N : Std.Usize}
-  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P T Bool) :
-  core.array.iter.IntoIter T N → P → Result
-    (core.iter.adapters.take_while.TakeWhile (core.array.iter.IntoIter T N) P)
+  {T : Type _} {P1 : Type _} {N : Std.Usize}
+  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P1 T Bool) :
+  core.array.iter.IntoIter T N → P1 → Result
+    (core.iter.adapters.take_while.TakeWhile (core.array.iter.IntoIter T N) P1)
 
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::all]:
     Source: '/rustc/library/core/src/array/iter.rs', lines 241:0-241:51
@@ -285,9 +285,10 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.any
 @[rust_fun
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::find"]
 axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.find
-  {T : Type _} {P : Type _} {N : Std.Usize}
-  (opsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T Bool) :
-  core.array.iter.IntoIter T N → P → Result ((Option T) ×
+  {T : Type _} {P1 : Type _} {N : Std.Usize}
+  (opsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P1 T Bool)
+  :
+  core.array.iter.IntoIter T N → P1 → Result ((Option T) ×
     (core.array.iter.IntoIter T N))
 
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::position]:
@@ -296,9 +297,9 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.find
 @[rust_fun
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::position"]
 axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.position
-  {T : Type _} {P : Type _} {N : Std.Usize} (opsfunctionFnMutPTupleTBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  core.array.iter.IntoIter T N → P → Result ((Option Std.Usize) ×
+  {T : Type _} {P1 : Type _} {N : Std.Usize} (opsfunctionFnMutPTupleTBoolInst :
+  core.ops.function.FnMut P1 T Bool) :
+  core.array.iter.IntoIter T N → P1 → Result ((Option Std.Usize) ×
     (core.array.iter.IntoIter T N))
 
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::min]:
@@ -368,9 +369,9 @@ axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
 @[rust_fun
   "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::find"]
 axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedASharedATBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  core.slice.iter.Iter T → P → Result ((Option T) × (core.slice.iter.Iter T))
+  {T : Type _} {P1 : Type _} (opsfunctionFnMutPTupleSharedASharedATBoolInst :
+  core.ops.function.FnMut P1 T Bool) :
+  core.slice.iter.Iter T → P1 → Result ((Option T) × (core.slice.iter.Iter T))
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::any]:
     Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 321:12-324:45; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
@@ -391,9 +392,9 @@ axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
   "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::position"]
 axiom
   core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedATBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  core.slice.iter.Iter T → P → Result ((Option Std.Usize) ×
+  {T : Type _} {P1 : Type _} (opsfunctionFnMutPTupleSharedATBoolInst :
+  core.ops.function.FnMut P1 T Bool) :
+  core.slice.iter.Iter T → P1 → Result ((Option Std.Usize) ×
     (core.slice.iter.Iter T))
 
 /-- [core::array::{[T; N]}::map]:
@@ -819,13 +820,13 @@ axiom core.io.write.Write.write_all.default
 @[rust_fun
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::find"]
 axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.find
-  {A : Type _} {B : Type _} {P : Type _} {Clause0_Item : Type _}
+  {A : Type _} {B : Type _} {P1 : Type _} {Clause0_Item : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause0_Item)
   (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst : core.ops.function.FnMut
-  P Clause0_Item Bool) :
-  core.iter.adapters.chain.Chain A B → P → Result ((Option Clause0_Item) ×
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.chain.Chain A B → P1 → Result ((Option Clause0_Item) ×
     (core.iter.adapters.chain.Chain A B))
 
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::fold]:
@@ -908,14 +909,14 @@ axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::filter"]
 axiom
   core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.filter
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P : Type _}
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  core.iter.adapters.chain.Chain A B → P → Result
-    (core.iter.adapters.filter.Filter (core.iter.adapters.chain.Chain A B) P)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.chain.Chain A B → P1 → Result
+    (core.iter.adapters.filter.Filter (core.iter.adapters.chain.Chain A B) P1)
 
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::take_while]:
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 73:0-76:32
@@ -924,15 +925,15 @@ axiom
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::take_while"]
 axiom
   core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.take_while
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P : Type _}
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  core.iter.adapters.chain.Chain A B → P → Result
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.chain.Chain A B → P1 → Result
     (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.chain.Chain A
-    B) P)
+    B) P1)
 
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::all]:
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 73:0-76:32
@@ -971,13 +972,13 @@ axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.any
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::position"]
 axiom
   core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.position
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P : Type _}
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P
+  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P1
   Clause0_Item Bool) :
-  core.iter.adapters.chain.Chain A B → P → Result ((Option Std.Usize) ×
+  core.iter.adapters.chain.Chain A B → P1 → Result ((Option Std.Usize) ×
     (core.iter.adapters.chain.Chain A B))
 
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::min]:
@@ -1039,12 +1040,13 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::fold"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.fold
-  {I : Type _} {P : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item :
+  {I : Type _} {P1 : Type _} {Acc : Type _} {Fold : Type _} {Clause0_Item :
   Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFoldPairAccInst
-  : core.ops.function.FnMut Fold (Acc × Clause0_Item) Acc) :
-  core.iter.adapters.filter.Filter I P → Acc → Fold → Result Acc
+  core.ops.function.FnMut P1 Clause0_Item Bool)
+  (opsfunctionFnMutFoldPairAccInst : core.ops.function.FnMut Fold (Acc ×
+  Clause0_Item) Acc) :
+  core.iter.adapters.filter.Filter I P1 → Acc → Fold → Result Acc
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 135:4-135:27
@@ -1054,11 +1056,11 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::count"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.count
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → Result Std.Usize
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P1 → Result Std.Usize
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::next]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 97:4-97:41
@@ -1068,12 +1070,12 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::next"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst : core.ops.function.FnMut
-  P Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → Result ((Option Clause0_Item) ×
-    (core.iter.adapters.filter.Filter I P))
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P1 → Result ((Option Clause0_Item) ×
+    (core.iter.adapters.filter.Filter I P1))
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::chain]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1082,14 +1084,14 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::chain"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.chain
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {U : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {U : Type _}
   {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
   core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) (traitscollectIntoIteratorInst :
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) (traitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
-  core.iter.adapters.filter.Filter I P → U → Result
-    (core.iter.adapters.chain.Chain (core.iter.adapters.filter.Filter I P)
+  core.iter.adapters.filter.Filter I P1 → U → Result
+    (core.iter.adapters.chain.Chain (core.iter.adapters.filter.Filter I P1)
     Clause0_IntoIter)
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::map]:
@@ -1098,14 +1100,14 @@ axiom
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::map"]
 axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
   Clause0_Item B) :
-  core.iter.adapters.filter.Filter I P → F → Result (core.iter.adapters.map.Map
-    (core.iter.adapters.filter.Filter I P) F)
+  core.iter.adapters.filter.Filter I P1 → F → Result
+    (core.iter.adapters.map.Map (core.iter.adapters.filter.Filter I P1) F)
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::filter]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1114,15 +1116,15 @@ axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::filter"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → P1 → Result
-    (core.iter.adapters.filter.Filter (core.iter.adapters.filter.Filter I P)
-    P1)
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P1 → P2 → Result
+    (core.iter.adapters.filter.Filter (core.iter.adapters.filter.Filter I P1)
+    P2)
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::take_while]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1131,15 +1133,15 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::take_while"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.take_while
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → P1 → Result
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P1 → P2 → Result
     (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.filter.Filter
-    I P) P1)
+    I P1) P2)
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::all]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1147,14 +1149,14 @@ axiom
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::all"]
 axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.all
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
   Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → F → Result (Bool ×
-    (core.iter.adapters.filter.Filter I P))
+  core.iter.adapters.filter.Filter I P1 → F → Result (Bool ×
+    (core.iter.adapters.filter.Filter I P1))
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::any]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1162,14 +1164,14 @@ axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.all
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::any"]
 axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.any
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
   Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → F → Result (Bool ×
-    (core.iter.adapters.filter.Filter I P))
+  core.iter.adapters.filter.Filter I P1 → F → Result (Bool ×
+    (core.iter.adapters.filter.Filter I P1))
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::find]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1178,14 +1180,14 @@ axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.any
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::find"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.find
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → P1 → Result ((Option Clause0_Item) ×
-    (core.iter.adapters.filter.Filter I P))
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P1 → P2 → Result ((Option Clause0_Item) ×
+    (core.iter.adapters.filter.Filter I P1))
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::position]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1194,14 +1196,14 @@ axiom
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::position"]
 axiom
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.position
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P1
+  core.ops.function.FnMut P1 Clause0_Item Bool)
+  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P2
   Clause0_Item Bool) :
-  core.iter.adapters.filter.Filter I P → P1 → Result ((Option Std.Usize) ×
-    (core.iter.adapters.filter.Filter I P))
+  core.iter.adapters.filter.Filter I P1 → P2 → Result ((Option Std.Usize) ×
+    (core.iter.adapters.filter.Filter I P1))
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::min]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1209,11 +1211,12 @@ axiom
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::min"]
 axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.min
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord Clause0_Item) :
-  core.iter.adapters.filter.Filter I P → Result (Option Clause0_Item)
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord
+  Clause0_Item) :
+  core.iter.adapters.filter.Filter I P1 → Result (Option Clause0_Item)
 
 /-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
@@ -1221,12 +1224,12 @@ axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.min
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::sum"]
 axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.sum
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {S : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {S : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) (traitsaccumSumInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) (traitsaccumSumInst :
   core.iter.traits.accum.Sum S Clause0_Item) :
-  core.iter.adapters.filter.Filter I P → Result S
+  core.iter.adapters.filter.Filter I P1 → Result S
 
 /-- [core::iter::traits::iterator::Iterator::count]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 224:4-227:37
@@ -1315,13 +1318,13 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::filter"]
 axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.filter
-  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
+  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
   core.ops.function.FnMut F Clause0_Item B)
-  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P B Bool) :
-  core.iter.adapters.map.Map I F → P → Result (core.iter.adapters.filter.Filter
-    (core.iter.adapters.map.Map I F) P)
+  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P1 B Bool) :
+  core.iter.adapters.map.Map I F → P1 → Result
+    (core.iter.adapters.filter.Filter (core.iter.adapters.map.Map I F) P1)
 
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::take_while]:
     Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 99:0-101:27
@@ -1330,14 +1333,14 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.filter
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::take_while"]
 axiom
   core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.take_while
-  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
+  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
   core.ops.function.FnMut F Clause0_Item B)
-  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P B Bool) :
-  core.iter.adapters.map.Map I F → P → Result
+  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P1 B Bool) :
+  core.iter.adapters.map.Map I F → P1 → Result
     (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.map.Map I F)
-    P)
+    P1)
 
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::all]:
     Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 99:0-101:27
@@ -1373,12 +1376,13 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.any
 @[rust_fun
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::find"]
 axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.find
-  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
+  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
   core.ops.function.FnMut F Clause0_Item B)
-  (opsfunctionFnMutPTupleShared0BBoolInst : core.ops.function.FnMut P B Bool) :
-  core.iter.adapters.map.Map I F → P → Result ((Option B) ×
+  (opsfunctionFnMutPTupleShared0BBoolInst : core.ops.function.FnMut P1 B Bool)
+  :
+  core.iter.adapters.map.Map I F → P1 → Result ((Option B) ×
     (core.iter.adapters.map.Map I F))
 
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::position]:
@@ -1387,12 +1391,12 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.find
 @[rust_fun
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::position"]
 axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.position
-  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
+  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
   core.ops.function.FnMut F Clause0_Item B) (opsfunctionFnMutPTupleBBoolInst :
-  core.ops.function.FnMut P B Bool) :
-  core.iter.adapters.map.Map I F → P → Result ((Option Std.Usize) ×
+  core.ops.function.FnMut P1 B Bool) :
+  core.iter.adapters.map.Map I F → P1 → Result ((Option Std.Usize) ×
     (core.iter.adapters.map.Map I F))
 
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::min]:
@@ -1428,12 +1432,12 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::fold"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.fold
-  {I : Type _} {P : Type _} {AAA : Type _} {FFF : Type _} {Clause0_Item :
+  {I : Type _} {P1 : Type _} {AAA : Type _} {FFF : Type _} {Clause0_Item :
   Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) (opsfunctionFnMutFFFPairAAAInst
+  core.ops.function.FnMut P1 Clause0_Item Bool) (opsfunctionFnMutFFFPairAAAInst
   : core.ops.function.FnMut FFF (AAA × Clause0_Item) AAA) :
-  core.iter.adapters.take_while.TakeWhile I P → AAA → FFF → Result AAA
+  core.iter.adapters.take_while.TakeWhile I P1 → AAA → FFF → Result AAA
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::next]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 44:4-44:41
@@ -1443,12 +1447,12 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::next"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.next
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst : core.ops.function.FnMut
-  P Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → Result ((Option Clause0_Item) ×
-    (core.iter.adapters.take_while.TakeWhile I P))
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) :
+  core.iter.adapters.take_while.TakeWhile I P1 → Result ((Option Clause0_Item)
+    × (core.iter.adapters.take_while.TakeWhile I P1))
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::count]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1457,11 +1461,11 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::count"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.count
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → Result Std.Usize
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) :
+  core.iter.adapters.take_while.TakeWhile I P1 → Result Std.Usize
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::chain]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1470,15 +1474,15 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::chain"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.chain
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {U : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {U : Type _}
   {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
   core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) (traitscollectIntoIteratorInst :
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut
+  P1 Clause0_Item Bool) (traitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
-  core.iter.adapters.take_while.TakeWhile I P → U → Result
+  core.iter.adapters.take_while.TakeWhile I P1 → U → Result
     (core.iter.adapters.chain.Chain (core.iter.adapters.take_while.TakeWhile I
-    P) Clause0_IntoIter)
+    P1) Clause0_IntoIter)
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::map]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1487,14 +1491,14 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::map"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.map
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
   Clause0_Item B) :
-  core.iter.adapters.take_while.TakeWhile I P → F → Result
-    (core.iter.adapters.map.Map (core.iter.adapters.take_while.TakeWhile I P)
+  core.iter.adapters.take_while.TakeWhile I P1 → F → Result
+    (core.iter.adapters.map.Map (core.iter.adapters.take_while.TakeWhile I P1)
     F)
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::filter]:
@@ -1504,15 +1508,15 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::filter"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.filter
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → P1 → Result
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.take_while.TakeWhile I P1 → P2 → Result
     (core.iter.adapters.filter.Filter (core.iter.adapters.take_while.TakeWhile
-    I P) P1)
+    I P1) P2)
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::take_while]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1521,15 +1525,15 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::take_while"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → P1 → Result
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.take_while.TakeWhile I P1 → P2 → Result
     (core.iter.adapters.take_while.TakeWhile
-    (core.iter.adapters.take_while.TakeWhile I P) P1)
+    (core.iter.adapters.take_while.TakeWhile I P1) P2)
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::all]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1538,14 +1542,14 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::all"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.all
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
   Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → F → Result (Bool ×
-    (core.iter.adapters.take_while.TakeWhile I P))
+  core.iter.adapters.take_while.TakeWhile I P1 → F → Result (Bool ×
+    (core.iter.adapters.take_while.TakeWhile I P1))
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::any]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1554,14 +1558,14 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::any"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.any
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {F : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
   Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → F → Result (Bool ×
-    (core.iter.adapters.take_while.TakeWhile I P))
+  core.iter.adapters.take_while.TakeWhile I P1 → F → Result (Bool ×
+    (core.iter.adapters.take_while.TakeWhile I P1))
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::find]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1570,14 +1574,14 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::find"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.find
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
+  core.ops.function.FnMut P1 Clause0_Item Bool)
   (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst1 : core.ops.function.FnMut
-  P1 Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → P1 → Result ((Option
-    Clause0_Item) × (core.iter.adapters.take_while.TakeWhile I P))
+  P2 Clause0_Item Bool) :
+  core.iter.adapters.take_while.TakeWhile I P1 → P2 → Result ((Option
+    Clause0_Item) × (core.iter.adapters.take_while.TakeWhile I P1))
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::position]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1586,14 +1590,14 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::position"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.position
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P1
+  core.ops.function.FnMut P1 Clause0_Item Bool)
+  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P2
   Clause0_Item Bool) :
-  core.iter.adapters.take_while.TakeWhile I P → P1 → Result ((Option Std.Usize)
-    × (core.iter.adapters.take_while.TakeWhile I P))
+  core.iter.adapters.take_while.TakeWhile I P1 → P2 → Result ((Option
+    Std.Usize) × (core.iter.adapters.take_while.TakeWhile I P1))
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::min]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1602,11 +1606,12 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::min"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.min
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
-  : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
-  Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord Clause0_Item) :
-  core.iter.adapters.take_while.TakeWhile I P → Result (Option Clause0_Item)
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord
+  Clause0_Item) :
+  core.iter.adapters.take_while.TakeWhile I P1 → Result (Option Clause0_Item)
 
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
@@ -1615,12 +1620,12 @@ axiom
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::sum"]
 axiom
   core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.sum
-  {I : Type _} {P : Type _} {Clause0_Item : Type _} {S : Type _}
+  {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {S : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) (traitsaccumSumInst :
+  core.ops.function.FnMut P1 Clause0_Item Bool) (traitsaccumSumInst :
   core.iter.traits.accum.Sum S Clause0_Item) :
-  core.iter.adapters.take_while.TakeWhile I P → Result S
+  core.iter.adapters.take_while.TakeWhile I P1 → Result S
 
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::fold]:
     Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 97:4-99:41
@@ -1687,14 +1692,14 @@ axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::filter"]
 axiom
   core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.filter
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P1
   : Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P
+  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P1
   (Clause0_Item × Clause1_Item) Bool) :
-  core.iter.adapters.zip.Zip A B → P → Result (core.iter.adapters.filter.Filter
-    (core.iter.adapters.zip.Zip A B) P)
+  core.iter.adapters.zip.Zip A B → P1 → Result
+    (core.iter.adapters.filter.Filter (core.iter.adapters.zip.Zip A B) P1)
 
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::take_while]:
     Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 74:0-77:16
@@ -1703,15 +1708,15 @@ axiom
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::take_while"]
 axiom
   core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.take_while
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P1
   : Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P
+  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P1
   (Clause0_Item × Clause1_Item) Bool) :
-  core.iter.adapters.zip.Zip A B → P → Result
+  core.iter.adapters.zip.Zip A B → P1 → Result
     (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.zip.Zip A B)
-    P)
+    P1)
 
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::all]:
     Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 74:0-77:16
@@ -1749,13 +1754,13 @@ axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.any
 @[rust_fun
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::find"]
 axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.find
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P1
   : Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTupleShared0PairBoolInst : core.ops.function.FnMut P
+  (opsfunctionFnMutPTupleShared0PairBoolInst : core.ops.function.FnMut P1
   (Clause0_Item × Clause1_Item) Bool) :
-  core.iter.adapters.zip.Zip A B → P → Result ((Option (Clause0_Item ×
+  core.iter.adapters.zip.Zip A B → P1 → Result ((Option (Clause0_Item ×
     Clause1_Item)) × (core.iter.adapters.zip.Zip A B))
 
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::position]:
@@ -1765,13 +1770,13 @@ axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.find
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::position"]
 axiom
   core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.position
-  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P1
   : Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
   Clause0_Item) (traitsiteratorIteratorInst1 :
   core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTuplePairBoolInst : core.ops.function.FnMut P (Clause0_Item
-  × Clause1_Item) Bool) :
-  core.iter.adapters.zip.Zip A B → P → Result ((Option Std.Usize) ×
+  (opsfunctionFnMutPTuplePairBoolInst : core.ops.function.FnMut P1
+  (Clause0_Item × Clause1_Item) Bool) :
+  core.iter.adapters.zip.Zip A B → P1 → Result ((Option Std.Usize) ×
     (core.iter.adapters.zip.Zip A B))
 
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::min]:
@@ -1880,6 +1885,13 @@ axiom core.marker.PhantomData.Insts.CoreCloneClone.clone
     Visibility: public -/
 @[rust_fun "core::mem::size_of"]
 axiom core.mem.size_of (T : Type _) : Result Std.Usize
+
+/-- [core::mem::size_of_val]:
+    Source: '/rustc/library/core/src/mem/mod.rs', lines 410:0-410:53
+    Name pattern: [core::mem::size_of_val]
+    Visibility: public -/
+@[rust_fun "core::mem::size_of_val"]
+axiom core.mem.size_of_val {T : Type _} : T → Result Std.Usize
 
 /-- [core::mem::take]:
     Source: '/rustc/library/core/src/mem/mod.rs', lines 894:0-894:56
@@ -2372,9 +2384,9 @@ axiom core.option.Option.and_then
     Visibility: public -/
 @[rust_fun "core::option::{core::option::Option<@T>}::filter"]
 axiom core.option.Option.filter
-  {T : Type _} {P : Type _} (opsfunctionFnOncePTupleSharedTBoolInst :
-  core.ops.function.FnOnce P T Bool) :
-  Option T → P → Result (Option T)
+  {T : Type _} {P1 : Type _} (opsfunctionFnOncePTupleSharedTBoolInst :
+  core.ops.function.FnOnce P1 T Bool) :
+  Option T → P1 → Result (Option T)
 
 /-- [core::option::{core::option::Option<T>}::or]:
     Source: '/rustc/library/core/src/option.rs', lines 1619:4-1621:28
@@ -2703,9 +2715,9 @@ axiom std.sync.once_lock.OnceLock.get_or_init
     Visibility: public -/
 @[rust_fun "core::slice::{[@T]}::partition_point"]
 axiom core.slice.Slice.partition_point
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleShared0TBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  Slice T → P → Result Std.Usize
+  {T : Type _} {P1 : Type _} (opsfunctionFnMutPTupleShared0TBoolInst :
+  core.ops.function.FnMut P1 T Bool) :
+  Slice T → P1 → Result Std.Usize
 
 /-- [leap_kernel::flat::mapped_bytes]:
     Source: 'src/flat.rs', lines 75:0-77:1 -/
@@ -2796,12 +2808,6 @@ axiom std.collections.hash.map.HashMap.is_empty
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result Bool
 
-/-- [leap_kernel::snapshot::pages::decoded_bytes]:
-    Source: 'src/snapshot/pages.rs', lines 14:0-16:1 -/
-axiom snapshot.pages.decoded_bytes
-  {T : Type _} (FootprintInst : snapshot.pages.Footprint T) :
-  Slice T → Result Std.Usize
-
 /-- [alloc::vec::{impl core::default::Default for alloc::vec::Vec<T>}::default]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4417:4-4417:26
     Name pattern: [alloc::vec::{core::default::Default<alloc::vec::Vec<@T>>}::default]
@@ -2852,6 +2858,13 @@ axiom core.result.Result.unwrap_or_else
   core.ops.function.FnOnce F E T) :
   core.result.Result T E → F → Result T
 
+/-- [alloc::string::{alloc::string::String}::capacity]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 1207:4-1207:41
+    Name pattern: [alloc::string::{alloc::string::String}::capacity]
+    Visibility: public -/
+@[rust_fun "alloc::string::{alloc::string::String}::capacity"]
+axiom alloc.string.String.capacity : String → Result Std.Usize
+
 /-- [alloc::string::{alloc::string::String}::from_utf8]:
     Source: '/rustc/library/alloc/src/string.rs', lines 569:4-569:67
     Name pattern: [alloc::string::{alloc::string::String}::from_utf8]
@@ -2872,6 +2885,14 @@ axiom alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt
   :
   alloc.string.FromUtf8Error → core.fmt.Formatter → Result ((core.result.Result
     Unit core.fmt.Error) × core.fmt.Formatter)
+
+/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::bits]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 891:4-891:29
+    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::bits]
+    Visibility: public -/
+@[rust_fun "num_bigint::biguint::{num_bigint::biguint::BigUint}::bits"]
+axiom num_bigint.biguint.BigUint.bits
+  : num_bigint.biguint.BigUint → Result Std.U64
 
 /-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::from_bytes_le]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 651:4-651:49
@@ -3017,6 +3038,13 @@ axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String
 axiom core.result.Result.unwrap_or_default
   {T : Type _} {E : Type _} (defaultDefaultInst : core.default.Default T) :
   core.result.Result T E → Result T
+
+/-- [core::str::{str}::len]:
+    Source: '/rustc/library/core/src/str/mod.rs', lines 155:4-155:36
+    Name pattern: [core::str::{str}::len]
+    Visibility: public -/
+@[rust_fun "core::str::{str}::len"]
+axiom core.str.Str.len : Str → Result Std.Usize
 
 /-- [alloc::sync::{impl core::convert::From<&'_0 str> for alloc::sync::Arc<str>}::from]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 4133:4-4133:32
@@ -3419,13 +3447,6 @@ axiom
   "core::str::traits::{core::slice::index::SliceIndex<core::ops::range::RangeFrom<usize>, str, str>}::get"]
 axiom core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr.get
   : core.ops.range.RangeFrom Std.Usize → Str → Result (Option Str)
-
-/-- [core::str::{str}::len]:
-    Source: '/rustc/library/core/src/str/mod.rs', lines 155:4-155:36
-    Name pattern: [core::str::{str}::len]
-    Visibility: public -/
-@[rust_fun "core::str::{str}::len"]
-axiom core.str.Str.len : Str → Result Std.Usize
 
 /-- [core::slice::{[T]}::starts_with]:
     Source: '/rustc/library/core/src/slice/mod.rs', lines 2632:4-2634:21
@@ -3836,14 +3857,6 @@ axiom alloc.string.String.Insts.CoreCmpPartialEqStr.eq
 axiom alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
   : String → Result Str
 
-/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::bits]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 891:4-891:29
-    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::bits]
-    Visibility: public -/
-@[rust_fun "num_bigint::biguint::{num_bigint::biguint::BigUint}::bits"]
-axiom num_bigint.biguint.BigUint.bits
-  : num_bigint.biguint.BigUint → Result Std.U64
-
 /-- [core::tuple::{impl core::default::Default for (U, T)}::default]:
     Source: '/rustc/library/core/src/tuple.rs', lines 126:16-126:41; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
     Name pattern: [core::tuple::{core::default::Default<(@U, @T)>}::default]
@@ -4110,11 +4123,11 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::filter"]
 axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.filter
-  {T : Type _} {A : Type _} {P : Type _}
-  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T
+  {T : Type _} {A : Type _} {P1 : Type _}
+  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P1 T
   Bool) :
-  alloc.vec.drain.Drain T A → P → Result (core.iter.adapters.filter.Filter
-    (alloc.vec.drain.Drain T A) P)
+  alloc.vec.drain.Drain T A → P1 → Result (core.iter.adapters.filter.Filter
+    (alloc.vec.drain.Drain T A) P1)
 
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::take_while]:
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
@@ -4122,11 +4135,11 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.filter
 @[rust_fun
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::take_while"]
 axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.take_while
-  {T : Type _} {A : Type _} {P : Type _}
-  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T
+  {T : Type _} {A : Type _} {P1 : Type _}
+  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P1 T
   Bool) :
-  alloc.vec.drain.Drain T A → P → Result
-    (core.iter.adapters.take_while.TakeWhile (alloc.vec.drain.Drain T A) P)
+  alloc.vec.drain.Drain T A → P1 → Result
+    (core.iter.adapters.take_while.TakeWhile (alloc.vec.drain.Drain T A) P1)
 
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::fold]:
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
@@ -4164,11 +4177,11 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.any
 @[rust_fun
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::find"]
 axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.find
-  {T : Type _} {A : Type _} {P : Type _}
-  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T
+  {T : Type _} {A : Type _} {P1 : Type _}
+  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P1 T
   Bool) :
-  alloc.vec.drain.Drain T A → P → Result ((Option T) × (alloc.vec.drain.Drain T
-    A))
+  alloc.vec.drain.Drain T A → P1 → Result ((Option T) × (alloc.vec.drain.Drain
+    T A))
 
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::position]:
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
@@ -4176,9 +4189,9 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.find
 @[rust_fun
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::position"]
 axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.position
-  {T : Type _} {A : Type _} {P : Type _} (coreopsfunctionFnMutPTupleTBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  alloc.vec.drain.Drain T A → P → Result ((Option Std.Usize) ×
+  {T : Type _} {A : Type _} {P1 : Type _} (coreopsfunctionFnMutPTupleTBoolInst
+  : core.ops.function.FnMut P1 T Bool) :
+  alloc.vec.drain.Drain T A → P1 → Result ((Option Std.Usize) ×
     (alloc.vec.drain.Drain T A))
 
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::min]:
@@ -4588,9 +4601,9 @@ axiom core.slice.Slice.last_mut
     Visibility: public -/
 @[rust_fun "core::slice::{[@T]}::strip_prefix"]
 axiom core.slice.Slice.strip_prefix
-  {T : Type _} {P : Type _} (SlicePatternInst : core.slice.SlicePattern P T)
+  {T : Type _} {P1 : Type _} (SlicePatternInst : core.slice.SlicePattern P1 T)
   (cmpPartialEqInst : core.cmp.PartialEq T T) :
-  Slice T → P → Result (Option (Slice T))
+  Slice T → P1 → Result (Option (Slice T))
 
 /-- [core::slice::{[T]}::sort_unstable]:
     Source: '/rustc/library/core/src/slice/mod.rs', lines 3150:4-3152:15
@@ -4902,11 +4915,11 @@ axiom
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::filter"]
 axiom
   std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.filter
-  {K : Type _} {V : Type _} {P : Type _}
+  {K : Type _} {V : Type _} {P1 : Type _}
   (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
-  core.ops.function.FnMut P (K × V) Bool) :
-  std.collections.hash.map.Iter K V → P → Result
-    (core.iter.adapters.filter.Filter (std.collections.hash.map.Iter K V) P)
+  core.ops.function.FnMut P1 (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P1 → Result
+    (core.iter.adapters.filter.Filter (std.collections.hash.map.Iter K V) P1)
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::take_while]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
@@ -4915,12 +4928,12 @@ axiom
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::take_while"]
 axiom
   std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.take_while
-  {K : Type _} {V : Type _} {P : Type _}
+  {K : Type _} {V : Type _} {P1 : Type _}
   (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
-  core.ops.function.FnMut P (K × V) Bool) :
-  std.collections.hash.map.Iter K V → P → Result
+  core.ops.function.FnMut P1 (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P1 → Result
     (core.iter.adapters.take_while.TakeWhile (std.collections.hash.map.Iter K
-    V) P)
+    V) P1)
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::all]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
@@ -4955,10 +4968,10 @@ axiom
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::find"]
 axiom
   std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.find
-  {K : Type _} {V : Type _} {P : Type _}
+  {K : Type _} {V : Type _} {P1 : Type _}
   (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
-  core.ops.function.FnMut P (K × V) Bool) :
-  std.collections.hash.map.Iter K V → P → Result ((Option (K × V)) ×
+  core.ops.function.FnMut P1 (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P1 → Result ((Option (K × V)) ×
     (std.collections.hash.map.Iter K V))
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::position]:
@@ -4968,10 +4981,10 @@ axiom
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::position"]
 axiom
   std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.position
-  {K : Type _} {V : Type _} {P : Type _}
+  {K : Type _} {V : Type _} {P1 : Type _}
   (coreopsfunctionFnMutPTuplePairSharedAKSharedAVBoolInst :
-  core.ops.function.FnMut P (K × V) Bool) :
-  std.collections.hash.map.Iter K V → P → Result ((Option Std.Usize) ×
+  core.ops.function.FnMut P1 (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P1 → Result ((Option Std.Usize) ×
     (std.collections.hash.map.Iter K V))
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::min]:
@@ -5145,9 +5158,9 @@ axiom std.fs.OpenOptions.create_new
     Visibility: public -/
 @[rust_fun "std::fs::{std::fs::OpenOptions}::open"]
 axiom std.fs.OpenOptions.open
-  {P : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P std.path.Path)
-  :
-  std.fs.OpenOptions → P → Result (core.result.Result std.fs.File
+  {P1 : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P1
+  std.path.Path) :
+  std.fs.OpenOptions → P1 → Result (core.result.Result std.fs.File
     core.io.error.Error)
 
 /-- [std::fs::remove_file]:
@@ -5156,9 +5169,9 @@ axiom std.fs.OpenOptions.open
     Visibility: public -/
 @[rust_fun "std::fs::remove_file"]
 axiom std.fs.remove_file
-  {P : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P std.path.Path)
-  :
-  P → Result (core.result.Result Unit core.io.error.Error)
+  {P1 : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P1
+  std.path.Path) :
+  P1 → Result (core.result.Result Unit core.io.error.Error)
 
 /-- [std::fs::rename]:
     Source: '/rustc/library/std/src/fs.rs', lines 3055:0-3055:79
@@ -5166,10 +5179,10 @@ axiom std.fs.remove_file
     Visibility: public -/
 @[rust_fun "std::fs::rename"]
 axiom std.fs.rename
-  {P : Type _} {Q : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P
+  {P1 : Type _} {Q : Type _} (coreconvertAsRefPPathInst : core.convert.AsRef P1
   std.path.Path) (coreconvertAsRefQPathInst : core.convert.AsRef Q
   std.path.Path) :
-  P → Q → Result (core.result.Result Unit core.io.error.Error)
+  P1 → Q → Result (core.result.Result Unit core.io.error.Error)
 
 /-- [std::io::stdio::_eprint]:
     Source: '/rustc/library/std/src/io/stdio.rs', lines 1326:0-1326:40
@@ -5267,18 +5280,6 @@ axiom std.sync.once_lock.OnceLock.take
   "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new"]
 axiom std.sync.poison.mutex.Mutex.new
   {T : Type _} : T → Result (std.sync.poison.mutex.Mutex T)
-
-/-- [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<T>}::get_mut]:
-    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 664:4-664:51
-    Name pattern: [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::get_mut]
-    Visibility: public -/
-@[rust_fun
-  "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::get_mut"]
-axiom std.sync.poison.mutex.Mutex.get_mut
-  {T : Type _} :
-  std.sync.poison.mutex.Mutex T → Result ((core.result.Result T
-    (std.sync.poison.PoisonError T)) × (core.result.Result T
-    (std.sync.poison.PoisonError T) → std.sync.poison.mutex.Mutex T))
 
 /-- [std::sync::poison::mutex::{impl core::ops::deref::Deref<T> for std::sync::poison::mutex::MutexGuard<'_0, T>}::deref]:
     Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 728:4-728:25
@@ -5794,17 +5795,18 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.map
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::filter]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.filter
-  {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
-  core.ops.function.FnMut P json.Value Bool) :
-  json.Elements → P → Result (core.iter.adapters.filter.Filter json.Elements P)
+  {P1 : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
+  core.ops.function.FnMut P1 json.Value Bool) :
+  json.Elements → P1 → Result (core.iter.adapters.filter.Filter json.Elements
+    P1)
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::take_while]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.take_while
-  {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
-  core.ops.function.FnMut P json.Value Bool) :
-  json.Elements → P → Result (core.iter.adapters.take_while.TakeWhile
-    json.Elements P)
+  {P1 : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
+  core.ops.function.FnMut P1 json.Value Bool) :
+  json.Elements → P1 → Result (core.iter.adapters.take_while.TakeWhile
+    json.Elements P1)
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::fold]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
@@ -5830,16 +5832,16 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.any
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::find]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.find
-  {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
-  core.ops.function.FnMut P json.Value Bool) :
-  json.Elements → P → Result ((Option json.Value) × json.Elements)
+  {P1 : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
+  core.ops.function.FnMut P1 json.Value Bool) :
+  json.Elements → P1 → Result ((Option json.Value) × json.Elements)
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::position]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.position
-  {P : Type _} (coreopsfunctionFnMutPTupleValueBoolInst :
-  core.ops.function.FnMut P json.Value Bool) :
-  json.Elements → P → Result ((Option Std.Usize) × json.Elements)
+  {P1 : Type _} (coreopsfunctionFnMutPTupleValueBoolInst :
+  core.ops.function.FnMut P1 json.Value Bool) :
+  json.Elements → P1 → Result ((Option Std.Usize) × json.Elements)
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::min]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
