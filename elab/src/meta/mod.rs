@@ -1866,7 +1866,7 @@ pub struct Meta {
     /// Validated in O(1) against `(env.revision, env.len, env.kernel_only_len, modules.seen_stamp, visible_id, view_flags)`.
     pub(super) seen_cache_stamp: std::cell::Cell<(usize, usize, usize, u64, u64, u8)>,
     pub(super) seen_cache_gen: std::cell::Cell<u32>,
-    pub(super) seen_cache: Box<[std::cell::Cell<(u32, u32, u32)>; 1024]>, 
+    pub(super) seen_cache: Box<[std::cell::Cell<(u32, u32, u32)>; 4096]>,
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -2107,7 +2107,7 @@ impl Meta {
             recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
             seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
             seen_cache_gen: std::cell::Cell::new(0),
-            seen_cache: vec![std::cell::Cell::new((0, 0, 0)); 1024].into_boxed_slice().try_into().unwrap(),
+            seen_cache: vec![std::cell::Cell::new((0, 0, 0)); 4096].into_boxed_slice().try_into().unwrap(),
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
