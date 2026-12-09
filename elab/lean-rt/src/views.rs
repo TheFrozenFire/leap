@@ -29817,8 +29817,9 @@ impl Shape for Info {
             Ctor::Heap { tag: 12, objs: 1, size } if size >= 16 => { todo.push::<FieldRedeclInfo>(o, 0); Ok(()) }
             Ctor::Heap { tag: 13, objs: 1, size } if size >= 16 => { todo.push::<DelabTermInfo>(o, 0); Ok(()) }
             Ctor::Heap { tag: 14, objs: 1, size } if size >= 16 => { todo.push::<ElabInfo>(o, 0); Ok(()) }
-            Ctor::Heap { tag: 15, objs: 1, size } if size >= 16 => { todo.push::<ElabInfo>(o, 0); Ok(()) }
-            Ctor::Heap { tag: 16, objs: 1, size } if size >= 16 => { todo.push::<Any>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 15, objs: 1, size } if size >= 16 => { todo.push::<Any>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 16, objs: 1, size } if size >= 16 => { todo.push::<ElabInfo>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 17, objs: 1, size } if size >= 16 => { todo.push::<Any>(o, 0); Ok(()) }
             c => Err(format!("a Lean.Elab.Info: {c}")),
         }
     }
@@ -29841,6 +29842,7 @@ pub enum InfoView<'a> {
     OfFieldRedeclInfo(InfoOfFieldRedeclInfo<'a>),
     OfDelabTermInfo(InfoOfDelabTermInfo<'a>),
     OfChoiceInfo(InfoOfChoiceInfo<'a>),
+    OfChoiceResolutionInfo(InfoOfChoiceResolutionInfo<'a>),
     OfDocInfo(InfoOfDocInfo<'a>),
     OfDocElabInfo(InfoOfDocElabInfo<'a>),
 }
@@ -30122,6 +30124,24 @@ impl<'a> InfoOfChoiceInfo<'a> {
     pub fn i(self) -> Ref<'a, ElabInfo> { unsafe { self.0.obj_field(14, 1, 0) } }
 }
 
+/// A `Lean.Elab.Info.ofChoiceResolutionInfo`.
+pub struct InfoOfChoiceResolutionInfo<'a>(Ref<'a, Info>);
+
+impl<'a> Clone for InfoOfChoiceResolutionInfo<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for InfoOfChoiceResolutionInfo<'a> {}
+
+impl<'a> InfoOfChoiceResolutionInfo<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Info> { self.0 }
+    /// `i : Lean.Elab.ChoiceResolutionInfo`
+    #[inline(always)]
+    pub fn i(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(15, 1, 0) } }
+}
+
 /// A `Lean.Elab.Info.ofDocInfo`.
 pub struct InfoOfDocInfo<'a>(Ref<'a, Info>);
 
@@ -30137,7 +30157,7 @@ impl<'a> InfoOfDocInfo<'a> {
     pub fn this(self) -> Ref<'a, Info> { self.0 }
     /// `i : Lean.Elab.DocInfo`
     #[inline(always)]
-    pub fn i(self) -> Ref<'a, ElabInfo> { unsafe { self.0.obj_field(15, 1, 0) } }
+    pub fn i(self) -> Ref<'a, ElabInfo> { unsafe { self.0.obj_field(16, 1, 0) } }
 }
 
 /// A `Lean.Elab.Info.ofDocElabInfo`.
@@ -30155,7 +30175,7 @@ impl<'a> InfoOfDocElabInfo<'a> {
     pub fn this(self) -> Ref<'a, Info> { self.0 }
     /// `i : Lean.Elab.DocElabInfo`
     #[inline(always)]
-    pub fn i(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(16, 1, 0) } }
+    pub fn i(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(17, 1, 0) } }
 }
 
 impl<'a> Ref<'a, Info> {
@@ -30178,8 +30198,9 @@ impl<'a> Ref<'a, Info> {
             12 => InfoView::OfFieldRedeclInfo(InfoOfFieldRedeclInfo(self)),
             13 => InfoView::OfDelabTermInfo(InfoOfDelabTermInfo(self)),
             14 => InfoView::OfChoiceInfo(InfoOfChoiceInfo(self)),
-            15 => InfoView::OfDocInfo(InfoOfDocInfo(self)),
-            16 => InfoView::OfDocElabInfo(InfoOfDocElabInfo(self)),
+            15 => InfoView::OfChoiceResolutionInfo(InfoOfChoiceResolutionInfo(self)),
+            16 => InfoView::OfDocInfo(InfoOfDocInfo(self)),
+            17 => InfoView::OfDocElabInfo(InfoOfDocElabInfo(self)),
             t => unreachable!("a Lean.Elab.Info of constructor index {t}"),
         }
     }
@@ -30261,14 +30282,19 @@ impl Obj<Info> {
         let mut o = Obj::ctor::<1>(14, [i.erase()], 0);
         unsafe { o.cast() }
     }
+    /// `Lean.Elab.Info.ofChoiceResolutionInfo`
+    pub fn of_choice_resolution_info(i: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<1>(15, [i.erase()], 0);
+        unsafe { o.cast() }
+    }
     /// `Lean.Elab.Info.ofDocInfo`
     pub fn of_doc_info(i: Obj<ElabInfo>) -> Self {
-        let mut o = Obj::ctor::<1>(15, [i.erase()], 0);
+        let mut o = Obj::ctor::<1>(16, [i.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.Elab.Info.ofDocElabInfo`
     pub fn of_doc_elab_info(i: Obj<Any>) -> Self {
-        let mut o = Obj::ctor::<1>(16, [i.erase()], 0);
+        let mut o = Obj::ctor::<1>(17, [i.erase()], 0);
         unsafe { o.cast() }
     }
 }
@@ -30290,6 +30316,7 @@ pub enum InfoMut {
     OfFieldRedeclInfo(InfoOfFieldRedeclInfoMut),
     OfDelabTermInfo(InfoOfDelabTermInfoMut),
     OfChoiceInfo(InfoOfChoiceInfoMut),
+    OfChoiceResolutionInfo(InfoOfChoiceResolutionInfoMut),
     OfDocInfo(InfoOfDocInfoMut),
     OfDocElabInfo(InfoOfDocElabInfoMut),
 }
@@ -30624,6 +30651,28 @@ impl InfoOfChoiceInfoMut {
     pub fn set_i(&mut self, v: Obj<ElabInfo>) { self.0.set_field(0, v.erase()) }
 }
 
+/// A `Lean.Elab.Info.ofChoiceResolutionInfo`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InfoOfChoiceResolutionInfoMut(Obj<Info>);
+
+impl InfoOfChoiceResolutionInfoMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Info> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Info> { self.0 }
+    /// `i : Lean.Elab.ChoiceResolutionInfo`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_i(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `i : Lean.Elab.ChoiceResolutionInfo`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_i(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `i : Lean.Elab.ChoiceResolutionInfo`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_i<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_i(&mut self, v: Obj<Any>) { self.0.set_field(0, v.erase()) }
+}
+
 /// A `Lean.Elab.Info.ofDocInfo`, owned and exclusive: its fields are replaced, updated and set in place.
 pub struct InfoOfDocInfoMut(Obj<Info>);
 
@@ -30687,8 +30736,9 @@ impl Obj<Info> {
             12 => InfoMut::OfFieldRedeclInfo(InfoOfFieldRedeclInfoMut(self.unshared_obj())),
             13 => InfoMut::OfDelabTermInfo(InfoOfDelabTermInfoMut(self.unshared_obj())),
             14 => InfoMut::OfChoiceInfo(InfoOfChoiceInfoMut(self.unshared_obj())),
-            15 => InfoMut::OfDocInfo(InfoOfDocInfoMut(self.unshared_obj())),
-            16 => InfoMut::OfDocElabInfo(InfoOfDocElabInfoMut(self.unshared_obj())),
+            15 => InfoMut::OfChoiceResolutionInfo(InfoOfChoiceResolutionInfoMut(self.unshared_obj())),
+            16 => InfoMut::OfDocInfo(InfoOfDocInfoMut(self.unshared_obj())),
+            17 => InfoMut::OfDocElabInfo(InfoOfDocElabInfoMut(self.unshared_obj())),
             t => unreachable!("a Lean.Elab.Info of constructor index {t}"),
         }
     }
@@ -33333,8 +33383,9 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.Info.ofFieldRedeclInfo", cidx: 12, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Info.ofDelabTermInfo", cidx: 13, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Info.ofChoiceInfo", cidx: 14, size: 1, usize: 0, ssize: 0 },
-    Layout { name: "Lean.Elab.Info.ofDocInfo", cidx: 15, size: 1, usize: 0, ssize: 0 },
-    Layout { name: "Lean.Elab.Info.ofDocElabInfo", cidx: 16, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Info.ofChoiceResolutionInfo", cidx: 15, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Info.ofDocInfo", cidx: 16, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Info.ofDocElabInfo", cidx: 17, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.TermInfo.mk", cidx: 0, size: 4, usize: 0, ssize: 2 },
     Layout { name: "Lean.Elab.PartialTermInfo.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.TacticInfo.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
