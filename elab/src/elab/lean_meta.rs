@@ -299,6 +299,9 @@ pub struct MetaHost<C: Core> {
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
     applied_parser_effects: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
+    /// The commands Lean code is running, nested (a Lean elaborator's `elabCommand` of a command another Lean
+    /// elaborator runs): `applied_parser_effects` stays until the outermost one has taken up its environment.
+    lean_commands: u32,
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
@@ -1094,7 +1097,12 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         }
     }
     if let Some((parser_before, applied_before)) = harvest_parser {
-        let applied: Vec<_> = rt.host.applied_parser_effects.drain(applied_before..).collect();
+        // The entries the command's nested native commands applied, which every command enclosing it finds again in
+        // its own environment: kept for those, and gone with the outermost.
+        let applied = rt.host.applied_parser_effects[applied_before..].to_vec();
+        if rt.host.lean_commands == 0 {
+            rt.host.applied_parser_effects.clear();
+        }
         if !rt.host.forwarding_parser_entries
             && let Some(&(_, _, parser_idx)) = rest.iter().find(|(n, _, _)| n == "Lean.Parser.parserExtension")
         {
@@ -1929,6 +1937,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
         applied_parser_effects: Vec::new(),
+        lean_commands: 0,
         forwarding_parser_entries: false,
         file_setup: None,
         options_memo: FxHashMap::default(),
@@ -2564,7 +2573,9 @@ impl<C: Core> Meta<C> {
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
+        rt.host.lean_commands += 1;
         let r = run(rt, spec);
+        rt.host.lean_commands -= 1;
         let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
