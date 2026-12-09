@@ -3256,9 +3256,9 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     let parent = std::process::id() as libc::pid_t;
-    match unsafe { libc::fork() } {
-        -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
-        0 => {
+    match leap_sys::process::fork_process() {
+        Err(err) => panic!("fork the run of {m}'s main: {err}"),
+        Ok(None) => {
             super::recovery::die_with_parent(parent);
             // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
@@ -3280,7 +3280,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
             leap_sys::process::exit_now(code)
         }
-        child => {
+        Ok(Some(child)) => {
             let status = leap_sys::process::wait(child)
                 .unwrap_or_else(|e| panic!("wait for the run of {m}'s main: {}", std::io::Error::from_raw_os_error(e)));
             let code = if libc::WIFSIGNALED(status) { 128 + libc::WTERMSIG(status) } else { libc::WEXITSTATUS(status) };

@@ -392,6 +392,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use super::super::super::handles::term as expr;
     use lean_rt::typed::Fun;
@@ -404,75 +405,74 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            // Lean's own substitution throughout, for the expected terms.
-            for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
-                let f = super::super::super::fun(rt, name);
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
-                rt.fns[f as usize].host = false;
-            }
-            let fl: Fun<(Ref<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
-            let fa: Fun<(Ref<lean::Expr>, Obj<Array<lean::Name>>, Obj<Array<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsArray"); rt.typed_fn(f) };
-            let fnc: Fun<(Obj<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsNoCache"); rt.typed_fn(f) };
-            let fc: Fun<(Ref<lean::ConstantInfo>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
-            let names = ["u", "v", "w"].map(Obj::<lean::Name>::of_str);
-            let mut levels = vec![Obj::<lean::Level>::zero_impl()];
-            for n in &names { levels.push(constructors::mk_level_param(n.clone())); }
-            levels.push(constructors::mk_level_succ(rt, levels[1].clone()).unwrap());
-            for imax in [false, true] {
-                for pair in [[1, 1], [1, 2], [1, 0], [0, 1], [0, 0], [4, 1]] {
-                    levels.push(constructors::mk_level_max(rt, imax, levels[pair[0]].clone(), levels[pair[1]].clone()).unwrap());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                // Lean's own substitution throughout, for the expected terms.
+                for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
+                    let f = super::super::super::fun(rt, name);
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                    rt.fns[f as usize].host = false;
                 }
-            }
-            let mut roots = Vec::new();
-            for u in &levels { roots.push(constructors::mk_sort(rt, u.clone()).unwrap()); }
-            let ls = Obj::<List<lean::Level>>::list_of(levels.iter().cloned());
-            roots.push(constructors::mk_const(rt, names[0].clone(), ls).unwrap());
-            let last = roots.len() - 1;
-            roots.push(mk_app(rt, roots[last].clone(), roots[1].clone()).unwrap());
-            for kind in [LAM, FORALL] { roots.push(mk_binding(rt, kind, names[0].clone(), roots[1].clone(), roots[last].clone(), 1).unwrap()); }
-            roots.push(mk_let(rt, names[0].clone(), roots[1].clone(), roots[last].clone(), roots[last].clone(), false).unwrap());
-            roots.push(mk_proj(rt, names[0].clone(), Obj::small(0), roots[last].clone()).unwrap());
-            let ordinary = roots.clone();
-            for e in ordinary {
-                let native = super::super::super::handles::to_expr(&mut rt.host, e.borrow().erase()).unwrap();
-                roots.push(expr(&mut rt.host, native));
-            }
-            for (p, q) in [(0, 1), (1, 2), (0, 0)] {
-                for us in [vec![], vec![0], vec![2, 1], vec![4, 0, 3]] {
-                    let ps = [names[p].clone(), names[q].clone()];
-                    let us: Vec<Obj<lean::Level>> = us.into_iter().map(|i| levels[i].clone()).collect();
-                    let (pl, ul) = (Obj::<List<lean::Name>>::list_of(ps.iter().cloned()), Obj::<List<lean::Level>>::list_of(us.iter().cloned()));
-                    let (pa, ua) = (Obj::<Array<lean::Name>>::array_of(ps.iter().cloned()), Obj::<Array<lean::Level>>::array_of(us.iter().cloned()));
-                    for e in &roots {
-                        let cv = || Obj::<lean::ConstantVal>::new(names[0].clone(), pl.clone(), e.clone());
-                        for info in [
-                            Obj::<lean::ConstantInfo>::axiom_info(Obj::<lean::AxiomVal>::new(cv(), false)),
-                            Obj::<lean::ConstantInfo>::thm_info(Obj::<lean::TheoremVal>::new(cv(), e.clone(), Obj::list_of(std::iter::empty()))),
-                            Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::list_of(std::iter::empty()))),
-                            Obj::<lean::ConstantInfo>::quot_info(Obj::<lean::QuotVal>::new(cv(), 0)),
-                        ] {
-                            let expected = rt.call_fn(fc, (info.borrow(), ul.clone())).unwrap();
-                            let value = constant_val(info.borrow());
-                            let actual = instantiate_list::<Native, true>(rt, value.type_(), value.level_params(), ul.borrow()).unwrap();
-                            assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
-                        }
-                        let expected = rt.call_fn(fl, (e.borrow(), pl.clone(), ul.clone())).unwrap();
-                        let actual = instantiate_list::<Native, true>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
-                        let expected_nc = rt.call_fn(fnc, (e.clone(), pl.clone(), ul.clone())).unwrap();
-                        let actual_nc = instantiate_list::<Native, false>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
-                        let expected_a = rt.call_fn(fa, (e.borrow(), pa.clone(), ua.clone())).unwrap();
-                        let actual_a = instantiate_array(rt, e.borrow(), pa.borrow(), ua.borrow()).unwrap();
-                        for (actual, expected) in [(actual, expected), (actual_nc, expected_nc), (actual_a, expected_a)] {
-                            assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
-                            assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                let fl: Fun<(Ref<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
+                let fa: Fun<(Ref<lean::Expr>, Obj<Array<lean::Name>>, Obj<Array<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsArray"); rt.typed_fn(f) };
+                let fnc: Fun<(Obj<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsNoCache"); rt.typed_fn(f) };
+                let fc: Fun<(Ref<lean::ConstantInfo>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
+                let names = ["u", "v", "w"].map(Obj::<lean::Name>::of_str);
+                let mut levels = vec![Obj::<lean::Level>::zero_impl()];
+                for n in &names { levels.push(constructors::mk_level_param(n.clone())); }
+                levels.push(constructors::mk_level_succ(rt, levels[1].clone()).unwrap());
+                for imax in [false, true] {
+                    for pair in [[1, 1], [1, 2], [1, 0], [0, 1], [0, 0], [4, 1]] {
+                        levels.push(constructors::mk_level_max(rt, imax, levels[pair[0]].clone(), levels[pair[1]].clone()).unwrap());
+                    }
+                }
+                let mut roots = Vec::new();
+                for u in &levels { roots.push(constructors::mk_sort(rt, u.clone()).unwrap()); }
+                let ls = Obj::<List<lean::Level>>::list_of(levels.iter().cloned());
+                roots.push(constructors::mk_const(rt, names[0].clone(), ls).unwrap());
+                let last = roots.len() - 1;
+                roots.push(mk_app(rt, roots[last].clone(), roots[1].clone()).unwrap());
+                for kind in [LAM, FORALL] { roots.push(mk_binding(rt, kind, names[0].clone(), roots[1].clone(), roots[last].clone(), 1).unwrap()); }
+                roots.push(mk_let(rt, names[0].clone(), roots[1].clone(), roots[last].clone(), roots[last].clone(), false).unwrap());
+                roots.push(mk_proj(rt, names[0].clone(), Obj::small(0), roots[last].clone()).unwrap());
+                let ordinary = roots.clone();
+                for e in ordinary {
+                    let native = super::super::super::handles::to_expr(&mut rt.host, e.borrow().erase()).unwrap();
+                    roots.push(expr(&mut rt.host, native));
+                }
+                for (p, q) in [(0, 1), (1, 2), (0, 0)] {
+                    for us in [vec![], vec![0], vec![2, 1], vec![4, 0, 3]] {
+                        let ps = [names[p].clone(), names[q].clone()];
+                        let us: Vec<Obj<lean::Level>> = us.into_iter().map(|i| levels[i].clone()).collect();
+                        let (pl, ul) = (Obj::<List<lean::Name>>::list_of(ps.iter().cloned()), Obj::<List<lean::Level>>::list_of(us.iter().cloned()));
+                        let (pa, ua) = (Obj::<Array<lean::Name>>::array_of(ps.iter().cloned()), Obj::<Array<lean::Level>>::array_of(us.iter().cloned()));
+                        for e in &roots {
+                            let cv = || Obj::<lean::ConstantVal>::new(names[0].clone(), pl.clone(), e.clone());
+                            for info in [
+                                Obj::<lean::ConstantInfo>::axiom_info(Obj::<lean::AxiomVal>::new(cv(), false)),
+                                Obj::<lean::ConstantInfo>::thm_info(Obj::<lean::TheoremVal>::new(cv(), e.clone(), Obj::list_of(std::iter::empty()))),
+                                Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::list_of(std::iter::empty()))),
+                                Obj::<lean::ConstantInfo>::quot_info(Obj::<lean::QuotVal>::new(cv(), 0)),
+                            ] {
+                                let expected = rt.call_fn(fc, (info.borrow(), ul.clone())).unwrap();
+                                let value = constant_val(info.borrow());
+                                let actual = instantiate_list::<Native, true>(rt, value.type_(), value.level_params(), ul.borrow()).unwrap();
+                                assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
+                            }
+                            let expected = rt.call_fn(fl, (e.borrow(), pl.clone(), ul.clone())).unwrap();
+                            let actual = instantiate_list::<Native, true>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
+                            let expected_nc = rt.call_fn(fnc, (e.clone(), pl.clone(), ul.clone())).unwrap();
+                            let actual_nc = instantiate_list::<Native, false>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
+                            let expected_a = rt.call_fn(fa, (e.borrow(), pa.clone(), ua.clone())).unwrap();
+                            let actual_a = instantiate_array(rt, e.borrow(), pa.borrow(), ua.borrow()).unwrap();
+                            for (actual, expected) in [(actual, expected), (actual_nc, expected_nc), (actual_a, expected_a)] {
+                                assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
+                                assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
+                            }
                         }
                     }
                 }
-            }
-            drop(roots);
-            rt.host.set_test_elab(std::ptr::null_mut());
+                drop(roots);
+            });
         }).unwrap().join().unwrap();
     }
 }

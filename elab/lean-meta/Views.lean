@@ -314,7 +314,8 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n{builder c (builderName c "new")}}\n\n"
     -- A constructor with computed fields keeps them only as its builder computes them: no field changes in place.
-    unless e.hosted || c.fields.isEmpty || c.runtime != c.name do
+    -- Single-constructor hosted types keep `into_mut` because `unshared_obj` checks `is_ctor` before mutating.
+    unless c.fields.isEmpty || c.runtime != c.name do
       let ty := s!"{m}Mut{tparams}"
       out := out ++ mutator c ty mt (String.intercalate ", " ts)
       out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {ty} \{ {m}Mut(self.unshared_obj()) }\n}\n\n"

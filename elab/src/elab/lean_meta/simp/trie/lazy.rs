@@ -199,11 +199,7 @@ pub(super) fn defer<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, child: Option<Obj<
     if !open && check {
         compare::<C, V>(rt, made)?;
     }
-    // SAFETY (the orchestrator-approved stand-in site): every reader of a simp theorem or instance trie's root value
-    // either checks it with `Ref::external` first (`resolved`, `resolved_any`, `insert` through `Value::resolve`,
-    // `defers`) or reads it through the host's projection protocol (`handles::case_tag` and `proj`, `ext_value`), which
-    // builds it.
-    Ok(unsafe { made.stand_in() }.to_owned())
+    Ok(made.stand_in().to_owned())
 }
 
 /// Fast-path append into an already-open `LazyTrie` during an import fold (`!checking`),
@@ -277,11 +273,11 @@ fn compare<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, l: Lazy<'static, V>) -> R<(
 
 /// Where two trie subtrees differ: values by identity and in order, children by key and in order.
 fn differ<T>(a: Ref<DiscrTrie<T>>, b: Ref<DiscrTrie<T>>) -> Option<String> {
-    let (va, vb) = (a.vs(), b.vs());
+    let (va, ca) = a.try_node_fields().expect("a concrete trie node");
+    let (vb, cb) = b.try_node_fields().expect("a concrete trie node");
     if va.len() != vb.len() || va.iter().zip(vb.iter()).any(|(x, y)| !x.same(y)) {
         return Some(format!("values {} against {}", va.len(), vb.len()));
     }
-    let (ca, cb) = (a.children(), b.children());
     if ca.len() != cb.len() { return Some(format!("children {} against {}", ca.len(), cb.len())); }
     for (j, (x, y)) in ca.iter().zip(cb.iter()).enumerate() {
         if !super::map::same_key(x.fst(), y.fst()) { return Some(format!("child {j}'s key")); }
@@ -362,16 +358,18 @@ pub(in crate::elab::lean_meta) fn value<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R
 pub(in crate::elab::lean_meta) fn field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     if let Some(l) = o.external::<LazyTrie<SimpTheorem>>() {
         let built = force::<C, SimpTheorem>(rt, l)?;
+        let (vs, children) = built.try_node_fields().expect("a forced trie node");
         return match i {
-            0 => Ok(built.vs().erase()),
-            1 => Ok(built.children().erase()),
+            0 => Ok(vs.erase()),
+            1 => Ok(children.erase()),
             _ => lean_rt::interp::trap(format!("Trie field {i}")),
         };
     }
     let built = force::<C, InstanceEntry>(rt, o.external::<LazyTrie<InstanceEntry>>().expect("a lazy subtree"))?;
+    let (vs, children) = built.try_node_fields().expect("a forced trie node");
     match i {
-        0 => Ok(built.vs().erase()),
-        1 => Ok(built.children().erase()),
+        0 => Ok(vs.erase()),
+        1 => Ok(children.erase()),
         _ => lean_rt::interp::trap(format!("Trie field {i}")),
     }
 }
@@ -436,7 +434,7 @@ fn path_order(a: &[Ref<DiscrKey>], b: &[Ref<DiscrKey>]) -> std::cmp::Ordering {
 /// The node at `path` below `t`, if it has one.
 fn descend(mut t: Ref<'static, SimpTrie>, path: &[Ref<DiscrKey>]) -> Option<Ref<'static, SimpTrie>> {
     for k in path {
-        t = t.children().iter().find(|c| super::map::same_key(c.fst(), *k))?.snd();
+        t = t.try_children()?.iter().find(|c| super::map::same_key(c.fst(), *k))?.snd();
     }
     Some(t)
 }
@@ -444,7 +442,7 @@ fn descend(mut t: Ref<'static, SimpTrie>, path: &[Ref<DiscrKey>]) -> Option<Ref<
 /// The values of the node at `path` of the subtree `entries` make over `base`, as insertion leaves them: each entry
 /// whose keys below the root are `path` replaces the first equal value or is appended.
 fn node_values<C: Core>(rt: &mut Rt<H<C>>, base: Option<Ref<'static, SimpTrie>>, entries: &[Entry<lean::MetaSimpTheorem>], at: &[Ref<DiscrKey>]) -> R<Vec<Ref<'static, lean::MetaSimpTheorem>>> {
-    let mut vs: Vec<Ref<'static, lean::MetaSimpTheorem>> = base.and_then(|b| descend(b, at)).map(|n| n.vs().iter().collect()).unwrap_or_default();
+    let mut vs: Vec<Ref<'static, lean::MetaSimpTheorem>> = base.and_then(|b| descend(b, at)).and_then(|n| n.try_vs()).map(|v| v.iter().collect()).unwrap_or_default();
     for &(keys, value) in entries {
         if !same_path(&path(keys), at) { continue; }
         let mut found = None;

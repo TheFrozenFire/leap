@@ -605,68 +605,67 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.ref_handle();
-            let private = json!(["_private", "RecordTest", 0, "f"]);
-            let cases = [
-                (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1),
-                (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1),
-                (json!({"grind": ["grind"], "ext": private, "scope": null}), 1),
-                (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1),
-                (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1),
-                (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1),
-                (json!({"meta": private}), 1),
-                (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
-                (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
-                (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"autoParam": null, "binderInfo": "default", "default": null,
-                    "name": ["x"], "projFn": ["RecordTest", "S", "x"], "subobject": null}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
-                    "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
-                (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
-                    "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
-                    "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
-                (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
-                (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
-                (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
-                (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
-                (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
-                (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
-                (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
-                (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
-                // A reducibility status is made before its declaration exists: an instance's applies from its header on.
-                (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1),
-            ];
-            let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
-            for (v, count) in cases {
-                let r = record(rt, &v);
-                let (es, made) = native(rt, env, &r).unwrap();
-                assert!(made, "{v}");
-                assert_eq!(es.borrow().len(), count, "{v}");
-                for e in es.borrow().iter() {
-                    let ext = e.field(0).downcast::<LName>().expect("an extension's name").to_string();
-                    assert!(super::super::env::decoded(rt, &ext).unwrap(), "{ext} of {v}");
-                    assert!(record_could_target(&r, &ext), "record_could_target missed {ext} of {v}");
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+                let env = env_root.ref_handle();
+                let private = json!(["_private", "RecordTest", 0, "f"]);
+                let cases = [
+                    (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1),
+                    (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1),
+                    (json!({"grind": ["grind"], "ext": private, "scope": null}), 1),
+                    (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1),
+                    (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1),
+                    (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1),
+                    (json!({"meta": private}), 1),
+                    (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1),
+                    (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
+                    (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
+                    (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
+                    (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"autoParam": null, "binderInfo": "default", "default": null,
+                        "name": ["x"], "projFn": ["RecordTest", "S", "x"], "subobject": null}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
+                        "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
+                    (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
+                        "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
+                        "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
+                    (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
+                    (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
+                    (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
+                    (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
+                    (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
+                    (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
+                    (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
+                    (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
+                    // A reducibility status is made before its declaration exists: an instance's applies from its header on.
+                    (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1),
+                ];
+                let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
+                for (v, count) in cases {
+                    let r = record(rt, &v);
+                    let (es, made) = native(rt, env, &r).unwrap();
+                    assert!(made, "{v}");
+                    assert_eq!(es.borrow().len(), count, "{v}");
+                    for e in es.borrow().iter() {
+                        let ext = e.field(0).downcast::<LName>().expect("an extension's name").to_string();
+                        assert!(super::super::env::decoded(rt, &ext).unwrap(), "{ext} of {v}");
+                        assert!(record_could_target(&r, &ext), "record_could_target missed {ext} of {v}");
+                    }
                 }
-            }
-            // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
-            for v in [json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
-                json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
-                json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
-                let r = record(rt, &v);
-                let (es, made) = native(rt, env, &r).unwrap();
-                assert!(!made && es.borrow().is_empty(), "{v}");
-            }
-            for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
-                "lit:18446744073709551616", r#"lit:"""#, r#"lit:"42""#, r#"lit:"rawStx""#,
-                r#"lit:"λ.\\\"\n\t\x0d\x7f""#] {
-                let key = key(rt, k).unwrap();
-                let s = calls::key_to_string(rt, key).unwrap();
-                assert_eq!(s.borrow().as_str(), k);
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+                // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
+                for v in [json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
+                    json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
+                    json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
+                    let r = record(rt, &v);
+                    let (es, made) = native(rt, env, &r).unwrap();
+                    assert!(!made && es.borrow().is_empty(), "{v}");
+                }
+                for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
+                    "lit:18446744073709551616", r#"lit:"""#, r#"lit:"42""#, r#"lit:"rawStx""#,
+                    r#"lit:"λ.\\\"\n\t\x0d\x7f""#] {
+                    let key = key(rt, k).unwrap();
+                    let s = calls::key_to_string(rt, key).unwrap();
+                    assert_eq!(s.borrow().as_str(), k);
+                }
+            });
         }).unwrap().join().unwrap();
     }
 }

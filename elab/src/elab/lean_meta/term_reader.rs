@@ -192,25 +192,24 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let (a, b, c) = (Syntax::atom("a"), Syntax::atom("b"), Syntax::atom("c"));
-            rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
-            let one = macro_stack(rt);
-            let again = macro_stack(rt);
-            assert!(one.borrow().same(again.borrow()));
-            rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
-            let two = macro_stack(rt);
-            assert!(two.borrow().uncons().expect("a macro stack entry").1.same(one.borrow()));
-            // Equal syntax that is another object converts again.
-            rt.elab().term_reader.expansions.pop_back();
-            rt.elab().term_reader.expansions.pop_back();
-            rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
-            let other = macro_stack(rt);
-            assert!(!other.borrow().same(one.borrow()));
-            assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
-            rt.host.macro_stacks.clear();
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let (a, b, c) = (Syntax::atom("a"), Syntax::atom("b"), Syntax::atom("c"));
+                rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
+                let one = macro_stack(rt);
+                let again = macro_stack(rt);
+                assert!(one.borrow().same(again.borrow()));
+                rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
+                let two = macro_stack(rt);
+                assert!(two.borrow().uncons().expect("a macro stack entry").1.same(one.borrow()));
+                // Equal syntax that is another object converts again.
+                rt.elab().term_reader.expansions.pop_back();
+                rt.elab().term_reader.expansions.pop_back();
+                rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
+                let other = macro_stack(rt);
+                assert!(!other.borrow().same(one.borrow()));
+                assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
+                rt.host.macro_stacks.clear();
+            });
         }).unwrap().join().unwrap();
     }
 }

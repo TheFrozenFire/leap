@@ -996,6 +996,7 @@ impl Objects {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
 
     #[test]
@@ -1116,24 +1117,23 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let mut objects = Objects::default();
-            let cell = Obj::new_cell(Obj::scalar(0));
-            let graph = Obj::ctor(0, [cell.clone()], 0);
-            let first = objects.copy(rt, graph.borrow()).unwrap();
-            let second = objects.copy(rt, first.borrow()).unwrap();
-            assert!(first.borrow().same(graph.borrow()) && second.borrow().same(graph.borrow()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let mut objects = Objects::default();
+                let cell = Obj::new_cell(Obj::scalar(0));
+                let graph = Obj::ctor(0, [cell.clone()], 0);
+                let first = objects.copy(rt, graph.borrow()).unwrap();
+                let second = objects.copy(rt, first.borrow()).unwrap();
+                assert!(first.borrow().same(graph.borrow()) && second.borrow().same(graph.borrow()));
 
-            let term = rt.elab().m.st().nat_lit(19);
-            cell.borrow().set_cell(expr(&mut rt.host, term));
-            let third = objects.copy(rt, graph.borrow()).unwrap();
-            assert!(third.borrow().same(graph.borrow()));
-            assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
-            let value = cell.borrow().cell_contents().unwrap().0.unwrap();
-            assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
-            drop((value, third, second, first, graph, cell));
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let term = rt.elab().m.st().nat_lit(19);
+                cell.borrow().set_cell(expr(&mut rt.host, term));
+                let third = objects.copy(rt, graph.borrow()).unwrap();
+                assert!(third.borrow().same(graph.borrow()));
+                assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
+                let value = cell.borrow().cell_contents().unwrap().0.unwrap();
+                assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
+                drop((value, third, second, first, graph, cell));
+            });
         }).unwrap().join().unwrap();
     }
 
@@ -1159,84 +1159,83 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let mut objects = Objects::default();
-            let term = rt.elab().m.st().nat_lit(19);
-            let local = expr(&mut rt.host, term);
-            let saved = objects.copy(rt, local.borrow()).unwrap();
-            let (_, id) = handle_id(saved.borrow()).unwrap();
-            objects.end_declaration();
-            rt.host.hs.end_declaration();
-            drop(local);
-            rt.host.hs.collect_lasting();
-            assert_eq!(to_expr(&mut rt.host, saved.borrow()).unwrap(), Expr(id));
-            drop(saved);
-            rt.host.hs.collect_lasting();
-            assert!(!rt.host.hs.lasting.contains_key(&id));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let mut objects = Objects::default();
+                let term = rt.elab().m.st().nat_lit(19);
+                let local = expr(&mut rt.host, term);
+                let saved = objects.copy(rt, local.borrow()).unwrap();
+                let (_, id) = handle_id(saved.borrow()).unwrap();
+                objects.end_declaration();
+                rt.host.hs.end_declaration();
+                drop(local);
+                rt.host.hs.collect_lasting();
+                assert_eq!(to_expr(&mut rt.host, saved.borrow()).unwrap(), Expr(id));
+                drop(saved);
+                rt.host.hs.collect_lasting();
+                assert!(!rt.host.hs.lasting.contains_key(&id));
 
-            let immutable = Obj::ctor(0, [Obj::string("immutable imported state")], 0);
-            let converted = objects.copy(rt, immutable.borrow()).unwrap();
-            assert!(converted.borrow().same(immutable.borrow()));
-            converted.mark_persistent();
-            objects.end_declaration();
-            assert!(objects.persistent.contains(converted.borrow().addr()));
-            assert!(objects.copy(rt, immutable.borrow()).unwrap().borrow().same(immutable.borrow()));
-            assert!(objects.stable.is_empty());
+                let immutable = Obj::ctor(0, [Obj::string("immutable imported state")], 0);
+                let converted = objects.copy(rt, immutable.borrow()).unwrap();
+                assert!(converted.borrow().same(immutable.borrow()));
+                converted.mark_persistent();
+                objects.end_declaration();
+                assert!(objects.persistent.contains(converted.borrow().addr()));
+                assert!(objects.copy(rt, immutable.borrow()).unwrap().borrow().same(immutable.borrow()));
+                assert!(objects.stable.is_empty());
 
-            let imported = Obj::ctor(0, [Obj::string("persistent immutable state")], 0);
-            imported.mark_persistent();
-            assert!(objects.copy(rt, imported.borrow()).unwrap().borrow().same(imported.borrow()));
-            assert!(objects.persistent.contains(imported.borrow().addr()));
-            assert!(objects.stable.is_empty());
+                let imported = Obj::ctor(0, [Obj::string("persistent immutable state")], 0);
+                imported.mark_persistent();
+                assert!(objects.copy(rt, imported.borrow()).unwrap().borrow().same(imported.borrow()));
+                assert!(objects.persistent.contains(imported.borrow().addr()));
+                assert!(objects.stable.is_empty());
 
-            let zero = level(&mut rt.host, crate::level::LevelStore::ZERO).erase();
-            let owned_zero = objects.copy(rt, zero.borrow()).unwrap();
-            objects.end_declaration();
-            drop((owned_zero, zero));
+                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO).erase();
+                let owned_zero = objects.copy(rt, zero.borrow()).unwrap();
+                objects.end_declaration();
+                drop((owned_zero, zero));
 
-            let cell = Obj::new_cell(Obj::scalar(0));
-            let graph = Obj::ctor(0, [immutable.clone(), cell.clone()], 0);
-            // A graph with a mutable cell is not certified: a later copy revisits the cell.
-            let first = objects.copy(rt, graph.borrow()).unwrap();
-            objects.end_declaration();
-            assert!(!objects.persistent.contains(first.borrow().addr()));
-            let ty = rt.elab().m.st().prop();
-            let term = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
-            // Replacing the ref's contents releases the original record. Projecting the application
-            // then allocates its metavariable handle in the same size class as that record.
-            let record = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0),
-                Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
-            let argument = rt.elab().m.st().persist(ty).unwrap();
-            let app = rt.elab().m.st().app(term, argument);
-            let roots = Obj::ctor(0, [Obj::new_cell(record), expr(&mut rt.host, app)], 0);
-            let saved = objects.copy(rt, roots.borrow()).unwrap();
-            let saved_app = saved.borrow().field(1);
-            assert_eq!(saved_app.field(0).tag(), tags::MVAR as u8);
-            assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
-            drop((saved, roots));
+                let cell = Obj::new_cell(Obj::scalar(0));
+                let graph = Obj::ctor(0, [immutable.clone(), cell.clone()], 0);
+                // A graph with a mutable cell is not certified: a later copy revisits the cell.
+                let first = objects.copy(rt, graph.borrow()).unwrap();
+                objects.end_declaration();
+                assert!(!objects.persistent.contains(first.borrow().addr()));
+                let ty = rt.elab().m.st().prop();
+                let term = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                // Replacing the ref's contents releases the original record. Projecting the application
+                // then allocates its metavariable handle in the same size class as that record.
+                let record = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0),
+                    Obj::scalar(0), Obj::scalar(0), Obj::scalar(0)], 0);
+                let argument = rt.elab().m.st().persist(ty).unwrap();
+                let app = rt.elab().m.st().app(term, argument);
+                let roots = Obj::ctor(0, [Obj::new_cell(record), expr(&mut rt.host, app)], 0);
+                let saved = objects.copy(rt, roots.borrow()).unwrap();
+                let saved_app = saved.borrow().field(1);
+                assert_eq!(saved_app.field(0).tag(), tags::MVAR as u8);
+                assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
+                drop((saved, roots));
 
-            cell.borrow().set_cell(expr(&mut rt.host, term));
-            let second = objects.copy(rt, first.borrow()).unwrap();
-            assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
-            let value = second.borrow().field(1).cell_contents().unwrap().0.unwrap();
-            assert_eq!(value.borrow().tag(), tags::MVAR as u8);
+                cell.borrow().set_cell(expr(&mut rt.host, term));
+                let second = objects.copy(rt, first.borrow()).unwrap();
+                assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
+                let value = second.borrow().field(1).cell_contents().unwrap().0.unwrap();
+                assert_eq!(value.borrow().tag(), tags::MVAR as u8);
 
-            let recursive_cell = Obj::new_cell(Obj::scalar(0));
-            let recursive = Obj::ctor(0, [recursive_cell.clone(), expr(&mut rt.host, term)], 0);
-            recursive_cell.borrow().set_cell(recursive.clone());
-            let copied = objects.copy(rt, recursive.borrow()).unwrap();
-            assert!(!copied.borrow().same(recursive.borrow()));
-            assert!(recursive_cell.borrow().cell_contents().unwrap().0.unwrap().borrow().same(copied.borrow()));
-            assert!(copied.borrow().field(0).same(recursive_cell.borrow()));
-            assert_eq!(copied.borrow().field(1).tag(), tags::MVAR as u8);
-            recursive_cell.borrow().set_cell(Obj::scalar(0));
-            drop((copied, recursive, recursive_cell));
-            objects.end_declaration();
-            rt.host.hs.end_declaration();
-            assert_eq!(value.borrow().tag(), tags::MVAR as u8);
-            drop((value, second, graph, first, cell, immutable));
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let recursive_cell = Obj::new_cell(Obj::scalar(0));
+                let recursive = Obj::ctor(0, [recursive_cell.clone(), expr(&mut rt.host, term)], 0);
+                recursive_cell.borrow().set_cell(recursive.clone());
+                let copied = objects.copy(rt, recursive.borrow()).unwrap();
+                assert!(!copied.borrow().same(recursive.borrow()));
+                assert!(recursive_cell.borrow().cell_contents().unwrap().0.unwrap().borrow().same(copied.borrow()));
+                assert!(copied.borrow().field(0).same(recursive_cell.borrow()));
+                assert_eq!(copied.borrow().field(1).tag(), tags::MVAR as u8);
+                recursive_cell.borrow().set_cell(Obj::scalar(0));
+                drop((copied, recursive, recursive_cell));
+                objects.end_declaration();
+                rt.host.hs.end_declaration();
+                assert_eq!(value.borrow().tag(), tags::MVAR as u8);
+                drop((value, second, graph, first, cell, immutable));
+            });
         }).unwrap().join().unwrap();
     }
 }

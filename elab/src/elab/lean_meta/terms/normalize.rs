@@ -171,6 +171,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use super::super::testing::lean_and_host;
     use lean_rt::typed::Fun;
@@ -194,55 +195,54 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            type Transform = Fun<(Obj<lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<lean::Expr>>>;
-            let functions: [Transform; 2] = ["Lean.Meta.Sym.normalizeLevels", "Lean.Core.betaReduce"].map(|n| { let f = super::super::super::fun(rt, n); rt.typed_fn(f) });
-            let z = || Obj::scalar(0);
-            fn empty<V>() -> Obj<lean::PhmNode<lean::Name, V>> {
-                Obj::<lean::PhmNode<lean::Name, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, V, lean::PhmNode<lean::Name, V>>>::null())))
-            }
-            let caches = Obj::<lean::CoreCache>::new(empty(), empty());
-            let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
-            let info = lean_rt::calls::info_state_default(rt).expect("Lean's default info state");
-            let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, info, Obj::<Array<Any>>::array_of(std::iter::empty())));
-            let name = Obj::<lean::Name>::of_str("u");
-            let param = constructors::mk_level_param(name.clone());
-            let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();
-            let max = constructors::mk_level_max(rt, false, param.clone(), succ.clone()).unwrap();
-            let mut pool = Vec::new();
-            for u in [Obj::<lean::Level>::zero_impl(), param, succ, max] {
-                pool.push(constructors::mk_sort(rt, u.clone()).unwrap());
-                pool.push(constructors::mk_const(rt, name.clone(), Obj::list_of([u].into_iter())).unwrap());
-            }
-            let ty = pool[0].clone();
-            let var = mk_bvar(rt, 0).unwrap();
-            let lambda = mk_binding(rt, LAM, name.clone(), ty.clone(), var, 0).unwrap();
-            let annotated = mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), lambda.clone()).unwrap();
-            for head in [lambda, annotated] { pool.push(mk_app(rt, head, pool[1].clone()).unwrap()); }
-            for _ in 0..2 {
-                for e in pool.clone() {
-                    pool.push(mk_app(rt, e.clone(), e.clone()).unwrap());
-                    for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), ty.clone(), e.clone(), 0).unwrap()); }
-                    pool.push(mk_let(rt, name.clone(), ty.clone(), e.clone(), e.clone(), false).unwrap());
-                    pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
-                    pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                type Transform = Fun<(Obj<lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<lean::Expr>>>;
+                let functions: [Transform; 2] = ["Lean.Meta.Sym.normalizeLevels", "Lean.Core.betaReduce"].map(|n| { let f = super::super::super::fun(rt, n); rt.typed_fn(f) });
+                let z = || Obj::scalar(0);
+                fn empty<V>() -> Obj<lean::PhmNode<lean::Name, V>> {
+                    Obj::<lean::PhmNode<lean::Name, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, V, lean::PhmNode<lean::Name, V>>>::null())))
                 }
-            }
-            for limit in [0, 1, 2, 3, 1000] {
-                let ctx = core_context(limit);
-                for e in &pool {
-                    for f in functions {
-                        let (expected, actual) = lean_and_host(rt, f, &[], (e.clone(), ctx.borrow(), state.borrow(), Erased)).unwrap();
-                        match (expected.borrow().ok(), actual.borrow().ok()) {
-                            (Some(x), Some(y)) => assert!(eq(rt, y, x, true).unwrap(), "limit {limit}"),
-                            (None, None) => assert_eq!(expected.borrow().error().map(Ref::obj_tag), actual.borrow().error().map(Ref::obj_tag), "limit {limit}"),
-                            _ => panic!("one side failed, limit {limit}"),
+                let caches = Obj::<lean::CoreCache>::new(empty(), empty());
+                let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+                let info = lean_rt::calls::info_state_default(rt).expect("Lean's default info state");
+                let state = rt.new_ref(Obj::<lean::CoreState>::new(z(), Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, info, Obj::<Array<Any>>::array_of(std::iter::empty())));
+                let name = Obj::<lean::Name>::of_str("u");
+                let param = constructors::mk_level_param(name.clone());
+                let succ = constructors::mk_level_succ(rt, param.clone()).unwrap();
+                let max = constructors::mk_level_max(rt, false, param.clone(), succ.clone()).unwrap();
+                let mut pool = Vec::new();
+                for u in [Obj::<lean::Level>::zero_impl(), param, succ, max] {
+                    pool.push(constructors::mk_sort(rt, u.clone()).unwrap());
+                    pool.push(constructors::mk_const(rt, name.clone(), Obj::list_of([u].into_iter())).unwrap());
+                }
+                let ty = pool[0].clone();
+                let var = mk_bvar(rt, 0).unwrap();
+                let lambda = mk_binding(rt, LAM, name.clone(), ty.clone(), var, 0).unwrap();
+                let annotated = mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), lambda.clone()).unwrap();
+                for head in [lambda, annotated] { pool.push(mk_app(rt, head, pool[1].clone()).unwrap()); }
+                for _ in 0..2 {
+                    for e in pool.clone() {
+                        pool.push(mk_app(rt, e.clone(), e.clone()).unwrap());
+                        for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), ty.clone(), e.clone(), 0).unwrap()); }
+                        pool.push(mk_let(rt, name.clone(), ty.clone(), e.clone(), e.clone(), false).unwrap());
+                        pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
+                        pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
+                    }
+                }
+                for limit in [0, 1, 2, 3, 1000] {
+                    let ctx = core_context(limit);
+                    for e in &pool {
+                        for f in functions {
+                            let (expected, actual) = lean_and_host(rt, f, &[], (e.clone(), ctx.borrow(), state.borrow(), Erased)).unwrap();
+                            match (expected.borrow().ok(), actual.borrow().ok()) {
+                                (Some(x), Some(y)) => assert!(eq(rt, y, x, true).unwrap(), "limit {limit}"),
+                                (None, None) => assert_eq!(expected.borrow().error().map(Ref::obj_tag), actual.borrow().error().map(Ref::obj_tag), "limit {limit}"),
+                                _ => panic!("one side failed, limit {limit}"),
+                            }
                         }
                     }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 }

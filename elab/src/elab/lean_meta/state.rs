@@ -2661,39 +2661,38 @@ mod prefix_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let empty = lean_lctx(rt, Ctx(0)).unwrap();
-            assert!(local_decls(empty.borrow()).is_empty());
-            let mut xs = Vec::new();
-            let mut contexts = Vec::new();
-            for i in 0..64 {
-                let ty = rt.elab().m.st.sort(crate::level::Level(0));
-                let name = rt.elab().m.n(&format!("x{i}"));
-                let v = rt.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
-                xs.push(rt.elab().m.fvar_id(v));
-                let c = rt.elab().m.lctx;
-                contexts.push(c);
-                let l = lean_lctx(rt, c).unwrap();
-                let decls = local_decls(l.borrow());
-                assert_eq!(decls.len(), xs.len());
-                for (&d, &x) in decls.iter().zip(&xs) {
-                    assert!(decl_parts(d).id.eq(fvar_name(&mut rt.host, x).borrow()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let empty = lean_lctx(rt, Ctx(0)).unwrap();
+                assert!(local_decls(empty.borrow()).is_empty());
+                let mut xs = Vec::new();
+                let mut contexts = Vec::new();
+                for i in 0..64 {
+                    let ty = rt.elab().m.st.sort(crate::level::Level(0));
+                    let name = rt.elab().m.n(&format!("x{i}"));
+                    let v = rt.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
+                    xs.push(rt.elab().m.fvar_id(v));
+                    let c = rt.elab().m.lctx;
+                    contexts.push(c);
+                    let l = lean_lctx(rt, c).unwrap();
+                    let decls = local_decls(l.borrow());
+                    assert_eq!(decls.len(), xs.len());
+                    for (&d, &x) in decls.iter().zip(&xs) {
+                        assert!(decl_parts(d).id.eq(fvar_name(&mut rt.host, x).borrow()));
+                    }
+                    assert_eq!(to_ctx(rt, l.borrow().erase()).unwrap(), c);
+                    assert_eq!(rt.host.sync.converted.len(), xs.len());
                 }
-                assert_eq!(to_ctx(rt, l.borrow().erase()).unwrap(), c);
+                let mut c = Ctx(0);
+                for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
+                assert!(lean_lctx(rt, c).unwrap().borrow().same(lean_lctx(rt, *contexts.last().unwrap()).unwrap().borrow()));
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
-            }
-            let mut c = Ctx(0);
-            for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
-            assert!(lean_lctx(rt, c).unwrap().borrow().same(lean_lctx(rt, *contexts.last().unwrap()).unwrap().borrow()));
-            assert_eq!(rt.host.sync.converted.len(), xs.len());
-            let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
-            let l = lean_lctx(rt, c).unwrap();
-            let ds = local_decls(l.borrow());
-            assert_eq!(ds.len(), 63);
-            let removed = fvar_name(&mut rt.host, xs[20]);
-            assert!(!ds.iter().any(|&d| decl_parts(d).id.eq(removed.borrow())));
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
+                let l = lean_lctx(rt, c).unwrap();
+                let ds = local_decls(l.borrow());
+                assert_eq!(ds.len(), 63);
+                let removed = fvar_name(&mut rt.host, xs[20]);
+                assert!(!ds.iter().any(|&d| decl_parts(d).id.eq(removed.borrow())));
+            });
         }).unwrap().join().unwrap();
     }
     #[test]
@@ -2704,70 +2703,69 @@ mod prefix_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let sort = rt.elab().m.st.sort(crate::level::Level(0));
-            for i in 0..40 {
-                let name = rt.elab().m.n(&format!("x{i}"));
-                rt.elab().m.push_local_raw(name, sort, None, crate::expr::BI::Default);
-            }
-            let c0 = rt.elab().m.lctx;
-            let persistent = |s: &str| {
-                let n = Obj::<lean::Name>::of_str(s);
-                n.mark_persistent();
-                n
-            };
-            // Lean code declares new variables in the converted context, past the persistent array's first tail.
-            let mut l = lean_lctx(rt, c0).unwrap();
-            let mut ids = Vec::new();
-            for i in 0..30 {
-                let id = persistent(&format!("prefixTest.y{i}"));
-                let user = persistent(&format!("y{i}"));
-                ids.push(id.clone());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let sort = rt.elab().m.st.sort(crate::level::Level(0));
+                for i in 0..40 {
+                    let name = rt.elab().m.n(&format!("x{i}"));
+                    rt.elab().m.push_local_raw(name, sort, None, crate::expr::BI::Default);
+                }
+                let c0 = rt.elab().m.lctx;
+                let persistent = |s: &str| {
+                    let n = Obj::<lean::Name>::of_str(s);
+                    n.mark_persistent();
+                    n
+                };
+                // Lean code declares new variables in the converted context, past the persistent array's first tail.
+                let mut l = lean_lctx(rt, c0).unwrap();
+                let mut ids = Vec::new();
+                for i in 0..30 {
+                    let id = persistent(&format!("prefixTest.y{i}"));
+                    let user = persistent(&format!("y{i}"));
+                    ids.push(id.clone());
+                    let ty = super::super::handles::term(&mut rt.host, sort);
+                    l = lean_rt::calls::lctx_mk_local_decl(rt, l, id, user, ty, 0, 0).unwrap();
+                }
+                assert_eq!(rt.host.sync.converted_prefix(&slots(l.borrow())), Some((40, c0)));
+                let c1 = to_ctx(rt, l.borrow().erase()).unwrap();
+                let ys: Vec<u32> = ids.iter().map(|id| rt.host.hs.fvar_of[&NameRef(id.borrow())]).collect();
+                let mut c = c1;
+                for &y in ys.iter().rev() {
+                    let (prev, x) = rt.elab().m.ctx_tail(c).unwrap();
+                    assert_eq!(x, y);
+                    c = prev;
+                }
+                assert_eq!(c, c0);
+                // One more declaration extends the converted context, not the declarations from none.
+                let id = persistent("prefixTest.z");
+                let user = persistent("z");
                 let ty = super::super::handles::term(&mut rt.host, sort);
-                l = lean_rt::calls::lctx_mk_local_decl(rt, l, id, user, ty, 0, 0).unwrap();
-            }
-            assert_eq!(rt.host.sync.converted_prefix(&slots(l.borrow())), Some((40, c0)));
-            let c1 = to_ctx(rt, l.borrow().erase()).unwrap();
-            let ys: Vec<u32> = ids.iter().map(|id| rt.host.hs.fvar_of[&NameRef(id.borrow())]).collect();
-            let mut c = c1;
-            for &y in ys.iter().rev() {
-                let (prev, x) = rt.elab().m.ctx_tail(c).unwrap();
-                assert_eq!(x, y);
-                c = prev;
-            }
-            assert_eq!(c, c0);
-            // One more declaration extends the converted context, not the declarations from none.
-            let id = persistent("prefixTest.z");
-            let user = persistent("z");
-            let ty = super::super::handles::term(&mut rt.host, sort);
-            let l2 = lean_rt::calls::lctx_mk_local_decl(rt, l.clone(), id.clone(), user, ty, 0, 0).unwrap();
-            assert_eq!(rt.host.sync.converted_prefix(&slots(l2.borrow())), Some((70, c1)));
-            let c2 = to_ctx(rt, l2.borrow().erase()).unwrap();
-            assert_eq!(rt.elab().m.ctx_tail(c2), Some((c1, rt.host.hs.fvar_of[&NameRef(id.borrow())])));
-            // The same declarations in slots of their own are the same variables, converted from none.
-            let mut copy = lean_rt::calls::lctx_empty(rt).unwrap();
-            let parts: Vec<_> = local_decls(l2.borrow()).into_iter()
-                .map(|d| { let p = decl_parts(d); (p.id.to_owned(), p.user_name.to_owned(), p.ty.to_owned()) }).collect();
-            for (id, user, ty) in parts {
-                copy = lean_rt::calls::lctx_mk_local_decl(rt, copy, id, user, ty, 0, 0).unwrap();
-            }
-            assert_eq!(rt.host.sync.converted_prefix(&slots(copy.borrow())), None);
-            let c3 = to_ctx(rt, copy.borrow().erase()).unwrap();
-            assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
-            assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
-            // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
-            let w = persistent("w");
-            let renamed = lean_rt::calls::lctx_set_user_name(rt, l2.clone(), ids[0].clone(), w).unwrap();
-            assert_eq!(rt.host.sync.converted_prefix(&slots(renamed.borrow())), Some((40, c0)));
-            let c4 = to_ctx(rt, renamed.borrow().erase()).unwrap();
-            let named = rt.elab().m.ctx_named(c4);
-            assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
-            assert_eq!(rt.elab().m.ctx_fvars(c4), rt.elab().m.ctx_fvars(c2));
-            drop((l, l2, copy, renamed));
-            rt.host.sync.end_declaration();
-            rt.host.hs.end_declaration();
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let l2 = lean_rt::calls::lctx_mk_local_decl(rt, l.clone(), id.clone(), user, ty, 0, 0).unwrap();
+                assert_eq!(rt.host.sync.converted_prefix(&slots(l2.borrow())), Some((70, c1)));
+                let c2 = to_ctx(rt, l2.borrow().erase()).unwrap();
+                assert_eq!(rt.elab().m.ctx_tail(c2), Some((c1, rt.host.hs.fvar_of[&NameRef(id.borrow())])));
+                // The same declarations in slots of their own are the same variables, converted from none.
+                let mut copy = lean_rt::calls::lctx_empty(rt).unwrap();
+                let parts: Vec<_> = local_decls(l2.borrow()).into_iter()
+                    .map(|d| { let p = decl_parts(d); (p.id.to_owned(), p.user_name.to_owned(), p.ty.to_owned()) }).collect();
+                for (id, user, ty) in parts {
+                    copy = lean_rt::calls::lctx_mk_local_decl(rt, copy, id, user, ty, 0, 0).unwrap();
+                }
+                assert_eq!(rt.host.sync.converted_prefix(&slots(copy.borrow())), None);
+                let c3 = to_ctx(rt, copy.borrow().erase()).unwrap();
+                assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
+                assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
+                // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
+                let w = persistent("w");
+                let renamed = lean_rt::calls::lctx_set_user_name(rt, l2.clone(), ids[0].clone(), w).unwrap();
+                assert_eq!(rt.host.sync.converted_prefix(&slots(renamed.borrow())), Some((40, c0)));
+                let c4 = to_ctx(rt, renamed.borrow().erase()).unwrap();
+                let named = rt.elab().m.ctx_named(c4);
+                assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
+                assert_eq!(rt.elab().m.ctx_fvars(c4), rt.elab().m.ctx_fvars(c2));
+                drop((l, l2, copy, renamed));
+                rt.host.sync.end_declaration();
+                rt.host.hs.end_declaration();
+            });
         }).unwrap().join().unwrap();
     }
 }

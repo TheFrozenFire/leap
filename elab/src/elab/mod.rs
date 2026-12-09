@@ -1,5 +1,4 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
-#![deny(unsafe_code)]
 pub mod ac;
 pub mod app;
 mod app_builder;
@@ -56,7 +55,6 @@ pub mod native_macros;
 pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
-#[allow(unsafe_code)]
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;

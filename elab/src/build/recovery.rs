@@ -49,7 +49,7 @@ impl Cause {
     pub fn reason(&self) -> String {
         match self {
             Self::Panic(message) => message.clone(),
-            Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
+            Self::Signal(sig) => format!("build worker terminated by {}", leap_sys::process::wait_status(*sig)),
             Self::OutOfMemory => "build worker ran out of memory".into(),
             Self::Timeout => format!("module exceeded {} CPU seconds", MODULE_CPU_LIMIT.as_secs()),
         }
@@ -154,7 +154,7 @@ fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(Exit
 
 /// The CPU time (user and system) of process `pid` and its descendants.
 fn tree_cpu(pid: u32) -> Duration {
-    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+    let ticks = leap_sys::process::clock_ticks_per_sec();
     let mut total = 0u64;
     let mut todo = vec![pid];
     while let Some(p) = todo.pop() {
@@ -378,39 +378,17 @@ pub(crate) fn die_with_parent(parent: libc::pid_t) {
 /// to end and holds no lock meanwhile, and the event loop of Lean's tasks, whose file descriptors the children would
 /// share, does not exist.
 pub(crate) fn fork_child(what: &str) -> Forked {
-    let main = std::process::id() as libc::pid_t;
-    let me: libc::pid_t = fs::read_link("/proc/thread-self").expect("this thread's id").file_name()
-        .and_then(|t| t.to_str()?.parse().ok()).expect("this thread's id");
-    let threads: Vec<libc::pid_t> = fs::read_dir("/proc/self/task").expect("this process's threads").flatten()
-        .filter_map(|t| t.file_name().to_str()?.parse().ok()).collect();
-    assert!(threads.iter().all(|&t| t == me || t == main), "threads besides the main one when forking {what}: {threads:?}");
     assert!(!lean_rt::prims::uv::used(), "the event loop exists when forking {what}");
-    match unsafe { libc::fork() } {
-        -1 => panic!("fork {what}: {}", std::io::Error::last_os_error()),
-        0 => {
-            die_with_parent(main);
-            Forked::Child
-        }
-        pid => {
-            // SAFETY: `pidfd_open` returns a fresh owned pidfd when >= 0.
-            let pidfd = unsafe {
-                let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
-                assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
-                std::os::fd::FromRawFd::from_raw_fd(fd as i32)
-            };
-            Forked::Parent(pid, pidfd)
-        }
+    match leap_sys::process::fork_child_pidfd(what) {
+        Err(err) => panic!("fork {what}: {err}"),
+        Ok(None) => Forked::Child,
+        Ok(Some((pid, pidfd))) => Forked::Parent(pid, pidfd),
     }
 }
 
 /// Whether the child whose pidfd is `pidfd` ([`fork_child`]) ended, which reaps it.
 pub(crate) fn exited(pidfd: &std::os::fd::OwnedFd) -> bool {
-    let fd = std::os::fd::AsRawFd::as_raw_fd(pidfd);
-    // SAFETY: a zeroed siginfo_t is valid, and `waitid` writes it; without a child that ended it leaves `si_pid` 0.
-    unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        libc::waitid(libc::P_PIDFD, fd as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG) == 0 && info.si_pid() != 0
-    }
+    leap_sys::process::pidfd_exited(pidfd)
 }
 
 static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -491,14 +469,11 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 if let Err(e) = leap_sys::process::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) {
                     panic!("redirect a lane's log: {}", std::io::Error::from_raw_os_error(e));
                 }
-                // SAFETY: the lane is single-threaded.
-                unsafe {
-                    std::env::set_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
-                    std::env::set_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
-                    std::env::set_var(RECOVERY, work);
-                    if let Some((name, _)) = &kernel { std::env::set_var("LEAP_BUILD_KERNEL", name); }
-                    std::env::set_var("LEAP_BUILD_MODULE", module.to_string());
-                }
+                leap_sys::process::set_env_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
+                leap_sys::process::set_env_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
+                leap_sys::process::set_env_var(RECOVERY, work);
+                if let Some((name, _)) = &kernel { leap_sys::process::set_env_var("LEAP_BUILD_KERNEL", name); }
+                leap_sys::process::set_env_var("LEAP_BUILD_MODULE", module.to_string());
                 Some(i)
             }
             Forked::Parent(pid, pidfd) => {
@@ -622,9 +597,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             (false, false) => next_watch,
         };
         let timeout = next_wake.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int;
-        let polled = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
-        if polled < 0 {
-            let err = std::io::Error::last_os_error();
+        if let Err(err) = leap_sys::process::poll_fds(&mut fds, timeout) {
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
         // A lane done with its module: the zygote takes what it learned and ends its kernel session now, and the lane
@@ -661,7 +634,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             lane_dirty[i] = true;
             zygote.lane_ended(i);
             watch[i].kill_kernel();
-            let result = <ExitStatus as ExitStatusExt>::from_raw(status);
+            let result = leap_sys::process::wait_status(status);
             let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
                 &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
             match replay {
