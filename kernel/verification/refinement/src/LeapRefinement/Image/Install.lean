@@ -89,8 +89,9 @@ elab "flat_leaves" : tactic => leafRun (do
 end
 
 theorem map_insert_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
-    {hs : Kernel.storage.StableHash K} {hc : core.clone.Clone K} {m m' : Kernel.storage.Map K V}
-    {k : K} {v : V} (h : Kernel.storage.Map.insert hh he hs hc m k v = Result.ok m') : m'.flat = m.flat := by
+    {hs : Kernel.storage.StableHash K} {hc : core.clone.Clone K} {pr : Kernel.storage.PageRecord (K × V)}
+    {m m' : Kernel.storage.Map K V} {k : K} {v : V}
+    (h : Kernel.storage.Map.insert hh he hs hc pr m k v = Result.ok m') : m'.flat = m.flat := by
   unfold Kernel.storage.Map.insert at h
   obtain ⟨s, hsv, h⟩ := bind_eq_ok h
   cases s with
@@ -104,8 +105,9 @@ theorem map_insert_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K
     flat_leaves
 
 theorem map_remove_flat {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
-    {hs : Kernel.storage.StableHash K} {hc : core.clone.Clone K} {m m' : Kernel.storage.Map K V}
-    {k : K} {b : Bool} (h : Kernel.storage.Map.remove hh he hs hc m k = Result.ok (b, m')) : m'.flat = m.flat := by
+    {hs : Kernel.storage.StableHash K} {hc : core.clone.Clone K} {pr : Kernel.storage.PageRecord (K × V)}
+    {m m' : Kernel.storage.Map K V} {k : K} {b : Bool}
+    (h : Kernel.storage.Map.remove hh he hs hc pr m k = Result.ok (b, m')) : m'.flat = m.flat := by
   unfold Kernel.storage.Map.remove at h
   obtain ⟨s, hsv, h⟩ := bind_eq_ok h
   cases s with

@@ -181,8 +181,8 @@ theorem constLevels_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backe
       simpa [List.range_eq_range'] using hmap
   
 /-- Under a 64-bit build, a node `Storage::unpack` returns at handle `e` is the node `termCell`
-reads at `e`. `w64` is the one build-platform premise the image lemmas also take (`Image.DecodeAgrees`,
-`Image.MappedLookup`). -/
+reads at `e`. `w64` is the end statement's `ExtractionAndHostPremises.platform64`, the target width of
+the certified image. -/
 theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage} {e : U32}
     {n : expr_ast.Node} (h : scope_backend.Storage.unpack sc e = ok n) : termCell sc e.val = some n := by
   unfold scope_backend.Storage.unpack at h
