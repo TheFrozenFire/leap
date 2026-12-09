@@ -39,7 +39,7 @@ theorem batch_b_value_type_steps {W : World} {fs : Proof.Core.Functions}
     HeadTypeSpec W (Proof.Core.head_type (Proof.Core.body fs)) ∧
     ValueTypeSpec W (Proof.Core.value_type (Proof.Core.body fs)) ∧
     ValueTypeClosureSpec W
-      (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) :=
   ⟨const_type_step hc,
    head_type_step hc,
@@ -53,17 +53,17 @@ theorem batch_b_sort_prop_steps {W : World} {fs : Proof.Core.Functions}
     SourceSortLevelSpec W (Proof.Core.source_sort_level (Proof.Core.body fs)) ∧
     TypeLevelSpec W (Proof.Core.type_level (Proof.Core.body fs)) ∧
     TypeLevelClosureSpec W
-      (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once
+      (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
         (Proof.Core.body fs)) ∧
     TypeLevelInnerClosureSpec W
-      (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once
+      (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) ∧
     IsPropTypeSpec W (Proof.Core.is_prop_type (Proof.Core.body fs)) ∧
     IsPropTypeClosureSpec W
-      (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once
+      (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
         (Proof.Core.body fs)) ∧
     IsPropTypeInnerClosureSpec W
-      (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once
+      (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
         (Proof.Core.body fs)) :=
   ⟨sort_level_step hc,
    value_sort_level_step hc,

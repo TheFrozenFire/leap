@@ -467,11 +467,11 @@ theorem check_argument_step {W : World} {fs : Proof.Core.Functions}
 theorem infer_compound_c_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W
-      (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.eq_body]
+  rw [Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hvxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerRep, hGinner⟩ := Inv.of_extend hinv hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hinnerUs : UsableBy o (G1.handles.env inner) :=
@@ -498,11 +498,11 @@ theorem infer_compound_c_step {W : World} {fs : Proof.Core.Functions}
 theorem infer_compound_c2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W
-      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.eq_body]
+  rw [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hvxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerRep, hGinner⟩ := Inv.of_extend hinv hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hinnerUs : UsableBy o (G1.handles.env inner) :=
@@ -529,11 +529,11 @@ theorem infer_compound_c2_step {W : World} {fs : Proof.Core.Functions}
 theorem infer_compound_c4_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosure4Spec W
-      (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once
+      (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once.eq_body]
+  rw [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.eq_body]
   intro G Δ en en' env1 check1 body x σ vx o r hinv hrep hxR hσBel hvxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerRep, hGinner⟩ := Inv.of_extend hinv hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hinnerUs : UsableBy o (G1.handles.env inner) :=
@@ -2230,33 +2230,33 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
 theorem infer_c_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferClosureSpec W
-      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.eq_body]
   intro G Δ en en' c σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.body] at h
   exact hc.infer_compound hinv hrep hbel hallow h
 
 /-- Batch D step theorem for `nbe.Engine.infer.closure_1` on `Proof.Core`. -/
 theorem infer_c1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
   intro G Δ en en' check1 env1 e σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
   exact hc.infer_compound hinv hrep hbel hallow h
 
 /-- Batch D step theorem for `nbe.Engine.infer.closure_2` on `Proof.Core`. -/
 theorem infer_c2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
   intro G Δ en en' check1 env1 e σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
   exact hc.infer_compound hinv hrep hbel hallow h
 
 private theorem universe_args_toList_empty {us : expr_ast.universe_args.UniverseArgs}

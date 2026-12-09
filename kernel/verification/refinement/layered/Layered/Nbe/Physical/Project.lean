@@ -53,7 +53,7 @@ private theorem field_index_val {params fields arity index offset : Usize}
   omega
 
 private def ProjectResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
-    (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
+    (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Fail) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -78,7 +78,7 @@ private theorem neutral_proj_ok {W G Δ} {en en' : nbe.Engine} {s out : nbe.V} {
 private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs)
     {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {vs : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hread : ReadsVal (EngineRd en) s vs)
     (hbel : vs.Below en.d.val)
     (hallow : (G.handles.val s).Allows Δ)

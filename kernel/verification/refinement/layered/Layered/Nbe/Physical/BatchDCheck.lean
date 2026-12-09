@@ -31,16 +31,16 @@ theorem batch_d_spine_checked_steps {W : World} {fs : Proof.Core.Functions}
     SpineTypeSpec W (Proof.Core.spine_type (Proof.Core.body fs)) ∧
     CheckedHeadTypeSpec W (Proof.Core.checked_head_type (Proof.Core.body fs)) ∧
     UnderInferFullClosureSpec W
-      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) ∧
     CheckedTypeClosure1Spec W
-      (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once
+      (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) ∧
     CheckedTypeClosure2Spec W
-      (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once
+      (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) ∧
     CheckedTypeClosureSpec W
-      (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once
+      (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     CheckedTypeSpec W (Proof.Core.checked_type (Proof.Core.body fs)) :=
   ⟨spine_type_loop_step hc,
@@ -65,25 +65,25 @@ theorem batch_d_infer_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     CheckArgumentSpec W (Proof.Core.check_argument (Proof.Core.body fs)) ∧
     UnderInferFullClosureSpec W
-      (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) ∧
     UnderInferFullClosureSpec W
-      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) ∧
     InferCompoundClosure4Spec W
-      (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once
+      (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) ∧
     InferCompoundLoop0Spec W (Proof.Core.infer_compound_loop0 (Proof.Core.body fs)) ∧
     InferCompoundLoop1Spec W (Proof.Core.infer_compound_loop1 (Proof.Core.body fs)) ∧
     InferSpec W (Proof.Core.infer_compound (Proof.Core.body fs)) ∧
     InferClosureSpec W
-      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     InferSpec W (Proof.Core.infer (Proof.Core.body fs)) :=
   ⟨check_argument_step hc,
