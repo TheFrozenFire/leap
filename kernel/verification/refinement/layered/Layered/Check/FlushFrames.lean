@@ -408,7 +408,7 @@ invariants (`dense`, `metaAbsent`, `metaClass`, `metaNonrec`, `metaPresent`). -/
 private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
     {cc : alloc.sync.Arc env.CheckingCache}
     (hE : EnvRows ev rows) (hNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names)
-    (hNWF : InMemoryArenaWF ev.names)
+    (hNWF : ArenaWF ev.names)
     (h : env.Environment.checking_tables ev = Result.ok cc) :
     (∀ ds, (alloc.sync.Arc.deref cc).dense_decls = some ds →
       ∀ n : U32, (ds.val[n.val]?).join = rows n) ∧
@@ -617,7 +617,7 @@ and `name_keys` cells on BOTH the snapshot `env1` and the updated parent `ev'`, 
 `EnvOK` on `env1` (including its `some checking_tables` cache!) for every `EnvOK` on `ev`. -/
 theorem snapshot_for_checking_framing {ev ev' : env.Environment}
     {env1 : alloc.sync.Arc env.Environment} {snap : env.SnapshotLease}
-    (hNWF : InMemoryArenaWF ev.names) (hKWF : InMemoryArenaWF ev.name_keys)
+    (hNWF : ArenaWF ev.names) (hKWF : ArenaWF ev.name_keys)
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -627,15 +627,15 @@ theorem snapshot_for_checking_framing {ev ev' : env.Environment}
     ev'.name_map = ev.name_map ∧
     ev'.name_intern = ev.name_intern ∧
     ev'.checking_cache = ev.checking_cache ∧
-    InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧
+    ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧
     arenaLen ev'.names = arenaLen ev.names ∧
     arenaLen ev'.name_keys = arenaLen ev.name_keys ∧
     (∀ k, arenaCell ev'.names k = arenaCell ev.names k) ∧
     (∀ k, arenaCell ev'.name_keys k = arenaCell ev.name_keys k) ∧
     (alloc.sync.Arc.deref env1).decls = ev.decls ∧
     (alloc.sync.Arc.deref env1).name_map = ev.name_map ∧
-    InMemoryArenaWF (alloc.sync.Arc.deref env1).names ∧
-    InMemoryArenaWF (alloc.sync.Arc.deref env1).name_keys ∧
+    ArenaWF (alloc.sync.Arc.deref env1).names ∧
+    ArenaWF (alloc.sync.Arc.deref env1).name_keys ∧
     arenaLen (alloc.sync.Arc.deref env1).names = arenaLen ev.names ∧
     arenaLen (alloc.sync.Arc.deref env1).name_keys = arenaLen ev.name_keys ∧
     (∀ k, arenaCell (alloc.sync.Arc.deref env1).names k = arenaCell ev.names k) ∧
@@ -645,7 +645,7 @@ theorem snapshot_for_checking_framing {ev ev' : env.Environment}
   sorry
 
 /-- `env.Environment.retire_snapshot` preserves `decls`, `name_map`, `name_intern`,
-`checking_cache`, `InMemoryArenaWF`, `arenaLen`, `arenaCell names`, `arenaCell name_keys`,
+`checking_cache`, `ArenaWF`, `arenaLen`, `arenaCell names`, `arenaCell name_keys`,
 and `FlushNameTablesOK`. -/
 theorem retire_snapshot_framing {ev ev' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot ev lease = Result.ok ev') :

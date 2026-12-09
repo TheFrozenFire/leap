@@ -921,7 +921,7 @@ private theorem substOf_map_param (ps : List U32) :
         · exact ih hm'
     simp only [hzip hmem, hqp, Lvl.param]
 
-private theorem identity_levels_loop_spec {s : nbe.Store} (hw : InMemoryArenaWF s.u.levels) :
+private theorem identity_levels_loop_spec {s : nbe.Store} (hw : ArenaWF s.u.levels) :
     ∀ {ps ls : List U32} {us : List Lvl}
       (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32)),
       iter.fst.slice.val.drop iter.fst.i = ps →
@@ -1391,7 +1391,7 @@ theorem lvlEval_to_valueReads {source : verified_arena.Arena level_ast.Univ}
 
 theorem verified_universe_equivalent_sound_lvlEval
     {source : verified_arena.Arena level_ast.Univ} {a b : U32} {u v : Lvl}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
     (h : verified_universe.equivalent source a b = ok true) :
     u = v := by
@@ -1416,7 +1416,7 @@ theorem verified_universe_equivalent_sound_lvlEval
 
 theorem verified_universe_less_or_equal_sound_lvlEval
     {source : verified_arena.Arena level_ast.Univ} {a b : U32} {u v : Lvl}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
     (h : verified_universe.less_or_equal source a b = ok true) :
     ∀ ρ, u ρ ≤ v ρ := by

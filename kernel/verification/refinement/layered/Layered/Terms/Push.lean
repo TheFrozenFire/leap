@@ -132,10 +132,10 @@ theorem pack_and_push_loop_spec {mt : scope_backend.Meta} {index : U32}
     {sl : Slice U32} {i1 : U16} :
     ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize),
       sl.val.length - i.val = k → i.val ≤ sl.val.length →
-      InMemoryArenaWF s.level_args → arenaLen s.level_args + k < Usize.max →
+      ArenaWF s.level_args → arenaLen s.level_args + k < Usize.max →
       scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
         ok s' →
-      InMemoryArenaWF s'.level_args ∧ ArenaExtends s.level_args s'.level_args ∧
+      ArenaWF s'.level_args ∧ ArenaExtends s.level_args s'.level_args ∧
         arenaLen s'.level_args = arenaLen s.level_args + k ∧
         ∀ j (hj : j < k), arenaCell s'.level_args (arenaLen s.level_args + j) = sl.val[i.val + j]?
   | 0, s, s', i, hk, hi, hwf, _, h => by
@@ -208,15 +208,15 @@ theorem and_keep {a b c d e k : Prop} (h : a ∧ b ∧ c ∧ d ∧ e) (hk : k) :
 
 /-- A side arena that a write either left alone or pushed one value onto. -/
 structure SideStep {α : Type} [ArenaRecord α] (x y : verified_arena.Arena α) : Prop where
-  wf : InMemoryArenaWF y
+  wf : ArenaWF y
   ext : ArenaExtends x y
   len : arenaLen y ≤ arenaLen x + 1
 
-theorem SideStep.same {α : Type} [ArenaRecord α] {x : verified_arena.Arena α} (hwf : InMemoryArenaWF x) :
+theorem SideStep.same {α : Type} [ArenaRecord α] {x : verified_arena.Arena α} (hwf : ArenaWF x) :
     SideStep x x := ⟨hwf, .refl _, by omega⟩
 
 theorem SideStep.push {α : Type} [ArenaRecord α] {x y : verified_arena.Arena α} {v : α}
-    (hwf : InMemoryArenaWF x) (hb : arenaLen x < Usize.max)
+    (hwf : ArenaWF x) (hb : arenaLen x < Usize.max)
     (h : verified_arena.Arena.push x v = ok y) :
     SideStep x y ∧ arenaCell y (arenaLen x) = some v ∧ arenaLen y = arenaLen x + 1 := by
   obtain ⟨hw, hx, hl, hc, _⟩ := arena_push_spec hwf hb h
@@ -231,9 +231,9 @@ theorem commit_packed {sc S : scope_backend.Storage} {pn : scope_backend.PackedN
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
@@ -440,9 +440,9 @@ theorem commit_packed' {sc S : scope_backend.Storage} {pn : scope_backend.Packed
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
@@ -462,9 +462,9 @@ theorem commit_packed_rec {sc S S1 S' : scope_backend.Storage} {pn : scope_backe
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
@@ -793,7 +793,7 @@ theorem u32_array_eq {n : Usize} (a b : Array U32 n) :
 lands below `WIDE_BIT`, so the `usize` offsets never wrap. -/
 theorem same_packed_loop_spec {s : scope_backend.Storage} {pn : scope_backend.PackedNode}
     {other : expr_ast.Node} {n : U32} {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
-    {off off1 len : Usize} (hwf : InMemoryArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
+    {off off1 len : Usize} (hwf : ArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
     ∀ (k : Nat) (i : Usize), len.val - i.val = k → i.val ≤ len.val → off1.val + 1 + i.val ≤ 2 ^ 31 →
       scope_backend.Storage.same_packed_loop s pn other n us sl off off1 len i = ok (.inr ()) →
       ∀ j, i.val ≤ j → j < len.val → arenaCell s.level_args (off1.val + 1 + j) = sl.val[j]?
@@ -1351,7 +1351,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
           have hb : arenaLen sc.strs < Usize.max := by have := hwf.strsLe; omega
           obtain ⟨st, hc, -⟩ := SideStep.push hwf.strs hb ha4
           exact ⟨st, fun q hq => by cases hq; rw [hps _ rfl]; exact hc⟩
-      have sw : InMemoryArenaWF a5 ∧ ArenaExtends sc.wide_masks a5 ∧ arenaLen a5 < 2 ^ 31 := by
+      have sw : ArenaWF a5 ∧ ArenaExtends sc.wide_masks a5 ∧ arenaLen a5 < 2 ^ 31 := by
         cases pw with
         | none => cases Result.ok_injective ha5; exact ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
         | some w =>
@@ -1359,7 +1359,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
           have hb : arenaLen sc.wide_masks < Usize.max := by omega
           obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks hb ha5
           exact ⟨st.wf, st.ext, by omega⟩
-      have slv : InMemoryArenaWF a2 ∧ ArenaExtends sc.level_args a2 ∧ arenaLen a2 < 2 ^ 31 ∧
+      have slv : ArenaWF a2 ∧ ArenaExtends sc.level_args a2 ∧ arenaLen a2 < 2 ^ 31 ∧
           ∀ us, pl = some us → ∃ n : U32, arenaCell a2 (b.val - 1) = some n ∧
             n.val = (UniverseArgs.toList us).length ∧
             ∀ j < (UniverseArgs.toList us).length,

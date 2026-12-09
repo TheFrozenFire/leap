@@ -693,7 +693,7 @@ private theorem node_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx :
 
 private theorem srcLevel_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
-    (hwf0 : InMemoryArenaWF t₀.u.levels) (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
+    (hwf0 : ArenaWF t₀.u.levels) (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     {l : U32} {u : level_ast.Univ} (hl : l.val < arenaLen t₀.u.levels)
     (h1 : (staticWorld t₁ ev ctx kn).srcLevel l = some u) :
     (staticWorld t₀ ev ctx kn).srcLevel l = some u := by

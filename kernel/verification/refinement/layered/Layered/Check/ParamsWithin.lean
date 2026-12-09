@@ -19,7 +19,7 @@ namespace Layered.Check
 
 /-- `verified_level_scope::allowed`: an allowed level reads over the parameters. -/
 theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hnd : params.val.Nodup) (hw : InMemoryArenaWF source) :
+    (hnd : params.val.Nodup) (hw : ArenaWF source) :
     ∀ {idx : U32}, verified_level_scope.allowed source idx params = Result.ok true →
       ∃ r, RawUnivDenotes (arenaCell source) params.val hnd idx r := by
   partial_induct verified_level_scope.allowed

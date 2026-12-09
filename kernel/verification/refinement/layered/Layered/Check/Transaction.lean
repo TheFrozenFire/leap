@@ -30,10 +30,10 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 namespace Layered.Check
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
-theorem arena_drain_from_vals {α : Type} (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
-    {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
+theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+    {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
-    InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
+    ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hb := hwf.baseLen
   have hbd := hwf.bounded
   unfold verified_arena.Arena.drain_from at h
@@ -126,8 +126,8 @@ theorem terms_rewind_restores {t0 t t' : term.Terms} {cp : term.TermsCheckpoint}
 
 #print axioms terms_rewind_restores
 
-theorem arenaVals_eq_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
-    (hwb : InMemoryArenaWF b) (hc : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
+theorem arenaVals_eq_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hc : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun k => by rw [← arenaCell_eq_vals hwb, ← arenaCell_eq_vals hwa, hc]
 
 /-- `Result::map_err` on an `Ok` verdict returns it and leaves the closure's terms untouched. -/
@@ -165,15 +165,15 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hpre : TermsPrefix t0 inp.t) (hbl : inp.t.scope.base_len.val ≤ termLen t0.scope)
     (hcp : term.Terms.checkpoint t0 = Result.ok cp.terms)
-    (hj : EnvJournaled inp.env (snaps ++ [e0])) (hwfN : InMemoryArenaWF inp.env.names)
-    (hwfK : InMemoryArenaWF inp.env.name_keys) (hn : cp.names.val = (arenaVals e0.names).length)
+    (hj : EnvJournaled inp.env (snaps ++ [e0])) (hwfN : ArenaWF inp.env.names)
+    (hwfK : ArenaWF inp.env.name_keys) (hn : cp.names.val = (arenaVals e0.names).length)
     (hnk : cp.names.val = (arenaVals e0.name_keys).length)
     (h : parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp')) :
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       TermArenasEq inp'.t.scope t0.scope ∧
       arenaVals inp'.t.u.levels = arenaVals t0.u.levels ∧
-      EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧ InMemoryArenaWF inp'.env.names ∧
-      InMemoryArenaWF inp'.env.name_keys ∧ inp'.env.checking_cache = none ∧
+      EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧ ArenaWF inp'.env.names ∧
+      ArenaWF inp'.env.name_keys ∧ inp'.env.checking_cache = none ∧
       inp'.transaction = cp.parent ∧ inp'.transaction_failed = false ∧
       inp'.jobs.val = [] ∧
       parse.views.ModuleViews.rollback inp.views inp'.t inp'.env cp.views = Result.ok inp'.views := by
@@ -194,7 +194,7 @@ theorem EnvAgrees.trans {a b c : env.Environment} (h : EnvAgrees a b) (h' : EnvA
   ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5, h6.trans g6, h7.trans g7, h8.trans g8⟩
 
 theorem terms_checkpoint_spec {t : term.Terms} {cp : term.TermsCheckpoint}
-    (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
+    (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
     (h : term.Terms.checkpoint t = Result.ok cp) :
     cp.storage.packed.val = termLen t.scope ∧ cp.storage.extra.val = arenaLen t.scope.extra ∧
       cp.storage.level_args.val = arenaLen t.scope.level_args ∧
@@ -292,18 +292,18 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
 
 /-! ### Agreeing inputs read the same world -/
 
-theorem arena_index_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
-    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
+theorem arena_index_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i =
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
   sorry
 
-theorem arenaCell_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
-    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
+theorem arenaCell_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
   funext fun k => by rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
 
-theorem arenaLen_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
-    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaLen b = arenaLen a := by
+theorem arenaLen_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) : arenaLen b = arenaLen a := by
   rw [← arenaVals_length hwb, ← arenaVals_length hwa, hv]
 
 theorem lookupDeclInMap_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) (n : U32) :
@@ -362,7 +362,7 @@ theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthe
     {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows)
     (hcN : termCell t'.scope = termCell t.scope) (hlL : arenaLen t'.u.levels = arenaLen t.u.levels)
     (hE : EnvAgrees ev' ev) (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache)
-    (hwN' : InMemoryArenaWF ev'.names) : EnvOK t' ev' ctx rows where
+    (hwN' : ArenaWF ev'.names) : EnvOK t' ev' ctx rows where
   table := h.table.agree hE hc
   tyClosed n d hd := by unfold TermClosed; rw [hcN]; exact h.tyClosed n d hd
   valueClosed n d v hs hd hk := by unfold TermClosed; rw [hcN]; exact h.valueClosed n d v hs hd hk
@@ -383,14 +383,14 @@ theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthe
   namesWF := hwN'
   quotKind := h.quotKind
 
-theorem keyDisplay_agree {ev ev' : env.Environment} (hw : InMemoryArenaWF ev.names)
-    (hw' : InMemoryArenaWF ev'.names) (hv : arenaVals ev'.names = arenaVals ev.names) (k : env.NameKey) :
+theorem keyDisplay_agree {ev ev' : env.Environment} (hw : ArenaWF ev.names)
+    (hw' : ArenaWF ev'.names) (hv : arenaVals ev'.names = arenaVals ev.names) (k : env.NameKey) :
     keyDisplay ev' k = keyDisplay ev k := by
   sorry
 
 /-- The name tables stay consistent in an agreeing environment. -/
 theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE : EnvAgrees ev' ev)
-    (hwN' : InMemoryArenaWF ev'.names) (hwK' : InMemoryArenaWF ev'.name_keys) : NameTablesOK ev' := by
+    (hwN' : ArenaWF ev'.names) (hwK' : ArenaWF ev'.name_keys) : NameTablesOK ev' := by
   obtain ⟨hwN, hwK, hlen, hk0, hn0, hname, hintern, hkeys, hdisp⟩ := h
   have hcN := arenaCell_agree hwN hwN' hE.2.2.2.2.2.2.1
   have hcK := arenaCell_agree hwK hwK' hE.2.2.2.2.2.2.2
@@ -415,8 +415,8 @@ def AuthorizedAgrees : Prop :=
     LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
     termCell t'.scope = termCell t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
     ev'.checking_cache = none → ev.checking_cache = none →
-    InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names →
-    InMemoryArenaWF ev.name_keys → InMemoryArenaWF ev'.name_keys →
+    ArenaWF ev.names → ArenaWF ev'.names →
+    ArenaWF ev.name_keys → ArenaWF ev'.name_keys →
     (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
 
 theorem authorizedAgrees : AuthorizedAgrees := by
@@ -468,8 +468,8 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     (hcN : termCell t'.scope = termCell t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc' : ev'.checking_cache = none) (hc : ev.checking_cache = none) (hrows : EnvRows ev rows)
-    (hwN : InMemoryArenaWF ev.names) (hwN' : InMemoryArenaWF ev'.names)
-    (hwK : InMemoryArenaWF ev.name_keys) (hwK' : InMemoryArenaWF ev'.name_keys) :
+    (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
+    (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys) :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
   sorry
 
@@ -485,7 +485,7 @@ theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
     {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hwfN : InMemoryArenaWF inp.env.names) (hwfK : InMemoryArenaWF inp.env.name_keys)
+    (hwfN : ArenaWF inp.env.names) (hwfK : ArenaWF inp.env.name_keys)
     (hokC : StoreOK inpC.t.u.levels inpC.t.scope) (hlwC : LevelArenaWF inpC.t.u.levels)
     (hEC : EnvOK inpC.t inpC.env ctx rows) (hNC : NameTablesOK inpC.env)
     (hCC : inpC.env.checking_cache = none)

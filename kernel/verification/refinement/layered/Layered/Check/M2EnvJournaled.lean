@@ -122,7 +122,7 @@ theorem submit_jobs_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -151,7 +151,7 @@ theorem submit_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -185,7 +185,7 @@ theorem flush_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -243,7 +243,7 @@ theorem input_install_safe_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -628,7 +628,7 @@ theorem declare_safe_ordinary_or_quot_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))

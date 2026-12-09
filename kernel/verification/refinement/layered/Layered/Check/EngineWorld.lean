@@ -123,7 +123,7 @@ theorem engineWorld_level {l : U32} {u : Lvl} :
   · rename_i h
     exact ⟨fun he => (by cases he), fun hu => absurd ⟨u, hu⟩ h⟩
 
-theorem engineWorld_srcLevels (hw : InMemoryArenaWF en.t.u.levels) :
+theorem engineWorld_srcLevels (hw : ArenaWF en.t.u.levels) :
     SourceLevelsMatch (engineWorld en) en.t :=
   ⟨hw, fun _ _ => engineWorld_level.mpr, fun _ _ _ => engineWorld_level.mp⟩
 

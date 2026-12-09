@@ -168,7 +168,7 @@ def PackedChildrenIn (N : Nat) (p : scope_backend.PackedNode) : Prop :=
   (p.kind = .Pi → p.a.val < N ∧ p.b.val < N) ∧ (p.kind = .Let → p.a.val < N) ∧
   (p.kind = .Proj → p.a.val < N)
 
-private theorem raw_child_lt {s : scope_backend.Storage} (hw : InMemoryArenaWF s.packed) {c : U32}
+private theorem raw_child_lt {s : scope_backend.Storage} (hw : ArenaWF s.packed) {c : U32}
     {r : RawTerm} (h : RawTermDenotes (termCell s) c r) : c.val < termLen s := by
   obtain ⟨x, hx⟩ := rawTermDenotes_cell h
   exact termCell_some_lt hw hx

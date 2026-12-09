@@ -320,8 +320,8 @@ theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
   quotKind := hE.quotKind
 
 theorem DeclFacts.grow {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : DeclFacts t ev d)
-    (hn : TermArenasExtend t.scope t'.scope) (hwf : InMemoryArenaWF ev.names)
-    (hwf' : InMemoryArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : DeclFacts t' ev' d := by
+    (hn : TermArenasExtend t.scope t'.scope) (hwf : ArenaWF ev.names)
+    (hwf' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : DeclFacts t' ev' d := by
   sorry
 
 /-- `inductive::generate_nested` on a nested block after the auxiliary generation (`inductive.rs:2912-2934`):

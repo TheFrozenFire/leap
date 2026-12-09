@@ -12,7 +12,7 @@ open Lean.Order
 namespace Layered.Check
 
 private theorem cells_of_values {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
-    (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (h : arenaVals a = arenaVals b) :
+    (ha : ArenaWF a) (hb : ArenaWF b) (h : arenaVals a = arenaVals b) :
     arenaCell a = arenaCell b := by
   funext i
   rw [arenaCell_eq_append ha, arenaCell_eq_append hb]

@@ -33,7 +33,7 @@ theorem envJournaled_of_vals {ev ev' : env.Environment} {snaps : List env.Enviro
   rw [hd, hm, hi]
   exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw hn hk⟩
 
-theorem arenaVals_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b)
+theorem arenaVals_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (wa : ArenaWF a) (wb : ArenaWF b)
     (h : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun i => by rw [← arenaCell_eq_vals wb, ← arenaCell_eq_vals wa, h]
 

@@ -65,7 +65,7 @@ theorem constReserved_mem : ∀ s ∈ constReservedStrings,
 /-- `validate` accepts an axiom, definition or opaque declaration only under a name text other than the eleven
 reserved spellings. -/
 theorem validate_const_name {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} (hNWF : InMemoryArenaWF ev.names)
+    {d : env.Decl} (hNWF : ArenaWF ev.names)
     (hk : d.kind = .Axiom ∨ (∃ v hs, d.kind = .Definition v hs) ∨ d.kind = .Opaque)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ q, arenaCell ev.names d.name.val = some q → ∀ s ∈ constReservedStrings, q ≠ toStr s := by

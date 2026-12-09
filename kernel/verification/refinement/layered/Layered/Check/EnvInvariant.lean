@@ -102,7 +102,7 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
   reservedNamed : ∀ text n, text ∈ reservedTexts → synthetic.resolve ev ctx text = Result.ok (some n) →
     arenaCell ev.names n.val = some text
   rowsNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names
-  namesWF : InMemoryArenaWF ev.names
+  namesWF : ArenaWF ev.names
   quotKind : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x
 
 /-- The number of resolutions stored in a synthetic checking context. -/
@@ -224,8 +224,5 @@ theorem DeclsClosed.of_cells {t t' : term.Terms} {ev : env.Environment}
   blockMeta := h.blockMeta
   nat := by simpa only [hn] using h.nat
   str := by simpa only [hn] using h.str
-
-/-- The cells of an in-memory arena, in order. -/
-def arenaVals {α : Type} (a : verified_arena.Arena α) : List α := a.base.values.val ++ a.tail.val
 
 end Layered.Check

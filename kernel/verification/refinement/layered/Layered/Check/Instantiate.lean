@@ -275,11 +275,11 @@ theorem lvlEval_exists {L : verified_arena.Arena level_ast.Univ} (hw : LevelAren
       obtain ⟨v, hv⟩ := ih b.val (by omega) b rfl (by omega)
       exact ⟨_, .imax hnode hu hv⟩
 
-theorem lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : InMemoryArenaWF L) {l : U32} {u : Lvl}
+theorem lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : ArenaWF L) {l : U32} {u : Lvl}
     (h : LvlEval (arenaCell L) l u) : l.val < arenaLen L := by
   cases h <;> exact arenaCell_some_lt hw ‹_›
 
-theorem forall2_lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : InMemoryArenaWF L) :
+theorem forall2_lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : ArenaWF L) :
     ∀ {us : List U32} {vals : List Lvl}, List.Forall₂ (LvlEval (arenaCell L)) us vals →
       ∀ u ∈ us, u.val < arenaLen L
   | _, _, .nil, _, hu => by cases hu
@@ -364,8 +364,8 @@ elab "steps_with " f:term : tactic => withMainContext do
     let saved ← saveState
     try evalTactic (← `(tactic| have := $f $hv)) catch _ => saved.restore
 
-theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
-    (hb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
+theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : ArenaWF a)
+    (hb : ArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
   rcases Nat.eq_zero_or_pos (arenaLen a) with h0 | hpos
   · omega
   · obtain ⟨x, hxc⟩ : ∃ x, arenaCell a (arenaLen a - 1) = some x := by
@@ -380,7 +380,7 @@ theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a
 
 /-- The term store invariant transfers to an extended level arena. -/
 theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
-    (h : StoreOK L s) (hx : ArenaExtends L L') (hw : InMemoryArenaWF L') : StoreOK L' s where
+    (h : StoreOK L s) (hx : ArenaExtends L L') (hw : ArenaWF L') : StoreOK L' s where
   terms :=
     { levelsWF := hw
       store := h.terms.store
@@ -1043,7 +1043,7 @@ private theorem slice_index_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
 theorem identity_loop_ok (params args : Slice U32) :
     ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize),
       verified_level_subst.identity_loop params args source i = Result.ok (.inr ()) →
-      InMemoryArenaWF source →
+      ArenaWF source →
       ∀ k, i.val ≤ k → k < params.val.length → ∃ (hk : k < args.val.length),
         ∃ (hp : k < params.val.length),
           arenaCell source (args.val[k]'hk).val = some (.Param (params.val[k]'hp)) := by
@@ -1096,7 +1096,7 @@ theorem identity_loop_ok (params args : Slice U32) :
     omega
 
 theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32}
-    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = Result.ok true) :
+    (hw : ArenaWF source) (h : verified_level_subst.identity source params args = Result.ok true) :
     params.val.length = args.val.length ∧
       ∀ k (hk : k < args.val.length) (hp : k < params.val.length),
         arenaCell source (args.val[k]'hk).val = some (.Param (params.val[k]'hp)) := by
@@ -1119,7 +1119,7 @@ theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args 
 answers that the substitution is the identity. -/
 theorem identity_loop_cells (params args : Slice U32) :
     ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize) r,
-      verified_level_subst.identity_loop params args source i = Result.ok r → InMemoryArenaWF source →
+      verified_level_subst.identity_loop params args source i = Result.ok r → ArenaWF source →
       (∀ k, i.val ≤ k → ∀ hk : k < params.val.length, ∃ hka : k < args.val.length,
         arenaCell source (args.val[k]'hka).val = some (.Param (params.val[k]'hk))) →
       r = .inr () := by
@@ -1166,7 +1166,7 @@ theorem identity_loop_cells (params args : Slice U32) :
   · exact (Result.ok_injective h).symm
 
 theorem identity_cells {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32} {b : Bool}
-    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = Result.ok b)
+    (hw : ArenaWF source) (h : verified_level_subst.identity source params args = Result.ok b)
     (hc : List.Forall₂ (fun l p => arenaCell source l.val = some (.Param p)) args.val params.val) : b = true := by
   have hlen : args.val.length = params.val.length := hc.length_eq
   unfold verified_level_subst.identity at h

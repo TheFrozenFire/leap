@@ -319,7 +319,7 @@ private theorem slice_contains_u32_true {s : Slice U32} {x : U32}
 
 theorem verified_level_scope_allowed_sound {W : World}
     {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hw : InMemoryArenaWF source) :
+    (hw : ArenaWF source) :
     ∀ {idx : U32},
       verified_level_scope.allowed source idx params = ok true →
       (∀ u, LvlEval (arenaCell source) idx u → Lvl.AllowedIn params.val u) ∧

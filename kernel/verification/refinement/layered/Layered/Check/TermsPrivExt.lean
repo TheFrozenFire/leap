@@ -185,7 +185,7 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
   exact terms_level_priv_ext hExt h
 
 theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
-    (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
+    (h : ArenaGrowth a b) (wa : ArenaWF a) (wb : ArenaWF b) : ArenaExtends a b := by
   intro i x hx
   rw [arenaCell_eq_append wa] at hx
   rw [arenaCell_eq_append wb, h.base]

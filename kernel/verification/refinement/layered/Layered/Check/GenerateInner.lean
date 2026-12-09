@@ -451,7 +451,7 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool}
     {result : U32} {index_levels : Slice U32} {rows : U32 → Option env.Decl} {i0 : inductive.Ind}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (.Ok (), inp'))
-    (hE : EnvOK inp.t inp.env ctx rows) (hlw : InMemoryArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
+    (hE : EnvOK inp.t inp.env ctx rows) (hlw : ArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧

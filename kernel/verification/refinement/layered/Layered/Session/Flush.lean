@@ -91,8 +91,8 @@ structure SettleFrame (a b : parse.Input) : Prop where
   map : b.t.u.map.base.flat = a.t.u.map.base.flat
   env : EnvAgrees b.env a.env
   cache : b.env.checking_cache = a.env.checking_cache
-  namesWF : InMemoryArenaWF b.env.names
-  keysWF : InMemoryArenaWF b.env.name_keys
+  namesWF : ArenaWF b.env.names
+  keysWF : ArenaWF b.env.name_keys
 
 theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ : SettleFrame b c) : SettleFrame a c := by
   sorry
@@ -142,7 +142,7 @@ theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
   sorry
 
 theorem FlushNameTablesOK.agree {ev ev' : env.Environment} (h : FlushNameTablesOK ev) (hE : EnvAgrees ev' ev)
-    (hwN' : InMemoryArenaWF ev'.names) (hwK' : InMemoryArenaWF ev'.name_keys) : FlushNameTablesOK ev' := by
+    (hwN' : ArenaWF ev'.names) (hwK' : ArenaWF ev'.name_keys) : FlushNameTablesOK ev' := by
   obtain ⟨hwN, hwK, hlen, hk0, hn0, hname, hdisp⟩ := h
   have hcN := arenaCell_agree hwN hwN' hE.2.2.2.2.2.2.1
   have hcK := arenaCell_agree hwK hwK' hE.2.2.2.2.2.2.2

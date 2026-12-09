@@ -44,17 +44,9 @@ theorem arc_exclusive_mut_ok {T : Type}
     rcases Prod.mk.inj (Result.ok_injective h) with ⟨rfl, rfl⟩
     exact ⟨rfl, fun y => hback y⟩
 
-theorem arenaVals_length {α : Type} {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) :
-    (arenaVals a).length = arenaLen a := by
-  simp [arenaVals, arenaLen, hwf.baseLen]
-
-theorem arenaCell_eq_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) (i : Nat) :
-    arenaCell a i = (arenaVals a)[i]? :=
-  arenaCell_eq_append hwf i
-
-theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
-    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
-    InMemoryArenaWF a' ∧ arenaVals a' = arenaVals a := by
+theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
+    (hwf : ArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    ArenaWF a' ∧ arenaVals a' = arenaVals a := by
   sorry
 
 /-- `storage.Base.append` (within the length bound): the length grows by the tail's, the tail is
@@ -334,9 +326,9 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
 
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
-theorem arena_truncate_vals {α : Type} (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
-    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.truncate a n = Result.ok (true, a')) :
-    InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
+theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+    (hwf : ArenaWF a) (h : verified_arena.Arena.truncate a n = Result.ok (true, a')) :
+    ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hb := hwf.baseLen
   have hbd := hwf.bounded
   unfold verified_arena.Arena.truncate at h
@@ -441,10 +433,10 @@ theorem pairwise_snoc_replace {l : List env.Environment} {x y : env.Environment}
 /-- `Environment::begin_transaction` opens a checkpoint at the current environment and returns the
 length of its name arena. -/
 theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n : Usize}
-    {snaps : List env.Environment} (hj : EnvJournaled ev snaps) (hwfN : InMemoryArenaWF ev.names)
-    (hwfK : InMemoryArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
+    {snaps : List env.Environment} (hj : EnvJournaled ev snaps) (hwfN : ArenaWF ev.names)
+    (hwfK : ArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
     EnvJournaled ev' (snaps ++ [ev]) ∧ EnvAgrees ev' ev ∧ n.val = arenaLen ev.names ∧
-      InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧ ev'.checking_cache = none := by
+      ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧ ev'.checking_cache = none := by
   sorry
 
 /-- `Environment::commit_transaction` closes the innermost checkpoint and keeps the environment's
@@ -492,11 +484,11 @@ theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
 /-- `Environment::rollback_transaction` to the name-arena length of the innermost checkpoint gives an
 environment that agrees with that checkpoint's, and closes it. -/
 theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment} {n : Usize}
-    {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0])) (hwfN : InMemoryArenaWF ev.names)
-    (hwfK : InMemoryArenaWF ev.name_keys) (hn : n.val = (arenaVals e0.names).length)
+    {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0])) (hwfN : ArenaWF ev.names)
+    (hwfK : ArenaWF ev.name_keys) (hn : n.val = (arenaVals e0.names).length)
     (hnk : n.val = (arenaVals e0.name_keys).length)
     (h : env.Environment.rollback_transaction ev n = Result.ok ev') :
-    EnvJournaled ev' snaps ∧ EnvAgrees ev' e0 ∧ InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧
+    EnvJournaled ev' snaps ∧ EnvAgrees ev' e0 ∧ ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧
       ev'.checking_cache = none := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
   unfold env.Environment.rollback_transaction at h
@@ -570,7 +562,7 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
 
 /-! ### The environment's writers keep the checkpoints -/
 
-theorem arena_push_vals {α : Type} {a a' : verified_arena.Arena α} {v : α}
+theorem arena_push_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {v : α}
     (h : verified_arena.Arena.push a v = Result.ok a') : arenaVals a' = arenaVals a ++ [v] := by
   unfold verified_arena.Arena.push at h
   obtain ⟨t, ht, h⟩ := bind_eq_ok h
@@ -670,8 +662,8 @@ theorem env_new_cache {ev : env.Environment} (h : env.Environment.new = Result.o
   exact name_map_mut_cache hnm m2
 
 /-- An extension of a well-formed in-memory arena extends its cells as a list. -/
-theorem arenaVals_prefix_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
-    (hwb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaVals a <+: arenaVals b := by
+theorem arenaVals_prefix_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hx : ArenaExtends a b) : arenaVals a <+: arenaVals b := by
   rw [List.prefix_iff_eq_take]
   apply List.ext_getElem?
   intro i

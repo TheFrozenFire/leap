@@ -121,7 +121,7 @@ private theorem terms_level_cell {t t' : term.Terms} {n : level_ast.Univ} {r : U
 exports. -/
 theorem export_level_eval :
     ∀ (self : nbe.Engine) (l : U32) (out : U32 × nbe.Engine), nbe.Engine.export_level self l = Result.ok out →
-      ∀ u, LevelArenaWF self.t.u.levels → InMemoryArenaWF self.s.u.levels →
+      ∀ u, LevelArenaWF self.t.u.levels → ArenaWF self.s.u.levels →
         LvlEval (arenaCell self.s.u.levels) l u →
         out.2 = { self with t := out.2.t } ∧ LevelArenaWF out.2.t.u.levels ∧
           ArenaExtends self.t.u.levels out.2.t.u.levels ∧ LvlEval (arenaCell out.2.t.u.levels) out.1 u := by

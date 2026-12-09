@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Levels.Universe
 
 /-!
@@ -22,7 +23,7 @@ namespace Leap.Refinement.Levels
 /-- Combined well-formedness of a live universe arena: in-memory, topologically ordered, and
 canonical `.Zero` at slot `0`. -/
 structure LevelArenaWF (a : Kernel.verified_arena.Arena Kernel.level_ast.Univ) : Prop where
-  mem : InMemoryArenaWF a
+  mem : ArenaWF a
   earlier : LevelArenaEarlier a
   zeroAt0 : arenaCell a 0 = some .Zero
 
@@ -33,9 +34,9 @@ theorem LevelArenaWF.zero_denotes {a : Kernel.verified_arena.Arena Kernel.level_
 
 /-- Pushing onto an in-memory arena extends all old cells and writes `value` at `arenaLen a`. -/
 theorem level_arena_push_spec {α : Type} [ArenaRecord α] {a a' : Kernel.verified_arena.Arena α} {value : α}
-    (hw : InMemoryArenaWF a) (hbound : arenaLen a < Usize.max)
+    (hw : ArenaWF a) (hbound : arenaLen a < Usize.max)
     (h : Kernel.verified_arena.Arena.push a value = ok a') :
-    InMemoryArenaWF a' ∧
+    ArenaWF a' ∧
     ArenaExtends a a' ∧
     arenaCell a' (arenaLen a) = some value ∧
     (∀ i x, arenaCell a' i = some x → i = arenaLen a ∧ x = value ∨ arenaCell a i = some x) := by

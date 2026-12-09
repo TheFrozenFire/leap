@@ -32,7 +32,7 @@ def failingDecoder (T : Type) : storage.Decoder Unit T :=
 def emptyImage : alloc.sync.Arc flat.Image := ⟨0#usize, alloc.vec.Vec.new flat.Data⟩
 
 def arenaFamilies_of_mem {input : parse.Input} (hn : TermStoreWF input.t.scope)
-    (hk : InMemoryArenaWF input.env.name_keys) (hs : InMemoryArenaWF input.env.names) :
+    (hk : ArenaWF input.env.name_keys) (hs : ArenaWF input.env.names) :
     Leap.Image.ArenaFamilies input :=
   ⟨Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hn.unpacked,
    Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hk.unpacked,

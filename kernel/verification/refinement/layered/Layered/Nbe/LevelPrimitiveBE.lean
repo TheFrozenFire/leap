@@ -38,7 +38,7 @@ private theorem pack_inj_u32 {a1 b1 a2 b2 : U32}
 
 theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u)
     (h : verified_universe.definitely_positive source a = ok true) :
     u.Positive := by
@@ -512,7 +512,7 @@ theorem StoreExtends.of_universes {s s' : nbe.Store} {env : env.Environment}
 
 /-- Source-arena level agreement with `W.level`. -/
 def SourceLevelsMatch (W : World) (t : term.Terms) : Prop :=
-  InMemoryArenaWF t.u.levels ∧
+  ArenaWF t.u.levels ∧
   (∀ l u, LvlEval (arenaCell t.u.levels) l u → W.level l = some u) ∧
   ∀ l u, l.val < arenaLen t.u.levels → W.level l = some u → LvlEval (arenaCell t.u.levels) l u
 

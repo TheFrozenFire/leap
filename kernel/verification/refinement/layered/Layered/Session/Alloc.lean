@@ -16,7 +16,7 @@ namespace Layered.Session
 
 theorem arena_default_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
-    InMemoryArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
+    ArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
   simp only [lift, bind_ok] at h
   cases Result.ok_injective h
@@ -26,7 +26,7 @@ theorem arena_default_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : 
       «private» := false
       leases := 0#usize } = 0 := by
     simp [arenaLen, alloc.sync.Arc.new, alloc.vec.Vec.new]
-  have hwf : InMemoryArenaWF {
+  have hwf : ArenaWF {
       base := alloc.sync.Arc.new { values := alloc.vec.Vec.new α, len := 0#usize, flat := none }
       tail := alloc.vec.Vec.new α
       «private» := false

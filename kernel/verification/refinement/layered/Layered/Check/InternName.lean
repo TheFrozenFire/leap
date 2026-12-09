@@ -37,8 +37,8 @@ theorem name_map_mut_eq {ev : env.Environment} {m : storage.Map (alloc.sync.Arc 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   exact ⟨rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩⟩
 
-theorem keyDisplay_extend {ev ev' : env.Environment} (hw : InMemoryArenaWF ev.names)
-    (hw' : InMemoryArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
+theorem keyDisplay_extend {ev ev' : env.Environment} (hw : ArenaWF ev.names)
+    (hw' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
     {d : alloc.sync.Arc Str} (h : keyDisplay ev k = Result.ok (some d)) : keyDisplay ev' k = Result.ok (some d) := by
   sorry
 

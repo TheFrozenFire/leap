@@ -37,7 +37,7 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
       (out : nbe.Engine × alloc.vec.Vec U32),
       nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
         iter v en h sp n l c sp1 n1 l1 levels e c1 = Result.ok out →
-      LevelArenaWF en.t.u.levels → InMemoryArenaWF en.s.u.levels →
+      LevelArenaWF en.t.u.levels → ArenaWF en.s.u.levels →
       levels.val.length = us.length → iter.«end».val = us.length →
       (∀ i (hi : i < levels.val.length) (hu : i < us.length),
         (i < iter.start.val → LvlEval (arenaCell en.t.u.levels) levels.val[i] us[i]) ∧

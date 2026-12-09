@@ -20,7 +20,7 @@ namespace Layered.Terms
 /-- `Terms::import_node_with_hints` (`term.rs:202-206`) is `Storage::node` on a node whose levels lie in
 the arena, with some sharing flag. -/
 theorem import_node_core {t t' : term.Terms} {n : expr_ast.Node} {i : U32} {useHints : Bool}
-    (hw : InMemoryArenaWF t.u.levels)
+    (hw : ArenaWF t.u.levels)
     (h : term.Terms.import_node_with_hints t n useHints = ok (i, t')) :
     t' = { t with scope := t'.scope } ∧ ∃ leaf uh,
       NodeLevelsOK (fun l => l.val < arenaLen t.u.levels) n ∧

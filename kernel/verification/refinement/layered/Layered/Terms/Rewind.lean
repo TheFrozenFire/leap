@@ -12,7 +12,7 @@ open Leap.Refinement.Terms Leap.Refinement.Models Layered.Check
 namespace Layered.Terms
 
 private theorem cell_of_lt_rw {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+    (hw : ArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
   rw [arenaCell_eq_append hw]
   have hlt : i < (a.base.values.val ++ a.tail.val).length := by
     simp only [arenaLen, hw.baseLen] at hi
@@ -31,10 +31,10 @@ private theorem pair_index_rw {a : Std.Array U32 2#usize} {i : Usize} (hi : i.va
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena; its
 `Arc::get_mut` is discharged by `Layered.Check.arcGetMutLaw`. -/
-theorem arena_drain_vals {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
-    {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
+theorem arena_drain_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
+    {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = .ok (some rem, a')) :
-    InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
+    ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hb := hwf.baseLen
   have hbd := hwf.bounded
   unfold verified_arena.Arena.drain_from at h
@@ -92,7 +92,7 @@ theorem arena_drain_vals {α : Type} {a a' : verified_arena.Arena α} {n : Usize
       · cases Result.ok_injective h
 
 /-- The binary search of `Storage::free_bounds_prefix_below` over the sorted base table. -/
-theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b) (limit : Usize) :
     ∀ (n : Nat) (lo hi : Usize), hi.val - lo.val ≤ n → lo.val ≤ hi.val → hi.val ≤ arenaLen s.free_bounds →
@@ -162,7 +162,7 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF
       exact ⟨lo, rfl, hlo, fun i a hi2 ha => hhi' i a (by omega) ha⟩
 
 /-- `Storage::free_bounds_prefix_below` splits the sorted base table at `limit`. -/
-theorem prefix_below_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem prefix_below_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b) {limit k : Usize}
     (h : scope_backend.Storage.free_bounds_prefix_below s limit = .ok k) :
@@ -182,7 +182,7 @@ length, the base free-bound table cut at the first handle at or above `cp.packed
 restricted below `cp.packed`, the other caches released, the values cleared, and the dense tail either
 emptied or cut at `cp.packed`. -/
 theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
-    (hw : InMemoryArenaWF s.free_bounds)
+    (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b)
     (h : scope_backend.Storage.rewind s cp = .ok (true, s')) :

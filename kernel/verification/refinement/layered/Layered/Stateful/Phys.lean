@@ -141,7 +141,7 @@ structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wher
 /-! ### In-memory arena WF, prefix-to-cell bridge, and bound monotonicity -/
 
 private theorem arenaCell_some_of_lt_ph {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
-    (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+    (hw : ArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
   rw [arenaCell_eq_append hw]
   have hlt : i < (a.base.values.val ++ a.tail.val).length := by
     simp only [arenaLen, hw.baseLen] at hi
@@ -161,7 +161,7 @@ private theorem arenaExtends_of_prefix_ph {α : Type} [Leap.EndStatement.ArenaRe
   obtain ⟨t, ht⟩ := hp
   rw [← ht, List.getElem?_append_left hlt]; exact hv
 
-private theorem arenaLen_le_of_prefix_ph {α : Type} {a b : verified_arena.Arena α}
+private theorem arenaLen_le_of_prefix_ph {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
     (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
     arenaLen a ≤ arenaLen b := by
@@ -178,23 +178,23 @@ private theorem forall₂_of_forall_ph {α β : Type} {R : α → β → Prop} :
     obtain ⟨ys, hys⟩ := forall₂_of_forall_ph xs (fun z hz => h z (List.mem_cons_of_mem _ hz))
     exact ⟨y :: ys, .cons hy hys⟩
 
-/-- `RepPhysFailed` yields `InMemoryArenaWF` on the seven term arenas, `u.levels`, `names` and
+/-- `RepPhysFailed` yields `ArenaWF` on the seven term arenas, `u.levels`, `names` and
 `name_keys`, needed to bridge `arenaVals` prefix (`TermsPrefix`/`NamesPrefix`) to cell preservation
 via `arenaCell_eq_vals`. -/
 theorem repPhysFailed_arenas_wf {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) :
-    InMemoryArenaWF s.t.scope.packed ∧ InMemoryArenaWF s.t.scope.extra ∧
-    InMemoryArenaWF s.t.scope.level_args ∧ InMemoryArenaWF s.t.scope.wide_masks ∧
-    InMemoryArenaWF s.t.scope.nats ∧ InMemoryArenaWF s.t.scope.strs ∧
-    InMemoryArenaWF s.t.scope.free_bounds ∧
-    InMemoryArenaWF s.t.u.levels ∧
-    InMemoryArenaWF s.env.names ∧
-    InMemoryArenaWF s.env.name_keys := by
+    ArenaWF s.t.scope.packed ∧ ArenaWF s.t.scope.extra ∧
+    ArenaWF s.t.scope.level_args ∧ ArenaWF s.t.scope.wide_masks ∧
+    ArenaWF s.t.scope.nats ∧ ArenaWF s.t.scope.strs ∧
+    ArenaWF s.t.scope.free_bounds ∧
+    ArenaWF s.t.u.levels ∧
+    ArenaWF s.env.names ∧
+    ArenaWF s.env.name_keys := by
   have hs := hp.terms.store.terms.store
   exact ⟨hs.packed, hs.extra, hs.level_args, hs.wide_masks, hs.nats, hs.strs, hs.free_bounds,
     hp.terms.levels.mem, hp.keys.tables.1, hp.keys.tables.2.1⟩
 
-/-- Prefix on `arenaVals` plus `RepPhysFailed` (`InMemoryArenaWF`) on both sides yields the full
+/-- Prefix on `arenaVals` plus `RepPhysFailed` (`ArenaWF`) on both sides yields the full
 `ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and cell extension on every arena).
 Proof idea: `arenaCell_eq_vals` (`EnvTransaction.lean:49`) on each arena. -/
 theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
@@ -212,7 +212,7 @@ theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 →
 
 /-- `TermNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
-    (hw₀ : InMemoryArenaWF e₀.names) (hw : InMemoryArenaWF e.names)
+    (hw₀ : ArenaWF e₀.names) (hw : ArenaWF e.names)
     (hn : TermNamesIn t e₀.names) (hpre : NamesPrefix e₀ e) :
     TermNamesIn t e.names := by
   have hle := arenaLen_le_of_prefix_ph hw₀ hw hpre.1
@@ -224,7 +224,7 @@ theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
 
 /-- `EnvNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem envNamesIn_mono_names {rows : U32 → Option env.Decl} {e₀ e : env.Environment}
-    (hw₀ : InMemoryArenaWF e₀.names) (hw : InMemoryArenaWF e.names)
+    (hw₀ : ArenaWF e₀.names) (hw : ArenaWF e.names)
     (hn : EnvNamesIn rows (arenaLen e₀.names)) (hpre : NamesPrefix e₀ e) :
     EnvNamesIn rows (arenaLen e.names) := by
   have hle := arenaLen_le_of_prefix_ph hw₀ hw hpre.1
@@ -243,7 +243,7 @@ theorem envNamesIn_mono_names {rows : U32 → Option env.Decl} {e₀ e : env.Env
 /-- `EnvHandlesIn` is preserved when `t` grows (`TermsPrefix`). -/
 theorem envHandlesIn_mono_terms {t₀ t : term.Terms} {rows : U32 → Option env.Decl}
     (hs₀ : TermStoreWF t₀.scope) (hs : TermStoreWF t.scope)
-    (hl₀ : InMemoryArenaWF t₀.u.levels) (hl : InMemoryArenaWF t.u.levels)
+    (hl₀ : ArenaWF t₀.u.levels) (hl : ArenaWF t.u.levels)
     (hh : EnvHandlesIn t₀ rows) (hpre : TermsPrefix t₀ t) :
     EnvHandlesIn t rows := by
   have hle : termLen t₀.scope ≤ termLen t.scope := arenaLen_le_of_prefix_ph hs₀.packed hs.packed hpre.packed
@@ -466,7 +466,7 @@ private theorem prefix_of_extends_ph {α : Type} [Leap.EndStatement.ArenaRecord 
 
 private theorem termsPrefix_of_extend_ph {t t' : term.Terms} (hw : TermStoreWF t.scope)
     (hw' : TermStoreWF t'.scope) (hx : TermArenasExtend t.scope t'.scope)
-    (hl : InMemoryArenaWF t.u.levels) (hl' : InMemoryArenaWF t'.u.levels)
+    (hl : ArenaWF t.u.levels) (hl' : ArenaWF t'.u.levels)
     (hlx : ArenaExtends t.u.levels t'.u.levels) : TermsPrefix t t' :=
   ⟨prefix_of_extends_ph hw.packed hw'.packed hx.packed, prefix_of_extends_ph hw.extra hw'.extra hx.extra,
     prefix_of_extends_ph hw.level_args hw'.level_args hx.level_args,
@@ -604,18 +604,18 @@ theorem ArenaSame.len {α : Type} {a b : verified_arena.Arena α} (h : ArenaSame
     arenaLen b = arenaLen a := by
   simp only [arenaLen, h.base, h.tail]
 
-theorem ArenaSame.wf {α : Type} {a b : verified_arena.Arena α} (h : ArenaSame a b)
-    (hw : InMemoryArenaWF a) : InMemoryArenaWF b :=
+theorem ArenaSame.wf {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaSame a b)
+    (hw : ArenaWF a) : ArenaWF b :=
   ⟨by rw [h.base]; exact hw.unpacked, by rw [h.base]; exact hw.baseLen, by rw [h.len]; exact hw.bounded⟩
 
-theorem ArenaSame.vals {α : Type} {a b : verified_arena.Arena α} (h : ArenaSame a b) :
+theorem ArenaSame.vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaSame a b) :
     arenaVals b = arenaVals a := by
   simp only [arenaVals, h.base, h.tail]
 
 /-- Two arenas read the same: the second is in memory whenever the first is, with the same cells and
 length. Freezing moves an arena's tail into its base and keeps its reads. -/
 structure ArenaReads {α : Type} [ArenaRecord α] (a b : verified_arena.Arena α) : Prop where
-  wf : InMemoryArenaWF a → InMemoryArenaWF b
+  wf : ArenaWF a → ArenaWF b
   cell : arenaCell b = arenaCell a
   len : arenaLen b = arenaLen a
 
@@ -624,14 +624,14 @@ theorem ArenaSame.reads {α : Type} [ArenaRecord α] {a b : verified_arena.Arena
   ⟨h.wf, h.cell, h.len⟩
 
 theorem ArenaReads.vals {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaReads a b)
-    (hw : InMemoryArenaWF a) : arenaVals b = arenaVals a :=
+    (hw : ArenaWF a) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun k => by
     have h1 : arenaCell b k = (arenaVals b)[k]? := arenaCell_eq_append (h.wf hw) k
     have h2 : arenaCell a k = (arenaVals a)[k]? := arenaCell_eq_append hw k
     rw [← h1, ← h2, h.cell]
 
 private theorem ArenaReads.index {α : Type} [ArenaRecord α] {r : storage.PageRecord α}
-    {a b : verified_arena.Arena α} (h : ArenaReads a b) (hw : InMemoryArenaWF a) (i : Usize) :
+    {a b : verified_arena.Arena α} (h : ArenaReads a b) (hw : ArenaWF a) (i : Usize) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r b i =
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r a i := by
   have hv := h.vals hw
@@ -646,7 +646,7 @@ private theorem ArenaReads.index {α : Type} [ArenaRecord α] {r : storage.PageR
   rw [hv]
 
 private theorem ArenaReads.arenaLenCall {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
-    (h : ArenaReads a b) (hw : InMemoryArenaWF a) :
+    (h : ArenaReads a b) (hw : ArenaWF a) :
     verified_arena.Arena.len b = verified_arena.Arena.len a := by
   have hex : ∀ x : verified_arena.Arena α, ∃ n, verified_arena.Arena.len x = .ok n := fun x => by
     unfold verified_arena.Arena.len
@@ -661,7 +661,7 @@ private theorem ArenaReads.arenaLenCall {α : Type} [ArenaRecord α] {a b : veri
 /-- `Arena::freeze` keeps an in-memory arena's reads. Its `Arc::get_mut` (through
 `verified_exclusive::arc_exclusive_mut`) is discharged by `Layered.Check.arcGetMutLaw`. -/
 private theorem arena_freeze_reads {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {b : Bool}
-    (hw : InMemoryArenaWF a) (h : verified_arena.Arena.freeze a = .ok (b, a')) : ArenaReads a a' := by
+    (hw : ArenaWF a) (h : verified_arena.Arena.freeze a = .ok (b, a')) : ArenaReads a a' := by
   obtain ⟨hw', hl', -, hc'⟩ := arena_freeze_spec hw (fun x o back hg => arcGetMutLaw.base x o back hg) h
   exact ⟨fun _ => hw', funext hc', hl'⟩
 
@@ -712,7 +712,7 @@ theorem TermStoreSame.wf {s s' : scope_backend.Storage} (h : TermStoreSame s s')
     by rw [h.wide_masks.len]; exact a13⟩
 
 private theorem lookup_loop_same {s s' : scope_backend.Storage}
-    (hs : ArenaReads s.free_bounds s'.free_bounds) (hw : InMemoryArenaWF s.free_bounds) (e : U32) :
+    (hs : ArenaReads s.free_bounds s'.free_bounds) (hw : ArenaWF s.free_bounds) (e : U32) :
     ∀ (lo len : Usize) (r : _root_.Sum U32 Unit),
       scope_backend.Storage.free_bound_lookup_base_loop s e lo len = .ok r →
         lookupLoopOn s' e lo len = .ok r := by
@@ -750,7 +750,7 @@ private theorem lookup_loop_same {s s' : scope_backend.Storage}
     exact h
 
 theorem TermStoreSame.freeSlow {s s' : scope_backend.Storage} (h : TermStoreSame s s')
-    (hw : InMemoryArenaWF s.free_bounds) {e f : U32}
+    (hw : ArenaWF s.free_bounds) {e f : U32}
     (hf : scope_backend.Storage.free_slow s e = .ok f) : scope_backend.Storage.free_slow s' e = .ok f := by
   rw [free_slow_eq] at hf ⊢
   have htb : tailBound s' e.val = tailBound s e.val := by
@@ -1392,7 +1392,7 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
 /-- Truncating an in-memory arena to the length of an earlier prefix reads that prefix again. The
 truncation's `Arc::get_mut` is discharged by `Layered.Check.arcGetMutLaw`. -/
 private theorem arena_truncate_reads {α : Type} [ArenaRecord α] {a0 a a' : verified_arena.Arena α} {n : Usize}
-    (hw0 : InMemoryArenaWF a0) (hw : InMemoryArenaWF a) (hpre : arenaVals a0 <+: arenaVals a)
+    (hw0 : ArenaWF a0) (hw : ArenaWF a) (hpre : arenaVals a0 <+: arenaVals a)
     (hn : n.val = arenaLen a0) (h : verified_arena.Arena.truncate a n = .ok (true, a')) :
     ArenaReads a0 a' := by
   obtain ⟨hw', hv⟩ := arena_truncate_vals arcGetMutLaw.base hw h
@@ -1404,7 +1404,7 @@ private theorem arena_truncate_reads {α : Type} [ArenaRecord α] {a0 a a' : ver
 
 /-- Draining an in-memory arena from the length of an earlier prefix reads that prefix again. -/
 private theorem arena_drain_reads {α : Type} [ArenaRecord α] {a0 a a' : verified_arena.Arena α} {n : Usize}
-    {rem : alloc.vec.Vec α} (hw0 : InMemoryArenaWF a0) (hw : InMemoryArenaWF a)
+    {rem : alloc.vec.Vec α} (hw0 : ArenaWF a0) (hw : ArenaWF a)
     (hpre : arenaVals a0 <+: arenaVals a) (hn : n.val = arenaLen a0)
     (h : verified_arena.Arena.drain_from a n = .ok (some rem, a')) : ArenaReads a0 a' := by
   obtain ⟨hw', hv⟩ := arena_drain_vals hw h
@@ -1416,8 +1416,8 @@ private theorem arena_drain_reads {α : Type} [ArenaRecord α] {a0 a a' : verifi
 
 /-- A successful truncation keeps exactly the cells below `n`. -/
 private theorem truncate_cells {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
-    (hw : InMemoryArenaWF a) (h : verified_arena.Arena.truncate a n = .ok (true, a')) :
-    InMemoryArenaWF a' ∧ ∀ i x, arenaCell a' i = some x ↔ i < n.val ∧ arenaCell a i = some x := by
+    (hw : ArenaWF a) (h : verified_arena.Arena.truncate a n = .ok (true, a')) :
+    ArenaWF a' ∧ ∀ i x, arenaCell a' i = some x ↔ i < n.val ∧ arenaCell a i = some x := by
   obtain ⟨hw', hv⟩ := arena_truncate_vals arcGetMutLaw.base hw h
   refine ⟨hw', fun i x => ?_⟩
   rw [arenaCell_eq_vals hw', arenaCell_eq_vals hw, hv, List.getElem?_take]

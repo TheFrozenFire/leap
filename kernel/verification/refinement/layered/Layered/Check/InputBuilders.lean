@@ -22,7 +22,7 @@ namespace Layered.Check
 /-! ### 1. `parse.Input.new` Entry-Point Soundness -/
 
 theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.Univ}
-    (hlw : LevelArenaWF a) (hwf' : InMemoryArenaWF a')
+    (hlw : LevelArenaWF a) (hwf' : ArenaWF a')
     (hcells : ∀ k, arenaCell a' k = arenaCell a k) :
     LevelArenaWF a' :=
   { mem := hwf'
@@ -52,7 +52,7 @@ theorem envOK_live_of_nameTablesOK {t : term.Terms} {ev : env.Environment}
 private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
     (hnt : NameTablesOK ev)
     (hm : ev'.name_map = ev.name_map) (hi : ev'.name_intern = ev.name_intern)
-    (hwn' : InMemoryArenaWF ev'.names) (hwk' : InMemoryArenaWF ev'.name_keys)
+    (hwn' : ArenaWF ev'.names) (hwk' : ArenaWF ev'.name_keys)
     (hln' : arenaLen ev'.names = arenaLen ev.names)
     (hlk' : arenaLen ev'.name_keys = arenaLen ev.name_keys)
     (hcn' : ∀ k, arenaCell ev'.names k = arenaCell ev.names k)
@@ -63,7 +63,7 @@ private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
 theorem flushNameTablesOK_of_cells_eq {ev ev' : env.Environment}
     (hnt : FlushNameTablesOK ev)
     (hm : ev'.name_map = ev.name_map)
-    (hwn' : InMemoryArenaWF ev'.names) (hwk' : InMemoryArenaWF ev'.name_keys)
+    (hwn' : ArenaWF ev'.names) (hwk' : ArenaWF ev'.name_keys)
     (hln' : arenaLen ev'.names = arenaLen ev.names)
     (hlk' : arenaLen ev'.name_keys = arenaLen ev.name_keys)
     (hcn' : ∀ k, arenaCell ev'.names k = arenaCell ev.names k)
@@ -76,7 +76,7 @@ theorem envOK_of_cells_eq {t t' : term.Terms} {ev ev' : env.Environment}
     (hE : EnvOK t ev ctx rows)
     (hdecls : ev'.decls = ev.decls) (hnm : ev'.name_map = ev.name_map)
     (hcc : ev'.checking_cache = ev.checking_cache)
-    (hwn' : InMemoryArenaWF ev'.names)
+    (hwn' : ArenaWF ev'.names)
     (hln' : arenaLen ev'.names = arenaLen ev.names)
     (hcnE' : ∀ k, arenaCell ev'.names k = arenaCell ev.names k)
     (hcnT' : ∀ k, termCell t'.scope k = termCell t.scope k)
@@ -207,14 +207,14 @@ theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
 
 private theorem arena_default_wf_local {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
-    InMemoryArenaWF a ∧ arenaLen a = 0 ∧ (∀ k, arenaCell a k = none) := by
+    ArenaWF a ∧ arenaLen a = 0 ∧ (∀ k, arenaCell a k = none) := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.new, bind_ok] at h
   cases Result.ok_injective h
   unfold storage.Base.new at hb
   cases Result.ok_injective hb
-  have hwf : InMemoryArenaWF
+  have hwf : ArenaWF
       { base := { flat := none, values := alloc.vec.Vec.new α, len := 0#usize },
         tail := alloc.vec.Vec.new α, «private» := false, leases := 0#usize } :=
     ⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩
@@ -399,7 +399,7 @@ theorem input_node_sound {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U3
 
 /-! ### 3. Arena Freeze / Fork / Rewind, Snapshot Framing, and `submit_jobs` / `submit` / `flush` -/
 
-/-- `verified_arena.Arena.freeze` preserves `InMemoryArenaWF`, `arenaLen`, and every `arenaCell`,
+/-- `verified_arena.Arena.freeze` preserves `ArenaWF`, `arenaLen`, and every `arenaCell`,
 and leaves `tail.val = []` (delegates directly to `Leap.Refinement.Terms.arena_freeze_spec` under
 the standard `Arc.get_mut` contract). -/
 theorem arena_freeze_ok {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}

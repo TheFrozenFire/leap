@@ -259,7 +259,7 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `InMemoryArenaWF` /
+/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `ArenaWF` /
 `base.flat = none`) inside `RepPacked`: `names` and `name_keys` have equal length with root `0`,
 all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
 through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
@@ -279,7 +279,7 @@ structure PackedNameKeysOK (ev : env.Environment) : Prop where
     lookupStrU32 ev.name_map nm = .ok (some idx) →
     idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
 
-/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `InMemoryArenaWF` /
+/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `ArenaWF` /
 `base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
 every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
 `t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
@@ -400,7 +400,7 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
     (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
 
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `InMemoryArenaWF` /
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `ArenaWF` /
 `base.flat = none` restriction), covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
 image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/

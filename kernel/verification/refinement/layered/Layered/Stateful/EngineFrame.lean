@@ -782,7 +782,7 @@ theorem storePhysOK_default {st : nbe.Store}
   exact storePhysOK_fresh (store_default_spec hcall).1.vals (store_default_levels_spec hcall).2
     (store_default_spec hcall).1.locals
 
-private theorem arenaLen_le_of_prefix_ef {α : Type} {a b : verified_arena.Arena α}
+private theorem arenaLen_le_of_prefix_ef {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
     (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
     arenaLen a ≤ arenaLen b := by
@@ -801,7 +801,7 @@ theorem storeTermsIn_mono {st : nbe.Store} {t₀ t : term.Terms}
 /-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
     (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
-    (hnw₀ : InMemoryArenaWF e₀.names) (hnw : InMemoryArenaWF e.names)
+    (hnw₀ : ArenaWF e₀.names) (hnw : ArenaWF e.names)
     (hs : StorePhysOK st t₀.scope e₀.names)
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
     StorePhysOK st t.scope e.names := by

@@ -51,7 +51,7 @@ private theorem usize_sub_val (i n : Usize) (hi : n.val ≤ i.val) :
   exact Nat.mod_eq_of_lt (by omega)
 
 private theorem cell_of_lt {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+    (hw : ArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
   rw [arenaCell_eq_append hw]
   have hlt : i < (a.base.values.val ++ a.tail.val).length := by
     simp only [arenaLen, hw.baseLen] at hi
@@ -59,7 +59,7 @@ private theorem cell_of_lt {α : Type} [ArenaRecord α] {a : verified_arena.Aren
   exact ⟨_, List.getElem?_eq_getElem hlt⟩
 
 /-- Entries sorted strictly by handle, all below `B`, number at most `B`. -/
-theorem bounds_len_le {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem bounds_len_le {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b)
     {B : Nat} (hB : ∀ i a, arenaCell s.free_bounds i = some a → boundId a < B) :
@@ -86,9 +86,9 @@ bound is appended to the base table as `[handle, bound]`, in increasing handle o
 theorem flush_loop_spec (start stop : Usize) :
     ∀ (s : scope_backend.Storage) (j : Usize) (s' : scope_backend.Storage),
       scope_backend.Storage.flush_free_tail_loop s start stop j = ok s' →
-      InMemoryArenaWF s.free_bounds → start.val ≤ j.val → stop.val ≤ U32.max →
+      ArenaWF s.free_bounds → start.val ≤ j.val → stop.val ≤ U32.max →
       arenaLen s.free_bounds ≤ j.val →
-      (∃ fb, s' = { s with free_bounds := fb }) ∧ InMemoryArenaWF s'.free_bounds ∧
+      (∃ fb, s' = { s with free_bounds := fb }) ∧ ArenaWF s'.free_bounds ∧
       ArenaExtends s.free_bounds s'.free_bounds ∧
       (∀ (i : Nat) a, arenaLen s.free_bounds ≤ i → arenaCell s'.free_bounds i = some a →
         j.val ≤ boundId a ∧ boundId a < stop.val ∧
@@ -119,7 +119,7 @@ theorem flush_loop_spec (start stop : Usize) :
       exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by simp; omega)
     -- the step: either nothing, or the entry for `j` at the end of the table
     have hstep : (a = s.free_bounds ∧ inlineFree pn ≠ scope_backend.FREE_SAT) ∨
-        (inlineFree pn = scope_backend.FREE_SAT ∧ InMemoryArenaWF a ∧ ArenaExtends s.free_bounds a ∧
+        (inlineFree pn = scope_backend.FREE_SAT ∧ ArenaWF a ∧ ArenaExtends s.free_bounds a ∧
           arenaLen a = arenaLen s.free_bounds + 1 ∧
           ∃ e, arenaCell a (arenaLen s.free_bounds) = some e ∧ boundId e = j.val ∧
             s.free_tail.val[j.val - start.val]? = some (e.val.getD 1 0#u32)) := by
@@ -143,7 +143,7 @@ theorem flush_loop_spec (start stop : Usize) :
       · rename_i hsat
         cases Result.ok_injective ha
         exact .inl ⟨rfl, hsat⟩
-    have hwa : InMemoryArenaWF a := by
+    have hwa : ArenaWF a := by
       rcases hstep with ⟨rfl, -⟩ | ⟨-, hw', -⟩ <;> assumption
     have hlena : arenaLen a ≤ j.val + 1 := by
       rcases hstep with ⟨rfl, -⟩ | ⟨-, -, -, hl, -⟩ <;> omega
@@ -207,7 +207,7 @@ private theorem usize_min_val_fl (x y : Usize) :
 
 /-- With the base table sorted by handle, the base lookup for a handle the table holds answers that
 entry's bound. -/
-theorem lookup_base_complete {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem lookup_base_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b)
     {e : U32} {k : Nat} {a} (hk : arenaCell s.free_bounds k = some a) (hid : boundId a = e.val) :

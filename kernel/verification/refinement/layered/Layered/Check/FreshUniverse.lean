@@ -298,7 +298,7 @@ theorem universeText_chars {s : String} (h : UniverseText s) :
 
 /-- `fresh_universe`'s loop (`inductive.rs:1396-1400`) returns a tried text that is none of the
 parameters' names. -/
-theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) (hwf : InMemoryArenaWF ev.names) :
+theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) (hwf : ArenaWF ev.names) :
     ∀ (s : String) (idx : U64) (out : String), inductive.fresh_universe_loop ps ev s idx = Result.ok out →
       UniverseText s → UniverseText out ∧
         ∀ p ∈ ps.val, ∃ a, arenaCell ev.names p.val = some a ∧ ∀ enc, StdModel.strOfString out = Result.ok enc → a ≠ enc := by

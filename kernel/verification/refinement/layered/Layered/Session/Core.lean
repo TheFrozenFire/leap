@@ -102,8 +102,8 @@ theorem declaration_identity_idle {inp : parse.Input} {k : Nat} (hv : ViewsIdle 
 theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : InputCellsLe a b)
     (hva : ViewsIdle a ka) (hvb : ViewsIdle b kb)
     (hNa : TermStoreWF a.t.scope) (hNb : TermStoreWF b.t.scope)
-    (hLa : InMemoryArenaWF a.t.u.levels) (hLb : InMemoryArenaWF b.t.u.levels)
-    (hKa : InMemoryArenaWF a.env.name_keys) (hKb : InMemoryArenaWF b.env.name_keys) : FingerprintsAgree a b := by
+    (hLa : ArenaWF a.t.u.levels) (hLb : ArenaWF b.t.u.levels)
+    (hKa : ArenaWF a.env.name_keys) (hKb : ArenaWF b.env.name_keys) : FingerprintsAgree a b := by
   sorry
 
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
@@ -121,7 +121,7 @@ structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Na
 theorem InputCore.fingerprintsTo {a b : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
     (hc : InputCore a rows k) (hcl : InputCellsLe a b) (hfp : b.fingerprints = a.fingerprints)
     (hvb : ViewsIdle b k') (hsb : StoreOK b.t.u.levels b.t.scope) (hlb : LevelArenaWF b.t.u.levels)
-    (hkb : InMemoryArenaWF b.env.name_keys) : FingerprintsValidFor b b.fingerprints := by
+    (hkb : ArenaWF b.env.name_keys) : FingerprintsValidFor b b.fingerprints := by
   sorry
 
 /-- A call that leaves the environment, terms, views, root flag and fingerprint caches alone keeps the core. -/

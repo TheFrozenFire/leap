@@ -66,7 +66,7 @@ theorem smallvec_with_capacity_val {n : Usize} {v : smallvec.SmallVec (Array U32
   · exact absurd h fail_not_ok
 
 theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls : List U32}
-    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hw : ArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
     (hlen : ls.length = len.val)
     (hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j]) :
     ∀ (k : Nat) (out res : smallvec.SmallVec (Array U32 4#usize) U32) (i : Usize),
@@ -108,7 +108,7 @@ theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls :
 
 theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.PackedNode}
     {ls : List U32} {sv : smallvec.SmallVec (Array U32 4#usize) U32}
-    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hw : ArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
     (hcl : constLevels s p = some ls)
     (h : scope_backend.Storage.const_universe_args_from_packed s p = Result.ok sv) : sv.data.val = ls := by
   unfold scope_backend.Storage.const_universe_args_from_packed at h

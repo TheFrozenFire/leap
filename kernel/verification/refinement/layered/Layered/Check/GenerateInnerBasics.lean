@@ -108,8 +108,8 @@ theorem computationRulesFrame : ComputationRulesFrame := by
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
-    (hn : TermArenasExtend t.scope t'.scope) (hlw : InMemoryArenaWF t.u.levels)
-    (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
+    (hn : TermArenasExtend t.scope t'.scope) (hlw : ArenaWF t.u.levels)
+    (hlw' : ArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
     RowOK t' ev' d := by
   sorry
 

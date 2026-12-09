@@ -138,7 +138,7 @@ theorem polymorphic_eq (p : scope_backend.PackedNode) :
   simp only [flag_poly_eq, lift, bind_ok]
 
 theorem tryGet_of_arenaCell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize}
-    {v : α} (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some v) :
+    {v : α} (hw : ArenaWF a) (h : arenaCell a i.val = some v) :
     verified_arena.Arena.try_get ArenaRecord.record a i = ok (some v) := by
   rw [arena_try_get_eq_append _ i hw, ← arenaCell_eq_append hw, h]
 
@@ -173,7 +173,7 @@ structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backen
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
 theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scope_backend.PackedNode}
-    (hw : InMemoryArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
+    (hw : ArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
     (hsat : ¬ inlineFree p < scope_backend.FREE_SAT) :
     (do
       let o ← scope_backend.Storage.free_bound_lookup s e
@@ -199,7 +199,7 @@ theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scop
 /-- `Storage::meta_slow` reads exact metadata from a cell whose fields encode it. -/
 theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hw : InMemoryArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
+    (hw : ArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
     (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.meta_slow s e p = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_slow at h
@@ -270,7 +270,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
 /-- `Storage::meta_at` reads exact metadata from a cell whose fields encode it. -/
 theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hm : CellMetaOK L s e p raw) (hw : InMemoryArenaWF s.packed)
+    (hm : CellMetaOK L s e p raw) (hw : ArenaWF s.packed)
     (hc : arenaCell s.packed e.val = some p) (h : scope_backend.Storage.meta_at s e = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_at at h
@@ -776,7 +776,7 @@ packed fields encode exact metadata for its decoding (`CellMetaOK`), every node 
 of `L`, the free-bound tail starts at a handle of the store, and the free-bound tables are well formed
 (`FreeBoundsOK`). -/
 structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
-  levelsWF : InMemoryArenaWF L
+  levelsWF : ArenaWF L
   store : TermStoreWF s
   decodes : ∀ e : U32, e.val < termLen s → ∃ raw, RawTermDenotes (termCell s) e raw
   cells : ∀ (e : U32) (p : scope_backend.PackedNode) (raw : RawTerm), arenaCell s.packed e.val = some p →
@@ -909,7 +909,7 @@ theorem lookup_loop_found {s : scope_backend.Storage} (e : U32) :
 
 /-- Reading a cell through `Index::index` answers the cell's value. -/
 theorem arena_index_of_cell {α : Type} [ArenaRecord α] {r : storage.PageRecord α}
-    {a : verified_arena.Arena α} {i : Usize} {x : α} (hw : InMemoryArenaWF a)
+    {a : verified_arena.Arena α} {i : Usize} {x : α} (hw : ArenaWF a)
     (h : arenaCell a i.val = some x) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r a i = ok x := by
   have ht := arena_try_get_eq_append r i hw
@@ -932,7 +932,7 @@ private theorem pair_index {a : Std.Array U32 2#usize} {i : Usize} (hi : i.val <
 
 /-- With the base table sorted by handle, the base lookup for a handle the table holds answers
 that entry's bound. -/
-theorem lookup_loop_complete {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) (a b : Array U32 2#usize), i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b)
     {e : U32} {k : Nat} {a : Array U32 2#usize} (hk : arenaCell s.free_bounds k = some a)

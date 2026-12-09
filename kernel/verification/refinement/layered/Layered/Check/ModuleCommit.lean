@@ -127,10 +127,10 @@ theorem begin_env_rows (arc : ArcGetMutLaw)
 /-- The checkpoint begins journals and freezes arenas without changing any
 environment lookup. -/
 theorem begin_env_agrees (arc : ArcGetMutLaw) {before after : env.Environment} {nameMark : Usize}
-    (displays : Leap.Refinement.Terms.InMemoryArenaWF before.names) (keys : Leap.Refinement.Terms.InMemoryArenaWF before.name_keys)
+    (displays : Leap.Refinement.Terms.ArenaWF before.names) (keys : Leap.Refinement.Terms.ArenaWF before.name_keys)
     (call : env.Environment.begin_transaction before = Result.ok (.Ok nameMark, after)) :
-    EnvAgrees after before ∧ Leap.Refinement.Terms.InMemoryArenaWF after.names ∧
-      Leap.Refinement.Terms.InMemoryArenaWF after.name_keys := by
+    EnvAgrees after before ∧ Leap.Refinement.Terms.ArenaWF after.names ∧
+      Leap.Refinement.Terms.ArenaWF after.name_keys := by
   obtain ⟨decls, nameMap, intern, _, freezeDisplays, freezeKeys⟩ := begin_env_fields arc call
   obtain ⟨displaysWF, displayVals⟩ := arena_freeze_vals arc displays freezeDisplays
   obtain ⟨keysWF, keyVals⟩ := arena_freeze_vals arc keys freezeKeys
