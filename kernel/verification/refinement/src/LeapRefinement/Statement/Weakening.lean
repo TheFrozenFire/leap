@@ -556,6 +556,21 @@ theorem TypedReads.map_nil {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Role
     TypedReads E₁ ρ₁ ps .nil t (r.map ext.sigs) (T.map ext.sigs) := by
   exact TypedReads.map hext hwf hnd (Ξ := .nil) Tele.Forall.nil h
 
+theorem roles_head_eq_toModel {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ : Nat}
+    (n : Name) (us : List (Level ℓ)) :
+    ρ.head n us = ρ.toModel.head n us := by
+  have hden : ∀ rc, ρ.denote rc us = ρ.toModel.denote rc us := fun rc => by cases rc <;> rfl
+  simp only [Roles.head, Model.Roles.head, Option.bind_eq_bind]
+  change (ρ.coord n >>= fun rc => ρ.denote rc us) =
+    (ρ.coord n >>= fun rc => ρ.toModel.denote rc us)
+  cases ρ.coord n <;> simp [hden]
+
+theorem EnvExtends.toModel {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
+    {ρ₁ : Roles E₁} (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) :
+    ∃ ext : Env.Prefix E₀ E₁, Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext := by
+  obtain ⟨ext, hs, hc, hd⟩ := hext
+  exact ⟨ext, ⟨hs, hc, hd⟩⟩
+
 /-- `Declared` is preserved under `EnvExtends` into a well-formed target environment.
 Proof idea: transport `TypedReads` via `TypedReads.map_nil`, `ρ.head` via `Model.Roles.head_map`
 and `roles_head_eq_model`, and typing/conversion judgments via `HasType.map` / `Defeq.map`. -/
@@ -564,7 +579,18 @@ theorem Declared.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀
     {s : Signature} {val : Option (Term × Bool)} {isThm : Bool}
     (h : Declared E₀ ρ₀ s val isThm) :
     Declared E₁ ρ₁ s val isThm := by
-  sorry
+  obtain ⟨ext, hext'⟩ := hext.toModel
+  obtain ⟨hnd, A, hh, u, hty, hthm, hhead, htyp, hval⟩ := h
+  refine ⟨hnd, A.map ext.sigs, hh.map ext.sigs, u, ?_, hthm, ?_, ?_, ?_⟩
+  · convert TypedReads.map_nil hext' hwf hnd hty using 1
+    simp [Expr.map]
+  · rw [roles_head_eq_toModel] at hhead ⊢
+    exact Model.Roles.head_map hext' hhead
+  · simpa using Defeq.map ext htyp
+  · intro v unf hv
+    obtain ⟨w, hw, hdq⟩ := hval v unf hv
+    exact ⟨w.map ext.sigs, TypedReads.map_nil hext' hwf hnd hw,
+      fun hu => by simpa using Defeq.map ext (hdq hu)⟩
 
 /-- `BlockOK` is preserved under `EnvExtends`.
 Proof idea: map `η` along `ext.sigs`, transport `indDecor` and every `ρ₀.coord` equation via
@@ -573,14 +599,31 @@ theorem BlockOK.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀}
     (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) {np : Nat} {types : List IndDecl}
     (h : BlockOK E₀ ρ₀ np types) :
     BlockOK E₁ ρ₁ np types := by
-  sorry
+  obtain ⟨ext, -, hcoord, hdec⟩ := hext
+  obtain ⟨ι, η, hs, hnp, ⟨d, hd⟩, htypes, hnested⟩ := h
+  refine ⟨ι, η.map ext.sigs, hs, hnp, ⟨d.map ext, hdec η d hd⟩, fun i => ?_,
+    fun t₀ ht₀ a => hcoord _ _ (hnested t₀ ht₀ a)⟩
+  obtain ⟨h1, h2, h3, hc, hctors⟩ := htypes i
+  exact ⟨hcoord _ _ h1, h2, hcoord _ _ h3, hc, fun j => ⟨hcoord _ _ (hctors j).1, (hctors j).2⟩⟩
 
 /-- `KindOK` is preserved under `EnvExtends`.
 Proof idea: cases on `d`; map each `Head` along `ext.sigs`, using `BlockOK.map` on `.inductive`. -/
 theorem KindOK.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
     (hext : EnvExtends E₀ ρ₀ E₁ ρ₁) {d : Decl} (h : KindOK E₀ ρ₀ d) :
     KindOK E₁ ρ₁ d := by
-  sorry
+  obtain ⟨ext, hs, hcoord, hdec⟩ := hext
+  cases d with
+  | «axiom» s u => obtain ⟨η, hη⟩ := h; exact ⟨η.map _, hcoord _ _ hη⟩
+  | definition s v hs' sf => obtain ⟨η, hη⟩ := h; exact ⟨η.map _, hcoord _ _ hη⟩
+  | «theorem» s v => obtain ⟨η, hη⟩ := h; exact ⟨η.map _, hcoord _ _ hη⟩
+  | «opaque» s v u => obtain ⟨η, hη⟩ := h; exact ⟨η.map _, hcoord _ _ hη⟩
+  | quotient s k =>
+    obtain ⟨η, hη⟩ := h
+    refine ⟨η.map ext.sigs, ?_⟩
+    have := hcoord _ _ hη
+    cases k <;> exact this
+  | «inductive» np types => exact BlockOK.map ⟨ext, hs, hcoord, hdec⟩ h
+  | mutualDefs defs sf => trivial
 
 /-- The seed environment `punitEnv` with empty role map realizes the empty declaration list `[]`.
 Proof idea: witness `ρ := ⟨Env.Prefix.refl, fun _ => none, fun _ => none, ..., ...⟩`; all
