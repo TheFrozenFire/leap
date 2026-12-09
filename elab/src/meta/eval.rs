@@ -888,23 +888,6 @@ impl Meta {
         r
     }
 
-    /// Evaluate `e` under `whnf_core` (no delta unfolding) in closures, materializing only the final head-normal form.
-    pub(super) fn eval_whnf_core_to_expr(&mut self, e: Expr) -> R<Expr> {
-        let mark = self.eval_arena.mark();
-        let r = self.eval_loop(Val::closed(e), Spine::new(), Some(e), false)
-            .map(|out| self.quote_val_spine(out.val, &out.spine, out.orig));
-        self.eval_arena.truncate(mark);
-        r
-    }
-
-    /// Extract projection field `i` of `s` in closures, materializing only the surviving field.
-    pub(super) fn eval_project_expr(&mut self, s: Expr, i: u32, unfold: bool, proj_trans: Option<T>) -> R<Option<Expr>> {
-        let mark = self.eval_arena.mark();
-        let r = self.eval_project_val(Val::closed(s), i, unfold, proj_trans)
-            .map(|opt| opt.map(|v| self.quote_val(v)));
-        self.eval_arena.truncate(mark);
-        r
-    }
 
     /// Closure-based `packed_instance_of`: follows class projections without materializing
     /// intermediate unfolded terms unless `target` is actually reached.

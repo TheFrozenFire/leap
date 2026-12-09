@@ -1636,7 +1636,27 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
 /// depth to go back to when it ends (`run_callback_left`).
 pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
     let m = run_continued(rt, env);
-    let r = hand_over(rt, m, roots)?;
+    let n0 = rt.host.sync.versions.len();
+    let r = write_back(rt, m, roots)?;
+    if rt.host.sync.versions.len() == n0 {
+        // When write_back added nothing and the engine is still at the top version's exact save point,
+        // the top version already captures this state — no need to clone its IdSets via `record_now`.
+        let reuse = rt.host.sync.versions.last().and_then(|top| {
+            let same_obj = top.obj.as_ref().is_some_and(|o| o.borrow().addr() == r.borrow().addr());
+            let same_pt = top.point.as_ref().is_some_and(|p| rt.elab().m.at_point(p));
+            (same_obj && same_pt && top.depth == rt.elab().m.mctx_depth() as usize).then_some((top.seq, rt.host.sync.depth))
+        });
+        if let Some((seq, prev_depth)) = reuse {
+            rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
+            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
+        }
+        let c = r.borrow().copy_ctor();
+        drop(r);
+        record_now(rt, c.borrow())?;
+        let (c, depth) = at_engine_depth(rt, c)?;
+        let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
+        return Ok((c, CallbackCheckpoint { depth, seq }));
+    }
     let (r, depth) = at_engine_depth(rt, r)?;
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
