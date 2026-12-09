@@ -196,8 +196,9 @@ import Kernel
 open Aeneas Aeneas.Std Result Kernel Leap.Host
 """
 # Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper,
-# a helper running, branching on or passing on its function argument, a device in the type `Classical.choice` reads,
-# and a specification read back.
+# a helper running, branching on or passing on its function argument, a device in the type `Classical.choice` reads
+# (directly, through a `let`, a wrapper, a local or higher-order function, or a type-valued definition), and a
+# specification read back by projection or eliminator.
 REFUSAL_CONTROLS = {
     "Lift": "def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a\n",
     "Decide": "noncomputable def branch (a : alloc.sync.Arc U32) : Bool :=\n"
@@ -231,6 +232,31 @@ REFUSAL_CONTROLS = {
                  "      Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))) := run call\n"
                  "def viaLocalCall (a : alloc.sync.Arc U32) :=\n"
                  "  @localCall (fun _ => alloc.sync.Arc.get_mut Unit a) (fun c => c ())\n",
+    "DecideTypeDef": "def eqZeroType (n : Nat) : Type := { u : Unit // n = 0 }\n"
+                     "noncomputable def decideTypeDef (a : alloc.sync.Arc U32) : Bool :=\n"
+                     "  @decide (Nonempty (eqZeroType (sizeOf (alloc.sync.Arc.get_mut Unit a)))) (Classical.propDecidable _)\n",
+    "DecideAlias": "def hasElem (α : Type) : Prop := Nonempty α\n"
+                   "noncomputable def decideAlias (a : alloc.sync.Arc U32) : Bool :=\n"
+                   "  @decide (hasElem { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }) (Classical.propDecidable _)\n",
+    "ChoiceLetFn": "noncomputable def choiceLetFn (a : alloc.sync.Arc U32) : Nat :=\n"
+                   "  let k : ∀ (α : Type), Nonempty α → (α → Nat) → Nat := fun _ h f => f (Classical.choice h)\n"
+                   "  k (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))) ⟨Vector.replicate _ ()⟩ (fun v => v.toArray.size)\n",
+    "ChoiceHO": "def hoApply (k : ∀ (α : Type), Nonempty α → (α → Nat) → Nat) (α : Type) (h : Nonempty α)\n"
+                "    (f : α → Nat) : Nat := k α h f\n"
+                "noncomputable def choiceHO (a : alloc.sync.Arc U32) : Nat :=\n"
+                "  hoApply (fun _ h f => f (Classical.choice h)) (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))) ⟨Vector.replicate _ ()⟩\n"
+                "    (fun v => v.toArray.size)\n",
+    "ChoiceOverApp": "noncomputable def getPicker (_ : Unit) : ∀ (α : Type), Nonempty α → (α → Nat) → Nat :=\n"
+                     "  id (fun _ h f => f (Classical.choice h))\n"
+                     "noncomputable def choiceOverApp (a : alloc.sync.Arc U32) : Nat :=\n"
+                     "  getPicker () (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))) ⟨Vector.replicate _ ()⟩ (fun v => v.toArray.size)\n",
+    "ReadBackRec": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
+                   "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
+                   "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
+                   "  ⟨alloc.sync.Arc.get_mut Unit a, fun q => ok ((none, fun _ => a), q), sorry⟩\n"
+                   "noncomputable def readBackRec (a : alloc.sync.Arc U32) :=\n"
+                   "  Equation.casesOn (motive := fun _ => Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)))\n"
+                   "    (specified a) (fun source _ _ => source)\n",
     "ReadBack": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
                 "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
                 "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
@@ -240,21 +266,26 @@ REFUSAL_CONTROLS = {
 
 
 def refusal_premise(output):
-    """The proof-device premise: each generated host module ends with `refuse_in_cores` over every proof device, and
-    the check rejects a core that lifts a source function reaching one (the control)."""
+    """The proof-device premise: each generated host module (the site rules, the body modules and the arm equations)
+    ends with `refuse_in_cores` over every proof device, and the check rejects every control."""
     errors = []
-    for module in ("Generated", "Boundary"):
-        text = (ROOT / "src/LeapRefinement/Host" / f"{module}.lean").read_text()
+    host = ROOT / "src/LeapRefinement/Host"
+    modules = [host / "Generated/Rules.lean", *sorted((host / "Generated/Bodies").glob("*.lean")), host / "Boundary.lean"]
+    if len(modules) < 3:
+        errors.append("no generated body modules under Host/Generated/Bodies")
+    for module in modules:
+        text = module.read_text()
         found = re.findall(r"^refuse_in_cores \[([^\]]*)\] with \[", text, re.M)
         listed = {n.strip() for n in found[0].split(",")} if len(found) == 1 else set()
         if missing := sorted(PROOF_DEVICES - listed):
-            errors.append(f"Host/{module}.lean does not refuse the proof devices {missing}")
+            errors.append(f"{module.relative_to(ROOT)} does not refuse the proof devices {missing}")
     for label, body in REFUSAL_CONTROLS.items():
         control = output / f"RefusalControl{label}.lean"
         control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
         proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        expected = "Leap.Host.Equation.source" if label == "ReadBack" else "alloc.sync.Arc.get_mut"
+        expected = {"ReadBack": "Leap.Host.Equation.source", "ReadBackRec": "Leap.Host.Equation.casesOn"}.get(
+            label, "alloc.sync.Arc.get_mut")
         if proc.returncode != 1 or f"reaches the refused symbol {expected}" not in proc.stdout:
             errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
     return errors
