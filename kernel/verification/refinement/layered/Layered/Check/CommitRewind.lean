@@ -73,7 +73,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     intro k hk
     rw [arenaCell_eq_vals hok.terms.nodesWF, arenaCell_eq_vals hok0.terms.nodesWF,
       List.prefix_iff_eq_take.mp hpre, List.getElem?_take_of_lt (by omega)]
-  have hxs : ArenaExtends s'.nodes t.scope := fun k y hk => by
+  have hxs : TermArenasExtend s'.nodes t.scope := fun k y hk => by
     rw [hcn'] at hk
     exact hx _ _ hk
   have hlenM : n.val ≤ (arenaVals t.scope.«meta»).length := by

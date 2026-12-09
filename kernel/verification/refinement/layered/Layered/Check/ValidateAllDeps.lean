@@ -92,7 +92,7 @@ def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
 extends, marks only nodes below `N`. -/
 theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_backend.Storage}
     (hwf : TermStoreWF self.t.scope) (hwa : TermStoreWF a) (hdc : DepClosed self)
-    (hx : ArenaExtends a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hx : TermArenasExtend a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     MarksBelow self' (termLen a) := by
@@ -116,7 +116,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
         (∀ r ∈ sliceRest iter, ∀ c, ConstReach (termCell input.t.scope) r.rhs c → Declared input c) ∧
-        ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a input.t.scope →
+        ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → TermArenasExtend a input.t.scope →
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
           MarksBelow input (arenaLen a) → MarksBelow inp' (arenaLen a) := by
   partial_induct inductive.validate_all_loop0_loop0
@@ -233,7 +233,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       DepClosed inp →
       (res.2.recording_deps = inp.recording_deps ∧ (inp.recording_deps = false → res.2.dep_graph = inp.dep_graph)) ∧
       DepClosed res.2 ∧
-      (∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
+      (∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → TermArenasExtend a inp.t.scope →
         (∀ n ∈ it.remaining, ∀ d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
           ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
             ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
@@ -291,7 +291,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       (input1.recording_deps = false → p.1.dep_graph = input1.dep_graph) ∧ p.2 = ⟨xs⟩ ∧
       (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
         ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c) ∧
-      ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
+      ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → TermArenasExtend a inp.t.scope →
         (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
         MarksBelow input1 (arenaLen a) → MarksBelow p.1 (arenaLen a) := by
@@ -390,7 +390,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
     (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
-    DepClosed inp' ∧ ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
+    DepClosed inp' ∧ ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → TermArenasExtend a inp.t.scope →
       (∀ n, SetMem used n → ∀ d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →

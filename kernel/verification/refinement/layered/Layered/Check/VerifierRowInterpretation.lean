@@ -61,7 +61,7 @@ section
 variable {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
   {out : scope_backend.Storage}
   (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
-  (growth : ArenaExtends t.scope out) (nodes : L.nodes = Leap.EndStatement.termCell out)
+  (growth : TermArenasExtend t.scope out) (nodes : L.nodes = Leap.EndStatement.termCell out)
 
 include envOK wf growth nodes
 

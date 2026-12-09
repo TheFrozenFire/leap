@@ -216,7 +216,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
       inductive.positive_loop inds params levels earlier c e xs argument names = ok (r, ck') →
       ∀ o, r = .Ok o → c.en.env = ev → c.en.context = cx →
       StoreOK c.en.t.u.levels c.en.t.scope → LevelArenaWF c.en.t.u.levels → InstOK c.en.t →
-      EnvOK c.en.t ev cx rows → ArenaExtends nodes0 c.en.t.scope →
+      EnvOK c.en.t ev cx rows → TermArenasExtend nodes0 c.en.t.scope →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ raw, RawTermDenotes (termCell c.en.t.scope) e raw →
         (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
@@ -278,7 +278,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
     have hgad1 : ck1.gadgets = c.gadgets := by rw [hck1]
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (termCell ck1.en.t.scope) e raw := hr.mono hx1
-    have hx01 : ArenaExtends nodes0 ck1.en.t.scope := hx0.trans hx1
+    have hx01 : TermArenasExtend nodes0 ck1.en.t.scope := hx0.trans hx1
     have hq1 : QuotePost rows G Δ c.en ck1.en G ∧ ck1.en.«meta».val = [] := by
       obtain ⟨hi, hoo, hX⟩ := hinv.term_step hF ho (t' := ck1.en.t) (lv := c.en.locals)
         (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
