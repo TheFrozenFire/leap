@@ -945,14 +945,6 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
         match v.val.reverse with
         | [] => o = none ∧ v'.val = []
         | last :: initRev => o = some last ∧ v'.val = initRev.reverse)
-  /-- Assumes `Arc::get_mut` preserves content-equivalent copy-on-write writeback (non-pruning:
-  both `some` and `none` branches remain possible). -/
-  arcCowLaw :
-    ∀ {T : Type} (a : alloc.sync.Arc T),
-      ∀ o back, _root_.alloc.sync.Arc.get_mut alloc.alloc.Global a = Result.ok (o, back) →
-        match o with
-        | some x => x = a ∧ ∀ y, back (some y) = y
-        | none => back none = a
   /-- Assumes the build targets a 64-bit platform. -/
   platform64 : System.Platform.numBits = 64
   /-- Assumes `core::mem::size_of::<T>()` returns, for every `T`: in Rust it is a compile-time constant. -/
