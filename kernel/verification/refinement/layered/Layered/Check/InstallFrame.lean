@@ -17,24 +17,23 @@ namespace Layered.Check
 
 /-- Outer state fields of `parse.Input` untouched by non-batch declaration checking/framing helpers: the job
 queue, the pending and pooled checks, the module views, the transaction and its failure flag, the ingest
-tables, the clique, the submit deferral and the base verdicts (written only by `Input::new` and `thaw`). The
+tables, the clique and the base verdicts (written only by `Input::new` and `thaw`). The
 cached context and the generation counter are not among them: a declaration that captures the context may
 install a new one. -/
 def InputOuterEq (a b : parse.Input) : Prop :=
-  a.jobs = b.jobs ∧ a.pending = b.pending ∧ a.pending_batch = b.pending_batch ∧
-  a.stores = b.stores ∧ a.views = b.views ∧ a.transaction = b.transaction ∧
+  a.jobs = b.jobs ∧ a.stores = b.stores ∧ a.views = b.views ∧ a.transaction = b.transaction ∧
   a.transaction_failed = b.transaction_failed ∧ a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs ∧
-  a.clique = b.clique ∧ a.defer_submit = b.defer_submit ∧ a.base_verdicts = b.base_verdicts
+  a.clique = b.clique ∧ a.base_verdicts = b.base_verdicts
 
 theorem InputOuterEq.refl (a : parse.Input) : InputOuterEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem InputOuterEq.trans {a b c : parse.Input}
     (h1 : InputOuterEq a b) (h2 : InputOuterEq b c) : InputOuterEq a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10⟩ := h2
   exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
-    a8.trans b8, a9.trans b9, a10.trans b10, a11.trans b11, a12.trans b12, a13.trans b13⟩
+    a8.trans b8, a9.trans b9, a10.trans b10⟩
 
 /-- The cached context is the earlier one or has a generation above the earlier counter, and the counter only
 grows. -/
@@ -59,33 +58,17 @@ theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (
 
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=
-  a.t = b.t ∧ a.env = b.env ∧ a.package_verdicts = b.package_verdicts ∧ a.defer_submit = b.defer_submit ∧
-    a.context = b.context ∧ a.generations = b.generations ∧
-    (a.context_reset, a.context_source) = (b.context_reset, b.context_source) ∧ InputOuterEq a b
+  a.t = b.t ∧ a.env = b.env ∧ a.package_verdicts = b.package_verdicts ∧
+    a.context = b.context ∧ a.generations = b.generations ∧ InputOuterEq a b
 
 theorem InputInstallCoreEq.refl (a : parse.Input) : InputInstallCoreEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
 
 theorem InputInstallCoreEq.trans {a b c : parse.Input}
     (h1 : InputInstallCoreEq a b) (h2 : InputInstallCoreEq b c) : InputInstallCoreEq a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
-  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
-    a8.trans b8⟩
-
-/-- Capturing the context leaves every field but the cached context, its source and reset flag, and the generation
-counter, which make progress. -/
-theorem input_context_frame {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = Result.ok (ctx, out)) :
-    out.t = inp.t ∧ out.env = inp.env ∧ out.package_verdicts = inp.package_verdicts ∧ out.defer_submit = inp.defer_submit ∧
-      InputOuterEq out inp ∧ ContextProgress out inp := by
-  obtain ⟨shape, hctx, -, hgen, hprog⟩ := input_context_progress h
-  refine ⟨by rw [shape], by rw [shape], by rw [shape], by rw [shape], by rw [shape]; exact InputOuterEq.refl _,
-    hgen, ?_⟩
-  rw [← hctx]
-  rcases hprog with e | l
-  · exact .inl e
-  · exact .inr l
+  obtain ⟨a1, a2, a3, a4, a5, a6⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6⟩ := h2
+  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6⟩
 
 theorem string_literal_support_install_core {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

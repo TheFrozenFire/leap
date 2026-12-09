@@ -774,6 +774,31 @@ def ArenaUncachedMatches {T : Type} [Leap.EndStatement.ArenaRecord T] (a : verif
     ∃ v, arenaCell a i = some v ∧
       ∀ iu : Usize, iu.val = i → ArenaUncached Leap.EndStatement.ArenaRecord.record a iu v
 
+/-- A hint-chain read: `Interner::get` on one of the term hints' interners. -/
+noncomputable abbrev hintGet (m : verified_interner.Interner U32 U32) (k : U32) : Result (Option U32) :=
+  verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord m k
+
+/-- The term hints' chains (`heads` from a key to its newest node, `previous` from a node to the next older
+node of its key) are disjoint and run down through nodes of the store: so all chains together visit at most
+`termLen` nodes, each once. Every `previous` key is a node of the store, so a pushed node is never already
+one. -/
+structure HintChainsOK (s : scope_backend.Storage) : Prop where
+  headsIn : ∀ k n, hintGet s.hints.heads k = Result.ok (some n) → n.val < termLen s
+  prevDown : ∀ n p, hintGet s.hints.previous n = Result.ok (some p) → p.val < n.val
+  prevKeysIn : ∀ n p, hintGet s.hints.previous n = Result.ok (some p) → n.val < termLen s
+  prevInj : ∀ n n' p, hintGet s.hints.previous n = Result.ok (some p) →
+    hintGet s.hints.previous n' = Result.ok (some p) → n = n'
+  headNotPrev : ∀ k h n, hintGet s.hints.heads k = Result.ok (some h) →
+    hintGet s.hints.previous n ≠ Result.ok (some h)
+  headsInj : ∀ k k' h, hintGet s.hints.heads k = Result.ok (some h) →
+    hintGet s.hints.heads k' = Result.ok (some h) → k = k'
+  /-- `Interner::entries` lists the heads' keys once each, with the head each key reads to. -/
+  headsListed : ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.heads = Result.ok v →
+    (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, hintGet s.hints.heads e.1 = Result.ok (some e.2)
+
 /-- Flat-aware invariants of the writer's input stores (`RepM` + `Layered.Terms.TermStoreOK` at the
 caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.flat = some _`) tables.
 Keeps only genuine input invariants (`wide_masks < 2 ^ 31`, not the loader's `< 2 ^ 31 - 1` check,
@@ -819,6 +844,7 @@ structure WriterStoreOK (input : parse.Input) : Prop where
   freeUnique : ∀ (i j : Nat) (v : U32),
     i < arenaLen input.t.scope.packed → j < arenaLen input.t.scope.packed →
     termCell input.t.scope i = some (.Free v) → termCell input.t.scope j = some (.Free v) → i = j
+  hintChains : HintChainsOK input.t.scope
 
 /-! ### 4. Bootstrap registry invariants and specification -/
 
