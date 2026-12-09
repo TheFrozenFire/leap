@@ -164,19 +164,18 @@ post-flush refusal leaves `Rep` intact (`k.flushed`); `.Ok res` denotes a term s
 theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    {ps : List Model.Name} {tm : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (he : DenotesTerm s e tm)
     (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
-        ∃ resTm, DenotesTerm s' res resTm ∧
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
           Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
           Rep s' k' g' ctr) ∧
       (∀ err, r = .Err err →
-        Model.Step k (.query (.whnf ps tm n.val)) .err k' ∧
+        (∃ q, Model.Step k (.query q) .err k') ∧
         (k'.failed = false → Rep s' k' g' ctr) ∧
         (k'.failed = true → RepFailed s' k' g' ctr)) := by
   sorry
@@ -185,19 +184,18 @@ theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
 theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    {ps : List Model.Name} {tm : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (he : DenotesTerm s e tm)
     (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
-        ∃ resTm, DenotesTerm s' res resTm ∧
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
           Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
           Rep s' k' g' ctr) ∧
       (∀ err, r = .Err err →
-        Model.Step k (.query (.infer ps tm n.val)) .err k' ∧
+        (∃ q, Model.Step k (.query q) .err k') ∧
         (k'.failed = false → Rep s' k' g' ctr) ∧
         (k'.failed = true → RepFailed s' k' g' ctr)) := by
   sorry
@@ -206,42 +204,51 @@ theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
 theorem is_def_eq_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    {ps : List Model.Name} {ta tb : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (ha : DenotesTerm s a ta) (hb : DenotesTerm s b tb)
     (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ eq, r = .Ok eq →
-        Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
-        Rep s' k' g' ctr) ∧
+        ∃ ps ta tb,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
+          Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
+          Rep s' k' g' ctr) ∧
       (∀ err, r = .Err err →
-        Model.Step k (.query (.defEq ps ta tb n.val)) .err k' ∧
+        (∃ q, Model.Step k (.query q) .err k') ∧
         (k'.failed = false → Rep s' k' g' ctr) ∧
         (k'.failed = true → RepFailed s' k' g' ctr)) := by
   sorry
 
-/-! ### Read-only inspections (`get_decl`, `get_level`, `get_node`) -/
+/-! ### Read-only inspections (`get_decl`, `name_key`, `get_level`, `get_node`) -/
 
-/-- `get_decl` on an unpoisoned input (`Rep`) returns a row denoting an entry in `allRows k.entries`
-matching `nm`. -/
+/-- `get_decl` on an unpoisoned input (`Rep`) returns an installed row whose handle `n` denotes
+`nm` and which denotes an entry in `allRows k.entries` matching `nm`. -/
 theorem get_decl_rep_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {n : U32} {nm : Model.Name} {raw : env.Decl}
-    (hrep : Rep s k g ctr) (hn : DenotesName s n nm)
+    {n : U32} {raw : env.Decl}
+    (hrep : Rep s k g ctr)
     (hcall : parse.Input.get_decl s n = .ok (.Ok raw)) :
-    ∃ row ∈ Model.allRows k.entries, DenotesRow s raw row ∧ row.name = nm := by
+    ∃ nm, DenotesName s n nm ∧
+      ∃ row ∈ Model.allRows k.entries, DenotesRow s raw row ∧ row.name = nm := by
   sorry
 
-/-- `get_decl` on any physically valid input (including `RepFailed`, co-signed Flag 2a-4): returns
-an installed row denoting some `row : Model.Row` with `row.name = nm`, agreeing with every accepted
-row `r ∈ allRows k.entries` that shares `nm`. -/
+/-- `get_decl` on a failed input (`RepFailed`, co-signed Flag 2a-4): returns an installed row whose
+handle `n` denotes `nm`, denoting some `row : Model.Row` with `row.name = nm` that agrees with
+every accepted row `r ∈ allRows k.entries` sharing `nm`. -/
 theorem get_decl_failed_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {n : U32} {nm : Model.Name} {raw : env.Decl}
-    (hfail : RepFailed s k g ctr) (hn : DenotesName s n nm)
+    {n : U32} {raw : env.Decl}
+    (hfail : RepFailed s k g ctr)
     (hcall : parse.Input.get_decl s n = .ok (.Ok raw)) :
-    ∃ row : Model.Row, DenotesRow s raw row ∧ row.name = nm ∧
-      ∀ r ∈ Model.allRows k.entries, r.name = nm → row = r := by
+    ∃ nm row, DenotesName s n nm ∧ DenotesRow s raw row ∧ row.name = nm ∧
+      ∀ r ∈ Model.allRows k.entries, r.name = nm → DenotesRow s raw r := by
+  sorry
+
+/-- `name_key` returns the exact cell in `s.env.name_keys` at `n` (forcing `n` in-range). -/
+theorem name_key_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
+    {n : U32} {nk : env.NameKey}
+    (hp : RepPhysFailed s rows)
+    (hcall : parse.Input.name_key s n = .ok nk) :
+    arenaCell s.env.name_keys n.val = some nk ∧ n.val < arenaLen s.env.name_keys := by
   sorry
 
 /-- `get_level` returns the exact cell in `s.t.u.levels` at `l`. -/

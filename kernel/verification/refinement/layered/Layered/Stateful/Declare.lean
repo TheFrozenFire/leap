@@ -220,16 +220,19 @@ theorem inductive_add_typed_err {s s' : parse.Input} {k : Model.K} {g : RepGhost
 
 /-- Uniform 3.4 simulation theorem for `declaration.Input.declare` across all 7 declaration kinds. -/
 theorem declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {raw : declaration.Declaration} {d : Model.Decl}
+    {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesDeclaration s raw d)
     (hcall : declaration.Input.declare s raw = .ok (r, s')) :
     ∃ k' g',
-      Model.Step k (.declare d) (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
       ArenasExtend s s' ∧
-      (r = .Ok () → Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+      (r = .Ok () →
+        ∃ d, DenotesDeclaration s raw d ∧
+          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+          Model.Step k (.declare d) .ok k' ∧ Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ d, Model.Step k (.declare d) .err k') ∧
+        k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
   sorry
 
 /-- Milestone 4 worker-batch submission contract (`parse.Input.submit_jobs`):
@@ -258,8 +261,56 @@ theorem flush_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     ∃ k' g',
       Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
       ArenasExtend s s' ∧
-      (r = .Ok () → k' = k.flushed ∧ s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
+      (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
+        s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+  sorry
+
+/-- Full `checkpoint` simulation (`flush` + `checkpoint_after_flush`) on an unpoisoned input:
+- on `.Ok cp`, flushes `k` (`Model.Step.checkpoint`), pushes `m` onto `g.marks`, preserves exact
+  arena contents (`ArenasExtend s s' ∧ ArenasExtend s' s`), and advances `ctr` to `cp.owner.val`;
+- on `.Err err`, either `flush` poisoned (`RepFailed`) or `checkpoint_after_flush` refused after
+  `flush` without poisoning (`Rep` at `k.flushed`). -/
+theorem checkpoint_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    {tid : TokenId}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hown : ∀ cp, r = .Ok cp → ctr < cp.owner.val)
+    (hcall : parse.transaction.Input.checkpoint s = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ cp, r = .Ok cp →
+        ∃ e0,
+          let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
+          k' = { k.flushed with marks := k.entries.length :: k.marks } ∧
+          g' = { g with marks := m :: g.marks } ∧
+          Model.Step k .checkpoint .ok k' ∧
+          ArenasExtend s' s ∧
+          Rep s' k' g' cp.owner.val) ∧
+      (∀ err, r = .Err err →
+        Model.Step k .checkpoint .err k' ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
+/-- Full `commit_checkpoint` simulation on an owned innermost checkpoint `m` of an unpoisoned
+input: combines `owns_checkpoint`, `flush_sim`, and `rep_commit_checkpoint_ok`. -/
+theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hinv : Model.Inv { k with marks := cut :: krest })
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (r = .Ok () →
+        k' = { k.flushed with marks := krest } ∧
+        g' = ⟨rows, rest⟩ ∧
+        Model.Step { k with marks := cut :: krest } .commit .ok k' ∧
+        Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        Model.Step { k with marks := cut :: krest } .commit .err k' ∧
+        k'.failed = true ∧ RepFailed s' k' g' ctr) := by
   sorry
 
 end Layered.Stateful

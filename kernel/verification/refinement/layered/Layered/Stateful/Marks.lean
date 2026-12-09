@@ -207,13 +207,13 @@ Note: full `parse.transaction.Input.checkpoint` first runs `flush` (M4) and then
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
-    (hown : cp.owner.val = ctr + 1)
+    (hown : ctr < cp.owner.val)
     (hcall : parse.transaction.Input.checkpoint s = .ok (.Ok cp, s')) :
     ∃ (e0 : env.Environment),
       let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
-      Rep s' k' g' (ctr + 1) ∧ ArenasExtend s s' := by
+      Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
   sorry
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
@@ -262,6 +262,31 @@ theorem rep_rollback_wrong_owner {s s' : parse.Input} {k : Model.K} {g : RepGhos
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Err err, s')) :
     s' = s := by
+  sorry
+
+
+/-- Idle view naming calls (`declaration_name` and `display_name`) under `ViewsIdle` leave the
+entire `parse.Input` untouched (`s' = s`). -/
+theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : ViewCallOp} {ret : U32}
+    (hv : ViewsIdle s n) (hcall : op.run s = .ok (ret, s')) :
+    s' = s := by
+  sorry
+
+/-- On a poisoned input (`s.transaction_failed = true`), every call gated by `transaction_ready`
+(`declare`, `flush`, `checkpoint`, `commit_checkpoint`, `whnf_under`, `infer_under`,
+`is_def_eq_under`) returns `.Err` without mutating `s`. -/
+theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_failed = true) :
+    (∀ d r, declaration.Input.declare s d = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
+    (∀ r, parse.Input.flush s = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
+    (∀ r, parse.transaction.Input.checkpoint s = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
+    (∀ cp r, parse.transaction.Input.commit_checkpoint s cp = .ok (r, s') →
+      (∃ e, r = .Err e) ∧ s' = s) ∧
+    (∀ ps e n r, parse.query.Input.whnf_under s ps e n = .ok (r, s') →
+      (∃ err, r = .Err err) ∧ s' = s) ∧
+    (∀ ps e n r, parse.query.Input.infer_under s ps e n = .ok (r, s') →
+      (∃ err, r = .Err err) ∧ s' = s) ∧
+    (∀ ps a b n r, parse.query.Input.is_def_eq_under s ps a b n = .ok (r, s') →
+      (∃ err, r = .Err err) ∧ s' = s) := by
   sorry
 
 end Layered.Stateful
