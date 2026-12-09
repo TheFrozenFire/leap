@@ -103,7 +103,7 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
   sorry
 
 /-- `str_name` preserves `RepPhysFailed`, `RepPhys`, `RepMarks`, `RepCaches`, `RepCachesFailed`,
-`RepJobs`, `RepJobsFailed`, `ArenasExtend`, and establishes `DenotesName` for the returned handle. -/
+`RepJobs`, `ArenasExtend`, and establishes `DenotesName` for the returned handle. -/
 theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {pfx res : U32} {part : Str} {nmPfx : Model.Name} {partStr : String}
     (hp : RepPhysFailed s rows) (hstr : strToUTF8? part = some partStr)
@@ -288,7 +288,6 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hc : RepCachesFailed s)
-    (hj : RepJobsFailed s)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
     ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by

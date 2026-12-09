@@ -170,8 +170,7 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     RepPhysFailed s rows' ∧
     RepRowsForward s k { g with rows := rows' } ∧
     RepMarks s k { g with rows := rows' } ctr ∧
-    RepCachesFailed s ∧
-    RepJobsFailed s
+    RepCachesFailed s
 
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 

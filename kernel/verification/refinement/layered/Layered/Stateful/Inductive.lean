@@ -332,8 +332,7 @@ def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
     RepPhysFailedDuringSave s saved s₂ rows₂ ∧
     RepRowsForward s₂ k { g with rows := rows₂ } ∧
     EnvJournaledDuringSave s saved g s₂.env ∧
-    RepCachesFailed s₂ ∧
-    RepJobsFailed s₂
+    RepCachesFailed s₂
 
 /-- Body-level leaf spec for `saveDeclsReply` under `ArcReplyOK` with explicit entry preconditions
 (`s.env.decls_ledger.holders.val = []` and `s.env.saved_decls_undo = 0#usize`, both from

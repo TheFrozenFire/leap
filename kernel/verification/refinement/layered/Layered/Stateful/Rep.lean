@@ -16,20 +16,12 @@ model-coupling clauses in `Layered.Sim.RepModel` (`SavedMark`, `RepGhost`, `RepR
 `RepMarksModel`, `RepJobsModel`) with zero duplicate definitions:
 - Part 2 (`MarkOK`, `DepUndoAt`, `IndexIdle`, `RepTokens`, `RepMarks`);
 - Part 3 (`RepCaches`, `RepCachesFailed`);
-- Part 4 (`JobOK`, `RepJobs`, `RepJobsFailed`);
+- Part 4 (`JobOK`, `RepJobs`);
 - Assembled `Rep` and `RepFailed`.
 
-Re-pin notes (`kernel/src` at `c34cd01426`):
-- S1 landed: `pending`, `pending_batch`, `defer_submit`, `dep_graph` removed from `parse.Input`.
-- S2 landed: `context_source`, `context_reset` removed; `CachedContextOK` simplifies to `ContextOK`
-  and `RepCachesFailed.contextShape` drops out.
-- S3 landed: `checks : Store` replaced by `package_verdicts : (Known, HashMap Name Bool)`.
-- S4 did NOT land: `Store::for_context` still uses `is_some_and`, keeping `StorePoolEntryOK`'s
-  `generation = none` value clause.
-- S5 did NOT land: `validate_worker_signature` still runs `builtins::validate` on the worker.
-- Co-signed Flag 2a-4: `RepPhysFailed` carries `EnvHandlesIn` and `QuotKindValid`, and `RepFailed`
-  carries the forward half of `RepRows` (`RepRowsForward`: every row of `allRows k.entries` — or
-  `k.effectiveRows` under M6 — is physically present in `s.env` and denotes it).
+`RepPhysFailed` carries `EnvHandlesIn` and `QuotKindValid`, and `RepFailed` carries the forward half
+of `RepRows` (`RepRowsForward`: every row of `allRows k.entries`, or `k.effectiveRows` under module
+views, is physically present in `s.env` and denotes it).
 -/
 
 set_option autoImplicit false
@@ -47,9 +39,9 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   phys : RepPhys m.inpC m.rowsC
   views : ViewsIdle m.inpC (below + 1)
   live : EnvOK m.inpC.t m.inpC.env synthetic.Context.LIVE m.rowsC
-  idle : m.inpC.jobs.val = [] ∧ m.inpC.pending.val = [] ∧ m.inpC.pending_batch = none ∧
+  idle : m.inpC.jobs.val = [] ∧
     m.inpC.transaction_failed = false ∧ m.inpC.env.checking_cache = none
-  entry : EntryPhys m.inpC ∧ m.inpC.defer_submit = false
+  entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
@@ -103,21 +95,18 @@ structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : 
 
 /-! ### Part 3: caches (`stateful-layer-rep.md` §3) -/
 
-/-- Part 3: spelling context, package store/verdicts, worker store pool, dependency marks,
+/-- Part 3: spelling context, package verdicts, worker store pool, dependency marks,
 literal admission, and structural fingerprints. -/
 structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   cached : Layered.Check.CachedContextOK s
-  checksShape : ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = .ok fresh ∧
-    s.checks = { fresh with native := s.checks.native, verdict_known := s.checks.verdict_known }
-  checksHolder : HolderOK s.t s.env s.checks.verdict_known s.checks.native
+  packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2
   baseHolder : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2
   pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s g.rows st
-  poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope.nodes s.env.names
+  poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
   entry : EntryPhys s
   literals : LiteralAdmission s
   fingerprints : FingerprintsValidFor s s.fingerprints
-  constant : s.defer_submit = false ∧ s.recording_deps = false ∧
-    s.dep_graph.owner.val = [] ∧ s.env.written = none
+  constant : s.recording_deps = false ∧ s.env.written = none
 
 /-! ### Part 4: pending jobs (`stateful-layer-rep.md` §4) -/
 
@@ -131,25 +120,17 @@ structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.
   env : EnvOK s.t s.env job.context rows
   closed : TermClosed s.t job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed s.t e
 
-/-- Part 4: pending jobs and batch quiescence (under S1: no batch in flight between calls). -/
+/-- Part 4: queued jobs (no batch is in flight between calls). -/
 structure RepJobs (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
-  quiescent : s.pending.val = [] ∧ s.pending_batch = none
   jobs : ∀ job ∈ s.jobs.val, JobOK s g.rows job
   model : RepJobsModel s k g
 
-/-! ### Part 5: failed input caches and jobs (`stateful-layer-rep.md` §5) -/
+/-! ### Part 5: failed input caches (`stateful-layer-rep.md` §5) -/
 
-/-- Failed-input caches (with `contextShape`, which drops out under S2 after re-pin). -/
+/-- Failed-input caches. -/
 structure RepCachesFailed (s : parse.Input) : Prop where
   baseHolder : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2
-  contextShape : KnownResolutions s.env s.context s.context.known ∧
-    s.context.live = false ∧ s.context.generation.val ≤ s.generations.val
-  constant : s.defer_submit = false ∧ s.recording_deps = false ∧
-    s.dep_graph.owner.val = [] ∧ s.env.written = none
-
-/-- Failed-input jobs (quiescent under S1). -/
-structure RepJobsFailed (s : parse.Input) : Prop where
-  quiescent : s.pending.val = [] ∧ s.pending_batch = none
+  constant : s.recording_deps = false ∧ s.env.written = none
 
 /-! ### Assembled `Rep` and `RepFailed` (`stateful-layer-rep.md` §1) -/
 
@@ -175,7 +156,6 @@ def RepFailed (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop 
   RepPhysFailed s g.rows ∧
   RepRowsForward s k g ∧
   RepMarks s k g ctr ∧
-  RepCachesFailed s ∧
-  RepJobsFailed s
+  RepCachesFailed s
 
 end Layered.Stateful
