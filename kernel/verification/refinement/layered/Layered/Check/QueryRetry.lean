@@ -563,10 +563,12 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
 
 /-- An authorization that keeps the cells keeps the world read off the terms. -/
 theorem staticWorld_of_cells {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
-    (hn : termCell t'.scope = termCell t.scope) (hl : arenaCell t'.u.levels = arenaCell t.u.levels) :
+    (hx : TermArenasEq t'.scope t.scope) (hw : TermStoreWF t.scope) (hw' : TermStoreWF t'.scope)
+    (hl : arenaCell t'.u.levels = arenaCell t.u.levels) :
     staticWorld t' ev ctx kn = staticWorld t ev ctx kn := by
+  have hn := hx.cells_eq hw' hw
   have hm : ∀ n, NativeMatch t' ev ctx n ↔ NativeMatch t ev ctx n := fun n =>
-    ⟨NativeMatch.of_equal_cells hn.symm hl.symm, NativeMatch.of_equal_cells hn hl⟩
+    ⟨NativeMatch.of_equal_cells hx.symm hw' hw hl.symm, NativeMatch.of_equal_cells hx hw hw' hl⟩
   unfold staticWorld
   rw [hn, hl]
   simp only [hm]
@@ -631,7 +633,8 @@ theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR 
   have levels := arenaCell_agree hp.outer.levels.mem hl2.mem lvals
   have env2 : EnvOK t2 ev synthetic.Context.LIVE rows := envOK_of_cells_eq hE1 rfl rfl rfl hE1.namesWF
     rfl (fun _ => rfl) (congrFun nodes) (arenaLen_agree hp.outer.levels.mem hl2.mem lvals)
-  have world := staticWorld_of_cells (ev := ev) (ctx := synthetic.Context.LIVE) (kn := kn) nodes levels
+  have world := staticWorld_of_cells (ev := ev) (ctx := synthetic.Context.LIVE) (kn := kn) nvals
+    hp.outer.store.terms.store hs2.terms.store levels
   have fresh := (authorized_verdicts vf hp.outer.store hp.outer.levels hp.outer.inst hE1 hK hR hclosed1 hv1 auth).1
   refine ⟨⟨hs2, hl2, hi2, env2, hclosed1.of_cells nodes, fresh, G2, ?_⟩, fun i x hx => ?_, fun i x hx => ?_⟩
   · exact hS1.mono_world_with_native (by rw [world]; exact WorldExtends.refl _) (VerdictsOK.nativeOK_static fresh)

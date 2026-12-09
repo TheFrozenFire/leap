@@ -368,11 +368,4 @@ theorem SiteReached.of_add_typed {input temp : parse.Input} {block : declaration
   exact SiteReached.liftR_bind hi (SiteReached.liftR_bind hm (SiteReached.liftR_bind hn
     (SiteReached.liftR_bind hit (SiteReached.of_add_typed_loop _ _ _ _ _ _ _ run rfl))))
 
-/-- A successful block entry reached its former check. -/
-theorem BlockEntry.siteReached {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop} (e : BlockEntry fullInd b A)
-    (success : e.res = .Ok ()) : SiteReached (formerSite e.inp e.blk) := by
-  obtain ⟨temp, h⟩ := e.inner
-  rw [success] at h
-  exact SiteReached.of_add_typed h
-
 end Layered.Session

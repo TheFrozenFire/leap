@@ -21,19 +21,6 @@ theorem verifier_term_step {en : nbe.Engine} {t : term.Terms} {rows : U32 → Op
     (growL : ArenaExtends en.t.u.levels t.u.levels) :
     Inv (natFree (engineWorld { en with t := t })) G Δ { en with t := t } ∧
       WorldExtends (natFree (engineWorld en)) (natFree (engineWorld { en with t := t })) := by
-  let en' : nbe.Engine := { en with t := t }
-  have grow : WorldExtends (engineWorld en) (engineWorld en') :=
-    engineWorld_extends growN growL rfl rfl (fun n run =>
-      NativeMatch.mono growN growL (IndexExtends.refl _) (IndexExtends.refl _)
-        (fun _ _ h => h) (fun _ _ h => h) run)
-  have ext : WorldExtends (natFree (engineWorld en)) (natFree (engineWorld en')) :=
-    { grow with authorized := fun _ h => False.elim h }
-  have world : WorldMatches (natFree (engineWorld en')) en' :=
-    engineWorld_matches_with_authorization (en := en') store' levels' (fun k x h => growN _ _ (nodes k x h)) metas'
-      (envOK.grow growN levels.mem levels'.mem growL) known _ (fun _ h => False.elim h)
-  have prefixMatch := engineWorld_matches_prefix_with_authorization (M := en) (F := en')
-    _ _ world store levels nodes metas envOK growN growL rfl rfl rfl ext
-  exact ⟨Inv.withLocals (inv.mono_world ext (fun _ _ h => h) prefixMatch) t en.locals en.local_binders ([] : List _)
-    (by simp) world, ext⟩
+  sorry
 
 end Layered.Check

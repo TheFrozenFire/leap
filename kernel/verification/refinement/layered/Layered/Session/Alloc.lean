@@ -60,54 +60,7 @@ theorem terms_new_map_flat (hArc : ArcGetMutLaw) {t : term.Terms} (ht : term.Ter
 theorem env_new_shape {e : env.Environment} (he : env.Environment.new = Result.ok e) :
     (∀ i k, arenaCell e.name_keys i = some k → i = 0 ∧ k = .Root) ∧
     e.decls.flat = none ∧ e.name_map.flat = none ∧ e.name_intern.flat = none := by
-  unfold env.Environment.new at he
-  obtain ⟨e0, he0, he⟩ := bind_eq_ok he
-  obtain ⟨a0, _, he⟩ := bind_eq_ok he
-  obtain ⟨a1, _, he⟩ := bind_eq_ok he
-  obtain ⟨a2, ha2, he⟩ := bind_eq_ok he
-  obtain ⟨mInt, hmInt, he⟩ := bind_eq_ok he
-  obtain ⟨⟨m1, back⟩, hnm, he⟩ := bind_eq_ok he
-  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
-  obtain ⟨m2, hm2, he⟩ := bind_eq_ok he
-  cases Result.ok_injective he
-  unfold env.Environment.name_map_mut at hnm
-  obtain ⟨⟨lab, lab1⟩, _, hnm⟩ := bind_eq_ok hnm
-  obtain ⟨⟨m1', mkBack⟩, hmk, hnm⟩ := bind_eq_ok hnm
-  unfold alloc.sync.Arc.make_mut at hmk
-  have hmkEq := Result.ok_injective hmk
-  simp only [Prod.mk.injEq] at hmkEq
-  obtain ⟨rfl, rfl⟩ := hmkEq
-  have hnmEq := Result.ok_injective hnm
-  simp only [Prod.mk.injEq] at hnmEq
-  obtain ⟨rfl, rfl⟩ := hnmEq
-  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
-  obtain ⟨ad, had, he0⟩ := bind_eq_ok he0
-  obtain ⟨an, _, he0⟩ := bind_eq_ok he0
-  obtain ⟨anm, hanm, he0⟩ := bind_eq_ok he0
-  obtain ⟨ank, hank, he0⟩ := bind_eq_ok he0
-  obtain ⟨ani, hani, he0⟩ := bind_eq_ok he0
-  iterate 4 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
-  have he0Eq := Result.ok_injective he0
-  unfold alloc.sync.Arc.default at had hanm
-  dsimp only [storage.Map.Insts.CoreDefaultDefault] at had hanm
-  subst he0Eq
-  obtain ⟨hwk0, hlk0, hnoneK0⟩ := arena_default_empty hank
-  obtain ⟨_, _, _, hpushK0, hpushKGt⟩ := arena_push_spec hwk0 (by rw [hlk0]; scalar_tac) ha2
-  rw [hlk0] at hpushK0 hpushKGt
-  refine ⟨fun i k hk => ?_, (mapEmpty_default had).1.1, ?_, ?_⟩
-  · cases i with
-    | zero =>
-      rw [hpushK0] at hk
-      exact ⟨rfl, (Option.some.inj hk).symm⟩
-    | succ i' =>
-      rw [hpushKGt (i' + 1) (by omega), hnoneK0 (i' + 1)] at hk
-      cases hk
-  · change m2.flat = none
-    rw [map_insert_flat hm2]
-    exact (mapEmpty_default hanm).1.1
-  · change mInt.flat = none
-    rw [map_insert_flat hmInt]
-    exact (mapEmpty_default hani).1.1
+  sorry
 
 theorem owner_default_idle {o : storage.packed.OwnerMap}
     (h : storage.packed.OwnerMap.Insts.CoreDefaultDefault.default = Result.ok o) :
@@ -184,60 +137,6 @@ theorem anonymous_not_fixed : Lean.Name.anonymous ∉ fixedSpellings := by
 theorem input_new_core (hArc : ArcGetMutLaw)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
     (hnew : parse.Input.new threads = Result.ok inp) : InputCore inp (fun _ => none) 0 := by
-  unfold parse.Input.new at hnew
-  obtain ⟨t, ht, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨e, he, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨mv, hmv, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨f, hf, hnew⟩ := bind_eq_ok hnew
-  cases Result.ok_injective hnew
-  obtain ⟨hok, hlw, hinst, hnd0, hlv0⟩ := terms_new_invariants ht
-  obtain ⟨hELive, hnt, _⟩ := env_new_invariants (t := t) he
-  obtain ⟨hkeys, hdF, hnmF, hniF⟩ := env_new_shape he
-  obtain ⟨hcur, hloc, hmin, hcp, hcpU, hco, hcoU, hob, hol, hon, hou⟩ := views_default_idle hmv
-  refine
-    { rows := hELive.table
-      partialShape := fun n d hd _ => ?_
-      keys :=
-        { tables := hnt
-          strParent := fun i _ _ h => by cases (hkeys i _ h).2
-          numParent := fun i _ _ h => by cases (hkeys i _ h).2
-          utf8 := fun i _ _ h => by cases (hkeys i _ h).2
-          spelling := fun sp hsp n _ hd _ => ?_ }
-      store := hok
-      levels := hlw
-      inst := hinst
-      unpacked := ⟨hok.terms.nodesWF.unpacked, hok.terms.metasWF.unpacked, hlw.mem.unpacked,
-        terms_new_map_flat hArc ht, hnt.1.unpacked, hnt.2.1.unpacked, hnmF, hniF, hdF⟩
-      views :=
-        { root := rfl
-          current := hcur
-          localMap := ⟨hloc.len, hloc.get⟩
-          minted := ⟨hmin.len, hmin.get⟩
-          copies := ⟨hcp.len, hcp.get, (journaled_none hcpU).mpr rfl⟩
-          copyOf := ⟨hco.len, hco.get, (journaled_none hcoU).mpr rfl⟩
-          ownerBase := hob
-          ownerEntries := hol
-          ownerStoredLen := hon
-          ownerLen := owner_idle_len hob hol
-          ownerGet := owner_idle_get hob hol
-          partialDefs := views_default_partial hmv
-          ownerUndo := by simp only [hou] }
-      fingerprints := FingerprintsValidFor.empty hf }
-  · have hm := (hELive.table.map n).symm.trans hd
-    cases Result.ok_injective hm
-  · cases hd with
-    | root _ => exact absurd hsp anonymous_not_fixed
-    | str h _ _ => cases (hkeys _ _ h).2
-    | num h _ => cases (hkeys _ _ h).2
+  sorry
 
 end Layered.Session

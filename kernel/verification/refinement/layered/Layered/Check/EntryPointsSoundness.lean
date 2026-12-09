@@ -28,7 +28,7 @@ exporting ALL chaining fields (`jobs`, `pending`, `pending_batch`, `stores`, `vi
 `transaction_failed = false`, `context`, `StoreInv` on `inp'.checks`) together with the full
 `inductive_add_typed_metalean_sound` theorem over `inp1` (`inp'.t = inp1.t ∧ inp'.env = inp1.env`). -/
 theorem inductive_declare_entry_sound
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {inp inp' : parse.Input} {block : declaration.InductiveBlock}
@@ -510,7 +510,7 @@ theorem inductive_declare_entry_sound
       hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htfOut, hCtxEq,
       hgenEq.trans hO.2.2.2.2.2.2.2.2.1,
       hstOut, hDeadCtx, hKOut1,
-      inductive_add_typed_metalean_sound nativeAuthorizedFrame hNP hRA hbv authorizedMono hccr hNR
+      inductive_add_typed_metalean_sound nativeAuthorizedFrame hRA hbv authorizedMono hccr hNR
         hokI hlwI hinstI hELive hKI hstI hntI hSafeBlock hadd hKOut1
         hL₀ hL₀nd hL₀src⟩
 
@@ -639,7 +639,7 @@ or `ForallEnv`. `M1EntryStep.toDeclStep` compiles each constructor into a `DeclS
 
 Explicit remaining side-conditions and scope limits:
 - Framing premises: `hStoreAuth` / `hAuthEq`, the pool/catch/Arc/`map_err` specifications of the
-  flushes, and the frames `NestedPassFrame`, `RecursorNamesAuthFrame`, `BuiltinsValidateFrame`,
+  flushes, and the frames `RecursorNamesAuthFrame`, `BuiltinsValidateFrame`,
   `ComputationRulesFrame`, `AuthorizedNatReserved` of `declareInductive`.
 - Binding / target side-conditions: `hResolvesFoot` / `hSpellings` / `hKnown` / `hReservedStep` /
   `hNatStep` for new rows, `hPropProj` / `hHeadTy` / `hCkBridge` for quotients, `FlushBatchAdmit` for a
@@ -1062,7 +1062,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (inp', ⟨g₁, K₁, T₀.ζ, T₀.E, T₀.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩)
   | declareInductive {inp inp' : parse.Input} {block : declaration.InductiveBlock}
       {T₀ : M1Target} {knLive0 knLive1 : nbe.Known}
-      (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+      (hRA : RecursorNamesAuthFrame)
       (hbv : BuiltinsValidateFrame)
       (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
       (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok knLive0)
@@ -2834,7 +2834,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
       hNatStep hHeadTy).2⟩
   | @declareInductive inp inp' block T₀ knLive0 knLive1
-      hNP hRA hbv hccr hNR hKI hKOut hSafeBlock hFresh hRust
+      hRA hbv hccr hNR hKI hKOut hSafeBlock hFresh hRust
       hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
       hLiveBridge0 hLiveBridge1 hIndAdmit =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
@@ -2860,7 +2860,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hchkInv', hDeadCtx, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
         hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, hNodupB, hTakenB, _, _, _, hRecTakenB,
         ht3Eq, hchk3Eq, _, hE3, hK3, hrrn, hNstProv, hGenInner⟩ :=
-        inductive_declare_entry_sound hNP hRA hbv hccr hNR
+        inductive_declare_entry_sound hRA hbv hccr hNR
           hok hlw hinst hnt hE hlive hKI
           (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
           hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl

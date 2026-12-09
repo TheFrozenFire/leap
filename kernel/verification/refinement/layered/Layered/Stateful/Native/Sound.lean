@@ -96,6 +96,8 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     (hDepHead : ∀ dep text d, opToNatBinOp dep ∈ (opToNatBinOp op).deps →
       native.Op.spelling dep = Result.ok text → native.Closure.get c text = Result.ok (some d) →
       ∃ hD, DenotesHead L d 0 hD)
+    (hPredHead : ∀ d, native.Closure.get c (toStr "Nat.pred") = Result.ok (some d) →
+      ∃ hD, DenotesHead L d 0 hD)
     (hcall : native.Verifier.op v op n v.en.env c = Result.ok (some (), w)) :
     ∃ G', VState G' Δ w ∧ VExt v w ∧ VerifiedClosed P Bl (opToNatBinOp op) hOp := by
   cases op with
@@ -103,7 +105,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     obtain ⟨G', hst', hext, hsch⟩ := verifier_add_sound hst hW hfoot hhead hcall
     exact ⟨G', hst', hext, .add hsch⟩
   | Sub =>
-    obtain ⟨G', hPred, hst', hext, hsch⟩ := verifier_sub_sound hst hW hfoot hhead hclos hcall
+    obtain ⟨G', hPred, hst', hext, hsch⟩ := verifier_sub_sound hst hW hfoot hhead hclos hPredHead hcall
     exact ⟨G', hst', hext, .sub hsch⟩
   | Mul =>
     unfold native.Verifier.op at hcall

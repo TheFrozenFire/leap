@@ -1,4 +1,3 @@
-import Layered.Session.BlockEntry
 
 /-!
 # The prefix of `add_typed` up to the former check

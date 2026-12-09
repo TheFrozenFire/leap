@@ -236,7 +236,8 @@ initial `Engine::new` invariant `Inv` (`InitEngine.lean:1282-1295`, which carrie
 `en.unsafe_`, `en.known`, `en.locals = []`, `en.d = 0`, `en.decl_meta`, and `en.s.verdict_known`),
 `EnvOK`, `KnownOK`, `HolderOK`, and `Inv.refsInCone`, bridges from the flush-time environment
 `en.env` to any host `P` denoting `logical (k.entries.take idx)` and derives `Model.Checks` via
-`Layered/Nbe` soundness. -/
+`Layered/Nbe` soundness. Proof route: `Check.check_typed_metalean_sound` (`Check/CheckSoundness`) and
+`HostBridge.constCheckEv_of_derives`. -/
 theorem check_typed_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {en en' : nbe.Engine} {G : Ghost} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)

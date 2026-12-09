@@ -62,7 +62,9 @@ def DepUndoAt (s : parse.Input) (m : SavedMark) : Prop :=
 
 /-- A reader index map holding `init` and nothing else, with `k` open checkpoints and empty undo logs. -/
 def IndexIdle (m : parse.IndexMap) (init : List U32) (k : Nat) : Prop :=
-  m.dense.val = init ∧
+  m.identity.val ≤ init.length ∧
+  (∀ i, i < m.identity.val → init[i]?.map (·.val) = some i) ∧
+  m.dense.val = init.drop m.identity.val ∧
   (∀ i, KernelModel.FiniteMap.lookup m.sparse.contents i = none) ∧
   match m.undo with
   | none => k = 0

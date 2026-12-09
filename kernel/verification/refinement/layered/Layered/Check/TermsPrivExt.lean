@@ -158,12 +158,25 @@ theorem TermArenaGrowth.trans {a b c : term.Terms} (h : TermArenaGrowth a b) (k 
 
 theorem term_level_arena_growth {a b : term.Terms} {node i}
     (call : term.Terms.level a node = Result.ok (i, b)) : TermArenaGrowth a b := by
-  sorry
+  unfold term.Terms.level at call
+  obtain ⟨⟨_, _⟩, level, call⟩ := bind_eq_ok call
+  unfold term.Universes.level at level
+  obtain ⟨⟨_, _, _⟩, intern, level⟩ := bind_eq_ok level
+  obtain ⟨_, _, level⟩ := bind_eq_ok level
+  cases Result.ok_injective level
+  cases Result.ok_injective call
+  exact ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, level_intern_growth intern⟩
 
 theorem terms_level_priv_ext {t₀ t₁ t₂ : term.Terms} {n : level_ast.Univ} {r : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.level t₁ n = Result.ok (r, t₂)) :
     TermsPrivExt t₀ t₂ := by
-  sorry
+  obtain ⟨ht2, hok2, hlw2, hinst2, hxL, _⟩ := terms_level_ok hExt.1 hExt.2.1 hExt.2.2.1 h
+  have hbp := (term_level_arena_growth h).levels
+  have hsc : t₂.scope = t₁.scope := by rw [ht2]
+  refine hExt.trans ⟨hok2, hlw2, hinst2, ?_, ⟨hbp.base, hbp.privacy⟩, ?_, hxL⟩
+  · rw [hsc]
+    exact ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
+  · rw [hsc]; exact .refl _
 
 theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.succ t₁ a = Result.ok (r, t₂)) :
@@ -187,31 +200,200 @@ theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
     StorageGrowth s s' := by
-  sorry
+  unfold scope_backend.Storage.free_variable at h
+  unwind h using [arena_push_growth, record_free_bound_arenas]
+  all_goals
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      first
+      | exact .refl _
+      | assumption
+      | (simp only [*]; try exact .refl _)
 
+theorem StorageGrowth.refl (s : scope_backend.Storage) : StorageGrowth s s :=
+  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+
+private theorem record_free_bound_growth {s s' : scope_backend.Storage} {index free : U32}
+    (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : StorageGrowth s s' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := record_free_bound_arenas h
+  exact ⟨h1 ▸ .refl _, h2 ▸ .refl _, h3 ▸ .refl _, h4 ▸ .refl _, h5 ▸ .refl _, h6 ▸ .refl _,
+    h7 ▸ .refl _⟩
+
+open Lean Elab Tactic Meta in
+/-- Close `ArenaGrowth X Y` by reflexivity or by chaining backward from `Y` through a recorded
+`ArenaGrowth _ Y` or a field of a recorded `StorageGrowth`. -/
+partial def arenaChain (fuel : Nat) : TacticM Unit := withMainContext do
+  if fuel == 0 then throwError "arena_chain: no chain"
+  evalTactic (← `(tactic| try dsimp only))
+  try
+    evalTactic (← `(tactic| exact ArenaGrowth.refl _))
+    return
+  catch _ => pure ()
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let t ← instantiateMVars ld.type
+    let c ← Term.exprToSyntax ld.toExpr
+    let steps : Array (TSyntax `term) ←
+      if t.isAppOf ``ArenaGrowth then pure #[c]
+      else if t.isAppOf ``StorageGrowth then
+        [`packed, `extra, `level_args, `wide_masks, `nats, `strs, `free_bounds].toArray.mapM fun f =>
+          `(term| ($(mkIdent (`StorageGrowth ++ f)) $c))
+      else if t.isAppOf ``TermArenaGrowth then do
+        let fs ← [`packed, `extra, `level_args, `wide_masks, `nats, `strs, `free_bounds].toArray.mapM
+          fun f => `(term| ($(mkIdent (`StorageGrowth ++ f)) (TermArenaGrowth.scope $c)))
+        pure (fs.push (← `(term| (TermArenaGrowth.levels $c))))
+      else pure #[]
+    for st in steps do
+      let saved ← saveState
+      try
+        evalTactic (← `(tactic| refine ArenaGrowth.trans ?_ $st))
+        arenaChain (fuel - 1)
+        return
+      catch _ => saved.restore
+  throwError "arena_chain: no chain"
+
+/-- Chain the arena growth facts recorded in the context from `X` to `Y`. -/
+elab "arena_chain" : tactic => arenaChain 12
+
+/-- Close `StorageGrowth s r` for each return `h : Result.ok x = Result.ok r` of an unwound call. -/
+macro "growth_close " h:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> arena_chain))
+
+/-- Close `TermArenaGrowth t r` for each return `h : Result.ok x = Result.ok r` of an unwound call. -/
+macro "term_growth_close " h:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> arena_chain))
+
+private theorem pack_and_push_loop_growth {mt : scope_backend.Meta} {index : U32}
+    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i1 : U16} :
+    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
+      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+        Result.ok s' → StorageGrowth s s'
+  | 0, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hn, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact .refl _
+  | k + 1, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    obtain ⟨x, _, h⟩ := bind_eq_ok h
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
+      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
+      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
+    have g := pack_and_push_loop_growth k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
+    have g1 := arena_push_growth ha1
+    exact ⟨g.packed, g.extra, g1.trans g.level_args, g.wide_masks, g.nats, g.strs, g.free_bounds⟩
+
+private theorem pack_and_push_loop_growth' {s : scope_backend.Storage} {mt : scope_backend.Meta}
+    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i : Usize} {i1 : U16} {s' : scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+      Result.ok s') : StorageGrowth s s' :=
+  pack_and_push_loop_growth _ s s' i rfl h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
+private theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
+    StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.push_binary_inline at h
+  wind_using h [arena_push_growth, record_free_bound_growth]
+  all_goals growth_close h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
+private theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.try_push_inline at h
+  wind_using h [arena_push_growth, record_free_bound_growth, push_binary_inline_growth]
+  all_goals growth_close h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
+private theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.pack_and_push at h
+  wind_using h [arena_push_growth, record_free_bound_growth, pack_and_push_loop_growth']
+  all_goals growth_close h
+
+private theorem push_node_slow_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.push_node_slow s node leaf = Result.ok r) : StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.push_node_slow at h
+  wind_using h [pack_and_push_growth]
+  all_goals first | exact pack_and_push_growth h | growth_close h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
     StorageGrowth s s' := by
-  sorry
+  unfold scope_backend.Storage.node at h
+  wind_using h [try_push_inline_growth, push_node_slow_growth]
+  all_goals first | exact storage_free_variable_growth h | growth_close h
 
 private theorem terms_node_growth {t t' : term.Terms} {nd : expr_ast.Node} {i : U32}
     (h : term.Terms.node t nd = Result.ok (i, t')) :
     StorageGrowth t.scope t'.scope := by
-  sorry
+  unfold term.Terms.node at h
+  obtain ⟨⟨o, s⟩, hc, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold scope_backend.Storage.construct at hc
+  obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+  obtain ⟨b, _, hc⟩ := bind_eq_ok hc
+  split at hc
+  · obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    exact storage_node_growth hc
+  · cases Result.ok_injective hc; exact .refl _
+
+private theorem terms_node_growth' {t : term.Terms} {nd : expr_ast.Node} {r : U32 × term.Terms}
+    (h : term.Terms.node t nd = Result.ok r) : StorageGrowth t.scope r.2.scope :=
+  terms_node_growth (i := r.1) h
+
+private theorem TermsPrivExt.scope_step {t₀ t₁ t₂ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
+    (hok : StoreOK t₂.u.levels t₂.scope) (hu : t₂.u = t₁.u) (hsc : ScopeOnly t₁ t₂)
+    (hx : TermArenasExtend t₁.scope t₂.scope) (g : StorageGrowth t₁.scope t₂.scope) :
+    TermsPrivExt t₀ t₂ := by
+  have fk : ∀ {α : Type} {a b : verified_arena.Arena α}, ArenaGrowth a b → ArenaForkKeep a b :=
+    fun k => ⟨k.base, k.privacy⟩
+  exact hExt.trans ⟨hok, by rw [hu]; exact hExt.2.1, hExt.2.2.1.scope_grow hsc hx,
+    ⟨fk g.packed, fk g.extra, fk g.level_args, fk g.wide_masks, fk g.nats, fk g.strs, fk g.free_bounds⟩,
+    by rw [hu]; exact ⟨rfl, rfl⟩, hx, by rw [hu]; exact ArenaExtends.refl _⟩
 
 theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {r : RawTerm} {i : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.node t₁ nd = Result.ok (i, t₂))
-    (hr : RawOfNode (termCell t₁.scope) nd r) :
+    (_hr : RawOfNode (termCell t₁.scope) nd r) :
     TermsPrivExt t₀ t₂ ∧ i.val < termLen t₂.scope := by
-  sorry
+  obtain ⟨hok2, hxN, hu2, old, hc, -⟩ := terms_node_store_ok hExt.1 h
+  exact ⟨hExt.scope_step hok2 hu2 (terms_node_scope h) hxN (terms_node_growth h),
+    termCell_some_lt hok2.terms.store.packed hc⟩
 
 theorem terms_app_priv_ext {t₀ t₁ t₂ : term.Terms} {f a r : U32}
     (hExt : TermsPrivExt t₀ t₁)
     (hf : f.val < termLen t₁.scope) (ha : a.val < termLen t₁.scope)
     (h : term.Terms.app t₁ f a = Result.ok (r, t₂)) :
     TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
-  sorry
+  unfold term.Terms.app at h
+  obtain ⟨rf, hrf⟩ := hExt.1.terms.decodes f hf
+  obtain ⟨ra, hra⟩ := hExt.1.terms.decodes a ha
+  exact terms_node_priv_ext hExt h (r := .app rf ra) ⟨rf, ra, rfl, hrf, hra⟩
 
 theorem terms_apps_loop_priv_ext (t₀ : term.Terms) :
     ∀ (iter : core.slice.iter.Iter U32) (t₁ : term.Terms) (f : U32) (res : U32 × term.Terms),
@@ -219,7 +401,29 @@ theorem terms_apps_loop_priv_ext (t₀ : term.Terms) :
       TermsPrivExt t₀ t₁ → f.val < termLen t₁.scope →
       (∀ a ∈ iter.slice.val.drop iter.i, a.val < termLen t₁.scope) →
       TermsPrivExt t₀ res.2 ∧ res.1.val < termLen res.2.scope := by
-  sorry
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t₁ f res h hExt hf hargs
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : iter.slice.val.drop iter.i =
+        iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    obtain ⟨⟨f1, t2⟩, happ, hloop⟩ := bind_eq_ok h
+    have ha0 : (iter.slice.val[iter.i]'hlt').val < termLen t₁.scope :=
+      hargs _ (by rw [hdrop]; exact .head _)
+    obtain ⟨hExt2, hf1⟩ :=
+      terms_app_priv_ext (t₀ := t₁) (TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1) hf ha0 happ
+    have hle : termLen t₁.scope ≤ termLen t2.scope :=
+      arenaLen_le_of_extends hExt.1.terms.store.packed hExt2.1.terms.store.packed hExt2.nodesExt.packed
+    exact ih { iter with i := iter.i + 1 } t2 f1 res hloop (hExt.trans hExt2) hf1
+      (fun a ha => Nat.lt_of_lt_of_le (hargs a (by rw [hdrop]; exact .tail _ ha)) hle)
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    exact ⟨hExt, hf⟩
 
 theorem terms_apps_priv_ext {t₀ t₁ t₂ : term.Terms} {f r : U32} {args : Slice U32}
     (hExt : TermsPrivExt t₀ t₁)
@@ -243,7 +447,11 @@ private theorem abstract_range_go_growth (p : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
       term.Terms.abstract_range.go t e p depth cache = Result.ok out →
       StorageGrowth t.scope out.2.1.scope := by
-  sorry
+  partial_induct term.Terms.abstract_range.go
+  intro go ih t e depth cache out h
+  wind_using h [terms_node_growth']
+  all_goals steps_with (ih _ _ _ _ _)
+  all_goals growth_close h
 
 theorem terms_abstract_range_growth {t₁ t₂ : term.Terms} {e lo hi r : U32}
     (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) : StorageGrowth t₁.scope t₂.scope := by
@@ -257,37 +465,173 @@ theorem terms_abstract_range_priv_ext {t₀ t₁ t₂ : term.Terms} {e lo hi r :
     (hExt : TermsPrivExt t₀ t₁) (he : e.val < termLen t₁.scope)
     (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) :
     TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
-  sorry
+  obtain ⟨hok2, hxN, hu2, -, hraw⟩ := abstract_range_ok hExt.1 h
+  obtain ⟨raw, hraw0⟩ := hExt.1.terms.decodes e he
+  exact ⟨hExt.scope_step hok2 hu2 (abstract_range_scope h) hxN (terms_abstract_range_growth h),
+    rawTermDenotes_lt hok2.terms.store (hraw raw hraw0)⟩
+
+/-- The store a hint lookup returns with the node it found, or `s` when it found none. -/
+abbrev foundStore {α β : Type} (s : scope_backend.Storage) :
+    α ⊕ (β × scope_backend.Storage) → scope_backend.Storage
+  | .inl _ => s
+  | .inr p => p.2
+
+/-- The store either side of an `intern_binary` chain step carries. -/
+abbrev stepStore {α β : Type} : (α × scope_backend.Storage) ⊕ (β × scope_backend.Storage) →
+    scope_backend.Storage
+  | .inl p => p.2
+  | .inr p => p.2
+
+private theorem bound_candidates_growth (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
+    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex) :
+    ∀ iter out, scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi =
+      Result.ok out → StorageGrowth s (foundStore s out) := by
+  partial_induct scope_backend.Storage.intern_bound_loop0_loop0
+  intro loop ih iter out h
+  wind_using h []
+  all_goals first | exact ih _ _ h | growth_close h
+
+private theorem bound_candidates_growth' {s : scope_backend.Storage} {i : U32} {hash : U64} {tag : U32}
+    {ph : alloc.sync.Arc hint_index.HintIndex} {i1 : U32} {hi : hint_index.HintIndex} {iter} {out}
+    (h : scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi = Result.ok out) :
+    StorageGrowth s (foundStore s out) :=
+  bound_candidates_growth s i hash tag ph i1 hi iter out h
+
+private theorem binary_candidates_growth (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
+    (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool)
+    (ph : alloc.sync.Arc hint_index.HintIndex) (nd : expr_ast.Node) (hi : hint_index.HintIndex) :
+    ∀ iter out, scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
+      ph nd hi = Result.ok out → StorageGrowth s (foundStore s out) := by
+  partial_induct scope_backend.Storage.intern_binary_loop0_loop0
+  intro loop ih iter out h
+  wind_using h []
+  all_goals first | exact ih _ _ h | growth_close h
+
+private theorem binary_candidates_growth' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool}
+    {ph : alloc.sync.Arc hint_index.HintIndex} {nd : expr_ast.Node} {hi : hint_index.HintIndex} {iter}
+    {out}
+    (h : scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
+      ph nd hi = Result.ok out) : StorageGrowth s (foundStore s out) :=
+  binary_candidates_growth s kind binder tw a b len hash tag ib ph nd hi iter out h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
+private theorem intern_bound_loop0_growth (s : scope_backend.Storage) (i : U32) (hash : U64)
+    (tag : U32) :
+    ∀ next r, scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok r →
+      StorageGrowth s r.2 := by
+  partial_induct scope_backend.Storage.intern_bound_loop0
+  intro loop ih next r h
+  wind_using h [arena_push_growth, push_node_slow_growth, bound_candidates_growth']
+  all_goals first | exact ih _ _ h | growth_close h
+
+set_option maxHeartbeats 4000000 in
+-- the extracted body unwinds into many returns, each closed by chaining growth facts
+private theorem intern_binary_loop0_growth (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
+    (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :
+    ∀ next out, scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
+      Result.ok out → StorageGrowth s (stepStore out) := by
+  partial_induct scope_backend.Storage.intern_binary_loop0
+  intro loop ih next out h
+  wind_using h [push_binary_inline_growth, push_node_slow_growth, binary_candidates_growth']
+  all_goals first | exact ih _ _ h | growth_close h
+
+private theorem intern_binary_loop0_growth' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool} {next}
+    {out}
+    (h : scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
+      Result.ok out) : StorageGrowth s (stepStore out) :=
+  intern_binary_loop0_growth s kind binder tw a b len hash tag ib next out h
+
+private theorem intern_bound_growth {s : scope_backend.Storage} {i : U32}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.intern_bound s i = Result.ok r) : StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.intern_bound at h
+  wind_using h []
+  all_goals exact intern_bound_loop0_growth _ _ _ _ _ _ h
+
+private theorem intern_binary_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.intern_binary s kind binder tw a b = Result.ok r) : StorageGrowth s r.2 := by
+  unfold scope_backend.Storage.intern_binary at h
+  wind_using h [intern_binary_loop0_growth']
+  all_goals growth_close h
 
 theorem storage_intern_growth {s s' : scope_backend.Storage} {sh : scope_store.Shape}
     {o : Option U32}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok (o, s')) :
     StorageGrowth s s' := by
-  sorry
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at h
+  wind_using h []
+  all_goals first
+    | exact intern_bound_growth h
+    | exact intern_binary_growth h
+    | exact storage_node_growth h
+    | growth_close h
+
+private theorem store_intern_growth {s : scope_backend.Storage} {sh : scope_store.Shape}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok r) :
+    StorageGrowth s r.2 :=
+  storage_intern_growth (o := r.1) h
+
+private theorem save_abstract_growth {s s' : scope_backend.Storage} {e target depth v : U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth v =
+      Result.ok s') : StorageGrowth s s' := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
+  wind_using h []
+  all_goals growth_close h
 
 private theorem close_atom_growth (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom
         scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res →
       StorageGrowth s res.2 := by
-  sorry
+  partial_induct verified_scope_engine.close_atom
+  intro go ih s e depth res h
+  wind_using h [store_intern_growth, save_abstract_growth]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals growth_close h
+
+private theorem close_atom_growth' {s : scope_backend.Storage} {e target depth : U32}
+    {res : Option U32 × scope_backend.Storage}
+    (h : verified_scope_engine.close_atom
+      scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res) :
+    StorageGrowth s res.2 :=
+  close_atom_growth target s e depth res h
+
+private theorem adapter_close_growth {t t' : term.Terms} {e var depth r : U32}
+    (h : term.scope_adapter.close t e var depth = Result.ok (r, t')) : StorageGrowth t.scope t'.scope := by
+  unfold term.scope_adapter.close scope_backend.Storage.close at h
+  wind_using h [terms_node_growth', close_atom_growth']
+  all_goals growth_close h
 
 theorem terms_abstract_free_growth {t₁ t₂ : term.Terms} {e var depth r : U32}
     (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : StorageGrowth t₁.scope t₂.scope := by
-  sorry
+  unfold term.Terms.abstract_free at h
+  wind_using h []
+  all_goals first | exact adapter_close_growth h | growth_close h
 
 theorem terms_abstract_free_priv_ext {t₀ t₁ t₂ : term.Terms} {e var depth r : U32}
     (hExt : TermsPrivExt t₀ t₁) (he : e.val < termLen t₁.scope)
     (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) :
     TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
-  sorry
+  obtain ⟨hok2, hxN, hu2, hraw⟩ := abstract_free_ok hExt.1 h
+  obtain ⟨raw, hraw0⟩ := hExt.1.terms.decodes e he
+  exact ⟨hExt.scope_step hok2 hu2 (abstract_free_scope h) hxN (terms_abstract_free_growth h),
+    rawTermDenotes_lt hok2.terms.store (hraw raw hraw0)⟩
 
 theorem term_node_arena_growth {a b : term.Terms} {node i}
     (call : term.Terms.node a node = Result.ok (i, b)) : TermArenaGrowth a b := by
-  sorry
+  refine ⟨terms_node_growth call, ?_⟩
+  rw [terms_node_scope call]
+  exact .refl _
 
 theorem LevelSteps.arena_growth {a b : term.Terms} (steps : LevelSteps a b) : TermArenaGrowth a b := by
-  sorry
+  induction steps with
+  | refl => exact .refl _
+  | step _ call ih => exact ih.trans (term_level_arena_growth call)
 
 private theorem max_level_growth {a h x y o b k} (call : verified_level_store.make_max a h x y = Result.ok (o, b, k)) :
     ArenaGrowth a b := by
@@ -342,23 +686,71 @@ private theorem level_substitute_growth (ps us : Slice U32) : ∀ a h i out,
 
 private theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
     TermArenaGrowth t b := by
-  sorry
+  unfold term.Terms.subst_level at call
+  obtain ⟨⟨_, _⟩, sub, call⟩ := bind_eq_ok call
+  unfold term.Universes.subst_level at sub
+  dsimp only at sub
+  split at sub
+  · obtain ⟨⟨_, _, _⟩, run, sub⟩ := bind_eq_ok sub
+    obtain ⟨_, _, sub⟩ := bind_eq_ok sub
+    cases Result.ok_injective sub
+    cases Result.ok_injective call
+    exact ⟨.refl _, level_substitute_growth _ _ _ _ _ _ run⟩
+  · obtain ⟨_, _, sub⟩ := bind_eq_ok sub
+    exact (fail_not_ok sub).elim
+
+private theorem subst_level_growth' {t : term.Terms} {e : U32} {ps us : Slice U32} {r : U32 × term.Terms}
+    (call : term.Terms.subst_level t e ps us = Result.ok r) : TermArenaGrowth t r.2 :=
+  subst_level_growth (i := r.1) call
 
 private theorem subst_levels_loop_growth (ps us : Slice U32) :
     ∀ iter t v (out : term.Terms × alloc.vec.Vec U32),
       term.Terms.instantiate_levels.subst_levels_loop ps us iter t v = Result.ok out →
       TermArenaGrowth t out.1 := by
-  sorry
+  partial_induct term.Terms.instantiate_levels.subst_levels_loop
+  intro loop ih iter t v out call
+  obtain ⟨⟨arg, next⟩, _, call⟩ := bind_eq_ok call
+  cases arg with
+  | none => cases Result.ok_injective call; exact .refl _
+  | some l =>
+    obtain ⟨⟨i, t'⟩, sub, call⟩ := bind_eq_ok call
+    obtain ⟨v', _, call⟩ := bind_eq_ok call
+    exact (subst_level_growth sub).trans (ih next t' v' out call)
+
+private theorem subst_levels_growth {t : term.Terms} {ls ps us : Slice U32}
+    {r : expr_ast.universe_args.UniverseArgs × term.Terms}
+    (call : term.Terms.instantiate_levels.subst_levels t ls ps us = Result.ok r) : TermArenaGrowth t r.2 := by
+  unfold term.Terms.instantiate_levels.subst_levels at call
+  obtain ⟨iter, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨t1, v1⟩, loop, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact subst_levels_loop_growth ps us iter t _ (t1, v1) loop
+
+private theorem term_node_arena_growth' {t : term.Terms} {nd : expr_ast.Node} {r : U32 × term.Terms}
+    (call : term.Terms.node t nd = Result.ok r) : TermArenaGrowth t r.2 :=
+  term_node_arena_growth (i := r.1) call
 
 private theorem instantiate_go_growth (ps us : Slice U32) :
     ∀ t e cache (out : U32 × term.Terms × InstMap),
       term.Terms.instantiate_levels.go t e ps us cache = Result.ok out →
       TermArenaGrowth t out.2.1 := by
-  sorry
+  partial_induct term.Terms.instantiate_levels.go
+  intro go ih t e cache out h
+  unwind h using [subst_level_growth', subst_levels_growth, term_node_arena_growth']
+  all_goals steps_with (ih _ _ _ _)
+  all_goals term_growth_close h
+
+private theorem instantiate_go_growth' {t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstMap}
+    {out : U32 × term.Terms × InstMap}
+    (call : term.Terms.instantiate_levels.go t e ps us cache = Result.ok out) : TermArenaGrowth t out.2.1 :=
+  instantiate_go_growth ps us t e cache out call
 
 theorem terms_instantiate_levels_growth {a b : term.Terms} {e i : U32} {ps us : Slice U32}
     (call : term.Terms.instantiate_levels a e ps us = Result.ok (i, b)) :
     TermArenaGrowth a b := by
-  sorry
+  unfold term.Terms.instantiate_levels at call
+  wind_using call [instantiate_go_growth']
+  all_goals term_growth_close call
 
 end Layered.Check

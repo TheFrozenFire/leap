@@ -471,7 +471,7 @@ the records of a supplied-recursor block, its header, the front of `check_block`
 `generate_inner`'s run on the nested pass's input with the invariants `generate_inner_ok` reads, and the verification
 tail's run. -/
 theorem inductive_add_export_generate_inner
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hRA : RecursorNamesAuthFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {v : json.Value}
     {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -578,7 +578,7 @@ theorem inductive_add_export_generate_inner
     nested, res, ils, i0', hi0', hcI, hcC, hcR, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3,
     hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, hrr, htail⟩ :=
-    check_block_export_ok (input := input1) hNP hRA vf hok1 hlw1 hinst1
+    check_block_export_ok (input := input1) hRA vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
       (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
       (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)

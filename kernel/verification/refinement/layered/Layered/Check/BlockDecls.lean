@@ -135,7 +135,7 @@ partial nor a definition, and its metadata names members or generated declaratio
 `generate_inner_ok` gives on the route without nesting, read at the generation's output, with the types' facts. A named
 obligation, taken as a hypothesis. -/
 def GenerateNestedOK : Prop :=
-  NestedPassFrame → RecursorNamesAuthFrame → BuiltinsValidateFrame → AuthorizedMono → ComputationRulesFrame →
+  RecursorNamesAuthFrame → BuiltinsValidateFrame → AuthorizedMono → ComputationRulesFrame →
   VerifierFrame →
   ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (input3 out4 : parse.Input)
     (recnames : alloc.vec.Vec U32) (v : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32)

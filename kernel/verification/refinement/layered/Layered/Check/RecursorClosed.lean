@@ -11,7 +11,9 @@ and induction hypotheses are built from them by binding the locals they mention.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Nbe
+open Aeneas Aeneas.Std Result Kernel
+open Leap.EndStatement hiding World
+open Leap.Refinement.Terms Layered.Terms Layered.Nbe
 open Layered.Nbe.Physical
 
 namespace Layered.Check

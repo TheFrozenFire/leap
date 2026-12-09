@@ -54,12 +54,55 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
       i.val = ck.en.locals.val.length ∧ lv.val = ck.en.locals.val ++ [(ty, val)] ∧
       StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
       termCell t'.scope r.val = some (.Free i) := by
-  sorry
+  unfold check.Checker.local at h
+  obtain ⟨⟨i, e⟩, hp, h⟩ := bind_eq_ok h
+  obtain ⟨hi, lv, hlv, rfl⟩ := push_local_spec hp
+  have key : ∀ {t' : term.Terms}, term.Terms.node ck.en.t (.Free i) = Result.ok (r, t') →
+      StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
+        termCell t'.scope r.val = some (.Free i) := fun hn => by
+    obtain ⟨hok1, hx1, hu1, old, hc, hs⟩ := terms_node_store_ok hok hn
+    cases old <;> simp only [NodeSame] at hs
+    subst hs
+    exact ⟨hok1, hx1, hu1, hc⟩
+  cases binder with
+  | none =>
+    obtain ⟨⟨i1, t⟩, hn, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨k1, k2, k3, k4⟩ := key hn
+    exact ⟨i, t, lv, ck.en.local_binders, rfl, hi, hlv, k1, k2, k3, k4⟩
+  | some b =>
+    obtain ⟨lb, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t⟩, hn, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨k1, k2, k3, k4⟩ := key hn
+    exact ⟨i, t, lv, lb, rfl, hi, hlv, k1, k2, k3, k4⟩
+
+/-- `Storage::view_node` views a cell holding `Free fv` as `Free fv`. -/
+theorem view_node_free {s : scope_backend.Storage} {e fv : U32} {nv : scope_backend.NodeView}
+    (h : scope_backend.Storage.view_node s e = Result.ok nv) (hc : termCell s e.val = some (.Free fv)) :
+    nv = .Free fv := by
+  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+    scope_backend.PackedNode.decode_view at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+  rw [cast_usize_val] at hcell
+  rw [termCell_eq, hcell, Option.bind_some] at hc
+  cases hk : p.kind <;> simp [packedTerm, hk, Option.bind_eq_bind, Option.bind_eq_some_iff] at hc
+  simp only [hk] at h
+  cases Result.ok_injective h
+  rw [hc]
 
 /-- `Checker::free` (`check.rs:249-254`). -/
-theorem checker_free_ok {ck : check.Checker} {v i fv : U32} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
+theorem checker_free_ok {ck : check.Checker} {v i fv : U32} (_hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hc : termCell ck.en.t.scope v.val = some (.Free fv))
     (h : check.Checker.free ck v = Result.ok i) : i = fv := by
-  sorry
+  unfold check.Checker.free at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+  rw [view_node_free hnv hc] at h
+  exact (Result.ok_injective h).symm
 
 end Layered.Check

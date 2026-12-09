@@ -2291,7 +2291,7 @@ theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
 /-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
 those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.load_spec`). -/
 theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U64 × U64}
-    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool)
+    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool) (w64 : System.Platform.numBits = 64)
     (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : flat.Image.load backing src = .ok (.Ok img)) :
     ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOfWith boot src fp) ⟨bytes.toArray⟩ = .ok d := by
@@ -2359,13 +2359,13 @@ theorem load_bootstrap_mapped_sim {s₀ s' : parse.Input} {k₀ : Model.KM} {g�
     {ctr₀ : Nat} {backing : Backing}
     {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
     {rawTcW rawTcL : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8} {hreg : reg.val.length ≤ Usize.max}
+    {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     {threads : NonZeroUsize} (isRoot : Bool)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
     (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
     (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s₀ (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf))
+      s₀ (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
     (hload : (if isRoot then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)
       backing rawSecsL rawTcL threads = .ok (.Ok s')) :

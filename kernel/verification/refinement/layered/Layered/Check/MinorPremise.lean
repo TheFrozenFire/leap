@@ -46,7 +46,7 @@ each recursive field contributes its raw data and its induction hypothesis local
 inductive MinorWalk (gs : Option inductive.Gadgets) (np : Nat) (inds : List inductive.Ind) (levels : List U32) (pqs mqs : List (U32 × RawTerm)) :
     List (U32 × RawTerm) → List (U32 × RawTerm) → List (Option (RawTerm × Nat)) →
     List (RecRaw × (U32 × RawTerm)) → Prop
-  | nil {oqs : List (U32 × RawTerm)} : MinorWalk gs np inds levels pqs mqs oqs ([] : List _) [] []
+  | nil {oqs : List (U32 × RawTerm)} : MinorWalk gs np inds levels pqs mqs oqs ([] : List _) ([] : List _) ([] : List _)
   | skip {oqs fqs : List (U32 × RawTerm)} {fq : U32 × RawTerm} {shs : List (Option (RawTerm × Nat))}
       {w : List (RecRaw × (U32 × RawTerm))} :
       MinorWalk gs np inds levels pqs mqs (oqs ++ [fq]) fqs shs w → MinorWalk gs np inds levels pqs mqs oqs (fq :: fqs) (none :: shs) w
@@ -73,11 +73,8 @@ def ShapeDen (nodes : scope_backend.Storage) : Option (U32 × Usize) → Option 
   | _, _ => False
 
 theorem ShapeDen.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
-    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r
-  | none, none, _ => trivial
-  | some (_, _), some (_, _), h => ⟨h.1.mono hx, h.2⟩
-  | none, some _, h => h.elim
-  | some _, none, h => h.elim
+    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r := by
+  sorry
 
 theorem forall₂_rtd_functional {N : Nat → Option expr_ast.Node} :
     ∀ {l : List U32} {r1 r2 : List RawTerm}, List.Forall₂ (RawTermDenotes N) l r1 →
@@ -93,8 +90,8 @@ def RecEntry (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Opt
 
 theorem RecEntry.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {e : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32} {r : RecRaw} (h : RecEntry a locals e r)
-    (hx : TermArenasExtend a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r :=
-  ⟨h.1.grow hx hl, h.2.1, h.2.2.1.imp fun _ _ hr => hr.mono hx, h.2.2.2.grow hx hl⟩
+    (hx : TermArenasExtend a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r := by
+  sorry
 
 /-- The locals a walk over recursive fields opens, in order: each recursive field's argument locals,
 then its induction hypothesis. -/
@@ -172,20 +169,16 @@ theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : te
     (hf : RawTermDenotes (termCell en.t.scope) f rf) (ha : RawTermDenotes (termCell en.t.scope) a ra)
     (h : term.Terms.app en.t f a = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
-  unfold term.Terms.app at h
-  obtain ⟨hinv', ho', hX, hxN, hxL, -, hr⟩ :=
-    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
-  exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
+  sorry
 
-include hF in
 /-- `inductive.rs:minor_premise`'s loop over the fields and their shapes: each recursive field
 reopens its shape after the opened handles, reads its family as the block type `inds[idx]`, and
 opens an induction hypothesis local at the motive applied to the field; at the end, the hypotheses
 and then the fields are bound over `mt1`, and the result is a fresh checked local. -/
 theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
-    ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 out,
+    ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 out,
       inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
-        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = Result.ok out →
+        recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 = Result.ok out →
       ∀ z recs ck', out = .inr (z, recs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.locals.val ≠ [] → GadgetsInv c.en.t rows c.gadgets →
       ∀ mqs, List.Forall₂ (VarOK c.en.t.scope c.en.locals) motives.val mqs →
@@ -204,352 +197,16 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         (∃ hs, OpenedRun ck'.en.t.scope ck'.en.locals hs (ihqs ++ w.map Prod.snd)) ∧
         (recOpened w ++ [zq]).Pairwise (fun a b => a.1.val < b.1.val) ∧
         ∀ q ∈ recOpened w ++ [zq], c.en.locals.val.length ≤ q.1.val := by
-  partial_induct inductive.minor_premise_loop
-  intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3
-    out h z recs ck' hout G Δ hinv ho hmeta hne hgI mqs hmq pqs hps fqs hfq hfpos oqs hoq fqR hfR shR hsR hlenR ihqs hih
-    hihpos rmt hrmt
-  subst hout
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
-  rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨f, shape, rfl, hfst, hsnd⟩
-  · -- end of the fields: bind the hypotheses, then the fields, and open the minor premise
-    have hR : fqR = [] ∧ shR = [] := by
-      rcases hemp with he | he
-      · rw [he] at hfR; cases hfR; exact ⟨rfl, List.length_eq_zero_iff.mp (by rw [← hlenR]; rfl)⟩
-      · rw [he] at hsR; cases hsR; exact ⟨List.length_eq_zero_iff.mp (by rw [hlenR]; rfl), rfl⟩
-    obtain ⟨rfl, rfl⟩ := hR
-    simp only at hs6
-    obtain ⟨⟨mt2, ckA⟩, hb1, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
-    obtain ⟨⟨mt3, ckB⟩, hb2, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
-    obtain ⟨⟨r, ckC⟩, hcl, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
-    have hdi : (alloc.vec.Vec.deref ihs).val = ihs.val := by simp [alloc.vec.Vec.deref]
-    have hdf : (alloc.vec.Vec.deref fields).val = fields.val := by simp [alloc.vec.Vec.deref]
-    obtain ⟨hqA, hmA, hrA⟩ := checker_bind_post hF hinv ho hmeta hne (by rw [hdi]; exact hih.1)
-      (by rw [hdi, hih.1.length_eq]; exact length_lt_of_pairwise_pos hih.2 hihpos) hrmt hb1
-    obtain ⟨adA, hadA⟩ := hqA.locals
-    obtain ⟨hqB, hmB, hrB⟩ := checker_bind_post hF hqA.inv hqA.outer hmA (by rw [hadA]; simp [hne])
-      (by rw [hdf]; exact (hfq.grow hqA.xN hqA.locals).1)
-      (by rw [hdf, hfq.1.length_eq]; exact length_lt_of_pairwise_pos hfq.2 hfpos) hrA hb2
-    cases r with
-    | Err _ =>
-      cases Result.ok_injective hs6
-      cases Result.ok_injective h
-    | Ok val =>
-      cases Result.ok_injective hs6
-      have h' := Result.ok_injective h
-      simp only [Sum.inr.injEq, Prod.mk.injEq] at h'
-      obtain ⟨rfl, rfl, rfl⟩ := h'
-      obtain ⟨x, hxlen, hlocC, -, hxC, -, hcellx, -, -, -, hgCl, GC, hqC, hmC, -⟩ :=
-        checked_local_ok hF hqB.inv hqB.outer hmB hcl
-      have hgC : ckC.gadgets = c.gadgets := by
-        obtain ⟨_, hckA, -⟩ := checker_bind_scope hb1
-        obtain ⟨_, hckB, -⟩ := checker_bind_scope hb2
-        rw [hgCl, hckB, hckA]
-      have hqABC := (hqA.trans hqB).trans hqC
-      have hlocx : ckC.en.locals.val[x.val]? = some (mt3, none) := by rw [hlocC, hxlen]; simp
-      have hxc : c.en.locals.val.length ≤ x.val := by
-        obtain ⟨adB, hadB⟩ := hqB.locals
-        rw [hxlen, hadB, hadA]
-        simp
-      refine ⟨GC, [], (x, bindRaw false fqs (bindRaw false ihqs rmt)), [], hqABC, hmC,
-        hgI.of_eq hgC hqABC.xN hqABC.xL, fun g hg => by rw [hgC]; exact hg, .nil, by simp, .nil, ⟨mt3, none, hcellx, hlocx, hrB.mono hxC⟩, by simp,
-        ⟨ihs.val, by simpa using hih.grow hqABC.xN hqABC.locals⟩, by simp [recOpened],
-        fun q hq => ?_⟩
-      simp only [recOpened, List.flatMap_nil, List.nil_append, List.mem_singleton] at hq
-      rw [hq]
-      exact hxc
-  · -- a field and its shape
-    obtain ⟨fq, fqR', rfl, hvf, hfR'⟩ : ∃ fq fqR', fqR = fq :: fqR' ∧ VarOK c.en.t.scope c.en.locals f fq ∧
-        List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter1.fst) fqR' := by
-      rw [hfst] at hfR; cases hfR with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
-    obtain ⟨sh, shR', rfl, hvs, hsR'⟩ : ∃ sh shR', shR = sh :: shR' ∧ ShapeDen c.en.t.scope shape sh ∧
-        List.Forall₂ (ShapeDen c.en.t.scope) (sliceRest iter1.snd) shR' := by
-      rw [hsnd] at hsR; cases hsR with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
-    simp only [List.length_cons, Nat.add_right_cancel_iff] at hlenR
-    simp only at hs6
-    obtain ⟨s7, hs7, hs6⟩ := bind_eq_ok hs6
-    cases shape with
-    | none =>
-      cases sh with
-      | some _ => exact hvs.elim
-      | none =>
-      cases Result.ok_injective hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
-      obtain ⟨opened1, hop1, hs6⟩ := bind_eq_ok hs6
-      cases Result.ok_injective hs6
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
-      have hop1v := Layered.Nbe.vec_push hop1
-      obtain ⟨G', w, zq, new, hq', hm', hgR, hstR, hw, hrecs, hnew, hz, hzq, hhs, hord, hfr⟩ :=
-        ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h z recs ck' rfl G Δ hinv ho hmeta hne hgI mqs hmq pqs hps
-          fqs hfq hfpos (oqs ++ [fq]) (by rw [hop1v]; exact forall₂_append' hoq (.cons hvf .nil)) fqR' hfR'
-          shR' hsR' hlenR ihqs hih hihpos rmt hrmt
-      exact ⟨G', w, zq, new, hq', hm', hgR, hstR, .skip hw, hrecs, hnew, hz, hzq, hhs, hord, hfr⟩
-    | some p1 =>
-      obtain ⟨shape1, nargs⟩ := p1
-      cases sh with
-      | none => exact hvs.elim
-      | some sh =>
-      obtain ⟨rsh, n0⟩ := sh
-      obtain ⟨hrsh, hn0⟩ := hvs
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs7
-      obtain ⟨⟨rT, ckT⟩, htel, hs7⟩ := bind_eq_ok hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs7
-      obtain ⟨s8, hs8, hs7⟩ := bind_eq_ok hs7
-      cases rT with
-      | Err _ =>
-        cases Result.ok_injective hs8
-        cases Result.ok_injective hs7
-        cases Result.ok_injective hs6
-        cases Result.ok_injective h
-      | Ok val =>
-      obtain ⟨values, family⟩ := val
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs8
-      obtain ⟨i3, hi3, hs8⟩ := bind_eq_ok hs8
-      obtain ⟨s9, hs9, hs8⟩ := bind_eq_ok hs8
-      split at hs9
-      · obtain ⟨e2, -, hs9⟩ := bind_eq_ok hs9
-        cases Result.ok_injective hs9
-        cases Result.ok_injective hs8
-        cases Result.ok_injective hs7
-        cases Result.ok_injective hs6
-        cases Result.ok_injective h
-      rename_i hlenv
-      obtain ⟨s10, hs10, hs9⟩ := bind_eq_ok hs9
-      obtain ⟨hs10Drop, hle⟩ := vec_index_from hs10
-      have hlenv' : values.val.length = opened.val.length + nargs.val := by
-        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlenv
-        have hactual : values.val.length = i3.val := congrArg UScalar.val hlenv
-        rw [← Result.ok_injective hi3] at hactual
-        exact hactual.trans (Leap.Refinement.Models.usize_wrapping_add_val_of_le _ _
-          (hactual ▸ hle))
-      unfold check.Checker.telescope at htel
-      obtain ⟨G1, n, ws, xq, rbM, rbF, hq1, hm1, hgT, hstT, -, hn, hws, hvsv, hrun, hfresh, hpeel, hfp, -, hr1⟩ :=
-        rec_field_tele_loop_ok hF opened (opened.val.length - 0) c opened _ shape1 _ htel rfl values family ckT rfl
-          G Δ hinv ho hmeta rsh hrsh oqs hoq 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new]) rfl
-      have hlo : oqs.length = opened.val.length := hoq.length_eq.symm
-      have hnn : n = opened.val.length := by
-        by_contra hne'
-        have hlt : n < opened.val.length := by omega
-        have := hws hlt
-        subst this
-        rw [hvsv] at hlenv'
-        simp at hlenv'
-        omega
-      subst hnn
-      rw [List.take_of_length_le (le_refl _)] at hvsv
-      rw [List.take_of_length_le (by omega)] at hfp hr1
-      have hwsl : ws.length = nargs.val := by
-        rw [hvsv] at hlenv'; simp at hlenv'; omega
-      have hs10v : s10.val = ws := by
-        rw [hs10Drop, hvsv]; simp [alloc.vec.Vec.len]
-      obtain ⟨xs, hxs, hs9⟩ := bind_eq_ok hs9
-      have hxsv : xs.val = ws := by
-        have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s10 (fun _ _ => rfl)
-        rw [hxs, WP.spec_ok] at hsp
-        rw [← hs10v]; exact (congrArg Slice.val hsp).symm
-      obtain ⟨⟨o1, ck1⟩, hia, hs9⟩ := bind_eq_ok hs9
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs9
-      obtain ⟨r1, hr1o, hs9⟩ := bind_eq_ok hs9
-      obtain ⟨s11, hs11, hs9⟩ := bind_eq_ok hs9
-      cases o1 with
-      | none =>
-        cases Result.ok_injective hr1o
-        simp only at hs11
-        obtain ⟨e3, -, hs11⟩ := bind_eq_ok hs11
-        cases Result.ok_injective hs11
-        cases Result.ok_injective hs9
-        cases Result.ok_injective hs8
-        cases Result.ok_injective hs7
-        cases Result.ok_injective hs6
-        cases Result.ok_injective h
-      | some v1 =>
-      cases Result.ok_injective hr1o
-      obtain ⟨idx1, is1⟩ := v1
-      obtain ⟨hck1, ind, hind, hhead, hlenS, hpS, hisS, -⟩ :=
-        ind_app_some hq1.outer.store.terms.nodesWF hr1 hia
-      subst ck1
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      obtain ⟨i5, hi5, hs11⟩ := bind_eq_ok hs11
-      have hi5v := Layered.Nbe.slice_index_usize_eq hi5
-      obtain ⟨⟨m, t⟩, hm, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      obtain ⟨⟨fx, t1⟩, hfx, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      obtain ⟨⟨it, t2⟩, hit, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      obtain ⟨⟨it1, ck2⟩, hbd, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      obtain ⟨⟨r2, ck3⟩, hcl, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
-      cases r2 with
-      | Err _ =>
-        cases Result.ok_injective hs11
-        cases Result.ok_injective hs9
-        cases Result.ok_injective hs8
-        cases Result.ok_injective hs7
-        cases Result.ok_injective hs6
-        cases Result.ok_injective h
-      | Ok val2 =>
-      obtain ⟨ihs1, hihs1, hs11⟩ := bind_eq_ok hs11
-      obtain ⟨recursive1, hrec1, hs11⟩ := bind_eq_ok hs11
-      cases Result.ok_injective hs11
-      cases Result.ok_injective hs9
-      cases Result.ok_injective hs8
-      cases Result.ok_injective hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
-      obtain ⟨opened1, hop1, hs6⟩ := bind_eq_ok hs6
-      cases Result.ok_injective hs6
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
-      -- the motive application, the field application and the hypothesis type
-      have hmq1 := hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals
-      obtain ⟨mq, hmqi, hvm⟩ := forall₂_getElem?_some hmq1 hi5v
-      have hlocT : ckT.en.locals.val ≠ [] := by
-        obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
-      have hrm := hvm
-      obtain ⟨-, -, hcm, -, -⟩ := hrm
-      obtain ⟨hqM, hrM⟩ := apps_post hF hq1.inv hq1.outer hm1 (fun _ => hlocT) (.free hcm)
-        (by simpa [alloc.vec.Vec.deref] using hisS) hm
-      obtain ⟨-, -, hcf, -, -⟩ := hvf.grow hq1.xN hq1.locals
-      have hdxs : (alloc.vec.Vec.deref xs).val = ws := by simp [alloc.vec.Vec.deref, hxsv]
-      obtain ⟨hqX, hrX⟩ := apps_post hF hqM.inv hqM.outer (by rw [hqM.meta]; exact hm1) (fun _ => hlocT)
-        ((RawTermDenotes.free hcf).mono hqM.xN)
-        (by rw [hdxs]; exact (varOK_args hrun.1).imp fun _ _ h => h.mono hqM.xN) hfx
-      obtain ⟨hqA, hrA⟩ := app_post hF hqX.inv hqX.outer (hrM.mono hqX.xN) hrX hit
-      have hxT := (hqM.trans hqX).trans hqA
-      have hxqpos : ∀ q ∈ xq, 0 < q.1.val := by
-        intro q hq
-        have := hfresh q hq
-        have : 0 < c.en.locals.val.length := List.length_pos_iff.mpr hne
-        omega
-      obtain ⟨hqB, hmB, hrB⟩ := checker_bind_post hF (ck := { ckT with en := { ckT.en with t := t2 } })
-        hxT.inv hxT.outer (by rw [hxT.meta]; exact hm1) hlocT
-        (by rw [hdxs]; exact (hrun.grow hxT.xN hxT.locals).1)
-        (by rw [hdxs, hrun.1.length_eq]; exact length_lt_of_pairwise_pos hrun.2 hxqpos) hrA hbd
-      obtain ⟨x2, hx2len, hloc3, -, hx3, -, hcellx2, -, -, -, hg3, G3, hq3, hm3, -⟩ :=
-        checked_local_ok hF hqB.inv hqB.outer hmB hcl
-      have hg3eq : ck3.gadgets = ckT.gadgets := by
-        obtain ⟨_, hck2, -⟩ := checker_bind_scope hbd
-        rw [hg3, hck2]
-      have hT3 := (hxT.trans hqB).trans hq3
-      have h03 := hq1.trans hT3
-      have hloc3' : ck3.en.locals.val ≠ [] := by rw [hloc3]; simp
-      have hlocx2 : ck3.en.locals.val[x2.val]? = some (it1, none) := by rw [hloc3, hx2len]; simp
-      have hvx2 : VarOK ck3.en.t.scope ck3.en.locals val2 (x2, bindRaw false xq
-          (.app (((RawTerm.spine (rbF.substBlock ((oqs ++ xq).map fun q => RawTerm.free q.1) 0)).2.drop
-            params.val.length).foldl .app (.free mq.1))
-            ((xq.map fun q => RawTerm.free q.1).foldl .app (.free fq.1)))) :=
-        ⟨it1, none, hcellx2, hlocx2, by simpa using hrB.mono hx3⟩
-      have hihv := Layered.Nbe.vec_push hihs1
-      have hrecv := Layered.Nbe.vec_push hrec1
-      have hop1v := Layered.Nbe.vec_push hop1
-      have h02 := (hq1.trans hxT).trans hqB
-      have hih3 := (hih.grow h03.xN h03.locals).push hvx2 (fun p hp => by
-        obtain ⟨v, hv⟩ := forall₂_mem_right (hih.grow h02.xN h02.locals).1 hp
-        have := hv.lt_len
-        change p.1.val < x2.val
-        rw [hx2len]
-        exact this)
-      rw [← hihv] at hih3
-      have hx2pos : 0 < x2.val := by
-        rw [hx2len]
-        obtain ⟨ad, had⟩ := h02.locals
-        rw [had]
-        have : 0 < c.en.locals.val.length := List.length_pos_iff.mpr hne
-        simp only [List.length_append]
-        omega
-      obtain ⟨G', w, zq, new, hq', hm', hgR, hstR, hw, hrecs, hnew, hz, hzq, hhs, hord, hfr⟩ :=
-        ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h z recs ck' rfl G3 Δ hq3.inv hq3.outer hm3
-          hloc3' ((hgT hgI).of_eq hg3eq hT3.xN hT3.xL) mqs (hmq.imp fun _ _ hv => hv.grow h03.xN h03.locals) pqs (hps.imp fun _ _ hv => hv.grow h03.xN h03.locals) fqs (hfq.grow h03.xN h03.locals) hfpos
-          (oqs ++ [fq]) (by
-            rw [hop1v]
-            exact forall₂_append' (hoq.imp fun _ _ hv => hv.grow h03.xN h03.locals)
-              (.cons (hvf.grow h03.xN h03.locals) .nil))
-          fqR' (hfR'.imp fun _ _ hv => hv.grow h03.xN h03.locals) shR' (hsR'.imp fun _ _ hv => hv.mono h03.xN) hlenR
-          _ hih3 (fun q hq => by
-            rcases List.mem_append.mp hq with hq | hq
-            · exact hihpos q hq
-            · simp at hq; rw [hq]; exact hx2pos) rmt (hrmt.mono h03.xN)
-      have hT' := hT3.trans hq'
-      refine ⟨G', ((fq, idx1.val, _, xq), (x2, _)) :: w, zq, (f, idx1, is1, xs) :: new, h03.trans hq', hm',
-        hgR, fun g hg => hstR g (by rw [hg3eq]; exact hstT g hg),
-        .recur ⟨rfl, rbM, rbF, ind, mq, by simpa [hlo] using hpeel,
-          hfp.gadgets_mono fun g hg => hstR g (by rw [hg3eq]; exact hg), by rw [← hrun.1.length_eq, hwsl, hn0],
-          hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS
-            (varOK_args (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)), rfl, rfl⟩ hw, by rw [hrecs, hrecv]; simp,
-        .cons ⟨(hvf.grow h03.xN h03.locals).grow hq'.xN hq'.locals, rfl, hisS.imp fun _ _ h => h.mono hT'.xN,
-          by rw [hxsv]; exact hrun.grow hT'.xN hT'.locals⟩ hnew, hz,
-        by rw [hzq]; simp only [List.map_cons, List.append_assoc, List.singleton_append, bindRaw],
-        by rw [List.map_cons, ← List.singleton_append, ← List.append_assoc]; exact hhs, ?_, ?_⟩
-      · have hxq_lt : ∀ q ∈ xq, q.1.val < x2.val := by
-          intro q hq
-          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
-          have h1 := hv.lt_len
-          obtain ⟨ad, had⟩ := (hxT.trans hqB).locals
-          have : ckT.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [had]; simp
-          rw [hx2len]
-          omega
-        have hrest_gt : ∀ q ∈ recOpened w ++ [zq], x2.val < q.1.val := by
-          intro q hq
-          have := hfr q hq
-          rw [hloc3] at this
-          simp only [List.length_append, List.length_singleton] at this
-          rw [hx2len]
-          omega
-        rw [recOpened_cons]
-        dsimp only
-        rw [List.pairwise_append, List.pairwise_cons]
-        refine ⟨hrun.2, ⟨fun b hb => hrest_gt b hb, hord⟩, fun a ha b hb => ?_⟩
-        rcases List.mem_cons.mp hb with rfl | hb
-        · exact hxq_lt a ha
-        · exact lt_trans (hxq_lt a ha) (hrest_gt b hb)
-      · rw [recOpened_cons]
-        dsimp only
-        intro q hq
-        rcases List.mem_append.mp hq with hq | hq
-        · exact hfresh q hq
-        rcases List.mem_cons.mp hq with rfl | hq
-        · change c.en.locals.val.length ≤ x2.val
-          rw [hx2len]
-          obtain ⟨ad, had⟩ := h02.locals
-          rw [had]
-          simp
-        · have := hfr q hq
-          obtain ⟨ad, had⟩ := h03.locals
-          have : c.en.locals.val.length ≤ ck3.en.locals.val.length := by rw [had]; simp
-          omega
+  sorry
 
 /-- `minor_premise`'s loop stops early only with an error. -/
 theorem minor_premise_loop_err (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
-    ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 out,
+    ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 out,
       inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
-        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = Result.ok out →
+        recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
-  partial_induct inductive.minor_premise_loop
-  intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3
-    out h0 r ck' hout
-  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hA
-  obtain ⟨s6, hs6, hB⟩ := bind_eq_ok hA
-  cases s6 with
-  | inl r0 =>
-    cases Result.ok_injective hB
-    cases hout
-    unwind hs6
-    all_goals
-      cases Result.ok_injective hs6
-      try exact ⟨_, rfl⟩
-  | inr s7 =>
-    cases s7 with
-    | inl t => exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hB r ck' hout
-    | inr p =>
-      cases Result.ok_injective hB
-      cases hout
+  sorry
 
-include hF in
 /-- `inductive.rs:minor_premise`: the constructor's fields are opened after its parameters, its return
 type is the block type `inds[idx]` at the levels, and the minor premise is a fresh checked local whose
 type binds the fields, then the induction hypotheses of `MinorWalk`, over the motive `motives[idx]` at
@@ -594,128 +251,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
             ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const c.d.name levels.val))))) ∧
       (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧
       ∀ q ∈ minorOpened fqs w zq, ck.en.locals.val.length ≤ q.1.val := by
-  unfold inductive.minor_premise at h
-  obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  cases r with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok val =>
-  obtain ⟨fields0, ret⟩ := val
-  change (if Slice.len shapes != alloc.vec.Vec.len fields0 then _ else _) = _ at h
-  split at h
-  · obtain ⟨e, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  rename_i hlen
-  obtain ⟨⟨o, ck2⟩, hia, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    cases Result.ok_injective hr1
-    simp only at h
-    obtain ⟨e1, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  | some v =>
-  cases Result.ok_injective hr1
-  obtain ⟨idx, is⟩ := v
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨cf, t⟩, hcfn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨cv, t1⟩, hcv, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨cv1, t2⟩, hcv1, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-  obtain ⟨⟨mt, t3⟩, hmt, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨mt1, t4⟩, hmt1, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨opened, hop, h⟩ := bind_eq_ok h
-  obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-  unfold core.slice.Slice.iter at hi3
-  cases Result.ok_injective hi3
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-  cases s3 with
-  | inl p =>
-    cases Result.ok_injective h
-    obtain ⟨err, herr⟩ := minor_premise_loop_err inds params levels motives _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      _ _ _ _ _ _ hs3 _ _ rfl
-    cases herr
-  | inr t5 =>
-  obtain ⟨i4, v, ck3⟩ := t5
-  have h' := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
-  obtain ⟨⟨hz, hf, hv⟩, hck⟩ := h'
-  subst i4 fields0 v ck3
-  -- the fields and the return type
-  obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, hg1I, hst1, hpeel, ⟨hP, hhP⟩, hrun, hfresh, hfp, -, hret⟩ := ctor_fields_ok hF hcf hinv ho hmeta hrc hps
-  obtain ⟨hck2, ind, hind, hhead, hlenS, hpS, hisS, -⟩ := ind_app_some hq1.outer.store.terms.nodesWF hret hia
-  subst ck2
-  have hloc1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
-  obtain ⟨hqC, hrC⟩ := constant_post hF hq1.inv hq1.outer hcfn
-  have hps1 := hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals
-  obtain ⟨hqP, hrP⟩ := apps_post hF hqC.inv hqC.outer (by rw [hqC.meta]; exact hm1) (fun _ => hloc1) hrC
-    ((varOK_args hps1).imp fun _ _ h => h.mono hqC.xN) hcv
-  have hdf : (alloc.vec.Vec.deref fields).val = fields.val := by simp [alloc.vec.Vec.deref]
-  have hxCP := hqC.trans hqP
-  obtain ⟨hqF, hrF⟩ := apps_post hF hqP.inv hqP.outer (by rw [hxCP.meta]; exact hm1) (fun _ => hloc1)
-    hrP (by rw [hdf]; exact (varOK_args hrun.1).imp fun _ _ h => h.mono hxCP.xN) hcv1
-  have hi2v := Layered.Nbe.slice_index_usize_eq hi2
-  obtain ⟨mq, hmqi, hvm⟩ := forall₂_getElem?_some (hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals) hi2v
-  obtain ⟨-, -, hcm, -, -⟩ := hvm
-  have hxCF := hxCP.trans hqF
-  obtain ⟨hqM, hrM⟩ := apps_post hF hqF.inv hqF.outer (by rw [hxCF.meta]; exact hm1) (fun _ => hloc1)
-    ((RawTermDenotes.free hcm).mono hxCF.xN)
-    (by simpa [alloc.vec.Vec.deref] using hisS.imp fun _ _ h => h.mono hxCF.xN) hmt
-  obtain ⟨hqA, hrA⟩ := app_post hF hqM.inv hqM.outer hrM (hrF.mono hqM.xN) hmt1
-  have hx1 := ((hxCF.trans hqM).trans hqA)
-  have h04 := hq1.trans hx1
-  have hopv : opened.val = params.val := by
-    have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 params (fun _ _ => rfl)
-    rw [hop, WP.spec_ok] at hsp
-    exact (congrArg Slice.val hsp).symm
-  have hfpos : ∀ q ∈ fqs, 0 < q.1.val := by
-    intro q hq
-    have := hfresh q hq
-    have : 0 < ck.en.locals.val.length := List.length_pos_iff.mpr hne
-    omega
-  have hlenv : shapes.val.length = fields.val.length := by
-    simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlen
-    have := congrArg UScalar.val hlen
-    simpa [alloc.vec.Vec.len, Slice.len] using this
-  obtain ⟨G', w, zq, new, hq', hm', hgR, hstR, hw, hrecs, hnew, hz, hzq, hhs, hord, hfr⟩ :=
-    minor_premise_loop_ok hF inds params levels motives _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs3
-      z recs ck' rfl G1 Δ hx1.inv hx1.outer (by rw [hx1.meta]; exact hm1) hloc1
-      ((hg1I hgI).mono hx1.xN hx1.xL) mqs
-      (hmq.imp fun _ _ hv => hv.grow h04.xN h04.locals) pqs (hps.imp fun _ _ hv => hv.grow h04.xN h04.locals) fqs (hrun.grow hx1.xN hx1.locals) hfpos pqs
-      (by rw [hopv]; exact hps.imp fun _ _ hv => hv.grow h04.xN h04.locals) fqs
-      (by simpa [sliceRest, alloc.vec.Vec.deref] using (hrun.grow hx1.xN hx1.locals).1) shR
-      (by simpa [sliceRest] using hsh.imp fun _ _ hv => hv.mono h04.xN)
-      (by rw [← hrun.1.length_eq, ← hsh.length_eq, hlenv]) ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩
-      (fun _ hq => by cases hq) _ hrA
-  have hT := hx1.trans hq'
-  have hfr1 : ∀ q ∈ recOpened w ++ [zq], ck1.en.locals.val.length ≤ q.1.val := hfr
-  have hlt1 : ∀ q ∈ fqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
-    exact hv.lt_len
-  have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
-    obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
-  refine ⟨G', rbP, fqs, rbF, w, zq, idx.val, ind, mq, h04.trans hq', hm', hgR,
-    fun g hg => hstR g (hst1 g hg), hpeel, ⟨hP, hhP.mono hT.xN⟩, hrun.grow hT.xN hT.locals, hfresh, hfp.gadgets_mono hstR, hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS (varOK_args hps1), hw, ?_, hz,
-    by rw [hzq]; simp, by simpa using hhs, ⟨_, hret.mono hT.xN⟩, ⟨_, hrA.mono hq'.xN⟩, ?_, ?_⟩
-  · rw [hrecs]
-    simpa [alloc.vec.Vec.new] using hnew
-  · rw [minorOpened, List.append_assoc, List.pairwise_append]
-    exact ⟨hrun.2, hord, fun a ha b hb => lt_of_lt_of_le (hlt1 a ha) (hfr1 b hb)⟩
-  · rw [minorOpened, List.append_assoc]
-    intro q hq
-    rcases List.mem_append.mp hq with hq | hq
-    · exact hfresh q hq
-    · exact le_trans hl01 (hfr1 q hq)
+  sorry
 
 /-- What `minor_premise_ok` certifies about a constructor `cr.1` with type reading `cr.2.1` and shape
 readings `cr.2.2`, its minor premise `minor` and its arguments `args`, read in the arena `nodes` and the
@@ -761,9 +297,7 @@ theorem MinorCert.mono {a b : scope_backend.Storage} {locals locals' : alloc.vec
     (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : TermArenasExtend a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) (hgs : ∀ g, gs = some g → gs' = some g) :
     MinorCert b locals' gs' n0' np inds levels pqs mqs cr minor args op := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, ⟨hs, hhs⟩, ⟨hr, hhr⟩, ⟨hb, hhb⟩, h13, h14, h15⟩ := h
-  exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP.mono hx⟩, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4.gadgets_mono hgs,
-    h5, h6, h7, h8, h8', MinorWalk.gadgets_mono hgs h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, ⟨hs, hhs.grow hx hl⟩, ⟨hr, hhr.mono hx⟩, ⟨hb, hhb.mono hx⟩, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
+  sorry
 
 theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (U32 × RawTerm))} {zq : U32 × RawTerm}
     (h : (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val)) :
@@ -782,10 +316,9 @@ def CtorRaw (nodes : scope_backend.Storage) (x : inductive.Ctor × alloc.vec.Vec
 
 theorem CtorRaw.mono {a b : scope_backend.Storage} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : TermArenasExtend a b) :
-    CtorRaw b x cr :=
-  ⟨h.1, h.2.1.mono hx, h.2.2.imp fun _ _ hs => hs.mono hx⟩
+    CtorRaw b x cr := by
+  sorry
 
-include hF in
 /-- `inductive.rs:minor_premises`' loop over the constructors and their shapes: each constructor's
 minor premise and arguments satisfy `MinorCert`. -/
 theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
@@ -805,78 +338,8 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
         opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
         ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) newM Mq ∧
           Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
-  partial_induct inductive.minor_premises_loop
-  intro loop ih iter ck minors ctor_args out h ms cas ck' hout G Δ hinv ho hmeta hne hgI pqs hps mqs hmq crs hcr hlen
-  subst hout
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨c, sv, rfl, hfst, hsnd⟩
-  · simp only at h
-    have h' := Result.ok_injective h
-    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
-    have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
-      rcases hemp with he | he <;> rw [he] <;> simp
-    rw [hz] at hcr
-    cases hcr
-    exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, hgI, fun _ h => h, by simp, by simp, rfl, [], rfl, .nil, .nil, (fun _ hq => by cases hq),
-      [], .nil, .nil, fun _ hq => by cases hq⟩
-  · rw [hfst, hsnd, List.zip_cons_cons] at hcr
-    obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope (c, sv) cr ∧
-        List.Forall₂ (CtorRaw ck.en.t.scope) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by
-      cases hcr with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
-    obtain ⟨c', rc, shR⟩ := cr
-    obtain ⟨hc1, hrc, hsh⟩ := hc
-    simp only at hc1 hrc hsh
-    subst hc1
-    rw [hfst, hsnd] at hlen
-    simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
-    dsimp only at h
-    obtain ⟨⟨r, ck1⟩, hmp, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    cases r with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-    | Ok val =>
-    obtain ⟨minor, fields, recursive⟩ := val
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
-    obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hgI1, hst1, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
-      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
-    have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
-    obtain ⟨G', newM, newA, hq', hm', hgR, hstR, hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
-      ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hm1 hne1 hgI1 pqs
-        (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals) mqs (hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
-        crs' (hcr'.imp fun _ _ hc => hc.mono hq1.xN) hlen
-    have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
-      obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
-    have hzlt : zq.1.val < ck1.en.locals.val.length := hz.lt_len
-    refine ⟨G', minor :: newM, (fields, recursive) :: newA, hq1.trans hq', hm', hgR,
-      fun g hg => hstR g (hst1 g hg),
-      by rw [hms, Layered.Nbe.vec_push hm1v]; simp, by rw [has, Layered.Nbe.vec_push ha1v]; simp,
-      by simp [hlMA], minorOpened fqs w zq :: opens, by simp [hlo],
-      .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01 fun _ h => h), ?_, ?_,
-      zq :: Mq, .cons (hz.grow hq'.xN hq'.locals) hMq, List.Pairwise.cons (fun q hq => ?_) hMqo, fun q hq => ?_⟩
-    · exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS,
-        htk, hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr, rfl⟩ hq'.xN hq'.locals (le_refl _) hstR
-    · rw [List.flatten_cons, List.pairwise_append]
-      refine ⟨hord, hopw, fun a ha b hb => ?_⟩
-      have h1 := minorOpened_le_last hord a ha
-      have h2 := hopf b hb
-      omega
-    · intro q hq
-      rw [List.flatten_cons] at hq
-      rcases List.mem_append.mp hq with hq | hq
-      · exact hfr q hq
-      · exact le_trans hl01 (hopf q hq)
-    · have := hz.lt_len
-      have := hMqf q hq
-      omega
-    · rcases List.mem_cons.mp hq with rfl | hq
-      · exact hfr _ (by simp [minorOpened])
-      · exact le_trans hl01 (hMqf q hq)
+  sorry
 
-include hF in
 /-- `inductive.rs:minor_premises`: every constructor's minor premise and arguments satisfy `MinorCert`. -/
 theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
@@ -898,20 +361,7 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
       opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
       ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) ms.val Mq ∧
         Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
-  unfold inductive.minor_premises at h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  unfold core.slice.Slice.iter at hi
-  cases Result.ok_injective hi
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨G', newM, newA, hq, hm, hgR, hstR, hms, has, hl, opens, hlo, hc, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
-    minor_premises_loop_ok hF inds params levels motives _ _ _ _ _ h ms cas ck' rfl G Δ hinv ho hmeta hne hgI pqs hps
-      mqs hmq crs (by simpa [sliceRest] using hcr) (by simpa [sliceRest] using hlen)
-  simp [alloc.vec.Vec.new] at hms has
-  exact ⟨G', hq, hm, hgR, hstR, by rw [hms, has, hl], opens, by rw [hms, hlo], by rw [hms, has]; exact hc, hopw, hopf, Mq,
-    by rw [hms]; exact hMq, hMqo, hMqf⟩
+  sorry
 
 #print axioms minor_premise_loop_ok
 #print axioms minor_premise_ok

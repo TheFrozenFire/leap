@@ -23,7 +23,7 @@ namespace Layered.Check
 and the logical world moves by a declaration-stream step to the block's world with the omitted recursors
 dropped from the binding table `B₂`. -/
 theorem inductive_add_export_step
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {v : json.Value} {kn knOut : nbe.Known}
@@ -66,7 +66,7 @@ theorem inductive_add_export_step
   unfold ExportIndAdmit at hAdmit
   obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13,
     a14, a15, a16, Hsafe⟩ :=
-    inductive_add_export_metalean_sound hNP hRA hbv hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h hKOut
+    inductive_add_export_metalean_sound hRA hbv hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h hKOut
       hL₀ hL₀nd hL₀src
   obtain ⟨s1, s2, s3, A1⟩ := hAdmit inds ctors header recs input1 input3 recnames i0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13
     a14 a15 a16

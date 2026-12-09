@@ -9,9 +9,9 @@ import Layered.Check.Transaction
 import LeapRefinement.Session.Invariant
 
 /-!
-# What a reachable prefix carries
+# The cut, frames and job records of a session input
 
-`SessionReach` adds to the skeleton's `SessionInv` one `InputReach` per live input: the physical core, the open frames with their saved checkpoint inputs, and on an unpoisoned input the readiness of its cut and queue: the settled cut's well-formedness and closure, the job records in their two queue segments (joined, waiting) with their stored contexts and joined certificates, the inline receipts of quotients and blocks, and the verdict provenance of the pooled stores.
+The per-call shapes the stateful layer reuses: the dependency closure of a cut (`RowsClosed`), a check's readiness against a cut (`Ready`), the reading of a cut at an input (`CutReach`), a saved frame (`SavedFrame`), and a queued or joined job's record (`JobOf`, `JoinedOK`).
 -/
 
 set_option autoImplicit false
@@ -135,26 +135,6 @@ structure SavedFrame where
   e0 : env.Environment
   rowsC : U32 → Option env.Decl
 
-/-- A saved frame, `below` frames older than it. -/
-structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFrame) : Prop where
-  event : ∃ spre spost sobs,
-    p[s.fr.eventIdx]? = some ⟨.checkpoint iid, spre, .Ok s.fr.tokenId, spost, sobs⟩ ∧
-    spost.inputs iid = some s.inpC ∧ spost.tokens s.fr.tokenId = some s.cp
-  core : InputCore s.inpC s.rowsC (below + 1)
-  cut : CutReach s.fr.cut List.nil s.inpC
-  live : EnvOK s.inpC.t s.inpC.env synthetic.Context.LIVE s.rowsC
-  idle : s.inpC.jobs.val = [] ∧ s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
-  phys : EntryPhys s.inpC
-  owner : s.inpC.transaction = some s.cp.owner
-  terms : term.Terms.checkpoint s.inpC.t = Result.ok s.cp.terms
-  names : s.cp.names.val = arenaLen s.inpC.env.names
-  agrees : EnvAgrees s.inpC.env s.e0
-  literals : LiteralAdmission s.inpC
-  stringFlag : s.cp.string_package = s.inpC.string_package
-  memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
-  /-- The base verdicts are keyed receipts at the checkpoint, where an owned rollback restores the input. -/
-  baseHolder : HolderOK s.inpC.t s.inpC.env s.inpC.base_verdicts.1 s.inpC.base_verdicts.2
-
 /-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
 def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
   s.cp.dependency_undo.val ≤ inp.dependency_undo.val.length ∧
@@ -228,58 +208,7 @@ structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) :
   ready : Ready (v (H.appendSubmitted (Q.take j.idx))) j.capture j.Wp j.g
     (DeclInputNames j.Wp j.job.decl j.job.value)
 
-structure ReachData where
-  rows : U32 → Option env.Decl
-  frames : List SavedFrame
-  joined : List JoinedJob
-  last : List JobSlot
-
 def jobRecords (Q : List SubmittedRecord) : List (Nat × SubmittedRecord) :=
   (Q.zipIdx.filter fun (q, _) => q.isJob).map fun (q, i) => (i, q)
-
-structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
-  cut : CutReach ij.H ij.Q inp
-  live : EnvOK inp.t inp.env synthetic.Context.LIVE d.rows
-  phys : EntryPhys inp
-  literals : LiteralAdmission inp
-  cached : CachedContextOK inp
-  built : ContextBuilt inp
-  /-- The job records of the queue, in order, are the joined jobs, then the waiting ones. -/
-  slots : (d.joined.map (·.toJobSlot) ++ d.last).map (fun s => (s.idx, s.q)) = jobRecords ij.Q
-  jobOf : ∀ s ∈ d.joined.map (·.toJobSlot) ++ d.last, JobOf ij.H ij.Q inp d.rows s
-  joined : ∀ j ∈ d.joined, JoinedOK ij.H ij.Q j
-  waiting : inp.jobs.val = d.last.map (·.job)
-  /-- Contexts of one generation are one context, among the waiting jobs and the cached context. -/
-  gens : ∀ s ∈ d.last, ∀ s' ∈ d.last,
-    s.job.context.generation = s'.job.context.generation → s.job.context = s'.job.context
-  gensCached : ∀ s ∈ d.last, s.job.context.generation = inp.context.generation → s.job.context = inp.context
-  /-- Inline receipts, each at its own record. -/
-  quot : ∀ pre q tail sig kq, ij.Q = pre ++ q :: tail → (qv q).submitted = .quotient sig kq →
-    QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
-  block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
-    (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
-  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s
-  checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2
-  /-- The base verdicts a pool seed starts from are keyed receipts. Within the session calls only `Input::new`
-  writes them, empty; a thawed input carries the verdicts recorded at its freeze. -/
-  baseHolder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
-
-structure InputReach (fullInd : Bool) (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) :
-    Prop where
-  core : InputCore inp d.rows d.frames.length
-  frames : d.frames.map (·.fr) = ij.frames
-  frame : ∀ i s, d.frames[i]? = some s → FrameReach p ij.iid (d.frames.length - 1 - i) s
-  transaction : inp.transaction = d.frames.head?.map (fun s => s.cp.owner)
-  parents : ∀ i s, d.frames[i]? = some s → s.cp.parent = d.frames[i+1]?.map (fun older => older.cp.owner)
-  journaled : EnvJournaled inp.env (d.frames.reverse.map (·.e0))
-  chain : (d.frames.reverse.map (·.inpC.t) ++ [inp.t]).Pairwise TermsPrefix
-  depUndo : ∀ s ∈ d.frames, DepUndoOK inp s
-  ready : inp.transaction_failed = false → InputReady fullInd ij inp d
-  failed : inp.transaction_failed = true → d.joined = [] ∧ d.last = []
-
-structure SessionReach (fullInd : Bool) (p : RustPrefix) : Prop where
-  inv : SessionInv p
-  input : ∀ iid ij inp, (journal p).inputs iid = some ij → (endState p).inputs iid = some inp →
-    ∃ d, InputReach fullInd p ij inp d
 
 end Layered.Session

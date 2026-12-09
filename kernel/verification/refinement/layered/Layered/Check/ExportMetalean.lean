@@ -319,7 +319,7 @@ builtin spelling resolves to an old row or to one of the block's types and const
 leaves agrees with the logical world that adds the block, with the omitted recursors dropped from its binding
 table, and the declaration stream steps to it. -/
 theorem inductive_add_export_metalean_sound
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+    (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {v : json.Value}
     {kn knOut : nbe.Known}
@@ -832,7 +832,7 @@ theorem inductive_add_export_metalean_sound
     hcI, hcC, hcR, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3,
     hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest, hflat, -, input5, input6,
     used, hused, hvr, hvm, hval⟩ :=
-    inductive_add_export_generate_inner hNP hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
+    inductive_add_export_generate_inner hRA vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
       checks base guard hntI hT hV h
   refine ⟨inds, ctors, header, recs, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
     nested, res, ils, i0, ⟨hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hsc1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI,

@@ -359,29 +359,4 @@ theorem declsClosed_of_cut {H : HistoryCut} {inp : parse.Input} (hwf : CutWF ind
 
 /-! ### Declaration entry at a ready input -/
 
-/-- A ready input coupled to its journal has its declarations closed by its settled cut. -/
-theorem InputReach.declsClosed {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
-    (hok : inp.transaction_failed = false) : DeclsClosed inp.t inp.env := by
-  have hr := hR.ready hok
-  have hcat : PhysicalCatalogueEq inp (cutInstalledEntries (ij.H.appendSubmitted ij.Q)) := by
-    rw [← settle_keys, ← hc.keys]
-    exact (hc.catalogueEq hok).settle
-  exact declsClosed_of_cut hr.cut.wf (hr.cut.closed ij.Q List.nil (List.append_nil _).symm) hr.cut.cells
-    hR.core.partialShape hR.core.keys hcat
-
-/-- What a declaration entry step reads at a ready input coupled to its journal: the cached context, closed
-declarations, the unpacked name map, idle views, both verdict holders, and the store guard of its checks. -/
-theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
-    (hok : inp.transaction_failed = false) :
-    CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧ inp.views.current = none ∧
-      mapLen inp.views.«local» = Result.ok 0#usize ∧
-      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 ∧
-      HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 ∧
-      (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
-  have hr := hR.ready hok
-  exact ⟨hr.cached, hR.declsClosed hc hok, hR.core.unpacked.2.2.2.2.2.2.1, hR.core.views.current,
-    hR.core.views.localMap.1, hr.checks.2, hr.baseHolder, hr.checks.1⟩
-
 end Layered.Session
