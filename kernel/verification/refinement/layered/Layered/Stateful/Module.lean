@@ -1,4 +1,5 @@
 import Layered.Stateful.Inductive
+import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
 import Layered.Check.WriterDecodes
 import Model.Module.Dag
@@ -48,6 +49,7 @@ in `Kernel.Funs`:
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check
+open Leap.Refinement.Terms (FlatBaseOK)
   Layered.Session
 
 /-! ### 1. M6 ABI decoding helpers -/
@@ -222,20 +224,6 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
     UInt32.ofNat rawPair.1.val = mPair.1 ∧ DenotesName s rawPair.2 mPair.2
 
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
-
-/-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, and every
-paged prefix index decodes cleanly via `inst.decode` and agrees with `storage.Base.get`. -/
-structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
-  valuesLe : b.values.val.length ≤ b.len.val
-  flatOK : ∀ fl, b.flat = some fl →
-    fl.prefix_len.val ≤ fl.sealed_len.val ∧
-    fl.sealed_len.val ≤ b.len.val ∧
-    ∀ pg, fl.pages = some pg →
-      pg.cache.len.val = fl.prefix_len.val ∧
-      ∀ i : Usize, i.val < fl.prefix_len.val →
-        ∃ v, inst.decode pg.cache.image i = .ok v ∧
-          storage.Base.get inst b i = .ok (some v)
 
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
 when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,

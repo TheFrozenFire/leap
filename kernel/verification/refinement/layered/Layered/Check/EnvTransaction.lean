@@ -1,3 +1,4 @@
+import LeapRefinement.Terms.ArenaWF
 import Layered.Check.ArcLaw
 import Layered.Check.InputPrefix
 import Layered.Check.MapJournal
@@ -54,6 +55,14 @@ theorem arenaCell_eq_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a : ve
 theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     InMemoryArenaWF a' ∧ arenaVals a' = arenaVals a := by
+  sorry
+
+/-- `verified_arena.Arena.freeze` on a well-formed arena, in memory or mapped, keeps it well formed
+with the same cells. -/
+theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw)
+    {a a' : verified_arena.Arena α} (hwf : Leap.Refinement.Terms.ArenaWF a)
+    (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    Leap.Refinement.Terms.ArenaWF a' ∧ arenaLen a' = arenaLen a ∧ arenaCell a' = arenaCell a := by
   sorry
 
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory

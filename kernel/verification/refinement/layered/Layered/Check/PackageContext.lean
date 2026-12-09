@@ -131,6 +131,13 @@ theorem nameGet_total {ev : env.Environment} (unpacked : ev.name_map.flat = none
   | none => exact ⟨none, by simp [unpacked, core.option.Option.is_none]⟩
   | some v => exact ⟨some v, rfl⟩
 
+/-- The name map answers every lookup, in memory or through a mapped index. -/
+def NameMapTotal (ev : env.Environment) : Prop := ∀ text, ∃ o, nameGet ev text = Result.ok o
+
+theorem NameMapTotal.of_unpacked {ev : env.Environment} (unpacked : ev.name_map.flat = none) :
+    NameMapTotal ev :=
+  nameGet_total unpacked
+
 /-- All fixed raw spelling keys have a returning view route. Requiring
 visibility even for an absent identity-routed key makes this fact
 independent of the row table while provisional declarations are added. -/
