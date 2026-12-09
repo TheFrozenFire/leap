@@ -218,6 +218,14 @@ REFUSAL_CONTROLS = {
     "ChoiceVector": "noncomputable def choiceVector (a : alloc.sync.Arc U32) : Nat :=\n"
                     "  (Classical.choice (⟨Vector.replicate _ ()⟩ :\n"
                     "    Nonempty (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))))).toArray.size\n",
+    "ChoiceLet": "noncomputable def choiceLet (a : alloc.sync.Arc U32) :=\n"
+                 "  let T : Type := { x // x = alloc.sync.Arc.get_mut Unit a }\n"
+                 "  (Classical.choice (⟨⟨_, rfl⟩⟩ : Nonempty T)).val\n",
+    "ChoiceWrapped": "noncomputable def choiceWrapped (a : alloc.sync.Arc U32) : Nat :=\n"
+                     "  (Classical.ofNonempty : Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))).toArray.size\n",
+    "ChoiceOwnWrapper": "noncomputable def pick (α : Type) [Nonempty α] : α := Classical.ofNonempty\n"
+                        "noncomputable def choiceOwnWrapper (a : alloc.sync.Arc U32) : Nat :=\n"
+                        "  (pick (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a)))).toArray.size\n",
     "LocalCall": "def localCall {call : Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))}\n"
                  "    (run : (Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))) →\n"
                  "      Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))) := run call\n"

@@ -20,11 +20,14 @@ What is not followed, because it does not compute:
   source, a core may not touch it.
 * an argument a definition's value does not use: one whose parameter occurs only in positions not followed. The
   `call` index of an `Implementation.read` and the `original` of a bind are such arguments. A parameter that is a
-  proposition or returns one, every parameter of a definition without a readable value or of generated kernel code,
-  arguments beyond the leading lambdas, and parameters on a cycle count as used. The command logs every skipped
-  argument as `definition#position`.
+  proposition or returns one, every parameter of a definition without a readable value, of generated kernel code or
+  on a cycle, and arguments beyond the leading lambdas count as used. The command logs every skipped argument as
+  `definition#position`.
 
-An axiom's arguments are read whole, types and proofs included: `Classical.choice` turns its type argument into data.
+An axiom's arguments are read whole: their types and proofs are followed too, and so are the values of local `let`s
+they name, since `Classical.choice` turns its type argument into data. Constructor and projection parameters,
+specification fields and unused arguments stay skipped. An argument a definition's value reads whole, such as the type
+`Classical.ofNonempty` passes to `Classical.choice`, is read whole at every call.
 
 Propositions are followed: a `Decidable` instance of a proposition naming a refused symbol is data a core could branch
 on. `gen-host-graph.py` emits the command, with its `REFUSED` set, at the end of every module it generates.
@@ -73,88 +76,102 @@ def computedValue? : ConstantInfo → Option Expr
 def kernelModule (env : Environment) (n : Name) : Bool :=
   (env.getModuleIdxFor? n).any fun i => (env.allImportedModuleNames[i.toNat]!).getRoot ∈ [`Kernel, `KernelModel]
 
+/-- How a definition's value uses a parameter: not at all, in a followed position, or read whole (passed to an axiom,
+whose arguments are data however they are typed). -/
+inductive Use where
+  | unused | used | whole
+  deriving BEq, Inhabited
+
 /-- Which leading parameters of each definition its value uses, and the arguments skipped as unused. -/
 structure Liveness where
-  cache : IO.Ref (Std.HashMap Name (Array Bool))
-  pending : IO.Ref NameSet
+  /-- `none` while the definition is being analysed: a cycle uses its arguments. -/
+  cache : IO.Ref (Std.HashMap Name (Option (Array Use)))
   skipped : IO.Ref (Std.HashSet (Name × Nat))
 
 def Liveness.new : IO Liveness :=
-  return { cache := ← IO.mkRef {}, pending := ← IO.mkRef {}, skipped := ← IO.mkRef {} }
+  return { cache := ← IO.mkRef {}, skipped := ← IO.mkRef {} }
 
 mutual
 
 /-- The constants and local variables a value names, outside proofs, non-propositional types, type parameters,
-specification fields and the arguments a definition's value does not use. An axiom's arguments are read whole. -/
-partial def collect (live : Liveness) (e : Expr) : MetaM (NameSet × FVarIdSet) := do
+specification fields and the arguments a definition's value does not use; and the local variables read whole. An
+argument read whole (an axiom's, or one a definition's value reads whole) is visited with its types and proofs, and
+through the values of local `let`s. -/
+partial def collect (live : Liveness) (e : Expr) : MetaM (NameSet × FVarIdSet × FVarIdSet) := do
   let consts ← IO.mkRef ({} : NameSet)
   let fvars ← IO.mkRef ({} : FVarIdSet)
+  let wholeFVars ← IO.mkRef ({} : FVarIdSet)
   let env ← getEnv
   let specification := specificationArgs env
-  let rec visit (e : Expr) : MetaM Unit := do
-    let skip ← try
-        if ← isProof e then pure true
-        else if ← isType e then pure !(← isProp e)
-        else pure false
-      catch _ => pure false
-    if skip then return
+  let rec visit (whole : Bool) (e : Expr) : MetaM Unit := do
+    unless whole do
+      let skip ← try
+          if ← isProof e then pure true
+          else if ← isType e then pure !(← isProp e)
+          else pure false
+        catch _ => pure false
+      if skip then return
     match e with
     | .const n _ => consts.modify (·.insert n)
-    | .fvar x => fvars.modify (·.insert x)
+    | .fvar x =>
+      if whole then
+        unless (← wholeFVars.get).contains x do
+          wholeFVars.modify (·.insert x)
+          fvars.modify (·.insert x)
+          if let some v ← x.getValue? then visit true v
+      else fvars.modify (·.insert x)
     | .app .. =>
       let fn := e.getAppFn
       let args := e.getAppArgs
       if let .const n _ := fn then
         if let some (.axiomInfo _) := env.find? n then
           consts.modify (·.insert n)
-          for arg in args do
-            consts.modify fun s => arg.getUsedConstants.foldl (·.insert ·) s
-            fvars.modify fun s => (Lean.collectFVars {} arg).fvarIds.foldl (·.insert ·) s
+          for arg in args do visit true arg
           return
-      visit fn
-      let (params, skipped, used) ← match fn with
+      visit whole fn
+      let (params, skipped, uses) ← match fn with
         | .const n _ => do pure (parameterArgs env n, specification.get? n, ← usedParams live n)
         | _ => pure (0, none, #[])
       for h : i in [params:args.size] do
         if skipped == some i then continue
-        if used[i]? == some false then
+        match uses[i]?.getD .used with
+        | .unused =>
           if let .const n _ := fn then live.skipped.modify (·.insert (n, i))
-          continue
-        visit args[i]
+        | .whole => visit true args[i]
+        | .used => visit whole args[i]
     | .lam n t b bi | .forallE n t b bi =>
-      visit t
-      withLocalDecl n bi t fun x => visit (b.instantiate1 x)
+      visit whole t
+      withLocalDecl n bi t fun x => visit whole (b.instantiate1 x)
     | .letE n t v b _ =>
-      visit t; visit v
-      withLetDecl n t v fun x => visit (b.instantiate1 x)
-    | .mdata _ b => visit b
+      visit whole t; visit whole v
+      withLetDecl n t v fun x => visit whole (b.instantiate1 x)
+    | .mdata _ b => visit whole b
     | .proj s i b =>
       for (struct, field) in specificationFields do
         if struct == s && (getStructureFields env s)[i]? == some field then
           consts.modify (·.insert (struct ++ field))
-      visit b
+      visit whole b
     | _ => pure ()
-  visit e
-  return (← consts.get, ← fvars.get)
+  visit false e
+  return (← consts.get, ← fvars.get, ← wholeFVars.get)
 
-/-- For each leading lambda of a definition's value, whether the value uses it. A parameter that is a proposition
-or returns one counts as used, as does every parameter of a definition being analysed (a cycle), of a definition
-without a readable value, and of generated kernel code. -/
-partial def usedParams (live : Liveness) (n : Name) : MetaM (Array Bool) := do
-  if let some r := (← live.cache.get)[n]? then return r
-  if (← live.pending.get).contains n then return #[]
+/-- For each leading lambda of a definition's value, how the value uses it. A parameter that is a proposition or
+returns one counts as used, as does every parameter of a definition without a readable value, of generated kernel
+code, and of a definition being analysed (a cycle). -/
+partial def usedParams (live : Liveness) (n : Name) : MetaM (Array Use) := do
+  if let some r := (← live.cache.get)[n]? then return r.getD #[]
   let env ← getEnv
   let some info := env.find? n | return #[]
   let some value := computedValue? info | return #[]
   if kernelModule env n then return #[]
-  live.pending.modify (·.insert n)
+  live.cache.modify (·.insert n none)
   let r ← lambdaTelescope value fun xs body => do
-    let (_, fvars) ← collect live body
+    let (_, fvars, wholeFVars) ← collect live body
     xs.mapM fun x => do
+      if wholeFVars.contains x.fvarId! then return Use.whole
       let proposition ← forallTelescopeReducing (← inferType x) fun _ b => pure b.isProp
-      pure (proposition || fvars.contains x.fvarId!)
-  live.pending.modify (·.erase n)
-  live.cache.modify (·.insert n r)
+      pure (if proposition || fvars.contains x.fvarId! then .used else .unused)
+  live.cache.modify (·.insert n (some r))
   return r
 
 end
