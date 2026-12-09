@@ -80,6 +80,16 @@ fn has_out(value: Option<Ref<'_>>) -> bool {
     value.is_some_and(|value| value.array_size() != 0)
 }
 
+
+/// Whether `name` is a registered type class in `env` (`None` when `env` is not an engine environment).
+pub(in crate::elab::lean_meta) fn is_class_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<bool>> {
+    class_entry(rt, env, name.erase(), 0, |v| v.is_some())
+}
+
 lean_rt::prim! {
     /// `isClass (env) (n : @&)`.
     fn is_class[C: Core](rt: H<C>, env: Obj, name: Ref) -> bool {

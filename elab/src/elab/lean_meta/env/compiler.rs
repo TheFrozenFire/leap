@@ -65,6 +65,11 @@ pub(super) struct Entries {
     arrays: Vec<State>,
     by_mod: FxHashMap<(usize, usize), (Option<u32>, Option<u32>)>,
     imported_memo: CompilerMemo,
+    base_ext: Option<Ref<'static>>,
+    mono_ext: Option<Ref<'static>>,
+    impure_sig_ext: Option<Ref<'static>>,
+    ir_decl_map_ext: Option<Ref<'static>>,
+    pub(super) instance_pext: Option<Ref<'static>>,
 }
 
 impl Entries {
@@ -147,15 +152,18 @@ fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_>, module: usize, name:
     rt.host.exts.compiler_entries.find(modules.array_get(module), name, sig)
 }
 
-fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
+fn lookup_ext<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    ext: Ref<'_>,
+    name: Ref<'_>,
+    sig: bool,
+    simple_local: bool,
+) -> R<Option<Obj>> {
     let _meter = super::super::meters::enter(super::super::meters::Kind::Environment);
-    let n = a.len();
-    let Some([env, ext, name]) = rt.object_args(a, [n - 3, n - 2, n - 1]) else {
-        return rt.fallback(a);
-    };
     let checked_env = super::Env::resolve(rt, env)?;
-    if !checked_env.engine() { return rt.fallback(a); }
-    let kind = 5 + sig as u8;
+    if !checked_env.engine() { return Ok(None); }
+    let kind = 5 + sig as u8 + if simple_local { 2 } else { 0 };
     let env_ext = ext.field(0);
     // Imported entries belong to the base of the environment and are ready even when its checked
     // branch has work pending.
@@ -170,7 +178,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         }
         if let Some(hit) = rt.host.exts.compiler_entries.imported_memo.get(name, memo_key) {
             match hit {
-                Some(some_entry) => return Ok(some_entry.clone().into_obj().into_raw() as u64),
+                Some(some_entry) => return Ok(Some(some_entry.clone().into_obj())),
                 None => Obj::scalar(0),
             }
         } else {
@@ -220,7 +228,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
                 );
             }
             match result {
-                Some(some_entry) => return Ok(some_entry.into_raw() as u64),
+                Some(some_entry) => return Ok(Some(some_entry)),
                 None => Obj::scalar(0),
             }
         }
@@ -271,10 +279,10 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         };
         kept_query(rt, checked_env, kind, ext, name, 0, 0, |rt| imported_entry(rt).map(Some), imported_entry)?
     };
-    if !imported.borrow().is_scalar() { return Ok(imported.into_raw() as u64); }
+    if !imported.borrow().is_scalar() { return Ok(Some(imported)); }
 
     let mode = env_ext.field(2);
-    if !mode.is_scalar() { return realize::with_environment(rt, checked_env, |rt| rt.fallback(a)); }
+    if !mode.is_scalar() { return Ok(None); }
     let sync = mode.unbox() == 0;
     let checked = if sync { checked_exts_version(rt, env)? } else { 0 };
     let local: Obj = kept_query(rt, checked_env, kind, ext, name, 1, checked, |_| Ok(None), |rt| {
@@ -283,7 +291,8 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
             return Ok(Obj::scalar(0));
         }
         let state = state(rt, env_ext, version)?;
-        let local = state.ref_handle().field(1).downcast::<lean::PersistentHashMap<lean::Name, Any>>().map_err(Trap)?;
+        let local_raw = if simple_local { state.ref_handle().field(1).field(1) } else { state.ref_handle().field(1) };
+        let local = local_raw.downcast::<lean::PersistentHashMap<lean::Name, Any>>().map_err(Trap)?;
         let name_typed = name.downcast::<lean::Name>().map_err(Trap)?;
         let entry = super::super::phm::phm_find(local, lean_rt::name::hash(name_typed), |other| {
             Ok::<_, std::convert::Infallible>(lean_rt::name::eq(name_typed, other))
@@ -293,7 +302,158 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
             None => Obj::scalar(0),
         })
     })?;
-    Ok(local.into_raw() as u64)
+    Ok(Some(local))
+}
+
+fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
+    let n = a.len();
+    let Some([env, ext, name]) = rt.object_args(a, [n - 3, n - 2, n - 1]) else {
+        return rt.fallback(a);
+    };
+    if let Some(res) = lookup_ext(rt, env, ext, name, sig, false)? {
+        return Ok(res.into_raw() as u64);
+    }
+    let checked_env = super::Env::resolve(rt, env)?;
+    if checked_env.engine() {
+        return realize::with_environment(rt, checked_env, |rt| rt.fallback(a));
+    }
+    rt.fallback(a)
+}
+
+fn cached_ext<C: Core>(
+    rt: &mut Rt<H<C>>,
+    slot: fn(&mut Entries) -> &mut Option<Ref<'static>>,
+    lean_name: &str,
+) -> R<Ref<'static>> {
+    if let Some(ext) = *slot(&mut rt.host.exts.compiler_entries) {
+        return Ok(ext);
+    }
+    let f = rt.find_str(lean_name).expect("compiler extension");
+    let p = rt.call_values(f, Vec::new())?.persist();
+    *slot(&mut rt.host.exts.compiler_entries) = Some(p);
+    Ok(p)
+}
+
+pub(in crate::elab::lean_meta) fn lookup_base_decl_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Obj<lean_rt::view::Opt<lean::LcnfDecl>>>> {
+    let ext = cached_ext(rt, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt")?;
+    match lookup_ext(rt, env, ext, name.erase(), false, false)? {
+        Some(o) => Ok(Some(o.downcast().map_err(Trap)?)),
+        None => Ok(None),
+    }
+}
+
+pub(in crate::elab::lean_meta) fn lookup_mono_decl_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Obj<lean_rt::view::Opt<lean::LcnfDecl>>>> {
+    let ext = cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?;
+    match lookup_ext(rt, env, ext, name.erase(), false, false)? {
+        Some(o) => Ok(Some(o.downcast().map_err(Trap)?)),
+        None => Ok(None),
+    }
+}
+
+pub(in crate::elab::lean_meta) fn lookup_impure_sig_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Obj<lean_rt::view::Opt<lean::LcnfSignature>>>> {
+    let ext = cached_ext(rt, |e| &mut e.impure_sig_ext, "Lean.Compiler.LCNF.impureSigExt")?;
+    match lookup_ext(rt, env, ext, name.erase(), true, false)? {
+        Some(o) => Ok(Some(o.downcast().map_err(Trap)?)),
+        None => Ok(None),
+    }
+}
+
+pub(in crate::elab::lean_meta) fn lookup_ir_decl_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Obj<lean_rt::view::Opt<lean::IrDecl>>>> {
+    let ext = cached_ext(rt, |e| &mut e.ir_decl_map_ext, "Lean.IR.declMapExt")?;
+    match lookup_ext(rt, env, ext, name.erase(), true, true)? {
+        Some(o) => Ok(Some(o.downcast().map_err(Trap)?)),
+        None => Ok(None),
+    }
+}
+
+fn lookup_core_ext<C: Core, T: lean_rt::verified::Shape>(
+    rt: &mut Rt<H<C>>,
+    name: Ref<'_, lean::Name>,
+    core_st: Ref<'_, lean_rt::view::StRef<lean::CoreState>>,
+    slot: fn(&mut Entries) -> &mut Option<Ref<'static>>,
+    ext_name: &str,
+    sig: bool,
+) -> R<Option<Obj<lean_rt::view::Opt<T>>>> {
+    let ext = cached_ext(rt, slot, ext_name)?;
+    let env = core_st.with_value(rt, |st| st.env().to_owned());
+    match lookup_ext(rt, env.borrow(), ext, name.erase(), sig, false)? {
+        Some(o) => Ok(Some(o.downcast().map_err(Trap)?)),
+        None => Ok(None),
+    }
+}
+
+lean_rt::prim! {
+    fn get_base_decl[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetBaseDecl => (name, core_ctx, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfDecl>(rt, name.borrow(), core_st, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt", false)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_ctx, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn get_base_decl_red_arg[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetBaseDeclRedArg => (name, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfDecl>(rt, name.borrow(), core_st, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt", false)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn get_mono_decl[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetMonoDecl => (name, core_ctx, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfDecl>(rt, name.borrow(), core_st, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt", false)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_ctx, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn get_mono_decl_red_arg[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetMonoDeclRedArg => (name, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfDecl>(rt, name.borrow(), core_st, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt", false)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfDecl>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn get_impure_sig[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetImpureSig => (name, core_ctx, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfSignature>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfSignature>(rt, name.borrow(), core_st, |e| &mut e.impure_sig_ext, "Lean.Compiler.LCNF.impureSigExt", true)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfSignature>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_ctx, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn get_impure_sig_red_arg[C: Core](rt: H<C>) for lean_rt::overrides::LcnfGetImpureSigRedArg => (name, core_st, w) -> Obj<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfSignature>>> {
+        if let Some(opt) = lookup_core_ext::<C, lean::LcnfSignature>(rt, name.borrow(), core_st, |e| &mut e.impure_sig_ext, "Lean.Compiler.LCNF.impureSigExt", true)? {
+            return Ok(Obj::<lean::EstOut<Any, Any, lean_rt::view::Opt<lean::LcnfSignature>>>::ok(opt));
+        }
+        rt.fallback_fn((name, core_st, w))
+    }
+}
+lean_rt::prim! {
+    fn ir_find_env_decl[C: Core](rt: H<C>) for lean_rt::overrides::IrFindEnvDecl => (env, name) -> Obj<lean_rt::view::Opt<lean::IrDecl>> {
+        let ext = cached_ext(rt, |e| &mut e.ir_decl_map_ext, "Lean.IR.declMapExt")?;
+        if let Some(o) = lookup_ext(rt, env.borrow(), ext, name.borrow().erase(), true, true)? {
+            return Ok(o.downcast().map_err(Trap)?);
+        }
+        rt.fallback_fn((env, name))
+    }
 }
 
 #[cfg(test)]
@@ -560,4 +720,11 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(name, f, Own::Borrow);
         rt.over(&format!("{name}._redArg"), f, Own::Borrow);
     }
+    rt.over_sig(get_base_decl::<C>());
+    rt.over_sig(get_base_decl_red_arg::<C>());
+    rt.over_sig(get_mono_decl::<C>());
+    rt.over_sig(get_mono_decl_red_arg::<C>());
+    rt.over_sig(get_impure_sig::<C>());
+    rt.over_sig(get_impure_sig_red_arg::<C>());
+    rt.over_sig(ir_find_env_decl::<C>());
 }
