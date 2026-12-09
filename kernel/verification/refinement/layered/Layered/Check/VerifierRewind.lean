@@ -84,9 +84,9 @@ private theorem storage_rewind_keeps_base {s post : scope_backend.Storage} {n : 
 
 /-- At or above each arena's base length rewind preserves the base and privacy of that arena. -/
 theorem terms_rewind_keeps_bases {t out : term.Terms} {mark : Usize × Usize}
-    (hn : t.scope.nodes.base.len.val ≤ mark.1.val) (hm : t.scope.«meta».base.len.val ≤ mark.1.val)
+    (hn : t.scope.base.len.val ≤ mark.1.val) (hm : t.scope.«meta».base.len.val ≤ mark.1.val)
     (hl : t.u.levels.base.len.val ≤ mark.2.val) (call : term.Terms.rewind t mark = Result.ok out) :
-    out.scope.nodes.base = t.scope.nodes.base ∧ out.scope.nodes.private = t.scope.nodes.private ∧
+    out.scope.base = t.scope.base ∧ out.scope.private = t.scope.private ∧
     out.scope.«meta».base = t.scope.«meta».base ∧ out.scope.«meta».private = t.scope.«meta».private ∧
     out.u.levels.base = t.u.levels.base ∧ out.u.levels.private = t.u.levels.private := by
   unfold term.Terms.rewind at call
@@ -125,9 +125,9 @@ theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.T
     (metaExt : ArenaExtends entry.scope.«meta» built.scope.«meta»)
     (call : term.Terms.rewind built mark = Result.ok out) :
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    arenaVals out.scope.nodes = arenaVals entry.scope.nodes ∧
-    arenaVals out.scope.«meta» = arenaVals entry.scope.«meta» ∧ arenaVals out.u.levels = arenaVals entry.u.levels ∧
-    out.scope.nodes.base = entry.scope.nodes.base ∧ out.scope.nodes.private = entry.scope.nodes.private ∧
+    arenaVals out.scope = arenaVals entry.scope ∧
+    TermArenasEq out.scope entry.scope ∧ arenaVals out.u.levels = arenaVals entry.u.levels ∧
+    out.scope.base = entry.scope.base ∧ out.scope.private = entry.scope.private ∧
     out.scope.«meta».base = entry.scope.«meta».base ∧ out.scope.«meta».private = entry.scope.«meta».private ∧
     out.u.levels.base = entry.u.levels.base ∧ out.u.levels.private = entry.u.levels.private := by
   obtain ⟨nm, lm⟩ := terms_checkpoint_spec store.terms.nodesWF levels.mem checkpoint
@@ -137,7 +137,7 @@ theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.T
   obtain ⟨so, lo, io, nvals, mvals, lvals⟩ :=
     terms_rewind_restores arc store levels ext.1 ext.2.1 pn pm pl nm lm call
   obtain ⟨_, _, _, nb, mb, lb, np, mp, lp, _⟩ := ext
-  have bound {α : Type} (a : verified_arena.Arena α) : a.base.len.val ≤ arenaLen a :=
+  have bound {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : a.base.len.val ≤ arenaLen a :=
     Nat.le_add_right _ _
   obtain ⟨nb', np', mb', mp', lb', lp'⟩ := terms_rewind_keeps_bases
     (by rw [nb, nm]; exact bound _) (by rw [mb, nm, ← store.terms.len]; exact bound _)

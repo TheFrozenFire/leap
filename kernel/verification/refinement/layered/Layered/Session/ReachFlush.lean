@@ -37,7 +37,7 @@ theorem envJournaled_of_vals {ev ev' : env.Environment} {snaps : List env.Enviro
   rw [hd, hm, hi]
   exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw hn hk⟩
 
-theorem arenaVals_of_cells {α : Type} {a b : verified_arena.Arena α} (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b)
+theorem arenaVals_of_cells {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b)
     (h : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun i => by rw [← arenaCell_eq_vals wb, ← arenaCell_eq_vals wa, h]
 
@@ -97,7 +97,7 @@ theorem InputReach.flushIdle (arc : ArcGetMutLaw)
   have holder : ∀ {k : nbe.Known} {vs : NativeVerdicts}, HolderOK inp.t inp.env k vs → HolderOK out.t out.env k vs :=
     fun hh => hh.grow (arenaExtends_of_cells F.nodes) (arenaExtends_of_cells F.levels)
       (IndexExtends.of_extends (arenaExtends_of_cells F.keys)) (IndexExtends.of_extends (arenaExtends_of_cells F.names)) rk
-  have empty : ∀ {α : Type} (x : α), x ∈ ([] : List α) → False := fun _ h => by cases h
+  have empty : ∀ {α : Type} [ArenaRecord α] (x : α), x ∈ ([] : List α) → False := fun _ h => by cases h
   refine
     { core := core'
       finish := .inl ⟨hpb, hpend⟩

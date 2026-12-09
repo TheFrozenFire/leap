@@ -190,14 +190,14 @@ its arenas and its term-store invariants, with emptied instantiation memos. -/
 theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {mark : Usize × Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
-    (hpN : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes)
+    (hpN : arenaVals t0.scope <+: arenaVals t.scope)
     (hpM : arenaVals t0.scope.«meta» <+: arenaVals t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals t.u.levels)
     (hmN : mark.1.val = termLen t0.scope) (hmL : mark.2.val = arenaLen t0.u.levels)
     (h : term.Terms.rewind t mark = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      arenaVals t'.scope.nodes = arenaVals t0.scope.nodes ∧
-      arenaVals t'.scope.«meta» = arenaVals t0.scope.«meta» ∧
+      arenaVals t'.scope = arenaVals t0.scope ∧
+      TermArenasEq t'.scope t0.scope ∧
       arenaVals t'.u.levels = arenaVals t0.u.levels := by
   obtain ⟨n1, n2⟩ := mark
   unfold term.Terms.rewind at h
@@ -237,13 +237,13 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
     obtain ⟨hwl', hvl⟩ := arena_drain_from_vals hArc hlw.mem hdrL
     obtain ⟨hwn', hvn, hwm', hvm, hScE, hAcE, hBcE, hValE, hRet⟩ :=
       storage_rewind_vals hArc hok.terms.nodesWF hok.terms.metasWF hsr
-    have hlenN : n1.val = (arenaVals t0.scope.nodes).length := by
+    have hlenN : n1.val = (arenaVals t0.scope).length := by
       rw [hmN, arenaVals_length hok0.terms.nodesWF]
     have hlenM : n1.val = (arenaVals t0.scope.«meta»).length := by
       rw [hmN, ← hok0.terms.len, arenaVals_length hok0.terms.metasWF]
     have hlenL : n2.val = (arenaVals t0.u.levels).length := by
       rw [hmL, arenaVals_length hlw0.mem]
-    have hvN : arenaVals s'.nodes = arenaVals t0.scope.nodes := by
+    have hvN : arenaVals s'.nodes = arenaVals t0.scope := by
       rw [hvn, hlenN]
       exact (List.prefix_iff_eq_take.mp hpN).symm
     have hvM : arenaVals s'.«meta» = arenaVals t0.scope.«meta» := by
@@ -252,7 +252,7 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
     have hvL : arenaVals al1 = arenaVals t0.u.levels := by
       rw [hvl, hlenL]
       exact (List.prefix_iff_eq_take.mp hpL).symm
-    have hcn' : ∀ k, arenaCell s'.nodes k = termCell t0.scope k := fun k => by
+    have hcn' : ∀ k, termCell s' k = termCell t0.scope k := fun k => by
       rw [arenaCell_eq_vals hwn', arenaCell_eq_vals hok0.terms.nodesWF, hvN]
     have hcm' : ∀ k, arenaCell s'.«meta» k = arenaCell t0.scope.«meta» k := fun k => by
       rw [arenaCell_eq_vals hwm', arenaCell_eq_vals hok0.terms.metasWF, hvM]
@@ -311,7 +311,7 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
 
 #print axioms terms_rewind_restores
 
-theorem arenaVals_eq_of_cells {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arenaVals_eq_of_cells {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hc : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun k => by rw [← arenaCell_eq_vals hwb, ← arenaCell_eq_vals hwa, hc]
 
@@ -423,7 +423,7 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
-    (hpN : arenaVals t0.scope.nodes <+: arenaVals inp.t.scope.nodes)
+    (hpN : arenaVals t0.scope <+: arenaVals inp.t.scope)
     (hpM : arenaVals t0.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals inp.t.u.levels)
     (hmN : cp.terms.1.val = termLen t0.scope) (hmL : cp.terms.2.val = arenaLen t0.u.levels)
@@ -432,8 +432,8 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     (hnk : cp.names.val = (arenaVals e0.name_keys).length)
     (h : parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp')) :
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-      arenaVals inp'.t.scope.nodes = arenaVals t0.scope.nodes ∧
-      arenaVals inp'.t.scope.«meta» = arenaVals t0.scope.«meta» ∧
+      arenaVals inp'.t.scope = arenaVals t0.scope ∧
+      TermArenasEq inp'.t.scope t0.scope ∧
       arenaVals inp'.t.u.levels = arenaVals t0.u.levels ∧
       EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧ InMemoryArenaWF inp'.env.names ∧
       InMemoryArenaWF inp'.env.name_keys ∧ inp'.env.checking_cache = none ∧
@@ -750,7 +750,7 @@ theorem arena_index_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InM
   simp only [arenaVals] at hv
   rw [hv]
 
-theorem arenaCell_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arenaCell_agree {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
   funext fun k => by rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
 
@@ -1024,7 +1024,7 @@ theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hokC : StoreOK inpC.t.u.levels inpC.t.scope) (hlwC : LevelArenaWF inpC.t.u.levels)
     (hEC : EnvOK inpC.t inpC.env ctx rows) (hNC : NameTablesOK inpC.env)
     (hCC : inpC.env.checking_cache = none)
-    (hpN : arenaVals inpC.t.scope.nodes <+: arenaVals inp.t.scope.nodes)
+    (hpN : arenaVals inpC.t.scope <+: arenaVals inp.t.scope)
     (hpM : arenaVals inpC.t.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals inpC.t.u.levels <+: arenaVals inp.t.u.levels)
     (hcp : term.Terms.checkpoint inpC.t = Result.ok cp.terms)
@@ -1033,8 +1033,8 @@ theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (h : parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp')) :
     staticWorld inp'.t inp'.env ctx kn = staticWorld inpC.t inpC.env ctx kn ∧
       nbe.Known.new inp'.env ctx = Result.ok kn ∧
-      arenaVals inp'.t.scope.nodes = arenaVals inpC.t.scope.nodes ∧
-      arenaVals inp'.t.scope.«meta» = arenaVals inpC.t.scope.«meta» ∧
+      arenaVals inp'.t.scope = arenaVals inpC.t.scope ∧
+      TermArenasEq inp'.t.scope inpC.t.scope ∧
       arenaVals inp'.t.u.levels = arenaVals inpC.t.u.levels ∧
       EnvAgrees inp'.env e0 ∧ EnvAgrees inp'.env inpC.env ∧
       inp'.pending.val = [] ∧ inp'.pending_batch = none ∧ inp'.jobs.val = [] ∧
@@ -1101,7 +1101,7 @@ theorem builderRun_inv {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
     (hj : EnvJournaled inp.env snaps) :
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       EnvOK inp'.t inp'.env synthetic.Context.LIVE rows ∧ NameTablesOK inp'.env ∧ EnvJournaled inp'.env snaps ∧
-      arenaVals inp.t.scope.nodes <+: arenaVals inp'.t.scope.nodes ∧
+      arenaVals inp.t.scope <+: arenaVals inp'.t.scope ∧
       arenaVals inp.t.scope.«meta» <+: arenaVals inp'.t.scope.«meta» ∧
       arenaVals inp.t.u.levels <+: arenaVals inp'.t.u.levels ∧
       inp' = { inp with t := inp'.t, env := inp'.env } := by
@@ -1260,13 +1260,13 @@ theorem nested_transaction_trace (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     builderRun_inv hb3 hok5 hlw5 hinst5 hE5 hnt5 hJ5
   have hp6 : i6.pending.val = [] := by rw [heq6, hp5]; exact hfp4
   have hpb6 : i6.pending_batch = none := by rw [heq6, hpb5]; exact hfpb4
-  have hpN : arenaVals i1.t.scope.nodes <+: arenaVals i6.t.scope.nodes := by
-    have h45 : arenaVals i5.t.scope.nodes = arenaVals i4.t.scope.nodes := by rw [ht5']
-    have h24 : arenaVals i2.t.scope.nodes <+: arenaVals i4.t.scope.nodes := by rw [← hvN3]; exact hpN4
-    have h46 : arenaVals i4.t.scope.nodes <+: arenaVals i6.t.scope.nodes := by rw [← h45]; exact hpN6
+  have hpN : arenaVals i1.t.scope <+: arenaVals i6.t.scope := by
+    have h45 : arenaVals i5.t.scope = arenaVals i4.t.scope := by rw [ht5']
+    have h24 : arenaVals i2.t.scope <+: arenaVals i4.t.scope := by rw [← hvN3]; exact hpN4
+    have h46 : arenaVals i4.t.scope <+: arenaVals i6.t.scope := by rw [← h45]; exact hpN6
     exact (hpN2.trans h24).trans h46
   have hpM : arenaVals i1.t.scope.«meta» <+: arenaVals i6.t.scope.«meta» := by
-    have h45 : arenaVals i5.t.scope.«meta» = arenaVals i4.t.scope.«meta» := by rw [ht5']
+    have h45 : TermArenasEq i5.t.scope i4.t.scope := by rw [ht5']
     have h24 : arenaVals i2.t.scope.«meta» <+: arenaVals i4.t.scope.«meta» := by rw [← hvM3]; exact hpM4
     have h46 : arenaVals i4.t.scope.«meta» <+: arenaVals i6.t.scope.«meta» := by rw [← h45]; exact hpM6
     exact (hpM2.trans h24).trans h46

@@ -587,7 +587,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
     exact hyslen rfl
   have hzlen : zs.length = n.val := by
     rw [(hob.length).2, ← (hob.length).1, ← hxs.length_eq, hxslen]
-  obtain ⟨ys, hys, hfst, hyraw⟩ := opened_varOK (a := ck2.en.t.scope.nodes) (locals := ck2.en.locals)
+  obtain ⟨ys, hys, hfst, hyraw⟩ := opened_varOK (a := ck2.en.t.scope) (locals := ck2.en.locals)
     (hxs.imp fun _ _ h => hx12 _ _ h) (hob.mono hx12) hloc2 rfl
   have hnd_ids := (OpenedBinders.ids_ge hob).2
   have hn' : n.val = (n.val - 1) + 1 := by omega
@@ -788,7 +788,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
     exact hyslen rfl
   have hzlen : zs.length = n.val := by
     rw [(hob.length).2, ← (hob.length).1, ← hxs.length_eq, hxslen]
-  obtain ⟨ys, hys, hfst, hyraw⟩ := opened_varOK (a := ck2.en.t.scope.nodes) (locals := ck2.en.locals)
+  obtain ⟨ys, hys, hfst, hyraw⟩ := opened_varOK (a := ck2.en.t.scope) (locals := ck2.en.locals)
     (hxs.imp fun _ _ h => hx12 _ _ h) (hob.mono hx12) hloc2 rfl
   have hnd_ids := (OpenedBinders.ids_ge hob).2
   have hn' : n.val = (n.val - 1) + 1 := by omega

@@ -94,13 +94,13 @@ theorem OpenedBinders.ids_val {nodes : Nat → Option expr_ast.Node} :
 
 /-- The handles of the opened locals are bound variable handles of the checker's locals, typed by the
 opened locals' types. -/
-theorem opened_varOK {a : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)} :
+theorem opened_varOK {a : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)} :
     ∀ {xs ids : List U32} {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))}
       {zs pre : List (U32 × Option U32)},
-      List.Forall₂ (fun (x i : U32) => arenaCell a x.val = some (.Free i)) xs ids →
-      OpenedBinders (arenaCell a) args p bs ids zs → locals.val = pre ++ zs → pre.length = p →
+      List.Forall₂ (fun (x i : U32) => termCell a x.val = some (.Free i)) xs ids →
+      OpenedBinders (termCell a) args p bs ids zs → locals.val = pre ++ zs → pre.length = p →
       ∃ ys : List (U32 × RawTerm), List.Forall₂ (VarOK a locals) xs ys ∧ ys.map Prod.fst = ids ∧
-        ∀ j (h1 : j < ys.length) (h2 : j < zs.length), RawTermDenotes (arenaCell a) zs[j].1 ys[j].2
+        ∀ j (h1 : j < ys.length) (h2 : j < zs.length), RawTermDenotes (termCell a) zs[j].1 ys[j].2
   | [], [], _, _, [], [], _, .nil, _, _, _ => ⟨[], .nil, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
   | x :: xs, i :: ids, args, p, b :: bs, z :: zs, pre, .cons hx hxs, ⟨hi, hb, hob⟩, hloc, hpre => by
     obtain ⟨r, hr⟩ := hb.raw

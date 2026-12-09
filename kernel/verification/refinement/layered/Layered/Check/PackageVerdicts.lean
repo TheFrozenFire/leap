@@ -245,7 +245,7 @@ theorem record_package_verdicts_frame (vf : VerifierFrame) {inp out : parse.Inpu
       EnvOK out.t inp.env ctx rows ∧ termCell out.t.scope = termCell inp.t.scope ∧
       arenaCell out.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK out.t inp.env ctx out.checks.native ∧
       HolderOK out.t inp.env out.checks.verdict_known out.checks.native ∧
-      arenaVals out.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧ PackingKeep inp.t out.t) := by
+      TermArenasEq out.t.scope inp.t.scope ∧ PackingKeep inp.t out.t) := by
   unfold parse.Input.record_package_verdicts at h
   obtain ⟨⟨ctx, u⟩, hctx, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at h

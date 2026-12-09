@@ -2360,7 +2360,7 @@ theorem get_decl_spec {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem name_key_spec (inp : parse.Input) (n : U32) :
     parse.Input.name_key inp n = env.Environment.name_key inp.env n := rfl
 
-private theorem arena_index_cell {α : Type} {a : verified_arena.Arena α} {i : U32} {v : α}
+private theorem arena_index_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by
@@ -2423,7 +2423,7 @@ theorem get_level_spec {inp : parse.Input} {l : U32} {u : level_ast.Univ}
   simp only [lift, bind_ok] at h
   exact arena_index_cell hwf h
 
-/-- `parse.Input.get_node` is pure and returns the exact cell in `inp.t.scope.nodes`. -/
+/-- `parse.Input.get_node` is pure and returns the exact cell in `inp.t.scope`. -/
 theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
     (hwf : TermStoreWF inp.t.scope)
     (h : parse.Input.get_node inp e = Result.ok nd) :
@@ -2940,13 +2940,13 @@ field except trimmed packed page caches, which preserve every decoded cell and m
 def InputPagesAgree (inp inp' : parse.Input) : Prop :=
   inp' = { inp with t := inp'.t, env := inp'.env } ∧
   inp'.t = { inp.t with scope := inp'.t.scope, u := inp'.t.u } ∧
-  inp'.t.scope = { inp.t.scope with nodes := inp'.t.scope.nodes, «meta» := inp'.t.scope.«meta» } ∧
+  inp'.t.scope = { inp.t.scope with nodes := inp'.t.scope, «meta» := inp'.t.scope.«meta» } ∧
   inp'.t.u = { inp.t.u with levels := inp'.t.u.levels, map := inp'.t.u.map } ∧
   inp'.env = { inp.env with
     names := inp'.env.names, name_keys := inp'.env.name_keys,
     name_map := inp'.env.name_map, name_intern := inp'.env.name_intern,
     decls := inp'.env.decls } ∧
-  ArenaPagesAgree inp.t.scope.nodes inp'.t.scope.nodes ∧
+  ArenaPagesAgree inp.t.scope inp'.t.scope ∧
   ArenaPagesAgree inp.t.scope.«meta» inp'.t.scope.«meta» ∧
   ArenaPagesAgree inp.t.u.levels inp'.t.u.levels ∧
   (inp'.t.u.map = { inp.t.u.map with base := inp'.t.u.map.base } ∧ MapPagesAgree inp.t.u.map.base inp'.t.u.map.base) ∧

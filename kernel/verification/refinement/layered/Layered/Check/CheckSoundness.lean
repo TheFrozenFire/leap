@@ -96,7 +96,7 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
     (hb2 : term.Frozen.impl.meta frozen = Result.ok b2)
     (hnew : nbe.Engine.new t (some b1) (some b2) ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
-      en.nodes.val = t.scope.nodes.base.values.val ∧
+      en.nodes.val = t.scope.base.values.val ∧
       en.«meta».val = t.scope.«meta».base.values.val ∧
       en.locals.val = [] ∧ en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
@@ -120,11 +120,11 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
 /-- A node overlay equal to the arena's frozen base satisfies `NodeOverlayOK`. -/
 theorem nodeOverlayOK_of_base {en : nbe.Engine}
     (hwf : TermStoreWF en.t.scope)
-    (hval : en.nodes.val = en.t.scope.nodes.base.values.val) : NodeOverlayOK en := by
+    (hval : en.nodes.val = en.t.scope.base.values.val) : NodeOverlayOK en := by
   intro k x hx
   rw [hval] at hx
   rw [arenaCell_eq_append hwf]
-  have hlt : k < en.t.scope.nodes.base.values.val.length := by
+  have hlt : k < en.t.scope.base.values.val.length := by
     by_contra hge
     rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hx
     cases hx

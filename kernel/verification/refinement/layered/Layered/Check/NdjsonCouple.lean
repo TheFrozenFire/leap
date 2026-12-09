@@ -524,7 +524,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
     (hcells : ∀ k, termCell t.scope k = termCell pre.t.scope k)
     (hxN : TermArenasExtend pre.t.scope mid.t.scope) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
     (hxNm : ArenaExtends pre.env.names mid.env.names)
-    (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope.nodes rows)
+    (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope rows)
     (hSub : ∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) →
       env.Environment.get mid.env n = Result.ok (.Ok d))
     (hst : mid.stores = pre.stores) (hGenLe : pre.generations.val ≤ mid.generations.val)
@@ -543,7 +543,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
   have hxT : TermArenasExtend t.scope mid.t.scope := fun i x h => hxN i x (by rw [← hcells]; exact h)
   have hlwT : LevelArenaWF t.u.levels := by rw [hu]; exact hlw
   have hxLT : ArenaExtends t.u.levels mid.t.u.levels := by rw [hu]; exact ArenaExtends.refl _
-  have hRt : RowsIn t.scope.nodes rows := (hR rows hE).congr hcellsF
+  have hRt : RowsIn t.scope rows := (hR rows hE).congr hcellsF
   have hEe : ∀ {ctx : synthetic.Context}, EnvOK mid.t mid.env ctx rows →
       EnvOK t { mid.env with written := none } ctx rows := fun h =>
     (h.env_congr (ev' := { mid.env with written := none }) rfl rfl rfl rfl).shrink hxT hu hRt

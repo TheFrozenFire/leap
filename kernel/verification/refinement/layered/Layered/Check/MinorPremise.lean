@@ -67,12 +67,12 @@ theorem MinorWalk.gadgets_mono {gs gs' : Option inductive.Gadgets} {np : Nat} {i
     exact .recur ⟨h1, rbM, rbF, ind, mq, h2, h3.gadgets_mono hgs, h4⟩ (MinorWalk.gadgets_mono hgs hw)
 
 /-- A shape handle of `check_ctor` and its raw reading. -/
-def ShapeDen (nodes : verified_arena.Arena expr_ast.Node) : Option (U32 × Usize) → Option (RawTerm × Nat) → Prop
+def ShapeDen (nodes : scope_backend.Storage) : Option (U32 × Usize) → Option (RawTerm × Nat) → Prop
   | none, none => True
-  | some (h, n), some (r, m) => RawTermDenotes (arenaCell nodes) h r ∧ n.val = m
+  | some (h, n), some (r, m) => RawTermDenotes (termCell nodes) h r ∧ n.val = m
   | _, _ => False
 
-theorem ShapeDen.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) :
+theorem ShapeDen.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
     ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r
   | none, none, _ => trivial
   | some (_, _), some (_, _), h => ⟨h.1.mono hx, h.2⟩
@@ -86,14 +86,14 @@ theorem forall₂_rtd_functional {N : Nat → Option expr_ast.Node} :
   | _, _, _, .cons h1 t1, .cons h2 t2 => by rw [RawTermDenotes.functional h1 h2, forall₂_rtd_functional t1 t2]
 
 /-- A `recursive` entry of `minor_premise` and its raw data. -/
-def RecEntry (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32))
+def RecEntry (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Option U32))
     (e : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32) (r : RecRaw) : Prop :=
   VarOK nodes locals e.1 r.1 ∧ e.2.1.val = r.2.1 ∧
-    List.Forall₂ (RawTermDenotes (arenaCell nodes)) e.2.2.1.val r.2.2.1 ∧ OpenedRun nodes locals e.2.2.2.val r.2.2.2
+    List.Forall₂ (RawTermDenotes (termCell nodes)) e.2.2.1.val r.2.2.1 ∧ OpenedRun nodes locals e.2.2.2.val r.2.2.2
 
-theorem RecEntry.grow {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
+theorem RecEntry.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {e : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32} {r : RecRaw} (h : RecEntry a locals e r)
-    (hx : ArenaExtends a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r :=
+    (hx : TermArenasExtend a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r :=
   ⟨h.1.grow hx hl, h.2.1, h.2.2.1.imp fun _ _ hr => hr.mono hx, h.2.2.2.grow hx hl⟩
 
 /-- The locals a walk over recursive fields opens, in order: each recursive field's argument locals,
@@ -189,21 +189,21 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       ∀ z recs ck', out = .inr (z, recs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
         c.en.locals.val ≠ [] → GadgetsInv c.en.t rows c.gadgets →
-      ∀ mqs, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) motives.val mqs →
-      ∀ pqs, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) params.val pqs →
-      ∀ fqs, OpenedRun c.en.t.scope.nodes c.en.locals fields.val fqs → (∀ q ∈ fqs, 0 < q.1.val) →
-      ∀ oqs, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) opened.val oqs →
-      ∀ fqR, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) (sliceRest iter.fst) fqR →
-      ∀ shR, List.Forall₂ (ShapeDen c.en.t.scope.nodes) (sliceRest iter.snd) shR → fqR.length = shR.length →
-      ∀ ihqs, OpenedRun c.en.t.scope.nodes c.en.locals ihs.val ihqs → (∀ q ∈ ihqs, 0 < q.1.val) →
+      ∀ mqs, List.Forall₂ (VarOK c.en.t.scope c.en.locals) motives.val mqs →
+      ∀ pqs, List.Forall₂ (VarOK c.en.t.scope c.en.locals) params.val pqs →
+      ∀ fqs, OpenedRun c.en.t.scope c.en.locals fields.val fqs → (∀ q ∈ fqs, 0 < q.1.val) →
+      ∀ oqs, List.Forall₂ (VarOK c.en.t.scope c.en.locals) opened.val oqs →
+      ∀ fqR, List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter.fst) fqR →
+      ∀ shR, List.Forall₂ (ShapeDen c.en.t.scope) (sliceRest iter.snd) shR → fqR.length = shR.length →
+      ∀ ihqs, OpenedRun c.en.t.scope c.en.locals ihs.val ihqs → (∀ q ∈ ihqs, 0 < q.1.val) →
       ∀ rmt, RawTermDenotes (termCell c.en.t.scope) mt1 rmt →
       ∃ G' w zq new, QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
         MinorWalk ck'.gadgets params.val.length inds.val levels.val pqs mqs oqs fqR shR w ∧
-        recs.val = recursive.val ++ new ∧ List.Forall₂ (RecEntry ck'.en.t.scope.nodes ck'.en.locals) new (w.map Prod.fst) ∧
-        VarOK ck'.en.t.scope.nodes ck'.en.locals z zq ∧
+        recs.val = recursive.val ++ new ∧ List.Forall₂ (RecEntry ck'.en.t.scope ck'.en.locals) new (w.map Prod.fst) ∧
+        VarOK ck'.en.t.scope ck'.en.locals z zq ∧
         zq.2 = bindRaw false fqs (bindRaw false (ihqs ++ w.map Prod.snd) rmt) ∧
-        (∃ hs, OpenedRun ck'.en.t.scope.nodes ck'.en.locals hs (ihqs ++ w.map Prod.snd)) ∧
+        (∃ hs, OpenedRun ck'.en.t.scope ck'.en.locals hs (ihqs ++ w.map Prod.snd)) ∧
         (recOpened w ++ [zq]).Pairwise (fun a b => a.1.val < b.1.val) ∧
         ∀ q ∈ recOpened w ++ [zq], c.en.locals.val.length ≤ q.1.val := by
   partial_induct inductive.minor_premise_loop
@@ -265,11 +265,11 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       rw [hq]
       exact hxc
   · -- a field and its shape
-    obtain ⟨fq, fqR', rfl, hvf, hfR'⟩ : ∃ fq fqR', fqR = fq :: fqR' ∧ VarOK c.en.t.scope.nodes c.en.locals f fq ∧
-        List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) (sliceRest iter1.fst) fqR' := by
+    obtain ⟨fq, fqR', rfl, hvf, hfR'⟩ : ∃ fq fqR', fqR = fq :: fqR' ∧ VarOK c.en.t.scope c.en.locals f fq ∧
+        List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter1.fst) fqR' := by
       rw [hfst] at hfR; cases hfR with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
-    obtain ⟨sh, shR', rfl, hvs, hsR'⟩ : ∃ sh shR', shR = sh :: shR' ∧ ShapeDen c.en.t.scope.nodes shape sh ∧
-        List.Forall₂ (ShapeDen c.en.t.scope.nodes) (sliceRest iter1.snd) shR' := by
+    obtain ⟨sh, shR', rfl, hvs, hsR'⟩ : ∃ sh shR', shR = sh :: shR' ∧ ShapeDen c.en.t.scope shape sh ∧
+        List.Forall₂ (ShapeDen c.en.t.scope) (sliceRest iter1.snd) shR' := by
       rw [hsnd] at hsR; cases hsR with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
     simp only [List.length_cons, Nat.add_right_cancel_iff] at hlenR
     simp only at hs6
@@ -440,7 +440,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       have h03 := hq1.trans hT3
       have hloc3' : ck3.en.locals.val ≠ [] := by rw [hloc3]; simp
       have hlocx2 : ck3.en.locals.val[x2.val]? = some (it1, none) := by rw [hloc3, hx2len]; simp
-      have hvx2 : VarOK ck3.en.t.scope.nodes ck3.en.locals val2 (x2, bindRaw false xq
+      have hvx2 : VarOK ck3.en.t.scope ck3.en.locals val2 (x2, bindRaw false xq
           (.app (((RawTerm.spine (rbF.substBlock ((oqs ++ xq).map fun q => RawTerm.free q.1) 0)).2.drop
             params.val.length).foldl .app (.free mq.1))
             ((xq.map fun q => RawTerm.free q.1).foldl .app (.free fq.1)))) :=
@@ -563,15 +563,15 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (hne : ck.en.locals.val ≠ [])
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
-    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
-    {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs)
-    {shR : List (Option (RawTerm × Nat))} (hsh : List.Forall₂ (ShapeDen ck.en.t.scope.nodes) shapes.val shR)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
+    {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) motives.val mqs)
+    {shR : List (Option (RawTerm × Nat))} (hsh : List.Forall₂ (ShapeDen ck.en.t.scope) shapes.val shR)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm), QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       PeelRaw rc params.val.length rbP ∧
       (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
-      OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val fqs ∧
+      OpenedRun ck'.en.t.scope ck'.en.locals fields.val fqs ∧
       (∀ q ∈ fqs, ck.en.locals.val.length ≤ q.1.val) ∧
       FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
       inds.val[idx]? = some ind ∧ mqs[idx]? = some mq ∧
@@ -581,14 +581,14 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
       (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.take params.val.length =
         pqs.map (fun q => RawTerm.free q.1) ∧
       MinorWalk ck'.gadgets params.val.length inds.val levels.val pqs mqs pqs fqs shR w ∧
-      List.Forall₂ (RecEntry ck'.en.t.scope.nodes ck'.en.locals) recs.val (w.map Prod.fst) ∧
-      VarOK ck'.en.t.scope.nodes ck'.en.locals z zq ∧
+      List.Forall₂ (RecEntry ck'.en.t.scope ck'.en.locals) recs.val (w.map Prod.fst) ∧
+      VarOK ck'.en.t.scope ck'.en.locals z zq ∧
       zq.2 = bindRaw false fqs (bindRaw false (w.map Prod.snd)
         (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop
             params.val.length).foldl .app (.free mq.1))
           ((fqs.map fun q => RawTerm.free q.1).foldl .app
             ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const c.d.name levels.val))))) ∧
-      (∃ hs, OpenedRun ck'.en.t.scope.nodes ck'.en.locals hs (w.map Prod.snd)) ∧
+      (∃ hs, OpenedRun ck'.en.t.scope ck'.en.locals hs (w.map Prod.snd)) ∧
       (∃ hr, RawTermDenotes (termCell ck'.en.t.scope) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
       (∃ hb, RawTermDenotes (termCell ck'.en.t.scope) hb
         (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop
@@ -723,14 +723,14 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
 /-- What `minor_premise_ok` certifies about a constructor `cr.1` with type reading `cr.2.1` and shape
 readings `cr.2.2`, its minor premise `minor` and its arguments `args`, read in the arena `nodes` and the
 locals `locals`; its fields are locals at or after `n0`. -/
-def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32))
+def MinorCert (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Option U32))
     (gs : Option inductive.Gadgets) (n0 np : Nat)
     (inds : List inductive.Ind) (levels : List U32) (pqs mqs : List (U32 × RawTerm))
     (cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))) (minor : U32)
     (args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
     (op : List (U32 × RawTerm)) : Prop :=
   ∃ rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm),
-    PeelRaw cr.2.1 np rbP ∧ (∃ h, RawTermDenotes (arenaCell nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
+    PeelRaw cr.2.1 np rbP ∧ (∃ h, RawTermDenotes (termCell nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
     OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
     FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
     inds[idx]? = some ind ∧ mqs[idx]? = some mq ∧
@@ -747,8 +747,8 @@ def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.V
         ((fqs.map fun q => RawTerm.free q.1).foldl .app
           ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const cr.1.d.name levels))))) ∧
     (∃ hs, OpenedRun nodes locals hs (w.map Prod.snd)) ∧
-    (∃ hr, RawTermDenotes (arenaCell nodes) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
-    (∃ hb, RawTermDenotes (arenaCell nodes) hb
+    (∃ hr, RawTermDenotes (termCell nodes) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
+    (∃ hb, RawTermDenotes (termCell nodes) hb
       (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop np).foldl .app
           (.free mq.1))
         ((fqs.map fun q => RawTerm.free q.1).foldl .app
@@ -756,12 +756,12 @@ def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.V
     (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ minorOpened fqs w zq, n0 ≤ q.1.val) ∧
     op = minorOpened fqs w zq
 
-theorem MinorCert.mono {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
+theorem MinorCert.mono {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {gs gs' : Option inductive.Gadgets} {n0 n0' np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
     {args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
     {op : List (U32 × RawTerm)}
-    (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : ArenaExtends a b)
+    (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : TermArenasExtend a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) (hgs : ∀ g, gs = some g → gs' = some g) :
     MinorCert b locals' gs' n0' np inds levels pqs mqs cr minor args op := by
   obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, ⟨hs, hhs⟩, ⟨hr, hhr⟩, ⟨hb, hhb⟩, h13, h14, h15⟩ := h
@@ -779,12 +779,12 @@ theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (
   · simp at hq; rw [hq]
 
 /-- A constructor with its shapes, and its type and shape readings. -/
-def CtorRaw (nodes : verified_arena.Arena expr_ast.Node) (x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize)))
+def CtorRaw (nodes : scope_backend.Storage) (x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize)))
     (cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))) : Prop :=
-  cr.1 = x.1 ∧ RawTermDenotes (arenaCell nodes) x.1.d.ty cr.2.1 ∧ List.Forall₂ (ShapeDen nodes) x.2.val cr.2.2
+  cr.1 = x.1 ∧ RawTermDenotes (termCell nodes) x.1.d.ty cr.2.1 ∧ List.Forall₂ (ShapeDen nodes) x.2.val cr.2.2
 
-theorem CtorRaw.mono {a b : verified_arena.Arena expr_ast.Node} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
-    {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : ArenaExtends a b) :
+theorem CtorRaw.mono {a b : scope_backend.Storage} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
+    {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : TermArenasExtend a b) :
     CtorRaw b x cr :=
   ⟨h.1, h.2.1.mono hx, h.2.2.imp fun _ _ hs => hs.mono hx⟩
 
@@ -797,18 +797,18 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       ∀ ms cas ck', out = (.Ok (ms, cas), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
         ck.en.locals.val ≠ [] → GadgetsInv ck.en.t rows ck.gadgets →
-      ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
-      ∀ mqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs →
-      ∀ crs, List.Forall₂ (CtorRaw ck.en.t.scope.nodes) ((sliceRest iter.fst).zip (sliceRest iter.snd)) crs →
+      ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
+      ∀ mqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) motives.val mqs →
+      ∀ crs, List.Forall₂ (CtorRaw ck.en.t.scope) ((sliceRest iter.fst).zip (sliceRest iter.snd)) crs →
         (sliceRest iter.fst).length = (sliceRest iter.snd).length →
       ∃ G' newM newA, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
         ms.val = minors.val ++ newM ∧ cas.val = ctor_args.val ++ newA ∧ newM.length = newA.length ∧
         ∃ opens : List (List (U32 × RawTerm)), opens.length = newM.length ∧
-        List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck'.gadgets ck.en.locals.val.length
+        List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope ck'.en.locals ck'.gadgets ck.en.locals.val.length
           params.val.length inds.val levels.val pqs mqs cr x.1 x.2.1 x.2.2) crs (newM.zip (newA.zip opens)) ∧
         opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
-        ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) newM Mq ∧
+        ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) newM Mq ∧
           Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
   partial_induct inductive.minor_premises_loop
   intro loop ih iter ck minors ctor_args out h ms cas ck' hout G Δ hinv ho hmeta hne hgI pqs hps mqs hmq crs hcr hlen
@@ -827,8 +827,8 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, hgI, fun _ h => h, by simp, by simp, rfl, [], rfl, .nil, .nil, (fun _ hq => by cases hq),
       [], .nil, .nil, fun _ hq => by cases hq⟩
   · rw [hfst, hsnd, List.zip_cons_cons] at hcr
-    obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope.nodes (c, sv) cr ∧
-        List.Forall₂ (CtorRaw ck.en.t.scope.nodes) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by
+    obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope (c, sv) cr ∧
+        List.Forall₂ (CtorRaw ck.en.t.scope) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by
       cases hcr with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
     obtain ⟨c', rc, shR⟩ := cr
     obtain ⟨hc1, hrc, hsh⟩ := hc
@@ -890,19 +890,19 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
     (h : inductive.minor_premises ck ctors shapes inds params levels motives = ok (.Ok (ms, cas), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (hne : ck.en.locals.val ≠ [])
-    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
-    {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
+    {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) motives.val mqs)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
-    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       ms.val.length = cas.val.length ∧
       ∃ opens : List (List (U32 × RawTerm)), opens.length = ms.val.length ∧
-      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck'.gadgets ck.en.locals.val.length
+      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope ck'.en.locals ck'.gadgets ck.en.locals.val.length
         params.val.length inds.val levels.val pqs mqs cr x.1 x.2.1 x.2.2) crs (ms.val.zip (cas.val.zip opens)) ∧
       opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
-      ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) ms.val Mq ∧
+      ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) ms.val Mq ∧
         Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
   unfold inductive.minor_premises at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h

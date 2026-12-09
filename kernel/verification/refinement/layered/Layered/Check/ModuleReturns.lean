@@ -658,7 +658,7 @@ theorem restored_checkpoint_physical {joined saved after : parse.Input}
     (journal : EnvJournaled joined.env (snapshots ++ [snapshot]))
     (mark : term.Terms.checkpoint saved.t = Result.ok cp.terms)
     (nameExtent : cp.names.val = arenaLen saved.env.names)
-    (nodes : arenaVals saved.t.scope.nodes <+: arenaVals joined.t.scope.nodes)
+    (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
     (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
     (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
     (freeze : term.Terms.freeze joined.t = Result.ok frozen)

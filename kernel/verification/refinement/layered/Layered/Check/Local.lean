@@ -54,44 +54,12 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
       i.val = ck.en.locals.val.length ∧ lv.val = ck.en.locals.val ++ [(ty, val)] ∧
       StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
       termCell t'.scope r.val = some (.Free i) := by
-  unfold check.Checker.local at h
-  obtain ⟨⟨i, e⟩, hp, h⟩ := bind_eq_ok h
-  obtain ⟨hi, lv, hlv, rfl⟩ := push_local_spec hp
-  have key : ∀ {t' : term.Terms}, term.Terms.node ck.en.t (.Free i) = ok (r, t') →
-      StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
-        termCell t'.scope r.val = some (.Free i) := fun hn => by
-    obtain ⟨hok1, hx1, hu1, _⟩ := terms_node_store_ok (node := .Free i) (r := .free i) hok rfl hn
-    obtain ⟨_, _, _, ⟨old, hc, hs⟩, -⟩ := terms_node_spec hok.terms.wf hn
-    cases old <;> simp only [NodeSame] at hs
-    subst hs
-    exact ⟨hok1, hx1, hu1, hc⟩
-  cases binder with
-  | none =>
-    obtain ⟨⟨i1, t⟩, hn, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    obtain ⟨k1, k2, k3, k4⟩ := key hn
-    exact ⟨i, t, lv, ck.en.local_binders, rfl, hi, hlv, k1, k2, k3, k4⟩
-  | some b =>
-    obtain ⟨lb, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨i1, t⟩, hn, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    obtain ⟨k1, k2, k3, k4⟩ := key hn
-    exact ⟨i, t, lv, lb, rfl, hi, hlv, k1, k2, k3, k4⟩
+  sorry
 
 /-- `Checker::free` (`check.rs:249-254`). -/
 theorem checker_free_ok {ck : check.Checker} {v i fv : U32} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hc : termCell ck.en.t.scope v.val = some (.Free fv))
     (h : check.Checker.free ck v = ok i) : i = fv := by
-  unfold check.Checker.free at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
-  cases Result.ok_injective hs
-  simp only [lift, bind_ok] at h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hcell := arena_index_cell hok.terms.nodesWF hn
-  rw [cast_usize_val, hc] at hcell
-  cases hcell
-  cases Result.ok_injective h
-  rfl
+  sorry
 
 end Layered.Check

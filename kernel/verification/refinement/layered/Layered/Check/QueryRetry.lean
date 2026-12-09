@@ -167,10 +167,10 @@ theorem RawTermDenotes.child_raw {nodes : Nat → Option expr_ast.Node} {e c : U
 
 /-- A node below a root that decodes in a smaller arena, in a larger one, is below it in the smaller one and
 decodes there. -/
-private theorem nodeBelow_back {nb na : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends nb na) {root : U32}
-    {raw : RawTerm} (hr : RawTermDenotes (arenaCell nb) root raw) {e : U32}
-    (h : NodeBelow (arenaCell na) root e) :
-    NodeBelow (arenaCell nb) root e ∧ ∃ re, RawTermDenotes (arenaCell nb) e re := by
+private theorem nodeBelow_back {nb na : scope_backend.Storage} (hx : TermArenasExtend nb na) {root : U32}
+    {raw : RawTerm} (hr : RawTermDenotes (termCell nb) root raw) {e : U32}
+    (h : NodeBelow (termCell na) root e) :
+    NodeBelow (termCell nb) root e ∧ ∃ re, RawTermDenotes (termCell nb) e re := by
   induction h with
   | root => exact ⟨.root, _, hr⟩
   | child _ hxe hc ih =>
@@ -451,7 +451,7 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
     have hxslen : xs.length = n.val := by rw [← hlsxs, hysl0]; exact hyslen rfl
     have hzlen : zs.length = n.val := by
       rw [(hob.length).2, ← (hob.length).1, ← hxs.length_eq, hxslen]
-    obtain ⟨ys, hys, -, -⟩ := opened_varOK (a := ck2.en.t.scope.nodes) (locals := ck2.en.locals)
+    obtain ⟨ys, hys, -, -⟩ := opened_varOK (a := ck2.en.t.scope) (locals := ck2.en.locals)
       (hxs.imp fun _ _ h => hx12 _ _ h) (hob.mono hx12) hloc2 rfl
     have hnd_ids := (OpenedBinders.ids_ge hob).2
     have hxne : xs ≠ [] := hlsxs ▸ hne

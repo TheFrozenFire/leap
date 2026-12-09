@@ -241,7 +241,7 @@ theorem refused_worker_saved_store {R : Type} (rangesInst : parse.Ranges R)
   exact saved_store_of_default (worker_entry_ok rangesInst catchWorker (fun _ _ => True) trivial
     (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) call).1
 
-private theorem extends_of_prefix {α : Type} {a b : verified_arena.Arena α}
+private theorem extends_of_prefix {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
     (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) (pre : arenaVals a <+: arenaVals b) :
     ArenaExtends a b := by
   intro k v cell
@@ -361,8 +361,8 @@ theorem submitted_worker_start
     (member : d ∈ out.pending.val) (waited : d.handle.wait = Result.ok (.Ok result)) :
     ∃ (R : Type) (rangesInst : parse.Ranges R) (t : term.Terms) (s : nbe.Store) (ranges : R) (okFlag : Bool),
       SavedStore t pb s ∧ StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
-      t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true ∧
-      t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [] ∧
+      t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true ∧
+      t.scope.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [] ∧
       (∀ k, termCell t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell t.u.levels k = arenaCell inp.t.u.levels k) ∧

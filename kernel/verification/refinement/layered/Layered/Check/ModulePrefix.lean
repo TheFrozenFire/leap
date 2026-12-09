@@ -1351,7 +1351,7 @@ theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Inpu
     (blockExtent : cp.views.blocks.val = saved.views.installed_blocks.val.length)
     (markCurrent : cp.views.current = saved.views.current)
     (markRow : cp.views.next_row = saved.views.next_row)
-    (nodes : arenaVals saved.t.scope.nodes <+: arenaVals joined.t.scope.nodes)
+    (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
     (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
     (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
     (closures : BaseExtends saved.views.closures joined.views.closures)

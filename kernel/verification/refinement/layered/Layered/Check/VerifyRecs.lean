@@ -243,7 +243,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           rw [vec_deref_val] at hmap
           rw [← hsame rfl raw' rawg (hr'.mono hxN7) hrg]
           exact hmap.mono fun l l' hl => (hl.mono hxL7).1
-        · have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+        · have hsl : ∀ {α : Type} [ArenaRecord α] (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
             simp [sliceRest]
           rw [hsl] at hF
           rw [hsl, hsl] at hpairs
@@ -495,7 +495,7 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
   cases Result.ok_injective hiter
   obtain ⟨hpairs, hi8, hxN, hxL, hok8, hlw8, hinst8, hty, hrules, hidm⟩ :=
     verify_rec_main_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hok hlw hinst _ _ hs3
-  have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+  have hsl : ∀ {α : Type} [ArenaRecord α] (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
     simp [sliceRest]
   rw [hsl, hsl] at hpairs
   simp only [TupleXWVUT.Insts.CoreCmpPartialEqTupleXWVUT.ne] at hbm

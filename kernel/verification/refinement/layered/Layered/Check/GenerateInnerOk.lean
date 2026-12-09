@@ -60,7 +60,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = unsafe_)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck1.en.t.scope)
     {res : U32} {ul : Lvl} (hrl : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
-    {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
+    {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs)
     (hvfp : ValueFree ck1.en.locals pqs) {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ck3 : check.Checker}
     (hcc : inductive.check_ctors ck2 ctors inds params levels res names .Positive = ok (.Ok (refl, shapes), ck3))
     {inp2 : parse.Input}
@@ -162,7 +162,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     {res : U32} {b : Bool} {ck5 : check.Checker}
     (heo : inductive.eliminates_only_into_prop ck4 inds ctors params res = ok (.Ok b, ck5))
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck3.en.t.scope)
-    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck3.en.t.scope.nodes ck3.en.locals) params.val pqs) :
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck3.en.t.scope ck3.en.locals) params.val pqs) :
     ∃ (G5 : Ghost) (Δ4 : Ctx), Inv (engineWorld ck5.en) G5 Δ4 ck5.en ∧ OuterOK rows2 ck5.en ∧
       ((ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) →
         WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
@@ -230,7 +230,7 @@ parameters, the earlier fields and its arguments over its family. -/
 theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
     {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
     {lvls : Slice U32} {pqs : List (U32 × RawTerm)}
-    (hps : List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) ps.val pqs)
+    (hps : List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) ps.val pqs)
     (hTP : TeleScoped (fun _ => False) pqs)
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
     {xs : List U32}
@@ -238,10 +238,10 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
       s e xs s'' ef) :
     ∀ re, RawTermDenotes (termCell ckF.en.t.scope) e re → (∀ i, ¬ FreeIn i re) →
       TeleScoped (fun _ => False) s.1 → (s.1.length ≤ np.val → s.1 = pqs.take s.1.length) →
-      (∀ rest, s''.1 = s.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs rest) →
-      ∀ rs, List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s.2.2.val rs →
+      (∀ rest, s''.1 = s.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs rest) →
+      ∀ rs, List.Forall₂ (ShapeDen ckF.en.t.scope) s.2.2.val rs →
         (∀ rsh n, some (rsh, n) ∈ rs → ∀ i, ¬ FreeIn i rsh) →
-        ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s''.2.2.val rs' ∧
+        ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope) s''.2.2.val rs' ∧
           ∀ rsh n, some (rsh, n) ∈ rs' → ∀ i, ¬ FreeIn i rsh := by
   induction h with
   | stop => exact fun _ _ _ _ _ _ rs h hc => ⟨rs, h, hc⟩
@@ -253,8 +253,8 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
     obtain rfl := RawTermDenotes.functional hra hra0
     -- the bound handle's local
     obtain ⟨r', hr'⟩ := ctorTele_grow ht
-    have hvq : VarOK ckF.en.t.scope.nodes ckF.en.locals x q ∧
-        ∀ rest, s''.1 = s'.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs rest := by
+    have hvq : VarOK ckF.en.t.scope ckF.en.locals x q ∧
+        ∀ rest, s''.1 = s'.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs rest := by
       have h1 := hrest (q :: r') (by rw [hr', hs']; simp)
       cases h1 with
       | cons hx hxs =>
@@ -324,13 +324,13 @@ scoped parameters, give the raw constructors `recursor_declarations` reads, with
 shapes. -/
 theorem ctorRaw_of_certs {W : World} {T : LocalTable} {Δ : Ctx} {ck' : check.Checker}
     {inds : Slice inductive.Ind} {params levels : Slice U32} {ul : Lvl} {Q : check.Checker → Prop}
-    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) params.val pqs)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) params.val pqs)
     (hTP : TeleScoped (fun _ => False) pqs) :
     ∀ {cs : List inductive.Ctor} {shs : List (alloc.vec.Vec (Option (U32 × Usize)))},
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, Q ck0 ∧
         CtorCert rows W T Δ ck0 ck' x inds params levels ul .Positive sh) cs shs →
       (∀ c ∈ cs, ∃ raw, RawTermDenotes (termCell ck'.en.t.scope) c.d.ty raw ∧ ∀ i, ¬ FreeIn i raw) →
-      ∃ crs, List.Forall₂ (CtorRaw ck'.en.t.scope.nodes) (cs.zip shs) crs ∧
+      ∃ crs, List.Forall₂ (CtorRaw ck'.en.t.scope) (cs.zip shs) crs ∧
         ∀ cr ∈ crs, (∀ i, ¬ FreeIn i cr.2.1) ∧ ∀ rsh n, some (rsh, n) ∈ cr.2.2 → ∀ i, ¬ FreeIn i rsh
   | _, _, .nil, _ => ⟨[], .nil, fun _ h => by cases h⟩
   | c :: cs, sh :: shs, .cons ⟨_, _, i0, xs, qsF, _, _, _, hi0, _, hrun, _, hT, _⟩ t, hty => by
@@ -508,7 +508,7 @@ theorem mem_zipIdx_get {α : Type} : ∀ {l : List α} {k : Nat} {x : α × Nat}
 /-- The generated recursor rows are admissible when their types and rule right-hand sides are closed,
 their names are interned, and a recursor with a reserved name belongs to a safe family. -/
 theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
-    {N : verified_arena.Arena expr_ast.Node} {Pv Mv Miv : List (U32 × RawTerm)} {P M Mi : List RawTerm}
+    {N : scope_backend.Storage} {Pv Mv Miv : List (U32 × RawTerm)} {P M Mi : List RawTerm}
     {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
     {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))} {np nInds : Usize} {k : Bool}
     {t : term.Terms} {ev : env.Environment} {decls : List env.Decl}
@@ -613,7 +613,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope.nodes ind.d.ty S) →
+      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope ind.d.ty S) →
         ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
@@ -621,9 +621,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s = 0)) i0.params.val k (xs[k]'hk)) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧
-      ((∀ ind ∈ inds.val, RawLit inp.t.scope.nodes ind.d.ty) →
-        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
+      OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs ∧
+      ((∀ ind ∈ inds.val, RawLit inp.t.scope ind.d.ty) →
+        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope root) →
         ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧ TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs ∧
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
@@ -681,8 +681,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = ok (elim, t7)) ∧
       Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
-      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
-      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
+      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False)) ∧
+      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
       (k = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = ok true ∧
         ∃ c, ctors.val = [c] ∧ c.fields = 0#usize) ∧
@@ -1154,10 +1154,10 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     (hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, ⟨he, hc⟩, hcert⟩) (fun c hc => by
     obtain ⟨⟨⟨raw, hr, h0⟩, -, -⟩, -⟩ := hcfs c hc
     exact ⟨raw, hr.mono hxN13, freeBound_eq_zero_iff.mp h0⟩)
-  have hcrs7 : List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs :=
+  have hcrs7 : List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs :=
     hcrs.imp fun _ _ hc => hc.mono (hxN5.trans hN57)
   have hlen : ctors.val.length = shapes.val.length := hcerts.length_eq
-  have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False) := fun i hi =>
+  have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False) := fun i hi =>
     RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57)
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, -, -, hsn, -, -, -, -, -, -, -, -, hcertsM, hIs, -, -, -,
     hMiv, hMivLen, -, -, hcertsMin, hR, -, hdo, hTPR⟩ :=

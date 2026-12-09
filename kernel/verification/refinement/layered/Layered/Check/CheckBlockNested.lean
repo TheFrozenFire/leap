@@ -227,7 +227,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     rw [ht0, hch0]; exact holderOK_env_congr hchecksR hd0 hn0 hm0 hk0
   have hbase0 : HolderOK inp0.t inp0.env inp0.base_verdicts.1 inp0.base_verdicts.2 := by
     rw [ht0, hbv0]; exact holderOK_env_congr hbaseR hd0 hn0 hm0 hk0
-  have hmem : ∀ {α : Type} {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
+  have hmem : ∀ {α : Type} [ArenaRecord α] {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   -- the auxiliary run
   obtain ⟨t1, iA, psA, levelsA, formerParamsA, local1, binders1, local2, binders2, formCtorNames, shapesA,
@@ -334,7 +334,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
       checks base guard hntI hnp h
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, nst, inp1, nst1, inp2, i0, hi0,
     hxN3, hxL3, hgn, hnew, hrc, fun hmap => ?_⟩
-  have hmem : ∀ {α : Type} {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
+  have hmem : ∀ {α : Type} [ArenaRecord α] {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   have hfs3 : ∀ i ∈ inds.val, DeclFacts input3.t input3.env i.d := fun i hi =>
     (hfsI i hi).grow hxN3 hEI.namesWF hnt3.1 hnx3

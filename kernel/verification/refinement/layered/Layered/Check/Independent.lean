@@ -57,10 +57,10 @@ def IndepClosed (N : Nat → Option expr_ast.Node) (M : Nat → Option scope_bac
 
 theorem indepClosed_no_free {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hok : TermStoreOK L s) {first : U32} {idxs : List U32} {F : U32 → Prop}
-    (hF : IndepClosed (arenaCell s.nodes) (arenaCell s.meta) first idxs F) (hmin : ∀ i ∈ idxs, first.val ≤ i.val) :
-    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (arenaCell s.nodes) x raw → F x → ∀ i ∈ idxs, ¬ FreeIn i raw := by
+    (hF : IndepClosed (termCell s) (arenaCell s.meta) first idxs F) (hmin : ∀ i ∈ idxs, first.val ≤ i.val) :
+    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell s) x raw → F x → ∀ i ∈ idxs, ¬ FreeIn i raw := by
   have pruned : ∀ {x : U32} {raw : RawTerm} {m : scope_backend.Meta},
-      RawTermDenotes (arenaCell s.nodes) x raw → arenaCell s.meta x.val = some m → m.free.val ≤ first.val →
+      RawTermDenotes (termCell s) x raw → arenaCell s.meta x.val = some m → m.free.val ≤ first.val →
       ∀ i ∈ idxs, ¬ FreeIn i raw := fun hr hm hle i hi h => by
     have h1 := (hok.exact _ _ _ hm hr).free
     have h2 := freeIn_lt h
@@ -303,13 +303,13 @@ private theorem independent_loop_ok :
 open Classical in
 /-- The local index the closure of `independent` reads off a field handle. -/
 noncomputable def fieldIndex (t : term.Terms) (x : U32) : U32 :=
-  if h : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope.nodes (UScalar.cast .Usize x) =
+  if h : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope (UScalar.cast .Usize x) =
     ok (.Free i) then Classical.choose h else 0#u32
 
 private theorem fieldIndex_of {t : term.Terms} {x i : U32}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope.nodes (UScalar.cast .Usize x) =
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope (UScalar.cast .Usize x) =
       ok (.Free i)) : fieldIndex t x = i := by
-  have hex : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope.nodes
+  have hex : ∃ i, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.scope
       (UScalar.cast .Usize x) = ok (.Free i) := ⟨i, h⟩
   unfold fieldIndex
   split

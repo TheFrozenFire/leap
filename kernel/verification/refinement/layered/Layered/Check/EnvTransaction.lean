@@ -47,7 +47,7 @@ theorem arenaVals_length {α : Type} {a : verified_arena.Arena α} (hwf : InMemo
     (arenaVals a).length = arenaLen a := by
   simp [arenaVals, arenaLen, hwf.baseLen]
 
-theorem arenaCell_eq_vals {α : Type} {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) (i : Nat) :
+theorem arenaCell_eq_vals {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) (i : Nat) :
     arenaCell a i = (arenaVals a)[i]? :=
   arenaCell_eq_append hwf i
 
@@ -532,7 +532,7 @@ theorem env_new_cache {ev : env.Environment} (h : env.Environment.new = Result.o
   exact name_map_mut_cache hnm m2
 
 /-- An extension of a well-formed in-memory arena extends its cells as a list. -/
-theorem arenaVals_prefix_of_extends {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arenaVals_prefix_of_extends {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaVals a <+: arenaVals b := by
   rw [List.prefix_iff_eq_take]
   apply List.ext_getElem?
