@@ -1273,7 +1273,9 @@ impl<C: Core> Elab<C> {
             let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc, binders]);
             return self.lean_builtin_command("Leap.versoDocCommand", "addVersoDocString", false, &Stx::of_syntax(&args));
         }
-        if body.atom_val().is_none() {
+        let has_text = (body.kind() == self.m.n("Lean.Parser.Command.commentBody") && body.arg(0).atom_val().is_some())
+            || body.atom_val().is_some();
+        if !has_text {
             return Ok(());
         }
         let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc]);
@@ -3078,9 +3080,9 @@ impl<C: Core> Elab<C> {
                 self.scope_effect(ParserEffect::Activate(self.scope.active[i], layer));
             }
         } else if k == self.k.variable {
-            // Lean's `elabVariable`: the binders after `replaceBinderAnnotation`, which updates the scope's binders.
+            // Lean's `elabVariable`: `optional visibility >> "variable" >> many1 bracketedBinder`.
             let mut binders = Vec::new();
-            for b in c.arg(1).args() {
+            for b in c.arg(2).args() {
                 binders.extend(self.replace_binder_annotation(b)?);
             }
             let mut decls = self.scope.var_decls.clone();

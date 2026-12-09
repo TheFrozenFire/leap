@@ -22,10 +22,9 @@ CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
 # uses), and Lake's its executable's root module `LakeMain`.
 CORE_ROOTS = {'init': {'Init'}, 'std': {'Std'}, 'lean': {'Lean', 'LeanExport'}, 'lake': {'Lake', 'LakeMain'}}
 CORE_MODULE_ROOTS = set().union(*CORE_ROOTS.values())
-CORE_ROOT = SCRATCH / 'projects/lean4-core'
-# Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
-CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
-                 'lake': LEAN.parent.parent / 'src/lean/lake'}
+# Init, Std, Lean and Lake sources come from the toolchain itself.
+CORE_PACKAGES = {'init': LEAN.parent.parent / 'src/lean', 'std': LEAN.parent.parent / 'src/lean',
+                 'lean': LEAN.parent.parent / 'src/lean', 'lake': LEAN.parent.parent / 'src/lean/lake'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}

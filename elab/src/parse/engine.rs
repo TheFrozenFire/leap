@@ -80,6 +80,7 @@ pub enum P {
     /// `hygieneInfoNoAntiquot`, its node kind (`hygieneInfo`) given for its info.
     HygieneInfoNoAntiquot(Name),
     FieldIdxFn,
+    DocCommentOpen(Rc<str>),
     CommentBody,
     CheckWsBefore(Rc<str>),
     CheckNoWsBefore(Rc<str>),
@@ -625,7 +626,7 @@ impl Graph {
             P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip => PInfo::eps(),
             // `nodeInfo hygieneInfoKind epsilonInfo`.
             P::HygieneInfoNoAntiquot(k) => PInfo::eps().node(k),
-            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![TokenStr::new(&s)]), vec![TokenStr::new(&s)]),
+            P::SymbolNoAntiquot(s) | P::DocCommentOpen(s) => PInfo::new(First::Tokens(vec![TokenStr::new(&s)]), vec![TokenStr::new(&s)]),
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
                 let s = TokenStr::new(&s);
                 PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
@@ -1395,19 +1396,74 @@ impl<'a> Engine<'a> {
                     s.mk_error_at("field index", pos, Some(ini));
                 }
             }
+            P::DocCommentOpen(sym) => {
+                let start = s.pos as usize;
+                let sym = sym.clone();
+                let ex: Rc<str> = format!("'{sym}'").into();
+                self.satisfy_symbol(|v| **v == *sym, vec![ex], c, s);
+                if !s.has_error()
+                    && let Some(Stx::Atom(Info::Orig { lead, pos, end, trail }, _)) = s.stack.last_mut()
+                {
+                    // Lean's `docCommentOpen`: only pure whitespace belongs to the opening delimiter's
+                    // trailing trivia; a comment marker (`--`, `/-`) begins the docstring text.
+                    if !self.src[*end as usize..*trail as usize].chars().all(super::chars::is_whitespace) {
+                        let stop = start + sym.len();
+                        let mut p = stop;
+                        for ch in self.src[stop..].chars() {
+                            if super::chars::is_whitespace(ch) {
+                                p += ch.len_utf8();
+                            } else {
+                                break;
+                            }
+                        }
+                        *lead = start as u32;
+                        *pos = start as u32;
+                        *end = stop as u32;
+                        *trail = p as u32;
+                        s.pos = p as u32;
+                    }
+                }
+            }
             P::CommentBody => {
+                // Lean's `commentBodyFn` + `docCommentCloseFn`: text atom (with trailing space/newline
+                // before `-/`) followed by the closing `"-/"` atom (with trailing whitespace).
+                let start = s.pos as usize;
                 let lx = Lexer::new(self.src, &c.scope.tokens);
-                // `rawAux`: the atom pushed after its whitespace, also when the whitespace fails.
-                let (t, failed) = match lx.comment_body(s.pos as usize) {
-                    Ok(t) => (t, None),
-                    Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
-                    Err(e) => return self.lex_error(e, s),
-                };
-                let info = Info::Orig { lead: t.start as u32, pos: t.start as u32, trail: t.trail as u32, end: t.stop as u32 };
-                s.pos = t.trail as u32;
-                s.stack.push(Stx::Atom(info, self.src[t.start..t.stop].into()));
-                if let Some(msg) = failed {
-                    s.mk_unexpected(msg, false);
+                match lx.finish_comment_block(start, 1) {
+                    Err(e) => {
+                        s.pos = e.pos as u32;
+                        s.mk_unexpected(e.msg, true);
+                    }
+                    Ok(stop) => {
+                        let closer_pos = stop - 2;
+                        let mut text_end = closer_pos;
+                        let bytes = self.src.as_bytes();
+                        while text_end > start && matches!(bytes[text_end - 1], b' ' | b'\n') {
+                            text_end -= 1;
+                        }
+                        let text_info = Info::Orig {
+                            lead: start as u32,
+                            pos: start as u32,
+                            end: text_end as u32,
+                            trail: closer_pos as u32,
+                        };
+                        s.stack.push(Stx::Atom(text_info, self.src[start..text_end].into()));
+                        let (after_ws, failed) = match lx.whitespace(stop) {
+                            Ok(p) => (p, None),
+                            Err(e) => (e.pos, Some(e.msg)),
+                        };
+                        let close_info = Info::Orig {
+                            lead: closer_pos as u32,
+                            pos: closer_pos as u32,
+                            end: stop as u32,
+                            trail: after_ws as u32,
+                        };
+                        s.pos = after_ws as u32;
+                        s.stack.push(Stx::Atom(close_info, "-/".into()));
+                        if let Some(msg) = failed {
+                            s.mk_unexpected(msg, false);
+                        }
+                    }
                 }
             }
             P::CheckWsBefore(m) => {

@@ -119,6 +119,7 @@ pub enum Prim {
     WithoutInfo,
     WithAntiquotSuffixSplice,
     Skip,
+    DocCommentOpen,
     CommentBody,
     Pp(super::engine::PpOp),
     PpWrap(super::engine::PpOp),
@@ -245,6 +246,7 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("trailingNode", TrailingNode, 4),
         ("sepByIndent", SepByIndent(false), 4),
         ("sepBy1Indent", SepByIndent(true), 4),
+        ("Command.docCommentOpen", DocCommentOpen, 1),
         ("Command.commentBody", CommentBody, 0),
         ("evalInsideQuot", Identity, 2),
         ("dbgTraceState", Identity, 2),
@@ -1177,7 +1179,17 @@ impl<'a, 'b> Eval<'a, 'b> {
                 let x = self.parser(&a[0])?;
                 return self.add(P::PpWrap(op, x));
             }
-            CommentBody => return self.add(P::CommentBody),
+            DocCommentOpen => {
+                let s = self.str(&a[0])?;
+                let id = self.g.add(P::DocCommentOpen(s.trim_ascii().into()));
+                self.g.symbol_insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                V::P(id)
+            }
+            CommentBody => {
+                let inner = self.g.add(P::CommentBody);
+                let kind = self.src.names_mut().of("Lean.Parser.Command.commentBody");
+                return self.add(P::Node(kind, inner));
+            }
             Identity => return self.force(a.last().unwrap()),
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
             WithForbiddens => {
