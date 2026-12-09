@@ -336,8 +336,12 @@ pub struct TCache {
     pub lists: Vec<(u32, u32)>,
 }
 
-/// The slots a key's probe may take before the cache grows.
-const TCACHE_PROBE: usize = 32;
+/// The slots a key's probe may take before a small (< 1 MiB) cache grows.
+const TCACHE_PROBE_SMALL: usize = 8;
+/// The slots a key's probe may take once the cache reaches 1 MiB (`bits >= 16`), so large traversal caches
+/// fill to high load instead of ballooning on collision clusters.
+const TCACHE_PROBE_LARGE: usize = 32;
+const TCACHE_LARGE_SHIFT: u32 = 64 - 16;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -370,10 +374,14 @@ impl TCache {
         self.get_after(i, key)
     }
     /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
+    #[inline]
+    fn probe_limit(&self) -> usize {
+        if self.shift <= TCACHE_LARGE_SHIFT { TCACHE_PROBE_LARGE } else { TCACHE_PROBE_SMALL }
+    }
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        for _ in 1..TCACHE_PROBE {
+        for _ in 1..self.probe_limit() {
             i = (i + 1) & mask;
             let (k, v, g) = self.slots[i];
             if g != self.generation {
@@ -401,7 +409,7 @@ impl TCache {
     #[inline(never)]
     fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
         let mask = self.slots.len() - 1;
-        for _ in 1..TCACHE_PROBE {
+        for _ in 1..self.probe_limit() {
             i = (i + 1) & mask;
             let (k, _, g) = self.slots[i];
             if g != self.generation || k == key {

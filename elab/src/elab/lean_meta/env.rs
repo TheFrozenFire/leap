@@ -5931,6 +5931,49 @@ pub(super) fn same_built_state<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>, stamp: &Bui
     Ok(realize::same_version_states(rt, v, &stamp.version))
 }
 
+/// The extension index of a `PersistentEnvExtension` (its embedded `EnvExtension` at field 0).
+pub(super) fn persistent_ext_idx(ext: Ref<'_>) -> usize {
+    ext_idx(ext.field(0))
+}
+
+/// Fast read-only probe of extension `i`'s currently built state address in `env` without forcing records or scopes.
+/// Returns `None` if not yet built or if pending records/scope catch-ups would change its state.
+pub(super) fn built_state_snapshot<C: Core>(rt: &Rt<H<C>>, i: usize, env: Ref<'_>) -> R<Option<usize>> {
+    let v = exts_version(Env::of(env)?.exts())?;
+    let exts = &rt.host.exts;
+    if !exts.frozen_lsp_versions.is_empty() && exts.frozen_lsp_versions.contains(&v) {
+        if let Some(s) = exts.versions[v - 1].get(&i) {
+            return Ok(Some(s.addr()));
+        }
+        return Ok(exts.import_states.get(&i).map(State::addr));
+    }
+    if v != 0 && let Some(s) = realize::version_state(rt, v, i) {
+        return Ok(Some(s.addr()));
+    }
+    Ok(exts.base.get(&i).map(State::addr))
+}
+
+/// Whether every `(ext_idx, expected_addr)` still has the exact same built state in `env` and no pending records
+/// or scope updates invalidate it.
+pub(super) fn same_ext_states<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, stamp: &BuiltStateStamp, watched: &[(usize, Option<usize>)]) -> R<bool> {
+    if same_built_state(rt, env, stamp)? {
+        return Ok(true);
+    }
+    let exts = &rt.host.exts;
+    if !stamp.scope_log.is(&exts.scope_log) || exts.realizations.active != stamp.active_realization {
+        return Ok(false);
+    }
+    for &(i, expected) in watched {
+        if built_state_snapshot(rt, i, env)? != expected {
+            return Ok(false);
+        }
+        if expected.is_some() && pending_records(rt, i) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>) -> R<Option<State>> {
     let version = exts_version(env.exts())?;

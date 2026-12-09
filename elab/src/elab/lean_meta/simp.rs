@@ -298,28 +298,35 @@ type ExtensionMapRef<A, B, S> = Obj<StRef<lean::HashMapRaw<lean::Name, lean::Sco
 type Bases<S> = Vec<(Obj<lean::Name>, Obj<S>)>;
 
 /// The built states of the extensions in the extension map `map`.
-fn bases<C: Core, A: lean_rt::verified::Shape, B: lean_rt::verified::Shape, S: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env: Ref<'_>) -> R<Bases<S>> {
+fn bases<C: Core, A: lean_rt::verified::Shape, B: lean_rt::verified::Shape, S: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env: Ref<'_>) -> R<(Bases<S>, Vec<(usize, Option<usize>)>)> {
     let m = map.borrow().get_owned();
     let mut v = Vec::new();
+    let mut watched = Vec::new();
     for (n, ext) in hashmap_entries(m.borrow()) {
+        let idx = env::persistent_ext_idx(ext.ext().erase());
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n.to_owned(), s));
         }
+        watched.push((idx, env::built_state_snapshot(rt, idx, env)?));
     }
-    Ok(v)
+    Ok((v, watched))
 }
 
 /// The built states of all simp sets exported to native indices (`Leap.simpSets`), including `grind` and `norm_cast`.
-fn simp_bases<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Bases<lean::MetaSimpTheorems>> {
+fn simp_bases<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<(Bases<lean::MetaSimpTheorems>, Vec<(usize, Option<usize>)>)> {
     let sets = lean_rt::calls::simp_sets(rt, Erased)?;
     let sets = super::io_value(rt, sets, "Leap.simpSets")?;
     let mut v = Vec::new();
+    let mut watched = Vec::new();
     for pair in sets.borrow().iter() {
-        if let Some(s) = scoped_state(rt, pair.snd(), env)? {
+        let ext = pair.snd();
+        let idx = env::persistent_ext_idx(ext.ext().erase());
+        if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((pair.fst().to_owned(), s));
         }
+        watched.push((idx, env::built_state_snapshot(rt, idx, env)?));
     }
-    Ok(v)
+    Ok((v, watched))
 }
 
 /// A set Lean builds from an extension's state: its names and erased names, keyed by `K`.
@@ -622,18 +629,34 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     let thms = sctx.simp_theorems();
     let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
     let m_val = map.borrow().get_owned();
-    let simp_bases = if let Some((ce, cm, cs, cb)) = &rt.host.simp_bases_cache
-        && ce.borrow().same(env.borrow())
-        && cm.borrow().same(m_val.borrow().erase())
-        && env::same_built_state(rt, env.borrow(), cs).map_err(tr)?
-    {
-        cb.clone()
-    } else {
-        let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
-        let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
-        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), stamp, built.clone()));
-        rt.host.simp_closest_cache.clear();
-        built
+    let simp_bases = {
+        let hit = if let Some((ce, cm, _, _, _)) = &rt.host.simp_bases_cache
+            && ce.borrow().same(env.borrow())
+            && cm.borrow().same(m_val.borrow().erase())
+        {
+            let (ce, cm, cs, cw, cb) = rt.host.simp_bases_cache.take().unwrap();
+            let same = env::same_ext_states(rt, env.borrow(), &cs, &cw).map_err(tr)?;
+            if same {
+                let cs = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+                let out = cb.clone();
+                rt.host.simp_bases_cache = Some((ce, cm, cs, cw, cb));
+                Some(out)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(cb) = hit {
+            cb
+        } else {
+            let (built, watched) = simp_bases(rt, env.borrow()).map_err(tr)?;
+            let built = Rc::new(built);
+            let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+            rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), stamp, watched, built.clone()));
+            rt.host.simp_closest_cache.clear();
+            built
+        }
     };
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
@@ -803,17 +826,33 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
     let m_val = map.borrow().get_owned();
-    let sp_bases = if let Some((ce, cm, cs, cb)) = &rt.host.simproc_bases_cache
-        && ce.borrow().same(env.borrow())
-        && cm.borrow().same(m_val.borrow().erase())
-        && env::same_built_state(rt, env.borrow(), cs).map_err(tr)?
-    {
-        cb.clone()
-    } else {
-        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
-        let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
-        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), stamp, built.clone()));
-        built
+    let sp_bases = {
+        let hit = if let Some((ce, cm, _, _, _)) = &rt.host.simproc_bases_cache
+            && ce.borrow().same(env.borrow())
+            && cm.borrow().same(m_val.borrow().erase())
+        {
+            let (ce, cm, cs, cw, cb) = rt.host.simproc_bases_cache.take().unwrap();
+            let same = env::same_ext_states(rt, env.borrow(), &cs, &cw).map_err(tr)?;
+            if same {
+                let cs = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+                let out = cb.clone();
+                rt.host.simproc_bases_cache = Some((ce, cm, cs, cw, cb));
+                Some(out)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(cb) = hit {
+            cb
+        } else {
+            let (built, watched) = bases(rt, map, env.borrow()).map_err(tr)?;
+            let built = Rc::new(built);
+            let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+            rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), stamp, watched, built.clone()));
+            built
+        }
     };
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
@@ -1570,7 +1609,7 @@ impl<C: Core> Elab<C> {
                 lean::ExceptView::Ok(v) => v.field0(),
             };
             let map = lean_rt::calls::simproc_extension_map_ref(rt)?;
-            let sp_bases = bases(rt, map, env_root.ref_handle())?;
+            let (sp_bases, _) = bases(rt, map, env_root.ref_handle())?;
             for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
