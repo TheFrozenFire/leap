@@ -126,7 +126,7 @@ impl FrozenContexts {
 
     /// Return the instantiation memo for frozen context `m`, enforcing a deterministic entry cap.
     pub(super) fn put_inst_cache(&mut self, m: Ref<'_, MetavarContext>, cache: super::terms::Instantiated) {
-        const MAX_FROZEN_INST_ENTRIES: usize = 32_768;
+        const MAX_FROZEN_INST_ENTRIES: usize = 8_192;
         let addr = m.addr();
         if !matches!(self.owned.get(&addr), Some((_, ContextStorage::Frozen))) {
             return;
@@ -176,6 +176,8 @@ impl FrozenContexts {
 
     pub(super) fn forget_tactics(&mut self) {
         self.owned.retain(|_, (_, storage)| matches!(storage, ContextStorage::Frozen));
+        self.inst_caches.clear();
+        self.inst_entries = 0;
     }
 }
 
