@@ -36,20 +36,27 @@ def TermsPrivExt (t₀ t₁ : term.Terms) : Prop :=
 
 theorem TermsPrivExt.of_base {t : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t) :
-    TermsPrivExt t t := by
-  sorry
+    TermsPrivExt t t :=
+  ⟨hok, hlw, hinst, ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩,
+    ⟨rfl, rfl⟩, .refl _, .refl _⟩
 
 theorem TermsPrivExt.nodesExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
-    TermArenasExtend t₀.scope t₁.scope := by
-  sorry
+    TermArenasExtend t₀.scope t₁.scope :=
+  h.2.2.2.2.2.1
 
 theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
-    ArenaExtends t₀.u.levels t₁.u.levels := by
-  sorry
+    ArenaExtends t₀.u.levels t₁.u.levels :=
+  h.2.2.2.2.2.2
 
 theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ t₂) : TermsPrivExt t₀ t₂ := by
-  sorry
+  obtain ⟨-, -, -, k1, l1, n1, v1⟩ := h1
+  obtain ⟨ok, lw, inst, k2, l2, n2, v2⟩ := h2
+  have fk : ∀ {α : Type} {a b c : verified_arena.Arena α}, ArenaForkKeep a b → ArenaForkKeep b c →
+      ArenaForkKeep a c := fun h k => ⟨k.1.trans h.1, k.2.trans h.2⟩
+  exact ⟨ok, lw, inst, ⟨fk k1.packed k2.packed, fk k1.extra k2.extra, fk k1.level_args k2.level_args,
+    fk k1.wide_masks k2.wide_masks, fk k1.nats k2.nats, fk k1.strs k2.strs,
+    fk k1.free_bounds k2.free_bounds⟩, fk l1 l2, n1.trans n2, v1.trans v2⟩
 
 structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
   base : b.base = a.base
@@ -72,7 +79,7 @@ private theorem arena_push_growth {α : Type} {a b : verified_arena.Arena α} {x
 
 theorem rawTermDenotes_lt {A : scope_backend.Storage} (hw : TermStoreWF A)
     {e : U32} {r : RawTerm} (h : RawTermDenotes (termCell A) e r) : e.val < termLen A := by
-  sorry
+  cases h <;> exact termCell_some_lt hw.packed ‹_›
 
 private theorem level_intern_growth {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
@@ -139,12 +146,15 @@ structure TermArenaGrowth (a b : term.Terms) : Prop where
   scope : StorageGrowth a.scope b.scope
   levels : ArenaGrowth a.u.levels b.u.levels
 
-theorem TermArenaGrowth.refl (a : term.Terms) : TermArenaGrowth a a := by
-  sorry
+theorem TermArenaGrowth.refl (a : term.Terms) : TermArenaGrowth a a :=
+  ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, .refl _⟩
 
 theorem TermArenaGrowth.trans {a b c : term.Terms} (h : TermArenaGrowth a b) (k : TermArenaGrowth b c) :
-    TermArenaGrowth a c := by
-  sorry
+    TermArenaGrowth a c :=
+  ⟨⟨h.scope.packed.trans k.scope.packed, h.scope.extra.trans k.scope.extra,
+    h.scope.level_args.trans k.scope.level_args, h.scope.wide_masks.trans k.scope.wide_masks,
+    h.scope.nats.trans k.scope.nats, h.scope.strs.trans k.scope.strs,
+    h.scope.free_bounds.trans k.scope.free_bounds⟩, h.levels.trans k.levels⟩
 
 theorem term_level_arena_growth {a b : term.Terms} {node i}
     (call : term.Terms.level a node = Result.ok (i, b)) : TermArenaGrowth a b := by
@@ -163,7 +173,16 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
 
 theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
-  sorry
+  intro i x hx
+  rw [arenaCell_eq_append wa] at hx
+  rw [arenaCell_eq_append wb, h.base]
+  obtain ⟨t, ht⟩ := h.tail
+  have hlt : i < (a.base.values.val ++ a.tail.val).length := by
+    by_contra hc
+    rw [List.getElem?_eq_none (by omega)] at hx
+    cases hx
+  rw [← ht, ← List.append_assoc, List.getElem?_append_left hlt]
+  exact hx
 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
