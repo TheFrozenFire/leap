@@ -384,6 +384,37 @@ theorem view_packed_fact (t : term.Terms) {v : nbe.View} {e : U32} {p : scope_ba
       · exact (List.getElem?_eq_some_iff.mp ho'.symm).1
   exact ⟨arenaCell_some_lt hwf hcell, ⟨e.val, hcell⟩, packedChildrenIn_of_cell ht.store.terms hcell⟩
 
+/-- Every slot of a value vector holds term handles in range. -/
+def VecTermsIn (v : alloc.vec.Vec nbe.Slot) (sc : scope_backend.Storage) : Prop :=
+  ∀ (i : Nat) (slot : nbe.Slot), v.val[i]? = some slot → ValTermsIn (termLen sc) slot.val
+
+theorem StoreTermsIn.vecTermsIn {s : nbe.Store} {sc : scope_backend.Storage} (h : StoreTermsIn s sc) :
+    VecTermsIn s.vals sc :=
+  h.1
+
+theorem StoreTermsIn.localsIn {s : nbe.Store} {sc : scope_backend.Storage} (h : StoreTermsIn s sc) :
+    ∀ (i : Nat) (li : nbe.LocalInfo), s.locals.val[i]? = some li →
+      ∀ v, li.value = some v → v.val < termLen sc :=
+  h.2
+
+/-- Rewriting a slot's bookkeeping fields in place keeps its value, and so its handles. -/
+theorem VecTermsIn.update {v : alloc.vec.Vec nbe.Slot} {sc : scope_backend.Storage} {i : Usize}
+    {x y : nbe.Slot} {back : nbe.Slot → alloc.vec.Vec nbe.Slot} (hv : VecTermsIn v sc)
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot) v i = .ok (x, back))
+    (hy : y.val = x.val) : VecTermsIn (back y) sc := by
+  obtain ⟨hr, hs⟩ := Layered.Nbe.vec_index_mut_val h
+  intro j slot hj
+  rw [hs] at hj
+  by_cases hji : i.val = j
+  · subst hji
+    have hlt := (List.getElem?_eq_some_iff.mp hr).1
+    simp only [List.getElem?_set, hlt, if_true, Option.some.injEq] at hj
+    subst hj
+    rw [hy]
+    exact hv _ x hr
+  · simp only [List.getElem?_set, hji, if_false] at hj
+    exact hv j slot hj
+
 open Lean Elab Meta Command Tactic
 
 /-- A carrier type with an obligation of its own. -/
@@ -416,8 +447,17 @@ def physFrameArgs (args : Array Expr) (parameters : Array Bool) : Array Expr :=
   let rest := (args.zip parameters).filterMap fun (x, b) => if b then none else some x
   fixed ++ rest
 
-/-- `∀ t fixed rest out, f args = ok out → TermsPhysOK t → (tracked arguments keep t) → out keeps t`. -/
+/-- The `U32` arguments, by position, that a function stores as term handles: its frame asks for
+them to be in range. -/
+def physHandleTable : List (Name × List Nat) :=
+  [(``nbe.diagnostic.Engine.replace_invalid_proj, [2])]
+
+/-- `∀ t fixed rest out, f args = ok out → TermsPhysOK t → (tracked arguments keep t) →
+(handle arguments in range) → out keeps t`. -/
 def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
+  let handles := match fn.getAppFn.constName? with
+    | some n => (physHandleTable.lookup n).getD []
+    | none => []
   forallTelescopeReducing (← inferType fn) fun xs result => do
     unless result.isAppOfArity ``Result 1 do
       throwError "expected evaluator result for {fn}, got {result}"
@@ -428,6 +468,10 @@ def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
       for x in xs do
         if ← physTracked (← inferType x) then
           prems := prems.push (← mkAppM ``KeepsPhys.keeps #[t, x])
+      let len ← mkAppM ``Leap.Refinement.Terms.termLen #[← mkAppM ``term.Terms.scope #[t]]
+      for i in handles do
+        let some x := xs[i]? | throwError "handle position {i} out of range for {fn}"
+        prems := prems.push (← mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[x], len])
       let concl ← mkAppM ``KeepsPhys.keeps #[t, out]
       let body ← prems.foldrM (fun p acc => mkArrow p acc) concl
       let body ← mkArrow eq body
@@ -494,7 +538,7 @@ macro "phys_close_core" : tactic =>
        phys_unfold at *
        try casesm* _ ∧ _, ∃ _, _
        repeat' first | assumption | rfl | apply And.intro
-       all_goals first | assumption | rfl | trivial | solve_by_elim (maxDepth := 3)))
+       all_goals first | assumption | rfl | trivial | solve_by_elim (maxDepth := 3) | solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
 
 /-- The parts of a carrier obligation `phys_close_core` leaves open, for error reports. -/
 def physResidue (g : MVarId) : TacticM MessageData := do
@@ -643,7 +687,7 @@ elab "derive_phys_frame " fn:ident : command => do
     pure (PartialFixpoint.eqnInfoExt.find? (← getEnv) declName).isSome
   elabCommand (← `(command| helper_phys_type $fn))
   if recursive then
-    elabWithHeartbeats 1000000 (← `(command|
+    elabWithHeartbeats 4000000 (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intro t
@@ -656,7 +700,7 @@ elab "derive_phys_frame " fn:ident : command => do
         unwind call
         all_goals finish_phys_loop call loop ih))
   else
-    elabWithHeartbeats 1000000 (← `(command|
+    elabWithHeartbeats 4000000 (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intro t
@@ -797,3 +841,181 @@ derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_phys_frame Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_phys_frame Kernel.nbe.Engine.major_function_expected
+
+helper_phys_type Kernel.nbe.diagnostic.Engine.binder_failure
+theorem Kernel.nbe.diagnostic.Engine.binder_failure.phys_kept :
+    Kernel.nbe.diagnostic.Engine.binder_failure.PhysFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.binder_failure.PhysFrame
+  intro t self dom out h _ hself
+  unfold nbe.diagnostic.Engine.binder_failure at h
+  obtain ⟨state, -, h⟩ := bind_eq_ok h
+  obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hself
+  simp only [core.option.Option.as_mut] at h
+  rcases hfo : self.failure with _ | f
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨trivial, het, hst, hloc, hp, hx, fun f hf' => by simp at hf'⟩
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    cases f with
+    | Error a =>
+      cases Result.ok_injective h
+      exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
+        simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
+    | Diagnostic d =>
+      obtain ⟨v, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
+        simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; have := hf _ hfo; exact this⟩
+
+helper_phys_type Kernel.nbe.diagnostic.Engine.source_binder
+theorem Kernel.nbe.diagnostic.Engine.source_binder.phys_kept :
+    Kernel.nbe.diagnostic.Engine.source_binder.PhysFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.source_binder.PhysFrame
+  intro t self binder out h _ hself
+  unfold nbe.diagnostic.Engine.source_binder at h
+  obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hself
+  simp only [core.option.Option.as_mut] at h
+  rcases hfo : self.failure with _ | f
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨trivial, het, hst, hloc, hp, hx, fun f hf' => by simp at hf'⟩
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    cases f with
+    | Error a =>
+      try dsimp only at h
+      cases Result.ok_injective h
+      exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
+        simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
+    | Diagnostic d =>
+      try dsimp only at h
+      split at h
+      · simp only [lift, bind_ok] at h
+        obtain ⟨⟨⟨ds, v, o⟩, back⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
+          simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; have := hf _ hfo; exact this⟩
+      · cases Result.ok_injective h
+        exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
+          simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
+
+helper_phys_type Kernel.nbe.Engine.take_error_if_msg
+theorem Kernel.nbe.Engine.take_error_if_msg.phys_kept :
+    Kernel.nbe.Engine.take_error_if_msg.PhysFrame := by
+  unfold Kernel.nbe.Engine.take_error_if_msg.PhysFrame
+  intro t self expected out h _ hself
+  unfold nbe.Engine.take_error_if_msg at h
+  obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hself
+  simp only [core.option.Option.as_ref, core.option.Option.take, bind_ok] at h
+  rcases hfo : self.failure with _ | f
+  · rw [hfo] at h
+    cases Result.ok_injective h
+    exact ⟨fun a ha => (by cases ha), het, hst, hloc, hp, hx, hf⟩
+  · rw [hfo] at h
+    cases f with
+    | Diagnostic d =>
+      cases Result.ok_injective h
+      exact ⟨fun a ha => (by cases ha), het, hst, hloc, hp, hx, hf⟩
+    | Error a =>
+      have ha : ErrorNoStorage a := hf _ hfo
+      obtain ⟨ke, -, h⟩ := bind_eq_ok h
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      split at h
+      · cases Result.ok_injective h
+        exact ⟨fun a' ha' => (by cases ha'; exact ha), het, hst, hloc, hp, hx, fun f hf' => by cases hf'⟩
+      · cases Result.ok_injective h
+        exact ⟨fun a ha => (by cases ha), het, hst, hloc, hp, hx, hf⟩
+
+helper_phys_type Kernel.nbe.diagnostic.Engine.replace_invalid_proj
+theorem Kernel.nbe.diagnostic.Engine.replace_invalid_proj.phys_kept :
+    Kernel.nbe.diagnostic.Engine.replace_invalid_proj.PhysFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.replace_invalid_proj.PhysFrame
+  intro t self env1 e out h _ hself he
+  unfold nbe.diagnostic.Engine.replace_invalid_proj at h
+  obtain ⟨state, -, h⟩ := bind_eq_ok h
+  obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hself
+  simp only [core.option.Option.as_mut] at h
+  rcases hfo : self.failure with _ | f
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    cases Result.ok_injective h
+    exact ⟨het, hst, hloc, hp, hx, fun f hf' => by simp at hf'⟩
+  · rw [hfo] at h
+    simp only [bind_ok] at h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    cases f with
+    | Error a =>
+      try dsimp only at h
+      cases Result.ok_injective h
+      exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
+        simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
+    | Diagnostic d =>
+      try dsimp only at h
+      split at h
+      · rename_i x e1 heqk
+        obtain ⟨v, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
+          simp only [Option.getD_some, Option.some.injEq] at hf'
+          subst hf'
+          have h1 := hf _ hfo
+          simp only [FailureExprPhysOK, heqk, DiagKindExprPhysOK] at h1
+          exact ⟨he, h1.2⟩⟩
+      · cases Result.ok_injective h
+        exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
+          simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
+
+helper_phys_type Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+/-- The error `synthetic::require` builds for a missing spelling has no storage. -/
+theorem Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.phys_kept :
+    Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.PhysFrame := by
+  unfold Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.PhysFrame
+  intro t c u out h ht
+  obtain ⟨e, args⟩ := c
+  unfold synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once at h
+  try dsimp only at h
+  obtain ⟨m, -, h⟩ := bind_eq_ok h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact error_string_fact t h
+  | some n => exact Kernel.env.Environment.unknown_constant.phys_kept t e n out h ht
+
+helper_phys_type Kernel.synthetic.require
+/-- `synthetic::require` fails only with the error its closure builds. -/
+theorem Kernel.synthetic.require.phys_kept : Kernel.synthetic.require.PhysFrame := by
+  unfold Kernel.synthetic.require.PhysFrame
+  intro t env1 context text out h ht
+  unfold synthetic.require at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  simp only [core.option.Option.ok_or_else] at h
+  cases o with
+  | some x => cases Result.ok_injective h; trivial
+  | none =>
+    obtain ⟨e, he, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.phys_kept
+      t _ _ e he ht
+
+derive_phys_frame Kernel.error.universe_arity
+derive_phys_frame Kernel.error.undefined_universe_loop
+derive_phys_frame Kernel.error.undefined_universe
+derive_phys_frame Kernel.nbe.Engine.complete_env_loop1
+derive_phys_frame Kernel.nbe.Engine.complete_env
+derive_phys_frame Kernel.nbe.Engine.check_constant
+derive_phys_frame Kernel.nbe.Engine.impl.known
+derive_phys_frame Kernel.nbe.Engine.string_type
+derive_phys_frame Kernel.nbe.Engine.nat_constructor
+derive_phys_frame Kernel.nbe.Engine.string_parts
