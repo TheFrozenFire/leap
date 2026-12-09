@@ -16,7 +16,7 @@ base's values followed by the tail.
 
 namespace Leap.Refinement.Terms
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
 materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, the flat tail
@@ -45,21 +45,87 @@ structure ArenaWF {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : P
 noncomputable def cellVals {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : List α :=
   (List.range (arenaLen a)).filterMap (arenaCell a)
 
-theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : InMemoryArenaWF a) : ArenaWF a := by
-  sorry
+private theorem usize_max_lt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+  simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+  have : 0 < 2 ^ System.Platform.numBits := by positivity
+  omega
 
-theorem cellVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : InMemoryArenaWF a) : cellVals a = a.base.values.val ++ a.tail.val := by
-  sorry
+private theorem ofNatCore_eq (i : Usize) (p : i.val < 2 ^ UScalarTy.Usize.numBits) :
+    Usize.ofNatCore i.val p = i :=
+  UScalar.eq_of_val_eq (Usize.ofNatCore_val_eq p)
+
+/-- A successful `try_get` at `i` is what `arenaCell` reads at `i`. -/
+theorem arenaCell_of_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize}
+    {o : Option α} (h : verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok o) :
+    arenaCell a i.val = o := by
+  unfold arenaCell
+  have hi : i.val ≤ Usize.max := by scalar_tac
+  have hex : ∃ o', verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok o' := ⟨o, h⟩
+  simp only [hi, ↓reduceDIte, ofNatCore_eq, hex]
+  exact Result.ok_injective ((Classical.choose_spec hex).symm.trans h)
+
+/-- Arenas whose `try_get` agrees at every handle of value `n` read the same cell at `n`. -/
+theorem arenaCell_congr {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} {n : Nat}
+    (h : ∀ idx : Usize, idx.val = n → verified_arena.Arena.try_get ArenaRecord.record a idx =
+      verified_arena.Arena.try_get ArenaRecord.record b idx) :
+    arenaCell a n = arenaCell b n := by
+  unfold arenaCell
+  by_cases hn : n ≤ Usize.max
+  · simp only [hn, ↓reduceDIte]
+    generalize_proofs p
+    rw [h _ (Usize.ofNatCore_val_eq p)]
+  · simp [hn]
+
+theorem arenaCell_of_gt_max {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) {i : Nat}
+    (hi : ¬ i ≤ Usize.max) : arenaCell a i = none := by
+  unfold arenaCell
+  simp [hi]
+
+private theorem filterMap_range {α : Type} (f : Nat → Option α) :
+    ∀ n, (∀ i < n, (f i).isSome) →
+      ((List.range n).filterMap f).length = n ∧ ∀ j < n, ((List.range n).filterMap f)[j]? = f j
+  | 0, _ => by simp
+  | n + 1, hf => by
+    obtain ⟨hl, hg⟩ := filterMap_range f n (fun i hi => hf i (by omega))
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hf n (by omega))
+    rw [List.range_succ, List.filterMap_append]
+    simp only [List.filterMap_cons, List.filterMap_nil, hx]
+    refine ⟨by simp [hl], fun j hj => ?_⟩
+    by_cases hjn : j < n
+    · rw [List.getElem?_append_left (by omega), hg j hjn]
+    · obtain rfl : j = n := by omega
+      rw [List.getElem?_append_right (by omega)]
+      simp [hl, hx]
+
+theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : InMemoryArenaWF a) : ArenaWF a where
+  bounded := h.bounded
+  cells i hi := by
+    rw [arenaCell_eq_append h]
+    have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by simp [arenaLen, h.baseLen]
+    exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  past _ hi := arenaCell_none_of_ge h hi
+  base := ⟨by rw [h.baseLen], fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
+
+theorem cellVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : ArenaWF a) : (cellVals a).length = arenaLen a :=
+  (filterMap_range (arenaCell a) (arenaLen a) fun i hi => by
+    obtain ⟨x, hx⟩ := h.cells i hi
+    simp [hx]).1
 
 theorem arenaCell_eq_cellVals {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : ArenaWF a) (i : Nat) : arenaCell a i = (cellVals a)[i]? := by
-  sorry
+  by_cases hi : i < arenaLen a
+  · exact ((filterMap_range (arenaCell a) (arenaLen a) fun i hi => by
+      obtain ⟨x, hx⟩ := h.cells i hi
+      simp [hx]).2 i hi).symm
+  · rw [h.past i (by omega), List.getElem?_eq_none (by rw [cellVals_length h]; omega)]
 
-theorem cellVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : ArenaWF a) : (cellVals a).length = arenaLen a := by
-  sorry
+theorem cellVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : InMemoryArenaWF a) : cellVals a = a.base.values.val ++ a.tail.val := by
+  apply List.ext_getElem?
+  intro j
+  rw [← arenaCell_eq_cellVals (ArenaWF.of_inMemory h), arenaCell_eq_append h]
 
 /-- `verified_arena.Arena.push` on a well-formed arena, in memory or mapped: it stays well formed,
 extends the arena by one cell holding `value`, and keeps every other cell. -/
@@ -71,11 +137,84 @@ theorem arena_push_wf {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena 
     arenaLen a' = arenaLen a + 1 ∧
     arenaCell a' (arenaLen a) = some value ∧
     ∀ i, i ≠ arenaLen a → arenaCell a' i = arenaCell a i := by
-  sorry
+  unfold verified_arena.Arena.push at h
+  obtain ⟨v, hv, hret⟩ := bind_eq_ok h
+  have hval : v.val = a.tail.val ++ [value] := vec_push_val hv
+  cases Result.ok_injective hret
+  have hvl : a.base.values.val.length ≤ a.base.len.val := hwf.base.valuesLe
+  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hm : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  -- `try_get` after the push differs from before only at `arenaLen a`
+  have key : ∀ idx : Usize, verified_arena.Arena.try_get ArenaRecord.record { a with tail := v } idx =
+      if idx.val = arenaLen a then Result.ok (some value)
+      else verified_arena.Arena.try_get ArenaRecord.record a idx := by
+    intro idx
+    have hidx : idx.val ≤ Usize.max := by scalar_tac
+    have hlen : a.base.len.val ≤ Usize.max := by scalar_tac
+    have hw : (core.num.Usize.wrapping_sub idx a.base.len).val =
+        (idx.val + (UScalar.size .Usize - a.base.len.val)) % UScalar.size .Usize :=
+      core.num.Usize.wrapping_sub_val_eq idx a.base.len
+    unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+      Slice.from_val, hval]
+    by_cases he : idx.val = arenaLen a
+    · have hnone : a.base.values.val[idx.val]? = none := List.getElem?_eq_none (by omega)
+      have hj : (core.num.Usize.wrapping_sub idx a.base.len).val = a.tail.val.length := by
+        rw [hw, show idx.val + (UScalar.size .Usize - a.base.len.val) =
+          (idx.val - a.base.len.val) + UScalar.size .Usize by omega, Nat.add_mod_right,
+          Nat.mod_eq_of_lt (by omega)]
+        omega
+      rw [he] at hnone
+      simp only [he, hnone, hj, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
+        List.getElem?_cons_zero, ↓reduceIte]
+    · simp only [he, ↓reduceIte]
+      cases hvi : a.base.values.val[idx.val]? with
+      | some x => rfl
+      | none =>
+        have hvi' : a.base.len.val ≤ idx.val ∨ idx.val < a.base.len.val := by omega
+        have hj : (core.num.Usize.wrapping_sub idx a.base.len).val ≠ a.tail.val.length := by
+          rw [hw]
+          rcases hvi' with hle | hlt
+          · rw [show idx.val + (UScalar.size .Usize - a.base.len.val) =
+              (idx.val - a.base.len.val) + UScalar.size .Usize by omega, Nat.add_mod_right,
+              Nat.mod_eq_of_lt (by omega)]
+            omega
+          · rw [Nat.mod_eq_of_lt (by omega)]
+            omega
+        simp only
+        rcases Nat.lt_or_gt_of_ne hj with hlt | hgt
+        · rw [List.getElem?_append_left hlt]
+        · rw [List.getElem?_eq_none (by rw [List.length_append, List.length_singleton]; omega),
+            List.getElem?_eq_none (by omega)]
+  have hother : ∀ i, i ≠ arenaLen a → arenaCell { a with tail := v } i = arenaCell a i := by
+    intro i hi
+    exact arenaCell_congr fun idx hidx => by rw [key, ite_eq_right_iff.mpr (fun h => absurd (hidx ▸ h) hi)]
+  have hnew : arenaCell { a with tail := v } (arenaLen a) = some value := by
+    have hlt : arenaLen a < 2 ^ UScalarTy.Usize.numBits := by have := usize_max_lt; omega
+    have hv := Usize.ofNatCore_val_eq hlt
+    have hc := arenaCell_of_try_get (a := { a with tail := v }) (i := Usize.ofNatCore (arenaLen a) hlt)
+      (o := some value) (by rw [key, ite_eq_left_iff.mpr (fun h => absurd hv h)])
+    rwa [hv] at hc
+  have hlen' : arenaLen { a with tail := v } = arenaLen a + 1 := by
+    simp [arenaLen, hval]; omega
+  refine ⟨⟨by omega, fun i hi => ?_, fun i hi => ?_, hwf.base⟩, fun i x hx => ?_, hlen', hnew, hother⟩
+  · by_cases he : i = arenaLen a
+    · exact ⟨_, he ▸ hnew⟩
+    · rw [hother i he]; exact hwf.cells i (by omega)
+  · rw [hother i (by omega)]; exact hwf.past i (by omega)
+  · have he : i ≠ arenaLen a := fun he => by rw [he, hwf.past _ (Nat.le_refl _)] at hx; cases hx
+    rw [hother i he]; exact hx
 
 /-- An arena extending another is at least as long. -/
 theorem arenaLen_le_of_extends_wf {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : ArenaWF a) (hb : ArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
-  sorry
+  by_contra hlt
+  obtain ⟨x, hxa⟩ := ha.cells (arenaLen b) (by omega)
+  have hxb := hx _ _ hxa
+  rw [hb.past _ (Nat.le_refl _)] at hxb
+  cases hxb
 
 end Leap.Refinement.Terms
