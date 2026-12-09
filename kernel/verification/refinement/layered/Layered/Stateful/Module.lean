@@ -248,7 +248,7 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
         storage.Base.get inst fa.entries i = .ok (some (entries[i.val]'hi))) ∧
       (entries.map Prod.fst).Nodup ∧
       (∀ k v, (k, v) ∈ entries →
-        (∀ v', KernelModel.FiniteMap.lookup m.«local».contents k = none) →
+        KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.contents k = none →
         lookup m k = .ok (some v))
 
@@ -487,6 +487,56 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
   jobs : RepJobsFailed s
+
+/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
+def IsEqName (n : Model.Name) : Prop :=
+  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
+
+/-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
+(`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
+def QuotEqName (es : List Model.Entry) : Prop :=
+  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
+
+/-- Exact M6 quotient equality invariant (`quotient.rs:47-50, 59, 245-248`, `views.rs:745-748`):
+every quotient row resolves its equality to `Eq` or a copy of `Eq` in a root input, and to
+exact `` `Eq `` in a non-root input. Committing writers, `writeBootstrap`, and `freeze` all have
+`isRoot = false`, so `` `Eq `` transports across `φ : Model.Renaming` via `φ.fixed `Eq`. -/
+def QuotEqNameM6 (k : Model.KM) : Prop :=
+  ∀ e ∈ k.entries, ∀ r ∈ e.rows, ∀ qk fam eqName,
+    r.kind = .quotient qk fam eqName → if k.isRoot then IsEqName eqName else eqName = `Eq
+
+theorem QuotEqNameM6.init (isRoot : Bool) : QuotEqNameM6 (Model.KM.init isRoot) := by
+  intro e he
+  cases he
+
+theorem QuotEqNameM6.toQuotEqName {k : Model.KM} (h : QuotEqNameM6 k) :
+    QuotEqName (Model.checkedPrefix k.toK.entries) := by
+  intro e he r hr qk fam eqName hkind
+  have he' : e ∈ k.toK.entries := (List.takeWhile_prefix _).sublist.subset he
+  obtain ⟨em, hem, rfl⟩ := List.mem_map.mp he'
+  have hq := h em hem r hr qk fam eqName hkind
+  by_cases hroot : k.isRoot = true
+  · simpa [hroot] using hq
+  · simp [hroot] at hq
+    exact Or.inl hq
+
+theorem QuotEqNameM6.of_loadBootstrap {kW : Model.KM} (hq : kW.Quiescent)
+    (h : QuotEqNameM6 kW) (isRoot : Bool) :
+    QuotEqNameM6 (kW.loadBootstrap isRoot) := by
+  intro e he r hr qk fam eqName hkind
+  have hqW := h e he r hr qk fam eqName hkind
+  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqW
+  cases isRoot
+  · simpa [Model.KM.loadBootstrap] using hqW
+  · simp only [Model.KM.loadBootstrap, ↓reduceIte]; exact Or.inl hqW
+
+theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
+    (h : QuotEqNameM6 kF) :
+    QuotEqNameM6 kF.thaw := by
+  intro e he r hr qk fam eqName hkind
+  have hqF := h e he r hr qk fam eqName hkind
+  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqF
+  simpa [Model.KM.thaw] using hqF
 
 /-- Structural base-arena equality between a sealed `storage.Base T` and an active
 `verified_arena.Arena T` (`snapshot/thaw.rs`). -/
@@ -799,10 +849,22 @@ def checkpointWithDraw (drawAns : Option U64) (self : parse.Input) :
     parse.transaction.Input.checkpoint_after_flush self1 drawAns
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
 
+/-- Exact source pin for `checkpointWithDraw`: when the extracted `CHECKPOINTS`/`next_checkpoint`
+draw returns `o`, `parse.transaction.Input.checkpoint` is identically `checkpointWithDraw o`. -/
+theorem checkpoint_eq_checkpointWithDraw
+    {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
+    {o : Option U64} (s : parse.Input)
+    (hC : parse.transaction.CHECKPOINTS = .ok a)
+    (hN : parse.transaction.next_checkpoint a = .ok o) :
+    parse.transaction.Input.checkpoint s = checkpointWithDraw o s := by
+  sorry
+
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
   `Model.DeclareViewOK` against `k.view` and recording `owner := k.view.map (·.module)` in
-  `views.owners` and `views.installed_blocks`), preserving `RepM`;
+  `views.owners` and `views.installed_blocks`), preserving `RepM` and `QuotEqNameM6` (which allows
+  copy-named quotients and `IsEqName` equality resolution on an import root, while keeping exact
+  `` `Eq `` on non-root inputs);
 - on `.Err _`, handles both normal `transaction_result` refusal (`KM.Step.declareRefused` →
   `RepMFailed`) and import-root `root_declaration` early refusal (`KM.Step.sessionRefusedBefore`
   leaving `s'` unpoisoned and `RepM s' k g ctr` intact). -/
@@ -812,14 +874,14 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hquot : QuotEqNameM6 k)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : declareReply reply s raw = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (r = .Ok () →
         ∃ d, DenotesDeclaration s raw d ∧
-          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+          QuotEqNameM6 k' ∧
           Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
@@ -834,20 +896,20 @@ theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hquot : QuotEqNameM6 k)
     (hcall : declaration.Input.declare s raw = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (r = .Ok () →
         ∃ d, DenotesDeclaration s raw d ∧
-          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+          QuotEqNameM6 k' ∧
           Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
         (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
         (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
         (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) :=
-  declare_repM_body_sim hrep hinv hstdQuot deviceReply_arcReplyOK
+  declare_repM_body_sim hrep hinv hquot deviceReply_arcReplyOK
     (by rw [declare_eq_deviceReply]; exact hcall)
 
 /-- Lifted `parse.Input.flush` simulation under `RepM` (with `FlushWorkerContracts`): steps
@@ -1198,6 +1260,49 @@ def importModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
       (error_ast.Error error.Diagnostic)) × parse.Input) :=
   importHashedArtifactDraw parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
     draw₁ draw₂ self module bytes expected_hash ()
+
+/-- Exact source pins for the four artifact draw-explicit functions: when the extracted
+`CHECKPOINTS`/`next_checkpoint` draw returns `o`, each source function equals its `*Draw o o`
+transcription identically. -/
+theorem open_module_artifact_eq_draw
+    {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
+    {o : Option U64} (s : parse.Input) (m : parse.artifact.Module)
+    (imps : parse.artifact.ResolvedImports)
+    (hC : parse.transaction.CHECKPOINTS = .ok a)
+    (hN : parse.transaction.next_checkpoint a = .ok o) :
+    parse.artifact.Input.open_module_artifact s m imps =
+      openModuleArtifactDraw o o s m imps := by
+  sorry
+
+theorem begin_module_artifact_eq_draw
+    {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
+    {o : Option U64} (s : parse.Input) (m : parse.artifact.Module)
+    (hC : parse.transaction.CHECKPOINTS = .ok a)
+    (hN : parse.transaction.next_checkpoint a = .ok o) :
+    parse.artifact.Input.begin_module_artifact s m =
+      beginModuleArtifactDraw o o s m := by
+  sorry
+
+theorem import_hashed_artifact_eq_draw {H : Type _}
+    (inst : parse.artifact.SectionHasher H)
+    {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
+    {o : Option U64} (s : parse.Input) (m : parse.artifact.Module)
+    (bytes : Slice Std.U8) (expected_hash : Array Std.U8 32#usize) (hasher : H)
+    (hC : parse.transaction.CHECKPOINTS = .ok a)
+    (hN : parse.transaction.next_checkpoint a = .ok o) :
+    parse.artifact.Input.import_hashed_artifact inst s m bytes expected_hash hasher =
+      importHashedArtifactDraw inst o o s m bytes expected_hash hasher := by
+  sorry
+
+theorem import_module_artifact_eq_draw
+    {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
+    {o : Option U64} (s : parse.Input) (m : parse.artifact.Module)
+    (bytes : Slice Std.U8) (expected_hash : Array Std.U8 32#usize)
+    (hC : parse.transaction.CHECKPOINTS = .ok a)
+    (hN : parse.transaction.next_checkpoint a = .ok o) :
+    parse.artifact.io.Input.import_module_artifact s m bytes expected_hash =
+      importModuleArtifactDraw o o s m bytes expected_hash := by
+  sorry
 
 /-- Draw-explicit `begin_module_artifact` flushes pending jobs (via `hwork`), opens the paired
 `(modOuter, modInner)` checkpoints (`publication` at `draw₁`, `module` at `draw₂`), enters `M`'s

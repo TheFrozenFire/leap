@@ -207,6 +207,75 @@ def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
     let next : U64 := ⟨BitVec.ofNat 64 (c.val + 1)⟩
     ans = some next ∧ c' = next
 
+/-- Host draw-contract bridge for paired artifact checkpoint draws (`beginModuleArtifactDraw` /
+`importModuleArtifactDraw`): two consecutive `DrawOwner` steps from `c` with `ctr ≤ c.val`
+supply the exact strict-ordering premise `hdraws` of `begin_module_artifact_sim`,
+`import_open_module_artifact_sim`, `import_hashed_artifact_sim`, `import_realizes`, and
+`import_module_artifact_sim`. -/
+theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {ctr : Nat}
+    (hctr : ctr ≤ c.val)
+    (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :
+    (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
+    (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val) := by
+  unfold DrawOwner at hd₁ hd₂
+  constructor
+  · intro o₁ ho₁
+    split at hd₁
+    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
+    · rcases hd₁ with ⟨hd₁Eq, _⟩
+      injection hd₁Eq with hEq
+      subst hEq
+      have hlt : c.val < U64.max := Nat.lt_of_le_of_ne c.hBounds.2 (by assumption)
+      have hmod : (c.val + 1) % 2 ^ 64 = c.val + 1 := Nat.mod_eq_of_lt (by unfold U64.max at hlt; omega)
+      show ctr < (BitVec.ofNat 64 (c.val + 1)).toNat
+      rw [BitVec.toNat_ofNat, hmod]
+      omega
+  · intro o₁ o₂ ho₁ ho₂
+    split at hd₁
+    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
+    · rcases hd₁ with ⟨hd₁Eq, rfl⟩
+      injection hd₁Eq with hEq₁
+      subst hEq₁
+      split at hd₂
+      · rcases hd₂ with ⟨rfl, _⟩; cases ho₂
+      · rcases hd₂ with ⟨hd₂Eq, _⟩
+        injection hd₂Eq with hEq₂
+        subst hEq₂
+        have hlt₂ : mid.val < U64.max := Nat.lt_of_le_of_ne mid.hBounds.2 (by assumption)
+        have hmod₂ : (mid.val + 1) % 2 ^ 64 = mid.val + 1 :=
+          Nat.mod_eq_of_lt (by unfold U64.max at hlt₂; omega)
+        show mid.val < (BitVec.ofNat 64 (mid.val + 1)).toNat
+        rw [BitVec.toNat_ofNat, hmod₂]
+        omega
+
+/-- Generated-core bridge for `checkpointCore` (`Host/Generated.lean:113-127, 858-859`): decomposes
+`(Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)` into `(flushCore inp).core q`
+producing `(flushRet, inp1)` and remaining cursor `q₁`, plus on `flushRet = .Ok ()` a recorded
+`.draw_parse_transaction_Input_checkpoint` reply `drawAns` at the head of `q₁` and
+`parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp')` (under
+`CursorContractsOK q`; the host's draw contract supplies `∀ o, drawAns = some o → ctr < o.val`).
+M6 artifact cores (`beginModuleArtifactCore` / `importModuleArtifactCore`, once generated in
+`Host/Generated.lean`) decompose analogously into `flushCore` + two recorded
+`.draw_parse_transaction_Input_checkpoint` replies (`draw₁`, `draw₂`) feeding
+`openModuleArtifactDraw`. -/
+theorem checkpointCore_to_checkpoint_after_flush {inp inp' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : RepM inp k g ctr)
+    (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hcore : (Leap.Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)) :
+    ∃ flushRet inp1 q₁,
+      (Leap.Host.Generated.flushCore inp).core q = .ok ((flushRet, inp1), q₁) ∧
+      match flushRet with
+      | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
+      | .Ok () =>
+          ∃ a drawAns ticket q₂,
+            parse.transaction.CHECKPOINTS = .ok a ∧
+            q₁ = ⟨.draw_parse_transaction_Input_checkpoint, a, drawAns, ticket⟩ :: q₂ ∧
+            parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp') := by
+  sorry
+
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
@@ -838,10 +907,6 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
     (acceptedDagState F W ms importRen k i iid).saved.map (·.1) = cpStackAt tr i iid := by
   sorry
 
-/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
-def IsEqName (n : Model.Name) : Prop :=
-  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
-
 /-- `DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
 of `Eq` into `ds'` (`stateful-layer-m6.md` §4.1). -/
 def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
@@ -849,52 +914,6 @@ def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
   ((∃ s, Model.Decl.quotient s .type ∈ ds') →
     ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
       d₀ ∈ ds')
-
-/-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
-(`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
-def QuotEqName (es : List Model.Entry) : Prop :=
-  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
-
-/-- Exact M6 quotient equality invariant (`quotient.rs:47-50, 59, 245-248`, `views.rs:745-748`):
-every quotient row resolves its equality to `Eq` or a copy of `Eq` in a root input, and to
-exact `` `Eq `` in a non-root input. Committing writers, `writeBootstrap`, and `freeze` all have
-`isRoot = false`, so `` `Eq `` transports across `φ : Model.Renaming` via `φ.fixed `Eq`. -/
-def QuotEqNameM6 (k : Model.KM) : Prop :=
-  ∀ e ∈ k.entries, ∀ r ∈ e.rows, ∀ qk fam eqName,
-    r.kind = .quotient qk fam eqName → if k.isRoot then IsEqName eqName else eqName = `Eq
-
-theorem QuotEqNameM6.init (isRoot : Bool) : QuotEqNameM6 (Model.KM.init isRoot) := by
-  intro e he
-  cases he
-
-theorem QuotEqNameM6.toQuotEqName {k : Model.KM} (h : QuotEqNameM6 k) :
-    QuotEqName (Model.checkedPrefix k.toK.entries) := by
-  intro e he r hr qk fam eqName hkind
-  have he' : e ∈ k.toK.entries := (List.takeWhile_prefix _).sublist.subset he
-  obtain ⟨em, hem, rfl⟩ := List.mem_map.mp he'
-  have hq := h em hem r hr qk fam eqName hkind
-  by_cases hroot : k.isRoot = true
-  · simpa [hroot] using hq
-  · simp [hroot] at hq
-    exact Or.inl hq
-
-theorem QuotEqNameM6.of_loadBootstrap {kW : Model.KM} (hq : kW.Quiescent)
-    (h : QuotEqNameM6 kW) (isRoot : Bool) :
-    QuotEqNameM6 (kW.loadBootstrap isRoot) := by
-  intro e he r hr qk fam eqName hkind
-  have hqW := h e he r hr qk fam eqName hkind
-  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqW
-  cases isRoot
-  · simpa [Model.KM.loadBootstrap] using hqW
-  · simp only [Model.KM.loadBootstrap, ↓reduceIte]; exact Or.inl hqW
-
-theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
-    (h : QuotEqNameM6 kF) :
-    QuotEqNameM6 kF.thaw := by
-  intro e he r hr qk fam eqName hkind
-  have hqF := h e he r hr qk fam eqName hkind
-  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqF
-  simpa [Model.KM.thaw] using hqF
 
 /-- M6 answer specification extending `InspectAnswerHolds` / `QueryAnswerHolds`. -/
 def AnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
@@ -928,7 +947,9 @@ structure AcceptedSyncM6 (k : Model.KM) (st : AcceptedStateM6) : Prop where
     mk.len ≤ (Model.checkedPrefix k.toK.entries).length
 
 /-- Per-event simulation agreement for `EventM6` at site `⟨runIdx, i⟩` on input `iid`
-(extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events). -/
+(extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, and handling
+`.session (.declare _ _), .Err _` directly so an import root's unpoisoned `sessionRefusedBefore`
+refusal is permitted alongside `declareRefused`). -/
 def ModelEventSimM6 (ms : Nat → Nat → InputId → Meaning)
     (importRen : Model.DagSite → Model.Renaming)
     (runIdx i : Nat) (iid : InputId) (ev : EventM6)
@@ -936,6 +957,8 @@ def ModelEventSimM6 (ms : Nat → Nat → InputId → Meaning)
   if ev.input? ≠ some iid then
     k' = k
   else match ev.call, ev.ret with
+  | .session (.declare _ _), .Err _ =>
+      k' = k ∨ k' = { k with failed := true }
   | .session c, r =>
       ∃ tids tids',
         ModelEventSim (ms runIdx) iid i ⟨c, r⟩ k.toK k'.toK tids tids'
@@ -1027,6 +1050,15 @@ structure HostTokensM6OK (st : HostStateM6) (g : InputId → RepGhost)
       (g iid).marks[pos]? = some mIn →
       (g iid).marks[pos + 1]? = some mOut →
       ∀ mcp, st.modTokens cp = some mcp → mcp.module = mIn.cp ∧ mcp.publication = mOut.cp)
+  openMarkSessionDisjoint : ∀ iid inp pos m tid cp,
+    st.inputs iid = some inp → (g iid).marks[pos]? = some m →
+    (cpStack iid)[pos]? ≠ some (.session tid) → st.tokens tid = some cp →
+    cp.owner ≠ m.cp.owner
+  openMarkModDisjoint : ∀ iid inp pos m mId mcp,
+    st.inputs iid = some inp → (g iid).marks[pos]? = some m →
+    st.modTokens mId = some mcp →
+    ((cpStack iid)[pos]? ≠ some (.modInner mId) → mcp.module.owner ≠ m.cp.owner) ∧
+    ((cpStack iid)[pos]? ≠ some (.modOuter mId) → mcp.publication.owner ≠ m.cp.owner)
 
 /-- Process-wide M6 host simulation invariant (`RepM` / `RepMFailed` + `KM.Inv` + `QuotEqNameM6` +
 `ArtifactsCertified` + `HostTokensM6OK` + site-linked certified `frozens`). -/
