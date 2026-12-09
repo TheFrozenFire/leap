@@ -195,7 +195,7 @@ def emit_lean_signature_check(
         "-- Typechecks EVERY raw Aeneas template type and function signature against its",
         "-- linked definition/axiom in the linked kernel.",
         "import Kernel.TypesExternal",
-        "import Kernel.Loader",
+        "import Kernel.FunsExternal",
         "open Aeneas Aeneas.Std Result ControlFlow Error",
         "open Kernel",
         "set_option linter.unusedVariables false",
@@ -223,27 +223,12 @@ def emit_lean_signature_check(
     out_path.write_text("\n".join(lines) + "\n")
 
 
-def check_owner_selectors(funs: str) -> None:
-    """Reject other packed methods opened by an OwnerMap method-name selector."""
-    packed = "leap_kernel::storage::packed"
-    methods = re.findall(
-        rf"^/-- \[{packed}::\{{([^\n]+)\}}::(\w+)\]", funs, re.MULTILINE
-    )
-    owner = f"{packed}::OwnerMap"
-    selected = {method for receiver, method in methods if receiver == owner}
-    collisions = sorted({f"{receiver}::{method}" for receiver, method in methods
-                         if receiver != owner and method in selected})
-    if collisions:
-        raise SystemExit("OwnerMap extraction selector also opened: " + ", ".join(collisions))
-
-
 def linked_declarations():
     type_impl = parse_defined_names(
         [
             MODELS / "BigUintTypes.lean",
             MODELS / "StdTypes.lean",
             MODELS / "CollectionsTypes.lean",
-            MODELS / "PackedTypes.lean",
             GEN / "TypesExternal.lean",
         ]
     )
@@ -255,9 +240,7 @@ def linked_declarations():
             MODELS / "Collections.lean",
             MODELS / "HashExternal.lean",
             MODELS / "StdExtra.lean",
-            MODELS / "Packed.lean",
             GEN / "FunsExternal.lean",
-            GEN / "Loader.lean",
         ]
     )
     return type_impl, fun_impl
@@ -272,7 +255,6 @@ def main() -> int:
         help="Emit a Lean file typechecking every template signature against its linked decl.",
     )
     args = ap.parse_args()
-    check_owner_selectors((GEN / "Funs.lean").read_text())
 
     type_decls, _ = parse_template_decls(GEN / "TypesExternal_Template.lean")
     fun_decls, fun_monos = parse_template_decls(GEN / "FunsExternal_Template.lean")
@@ -282,7 +264,7 @@ def main() -> int:
     type_impl, fun_impl = linked_declarations()
 
     template_names = set(type_tmpl) | set(fun_tmpl)
-    hand_linked = parse_defined_names([GEN / "TypesExternal.lean", GEN / "FunsExternal.lean", GEN / "Loader.lean"])
+    hand_linked = parse_defined_names([GEN / "TypesExternal.lean", GEN / "FunsExternal.lean"])
     extra_axioms = sorted(n for n, (kind, _) in hand_linked.items() if kind == "axiom" and n not in template_names)
     print(f"{len(extra_axioms)} hand-linked axioms outside the raw templates:")
     for name in extra_axioms:
@@ -324,7 +306,6 @@ def main() -> int:
             GEN / "FunsExternal_Template.lean",
             GEN / "TypesExternal.lean",
             GEN / "FunsExternal.lean",
-            GEN / "Loader.lean",
             GEN / "Generated.stamp",
         ]
         + list(MODELS.glob("*.lean"))

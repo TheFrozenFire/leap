@@ -15,7 +15,7 @@ set_option maxRecDepth 2048
 
 Covers pure operations beyond `KernelModel.Std` (`NonZeroUsize`, `core.mem.drop`,
 `Shared0U64.bitand`, `String.{new,ne}`, `Option.{is_none,is_some,map_or_else,unwrap_or_default}`,
-`Result.or`, `Vec.{reserve,extend_from_within}`, `Into.into`, `Range.{start_bound,end_bound}`,
+`Vec.{reserve,extend_from_within}`, `Range.{start_bound,end_bound}`,
 `SharedABoxSlice.into_iter`, `Vec.into_iter.next_back`, `TakeWhile`, `Rev`, and `Iterator.count`).
 -/
 
@@ -45,12 +45,6 @@ def core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN
 @[rust_fun "core::mem::drop"]
 def core.mem.drop {T : Type _} : T → Result Unit :=
   fun _ => ok ()
-
-@[rust_fun "core::convert::{core::ops::function::FnOnce<core::convert::Into::into<@T, @U>, (@T,), @U>}::call_once"]
-def core.convert.Into.into.Insts.CoreOpsFunctionFnOnceTupleTU.call_once
-  {T : Type _} {U : Type _} (FromInst : core.convert.From U T) :
-  Unit → T → Result U :=
-  fun _ x => FromInst.from x
 
 @[rust_fun "core::ops::bit::{core::ops::bit::BitAnd<&'0 u64, u64, u64>}::bitand"]
 def Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand
@@ -94,15 +88,6 @@ def core.option.Option.unwrap_or_default
     match opt with
     | none => defaultDefaultInst.default
     | some x => ok x
-
-@[rust_fun "core::result::{core::result::Result<@T, @E>}::or"]
-def core.result.Result.or
-  {T : Type _} {E : Type _} {F : Type _} :
-  core.result.Result T E → core.result.Result T F → Result (core.result.Result T F) :=
-  fun r res =>
-    match r with
-    | .Ok x => Std.Result.ok (.Ok x)
-    | .Err _ => Std.Result.ok res
 
 @[rust_fun "alloc::string::{alloc::string::String}::new"]
 def alloc.string.String.new : Result String := ok ""
@@ -339,115 +324,6 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
   traitsaccumSumInst.sum (StdModel.takeWhileIterator traitsiteratorIteratorInst opsfunctionFnMutPTupleSharedClause0_ItemBoolInst)
 
 /-! #### `Rev` iterator methods -/
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::count"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.count
-  {I : Type _} {Clause0_Clause0_Item : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item) :
-  core.iter.adapters.rev.Rev I → Result Std.Usize :=
-  StdModel.count (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::chain"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.chain
-  {I : Type _} {Clause0_Clause0_Item : Type _} {U : Type _} {Clause0_IntoIter : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (traitscollectIntoIteratorInst :
-    core.iter.traits.collect.IntoIterator U Clause0_Clause0_Item Clause0_IntoIter) :
-  core.iter.adapters.rev.Rev I → U →
-    Result (core.iter.adapters.chain.Chain (core.iter.adapters.rev.Rev I) Clause0_IntoIter) :=
-  fun self other => do
-    let second ← traitscollectIntoIteratorInst.into_iter other
-    ok ⟨some self, second⟩
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::map"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.map
-  {I : Type _} {Clause0_Clause0_Item : Type _} {B : Type _} {F : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_Clause0_ItemBInst :
-    core.ops.function.FnMut F Clause0_Clause0_Item B) :
-  core.iter.adapters.rev.Rev I → F →
-    Result (core.iter.adapters.map.Map (core.iter.adapters.rev.Rev I) F) :=
-  fun self f => ok ⟨self, f⟩
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::filter"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.filter
-  {I : Type _} {Clause0_Clause0_Item : Type _} {P : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut P Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → P →
-    Result (core.iter.adapters.filter.Filter (core.iter.adapters.rev.Rev I) P) :=
-  fun self p => ok ⟨self, p⟩
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::take_while"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.take_while
-  {I : Type _} {Clause0_Clause0_Item : Type _} {P : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut P Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → P →
-    Result (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.rev.Rev I) P) :=
-  fun self p => ok ⟨self, false, p⟩
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::all"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.all
-  {I : Type _} {Clause0_Clause0_Item : Type _} {F : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut F Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → F → Result (Bool × (core.iter.adapters.rev.Rev I)) :=
-  StdModel.all (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
-    opsfunctionFnMutFTupleClause0_Clause0_ItemBoolInst
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::any"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.any
-  {I : Type _} {Clause0_Clause0_Item : Type _} {F : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut F Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → F → Result (Bool × (core.iter.adapters.rev.Rev I)) :=
-  StdModel.any (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
-    opsfunctionFnMutFTupleClause0_Clause0_ItemBoolInst
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::find"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.find
-  {I : Type _} {P : Type _} {Clause0_Clause0_Item : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutPTupleShared0Clause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut P Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → P →
-    Result ((Option Clause0_Clause0_Item) × (core.iter.adapters.rev.Rev I)) :=
-  StdModel.find (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
-    opsfunctionFnMutPTupleShared0Clause0_Clause0_ItemBoolInst
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::position"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.position
-  {I : Type _} {Clause0_Clause0_Item : Type _} {P : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (opsfunctionFnMutPTupleClause0_Clause0_ItemBoolInst :
-    core.ops.function.FnMut P Clause0_Clause0_Item Bool) :
-  core.iter.adapters.rev.Rev I → P →
-    Result ((Option Std.Usize) × (core.iter.adapters.rev.Rev I)) :=
-  StdModel.position (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
-    opsfunctionFnMutPTupleClause0_Clause0_ItemBoolInst
-
-@[rust_fun "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::sum"]
-def core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.sum
-  {I : Type _} {Clause0_Clause0_Item : Type _} {S : Type _}
-  (traitsdouble_endedDoubleEndedIteratorInst :
-    core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
-  (traitsaccumSumInst : core.iter.traits.accum.Sum S Clause0_Clause0_Item) :
-  core.iter.adapters.rev.Rev I → Result S :=
-  traitsaccumSumInst.sum (StdModel.revIterator traitsdouble_endedDoubleEndedIteratorInst)
 
 /-! #### Remaining `*.count` and `*.take_while` adapter methods -/
 
@@ -759,6 +635,23 @@ def alloc.slice.Slice.sort_by_key
       ok (Slice.from out h)
     else fail .panic
 
+/-- Stable insertion sort; every comparison calls the closure as passed. -/
+@[rust_fun "alloc::slice::{[@T]}::sort_by"]
+def alloc.slice.Slice.sort_by
+  {T : Type _} {F : Type _}
+  (coreopsfunctionFnMutFPairShared0TSharedTOrderingInst :
+  core.ops.function.FnMut F (T × T) Ordering) :
+  Slice T → F → Result (Slice T) :=
+  fun s f => do
+    let cmp := fun (a b : T) => do
+      let (ord, _) ← coreopsfunctionFnMutFPairShared0TSharedTOrderingInst.call_mut f (a, b)
+      ok ord
+    let sorted ← StdModel.insertionSortByKey cmp (s.val.map fun x => (x, x))
+    let out := sorted.map Prod.fst
+    if h : out.length ≤ Usize.max then
+      ok (Slice.from out h)
+    else fail .panic
+
 namespace StdModel
 
 /-- The nonempty window of Rust's slice binary search. The callback at its last
@@ -890,3 +783,162 @@ def core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.fold
   let (acc, _) ← (it.slice.val.drop it.i).foldlM
     (fun (state : B × F) item => op.call_mut state.2 (state.1, item)) (init, f)
   ok acc
+
+@[rust_fun "core::marker::{core::clone::Clone<core::marker::PhantomData<@T>>}::clone"]
+def core.marker.PhantomData.Insts.CoreCloneClone.clone
+    {T : Type _} (p : core.marker.PhantomData T) : Result (core.marker.PhantomData T) :=
+  ok p
+
+@[rust_fun "core::num::{usize}::saturating_mul"]
+def core.num.Usize.saturating_mul (a b : Std.Usize) : Result Std.Usize :=
+  let prod := min (a.val * b.val) Usize.max
+  ok (Usize.ofNatCore prod (by
+    have hle : prod ≤ Usize.max := Nat.min_le_right _ _
+    simp only [Usize.max, Usize.numBits, UScalarTy.numBits] at hle ⊢
+    have hpos : 0 < 2 ^ System.Platform.numBits := Nat.two_pow_pos _
+    omega))
+
+@[rust_fun "core::num::{usize}::next_power_of_two"]
+def core.num.Usize.next_power_of_two (value : Std.Usize) : Result Std.Usize :=
+  let power := value.val.nextPowerOfTwo
+  if h : power < 2 ^ UScalarTy.Usize.numBits then ok (Usize.ofNatCore power h)
+  else ok 0#usize
+
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::into_boxed_slice"]
+def alloc.vec.Vec.into_boxed_slice {T : Type _} (_ : Type _) (v : alloc.vec.Vec T) :
+    Result (Slice T) :=
+  ok v.slice
+
+@[rust_fun "alloc::string::{alloc::string::String}::clear"]
+def alloc.string.String.clear (_ : String) : Result String :=
+  ok ""
+
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::unwrap_or_else"]
+def core.result.Result.unwrap_or_else
+    {T E F : Type _} (op : core.ops.function.FnOnce F E T)
+    (r : core.result.Result T E) (f : F) : Result T :=
+  match r with
+  | .Ok v => Std.Result.ok v
+  | .Err e => op.call_once f e
+
+@[rust_fun "core::iter::range::{core::iter::traits::exact_size::ExactSizeIterator<core::ops::range::Range<usize>, usize>}::len"]
+def core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize.len
+    (r : core.ops.range.Range Std.Usize) : Result Std.Usize :=
+  if r.start.val < r.end.val then r.end - r.start else ok 0#usize
+
+@[rust_fun "core::slice::{core::slice::SlicePattern<[@T], @T>}::as_slice"]
+def Slice.Insts.CoreSliceSlicePattern.as_slice {T : Type _} (s : Slice T) : Result (Slice T) :=
+  ok s
+
+@[rust_fun "core::slice::{core::slice::SlicePattern<[@T; @N], @T>}::as_slice"]
+def Array.Insts.CoreSliceSlicePattern.as_slice {T : Type _} {N : Std.Usize} (a : Array T N) :
+    Result (Slice T) :=
+  ok (Array.to_slice a)
+
+@[rust_fun "core::slice::{[@T]}::strip_prefix"]
+def core.slice.Slice.strip_prefix
+    {T P : Type _} (pat : core.slice.SlicePattern P T) (eq : core.cmp.PartialEq T T)
+    (s : Slice T) (p : P) : Result (Option (Slice T)) := do
+  let pfx ← pat.as_slice p
+  let n := pfx.val.length
+  if s.val.length < n then
+    ok none
+  else
+    let head : Slice T := Slice.from (s.val.take n) (by
+      have hs := s.property
+      simp only [List.length_take]
+      omega)
+    let matches_ ← StdModel.sliceEq eq head pfx
+    if matches_ then
+      ok (some (Slice.from (s.val.drop n) (by
+        have hs := s.property
+        simp only [List.length_drop]
+        omega)))
+    else
+      ok none
+
+@[rust_fun "core::tuple::{core::cmp::Ord<(@V, @U, @T)>}::cmp"]
+def TupleVUT.Insts.CoreCmpOrd.cmp
+    {V U T : Type _} (ordV : core.cmp.Ord V) (ordU : core.cmp.Ord U) (ordT : core.cmp.Ord T)
+    (a b : V × U × T) : Result Ordering := do
+  let first ← ordV.cmp a.1 b.1
+  match first with
+  | .eq =>
+    let second ← ordU.cmp a.2.1 b.2.1
+    match second with
+    | .eq => ordT.cmp a.2.2 b.2.2
+    | o => ok o
+  | o => ok o
+
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@V, @U, @T), (@V, @U, @T)>}::partial_cmp"]
+def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.partial_cmp
+    {V U T : Type _} (poV : core.cmp.PartialOrd V V) (poU : core.cmp.PartialOrd U U)
+    (poT : core.cmp.PartialOrd T T) (a b : V × U × T) : Result (Option Ordering) := do
+  let first ← poV.partial_cmp a.1 b.1
+  match first with
+  | some .eq =>
+    let second ← poU.partial_cmp a.2.1 b.2.1
+    match second with
+    | some .eq => poT.partial_cmp a.2.2 b.2.2
+    | o => ok o
+  | o => ok o
+
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@V, @U, @T), (@V, @U, @T)>}::lt"]
+def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.lt
+    {V U T : Type _} (poV : core.cmp.PartialOrd V V) (poU : core.cmp.PartialOrd U U)
+    (poT : core.cmp.PartialOrd T T) (a b : V × U × T) : Result Bool := do
+  let first ← poV.partial_cmp a.1 b.1
+  match first with
+  | some .eq =>
+    let second ← poU.partial_cmp a.2.1 b.2.1
+    match second with
+    | some .eq => poT.lt a.2.2 b.2.2
+    | some .lt => ok true
+    | _ => ok false
+  | some .lt => ok true
+  | _ => ok false
+
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@V, @U, @T), (@V, @U, @T)>}::le"]
+def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.le
+    {V U T : Type _} (poV : core.cmp.PartialOrd V V) (poU : core.cmp.PartialOrd U U)
+    (poT : core.cmp.PartialOrd T T) (a b : V × U × T) : Result Bool := do
+  let first ← poV.partial_cmp a.1 b.1
+  match first with
+  | some .eq =>
+    let second ← poU.partial_cmp a.2.1 b.2.1
+    match second with
+    | some .eq => poT.le a.2.2 b.2.2
+    | some .lt => ok true
+    | _ => ok false
+  | some .lt => ok true
+  | _ => ok false
+
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@V, @U, @T), (@V, @U, @T)>}::gt"]
+def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.gt
+    {V U T : Type _} (poV : core.cmp.PartialOrd V V) (poU : core.cmp.PartialOrd U U)
+    (poT : core.cmp.PartialOrd T T) (a b : V × U × T) : Result Bool := do
+  let first ← poV.partial_cmp a.1 b.1
+  match first with
+  | some .eq =>
+    let second ← poU.partial_cmp a.2.1 b.2.1
+    match second with
+    | some .eq => poT.gt a.2.2 b.2.2
+    | some .gt => ok true
+    | _ => ok false
+  | some .gt => ok true
+  | _ => ok false
+
+@[rust_fun "core::tuple::{core::cmp::PartialOrd<(@V, @U, @T), (@V, @U, @T)>}::ge"]
+def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.ge
+    {V U T : Type _} (poV : core.cmp.PartialOrd V V) (poU : core.cmp.PartialOrd U U)
+    (poT : core.cmp.PartialOrd T T) (a b : V × U × T) : Result Bool := do
+  let first ← poV.partial_cmp a.1 b.1
+  match first with
+  | some .eq =>
+    let second ← poU.partial_cmp a.2.1 b.2.1
+    match second with
+    | some .eq => poT.ge a.2.2 b.2.2
+    | some .gt => ok true
+    | _ => ok false
+  | some .gt => ok true
+  | _ => ok false

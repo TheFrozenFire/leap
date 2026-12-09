@@ -4406,13 +4406,13 @@ Unit
     Visibility: public -/
 structure snapshot.thaw.Frozen where
   storage : scope_backend.FrozenStorage
-  levels : storage.Base level_ast.Univ
-  level_map : storage.Map level_ast.Univ Std.U32
-  names : storage.Base (alloc.sync.Arc Str)
-  name_keys : storage.Base env.NameKey
-  name_map : storage.Map (alloc.sync.Arc Str) Std.U32
-  name_intern : storage.Map env.NameKey Std.U32
-  decls : storage.Map Std.U32 (alloc.sync.Arc env.Decl)
+  levels : Kernel.storage.Base level_ast.Univ
+  level_map : Kernel.storage.Map level_ast.Univ Std.U32
+  names : Kernel.storage.Base (alloc.sync.Arc Str)
+  name_keys : Kernel.storage.Base env.NameKey
+  name_map : Kernel.storage.Map (alloc.sync.Arc Str) Std.U32
+  name_intern : Kernel.storage.Map env.NameKey Std.U32
+  decls : Kernel.storage.Map Std.U32 (alloc.sync.Arc env.Decl)
   views : parse.FrozenViews
   count : Std.Usize
   verdicts : (nbe.Known × (std.collections.hash.map.HashMap Std.U32 Bool

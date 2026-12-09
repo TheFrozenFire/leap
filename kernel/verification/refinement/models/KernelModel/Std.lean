@@ -8,7 +8,6 @@ set_option maxRecDepth 2048
 set_option linter.unusedVariables false
 set_option linter.dupNamespace false
 
-
 namespace Shared0F.Insts
 
 /-- Calling a shared borrow uses the original closure without mutating it. -/
@@ -2670,16 +2669,6 @@ def BoxStr.Insts.CoreConvertFromCow0StrString.from
   | .Borrowed bytes => Std.Result.ok bytes
   | .Owned s => StdModel.strOfString s
 
-/-- [alloc::sync::{impl core::convert::From<alloc::string::String> for alloc::sync::Arc<str>}::from]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 4174:4-4174:34
-    Name pattern: [alloc::sync::{core::convert::From<alloc::sync::Arc<str>, alloc::string::String>}::from]
-    Visibility: public -/
-@[rust_fun
-  "alloc::sync::{core::convert::From<alloc::sync::Arc<str>, alloc::string::String>}::from"]
-def alloc.sync.ArcStr.Insts.CoreConvertFromString.from
-  : String → Result (alloc.sync.Arc Str) :=
-  StdModel.strOfString
-
 /-- [alloc::string::{impl core::cmp::PartialEq<str> for alloc::borrow::Cow<'_0, str, alloc::string::String>}::eq]:
     Source: '/rustc/library/alloc/src/string.rs', lines 2740:12-2740:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2766:0-2766:30
     Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::borrow::Cow<'0, str, alloc::string::String>, str>}::eq]
@@ -2746,17 +2735,6 @@ def alloc.vec.Vec.drain
         omega))
   else fail .panic
 
-/-- [core::bool::{bool}::then::<(), leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::literal::{closure}<_, _, _, _>>]:
-    Source: '/rustc/library/core/src/bool.rs', lines 65:4-65:94
-    Name pattern: [core::bool::{bool}::then]
-    Visibility: public -/
-@[rust_fun "core::bool::{bool}::then"]
-def core.bool.Bool.thenTupleliteralclosure
-  :
-  Bool → ingest.Exact.literal.closure → Result ((Option Unit) ×
-    ingest.Exact.literal.closure) :=
-  fun b c => Std.Result.ok (if b then (some (), (c.2, c.2)) else (none, c))
-
 /-- [core::num::{u64}::trailing_zeros]:
     Source: '/rustc/library/core/src/num/uint_macros.rs', lines 177:8-177:48; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1324:4-1348:5
     Name pattern: [core::num::{u64}::trailing_zeros]
@@ -2786,26 +2764,6 @@ def core.num.U64.count_ones : Std.U64 → Result Std.U32 :=
   fun n =>
   let count := StdModel.countOnes 64 n.val
   if h : count < 2^32 then Std.Result.ok (U32.ofNatCore count h) else fail .panic
-
-/-- [core::str::iter::{impl core::iter::traits::double_ended::DoubleEndedIterator<char> for core::str::iter::Chars<'a>}::next_back]:
-    Source: '/rustc/library/core/src/str/iter.rs', lines 125:4-125:43
-    Name pattern: [core::str::iter::{core::iter::traits::double_ended::DoubleEndedIterator<core::str::iter::Chars<'a>, char>}::next_back]
-    Visibility: public -/
-@[rust_fun
-  "core::str::iter::{core::iter::traits::double_ended::DoubleEndedIterator<core::str::iter::Chars<'a>, char>}::next_back"]
-def
-  core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar.next_back
-  : core.str.iter.Chars → Result ((Option Char) × core.str.iter.Chars) :=
-  fun self => do
-  if self.iter.i < self.iter.slice.val.length then
-    let remaining : Str := .from (self.iter.slice.val.drop self.iter.i) (by have := self.iter.slice.property; simp; omega)
-    let text ← StdModel.stringOfStr remaining
-    match text.toList.getLast? with
-    | none => fail .panic
-    | some c =>
-      let slice := Slice.from (self.iter.slice.val.take (self.iter.slice.val.length - c.utf8Size)) (by have := self.iter.slice.property; simp; omega)
-      Std.Result.ok (some c, ⟨{self.iter with slice}⟩)
-  else Std.Result.ok (none, self)
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::Range<usize>}::get]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 190:4-190:54

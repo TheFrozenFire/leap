@@ -137,6 +137,21 @@ header = source[:start].replace(
 )
 (root / 'Funs.lean').write_text(header + '\n'.join(parts) + source[b + len('\nend\n'):])
 
+
+def qualify_shadowed_fields(text):
+    """A structure field named like a namespace (`storage`) shadows that namespace in the types
+    of later fields; qualify those later references with `Kernel.`."""
+    def fix(match):
+        lines = match[2].splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            field = re.match(r'^  (\w+) :', line)
+            if field:
+                pattern = re.compile(r'(?<![\w.])' + field[1] + r'(?=\.[A-Za-z])')
+                lines[i + 1:] = [pattern.sub('Kernel.' + field[1], later) for later in lines[i + 1:]]
+        return match[1] + ''.join(lines)
+    return re.sub(r'^(structure \S+ where\n)((?:  .*\n)+)', fix, text, flags=re.M)
+
+
 if args.fix_codegen:
     types_path = root / 'Types.lean'
     t = types_path.read_text()
@@ -150,6 +165,7 @@ if args.fix_codegen:
     )
     # Keep Rust's `mk` field name. Lean accepts it when the structure names its constructor.
     t = t.replace('structure native.Fix where\n', 'structure native.Fix where\n  make ::\n')
+    t = qualify_shadowed_fields(t)
     types_path.write_text(t)
 
     funs_path = root / 'Funs.lean'

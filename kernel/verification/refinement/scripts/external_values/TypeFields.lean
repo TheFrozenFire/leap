@@ -92,15 +92,4 @@ theorem biguint_val (a b : num_bigint.biguint.BigUint) :
       (a.val = b.val → a = b) :=
   ⟨rfl, num_bigint.biguint.BigUint.ext⟩
 
-theorem owner_base_fields (base : storage.packed.MappedOwnerBase) (slots : Slice U32)
-    (h : base.readDeclIndex () = ok slots) (key : U32) :
-    storage.packed.MappedOwnerBase.get base key = ok (do
-      let slot ← slots.val[key.val]?
-      guard (slot.val != 0 && slot.val - 1 < base.count.val)
-      let off := (slot.val - 1) * 2
-      let owner ← base.ownerWords.val[off]?
-      let row ← base.ownerWords.val[off + 1]?
-      pure (owner, row)) := by
-  simp [storage.packed.MappedOwnerBase.get, h]
-
 end TypeFields

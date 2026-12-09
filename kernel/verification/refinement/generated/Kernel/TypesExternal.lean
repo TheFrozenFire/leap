@@ -4,7 +4,6 @@
 module
 public import Aeneas
 public import KernelModel.PollToken
-public import KernelModel.PackedTypes
 public import KernelModel.BigUintTypes
 public import KernelModel.StdTypes
 public import KernelModel.CollectionsTypes
@@ -37,10 +36,6 @@ axiom core.mem.alignment.Alignment : Type
 @[rust_type "core::cell::Cell"]
 axiom core.cell.Cell (T : Type _) : Type
 
-/-- [leap_kernel::storage::page_cache::Pages]
-    Source: 'src/storage/page_cache.rs', lines 32:0-34:1 -/
-axiom storage.page_cache.Pages (T : Type _) : Type
-
 /-- [leap_kernel::limits::CancelToken]
     Source: 'src/limits.rs', lines 36:0-36:51 -/
 abbrev limits.CancelToken := KernelModel.PollToken
@@ -53,16 +48,39 @@ axiom parse.checkers.Handle (T : Type _) : Type
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
     Name pattern: [std::sync::once_lock::OnceLock]
-    Visibility: public -/
+    Visibility: public
+    A once-cell is named by its host cell; its content is not part of the value. -/
 @[rust_type "std::sync::once_lock::OnceLock"]
-axiom std.sync.once_lock.OnceLock (T : Type _) : Type
+structure std.sync.once_lock.OnceLock (T : Type) : Type where
+  cell : Nat
 
 /-- [std::sync::poison::mutex::Mutex]
     Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 227:0-227:27
     Name pattern: [std::sync::poison::mutex::Mutex]
-    Visibility: public -/
+    Visibility: public
+    A mutex is named by its host cell and remembers the value it was created with. -/
 @[rust_type "std::sync::poison::mutex::Mutex"]
-axiom std.sync.poison.mutex.Mutex (T : Type _) : Type
+structure std.sync.poison.mutex.Mutex (T : Type) : Type where
+  cell : Nat
+  init : T
+
+/-- [std::sync::poison::mutex::MutexGuard]
+    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 277:0-277:41
+    Name pattern: [std::sync::poison::mutex::MutexGuard]
+    Visibility: public
+    A guard is the holder's view: the cell it holds and the protected value as the holder has it. -/
+@[rust_type "std::sync::poison::mutex::MutexGuard"]
+structure std.sync.poison.mutex.MutexGuard (T : Type) : Type where
+  cell : Nat
+  val : T
+
+/-- [std::sync::poison::PoisonError]
+    Source: '/rustc/library/std/src/sync/poison.rs', lines 194:0-194:25
+    Name pattern: [std::sync::poison::PoisonError]
+    Visibility: public -/
+@[rust_type "std::sync::poison::PoisonError"]
+structure std.sync.poison.PoisonError (T : Type) : Type where
+  inner : T
 
 /-- [core::sync::atomic::private::Align1]
     Source: '/rustc/library/core/src/sync/atomic.rs', lines 261:4-261:24
@@ -117,6 +135,8 @@ axiom std.path.PathBuf : Type
 
 axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
 
-axiom snapshot.Staged : Type
+@[rust_type "alloc::io::buffered::IntoInnerError"]
+axiom alloc.io.buffered.IntoInnerError (W : Type _) : Type
 
-axiom snapshot.Backing : Type
+@[rust_type "std::fs::OpenOptions"]
+axiom std.fs.OpenOptions : Type

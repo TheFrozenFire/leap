@@ -22,9 +22,6 @@ premise on the stamped image:
   structure and a use of the structure's constructor or eliminators.
 * `Lean-derived instance`: an instance Lean derives on a model type; it has no Rust counterpart, is no template name
   and no generated declaration uses it (the same walk).
-* `specialisation`: a library function specialised to a kernel closure; the library half is compared generically in
-  the probe (`bool::then` runs its closure exactly on `true`), the closure half by a checked equation to the
-  extracted body.
 """
 import re
 import subprocess
@@ -95,11 +92,6 @@ OBSERVED = {
     "std.collections.hash.map.HashMap.contents": ("map_len_entries", "map_get_contents"),
     "std.collections.hash.set.HashSet.map": ("set_map_observers",),
 }
-# Specialisations: the row and the equation relating its closure half to the extracted body.
-SPECIALISED = {
-    "core.bool.Bool.thenTupleliteralclosure":
-        "Leap.Refinement.Models.thenTupleliteralclosure_eq_extracted; the library's bool::then compared generically",
-}
 
 
 def classes():
@@ -117,8 +109,6 @@ def classes():
         rows[n] = ("unused", "no generated body mentions it")
     for n in DERIVED:
         rows[n] = ("Lean-derived instance", "no template name, no generated body mentions it")
-    for n, why in SPECIALISED.items():
-        rows[n] = ("specialisation", why)
     return rows
 
 
@@ -211,7 +201,4 @@ def check(output, inventory, direct, templates, fixtures, delegations, host, typ
         readers = {c for c, row in inventory.items() if n in row["deps"] and c != n}
         if not readers or not readers <= fixtures:
             errors.append(f"{n}: read by {sorted(readers - fixtures)} beside the comparison fixtures")
-    for n in SPECIALISED:
-        if not re.search(r"^theorem thenTupleliteralclosure_eq_extracted\b", host, re.M):
-            errors.append(f"{n}: the closure equation is missing from the host models")
     return errors + unused_walk(output, UNUSED | DERIVED | FIXTURE_FIELDS)

@@ -469,24 +469,6 @@ theorem bigUint_div_rem_identity (a b q r : num_bigint.biguint.BigUint)
 
 /-! ### Checked equalities for in-house helpers mirrored in `KernelModel.Std` -/
 
-/-- `KernelModel.Std`'s `core.bool.Bool.thenTupleliteralclosure` agrees with calling the
-extracted `ingest.Exact.literal.closure` `FnOnce` body. -/
-theorem thenTupleliteralclosure_eq_extracted (b : Bool) (c : ingest.Exact.literal.closure) :
-    core.bool.Bool.thenTupleliteralclosure b c =
-      (if b then do
-        let (x, c') ←
-          ingest.Exact.literal.closure.Insts.CoreOpsFunctionFnOnceTupleTuple.call_once c ()
-        ok (some x, c')
-      else ok (none, c)) := by
-  cases b with
-  | false => rfl
-  | true =>
-    unfold core.bool.Bool.thenTupleliteralclosure
-      ingest.Exact.literal.closure.Insts.CoreOpsFunctionFnOnceTupleTuple.call_once
-    rcases c with ⟨_, _⟩
-    simp [bind_ok]
-    rfl
-
 /-- `StdModel.jsonNext` agrees identically with the extracted `json.Elements::next`. -/
 theorem jsonNext_eq_extracted (self : json.Elements) :
     StdModel.jsonNext self =
