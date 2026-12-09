@@ -607,8 +607,10 @@ pub(crate) struct Store {
     types: FxHashMap<V, V>,
     checked: Table<V>,
     props: FxHashMap<V, bool>,
-    /// `closed` and `closed_used` of each value, by `Closedness`, computed only when queried.
-    closed: Vec<[Option<bool>; 2]>,
+    /// Closedness of immutable value graphs (`Engine::closed`), computed only when queried.
+    closed: Vec<Option<bool>>,
+    /// Closedness by used variables (`Engine::closed_used`), computed only when queried.
+    closed_used: Vec<Option<bool>>,
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
@@ -677,6 +679,7 @@ impl Default for Store {
             checked: Default::default(),
             props: Default::default(),
             closed: Default::default(),
+            closed_used: Default::default(),
             equal: Default::default(),
             unequal: Default::default(),
             incongruent: Default::default(),
@@ -748,6 +751,7 @@ impl Store {
             checked,
             props,
             closed,
+            closed_used,
             equal,
             unequal,
             incongruent,
@@ -808,6 +812,7 @@ impl Store {
         checked.clear();
         props.clear();
         closed.clear();
+        closed_used.clear();
         equal[0].clear();
         equal[1].clear();
         unequal[0].clear();
@@ -997,6 +1002,7 @@ impl Store {
             checked,
             props,
             closed,
+            closed_used,
             equal,
             unequal,
             incongruent,
@@ -1060,6 +1066,7 @@ impl Store {
             + table(checked)
             + map(props)
             + vec(closed)
+            + vec(closed_used)
             + equal
                 .iter()
                 .chain(unequal)
@@ -1134,6 +1141,7 @@ impl Store {
             checked,
             props,
             closed,
+            closed_used,
             equal,
             unequal,
             incongruent,
@@ -1192,6 +1200,7 @@ impl Store {
             + table(checked)
             + map(props)
             + vec(closed)
+            + vec(closed_used)
             + equal
                 .iter()
                 .chain(unequal)
@@ -3974,9 +3983,9 @@ impl<'a> Engine<'a> {
         self.nat_from_whnf(w)
     }
 
-    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. Only a closed
-    /// predecessor is reduced: an open one is no numeral, and reducing it to find that out can take as many steps as
-    /// the numeral it is added to (`x + k` reduces to `Nat.succ (x + (k - 1))`).
+    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. Only a predecessor
+    /// that uses no variable is reduced; another is taken as no numeral, since reducing an open term to a numeral can
+    /// take as many steps as the numeral it is added to (`x + k` reduces to `Nat.succ (x + (k - 1))`).
     fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
         loop {
@@ -4220,31 +4229,46 @@ impl<'a> Engine<'a> {
         self.closedness(root, Closedness::Used)
     }
 
+    /// The memo of closedness `notion`.
+    fn memo(&self, notion: Closedness) -> &Vec<Option<bool>> {
+        match notion {
+            Closedness::Whole => &self.s.closed,
+            Closedness::Used => &self.s.closed_used,
+        }
+    }
+
+    fn memo_mut(&mut self, notion: Closedness) -> &mut Vec<Option<bool>> {
+        match notion {
+            Closedness::Whole => &mut self.s.closed,
+            Closedness::Used => &mut self.s.closed_used,
+        }
+    }
+
     /// `closed` or `closed_used`, memoized per value. Computes dependencies before committing a closed value; stored
     /// values only reference earlier values.
     fn closedness(&mut self, root: V, notion: Closedness) -> bool {
-        let k = notion as usize;
-        if let Some(Some(closed)) = self.s.closed.get(root.0 as usize).map(|c| c[k]) {
+        if let Some(&Some(closed)) = self.memo(notion).get(root.0 as usize) {
             return closed;
         }
-        self.s.closed.resize(self.s.vals.len(), [None; 2]);
+        let n = self.s.vals.len();
+        self.memo_mut(notion).resize(n, None);
         let mut todo = vec![(root, false)];
         while let Some((v, done)) = todo.pop() {
-            if let Some(closed) = self.s.closed[v.0 as usize][k] {
+            if let Some(closed) = self.memo_mut(notion)[v.0 as usize] {
                 if !closed {
-                    self.s.closed[root.0 as usize][k] = Some(false);
+                    self.memo_mut(notion)[root.0 as usize] = Some(false);
                     return false;
                 }
                 continue;
             }
             if done {
-                self.s.closed[v.0 as usize][k] = Some(true);
+                self.memo_mut(notion)[v.0 as usize] = Some(true);
                 continue;
             }
             match self.view().val(v) {
                 Val::Neutral(Head::Var(..), _) => {
-                    self.s.closed[v.0 as usize][k] = Some(false);
-                    self.s.closed[root.0 as usize][k] = Some(false);
+                    self.memo_mut(notion)[v.0 as usize] = Some(false);
+                    self.memo_mut(notion)[root.0 as usize] = Some(false);
                     return false;
                 }
                 Val::Neutral(head, sp) => {
@@ -4269,7 +4293,7 @@ impl<'a> Engine<'a> {
                         Closedness::Used => self.push_used_env_values(env, None, body, &mut todo),
                     }
                 }
-                _ => self.s.closed[v.0 as usize][k] = Some(true),
+                _ => self.memo_mut(notion)[v.0 as usize] = Some(true),
             }
         }
         true
@@ -7540,7 +7564,7 @@ mod tests {
         let open_app = engine.neutral_apply(head, variable);
         let mixed = engine.push(Val::LamType(closed_lambda, open_env, captured));
         assert!(!engine.closed(mixed));
-        assert_eq!(engine.s.closed[closed_lambda.0 as usize][Closedness::Whole as usize], Some(true));
+        assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
         for _ in 0..2 {
             assert!(engine.closed(numeral));
             assert!(engine.closed(closed_lambda));

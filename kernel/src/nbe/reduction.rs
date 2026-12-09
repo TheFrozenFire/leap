@@ -74,7 +74,8 @@ pub(super) struct ReductionCheckpoint {
     types: FxHashMap<V, V>,
     checked: Table<V>,
     props: FxHashMap<V, bool>,
-    closed: Vec<[Option<bool>; 2]>,
+    closed: Vec<Option<bool>>,
+    closed_used: Vec<Option<bool>>,
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
     incongruent: [Table<()>; 2],
@@ -138,6 +139,7 @@ impl ReductionCheckpoint {
             checked,
             props,
             closed,
+            closed_used,
             equal,
             unequal,
             incongruent,
@@ -188,6 +190,7 @@ impl ReductionCheckpoint {
             checked: checked.clone(),
             props: props.clone(),
             closed: closed.clone(),
+            closed_used: closed_used.clone(),
             equal: equal.clone(),
             unequal: unequal.clone(),
             incongruent: incongruent.clone(),
@@ -257,6 +260,7 @@ impl ReductionCheckpoint {
         s.checked = self.checked;
         s.props = self.props;
         s.closed = self.closed;
+        s.closed_used = self.closed_used;
         s.equal = self.equal;
         s.unequal = self.unequal;
         s.incongruent = self.incongruent;
@@ -423,7 +427,7 @@ impl Engine<'_> {
         assert!(s.infer.all_entries(|e, t, (v, _)| ev(e, t, v)));
         assert!(s.types.iter().all(|(&a, &b)| value(a) && value(b)));
         assert!(s.checked.all_entries(|v, _, t| value(V(v)) && value(t)));
-        assert!(s.props.keys().copied().all(value) && s.closed.len() <= s.vals.len());
+        assert!(s.props.keys().copied().all(value) && s.closed.len() <= s.vals.len() && s.closed_used.len() <= s.vals.len());
         for table in s.equal.iter().chain(&s.unequal).chain(&s.incongruent) {
             assert!(table.all_entries(|a, b, _| value(V(a)) && value(V(b))));
         }
