@@ -192,10 +192,33 @@ end BlockShape
 
 /-! ### Both layouts have the shape -/
 
+/-- The names of a safe block's rows after its formers and constructors: `T.rec` for every type,
+then `T₀.rec_{a+1}` for every registry entry. -/
+theorem blockLayoutPos_recNames {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) (hbtPos : 0 < b.types.length) :
+    (rs.drop (b.types.length + totalCtorsT b)).map (·.name) =
+      (List.ofFn fun s : Fin b.types.length => Lean.Name.str (b.types[s]).sig.name "rec") ++
+      List.ofFn fun a : Fin syn.registry.length =>
+        Lean.Name.str (b.types[0]'hbtPos).sig.name s!"rec_{a.val + 1}" := by
+  have hnames := blockRowNames_eq_rs_map hlay
+  have hlenRs : rs.length = b.types.length + totalCtorsT b + (b.types.length + syn.registry.length) :=
+    hlay.2.2.2.2.2.2.2.2.2.1
+  have hctorsLen : ((List.finRange b.types.length).flatMap fun s =>
+      List.ofFn fun c : Fin ((b.types[s]).ctors.length) => ((b.types[s]).ctors[c]).sig.name).length =
+        totalCtorsT b := by
+    have hL := congrArg List.length hnames
+    simp only [List.length_map, blockRowNames, List.length_append, List.length_ofFn,
+      List.getElem?_eq_getElem hbtPos] at hL
+    omega
+  rw [List.map_drop, hnames]
+  simp only [blockRowNames, List.getElem?_eq_getElem hbtPos]
+  rw [List.append_assoc (_ ++ _)]
+  exact List.drop_left' (by simp only [List.length_append, List.length_ofFn, hctorsLen])
+
 theorem blockLayoutPos_shape {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) :
     BlockShape b rs syn.registry.length := by
-  have hnames := blockRowNames_eq_rs_map hlay
+  have hdropNames := blockLayoutPos_recNames hlay (List.length_pos_of_ne_nil hlay.1)
   obtain ⟨hne, _, _, _, _, _, _, _, _, hlenRs, hformRs, hctorRs, _, _, _, _, _, _, _, _, _,
     _, _, _, _, _, _, hgenRest, _, _, _⟩ := hlay
   obtain ⟨_, _, _, _, _, _, _, hinst⟩ := hgenRest
@@ -204,22 +227,6 @@ theorem blockLayoutPos_shape {rows₀ : List Row} {b : BlockDecl} {syn : BlockSy
     hlenRs
   have hRestLen : syn.restored.length = b.types.length + syn.registry.length := by
     have := hinst.1; omega
-  -- The names of `blockRowNames` past the formers and the constructors.
-  have hctorsLen : ((List.finRange b.types.length).flatMap fun s =>
-      List.ofFn fun c : Fin ((b.types[s]).ctors.length) => ((b.types[s]).ctors[c]).sig.name).length =
-        totalCtorsT b := by
-    have hL := congrArg List.length hnames
-    simp only [List.length_map, blockRowNames, List.length_append, List.length_ofFn,
-      List.getElem?_eq_getElem hbtPos] at hL
-    omega
-  have hdropNames : (rs.drop (b.types.length + totalCtorsT b)).map (·.name) =
-      (List.ofFn fun s : Fin b.types.length => Lean.Name.str (b.types[s]).sig.name "rec") ++
-      List.ofFn fun a : Fin syn.registry.length =>
-        Lean.Name.str (b.types[0]'hbtPos).sig.name s!"rec_{a.val + 1}" := by
-    rw [List.map_drop, hnames]
-    simp only [blockRowNames, List.getElem?_eq_getElem hbtPos]
-    rw [List.append_assoc (_ ++ _)]
-    exact List.drop_left' (by simp only [List.length_append, List.length_ofFn, hctorsLen])
   refine ⟨hne, by omega, fun s => ?_, hctorRs, fun r hr => ?_, fun x => ?_⟩
   · obtain ⟨r, hr, hsig, idxL, _, hk⟩ := hformRs s
     exact ⟨r, hr, hsig, _, _, _, idxL, hk⟩

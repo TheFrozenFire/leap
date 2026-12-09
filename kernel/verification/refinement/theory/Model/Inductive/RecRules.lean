@@ -151,4 +151,39 @@ theorem blockRoles_safe_shape {rs : List Row} (hlay : BlockLayoutPos P.rows b sy
 
 end RoleShape
 
+/-! ### The installed recursor row of a recursor coordinate -/
+
+section RecursorRow
+
+open Metalean CategoryTheory Leap.EndStatement
+
+/-- The row at recursor position `j` of a safe block carries the recursor coordinate of member `j`. -/
+theorem blockRoles_coord_recRow (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (j : Fin (memberCountT b syn.registry))
+    {r : Row} (hr : rs[b.types.length + totalCtorsT b + j.val]? = some r) :
+    (blockRoles P b syn bev).coord r.name =
+      some (.recr .here (toSortIdx b.types.length syn.registry.length j)) := by
+  have h0 : 0 < b.types.length := List.length_pos_of_ne_nil hlay.1
+  have hn := congrArg (fun l => l[j.val]?) (blockLayoutPos_recNames hlay h0)
+  simp only [List.getElem?_map, List.getElem?_drop, hr, Option.map_some] at hn
+  by_cases hj : j.val < b.types.length
+  · rw [List.getElem?_append_left (by simpa using hj), List.getElem?_ofFn, dif_pos hj] at hn
+    rw [Option.some.inj hn]
+    have ht : toSortIdx b.types.length syn.registry.length j = .inl ⟨j.val, hj⟩ := by
+      simp [toSortIdx, hj]
+    rw [ht]
+    exact blockRoles_coord_primRec P b syn bev hlay ⟨j.val, hj⟩
+  · have ha : j.val - b.types.length < syn.registry.length := by
+      have := j.isLt; dsimp [memberCountT] at this; omega
+    rw [List.getElem?_append_right (by simp; omega), List.getElem?_ofFn] at hn
+    simp only [List.length_ofFn] at hn
+    rw [dif_pos ha] at hn
+    rw [Option.some.inj hn]
+    have ht : toSortIdx b.types.length syn.registry.length j = .inr ⟨j.val - b.types.length, ha⟩ := by
+      simp [toSortIdx, hj]
+    rw [ht]
+    exact blockRoles_coord_auxRec P b syn bev hlay h0 ⟨j.val - b.types.length, ha⟩
+
+end RecursorRow
+
 end Model
