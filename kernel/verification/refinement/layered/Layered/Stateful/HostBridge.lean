@@ -409,15 +409,15 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   boolCtorsResolved : ∀ n d, g.resolve `Bool = some n → W.decl n = some d → d.Safe →
     (∃ hT dT, g.resolve `Bool.true = some hT ∧ W.decl hT = some dT ∧ dT.Safe) ∧
     (∃ hF dF, g.resolve `Bool.false = some hF ∧ W.decl hF = some dF ∧ dF.Safe)
-  /-- Any `.natLit` (resp. `.strLit`) occurring in a row of `C` has its literal support safely
-  resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
-  `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
   /-- Every universe level in a row of `C` uses only the row's parameters (`check_universe_scope`
   at install, `parse.rs:1793-1797`; generated block rows, `Model/Inductive/Generate.lean:346-350`). -/
   coneLevelsScoped : ∀ r ∈ C, r.type.LevelsIn r.params ∧
     (∀ v hs, r.kind = .definition v hs → v.LevelsIn r.params) ∧
     (∀ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind →
       ∀ rl ∈ rules, rl.rhs.LevelsIn r.params)
+  /-- Any `.natLit` (resp. `.strLit`) occurring in a row of `C` has its literal support safely
+  resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
+  `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
   natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
   strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
 
