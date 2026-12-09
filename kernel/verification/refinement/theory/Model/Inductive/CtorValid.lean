@@ -2745,25 +2745,25 @@ private theorem entry_installed_ctor_link_aux {P : Pred} {b : BlockDecl} {syn : 
     (a : Fin syn.registry.length) {ι : IndSig} {η : Head P.ζ (.inductive ι)}
     (s : Fin ι.nsorts) (hcoA : P.ρ.coord (syn.registry[a]).key.containerOcc = some (.ind η s))
     (inst : Installed P η) :
-    let key := (syn.registry[a]).key
+    let key := (syn.registry[a.val]'a.isLt).key
     let s_K : Fin inst.b.types.length := s.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
-    key.containerOcc = (inst.b.types[s_K]).sig.name ∧
+    key.containerOcc = (inst.b.types[s_K.val]'s_K.isLt).sig.name ∧
     key.containerSort = s.val ∧
-    ∃ hspecLen : (syn.registry[a]).specializedCtorBodies.length = (inst.b.types[s_K]).ctors.length,
+    ∃ hspecLen : (syn.registry[a.val]'a.isLt).specializedCtorBodies.length = (inst.b.types[s_K.val]'s_K.isLt).ctors.length,
     ∀ (c : Fin (ι.nctors s)),
-      let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst s)
+      let c_K : Fin (inst.b.types[s_K.val]'s_K.isLt).ctors.length := c.cast (installed_nctors_eq inst s)
       ∃ (seed_K copied : DExpr SessionHead) (out_b : DExpr SessionHead) (σ₁ τ₁ : RunState SessionHead Name),
         (inst.syn.seeds[s_K.val]?.bind (·[c_K.val]?)) = some seed_K ∧
-        (OpenTerm.toClosedDExpr ((inst.b.types[s_K]).ctors[c_K]).sig.type.toOpen).bind
+        (OpenTerm.toClosedDExpr ((inst.b.types[s_K.val]'s_K.isLt).ctors[c_K.val]'c_K.isLt).sig.type.toOpen).bind
           (DExpr.peelPis inst.b.params) = some seed_K ∧
         DExpr.copyLevels inst.syn.universes key.rawLevels seed_K = some copied ∧
-        (syn.registry[a]).specializedCtorBodies[c_K.val]'(by omega) =
+        (syn.registry[a.val]'a.isLt).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm) =
           DExpr.instTerms key.abstractedParams 0 copied ∧
         (syn.outss[b.types.length + a.val]?.bind (·[c_K.val]?)) = some out_b ∧
         σ₁.1 <+: syn.registry ∧ τ₁.1 <+: syn.registry ∧
         ReplaceBodyAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
           sessionLitSupport b.params (syn.universes.map RawUniv.param) 0
-          ((syn.registry[a]).specializedCtorBodies[c_K.val]'(by omega)) σ₁ out_b τ₁ := by
+          ((syn.registry[a.val]'a.isLt).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm)) σ₁ out_b τ₁ := by
   rcases inst with ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
   subst sig_eq
   dsimp only
@@ -2864,25 +2864,25 @@ theorem entry_installed_ctor_link {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η) :
     let e := bev.entry a
-    let key := (syn.registry[a]).key
+    let key := (syn.registry[a.val]'a.isLt).key
     let s_K : Fin inst.b.types.length := e.sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
-    key.containerOcc = (inst.b.types[s_K]).sig.name ∧
+    key.containerOcc = (inst.b.types[s_K.val]'s_K.isLt).sig.name ∧
     key.containerSort = e.sort.val ∧
-    ∃ hspecLen : (syn.registry[a]).specializedCtorBodies.length = (inst.b.types[s_K]).ctors.length,
+    ∃ hspecLen : (syn.registry[a.val]'a.isLt).specializedCtorBodies.length = (inst.b.types[s_K.val]'s_K.isLt).ctors.length,
     ∀ (c : Fin (e.J.nctors e.sort)),
-      let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst e.sort)
+      let c_K : Fin (inst.b.types[s_K.val]'s_K.isLt).ctors.length := c.cast (installed_nctors_eq inst e.sort)
       ∃ (seed_K copied : DExpr SessionHead) (out_b : DExpr SessionHead) (σ₁ τ₁ : RunState SessionHead Name),
         (inst.syn.seeds[s_K.val]?.bind (·[c_K.val]?)) = some seed_K ∧
-        (OpenTerm.toClosedDExpr ((inst.b.types[s_K]).ctors[c_K]).sig.type.toOpen).bind
+        (OpenTerm.toClosedDExpr ((inst.b.types[s_K.val]'s_K.isLt).ctors[c_K.val]'c_K.isLt).sig.type.toOpen).bind
           (DExpr.peelPis inst.b.params) = some seed_K ∧
         DExpr.copyLevels inst.syn.universes key.rawLevels seed_K = some copied ∧
-        (syn.registry[a]).specializedCtorBodies[c_K.val]'(by omega) =
+        (syn.registry[a.val]'a.isLt).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm) =
           DExpr.instTerms key.abstractedParams 0 copied ∧
         (syn.outss[b.types.length + a.val]?.bind (·[c_K.val]?)) = some out_b ∧
         σ₁.1 <+: syn.registry ∧ τ₁.1 <+: syn.registry ∧
         ReplaceBodyAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
           sessionLitSupport b.params (syn.universes.map RawUniv.param) 0
-          ((syn.registry[a]).specializedCtorBodies[c_K.val]'(by omega)) σ₁ out_b τ₁ :=
+          ((syn.registry[a.val]'a.isLt).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm)) σ₁ out_b τ₁ :=
   entry_installed_ctor_link_aux hlay a (bev.entry a).sort (bev.reads.2.2.2.2.2.1 a).1 inst
 
 /-! ### 6. Canonical walks (`CanonWalk`), `partial-replacement.md` §4, and walk typing -/
@@ -5719,6 +5719,7 @@ private theorem installed_fields_length_eq {P : Pred} {b : BlockDecl} {syn : Blo
     rw [← bev.dims_ctor]; exact bev.dims_aux_nf a c
   exact h1.trans h2.symm
 
+set_option maxHeartbeats 400000 in
 /-- Unpacked version of `specOrigin_init` avoiding dependent casts across `inst.sig_eq`. -/
 private theorem specOrigin_init_unpacked
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -5794,15 +5795,27 @@ private theorem specOrigin_init_unpacked
     omega
   have habs_cl : ∀ p ∈ key.abstractedParams, (dexprToOpen p).ClosedAt syn.P.length :=
     entry_absParams_closedAt hlay bev a
-  obtain ⟨_, _, hspecLen, hctLink⟩ := entry_installed_ctor_link hlay bev a inst
-  obtain ⟨seed_K, copied, out_b, σ₁, τ₁, hseedK_get, hseedK_bind, hcopy_seed, hspecEq,
+  obtain ⟨_, _, hspecLen₀, hctLink⟩ := entry_installed_ctor_link hlay bev a inst
+  obtain ⟨seed_K, copied, out_b, σ₁, τ₁, hseedK_get, hseedK_bind₀, hcopy_seed, hspecEq₀,
     hout_b_get, hσ1_pre, hτ1_pre, hrb_b⟩ := hctLink c
+  have hspecLen : (syn.registry[a]).specializedCtorBodies.length = (bK.types[s_K]).ctors.length := by
+    simpa only [Fin.getElem_fin] using hspecLen₀
+  have hseedK_bind : (OpenTerm.toClosedDExpr ((bK.types[s_K]).ctors[c_K]).sig.type.toOpen).bind
+      (DExpr.peelPis bK.params) = some seed_K := by
+    simpa only [Fin.getElem_fin] using hseedK_bind₀
+  have hspecEq : (syn.registry[a]).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm) =
+      DExpr.instTerms key.abstractedParams 0 copied := by
+    simpa only [Fin.getElem_fin, key, c_K] using hspecEq₀
+  clear hseedK_bind₀ hspecEq₀ hctLink
   -- Extract `dom_out_b` from `out_b` and `dom_spec` from `specCtor`
   have hreg_ne : syn.registry ≠ [] := by intro h; rw [h] at a; exact Fin.elim0 a
   obtain ⟨hdoms_b, _⟩ := expandedRoot_field_extract hlay (Fin.natAdd b.types.length a) c_aux
     (fun h => absurd h hreg_ne) (fun _ => hout_b_get)
   obtain ⟨dom_out_b, hdom_out_b, hopen_b⟩ := hdoms_b g
-  obtain ⟨specDom_g, σ_g, τ_g, hspecDom, hσg, hτg, hrb_g⟩ := replaceBodyAt_piDomainAt_bwd g.val hrb_b hdom_out_b
+  obtain ⟨specDom_g, σ_g, τ_g, hspecDom₀, hσg, hτg, hrb_g⟩ := replaceBodyAt_piDomainAt_bwd g.val hrb_b hdom_out_b
+  have hspecDom : DExpr.piDomainAt ((syn.registry[a]).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm)) g.val = some specDom_g := by
+    simpa only [Fin.getElem_fin, c_K] using hspecDom₀
+  clear hspecDom₀
   -- `PartialRepl` on `s_0` and `fields_b[g].2`
   have hPR : PartialRepl syn.P (syn.universes.map .param) syn.registry
       (openAtDepth 0 (syn.P.map Prod.fst ++ extra_b) (dexprToOpen specDom_g)) (fields_b[g]).2 := by
@@ -5963,20 +5976,9 @@ theorem specOrigin_init {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List
     let P_K := inst.syn.P.map Prod.fst
     let extra_K := (fields_K.take g.val).map Prod.fst
     let extra_b := (fields_b.take g.val).map Prod.fst
-    (∀ q : Fin P_K.length, θ P_K[q] = some (ps[q.val]'(by
-      have h1 : ps.length = (bev.entry a).J.nparams := by
-        simpa [ps, key, List.length_map] using (bev.reads.2.2.2.2.2.1 a).2.2.1
-      have h2 : P_K.length = inst.b.params := by
-        simpa [P_K, List.length_map] using inst.layout.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-      have h3 : (bev.entry a).J.nparams = inst.b.params := by
-        have h4 := congrArg IndSig.nparams inst.sig_eq
-        rw [← h4]; exact inst.bev.np_eq
-      omega))) →
+    (∀ q (hq1 : q < P_K.length) (hq2 : q < ps.length), θ (P_K[q]'hq1) = some (ps[q]'hq2)) →
     (∀ x ∈ extra_K, θ x = none) →
-    (∀ j : Fin extra_K.length, fl extra_K[j] = extra_b[j.val]'(by
-      have hlenK : fields_K.length = fields_b.length := installed_fields_length_eq bev a inst c
-      have hj : j.val < extra_K.length := j.isLt
-      simp only [extra_K, extra_b, List.length_map, List.length_take] at hj ⊢; omega)) →
+    (∀ j (hj1 : j < extra_K.length) (hj2 : j < extra_b.length), fl (extra_K[j]'hj1) = extra_b[j]'hj2) →
     ∃ (hgK : g.val < fields_K.length) (specDom_g : DExpr SessionHead),
       (∃ hspecLen : c_K.val < (syn.registry[a]).specializedCtorBodies.length,
         DExpr.piDomainAt ((syn.registry[a]).specializedCtorBodies[c_K.val]'hspecLen) g.val = some specDom_g) ∧
@@ -5984,7 +5986,10 @@ theorem specOrigin_init {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List
       PartialRepl syn.P (syn.universes.map .param) syn.registry s_0 (fields_b[g]).2 ∧
       SpecOrigin N inst.syn.universes us θ fl P_K ps hitHead hitLs hitPs (fields_K[g.val]'hgK).2 s_0 := by
   rcases inst with ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
+  dsimp only
+  intro hθP hθex hflex
   exact specOrigin_init_unpacked hlay bev a sig_eq layoutK rows_subK head_eqK rolesK c g θ fl
+    (fun q => hθP q.val q.isLt _) hθex (fun j => hflex j.val j.isLt _)
 
 /-! ### 7. `aux_recField_isRec` and unparameterized §1 prefix alignment -/
 
