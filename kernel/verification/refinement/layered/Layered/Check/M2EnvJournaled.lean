@@ -1,6 +1,7 @@
 import Layered.Check.EnvOps
 import Layered.Check.Transaction
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.PoolGrowth
+import Layered.Check.FlushBatchPrep
 
 /-!
 # M2 `EnvJournaled` Preservation across `with_saved_decls`, `flush`, `install`, and `declare`

@@ -8,7 +8,7 @@ Concrete witnesses on the post-re-pin extraction (`aeneas-pp @ 03c159c3`):
    of the combined `punitEnv ⟶ Nat ⟶ Bool ⟶ Eq ⟶ List ⟶ Vec` chain.
 -/
 
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.FlushBatchPrep
 import Metalean.Metatheory.NestedExamples
 
 set_option autoImplicit false
