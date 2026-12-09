@@ -60,9 +60,9 @@ def baseCell {α : Type} (decode : Nat → Option α) (len i : Nat) : Readback �
 
 /-- The node, metadata, level, name-key and display cells of a mapped base. -/
 def nodeCell (b : ByteArray) (d : Directory) : Nat → Readback (NodeView Nat) :=
-  baseCell (decodeNode b d) (d.countOf NODES)
+  baseCell (decodeNode b d) (d.countOf PACKED_NODES)
 def metaCell (b : ByteArray) (d : Directory) : Nat → Readback WireMeta :=
-  baseCell (decodeMeta b d) (d.countOf META)
+  baseCell (decodeMeta b d) (d.countOf PACKED_NODES)
 def levelCell (b : ByteArray) (d : Directory) : Nat → Readback (LevelView Nat) :=
   baseCell (decodeLevel b d) (d.countOf LEVELS)
 def keyCell (b : ByteArray) (d : Directory) : Nat → Readback (KeyView Nat) :=

@@ -8,15 +8,17 @@ public import SessionTheory.Views
 
 The record layouts of a flat image's sections, and one decoder per record. Pool references are `(offset, length)`
 word pairs into `WORDS`, or `(lo, hi, length)` triples into `BYTES` at byte offset `lo + hi * 2^32`.
-- A node is three `u32` words: tag, then operands. With the escape bit `2^31` set in the tag word, its third word
-  is zero and its operands are the three words of `NODES_ESC` record at the index in its second word. Tags 0–10
-  are bound, free, sort, const (level list in `WORDS`), app, lam, pi, let, proj, a natural literal (little-endian
-  bytes) and a string literal (UTF-8 bytes).
-- A metadata entry is one `u32` word. Below the escape bit it holds a 30-bit dependency mask and the polymorphic bit
-  at bit 30. With the escape bit, its low bits times three index three `u64` words of `META_ESC`: the loose-variable
-  bound, the mask (all ones when the bound is at least `2^16 - 1`), and the free-variable field with the
-  polymorphic bit at bit 32 and nothing above. The loose-variable bound of an unescaped entry is derived from its
-  mask; the wire does not store it.
+- A packed node (`PACKED_NODES`) is four `u32` words `[a, b, u, metaWord]`, combining payload and inline metadata:
+  `kind = metaWord % 256` (tags 0–10: bound, free, sort, const, app, lam, pi, let, proj, nat literal, string literal),
+  `flags = metaWord / 256 % 256` (polymorphic bit at bit 0 and 7-bit saturated free-variable bound in bits 1–7, with
+  `127` resolved by lookup in `FREE_BOUNDS`), and `rng = metaWord / 65536` (loose-variable bound saturated at
+  `2^16 - 1`). Unary kinds (`0, 1, 2, 9, 10`) require `b = 0`; `let` and `proj` index a `[u32; 2]` pair in `EXTRA`;
+  `const` encodes empty (`b = 0`), single inline (`b` with bit 31 set), or length-prefixed pooled levels in
+  `LEVEL_ARGS` at `b - 1`; `nat` and `str` index `NATS` and `STRS` (`[lo, hi, len]` triples into `BYTES`, UTF-8 for
+  `STRS`). The metadata regime `(u, rng)` is `WideBound` (`rng = 2^16 - 1`, `u` indexing `WIDE_MASKS` with bit 31 set
+  and `u ≠ 2^32 - 1`, value `≥ 2^16 - 1`, mask `2^64 - 1`), `AllShort` (`rng < 2^16 - 1`, `u = 2^32 - 1`, mask
+  `2^64 - 1`), `Inline` (`rng < 2^16 - 1`, bit 31 of `u` clear), or `WideMask` (`rng ≤ 64`, `u` indexing `WIDE_MASKS`
+  with bit 31 set, value `≥ 2^31` and `≠ 2^64 - 1`).
 - A level is three words: tag (zero, param, succ, max, imax) and operands.
 - A name is eight words: tag (root, string, number), parent, the component's byte reference and the display
   string's byte reference.
@@ -78,30 +80,107 @@ def utf8 (bs : List UInt8) : Option String := String.fromUTF8? (ByteArray.mk bs.
 /-- Index into a decoded list; out of range is a panic. -/
 def idx (xs : List Nat) (i : Nat) : Option Nat := xs[i]?
 
-def escBit : Nat := 2 ^ 31
+def wideBit : Nat := 2 ^ 31
+def uAll : Nat := 2 ^ 32 - 1
+def u16Max : Nat := 2 ^ 16 - 1
+def freeSat : Nat := 127
 
-/-- `decode_node`. -/
+/-- A validated v10 packed node record `[a, b, u, metaWord]` of `PACKED_NODES`. -/
+structure PackedRecord where
+  a : Nat
+  b : Nat
+  u : Nat
+  kind : Nat
+  flags : Nat
+  rng : Nat
+  deriving DecidableEq, Repr
+
+/-- `decode_nat`: a `NATS` record `[lo, hi, len]` decoded as a little-endian natural from `BYTES`. -/
+def decodeNat (b : ByteArray) (d : Directory) (i : Nat) : Option Nat := do
+  let r ← record b d NATS 3 i
+  pure (natOfBytesLE (← poolBytes b d (← idx r 0) (← idx r 1) (← idx r 2)))
+
+/-- `decode_str`: a `STRS` record `[lo, hi, len]` decoded as a UTF-8 string from `BYTES`. -/
+def decodeStr (b : ByteArray) (d : Directory) (i : Nat) : Option String := do
+  let r ← record b d STRS 3 i
+  utf8 (← poolBytes b d (← idx r 0) (← idx r 1) (← idx r 2))
+
+/-- The `(nodeId, freeBound)` pairs of the `FREE_BOUNDS` records, in record order. -/
+def freeBoundPairs (b : ByteArray) (d : Directory) : Option (List (Nat × Nat)) :=
+  (List.range (d.countOf FREE_BOUNDS)).mapM fun j => do
+    pure ((← u32At b d FREE_BOUNDS (2 * j)), (← u32At b d FREE_BOUNDS (2 * j + 1)))
+
+/-- `PackedNode::from_raw_words` followed by `snapshot/decode.rs::decode_packed_node` checks on
+record `i` of `PACKED_NODES`. -/
+def decodePacked (b : ByteArray) (d : Directory) (i : Nat) : Option PackedRecord := do
+  let r ← record b d PACKED_NODES 4 i
+  let a ← idx r 0
+  let b' ← idx r 1
+  let u ← idx r 2
+  let metaWord ← idx r 3
+  let kind := metaWord % 256
+  let flags := metaWord / 256 % 256
+  let rng := metaWord / 65536
+  if kind > 10 then none
+  if rng = u16Max ∧ (u / wideBit % 2 = 0 ∨ u = uAll) then none
+  match kind with
+  | 0 | 1 | 2 | 9 | 10 => if b' ≠ 0 then none
+  | _ => pure ()
+  if rng = u16Max then
+    let w ← u64At b d WIDE_MASKS (u % wideBit)
+    if w < u16Max then none
+  else if u = uAll then
+    pure ()
+  else if u / wideBit % 2 = 0 then
+    pure ()
+  else
+    let mask ← u64At b d WIDE_MASKS (u % wideBit)
+    if mask < 2 ^ 31 ∨ mask = 2 ^ 64 - 1 then none
+    if rng > 64 then none
+  match kind with
+  | 7 | 8 =>
+    if b' ≥ d.countOf EXTRA then none
+  | 3 =>
+    if b' = 0 ∨ b' / wideBit % 2 = 1 then
+      pure ()
+    else
+      let off := b' - 1
+      let len ← u32At b d LEVEL_ARGS off
+      let _ ← u32Slice b d LEVEL_ARGS (off + 1) len
+      pure ()
+  | 9 =>
+    if a ≥ d.countOf NATS then none
+  | 10 =>
+    if a ≥ d.countOf STRS then none
+  | _ => pure ()
+  pure ⟨a, b', u, kind, flags, rng⟩
+
+/-- `decode_node`: v10 packed node at `PACKED_NODES[i]` projected to `NodeView Nat`. -/
 def decodeNode (b : ByteArray) (d : Directory) (i : Nat) : Option (NodeView Nat) := do
-  let r ← record b d NODES 3 i
-  let r0 ← idx r 0
-  let r1 ← idx r 1
-  let r2 ← idx r 2
-  let (tag, a, b', c) ← if r0 / escBit % 2 = 0 then pure (r0, r1, r2, 0) else do
-    if r2 ≠ 0 then none
-    let e ← record b d NODES_ESC 3 r1
-    pure (r0 % escBit, ← idx e 0, ← idx e 1, ← idx e 2)
-  match tag with
-  | 0 => pure (.bound a)
-  | 1 => pure (.free a)
-  | 2 => pure (.sort a)
-  | 3 => do pure (.const a (← poolWords b d b' c))
-  | 4 => pure (.app a b')
-  | 5 => pure (.lam a b')
-  | 6 => pure (.pi a b')
-  | 7 => pure (.letE a b' c)
-  | 8 => pure (.proj a b' c)
-  | 9 => do pure (.natLit (natOfBytesLE (← poolBytes b d a b' c)))
-  | 10 => pure (.strLit (← utf8 (← poolBytes b d a b' c)))
+  let p ← decodePacked b d i
+  match p.kind with
+  | 0 => pure (.bound p.a)
+  | 1 => pure (.free p.a)
+  | 2 => pure (.sort p.a)
+  | 3 => do
+    let ls ← if p.b = 0 then pure []
+      else if p.b / wideBit % 2 = 1 then pure [p.b % wideBit]
+      else do
+        let off := p.b - 1
+        let len ← u32At b d LEVEL_ARGS off
+        u32Slice b d LEVEL_ARGS (off + 1) len
+    pure (.const p.a ls)
+  | 4 => pure (.app p.a p.b)
+  | 5 => pure (.lam p.a p.b)
+  | 6 => pure (.pi p.a p.b)
+  | 7 => do
+    let e ← record b d EXTRA 2 p.b
+    pure (.letE p.a (← idx e 0) (← idx e 1))
+  | 8 => do
+    let e ← record b d EXTRA 2 p.b
+    pure (.proj (← idx e 0) (← idx e 1) p.a)
+  | 9 => do pure (.natLit (← decodeNat b d p.a))
+  | 10 => do pure (.strLit (← decodeStr b d p.a))
   | _ => none
 
 /-- Term metadata on the wire: loose-variable bound, dependency mask, free-variable field and
@@ -113,24 +192,26 @@ structure WireMeta where
   poly : Bool
   deriving DecidableEq, Repr
 
-/-- `decode_meta`. -/
+/-- `decode_meta`: v10 metadata decoded from `PACKED_NODES[i]`, resolving `WIDE_MASKS` and
+`FREE_BOUNDS` (`scope_backend.rs::meta_from_packed`, `meta_slow`). -/
 def decodeMeta (b : ByteArray) (d : Directory) (i : Nat) : Option WireMeta := do
-  let w ← u32At b d META i
-  if w / escBit % 2 = 0 then
-    let mask := w % 2 ^ 30
-    pure ⟨Nat.log2 mask + (if mask = 0 then 0 else 1), mask, 0, w / 2 ^ 30 % 2 = 1⟩
+  let p ← decodePacked b d i
+  let freeInline := p.flags / 2
+  let free ← if freeInline < freeSat then pure freeInline
+    else do
+      let fb ← freeBoundPairs b d
+      fb.lookup i
+  let poly := decide (p.flags % 2 = 1)
+  if p.rng = u16Max then
+    let w ← u64At b d WIDE_MASKS (p.u % wideBit)
+    pure ⟨w, 2 ^ 64 - 1, free, poly⟩
+  else if p.u = uAll then
+    pure ⟨p.rng, 2 ^ 64 - 1, free, poly⟩
+  else if p.u / wideBit % 2 = 0 then
+    pure ⟨p.rng, p.u, free, poly⟩
   else
-    let m ← u64Slice3 (w % escBit * 3)
-    let m0 ← idx m 0
-    let m1 ← idx m 1
-    let m2 ← idx m 2
-    if m2 / 2 ^ 33 ≠ 0 then none
-    -- `Meta::new` requires the all-variables mask on a long bound.
-    if m0 ≥ 2 ^ 16 - 1 ∧ m1 ≠ 2 ^ 64 - 1 then none
-    pure ⟨m0, m1, m2 % 2 ^ 32, m2 / 2 ^ 32 ≠ 0⟩
-where
-  u64Slice3 (start : Nat) : Option (List Nat) :=
-    (List.range 3).mapM fun k => u64At b d META_ESC (start + k)
+    let mask ← u64At b d WIDE_MASKS (p.u % wideBit)
+    pure ⟨p.rng, mask, free, poly⟩
 
 /-- `decode_level`. -/
 def decodeLevel (b : ByteArray) (d : Directory) (i : Nat) : Option (LevelView Nat) := do

@@ -3,7 +3,7 @@ module
 /-!
 # The flat image envelope and section directory
 
-A flat image's header and section directory (format v9, seventeen sections), read with bounds checked in natural
+A flat image's header and section directory (format v10, twenty sections), read with bounds checked in natural
 numbers. It returns the declaration count and each section's record count and byte range, or the check that
 fails. The format is indexed by the reading context `ImageFormat`: the build's ABI fingerprint, the expected source
 identity, the target's `usize` and `isize` bounds and whether a bootstrap image is expected. An image valid at one
@@ -41,33 +41,36 @@ def bytesAt (b : ByteArray) (off len : Nat) : Option (List UInt8) :=
 /-! ### The format -/
 
 /-- Section identifiers, one-based, in directory order. -/
-def NODES := 1
-def NODES_ESC := 2
-def META := 3
-def META_ESC := 4
-def LEVELS := 5
-def NAMES := 6
-def DECLS := 7
-def WORDS := 8
-def BYTES := 9
-def HINTS := 10
-def HINT_TABLE := 11
-def LEVEL_TABLE := 12
-def NAME_TABLE := 13
-def DISPLAY_TABLE := 14
-def DECL_INDEX := 15
-def FREE_NAMES := 16
-def BOOTSTRAP := 17
+def PACKED_NODES := 1
+def EXTRA := 2
+def LEVEL_ARGS := 3
+def WIDE_MASKS := 4
+def NATS := 5
+def STRS := 6
+def LEVELS := 7
+def NAMES := 8
+def DECLS := 9
+def WORDS := 10
+def BYTES := 11
+def HINTS := 12
+def HINT_TABLE := 13
+def LEVEL_TABLE := 14
+def NAME_TABLE := 15
+def DISPLAY_TABLE := 16
+def DECL_INDEX := 17
+def FREE_NAMES := 18
+def FREE_BOUNDS := 19
+def BOOTSTRAP := 20
 
-def sectionCount : Nat := 17
+def sectionCount : Nat := 20
 
 /-- The record width of each section. -/
-def widths : List Nat := [12, 12, 4, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1]
+def widths : List Nat := [16, 8, 4, 8, 12, 12, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 8, 1]
 
 /-- `b"leapbase"`. -/
 def magic : List UInt8 := [0x6c, 0x65, 0x61, 0x70, 0x62, 0x61, 0x73, 0x65]
 
-def version : Nat := 9
+def version : Nat := 10
 
 /-- `b"leap-splitmix32-v1\0\0\0\0\0\0"`. -/
 def hashId : List UInt8 :=
@@ -172,9 +175,10 @@ def Directory.rangeOf (d : Directory) (id : Nat) : Nat × Nat :=
 
 /-- The count relations `Image::load` checks after the directory. -/
 def countsOK (c : Nat → Nat) (u32Max : Nat) : Bool :=
-  c NODES = c META ∧ c NODES_ESC ≤ c NODES ∧ c META_ESC ≤ c META ∧ c META_ESC < 2 ^ 31 ∧
-    c DECL_INDEX = c NAMES ∧ c LEVELS ≠ 0 ∧ c NAMES ≠ 0 ∧ c DECLS ≤ c NAMES ∧ c NODES < u32Max ∧
-    c NAMES ≤ u32Max ∧ c LEVELS ≤ u32Max
+  c EXTRA ≤ u32Max ∧ c LEVEL_ARGS < 2 ^ 31 ∧ c WIDE_MASKS < 2 ^ 31 - 1 ∧
+    c NATS ≤ u32Max ∧ c STRS ≤ u32Max ∧ c FREE_BOUNDS ≤ c PACKED_NODES ∧
+    c DECL_INDEX = c NAMES ∧ c LEVELS ≠ 0 ∧ c NAMES ≠ 0 ∧ c DECLS ≤ c NAMES ∧
+    c PACKED_NODES < u32Max ∧ c NAMES ≤ u32Max ∧ c LEVELS ≤ u32Max
 
 /-- The number of hint keys of an image of `nodes` nodes and `names` names
 (`hint_index::keys`). -/
@@ -207,7 +211,7 @@ def loadDirectory (f : ImageFormat) (b : ByteArray) : Except LoadError Directory
   let (counts, offsets, last) ← readEntries f b sectionCount 0 headerLen pos
   let d : Directory := ⟨count, counts, offsets⟩
   if last ≠ b.size ∨ ¬ countsOK d.countOf (2 ^ 32 - 1) then .error .counts
-  if d.countOf HINT_TABLE ≠ hintKeys (d.countOf NODES) (d.countOf NAMES) + 1 then .error .hints
+  if d.countOf HINT_TABLE ≠ hintKeys (d.countOf PACKED_NODES) (d.countOf NAMES) + 1 then .error .hints
   if leNat b ((d.rangeOf HINT_TABLE).2 - 4) 4 ≠ some (d.countOf HINTS) then .error .hints
   if ¬ capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) ∨
       ¬ capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) ∨
