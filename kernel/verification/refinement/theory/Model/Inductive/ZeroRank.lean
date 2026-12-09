@@ -1280,4 +1280,58 @@ theorem primary_template (hprov : P.Provenance) {rs : List Row} (hlay : BlockLay
 
 end TemplateSec
 
+section TemplateAux
+
+theorem ctor_congr {J₁ J₂ : IndSig} (hJ : J₁ = J₂) {s₁ : Fin J₁.nsorts} {s₂ : Fin J₂.nsorts}
+    (hs : HEq s₁ s₂) :
+    J₁.nctors s₁ = J₂.nctors s₂ ∧ ∀ (c₁ : Fin (J₁.nctors s₁)) (c₂ : Fin (J₂.nctors s₂)), c₁.val = c₂.val →
+      J₁.allCtorArity (.inl s₁) c₁ = J₂.allCtorArity (.inl s₂) c₂ := by
+  subst hJ; cases hs
+  exact ⟨rfl, fun c₁ c₂ h => by rw [Fin.ext h]⟩
+
+theorem installed_entry_coord {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+    (τ : Fin i.syn.registry.length) :
+    ∃ η', P.ρ.coord (i.syn.registry[τ]).key.containerOcc =
+      some (.ind (ι := (i.bev.entry τ).J) η' (i.bev.entry τ).sort) :=
+  ⟨_, ((blockRoles_extends i.P₀ i.b i.syn i.bev).trans i.roles).coord_mono _ _
+    (i.bev.reads.2.2.2.2.2.1 τ).1⟩
+
+theorem entry_installed_sig {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+    (τ : Fin i.syn.registry.length) (k : Fin syn.registry.length)
+    (hocc : (syn.registry[k]).key.containerOcc = (i.syn.registry[τ]).key.containerOcc) :
+    (bev.entry k).J = (i.bev.entry τ).J ∧ HEq (bev.entry k).sort (i.bev.entry τ).sort := by
+  obtain ⟨η', h⟩ := installed_entry_coord P i τ
+  have hk := (bev.reads.2.2.2.2.2.1 k).1
+  rw [hocc, h] at hk
+  obtain ⟨hJ, _, hs⟩ := RoleCoord.ind.inj (Option.some.inj hk)
+  exact ⟨hJ.symm, hs.symm⟩
+
+/-- An entry whose container is the installing step's auxiliary `τ` has the installing step's
+constructor domains at every written field position. -/
+theorem aux_template {rs : List Row} {ι : IndSig} {η : Head P.ζ (.inductive ι)}
+    (i : Installed P η) (τ : Fin i.syn.registry.length) {k : Fin syn.registry.length}
+    (hocc : (syn.registry[k]).key.containerOcc = (i.syn.registry[τ]).key.containerOcc)
+    (c : Fin ((bev.entry k).J.nctors (bev.entry k).sort)) (g : Nat)
+    (hg : g < (syn.fields (Fin.natAdd b.types.length k) (c.cast (bev.dims_aux_ctors k))).length) :
+    ∃ tCt tDom, (i.syn.outss[i.b.types.length + τ.val]?.bind (·[c.val]?)) = some tCt ∧
+      DExpr.piDomainAt tCt g = some tDom := by
+  obtain ⟨hJ, hs⟩ := entry_installed_sig P b syn bev i τ k hocc
+  obtain ⟨hnc, har⟩ := ctor_congr hJ hs
+  let c' : Fin ((i.bev.entry τ).J.nctors (i.bev.entry τ).sort) := ⟨c.val, hnc ▸ c.isLt⟩
+  let cK : Fin (ctorsOfT i.syn.outss (i.b.types.length + τ.val)) := c'.cast (i.bev.dims_aux_ctors τ)
+  have hgK : g < (i.syn.fields (Fin.natAdd i.b.types.length τ) cK).length := by
+    have h1 := i.bev.dims_ctor (Fin.natAdd i.b.types.length τ) cK
+    have h2 := i.bev.dims_aux_nf τ c'
+    have h3 := har c c' rfl
+    have h4 := bev.dims_aux_nf k c
+    have h5 := bev.dims_ctor (Fin.natAdd b.types.length k) (c.cast (bev.dims_aux_ctors k))
+    have hlen : (i.syn.fields (Fin.natAdd i.b.types.length τ) cK).length =
+        (syn.fields (Fin.natAdd b.types.length k) (c.cast (bev.dims_aux_ctors k))).length :=
+      h1.symm.trans (h2.trans (h3.symm.trans (h4.symm.trans h5)))
+    rw [hlen]; exact hg
+  obtain ⟨body, dom, hbody, hdom, _⟩ := outss_dom_peeledHead i.layout (Fin.natAdd i.b.types.length τ) cK ⟨g, hgK⟩
+  exact ⟨body, dom, hbody, hdom⟩
+
+end TemplateAux
+
 end Model
