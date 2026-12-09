@@ -555,7 +555,7 @@ theorem ModuleInputAt.spelling_fields_at_entry {before after : parse.Input} {eve
     after.views.local.flat = none ∧ after.env.name_map = before.env.name_map ∧
       after.views.owners = before.views.owners ∧
       ∀ cur, after.views.current = some cur →
-        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord after.views.closures
           (UScalar.cast .Usize cur) = Result.ok words := by
   obtain ⟨prior, table⟩ := entry.ready.rows
   obtain ⟨_, _, _, _, _, _, registered, owner, ⟨registration⟩, _, closures, current, _, _, owners,
@@ -748,7 +748,7 @@ preserves the view. If the declaration registers, the exact appended vector
 and its owner writes come from that call's checked input. -/
 theorem declare_native_registration {before after : parse.Input} {decl : declaration.Declaration}
     {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
     (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
@@ -770,7 +770,7 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
   · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
   · have views := (declare_inner_views_frame okSource admitted).1
     have activeAt : checked.views.current = some current := by rwa [views]
-    have nativeAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+    have nativeAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord checked.views.identities
         (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
     obtain ⟨installed, registered, trace, frame, vector, tables⟩ :=
       register_installed_native activeAt nativeAt registration
@@ -789,7 +789,7 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
     (physical : DeclsKept checked.env after.env)
     (names : DecoderNameSteps checked.env after.env) (terms : after.t = checked.t)
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : checked.views.current = some ordinal)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord checked.views.identities
       (UScalar.cast .Usize ordinal) = Result.ok (some identity))
     (distinct : installed.val.Nodup)
     (installedRows : ∀ key ∈ installed.val, ∃ row, env.Environment.get checked.env key = Result.ok (.Ok row))
@@ -910,7 +910,7 @@ declaration event. Its prior absence comes from the history of the checker retur
 theorem ModuleInputAt.register_single {checked after : parse.Input} {event epoch : Nat}
     (entry : ModuleInputAt checked event) {names types : Slice U32} {key : U32} {row : env.Decl}
     {current : U32} {identity : alloc.sync.Arc Str} (active : checked.views.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index checked.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord checked.views.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
     (keyAt : names.val = [key]) (noFormers : types.val = [])
     (read : env.Environment.get checked.env key = Result.ok (.Ok row))
@@ -1801,7 +1801,7 @@ theorem ModuleInputAt.spelling_fields_at_begin {before after : parse.Input} {eve
       (∀ key, storage.packed.OwnerMap.lookup_entry after.views.owners key =
         storage.packed.OwnerMap.lookup_entry before.views.owners key) ∧
       ∀ cur, after.views.current = some cur →
-        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.closures
+        ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord after.views.closures
           (UScalar.cast .Usize cur) = Result.ok words := by
   obtain ⟨_, _, _, ⟨opening⟩⟩ := begin_module_binds call
   have published := entry.checkpoint arc mapErr mapErrOk opening.publication

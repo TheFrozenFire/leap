@@ -75,16 +75,14 @@ structure TermArenasExtend (s t : scope_backend.Storage) : Prop where
   wide_masks : ArenaExtends s.wide_masks t.wide_masks
   nats : ArenaExtends s.nats t.nats
   strs : ArenaExtends s.strs t.strs
-  free_bounds : ArenaExtends s.free_bounds t.free_bounds
 
 theorem TermArenasExtend.refl (s : scope_backend.Storage) : TermArenasExtend s s :=
-  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
 
 theorem TermArenasExtend.trans {a b c : scope_backend.Storage}
     (h₁ : TermArenasExtend a b) (h₂ : TermArenasExtend b c) : TermArenasExtend a c :=
   ⟨h₁.packed.trans h₂.packed, h₁.extra.trans h₂.extra, h₁.level_args.trans h₂.level_args,
-    h₁.wide_masks.trans h₂.wide_masks, h₁.nats.trans h₂.nats, h₁.strs.trans h₂.strs,
-    h₁.free_bounds.trans h₂.free_bounds⟩
+    h₁.wide_masks.trans h₂.wide_masks, h₁.nats.trans h₂.nats, h₁.strs.trans h₂.strs⟩
 
 private theorem list_mapM_option_mono {α β : Type} {f g : α → Option β}
     (hfg : ∀ a b, f a = some b → g a = some b) :

@@ -201,8 +201,7 @@ theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 →
   exact ⟨ht, hn,
     ⟨arenaExtends_of_prefix_ph a1 b1 ht.packed, arenaExtends_of_prefix_ph a2 b2 ht.extra,
       arenaExtends_of_prefix_ph a3 b3 ht.level_args, arenaExtends_of_prefix_ph a4 b4 ht.wide_masks,
-      arenaExtends_of_prefix_ph a5 b5 ht.nats, arenaExtends_of_prefix_ph a6 b6 ht.strs,
-      arenaExtends_of_prefix_ph a7 b7 ht.free_bounds⟩,
+      arenaExtends_of_prefix_ph a5 b5 ht.nats, arenaExtends_of_prefix_ph a6 b6 ht.strs⟩,
     arenaExtends_of_prefix_ph a8 b8 ht.levels, arenaExtends_of_prefix_ph a9 b9 hn.1,
     arenaExtends_of_prefix_ph a10 b10 hn.2⟩
 
@@ -524,27 +523,30 @@ theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
   sorry
 
-/-- `Terms.freeze` preserves `TermsPhysOK`, `TermNamesIn`, and `arenaVals` identically. -/
+/-- `Terms.freeze` preserves `TermsPhysOK`, `TermNamesIn`, and the node and level arenas' values, and
+flushes the free tail. -/
 theorem terms_freeze_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.freeze t = .ok t') :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧
     TermArenasEq t'.scope t.scope ∧
-    arenaVals t'.u.levels = arenaVals t.u.levels := by
+    arenaVals t'.u.levels = arenaVals t.u.levels ∧ t'.scope.free_tail.val = [] := by
   sorry
 
-/-- `Terms.fork_leased` yields a worker fork with identical `arenaVals`, `TermsPhysOK`, and
-`TermNamesIn` (including `base_len = termLen`), and keeps the owner's `arenaVals` unchanged. -/
+/-- `Terms.fork_leased` of a store with an empty free tail yields a worker fork and an owner that both
+keep `TermsPhysOK`, `TermNamesIn` (the fork with `base_len = termLen`) and the arenas' values; the fork
+starts with an empty free tail and the owner keeps its own. -/
 theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.TermsLease}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t names)
+    (ht : TermsPhysOK t) (hn : TermNamesIn t names) (htail : t.scope.free_tail.val = [])
     (hcall : term.Terms.fork_leased t = .ok ((fork, lease), owner)) :
     TermsPhysOK fork ∧ TermNamesIn fork names ∧
     TermArenasEq fork.scope t.scope ∧
-    arenaVals fork.u.levels = arenaVals t.u.levels ∧
+    arenaVals fork.u.levels = arenaVals t.u.levels ∧ fork.scope.free_tail.val = [] ∧
+    TermsPhysOK owner ∧ TermNamesIn owner names ∧
     TermArenasEq owner.scope t.scope ∧
-    arenaVals owner.u.levels = arenaVals t.u.levels := by
+    arenaVals owner.u.levels = arenaVals t.u.levels ∧ owner.scope.free_tail = t.scope.free_tail := by
   sorry
 
 /-- `Terms.retire` touches only lease counts, preserving `TermsPhysOK`, `TermNamesIn`, and `arenaVals`. -/
@@ -554,7 +556,7 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
     (hcall : term.Terms.retire t lease = .ok t') :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧
     TermArenasEq t'.scope t.scope ∧
-    arenaVals t'.u.levels = arenaVals t.u.levels := by
+    arenaVals t'.u.levels = arenaVals t.u.levels ∧ t'.scope.free_tail = t.scope.free_tail := by
   sorry
 
 /-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,

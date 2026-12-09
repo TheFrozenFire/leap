@@ -12,13 +12,11 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-- The checking readers of an input: its captured context while no reset is pending, each queued job at the
-input's environment, and each job of the pending batch at the batch's environment. -/
+/-- The checking readers of an input: its captured context and each queued job, both at the input's
+environment. -/
 inductive PoolEligible (inp : parse.Input) : env.Environment → synthetic.Context → Prop
-  | captured : inp.context_reset = false → PoolEligible inp inp.env inp.context
+  | captured : PoolEligible inp inp.env inp.context
   | queued {job : parse.Job} : job ∈ inp.jobs.val → PoolEligible inp inp.env job.context
-  | batch {pb : parse.PendingBatch} {job : parse.Job} : inp.pending_batch = some pb → job ∈ pb.jobs.val →
-      PoolEligible inp pb.env job.context
 
 /-- Invariant on every cached worker `nbe.Store` in `inp.stores.val`. Either it has no generation, its positive native
 verdicts are keyed receipts at the input, and its values hold in every world with some verdict map (a fresh store, or

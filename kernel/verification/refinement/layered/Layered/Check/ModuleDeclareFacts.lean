@@ -266,7 +266,7 @@ private theorem enter_module_direct_imports_of_identity {before after : parse.In
     {owner : U32} {idVal : alloc.sync.Arc Str}
     (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after))
     (hOwnerEnd : owner.val = before.views.closures.len.val)
-    (hId : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.identities
+    (hId : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord after.views.identities
       (UScalar.cast .Usize owner) = Result.ok (some idVal)) :
     ∀ p ∈ imports.val, p ∈ after.views.direct_imports.val := by
   unfold parse.views.Input.enter_module_view at call
@@ -427,7 +427,7 @@ theorem ArtifactToolchainOK.after_enter_module {before after : parse.Input}
         apply UScalar.eq_of_val_eq
         have hc : (UScalar.cast .Usize owner).val = owner.val := by scalar_tac
         rw [hc, registration.ordinalAtEnd, identityLength]
-      have hIdAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.identities
+      have hIdAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord after.views.identities
           (UScalar.cast .Usize owner) = Result.ok (some idName) := by
         rw [hIdEq, hIdxEq, ← hNatReg]; exact hBaseId.2
       have hDirSub := enter_module_direct_imports_of_identity call registration.ordinalAtEnd hIdAt
@@ -632,7 +632,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
       apply UScalar.eq_of_val_eq
       have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
       rw [converted, registration.ordinalAtEnd, markedFrame.2.1, markedClosures, identityLength]
-    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
         (UScalar.cast .Usize ordinal) = Result.ok (some identity) := by
       rw [identities, idxEq, ← nativeAt]; exact base.2
     obtain ⟨replayModule, _, _, _, _⟩ := call.replay_native_owners openedRows active native
@@ -743,7 +743,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
         unfold parse.views.ModuleViews.includes at hSelf hIncReg ⊢
         simp only [lift, bind_ok] at hSelf hIncReg ⊢
         obtain ⟨bits, hBits, _⟩ := bind_eq_ok hSelf
-        have hBitsM : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index marked.closures
+        have hBitsM : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord marked.closures
             (UScalar.cast .Usize om) = Result.ok bits := by rwa [markedClosures]
         have hBitsR := hClosExt.index hBitsM
         rw [hBitsR, bind_ok] at hIncReg

@@ -271,10 +271,10 @@ theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usi
         simp only [hge, ↓reduceIte]
         exact hget
 
-theorem base_push_index_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usize}
+theorem base_push_index_mono {T : Type} (r : storage.PageRecord T) {b b' : storage.Base T} {x v : T} {i : Usize}
     (hpush : storage.Base.push b x = Result.ok b')
-    (hidx : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = Result.ok v) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i = Result.ok v := by
+    (hidx : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i = Result.ok v) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' i = Result.ok v := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at hidx ⊢
   obtain ⟨o, ho, hidx⟩ := bind_eq_ok hidx
   cases o with
@@ -467,7 +467,7 @@ def ViewsMapsTotal (inp : parse.Input) : Prop :=
   (∀ text, ∃ o, nameGet inp.env text = Result.ok o) ∧
   (∀ n, ∃ o, storage.packed.OwnerMap.owner inp.views.owners n = Result.ok o) ∧
   (∀ cur, inp.views.current = some cur →
-    ∃ cl, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index inp.views.closures (UScalar.cast .Usize cur) = Result.ok cl) ∧
+    ∃ cl, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures (UScalar.cast .Usize cur) = Result.ok cl) ∧
   BaseLenWF inp.views.closures
 
 /-- **Active-View Routing Coherence (`ViewRoutingCoherent`):**
@@ -2627,10 +2627,10 @@ theorem BasePagesAgree.get_eq {T : Type} {b b' : storage.Base T}
           simp only [hget i]
         · rfl
 
-theorem BasePagesAgree.index_eq {T : Type} {b b' : storage.Base T}
+theorem BasePagesAgree.index_eq {T : Type} (r : storage.PageRecord T) {b b' : storage.Base T}
     (h : BasePagesAgree b b') (i : Usize) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i =
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i := by
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' i =
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   rw [h.get_eq i]
 

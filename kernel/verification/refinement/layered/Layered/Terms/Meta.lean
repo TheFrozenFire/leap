@@ -266,7 +266,7 @@ theorem free_variable_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope
   obtain ⟨hwf', hx, hf, -⟩ := free_variable_spec hok.store h
   rcases free_variable_meta (L := L) hok.store hok.tailBase h with rfl | ⟨hk, hlen, hi, -, hcell⟩
   · exact ⟨hok, hx⟩
-  · refine ⟨hok.push_cell hwf' hx hlen hi hf trivial trivial hk.bounds hk.older
+  · refine ⟨hok.push_cell (hfbok := sorry) hwf' hx hlen hi hf trivial trivial hk.bounds hk.older
       (fun hne => by rw [hlen]; exact hk.base hne) (fun p raw hp hr => ?_), hx⟩
     simp only [RawOfNode] at hr
     subst hr
@@ -354,7 +354,7 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
               obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := pack_and_push_spec hwf hslow'
               obtain ⟨hk, -⟩ := pack_and_push_meta (L := L) hwf hok.tailBase (meta_of_exact hok hom hraw0)
                 (meta_of_poly hok hleaf hom hraw0) hslow'
-              exact hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+              exact hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
                 (fun hne => by rw [hlen']; exact hk.base hne)
                 (fun p raw hp hr => (pack_and_push_meta hwf hok.tailBase (meta_of_exact hok hom hr)
                   (meta_of_poly hok hleaf hom hr) hslow').2 p hp)
@@ -368,7 +368,7 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
             refine node_tail_ok ?_ h6
             obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := hpr
             obtain ⟨hk, -⟩ := try_push_inline_meta hok hraw0 hleaf hti
-            exact hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+            exact hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
               (fun hne => by rw [hlen']; exact hk.base hne)
               (fun p raw hp hr => (try_push_inline_meta hok hr hleaf hti).2 p hp)
     · cases Result.ok_injective h2

@@ -711,8 +711,8 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     fr.storage.nats s₀.t.scope.nats
   strs : BaseMatchesArena alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord
     fr.storage.strs s₀.t.scope.strs
-  freeBounds : BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord
-    fr.storage.free_bounds s₀.t.scope.free_bounds
+  freeBounds : ∃ s₁, scope_backend.Storage.flush_free_tail s₀.t.scope = .ok s₁ ∧
+    BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord fr.storage.free_bounds s₁.free_bounds
   hintsMatch : fr.storage.hints = s₀.t.scope.hints.packed ∧
     HintIndexOK s₀.t.scope.hints s₀.t.scope s₀.env.names
   levels : BaseMatchesArena level_ast.Univ.Insts.Leap_kernelStoragePageRecord

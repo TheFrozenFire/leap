@@ -925,7 +925,7 @@ theorem ReaderBinds.dependency_registry {H : Type} {inst : parse.artifact.Sectio
     have transfer {keys : List U32} {entries : List (U32 × alloc.vec.Vec U64)}
         (ordered : List.Forall₂ (fun key entry =>
           moduleMapGet marked.modules key = Result.ok (some entry.1) ∧
-          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index marked.closures
+          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord marked.closures
             (UScalar.cast .Usize entry.1) = Result.ok entry.2) keys entries) :
         List.Forall₂ (fun key parent => moduleMapGet before.views.modules key = Result.ok (some parent))
           keys (entries.map Prod.fst) := by
@@ -1707,7 +1707,7 @@ theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHa
       apply UScalar.eq_of_val_eq
       have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
       rw [converted, registration.ordinalAtEnd, markedFrame.2.1, markedClosures, identityLength]
-    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
       (UScalar.cast .Usize ordinal) = Result.ok (some identity) := by
       rw [identities, index, ← nativeAt]
       exact base.2

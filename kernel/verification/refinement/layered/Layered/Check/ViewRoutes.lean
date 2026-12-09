@@ -18,7 +18,7 @@ theorem visible_owned {views : parse.views.ModuleViews} {cur owner row n : U32}
 
 private theorem includes_total {views : parse.views.ModuleViews} {cur owner : U32}
     {closure : alloc.vec.Vec U64}
-    (hClosure : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+    (hClosure : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
       (UScalar.cast .Usize cur) = ok closure) :
     ∃ b, parse.views.ModuleViews.includes views cur owner = ok b := by
   sorry
@@ -26,7 +26,7 @@ private theorem includes_total {views : parse.views.ModuleViews} {cur owner : U3
 theorem visible_total {views : parse.views.ModuleViews} {n : U32}
     (ownerLookup : ∃ entry, storage.packed.OwnerMap.lookup_entry views.owners n = ok entry)
     (hClosure : ∀ cur, views.current = some cur →
-      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index views.closures
+      ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
         (UScalar.cast .Usize cur) = ok closure) :
     ∃ b, parse.views.ModuleViews.visible views n = ok b := by
   sorry
