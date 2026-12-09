@@ -22,7 +22,8 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Le
 
 /-- A single-lane serial `ConcurrentRuntime` carries a distinguished caller lane `lane₀` with
 registered thread-local limits `tls₀`, a trivial atomic execution assigning every log position to
-`lane₀` with `.other`, empty `OpenPublic`, and `now.public = endState pref`. -/
+`lane₀` with `.other`, empty `OpenPublic`, `now.public = endState pref`, and every logged activation
+ticket below `now.nextTicket`. -/
 structure SingleLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) where
   serial : ExecToSerial b pref σ
   lane₀ : ResourceId σ.p .lane
@@ -31,6 +32,7 @@ structure SingleLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : Concurr
   laneReg : σ.now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀
   openEmpty : OpenPublic σ.log = []
   pubEq : σ.now.public = endState pref
+  ticketsBelow : ∀ l ∈ σ.log, l.activation.ticket.serial < σ.now.nextTicket
 
 /-- Base single-lane serial runtime for the empty prefix `[]` (from `b.kernel = extractedImage`).
 Proof idea: instantiate `p := 0`, `lane₀ := ⟨0⟩`, `tls₀` with default unlimited limits and
@@ -62,7 +64,8 @@ theorem singleLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
-      fun pre l h => absurd h (hnil pre l)⟩, lane₀, tls₀, fun _ => rfl, ?_, rfl, rfl⟩⟩
+      fun pre l h => absurd h (hnil pre l)⟩, lane₀, tls₀, fun _ => rfl, ?_, rfl, rfl,
+      fun _ h => by cases h⟩⟩
   simp [σ, r, heap, Heap.read, Heap.setEntry_here]
   rfl
 
@@ -80,7 +83,8 @@ def SingleLaneCursorOK {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
 
 /-- Given a `BodyEq` witness for `sessionEntryCode ev.call args` on a single-lane cursor `q`,
 constructs the interior label sequence `inner` (`[beginSite, returnSite]` pairs) and the full
-`BoundaryReplay` from `enterABI` through `inner` to `leaveABI`, leaving `heap` unchanged.
+`BoundaryReplay` from `enterABI` through `inner` to `leaveABI`, leaving `heap` unchanged and
+issuing every activation ticket of the segment below the new `nextTicket`.
 Proof idea: induct on the `Body.eval` derivation (`sessionEntry_eval_iff`), emitting one
 `beginSite` + `returnSite` pair per `read` step with strictly increasing fresh tickets starting
 at `σ.now.nextTicket + 1`; `heapEffect` preserves `σ.now.cells.heap` at every step by
@@ -99,6 +103,8 @@ theorem bodyEval_to_inner_replay {b : BuildIdentity} {pref : RustPrefix} {σ : C
       (∀ l ∈ inner, l.activation.lane = owner.lane ∧ ∀ d, l.observation ≠ .dropPublic d) ∧
       cursorFor owner inner = q ∧
       now'.cells.heap = σ.now.cells.heap ∧
+      σ.now.nextTicket < now'.nextTicket ∧
+      (∀ l ∈ inner, l.activation.ticket.serial < now'.nextTicket) ∧
       BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
         (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
         now' := by
@@ -119,7 +125,35 @@ theorem singleLaneSerial_snoc {b : BuildIdentity} {pref : RustPrefix} {σ : Conc
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) q)
     (hcur : SingleLaneCursorOK σ.now.cells.heap hs.tls₀ q) :
     ∃ σ' : ConcurrentRuntime, Nonempty (SingleLaneSerial b (pref ++ [ev]) σ') := by
-  sorry
+  obtain ⟨inner, now', hABI, hown, -, hheap, hnext, htick, hseg⟩ :=
+    bodyEval_to_inner_replay hs hargs hleave hbody hcur
+  have hfresh : ∀ l ∈ σ.log,
+      l.activation.ticket ≠ (⟨σ.now.nextTicket⟩ : ResourceId σ.p .invocation) := by
+    intro l hl h
+    have := hs.ticketsBelow l hl
+    rw [h] at this
+    exact Nat.lt_irrefl _ this
+  have hbelow : ∀ l ∈ σ.log ++ (⟨⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩, .enterABI ev.call args⟩ ::
+      (inner ++ [⟨⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩, .leaveABI ev.call args ev.ret out⟩])),
+      l.activation.ticket.serial < now'.nextTicket := by
+    intro l hl
+    simp only [List.mem_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false]
+      at hl
+    rcases hl with hl | rfl | hl | rfl
+    · exact Nat.lt_trans (hs.ticketsBelow l hl) hnext
+    · exact hnext
+    · exact htick l hl
+    · exact hnext
+  obtain ⟨σ', hser, hopen, hpub, lane₀, tls₀, hatom, hreg, hlog⟩ :=
+    ExecToSerial.snoc_segment (owner := ⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩) hs.serial hs.openEmpty
+      hs.pubEq hframe hleave hret hfresh hABI (fun l hl => (hown l hl).2)
+      (fun l hl _ => (hown l hl).1) hseg
+      (fun p _ atom now log => ∃ (lane₀ : ResourceId p .lane) (tls₀ : ThreadLocal p),
+        (∀ pos, atom.event pos = some ⟨lane₀, [], .other⟩) ∧
+        now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀ ∧
+        ∀ l ∈ log, l.activation.ticket.serial < now.nextTicket)
+      ⟨hs.lane₀, hs.tls₀, hs.atomTrivial, by rw [hheap]; exact hs.laneReg, hbelow⟩
+  exact ⟨σ', ⟨hser, lane₀, tls₀, hatom, hreg, hopen, hpub, hlog⟩⟩
 
 /-- Specialization of `singleLaneSerial_snoc` for pure `Body.lift` calls (`strName`, `node`) with
 empty cursor `q = []`.
@@ -133,8 +167,8 @@ theorem singleLaneSerial_snoc_pure {b : BuildIdentity} {pref : RustPrefix} {σ :
     (hargs : sessionArgsAt (endState pref) ev.call = some args)
     (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) List.nil) :
-    ∃ σ' : ConcurrentRuntime, Nonempty (SingleLaneSerial b (pref ++ [ev]) σ') := by
-  sorry
+    ∃ σ' : ConcurrentRuntime, Nonempty (SingleLaneSerial b (pref ++ [ev]) σ') :=
+  singleLaneSerial_snoc hs hframe hret hargs hleave hbody (fun _ h => by cases h)
 
 /-! ### Concrete step evaluations for the two `NonVacuous` witness runs -/
 

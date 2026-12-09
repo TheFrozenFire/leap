@@ -986,7 +986,9 @@ theorem boundaryReplay_public_const {p : Nat} {code : CodeTable sessionABI}
 
 /-- Appending one complete serial call segment (with fresh activation `owner`, no interior ABI
 labels, matching `BoundaryReplay`, `sessionLeaveState`, and `RetainedFrame`) extends an
-`ExecToSerial` runtime from `pref` to `pref ++ [ev]`.
+`ExecToSerial` runtime from `pref` to `pref ++ [ev]`. The new runtime keeps `σ`'s process, code and
+atomic execution and ends at `now'` with the segment appended, so any `Q` of these that holds for
+`σ` with the segment holds for it.
 Proof idea: append `seg` to `σ.log` via `BoundaryReplay.append`; freshness of `owner.ticket` and
 `OpenPublic σ.log = []` preserve `DisjointLivePublic`, `PublicWellBracketed`, and `SerialLog`;
 `projectLeaveReturns` appends `⟨ev.call, ev.ret⟩` at index `pref.length`. -/
@@ -1006,11 +1008,17 @@ theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : 
     (hlane : ∀ l ∈ inner, l.activation.ticket = owner.ticket → l.activation.lane = owner.lane)
     (hseg : BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
       (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
-      now') :
+      now')
+    (Q : (p : Nat) → (code : CodeTable sessionABI) → AtomicExecution p → Resources code p →
+      List (Label sessionABI p) → Prop)
+    (hQ : Q σ.p σ.code σ.atom now'
+      (σ.log ++ (⟨owner, .enterABI ev.call args⟩ ::
+        (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩])))) :
     ∃ σ' : ConcurrentRuntime,
       ExecToSerial b (pref ++ [ev]) σ' ∧
       OpenPublic σ'.log = [] ∧
-      σ'.now.public = endState (pref ++ [ev]) := by
+      σ'.now.public = endState (pref ++ [ev]) ∧
+      Q σ'.p σ'.code σ'.atom σ'.now σ'.log := by
   have hpre := hser.1
   obtain ⟨hb, hmap, hidx⟩ := hpre
   let enterL : Label sessionABI σ.p := ⟨owner, .enterABI ev.call args⟩
@@ -1152,7 +1160,7 @@ theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : 
     exact hinnerProj
   have hlen : (projectLeaveReturns σ.log).length = pref.length := by
     have := congrArg List.length hmap; simpa using this.symm
-  refine ⟨σ', ⟨⟨hb, ?_, ?_⟩, ?_⟩, hopenAll, hpubEnd⟩
+  refine ⟨σ', ⟨⟨hb, ?_, ?_⟩, ?_⟩, hopenAll, hpubEnd, hQ⟩
   · change (pref ++ [ev]).map _ = projectLeaveReturns (σ.log ++ (enterL :: (inner ++ [leaveL])))
     rw [List.map_append, hmap]
     simp only [projectLeaveReturns, List.filterMap_append] at hproj ⊢
