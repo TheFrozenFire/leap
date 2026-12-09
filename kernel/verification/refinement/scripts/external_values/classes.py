@@ -190,8 +190,9 @@ def unused_walk(output, names):
 
 
 REFUSAL_PRELUDE = """import LeapRefinement.Host.Refused
+import LeapRefinement.Host.Recorded
 import Kernel
-open Aeneas Aeneas.Std Result Kernel
+open Aeneas Aeneas.Std Result Kernel Leap.Host
 """
 # Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper.
 REFUSAL_CONTROLS = {
@@ -201,6 +202,11 @@ REFUSAL_CONTROLS = {
     "Opaque": "opaque hiddenGetMut : alloc.sync.Arc U32 → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
               "  fun a => alloc.sync.Arc.get_mut Unit a\n"
               "def viaOpaque (a : alloc.sync.Arc U32) := hiddenGetMut a\n",
+    "ReadBack": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
+                "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
+                "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
+                "  ⟨alloc.sync.Arc.get_mut Unit a, fun q => ok ((none, fun _ => a), q), sorry⟩\n"
+                "noncomputable def readBack (a : alloc.sync.Arc U32) := (specified a).source\n",
 }
 
 
@@ -219,7 +225,8 @@ def refusal_premise(output):
         control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
         proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if proc.returncode != 1 or "reaches the refused symbol alloc.sync.Arc.get_mut" not in proc.stdout:
+        expected = "Leap.Host.Equation.source" if label == "ReadBack" else "alloc.sync.Arc.get_mut"
+        if proc.returncode != 1 or f"reaches the refused symbol {expected}" not in proc.stdout:
             errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
     return errors
 
