@@ -237,7 +237,7 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
     {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {n0 : Nat} {pqs : List (U32 × RawTerm)}
     {levels : Slice U32} {elim : U32} {ind : inductive.Ind} {info : inductive.Info}
     {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} {N : scope_backend.Storage}
-    (hN : L.nodes = termCell N) (hxN : ArenaExtends en.t.scope N)
+    (hN : L.nodes = termCell N) (hxN : TermArenasExtend en.t.scope N)
     (hMC : MotiveCert W T Δ en gs n0 pqs levels elim ind info)
     (hIn : InfoIn en.t.scope en.locals info iq)
     {R : RawTerm} {ty' : Expr L.ζ L.ps.length 0} (hR : RawTermDenotes L.nodes ind.d.ty R) (hmb : R.maxBound = 0)
@@ -554,7 +554,7 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
       R.maxBound = 0 ∧ ∀ j < pqs.length + (inds[t.val]'(by omega)).indices.val, ∃ a b, rawPiPeel R j = some (.pi a b))
     (hres : ∀ t : Fin ι.nsorts, ∃ occ, B₁.resolve (inds[t.val]'(by omega)).d.name = some occ ∧
       B₁.coord occ = some (.ind .here t))
-    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} (hxN : ArenaExtends en.t.scope NA)
+    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} (hxN : TermArenasExtend en.t.scope NA)
     {levels : Slice U32} {elim : U32} (infos : List inductive.Info) (hinfos : infos.length = ι.nsorts)
     (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) (hIs : Is.length = ι.nsorts)
     (hMC : ∀ t : Fin ι.nsorts, ∃ n, MotiveCert W T Δ en gs n pqs levels elim (inds[t.val]'(by omega))

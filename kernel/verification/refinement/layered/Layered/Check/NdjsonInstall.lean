@@ -26,7 +26,7 @@ theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
     {a : scope_backend.Storage}
     (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hwa : TermStoreWF a)
     (hdc : DepClosed self) (hrec : self.recording_deps = true)
-    (hx : ArenaExtends a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hx : TermArenasExtend a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
     MarksBelow self' (termLen a) := by
@@ -100,7 +100,7 @@ theorem InstallKeeps.tables {inp s s' : parse.Input} {a : scope_backend.Storage}
 
 theorem InstallKeeps.dep {inp s s' : parse.Input} {a : scope_backend.Storage} {root : U32}
     (hk : InstallKeeps inp a s) (hwf : TermStoreWF inp.t.scope) (hwa : TermStoreWF a)
-    (hx : ArenaExtends a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hx : TermArenasExtend a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (h : parse.Input.check_dependencies s root = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
   have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
@@ -113,7 +113,7 @@ theorem InstallKeeps.dep {inp s s' : parse.Input} {a : scope_backend.Storage} {r
 theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : scope_backend.Storage} {root owner : U32}
     (hk : InstallKeeps inp a s) (hid : owner ≠ core.num.U32.MAX) (hrec : s.recording_deps = true)
     (hwf : TermStoreWF inp.t.scope) (hwa : TermStoreWF a)
-    (hx : ArenaExtends a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hx : TermArenasExtend a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (h : parse.Input.check_dependencies_for s root owner = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
   have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
@@ -154,7 +154,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
     (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
-    (hwa : TermStoreWF a) (hx : ArenaExtends a inp.t.scope)
+    (hwa : TermStoreWF a) (hx : TermArenasExtend a inp.t.scope)
     (hty : ∃ raw, RawTermDenotes (termCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (termCell a) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :

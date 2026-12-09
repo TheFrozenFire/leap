@@ -1651,7 +1651,7 @@ theorem RecDeclCerts.minLen
 
 theorem RecDeclCerts.ck5Out
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
-    ArenaExtends ck5.en.t.scope N ∧ ArenaExtends ck5.en.t.u.levels Lv := by
+    TermArenasExtend ck5.en.t.scope N ∧ ArenaExtends ck5.en.t.u.levels Lv := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hxN5, hxL5, -⟩ := h
   exact ⟨hxN5, hxL5⟩
 

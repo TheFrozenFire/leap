@@ -125,6 +125,173 @@ theorem engineWorld_srcLevels (hw : InMemoryArenaWF en.t.u.levels) :
 def NodeOverlayOK (en : nbe.Engine) : Prop :=
   PackedOverlayOK en ∧ ∀ k x, en.extra.val[k]? = some x → arenaCell en.t.scope.extra k = some x
 
+theorem mapM_option_forall₂ {α β : Type} (g : α → Option β) :
+    ∀ (xs : List α) (ys : List β), xs.mapM g = some ys → List.Forall₂ (fun x y => g x = some y) xs ys
+  | [], ys, h => by simp at h; subst h; exact .nil
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys', hys', rfl⟩ := h
+    exact .cons hy (mapM_option_forall₂ g xs ys' hys')
+
+theorem forall₂_getElem' {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 →
+      ∀ (i : Nat) (h1 : i < l1.length) (h2 : i < l2.length), R l1[i] l2[i]
+  | _, _, .nil, _, h1, _ => absurd h1 (by simp)
+  | _, _, .cons hab _, 0, _, _ => hab
+  | _, _, .cons _ hrest, i + 1, h1, h2 =>
+    forall₂_getElem' hrest i (by simpa using h1) (by simpa using h2)
+
+theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Vec.push v x = ok w) :
+    w.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+  · exact absurd h fail_not_ok
+
+theorem universeArgsOfList_toList {ls : List U32} {us : expr_ast.universe_args.UniverseArgs}
+    (h : universeArgsOfList ls = some us) : UniverseArgs.toList us = ls := by
+  unfold universeArgsOfList at h
+  split at h
+  · cases h; rename_i hl; subst hl; rfl
+  · split at h
+    · cases h; simp [UniverseArgs.toList, alloc.vec.Vec.val, Slice.from_val]
+    · cases h
+
+theorem smallvec_push_val {v w : smallvec.SmallVec (Array U32 4#usize) U32} {x : U32}
+    (h : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U32) v x = ok w) :
+    w.data.val = v.data.val ++ [x] := by
+  unfold smallvec.SmallVec.push at h
+  obtain ⟨d, hd, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact vec_push_val hd
+
+theorem smallvec_with_capacity_val {n : Usize} {v : smallvec.SmallVec (Array U32 4#usize) U32}
+    (h : smallvec.SmallVec.with_capacity (ArrayT4.Insts.SmallvecArray U32) n = ok v) : v.data.val = [] := by
+  unfold smallvec.SmallVec.with_capacity at h
+  obtain ⟨sz, -, h⟩ := bind_eq_ok h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · exact absurd h fail_not_ok
+
+theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls : List U32}
+    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hlen : ls.length = len.val)
+    (hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j]) :
+    ∀ (k : Nat) (out res : smallvec.SmallVec (Array U32 4#usize) U32) (i : Usize),
+      len.val - i.val = k → i.val ≤ len.val →
+      scope_backend.Storage.level_args_at_loop s off len out i = ok res →
+      res.data.val = out.data.val ++ ls.drop i.val
+  | 0, out, res, i, hk, hi, h => by
+    unfold scope_backend.Storage.level_args_at_loop at h
+    have hn : ¬ i < len := fun hlt => by have : i.val < len.val := hlt; omega
+    rw [if_neg hn] at h
+    cases Result.ok_injective h
+    have : ls.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
+    simp [this]
+  | k + 1, out, res, i, hk, hi, h => by
+    unfold scope_backend.Storage.level_args_at_loop at h
+    have hlt : i < len := by show i.val < len.val; omega
+    rw [if_pos hlt] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨x, hx, hB⟩ := bind_eq_ok h
+    obtain ⟨out1, hout1, hC⟩ := bind_eq_ok hB
+    have hiL : i.val < ls.length := by omega
+    have hc := hcell i.val hiL
+    have hlt2 : off.val + 1 + i.val < arenaLen s.level_args := arenaCell_some_lt hw hc
+    have hu := u32_max_le_usize_max
+    have hU : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+    have h1v : (1#usize : Usize).val = 1 := rfl
+    have h1 : (Usize.wrapping_add off 1#usize).val = off.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    have h2 : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
+      rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
+    have hx' := arenaCell_of_index (a := s.level_args) hx
+    rw [h2, hc] at hx'
+    cases hx'
+    have hi4 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    have ih := level_args_loop_spec hw hlb hlen hcell k _ _ _ (by rw [hi4]; omega) (by rw [hi4]; omega) hC
+    rw [ih, hi4, smallvec_push_val hout1, List.drop_eq_getElem_cons hiL]
+    simp
+
+theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.PackedNode}
+    {ls : List U32} {sv : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hcl : constLevels s p = some ls)
+    (h : scope_backend.Storage.const_universe_args_from_packed s p = ok sv) : sv.data.val = ls := by
+  unfold scope_backend.Storage.const_universe_args_from_packed at h
+  obtain ⟨clt, hclt, h⟩ := bind_eq_ok h
+  cases clt with
+  | Empty =>
+    have h0 := dcl_empty hclt
+    unfold smallvec.SmallVec.new at h
+    cases Result.ok_injective h
+    simp only [constLevels, h0, ↓reduceIte, Option.some.injEq] at hcl
+    subst hcl; rfl
+  | Single l =>
+    obtain ⟨h0, hwd, hl⟩ := dcl_single hclt
+    obtain ⟨out, hout, h⟩ := bind_eq_ok h
+    unfold smallvec.SmallVec.new at hout
+    cases Result.ok_injective hout
+    rw [smallvec_push_val h]
+    simp only [constLevels, h0, hwd, ↓reduceIte, ne_eq, not_false_eq_true, Option.some.injEq] at hcl
+    subst hcl; subst hl; rfl
+  | Pooled off =>
+    obtain ⟨h0, hz, hoff⟩ := dcl_pooled hclt
+    unfold scope_backend.Storage.level_args_at at h
+    obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨out, hout, h⟩ := bind_eq_ok h
+    have hc0 := arenaCell_of_index (a := s.level_args) hn0
+    simp only [constLevels, h0, hz, ↓reduceIte, ne_eq, not_true_eq_false, Option.bind_eq_bind,
+      Option.bind_eq_some_iff] at hcl
+    obtain ⟨len, hlenc, hmap⟩ := hcl
+    rw [← hoff, hc0] at hlenc
+    cases hlenc
+    have hf := mapM_option_forall₂ _ _ _ hmap
+    have hlen : ls.length = (UScalar.cast .Usize n0 : Usize).val := by
+      rw [← hf.length_eq, List.length_range, cast_usize_val]
+    have hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j] := by
+      intro j hj
+      have := forall₂_getElem' hf j (by rw [List.length_range]; rw [hlen, cast_usize_val] at hj; exact hj) hj
+      simpa [hoff] using this
+    have hres := level_args_loop_spec hw hlb hlen hcell _ out sv 0#usize rfl (by simp) h
+    rw [hres, smallvec_with_capacity_val hout]
+    simp
+
+private theorem slice_get_eq_ew {α : Type} {s : Slice α} {i : Usize} {o : Option α}
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
+    o = s.val[i.val]? := by
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
+  dsimp only at h
+  unfold core.slice.index.Usize.get at h
+  exact (Result.ok_injective h).symm
+
+theorem view_extra_arena (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#usize}
+    (h : nbe.View.impl.extra (engineView en) i = ok arr) : arenaCell en.t.scope.extra i.val = some arr := by
+  unfold nbe.View.impl.extra at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  cases o with
+  | some pr =>
+    cases Result.ok_injective h
+    have hg := slice_get_eq_ew ho
+    rw [cast_usize_val] at hg
+    exact hnb.2 _ _ hg.symm
+  | none =>
+    unfold scope_backend.Storage.extra_pair at h
+    simp only [lift, bind_ok] at h
+    have hc := arenaCell_of_index (a := en.t.scope.extra) h
+    rwa [cast_usize_val] at hc
+
+theorem terms_deref_eq {t : term.Terms} {st : scope_backend.Storage}
+    (h : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok st) : st = t.scope := by
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
+  exact (Result.ok_injective h).symm
+
 /-- A packed read through the engine's view decodes, field by field, to the world's node. -/
 theorem engineWorld_packed (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : NodeOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
@@ -149,7 +316,76 @@ theorem engineWorld_packed (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : N
       (p.kind = .Str → ∃ s, n = .Str s ∧
         ∀ s', nbe.View.str_literal vw e = ok s' →
           alloc.string.String.Insts.CoreOpsDerefDerefStr.deref (alloc.sync.Arc.deref s) = ok s') := by
-  sorry
+  intro vw e p hvw hp
+  have hvwE := view_eq hvw
+  subst hvwE
+  obtain ⟨hc, raw, hr⟩ := view_packed_cell hok hnb.1 hvw hp
+  obtain ⟨n, hn⟩ : ∃ n, termCell en.t.scope e.val = some n := by cases hr <;> exact ⟨_, ‹_›⟩
+  have hpt : packedTerm en.t.scope p = some n := by
+    rw [termCell_eq, hc, Option.bind_some] at hn; exact hn
+  refine ⟨n, hn, ?_⟩
+  unfold packedTerm at hpt
+  refine ⟨fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_,
+    fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
+    obtain ⟨ls, hls, us, hus, rfl⟩ := hpt
+    have htl := universeArgsOfList_toList hus
+    refine ⟨us, rfl, fun hb0 => ?_, fun ls' hua => ?_⟩
+    · simp only [constLevels, hb0, ↓reduceIte, Option.some.injEq] at hls
+      rw [htl, ← hls]
+    · unfold nbe.View.universe_args at hua
+      obtain ⟨st, hst, hua⟩ := bind_eq_ok hua
+      obtain ⟨pn, hpn, hua⟩ := bind_eq_ok hua
+      cases terms_deref_eq hst
+      cases Result.ok_injective (hp.symm.trans hpn)
+      rw [htl]
+      exact const_universe_args_spec hok.store.level_args hok.store.levelArgsBound hls hua
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.some.injEq] at hpt; exact hpt.symm
+  · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
+    obtain ⟨x, hx, v, hv, b, hb, rfl⟩ := hpt
+    refine ⟨v, b, rfl, fun arr harr => ?_⟩
+    have ha := view_extra_arena hnb harr
+    rw [hx] at ha
+    cases ha
+    exact ⟨hv, hb⟩
+  · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
+    obtain ⟨x, hx, tn, htn, idx, hidx, rfl⟩ := hpt
+    refine ⟨tn, idx, rfl, fun arr harr => ?_⟩
+    have ha := view_extra_arena hnb harr
+    rw [hx] at ha
+    cases ha
+    exact ⟨htn, hidx⟩
+  · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
+    obtain ⟨bv, hbv, rfl⟩ := hpt
+    refine ⟨bv, rfl, fun st bv' hst hnat => ?_⟩
+    cases terms_deref_eq hst
+    unfold scope_backend.Storage.nat_literal_at at hnat
+    simp only [lift, bind_ok] at hnat
+    obtain ⟨a, ha, hnat⟩ := bind_eq_ok hnat
+    have hca := arenaCell_of_index (a := en.t.scope.nats) ha
+    rw [cast_usize_val, hbv] at hca
+    cases hca
+    exact (Result.ok_injective hnat).symm
+  · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
+    obtain ⟨sv, hsv, rfl⟩ := hpt
+    refine ⟨sv, rfl, fun s' hstr => ?_⟩
+    unfold nbe.View.str_literal at hstr
+    obtain ⟨st, hst, hstr⟩ := bind_eq_ok hstr
+    obtain ⟨pn, hpn, hstr⟩ := bind_eq_ok hstr
+    cases terms_deref_eq hst
+    cases Result.ok_injective (hp.symm.trans hpn)
+    unfold scope_backend.PackedNode.unary scope_backend.Storage.str_literal_at at hstr
+    simp only [lift, bind_ok] at hstr
+    obtain ⟨a, ha, hstr⟩ := bind_eq_ok hstr
+    have hca := arenaCell_of_index (a := en.t.scope.strs) ha
+    rw [cast_usize_val, hsv] at hca
+    cases hca
+    exact hstr
 
 /-- The universe arguments the view reads at a constant are the world node's. -/
 theorem engineWorld_universeArgs (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : NodeOverlayOK en) :
@@ -157,7 +393,26 @@ theorem engineWorld_universeArgs (hok : TermStoreOK en.t.u.levels en.t.scope) (h
     nbe.Engine.view en = ok vw → (engineWorld en).node e = some (.Const n tus) →
     nbe.View.universe_args vw e = ok us →
     us.data.val = Leap.EndStatement.UniverseArgs.toList tus := by
-  sorry
+  intro vw e n tus us hvw hnode hua
+  have hua0 := hua
+  unfold nbe.View.universe_args at hua0
+  obtain ⟨st, hst, hua1⟩ := bind_eq_ok hua0
+  obtain ⟨pn, hpn, -⟩ := bind_eq_ok hua1
+  have hvwE := view_eq hvw
+  subst hvwE
+  have hc := (view_packed_cell hok hnb.1 hvw hpn).1
+  have hk : pn.kind = .Const := by
+    have hpt : packedTerm en.t.scope pn = some (.Const n tus) := by
+      have h0 : termCell en.t.scope e.val = some (.Const n tus) := hnode
+      rw [termCell_eq, hc, Option.bind_some] at h0; exact h0
+    unfold packedTerm at hpt
+    cases hk : pn.kind <;> simp [hk, Option.bind_eq_some_iff] at hpt
+    rfl
+  obtain ⟨n', hn', -, -, -, hconst, -⟩ := engineWorld_packed hok hnb _ e pn hvw hpn
+  obtain ⟨us', heq, -, hall⟩ := hconst hk
+  rw [hnode, heq] at hn'
+  cases hn'
+  exact hall us hua
 
 theorem engineWorld_decl :
     ∀ (vw : nbe.View) (n : U32) (d : env.Decl),

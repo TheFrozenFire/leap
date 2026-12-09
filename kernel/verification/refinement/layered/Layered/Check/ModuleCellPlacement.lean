@@ -122,7 +122,7 @@ theorem TermRowsRead.cell_at {imports input reader rows needs literals records
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)
-      have restGrows : ArenaExtends scope.nodes out.t.scope :=
+      have restGrows : TermArenasExtend scope.nodes out.t.scope :=
         restRead.nodes_extends wf'
       refine ⟨rows, node, rfl, by simp, operands, ?_⟩
       simp only [artifactCells, restGrows _ _ hStored, Option.map_some, hSame]

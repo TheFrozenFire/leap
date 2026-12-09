@@ -265,8 +265,8 @@ def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 
         Function.update r c.d.name (some (ctorRow i0.params c)))
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
       ck8.gadgets ∧
-    ArenaExtends ck5.en.t.scope NOut ∧ ArenaExtends ck5.en.t.u.levels LOut ∧
-    ArenaExtends ck8.en.t.scope NOut ∧ ArenaExtends ck8.en.t.u.levels LOut ∧
+    TermArenasExtend ck5.en.t.scope NOut ∧ ArenaExtends ck5.en.t.u.levels LOut ∧
+    TermArenasExtend ck8.en.t.scope NOut ∧ ArenaExtends ck8.en.t.u.levels LOut ∧
     ArenaExtends ck7.en.t.u.levels LOut ∧ arenaCell LOut 0 = some .Zero ∧
     List.Forall₂ (fun l p => arenaCell LOut l.val = some (.Param p)) levels.val i0.d.params.val
 

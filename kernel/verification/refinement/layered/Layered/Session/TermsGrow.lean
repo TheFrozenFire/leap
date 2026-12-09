@@ -152,7 +152,7 @@ theorem bind_loop0_growth {self : check.Checker}
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 o2 body lambda first last first1 last1 lo = Result.ok res →
+        i4 v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
       TermArenaGrowth t res.1 := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body res h
@@ -186,7 +186,7 @@ theorem bind_loop1_growth {self : check.Checker}
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 body lambda = Result.ok res →
+        i4 v4 o1 b4 fl body lambda = Result.ok res →
       TermArenaGrowth t res.1 := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body res h

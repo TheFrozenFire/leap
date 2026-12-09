@@ -567,7 +567,7 @@ theorem RawScoped.mono {nodes nodes' : scope_backend.Storage} {e : U32} {F F' : 
   exact ⟨raw, hr.mono hx, fun i hi => hF _ (hf i hi)⟩
 
 theorem RawScoped.of_closed {t : term.Terms} {N : scope_backend.Storage} {e : U32}
-    {F : Nat → Prop} (h : TermClosed t e) (hx : ArenaExtends t.scope N) : RawScoped N e F := by
+    {F : Nat → Prop} (h : TermClosed t e) (hx : TermArenasExtend t.scope N) : RawScoped N e F := by
   obtain ⟨raw, hr, h0⟩ := h
   exact ⟨raw, hr.mono hx, fun i hi => (freeBound_eq_zero_iff.mp h0 i hi).elim⟩
 

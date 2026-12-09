@@ -120,7 +120,7 @@ theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted
     {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
     (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
-    (hN₀ : ArenaExtends T₀ t.scope)
+    (hN₀ : TermArenasExtend T₀ t.scope)
     (hS : ∀ sp ∈ litSpellings, ¬ S sp) (hR4 : ∀ g ∈ decls, R4 g.name = some g)
     (hgd : gd ∈ decls) (hd : SuppliedRow decls a d) (hgn : gd.name = a.d.name)
     (hcert : SuppliedRecCert (termCell T₀) t decls a) (hrec : a.d.«partial» = false ∧ a.d.params.val.Nodup)
@@ -193,7 +193,7 @@ place. -/
 theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : List env.Decl}
     {R4 : U32 → Option env.Decl} {T₀ : scope_backend.Storage} {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
-    (hWn : ∀ e, node e = termCell t.scope e.val) (hN₀ : ArenaExtends T₀ t.scope)
+    (hWn : ∀ e, node e = termCell t.scope e.val) (hN₀ : TermArenasExtend T₀ t.scope)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g) (hgd : gd ∈ decls) (hd : SuppliedRow decls a d)
     (hgn : gd.name = a.d.name) (hcert : SuppliedRecCert (termCell T₀) t decls a)
     (hdec : (∃ raw, RawTermDenotes (termCell T₀) a.d.ty raw) ∧
@@ -282,7 +282,7 @@ theorem export_world_agrees {W Wo : Layered.Nbe.World} {g : GenContextC} {K : U3
       (fun n => if n ∈ omitted then none else dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n) n).map declInfo)
     (hWn : ∀ e, W.node e = termCell t.scope e.val)
     (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
-    (hN₀ : ArenaExtends T₀ t.scope)
+    (hN₀ : TermArenasExtend T₀ t.scope)
     (hSup : List.Forall₂ (SuppliedRow decls) recs dsSup) (hsupNodup : (recs.map (·.d.name)).Nodup)
     (hmeta : ∀ dm ∈ dsMeta, dm.name ∉ omitted ∧ ∀ a ∈ recs, dm.name ≠ a.d.name)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g)

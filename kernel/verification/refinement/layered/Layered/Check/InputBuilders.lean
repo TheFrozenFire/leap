@@ -948,7 +948,7 @@ theorem terms_retire_ok {t t' : term.Terms} {lease : term.TermsLease}
     ⟨by rw [hlb]; exact hlw.mem.unpacked, by rw [hlb]; exact hlw.mem.baseLen,
      by rw [hll]; exact hlw.mem.bounded⟩
   have hlw' : LevelArenaWF al' := levelArenaWF_of_cells_eq hlw hwl' hcl
-  have hxN : ArenaExtends t.scope an' := fun k v hv => by rw [hcn]; exact hv
+  have hxN : TermArenasExtend t.scope an' := fun k v hv => by rw [hcn]; exact hv
   have hxL : ArenaExtends t.u.levels al' := fun k v hv => by rw [hcl]; exact hv
   have hfnN : arenaCell an' = termCell t.scope := funext hcn
   have hok' : StoreOK al' { t.scope with nodes := an', «meta» := am', hints := th' } :=
@@ -1113,7 +1113,7 @@ theorem terms_freeze_ok {t t' : term.Terms}
         obtain ⟨hwn', hln', hcn', htn'⟩ := arena_freeze_ok hok.terms.nodesWF hArcGetMut han
         obtain ⟨hwm', hlm', hcm', htm'⟩ := arena_freeze_ok hok.terms.metasWF hArcGetMut ham
         obtain ⟨hwl', hll', hcl', htl'⟩ := arena_freeze_ok hlw.mem hArcGetMut hal
-        have hxN : ArenaExtends t.scope an := fun k v hv => by rw [hcn']; exact hv
+        have hxN : TermArenasExtend t.scope an := fun k v hv => by rw [hcn']; exact hv
         have hxL : ArenaExtends t.u.levels al := fun k v hv => by rw [hcl']; exact hv
         have hlw' : LevelArenaWF al := levelArenaWF_of_cells_eq hlw hwl' hcl'
         have hok' : StoreOK al { t.scope with nodes := an, «meta» := am, hints := { t.scope.hints with heads := ih, previous := ip } } :=
@@ -1191,7 +1191,7 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
     obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
     cases Result.ok_injective hhm
     rfl
-  have hxNp : ArenaExtends t.scope np := fun k v hv => by rw [hcnp]; exact hv
+  have hxNp : TermArenasExtend t.scope np := fun k v hv => by rw [hcnp]; exact hv
   have hxLp : ArenaExtends t.u.levels lp := fun k v hv => by rw [hclp]; exact hv
   have hlwC : LevelArenaWF lc := levelArenaWF_of_cells_eq hlw hwlc hclc
   have hlwP : LevelArenaWF lp := levelArenaWF_of_cells_eq hlw hwlp hclp
