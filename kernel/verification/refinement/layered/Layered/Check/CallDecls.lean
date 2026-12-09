@@ -106,7 +106,7 @@ theorem flush_declsClosed
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (h : parse.Input.flush inp = Result.ok (.Ok (), out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  have mapErr := fun r t t' (hh : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+  have mapErr := fun r t t' (hh : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) => settle_map_err_ok hh
   obtain ⟨-, -, -, -, -, f⟩ := flush_owner_frame hPool hArc mapErr hok hlw hinst hnt.flush henv h
   obtain ⟨hrec, hdeps, hflag⟩ := flush_literal_fields mapErr h

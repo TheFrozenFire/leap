@@ -110,7 +110,7 @@ theorem find_nested_key_spec {mapping : Slice (U32 × U32)} {t : term.Terms}
     (hmap : ∀ p ∈ mapping.val, p.2.val < termLen t.scope)
     (hcall : inductive.find_nested_key mapping t inst_occ = .ok res) :
     (∀ aux, res = some aux →
-      ∃ i cand_occ, mapping.val[i]? = some (aux, cand_occ) ∧
+      ∃ (i : Nat), ∃ cand_occ, mapping.val[i]? = some (aux, cand_occ) ∧
         term.Terms.same_nested_key t cand_occ inst_occ = .ok true) ∧
     (res = none →
       ∀ p ∈ mapping.val, term.Terms.same_nested_key t p.2 inst_occ = .ok false) := by
@@ -552,7 +552,7 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
     tmpl.mapping.val[i]? = some (t_aux, t_occ) →
     foundPairs[i]? = some (t_aux, b_aux) →
     tmap t_aux = some b_aux ∧
-    ∃ inst closed inst_occ t0 t1 s1 s2 (pPrefix : Slice U32),
+    ∃ inst closed inst_occ t0 t1 s1 s2, ∃ (pPrefix : Slice U32),
       pPrefix.val = p_args.val.take k_np.val ∧
       TermsPhysOK t0 ∧ TermsPrefix s.t t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
       inductive.copy_levels t0 t_occ (alloc.vec.Vec.deref tmpl.ps) us = .ok (.Ok inst, t1) ∧
@@ -681,7 +681,7 @@ positive and at least one group's container row has `nested > 0`. -/
 def ZeroRankTriggered (nst : inductive.Nested) (s : parse.Input) (rows : U32 → Option env.Decl)
     (result : U32) : Prop :=
   term.Terms.positive s.t result = .ok false ∧
-  ∃ (g : Fin nst.groups.val.length) aux occ head args container ls cd
+  ∃ (g : Fin nst.groups.val.length), ∃ aux occ head args container ls cd
       p ix cs rec refl nstC all res lv,
     nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val]? = some (aux, occ) ∧
     SpineOf s.t.scope occ head args ∧

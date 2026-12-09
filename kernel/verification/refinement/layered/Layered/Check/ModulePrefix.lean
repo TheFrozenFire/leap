@@ -678,7 +678,7 @@ theorem ModuleInputAt.checkpoint_after_flush_routes {before after : parse.Input}
 settlement can grow the level and term arenas. -/
 theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp : parse.transaction.Checkpoint}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
     ModuleInputAt after event := by
@@ -750,7 +750,7 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
     {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
     (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : declaration.Input.declare before decl = Result.ok (.Ok (), after)) :
     ∃ checked, declaration.Input.declare_inner before decl = Result.ok (.Ok (), checked) ∧
@@ -1092,7 +1092,7 @@ theorem ModuleInputAt.install_safe {input checked : parse.Input}
     (unowned : storage.packed.OwnerMap.lookup_entry input.views.owners decl.name = Result.ok none)
     (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.install input decl value theoremBody fingerprinted = Result.ok (.Ok (), checked)) :
@@ -1149,7 +1149,7 @@ theorem ModuleInputAt.checkpoint_saved {before after : parse.Input} {event : Nat
     {modules : List (MapSnap U32 U32)}
     {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (envJournal : EnvJournaled before.env environments)
     (ownerJournal : OwnerJournaled before.views.owners owners)
@@ -1182,7 +1182,7 @@ theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.flush before = Result.ok (verdict, after)) :
@@ -1240,7 +1240,7 @@ theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat
     {refusal : error_ast.Error error.Diagnostic}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Err refusal, after)) :
@@ -1262,10 +1262,10 @@ success that leaves the view open. -/
 theorem ModuleInputAt.commit_checkpoint {before after : parse.Input} {event : Nat} {cp : parse.transaction.Checkpoint}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (status, after))
@@ -1303,7 +1303,7 @@ theorem ModuleInputAt.finish {before after : parse.Input} {event : Nat}
     {snapshots : List env.Environment}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (journal : EnvJournaled before.env snapshots)
@@ -1403,7 +1403,7 @@ theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
     (entry : ModuleInputAt before event) (savedAt : ModuleInputAt saved oldEvent) (arc : ArcGetMutLaw)
     (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.transaction.Input.rollback before cp = Result.ok (.Ok (), after))
@@ -1560,7 +1560,7 @@ theorem ModuleJournalsAt.release_mem {before after : parse.Input} {stack : List 
 theorem ModuleJournalsAt.flush_ok {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
     {event : Nat} (journal : ModuleJournalsAt before stack) (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
     ModuleJournalsAt after stack := by
@@ -1576,7 +1576,7 @@ theorem ModuleJournalsAt.checkpoint {before after : parse.Input} {stack : List M
     {id : TokenId} {cp : parse.transaction.Checkpoint}
     (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before id.1)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after)) :
     ∃ mark, mark.id = id ∧ mark.checkpoint = cp ∧ mark.input = after ∧ ModuleJournalsAt after (mark :: stack) := by
@@ -1661,7 +1661,7 @@ four journals after settlement and any restoration of masked rows. -/
 private theorem ModuleJournalsAt.commit_checkpoint_of_flush {before after : parse.Input}
     {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint}
     (journals : ModuleJournalsAt before (mark :: stack)) (arc : ArcGetMutLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (flushJournal : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
       EnvJournaled settled.env ((mark :: stack).reverse.map (·.environment)))
@@ -1677,7 +1677,7 @@ theorem ModuleJournalsAt.commit_checkpoint {before after : parse.Input}
     {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint} {event : Nat}
     (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.transaction.Input.commit_checkpoint before mark.checkpoint = Result.ok (.Ok (), after)) :
     ModuleJournalsAt after stack :=
@@ -1697,7 +1697,7 @@ theorem ModuleJournalsAt.after_writer {H : Type} {inst : parse.artifact.SectionH
     (entry : ModuleInputAt before event) (call : WriterBinds inst hasher before after cp arg tag product)
     (openMark : opening.checkpoint = cp.module) (pubMark : publication.checkpoint = cp.publication)
     (inactiveMark : cp.module.views.current = none) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) : ModuleJournalsAt after stack := by
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
   have movedJournals : ModuleJournalsAt moved (opening :: publication :: stack) :=
@@ -1725,7 +1725,7 @@ theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
     (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.transaction.Input.rollback before mark.checkpoint = Result.ok (.Ok (), after))
@@ -1756,7 +1756,7 @@ registry occurrences retain their event bound when the module becomes active. -/
 theorem ModuleInputAt.begin_module {before after : parse.Input} {event : Nat} {arg : parse.artifact.Module}
     {pair : parse.artifact.ModuleCheckpoint} (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
     ModuleInputAt after (event + 1) := by
@@ -1771,7 +1771,7 @@ theorem ModuleJournalsAt.begin_module {before after : parse.Input} {stack : List
     {event : Nat} {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
     (journals : ModuleJournalsAt before stack) (entry : ModuleInputAt before event)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
     ∃ publication opening, publication.id = (event, 0) ∧ opening.id = (event, 1) ∧
@@ -1791,7 +1791,7 @@ backing and owner reads across both actual checkpoint calls. -/
 theorem ModuleInputAt.spelling_fields_at_begin {before after : parse.Input} {event : Nat}
     {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
     after.views.local.flat = none ∧ after.env.name_map.flat = before.env.name_map.flat ∧
@@ -1816,7 +1816,7 @@ when the predecessor's name map is unpacked and its owner reads return. -/
 theorem ModuleInputAt.spelling_route_at_begin {before after : parse.Input} {event : Nat}
     {arg : parse.artifact.Module} {pair : parse.artifact.ModuleCheckpoint}
     (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unpacked : before.env.name_map.flat = none)
     (ownerLookup : ∀ key, ∃ owner, storage.packed.OwnerMap.lookup_entry before.views.owners key = Result.ok owner)
@@ -1834,7 +1834,7 @@ theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHash
     {product : parse.artifact.Section} {event : Nat}
     (entry : ModuleInputAt before event) (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {text : String} (utf8 : strToUTF8? arg.name = some text) :
     ModuleInputAt after (event + 1) := by
@@ -1921,7 +1921,7 @@ theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch) (entry : ModuleInputAt l.before a.event.val)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     ModuleInputAt l.after (a.event.val + 1) := by
   obtain ⟨opened⟩ := open_module_binds l.bind.openModule
@@ -2215,7 +2215,7 @@ theorem ModuleInputsAt.flush_return {b : BuildIdentity} {state pre post : EndHos
     {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.flush id)}
     (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (graph : sessionGraphAt b state event (.flush id) ret pre post obs) :
@@ -2242,7 +2242,7 @@ theorem ModuleInputsAt.enter_root_return_ok {pre post : EndHostState} {event : N
 theorem ModuleInputsAt.begin_return_ok {pre post : EndHostState} {event : Nat} {id : InputId}
     {arg : parse.artifact.Module} {token : TokenId} {obs : EndHostObs}
     (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (graph : beginAt pre post event id arg (.Ok token) obs) :
     ModuleInputsAt post (event + 1) := by
@@ -2258,10 +2258,10 @@ theorem ModuleInputsAt.begin_return_ok {pre post : EndHostState} {event : Nat} {
 theorem ModuleInputsAt.checkpoint_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.checkpoint id)}
     (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (graph : sessionGraphAt b state event (.checkpoint id) ret pre post obs) :
@@ -2305,10 +2305,10 @@ theorem ModuleInputsAt.commit_checkpoint_return {b : BuildIdentity} {state pre p
     {event : Nat} {id : InputId} {token : TokenId} {obs : EndHostObs}
     {ret : CallReturn (.commitCp id token)}
     (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (graph : sessionGraphAt b state event (.commitCp id token) ret pre post obs)
@@ -2337,7 +2337,7 @@ theorem ModuleInputsAt.writer_return {LaterOp : Type → Type} {b : BuildIdentit
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (entry : ModuleInputsAt (EndPrefix.endState (p.take w.event.val)) w.event.val)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     Nonempty (WriterAt I w) ∧ ModuleInputsAt p[w.event].post (w.event.val + 1) := by
   obtain ⟨before, after, pair, module, sec, pre, _, owned, argument, _, written, _, _, _, _, frame⟩ :=
@@ -2357,7 +2357,7 @@ theorem ModuleInputsAt.receiver_return {LaterOp : Type → Type} {b : BuildIdent
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
     (entry : ModuleInputsAt (EndPrefix.endState (p.take a.event.val)) a.event.val)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     Nonempty (ReceiverAt I a) ∧ ModuleInputsAt p[a.event].post (a.event.val + 1) := by
   obtain ⟨before, after, module, fits, tag, pre, post, _, imported, _, frame⟩ := a.import_at run

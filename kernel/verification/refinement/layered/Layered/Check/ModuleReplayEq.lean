@@ -45,7 +45,7 @@ theorem ReaderBinds.replayed_cells_eq_after {H : Type} {inst : parse.artifact.Se
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
@@ -72,7 +72,7 @@ theorem ReceiverLocalAt.block_row_cells {LaterOp : Type → Type} {b : BuildIden
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : l.before.views.partial_definitions.val = [])
     {rr : ReplayRow Nat} (hIn : rr ∈ l.blocks.flatMap (·.rows)) :
@@ -217,7 +217,7 @@ theorem externalBytesEq_local_rowPlaced {LaterOp : Type → Type} {b : BuildIden
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -280,7 +280,7 @@ private theorem externalBytesEq_block_pair {LaterOp : Type → Type} {b : BuildI
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
     (hBlkIn : blk ∈ recv.localReturn.blocks)
@@ -385,7 +385,7 @@ theorem externalBytesEq_block_itemPlaced {LaterOp : Type → Type} {b : BuildIde
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -424,7 +424,7 @@ noncomputable def externalBytesEq_transportReady {LaterOp : Type → Type} {b : 
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -886,7 +886,7 @@ theorem placed_of_placedChain {LaterOp : Type → Type} {b : BuildIdentity}
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -1084,7 +1084,7 @@ theorem import_section_placed_of_externalBytesEq {LaterOp : Type → Type} {b : 
     (recv : ReceiverAt I a)
     {S : SectionSource} (hExt : ExternalBytesEq a S)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -1238,7 +1238,7 @@ theorem import_section_replayEq {LaterOp : Type → Type} {b : BuildIdentity}
     (recv : ReceiverAt I a)
     (nodes : List (SelectedNode a)) (hNonempty : nodes ≠ [])
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])

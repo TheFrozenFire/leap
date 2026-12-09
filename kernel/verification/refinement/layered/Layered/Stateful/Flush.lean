@@ -86,8 +86,8 @@ def TermsLeasesEq (t : term.Terms) (n : Nat) : Prop :=
 def EnvSnapshotLeased (ev : env.Environment) (snap : env.SnapshotLease) : Prop :=
   ev.names.leases = 1#usize ∧
   ev.name_keys.leases = 1#usize ∧
-  ev.decls_ledger.holders.val = [snap.decls] ∧
-  ev.names_ledger.holders.val = [snap.name_map] ∧
+  ev.decls_ledger.holders.val = [(snap.decls, 1#usize)] ∧
+  ev.names_ledger.holders.val = [(snap.name_map, 1#usize)] ∧
   ev.saved_decls_undo = 0#usize
 
 /-- Mid-batch invariant between `dispatch_batch` and `release_batch` inside `guarded`:

@@ -11,7 +11,7 @@ namespace Layered.Check
 /-- Settlement writes only the joined terms, retired environment, queues, pool and release bit. -/
 theorem finish_success_fields
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} (h : inp.finish = Result.ok (.Ok (), inp')) :
     inp' = { inp with
@@ -105,7 +105,7 @@ theorem snapshot_for_checking_installs {ev : env.Environment} {p}
 /-- Settlement keeps the synthetic install counter. -/
 theorem finish_installs
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} (h : inp.finish = Result.ok (.Ok (), inp')) :
     inp'.env.synthetic_installs = inp.env.synthetic_installs := by
@@ -271,7 +271,7 @@ private theorem submit_jobs_installs {a b : parse.Input} {budget}
 
 private theorem flush_reader_fields
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     flushReaderFields b = flushReaderFields a := by
@@ -291,7 +291,7 @@ private theorem flush_reader_fields
 /-- Successful dispatch and settlement keep the outstanding context reset and the base verdict map. -/
 theorem flush_verdict_fields
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.context_reset = a.context_reset ∧ b.base_verdicts = a.base_verdicts := by
@@ -301,7 +301,7 @@ theorem flush_verdict_fields
 /-- Flush preserves the recording mode, the plain dependency marks and the checked string-package flag. -/
 theorem flush_literal_fields
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.recording_deps = a.recording_deps ∧ b.dependencies = a.dependencies ∧ b.string_package = a.string_package := by
@@ -311,7 +311,7 @@ theorem flush_literal_fields
 /-- A successful submission keeps the checked string-package flag. -/
 theorem submit_literal_flag
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} {budget : Usize} (run : a.submit budget = Result.ok (.Ok (), b)) :
     b.string_package = a.string_package := by
@@ -326,7 +326,7 @@ theorem submit_literal_flag
 /-- Successful dispatch and settlement keep the cached context's source and the synthetic install counter. -/
 theorem flush_cache_fields
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.context_source = a.context_source ∧ b.env.synthetic_installs = a.env.synthetic_installs := by
@@ -346,7 +346,7 @@ theorem flush_cache_fields
 block. -/
 theorem flush_kept_fields
     (mapErr : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.dependency_undo = a.dependency_undo ∧ b.defer_submit = a.defer_submit ∧

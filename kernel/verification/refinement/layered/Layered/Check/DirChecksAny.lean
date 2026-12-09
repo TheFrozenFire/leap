@@ -1,5 +1,6 @@
 import Layered.Check.DirChecks
 import Layered.Check.WriterDecodes
+import Layered.Check.WriterExtendingSections
 
 /-!
 # The directory checks of either branch's stream
@@ -1635,13 +1636,15 @@ theorem encode_dir_checks_extending {input : parse.Input} {baseImg : alloc.sync.
     (hs : SinkFollows wi si abs) (hfp : _root_.flat.fingerprint = Result.ok fp) (hst : WriterStoreOK input)
     (hbW : arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1)
     (hbase : ExtendingBaseOK input baseImg) (hsort : SortUnstableByLaw)
+    (hsle : SortedLocalEntriesSpec) (hioor : IsOverriddenOrRemovedSpec)
     (hr0 : flat.writer.Writer.new wi si w0 = Result.ok (.Ok val))
     (h : encodeBody wi si input bootstrap source val (some baseImg) = Result.ok (.Ok w)) :
     ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes) := by
   sorry
 
-theorem encode_dir_checks_any : EncodeDirChecksAny := by
+theorem encode_dir_checks_any (hsle : SortedLocalEntriesSpec) (hioor : IsOverriddenOrRemovedSpec) :
+    EncodeDirChecksAny := by
   sorry
 
 end Layered.Check

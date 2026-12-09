@@ -14,7 +14,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
 
-theorem arena_default_empty {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+theorem arena_default_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
     InMemoryArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h

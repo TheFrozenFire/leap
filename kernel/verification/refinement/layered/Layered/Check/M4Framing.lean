@@ -71,7 +71,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes lookupDeclInMap)
+  fixedSpellings litC litN denoteCoord ExprDenotes lookupDeclInMap termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
@@ -2360,7 +2360,7 @@ theorem get_decl_spec {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem name_key_spec (inp : parse.Input) (n : U32) :
     parse.Input.name_key inp n = env.Environment.name_key inp.env n := rfl
 
-private theorem arena_index_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
+private theorem arena_index_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by

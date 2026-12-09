@@ -769,7 +769,7 @@ theorem encode_eq_some_reply {W : Type} (wi : core.io.write.Write W) (si : core.
 /-! ### 3. Flat-aware input store invariants (`WriterStoreOK`) -/
 
 /-- Every cell `< arenaLen a` is present via `arenaCell` and agrees with `ArenaUncached`. -/
-def ArenaUncachedMatches {T : Type} [ArenaRecord T] (a : verified_arena.Arena T) : Prop :=
+def ArenaUncachedMatches {T : Type} [Leap.EndStatement.ArenaRecord T] (a : verified_arena.Arena T) : Prop :=
   ∀ i : Nat, i < arenaLen a →
     ∃ v, arenaCell a i = some v ∧
       ∀ iu : Usize, iu.val = i → ArenaUncached Leap.EndStatement.ArenaRecord.record a iu v

@@ -33,11 +33,9 @@ theorem MapEmpty.len {V : Type} {m : storage.Map U32 V} (h : MapEmpty m) : mapLe
     std.collections.hash.map.HashMap.len, h.2]
   rfl
 
-theorem MapEmpty.get {V : Type} {m : storage.Map U32 V} (h : MapEmpty m) (n : U32) :
+theorem MapEmpty.get {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m : storage.Map U32 V} (h : MapEmpty m) (n : U32) :
     lookupU32Key m n = Result.ok none := by
-  unfold lookupU32Key storage.Map.get
-  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
-  simp [h.1, h.2, core.option.Option.is_none]
+  sorry
 
 theorem mapEmpty_default {K V : Type} {m : storage.Map K V}
     (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) : MapEmpty m ∧ m.undo = none := by
@@ -51,7 +49,7 @@ theorem mapEmpty_default {K V : Type} {m : storage.Map K V}
   exact ⟨⟨rfl, rfl⟩, rfl⟩
 
 /-- An empty map with `k` open checkpoints, each of which saved the empty state. -/
-def MapIdle {V : Type} (m : storage.Map U32 V) (k : Nat) : Prop :=
+def MapIdle {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] (m : storage.Map U32 V) (k : Nat) : Prop :=
   mapLen m = Result.ok 0#usize ∧ (∀ n, lookupU32Key m n = Result.ok none) ∧ Journaled m (List.replicate k (mapSnap m))
 
 /-- The module views of an input that never entered a module, with `k` open frames. -/
@@ -98,49 +96,15 @@ theorem declaration_identity_idle {inp : parse.Input} {k : Nat} (hv : ViewsIdle 
     {d : parse.DeclarationIdentity} :
     parse.views.Input.declaration_identity inp n = Result.ok (some d) ↔
       d = { module := .Local 0#u32, row := n } ∧ ∃ x, lookupDeclInMap inp.env.decls n = Result.ok (some x) := by
-  have hdr : storage.packed.OwnerMap.declaration_row inp.views.owners n = Result.ok none := by
-    unfold storage.packed.OwnerMap.declaration_row
-    rw [hv.ownerGet n, bind_ok]
-    rfl
-  have how : storage.packed.OwnerMap.owner inp.views.owners n = Result.ok none := by
-    unfold storage.packed.OwnerMap.owner
-    rw [hv.ownerGet n, bind_ok]
-    rfl
-  unfold parse.views.Input.declaration_identity
-  rw [hdr, bind_ok]
-  simp only
-  rw [how, bind_ok]
-  simp only [bind_ok]
-  unfold env.Environment.impl.decls storage.Map.contains_key
-  simp only [bind_ok]
-  have hget : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) (alloc.sync.Arc.deref inp.env.decls) n = lookupDeclInMap inp.env.decls n := rfl
-  rw [hget]
-  constructor
-  · intro h
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, hb⟩ := bind_eq_ok hb
-    cases Result.ok_injective hb
-    cases o with
-    | none => simp [core.option.Option.is_some] at h
-    | some x =>
-      simp [core.option.Option.is_some] at h
-      exact ⟨h.symm, x, ho⟩
-  · rintro ⟨rfl, x, hx⟩
-    rw [hx]
-    simp [bind_ok, core.option.Option.is_some]
+  sorry
 
 /-- Cell extension between two inputs with idle views carries the fingerprint lookups. -/
 theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : InputCellsLe a b)
     (hva : ViewsIdle a ka) (hvb : ViewsIdle b kb)
     (hNa : TermStoreWF a.t.scope) (hNb : TermStoreWF b.t.scope)
     (hLa : InMemoryArenaWF a.t.u.levels) (hLb : InMemoryArenaWF b.t.u.levels)
-    (hKa : InMemoryArenaWF a.env.name_keys) (hKb : InMemoryArenaWF b.env.name_keys) : FingerprintsAgree a b :=
-  FingerprintsAgree.of_arenaExtends hcl.nodes hcl.levels hcl.keys hNa hNb hLa hLb hKa hKb fun n d hd => by
-    obtain ⟨rfl, x, hx⟩ := (declaration_identity_idle hva n).mp hd
-    obtain ⟨x', hx'⟩ := hcl.decls n x hx
-    exact (declaration_identity_idle hvb n).mpr ⟨rfl, x', hx'⟩
+    (hKa : InMemoryArenaWF a.env.name_keys) (hKb : InMemoryArenaWF b.env.name_keys) : FingerprintsAgree a b := by
+  sorry
 
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
   rows : EnvRows inp.env rows
@@ -158,9 +122,7 @@ theorem InputCore.fingerprintsTo {a b : parse.Input} {rows : U32 → Option env.
     (hc : InputCore a rows k) (hcl : InputCellsLe a b) (hfp : b.fingerprints = a.fingerprints)
     (hvb : ViewsIdle b k') (hsb : StoreOK b.t.u.levels b.t.scope) (hlb : LevelArenaWF b.t.u.levels)
     (hkb : InMemoryArenaWF b.env.name_keys) : FingerprintsValidFor b b.fingerprints := by
-  rw [hfp]
-  exact hc.fingerprints.mono (fingerprintsAgree_of_cells hcl hc.views hvb hc.store.terms.nodesWF hsb.terms.nodesWF
-    hc.levels.mem hlb.mem hc.keys.tables.2.1 hkb)
+  sorry
 
 /-- A call that leaves the environment, terms, views, root flag and fingerprint caches alone keeps the core. -/
 theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}

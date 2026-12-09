@@ -144,7 +144,7 @@ private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Envi
     fun m d hit root mem i k below read nm hm => spells (str m d (decls ▸ hit) root mem i k below read nm hm)⟩
 
 private theorem settle_map_err {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {t t'}
-    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
   cases r with
   | Ok u =>
@@ -242,7 +242,7 @@ theorem submit_jobs_results
 /-- Settling a batch in flight keeps every pooled store or puts back what a joined worker returned, and every job of the
 batch was covered by a worker that returned successfully. -/
 theorem finish_settles
-    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {x y : parse.Input} {rows ownerCtx} {pb : parse.PendingBatch} {P : nbe.Store → Prop} {Cert : parse.Job → Prop}
     (hs : StoreOK x.t.u.levels x.t.scope) (hl : LevelArenaWF x.t.u.levels) (hi : InstOK x.t)
@@ -319,7 +319,7 @@ theorem flush_workers
     rcases ret with entry | ⟨j, mem, gen, _, holder, G, inv, empty⟩
     · exact kept _ (entry.reframe rfl rfl rfl rfl id rfl rfl)
     obtain ⟨ej, known, _, dead, bound, agrees, _⟩ := jobFacts j (sameJobs ▸ mem)
-    have toB {α : Type} [ArenaRecord α] {x y z : verified_arena.Arena α}
+    have toB {α : Type} [Leap.EndStatement.ArenaRecord α] {x y z : verified_arena.Arena α}
         (xz : ∀ k, arenaCell x k = arenaCell z k) (yz : ∀ k, arenaCell y k = arenaCell z k) : ArenaExtends y x :=
       arenaExtends_of_cells (fun k => (xz k).trans (yz k).symm)
     have holder' := holder.grow (toB frame.nodes snC) (toB frame.levels slC)

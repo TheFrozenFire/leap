@@ -128,7 +128,7 @@ theorem env_name_journaled {ev ev' : env.Environment} {s : Str} {n : U32}
 /-- `parse.Input.finish` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem finish_journaled
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {snaps : List env.Environment}
@@ -185,7 +185,7 @@ theorem submit_journaled
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {store_budget : Usize} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -196,7 +196,7 @@ theorem submit_journaled
     EnvJournaled inp'.env snaps ∧ NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨inp1, hfin, -, -, -, hcase⟩ := submit_ok hMapErr1 h
   obtain ⟨hj1, hnt1, hE1, hok1, hlw1, hinst1⟩ :=
@@ -219,7 +219,7 @@ theorem flush_journaled
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -230,7 +230,7 @@ theorem flush_journaled
     EnvJournaled inp'.env snaps ∧ NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨-, -, -, -, -, -, -, -, inp1, inp2, hfin1, hmid, hfin2⟩ := flush_ok hMapErr1 h
   obtain ⟨hj1, hnt1, hE1, hok1, hlw1, hinst1⟩ :=
@@ -277,7 +277,7 @@ theorem input_install_safe_journaled
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -662,7 +662,7 @@ theorem declare_safe_ordinary_or_quot_journaled
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {d : declaration.Declaration}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -683,7 +683,7 @@ theorem declare_safe_ordinary_or_quot_journaled
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
     EnvJournaled inp'.env snaps := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨-, -, -, -, hcases⟩ := declare_ok_dispatch hMapErr1 hNoMod h
   rcases hcases with ⟨-, rfl⟩ | ⟨-, harm⟩

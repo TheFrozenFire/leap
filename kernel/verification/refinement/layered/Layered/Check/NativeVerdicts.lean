@@ -11,7 +11,7 @@ open Lean.Order
 
 namespace Layered.Check
 
-private theorem cells_of_values {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem cells_of_values {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (h : arenaVals a = arenaVals b) :
     arenaCell a = arenaCell b := by
   sorry

@@ -16,7 +16,7 @@ private theorem empty_tail_of_mark {α : Type} {a b : verified_arena.Arena α}
     b.tail.val = [] := by
   simpa [arenaLen, base, tail] using len
 
-private theorem cells_of_empty_tails {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem cells_of_empty_tails {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (base : b.base = a.base)
     (ta : a.tail.val = []) (tb : b.tail.val = []) : ∀ k, arenaCell b k = arenaCell a k :=
   congrFun (arenaCell_agree ha hb (by simp [arenaVals, base, ta, tb]))

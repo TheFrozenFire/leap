@@ -241,7 +241,7 @@ theorem refused_worker_saved_store {R : Type} (rangesInst : parse.Ranges R)
   exact saved_store_of_default (worker_entry_ok rangesInst catchWorker (fun _ _ => True) trivial
     (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) call).1
 
-private theorem extends_of_prefix {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem extends_of_prefix {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) (pre : arenaVals a <+: arenaVals b) :
     ArenaExtends a b := by
   intro k v cell

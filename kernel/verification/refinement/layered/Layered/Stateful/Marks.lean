@@ -19,7 +19,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Sim
+open Layered.Terms Layered.Check Layered.Sim Layered.Session
 
 namespace Layered.Stateful
 

@@ -136,7 +136,7 @@ theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.T
   obtain ⟨so, lo, io, nvals, mvals, lvals⟩ :=
     terms_rewind_restores arc store levels ext.1 ext.2.1 pn pm pl nm lm call
   obtain ⟨_, _, _, nb, mb, lb, np, mp, lp, _⟩ := ext
-  have bound {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : a.base.len.val ≤ arenaLen a :=
+  have bound {α : Type} [Leap.EndStatement.ArenaRecord α] (a : verified_arena.Arena α) : a.base.len.val ≤ arenaLen a :=
     Nat.le_add_right _ _
   obtain ⟨nb', np', mb', mp', lb', lp'⟩ := terms_rewind_keeps_bases
     (by rw [nb, nm]; exact bound _) (by rw [mb, nm, ← store.terms.len]; exact bound _)

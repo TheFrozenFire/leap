@@ -14,7 +14,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
 open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
@@ -677,14 +677,14 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
       M1EntryStep (inp, T) (inp', T)
   | declareIdentical {inp inp' : parse.Input} {d : declaration.Declaration} {T : M1Target}
       (hMapErr1 : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok ())
       (hIdent : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true))
       (hRust : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
       M1EntryStep (inp, T) (inp', T)
   | declareConst {inp inp' : parse.Input} {d : declaration.Declaration} {T : M1Target}
       (hMapErr1 : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok ())
       (hSafeDecl :
         (∃ sig, d = .Axiom sig false) ∨
@@ -747,12 +747,12 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (s : S) (o o' : O) (f : F) (r : R),
         parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
         inst.call_once f (s, o) = Result.ok (r, o'))
-      (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+      (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
         (back : Option (storage.Base α) → storage.Base α),
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (hEmpty : inp.jobs.val = [])
       (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
@@ -772,7 +772,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
       (hJobsWorld : ∀ job ∈ inp.jobs.val,
@@ -2096,7 +2096,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
 interning table and the name keys, and leaves the logical world where it was. -/
 theorem flush_empty_stepF {inp inp' : parse.Input} {T : M1Target}
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (hEmpty : inp.jobs.val = [])
     (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp'))
@@ -2134,12 +2134,12 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (gOf : synthetic.Context → GenContextC)
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
@@ -3244,12 +3244,12 @@ theorem m1_chain_new_level_node_declare_flush
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ inp₁ inp₂ inp₃ inp₄ inp₅ inp₆ inp₇ : parse.Input}
@@ -3278,7 +3278,7 @@ theorem m1_chain_new_level_node_declare_flush
       (¬ ∃ e : Expr T₇.ζ 0 0, T₇.E[.nil] ⊢ e : Expr.falseTy) ∧
       (∃ occ, T₇.B.resolve nm = some occ) := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨hC₀, hWA₀⟩ := input_new_coupled_init (K₀ := fun _ => False) hnew
   let T₀ := M1Target.init (fun _ => False)

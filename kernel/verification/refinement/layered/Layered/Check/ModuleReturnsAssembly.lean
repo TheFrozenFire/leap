@@ -196,7 +196,7 @@ theorem module_imports_chain_replayEq {LaterOp : Type → Type} {b : BuildIdenti
     {NeedsAt : Product p → List (Acq p)}
     {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (items : List (ImportChainItem I NeedsAt))
     {D₀ : TDiagramM} {t₀ : ModuleCut Nat} (ht₀ : D₀.inDom t₀)

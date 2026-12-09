@@ -618,7 +618,7 @@ theorem insert_facts {inp s b : parse.Input} {rows : U32 → Option env.Decl} {d
 /-! ### A full batch -/
 
 theorem settle_map_err_ok {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {t t' : term.Terms}
-    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
   cases r with
   | Ok u =>

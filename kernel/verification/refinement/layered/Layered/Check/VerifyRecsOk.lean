@@ -356,7 +356,7 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
   obtain ⟨ds, hds', hrows2, hinp2, hn2, hm2, hk2, hi2⟩ :=
     declare_supplied_loop_ok generated _ input1 input2 rows hds (by rw [hev1]; exact hrows)
   obtain ⟨hdec, hdecls, hcache, hnames, hmap, hkeys, hint⟩ := decls_mut_back hdm decls1
-  have hsr : ∀ {α : Type} [ArenaRecord α] (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+  have hsr : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
     simp [sliceRest]
   rw [hsr] at hds' hcert
   have hrej : ∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →

@@ -8,7 +8,7 @@ import LeapRefinement.Image.StreamRead
 Decomposes `FreshWriterDecodes` (`Layered.Check.WriterDecodes`) into mechanical per-section
 writer specs, a single linear-probing hash-table spec (`StorageTableSpec`), a fresh hints spec
 (`WriteHintsFreshSpec`), and a pure packed-node decoder round-trip spec (`PackedDecodeRoundTripSpec`),
-and proves the complete assembly (`fresh_writer_decodes_of_sections`, 0 sorry).
+and proves the complete assembly (`fresh_writer_decodes_of_sections`).
 
 Also proves the stream-level infrastructure reused by both the fresh and extending branches:
 - `loadDirectory_stream_eq` (Fable's O1: any successful `loadDirectory` on a written stream returns
@@ -810,9 +810,9 @@ def WriteHintsFreshSpec : Prop :=
           ∃ ids, hintIds b dir = some ids ∧
             ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome
 
-/-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs (0 sorry) -/
+/-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs -/
 
-theorem arena_cells_of_uncached {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+theorem arena_cells_of_uncached {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}
     (hu : ArenaUncachedMatches a) {i : Nat} (hi : i < arenaLen a) :
     ∃ x, arenaCell a i = some x :=
   let ⟨v, hv, _⟩ := hu i hi; ⟨v, hv⟩
@@ -1740,6 +1740,10 @@ theorem fresh_writer_decodes_of_sections
             obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hrow
             have hje : j < es.length := by simp [hVdc, hdeclSize] at hj; exact hj
             rw [(hdeclK j hje).2]; exact es[j].1.hBounds)
+          (fun row hrow => by
+            obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hrow
+            have hje : j < es.length := by simp [hVdc, hdeclSize] at hj; exact hj
+            exact Option.isSome_iff_exists.mpr ⟨_, (hdeclK j hje).1⟩)
         simp only [↓reduceIte, hdecR, Option.map_some]
         exact ⟨trivial, fun R' hR => by cases Option.some.inj hR; exact ⟨hownR, hlvR⟩⟩
   -- Assemble decodeProjection = some V
