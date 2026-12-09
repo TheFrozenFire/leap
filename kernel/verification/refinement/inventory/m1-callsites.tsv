@@ -1425,8 +1425,9 @@ core.mem.size_of	Kernel.table.Table.live_size	H	host-abi-capacity	M1_PUBLIC	-
 core.mem.size_of	Kernel.table.Table.size	H	host-abi-capacity	M1_PUBLIC	-
 core.mem.size_of	alloc.vec.Vec.reserve	H	host-abi-capacity	M1_PUBLIC	-
 core.mem.size_of	smallvec.SmallVec.with_capacity	H	host-abi-capacity	M1_PUBLIC	-
-core.mem.size_of_val	Kernel.PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes	H	host-abi-capacity	M1_PUBLIC	-
-core.mem.size_of_val	Kernel.snapshot.pages.decoded_bytes	H	host-abi-capacity	M1_PUBLIC	-
+core.mem.size_of_val	Kernel.PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes	D	linked-model-def	M1_PUBLIC	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.2725800742._hygCtx._hyg.2,String.Internal.append,System.Platform.getNumBits
+core.mem.size_of_val	Kernel.snapshot.pages.decoded_bytes	D	linked-model-def	M1_PUBLIC	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.2725800742._hygCtx._hyg.2,String.Internal.append,System.Platform.getNumBits
+core.mem.size_of_val._proof_1	core.mem.size_of_val	D	kernelmodel-helper	M1_PUBLIC	System.Platform.getNumBits
 core.mem.take	Kernel.builtins.validate	D	linked-model-def	M1_PUBLIC	axiom-free
 core.mem.take	Kernel.declaration.identical.fingerprint_of	D	linked-model-def	M1_PUBLIC	axiom-free
 core.mem.take	Kernel.error.ErrorDiagnostic.import	D	linked-model-def	M1_PUBLIC	axiom-free

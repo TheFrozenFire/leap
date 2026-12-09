@@ -92,8 +92,8 @@ def callees(bodies):
     return result
 
 
-# Reads of the type layout, a constant of the stamped target, which `Store::size` multiplies capacities by.
-LAYOUT = {"core.mem.size_of", "core.mem.size_of_val"}
+# The type layout, a constant of the stamped target, which `Store::size` multiplies capacities by.
+LAYOUT = {"core.mem.size_of"}
 CAPACITY = {"alloc.vec.Vec.capacity", "std.collections.hash.map.HashMap.capacity"}
 
 
@@ -136,7 +136,7 @@ def check_site_functions(bodies):
     footprints = sorted(n for n in bodies if n.endswith("Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes")
                         or n == "snapshot.pages.Footprint.indirect_bytes.default")
     pure_closure(bodies, ["snapshot.pages.decoded_bytes", *footprints],
-                 LAYOUT | {"alloc.string.String.capacity", "num_bigint.biguint.BigUint.bits"},
+                 LAYOUT | {"core.mem.size_of_val", "alloc.string.String.capacity", "num_bigint.biguint.BigUint.bits"},
                  {"indirect_bytes"}, "decoded_bytes")
     wrappers = sorted(name for name, called in graph.items() if "snapshot.pages.decoded_bytes" in called)
     for name in wrappers:
