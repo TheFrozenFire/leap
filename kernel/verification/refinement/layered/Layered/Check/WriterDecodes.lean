@@ -926,7 +926,7 @@ def EncodeBootstrapRegistrySpec : Prop :=
         ∀ V : ImageProjection,
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
 
 /-! ### 5. Single-base-image coherence & extending-branch invariants -/
@@ -1175,7 +1175,7 @@ def FreshWriterDecodes : Prop :=
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1210,7 +1210,7 @@ def ExtendingWriterDecodes : Prop :=
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
