@@ -99,8 +99,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       check.Checker.telescope_loop inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = (np, params, c0) →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ pqs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) params.val pqs →
       ∀ m, m ≤ params.val.length → values.val = params.val.take m →
       ck'.gadgets = self.gadgets ∧ ∃ G', QuotePost rows G Δ self.en ck'.en G' := by
@@ -193,8 +192,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
       (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) × check.Checker),
       inductive.check_ctor_param_domains_loop params iter ck np = ok out →
       ∀ ck', out = (.Ok (), ck') →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
-      (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   partial_induct inductive.check_ctor_param_domains_loop
@@ -236,7 +234,7 @@ include hF in
 theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {params : Slice U32} {np : Usize}
     (h : inductive.check_ctor_param_domains ck ctors params np = ok (.Ok (), ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
@@ -257,7 +255,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32}
     {out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
       check.Checker × alloc.vec.Vec U32}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope ind.d.ty (fun _ => False))
@@ -1083,7 +1081,7 @@ data field, each of its fields is an argument of its return type or a propositio
 theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
     {params : Slice U32} {b : Bool}
     (h : inductive.has_unfixed_data_field ck c params = ok (.Ok b, ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
@@ -1132,7 +1130,7 @@ proposition. -/
 theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {params : Slice U32} {result : U32} {b : Bool}
     (h : inductive.eliminates_only_into_prop ck inds ctors params result = ok (.Ok b, ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧

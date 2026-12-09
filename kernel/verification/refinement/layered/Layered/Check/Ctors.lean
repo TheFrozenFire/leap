@@ -203,7 +203,7 @@ include hF in
 so the checker needs locals only when there are values. -/
 theorem subst_many_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e r : U32} {values : Slice U32}
     {t' : term.Terms} {te : RawTerm} {args : List RawTerm} (hinv : Inv (engineWorld en) G Δ en)
-    (ho : OuterOK rows en) (hmeta : en.«meta».val = []) (_hloc : values.val ≠ [] → en.locals.val ≠ [])
+    (ho : OuterOK rows en) (_hloc : values.val ≠ [] → en.locals.val ≠ [])
     (he : RawTermDenotes (termCell en.t.scope) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell en.t.scope)) values.val args)
     (h : term.Terms.subst_many en.t e values = ok (r, t')) :
@@ -226,13 +226,12 @@ include hF in
 /-- `Checker::bind` as a checker step, while the checker has locals. -/
 theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars : Slice U32} {body r : U32}
     {lambda : Bool} {xs : List (U32 × RawTerm)} {rb : RawTerm}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (_hloc : ck.en.locals.val ≠ [])
     (hfor : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
-    QuotePost rows G Δ ck.en ck'.en G ∧ ck'.en.«meta».val = [] ∧
-      RawTermDenotes (termCell ck'.en.t.scope) r (bindRaw lambda xs rb) := by
+    QuotePost rows G Δ ck.en ck'.en G ∧ RawTermDenotes (termCell ck'.en.t.scope) r (bindRaw lambda xs rb) := by
   obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h
   obtain ⟨t', rfl, hok', hx, hu, hr⟩ := checker_bind_ok ho.store hfor hsmall hrb h
   have htb : tb = t' := (congrArg (fun c : check.Checker => c.en.t) hck).symm
@@ -363,15 +362,13 @@ theorem ctor_step_ok
     (h : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, shapes) (ck, count, a, binder) =
       ok (r, ck', c', k0, k1, k2, k3))
     {o : Option U32} (hro : r = .Ok o)
-    {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (termCell ck.en.t.scope) a ra)
+    {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) {ra : RawTerm} (ha : RawTermDenotes (termCell ck.en.t.scope) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope ck.en.locals opened.val qs) (hvf : ValueFree ck.en.locals qs)
     (hpar : count.val < np.val → ∀ p, ps.val[count.val]? = some p →
       ∃ q, VarOK ck.en.t.scope ck.en.locals p q ∧ ∀ t ∈ qs, t.1.val < q.1.val)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ x G' q, o = some x ∧ QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
-      ck'.en.«meta».val = [] ∧
       OpenedRun ck'.en.t.scope ck'.en.locals (opened.val ++ [x]) (qs ++ [q]) ∧
       ∃ opened' rf' refl' shapes', c' = (np, ps, ctor, opened', rl, f, inds, lvls, rf', names, refl', shapes') ∧
         opened'.val = opened.val ++ [x] ∧
@@ -527,7 +524,7 @@ theorem ctor_step_ok
         have hS5 : ∀ c3 f1 (ckB : check.Checker) shape, s5 = .inl (c3, f1, ckB, shape) → c3 = ctor ∧ f1 = f ∧
             ∃ GB, QuotePost rows GA Δ ckA.en ckB.en GB ∧
               (GadgetsInv ckA.en.t rows ckA.gadgets → GadgetsInv ckB.en.t rows ckB.gadgets) ∧
-              ckB.en.«meta».val = [] ∧ (f = .Restored → shape = none) ∧
+              (f = .Restored → shape = none) ∧
             (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
               (Δ.unsafe_ = false → PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
                 (PosIndep ckA.en.t.scope (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
@@ -898,8 +895,7 @@ theorem ctor_tele_loop_ok :
       ProjBacks back back1 back2 back3 →
       ∀ (G : Ghost) (Δ : Ctx), ctor.d.unsafe_ = Δ.unsafe_ → Inv (engineWorld self.en) G Δ self.en →
         OuterOK rows self.en →
-        self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
+        ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ ul, LvlEval (arenaCell self.en.t.u.levels) rl ul →
       ∀ qs pqs, OpenedRun self.en.t.scope self.en.locals values.val qs →
         OpenedRun self.en.t.scope self.en.locals ps.val pqs →
@@ -908,8 +904,7 @@ theorem ctor_tele_loop_ok :
         (∀ y ∈ rf.val, y ∈ values.val) → GadgetsInv self.en.t rows self.gadgets →
       ∀ vs rest ckF nextF k0 k1 k2 k3, out = (.Ok (vs, rest), ckF, nextF, k0, k1, k2, k3) →
         ∃ GF xs qsF rfF reflF shF bodyF rbF, QuotePost rows G Δ self.en ckF.en GF ∧
-          GadgetsInv ckF.en.t rows ckF.gadgets ∧ ckF.en.«meta».val = [] ∧
-          nextF = (np, ps, ctor, vs, rl, f, inds, lvls, rfF, names, reflF, shF) ∧ vs.val = values.val ++ xs ∧
+          GadgetsInv ckF.en.t rows ckF.gadgets ∧ nextF = (np, ps, ctor, vs, rl, f, inds, lvls, rfF, names, reflF, shF) ∧ vs.val = values.val ++ xs ∧
           OpenedRun ckF.en.t.scope ckF.en.locals vs.val qsF ∧
           CtorTele (termCell ckF.en.t.scope)
             (CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls)
@@ -1224,12 +1219,11 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     {b : Bool} {shapes : alloc.vec.Vec (Option (U32 × Usize))}
     (h : inductive.check_ctor ck c inds params levels result names fields = ok (.Ok (b, shapes), ck'))
     {G : Ghost} {Δ : Ctx} (hsafe : c.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en)
-    (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = []) (hty : c.d.ty.val < termLen ck.en.t.scope)
+    (ho : OuterOK rows ck.en) (hty : c.d.ty.val < termLen ck.en.t.scope)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul) {pqs : List (U32 × RawTerm)}
     (hps : OpenedRun ck.en.t.scope ck.en.locals params.val pqs) (hvfp : ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ ck'.en.«meta».val = [] ∧
-      CtorCert rows (engineWorld ck'.en) G'.locals Δ ck ck' c inds params levels ul fields shapes := by
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ CtorCert rows (engineWorld ck'.en) G'.locals Δ ck ck' c inds params levels ul fields shapes := by
   unfold inductive.check_ctor at h
   obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
   obtain ⟨⟨r0, ck1⟩, hinf, h⟩ := bind_eq_ok h
@@ -1339,12 +1333,11 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       ∀ refl' shapes' ck', out = (.Ok (refl', shapes'), ck') →
       ∀ (G : Ghost) (Δ : Ctx),
       (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell c.en.t.scope) x.d.ty r) →
-      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      ∀ ul, LvlEval (arenaCell c.en.t.u.levels) result ul →
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ∀ ul, LvlEval (arenaCell c.en.t.u.levels) result ul →
       ∀ pqs, OpenedRun c.en.t.scope c.en.locals params.val pqs → ValueFree c.en.locals pqs →
       GadgetsInv c.en.t rows c.gadgets →
       ∃ G' shs, QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
-        ck'.en.«meta».val = [] ∧ shapes'.val = shapes.val ++ shs ∧
+        shapes'.val = shapes.val ++ shs ∧
         List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = c.en.env ∧ ck0.en.context = c.en.context ∧
           CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
           (sliceRest iter) shs := by
@@ -1402,12 +1395,10 @@ theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     (h : inductive.check_ctors ck ctors inds params levels result names fields = ok (.Ok (refl, shapes), ck'))
     {G : Ghost} {Δ : Ctx}
     (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell ck.en.t.scope) x.d.ty r)
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)
     {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck.en.t.scope ck.en.locals params.val pqs)
     (hvfp : ValueFree ck.en.locals pqs) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ ck'.en.«meta».val = [] ∧
-      List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck.en.env ∧ ck0.en.context = ck.en.context ∧
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck.en.env ∧ ck0.en.context = ck.en.context ∧
         CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
         ctors.val shapes.val := by
   unfold inductive.check_ctors at h

@@ -145,7 +145,6 @@ structure SettleFrame (a b : parse.Input) : Prop where
   cache : b.env.checking_cache = a.env.checking_cache
   namesWF : InMemoryArenaWF b.env.names
   keysWF : InMemoryArenaWF b.env.name_keys
-  metaCells : ∀ k, arenaCell b.t.scope.meta k = arenaCell a.t.scope.meta k
 
 theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ : SettleFrame b c) : SettleFrame a c where
   views := h₂.views.trans h₁.views

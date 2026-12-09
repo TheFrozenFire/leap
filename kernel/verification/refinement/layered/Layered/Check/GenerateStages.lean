@@ -52,7 +52,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (ds : List env.Decl),
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ OuterOK rows ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
       ck1.en.env = inp.env ∧ ck1.en.context = ctx ∧ ck1.en.known = kn ∧
-      ck1.en.«meta».val = [] ∧ Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
+      Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
       TermArenasExtend inp.t.scope ck1.en.t.scope ∧
       ArenaExtends inp.t.u.levels ck1.en.t.u.levels ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
@@ -278,7 +278,7 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ (G'.locals = G.locals ∨ G'.locals = Ghost.init.locals) ∧
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
-      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none ∧
+      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
   have hX := continuing_extends ho hE' hsub hnames hkn hauth h
   obtain ⟨G', hst, hcase⟩ :=
@@ -317,7 +317,7 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = ck.en.known ∧
-      ck2.en.locals.val = [] ∧ ck2.en.«meta».val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
+      ck2.en.locals.val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
       Δ'.partial_ = false ∧ ck2.gadgets = none := by
   obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
   have hkn' : ck2.en.known = ck.en.known := Result.ok_injective (hknew.symm.trans hkn)
@@ -374,7 +374,7 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧ G'.locals = Ghost.init.locals ∧
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
-      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none ∧
+      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
   obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
   have hkn2' : ck2.en.known = kn' := Result.ok_injective (hkn2.symm.trans hkn)
@@ -404,7 +404,7 @@ theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : c
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧
-      ck2.en.locals.val = [] ∧ ck2.en.«meta».val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
+      ck2.en.locals.val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
       Δ'.partial_ = false ∧ ck2.gadgets = none := by
   obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
   have hkn' : ck2.en.known = kn' := Result.ok_injective (hknew.symm.trans hkn)

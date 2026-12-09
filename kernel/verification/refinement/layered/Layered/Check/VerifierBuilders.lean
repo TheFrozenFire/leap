@@ -12,7 +12,6 @@ namespace Layered.Check
 
 structure BuiltTerm (before after : term.Terms) (e : U32) (raw : RawTerm) : Prop where
   growth : TermsPrivExt before after
-  metas : ArenaExtends before.scope.«meta» after.scope.«meta»
   reads : RawTermDenotes (termCell after.scope) e raw
   u : after.u = before.u
 
@@ -20,8 +19,7 @@ theorem BuiltTerm.bound {a b : term.Terms} {e : U32} {raw : RawTerm} (h : BuiltT
     e.val < termLen b.scope := rawTermDenotes_lt h.growth.1.terms.nodesWF h.reads
 
 theorem BuiltTerm.before {a b c : term.Terms} {e : U32} {raw : RawTerm}
-    (built : BuiltTerm b c e raw) (ab : TermsPrivExt a b)
-    (metas : ArenaExtends a.scope.«meta» b.scope.«meta») (u : b.u = a.u) : BuiltTerm a c e raw :=
+    (built : BuiltTerm b c e raw) (ab : TermsPrivExt a b) (u : b.u = a.u) : BuiltTerm a c e raw :=
   ⟨ab.trans built.growth, metas.trans built.metas, built.reads, built.u.trans u⟩
 
 theorem built_node {a b : term.Terms} {nd : expr_ast.Node} {e : U32} {raw : RawTerm}

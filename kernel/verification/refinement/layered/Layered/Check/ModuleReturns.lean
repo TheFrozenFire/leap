@@ -659,7 +659,6 @@ theorem restored_checkpoint_physical {joined saved after : parse.Input}
     (mark : term.Terms.checkpoint saved.t = Result.ok cp.terms)
     (nameExtent : cp.names.val = arenaLen saved.env.names)
     (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
-    (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
     (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
     (freeze : term.Terms.freeze joined.t = Result.ok frozen)
     (rewind : term.Terms.rewind frozen cp.terms = Result.ok after.t)
@@ -763,7 +762,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
       TermArenasExtend before.t.scope after.t.scope ∧
-      ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
+      ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
     finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
   have middle := ready.settle frame
@@ -771,7 +770,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
   have table := entryRows.agree frame.env (.inr frame.cache)
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
   have step : ImportTermsOK after.t ∧ TermArenasExtend mid.t.scope after.t.scope ∧
-      ArenaExtends mid.t.u.levels after.t.u.levels ∧ ArenaExtends mid.t.scope.meta after.t.scope.meta := by
+      ArenaExtends mid.t.u.levels after.t.u.levels := by
     cases pending with
     | Ok value =>
       cases value

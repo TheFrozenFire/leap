@@ -30,7 +30,6 @@ structure Step (v w : native.Verifier) : Prop where
   src : StoreOK v.en.t.u.levels v.en.t.scope
   levels : LevelArenaWF v.en.t.u.levels
   ext : TermsPrivExt v.en.t w.en.t
-  metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta»
   map : ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat
 
 theorem VS.store {rows Δ} {v : native.Verifier} (h : VS rows Δ v) :
@@ -84,8 +83,7 @@ theorem VS.envAt {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : EnvAt rows
 
 /-- The step and state of a builder whose result keeps the verifier's other engine fields. -/
 theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
-    (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t)
-    (metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta») (u : w.en.t.u = v.en.t.u) :
+    (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t) (u : w.en.t.u = v.en.t.u) :
     Step v w ∧ VS rows Δ w := by
   obtain ⟨G, s⟩ := hv
   refine ⟨⟨s.store, s.levels, growth, metas, fun _ => by rw [u]⟩, G, ?_⟩
@@ -102,7 +100,6 @@ def HoldsRefusalFrame (rows : U32 → Option env.Decl) : Prop :=
     ty.val < termLen v.en.t.scope → lhs.val < termLen v.en.t.scope →
     rhs.val < termLen v.en.t.scope → (∀ p ∈ ctx.val, p.2.val < termLen v.en.t.scope) →
     native.Verifier.holds v ctx ty lhs rhs = ok (none, w) →
-    TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
-      (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)
+    TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)
 
 end Layered.Check

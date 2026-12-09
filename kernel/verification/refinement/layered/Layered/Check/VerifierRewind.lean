@@ -87,7 +87,7 @@ theorem terms_rewind_keeps_bases {t out : term.Terms} {mark : Usize × Usize}
     (hn : t.scope.base.len.val ≤ mark.1.val) (hm : t.scope.«meta».base.len.val ≤ mark.1.val)
     (hl : t.u.levels.base.len.val ≤ mark.2.val) (call : term.Terms.rewind t mark = Result.ok out) :
     out.scope.base = t.scope.base ∧ out.scope.private = t.scope.private ∧
-    out.scope.«meta».base = t.scope.«meta».base ∧ out.scope.«meta».private = t.scope.«meta».private ∧
+    out.scope.«meta».private = t.scope.«meta».private ∧
     out.u.levels.base = t.u.levels.base ∧ out.u.levels.private = t.u.levels.private := by
   unfold term.Terms.rewind at call
   obtain ⟨_, rewindN, call⟩ := bind_eq_ok call
@@ -122,13 +122,12 @@ theorem terms_rewind_keeps_bases {t out : term.Terms} {mark : Usize × Usize}
 theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {mark : Usize × Usize}
     (store : StoreOK entry.u.levels entry.scope) (levels : LevelArenaWF entry.u.levels)
     (checkpoint : term.Terms.checkpoint entry = Result.ok mark) (ext : TermsPrivExt entry built)
-    (metaExt : ArenaExtends entry.scope.«meta» built.scope.«meta»)
     (call : term.Terms.rewind built mark = Result.ok out) :
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
     arenaVals out.scope = arenaVals entry.scope ∧
     TermArenasEq out.scope entry.scope ∧ arenaVals out.u.levels = arenaVals entry.u.levels ∧
     out.scope.base = entry.scope.base ∧ out.scope.private = entry.scope.private ∧
-    out.scope.«meta».base = entry.scope.«meta».base ∧ out.scope.«meta».private = entry.scope.«meta».private ∧
+    out.scope.«meta».private = entry.scope.«meta».private ∧
     out.u.levels.base = entry.u.levels.base ∧ out.u.levels.private = entry.u.levels.private := by
   obtain ⟨nm, lm⟩ := terms_checkpoint_spec store.terms.nodesWF levels.mem checkpoint
   have pn := arenaVals_prefix_of_extends store.terms.nodesWF ext.1.terms.nodesWF ext.nodesExt

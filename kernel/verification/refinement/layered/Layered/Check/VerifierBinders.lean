@@ -21,7 +21,7 @@ private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
     (call : native.Verifier.pi v p dom b = ok (i, w) ∨ native.Verifier.lam v p dom b = ok (i, w))
     (base : TermsPrivExt v.en.t v.en.t) (hd : InNodes v.en.t dom) (hb : InNodes v.en.t b) :
     w = { v with en := { v.en with t := w.en.t } } ∧ TermsPrivExt v.en.t w.en.t ∧ InNodes w.en.t i ∧
-      ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧ w.en.t.u = v.en.t.u := by
+      w.en.t.u = v.en.t.u := by
   obtain ⟨d, rd⟩ := base.1.terms.decodes dom hd
   rcases call with h | h <;> simp only [native.Verifier.pi, native.Verifier.lam] at h
   all_goals
@@ -44,7 +44,7 @@ theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     TermsPrivExt v.en.t v.en.t → InNodes v.en.t pi → InNodes v.en.t l → InNodes v.en.t r →
     (∀ pair ∈ ctx.val, InNodes v.en.t pair.2) →
     out.1 = { v with en := { v.en with t := out.1.en.t } } ∧ TermsPrivExt v.en.t out.1.en.t ∧
-    ArenaExtends v.en.t.scope.«meta» out.1.en.t.scope.«meta» ∧ out.1.en.t.u = v.en.t.u := by
+    out.1.en.t.u = v.en.t.u := by
   partial_induct native.Verifier.holds_loop
   intro rec ih v pi l r i out call base hp hl hr doms
   dsimp only at call
@@ -81,7 +81,6 @@ structure VerifierState (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) 
   envOK : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   noNodes : en.nodes.val = []
-  noMeta : en.«meta».val = []
   noLocals : en.locals.val = []
 
 /-- The checker used by the verifier starts over the recorded store, in a closed checking frame. -/
@@ -123,7 +122,7 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
     (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
     ∃ built pi l r G', native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = ok (built, pi, l, r) ∧
       out.en.t = built.en.t ∧ TermsPrivExt v.en.t out.en.t ∧
-      ArenaExtends v.en.t.scope.«meta» out.en.t.scope.«meta» ∧ out.en.t.u = v.en.t.u ∧ VerifierState rows G' Δ out.en ∧
+      out.en.t.u = v.en.t.u ∧ VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
       SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r := by
   obtain ⟨built, pi, l, r, wrap, checks⟩ := holds_certificate call

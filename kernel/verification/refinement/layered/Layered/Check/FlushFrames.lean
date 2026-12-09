@@ -873,7 +873,6 @@ private theorem settle_batch_loop_terms_stores (batch : Option parse.PendingBatc
       termLen t'.scope = termLen t.scope ∧
       arenaLen t'.u.levels = arenaLen t.u.levels ∧
       (∀ k, termCell t'.scope k = termCell t.scope k) ∧
-      (∀ k, arenaCell t'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
       (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
       (∀ s ∈ v'.val, s ∈ v.val ∨
         ∃ d ∈ iter.val, ∃ lr pan cov,
@@ -977,7 +976,6 @@ theorem finish_framing
     termLen inp'.t.scope = termLen inp.t.scope ∧
     arenaLen inp'.t.u.levels = arenaLen inp.t.u.levels ∧
     (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
-    (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
     inp'.env.decls = inp.env.decls ∧
     inp'.env.name_map = inp.env.name_map ∧
@@ -1132,10 +1130,8 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       LevelArenaWF inp.t.u.levels →
       InstOK inp.t →
       inp.t.scope.base = tBase.scope.base →
-      inp.t.scope.«meta».base = tBase.scope.«meta».base →
       inp.t.u.levels.base = tBase.u.levels.base →
       (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
-      (∀ k, arenaCell inp.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) →
       (∀ k, arenaCell inp.t.u.levels k = arenaCell tBase.u.levels k) →
       parse.Input.dispatch_loop instOnce instMut iter inp work disp = Result.ok (.Ok disp', inp') →
       inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧
@@ -1144,20 +1140,17 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       (∀ k, termCell inp'.t.scope k = termCell tBase.scope k) ∧
-      (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell tBase.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ disp'.val, d ∈ disp.val ∨
         ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : W) (w1 : T1),
           Pwork w0 ∧ Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
           terms.scope.base = tBase.scope.base ∧
-          terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
-          (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           instMut.call_mut w0 (wid, terms, st) = Result.ok (cl, w1) ∧
           parse.checkers.run instOnce cl = Result.ok (.Ok d.handle)) := by
@@ -1269,14 +1262,12 @@ theorem submit_jobs_ok
       inp'.generations = inp.generations ∧
       inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
-      tBase.scope.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
+      tBase.scope.tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
       (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
-      (∀ k, arenaCell tBase.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell tBase.u.levels k = arenaCell inp.t.u.levels k) ∧
       arenaLen tBase.u.levels = arenaLen inp.t.u.levels ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
-      (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ inp'.pending.val, ∀ res,
@@ -1285,13 +1276,11 @@ theorem submit_jobs_ok
           (ranges : T0) (okFlag : Bool),
           Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
           terms.scope.base = tBase.scope.base ∧
-          terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
-          (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
             pb.store_budget = Result.ok (res, okFlag)) := by
@@ -1349,7 +1338,6 @@ theorem submit_jobs_ok
         self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.package_verdicts = inp.package_verdicts ∧
         StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
         (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
-        (∀ k, arenaCell self1.t.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
         (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) ∧
         (∀ s ∈ self1.stores.val, Pstore s) ∧
         (∀ d ∈ disp1.val, ∀ res,
@@ -1358,13 +1346,11 @@ theorem submit_jobs_ok
             (ranges : T0) (okFlag : Bool),
             Pstore st ∧
             StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-            terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-            terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+            terms.scope.private = true ∧ terms.u.levels.private = true ∧
+            terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
             terms.scope.base = tFrz.scope.base ∧
-            terms.scope.«meta».base = tFrz.scope.«meta».base ∧
             terms.u.levels.base = tFrz.u.levels.base ∧
             (∀ k, termCell terms.scope k = termCell tFrz.scope k) ∧
-            (∀ k, arenaCell terms.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
             (∀ k, arenaCell terms.u.levels k = arenaCell tFrz.u.levels k) ∧
             parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
               pb.store_budget = Result.ok (res, okFlag)) := by

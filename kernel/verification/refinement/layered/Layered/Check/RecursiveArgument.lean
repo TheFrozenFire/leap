@@ -137,9 +137,8 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
       (ck' : check.Checker),
       inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
       ∀ o, r = .Ok o →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      e.val < termLen c.en.t.scope →
-        (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → e.val < termLen c.en.t.scope →
+        (∃ G', QuotePost rows G Δ c.en ck'.en G') ∧
         (GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
         RecOutcome c ck' xs o := by
   partial_induct inductive.recursive_argument_loop
@@ -286,9 +285,8 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {o : Option (U32 × alloc.vec.Vec U32)}
     (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
-    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) (he : e.val < termLen ck.en.t.scope) :
-    (∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
+    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (he : e.val < termLen ck.en.t.scope) :
+    (∃ G', QuotePost rows G Δ ck.en ck'.en G') ∧
       (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
       RecOutcome ck ck' (alloc.vec.Vec.new U32) o := by
   unfold inductive.recursive_argument at h
@@ -347,8 +345,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       (ck' : check.Checker),
       inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
       ∀ o, r = .Ok o →
-      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      e.val < termLen c.en.t.scope →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → e.val < termLen c.en.t.scope →
       ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
       RawScoped c.en.t.scope e F →
       (∃ added, ck'.en.locals.val = c.en.locals.val ++ added) ∧
@@ -518,8 +515,7 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {o : Option (U32 × alloc.vec.Vec U32)}
     (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
-    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
+    {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
     ShapeScope ck' qs raw o := fun hT hra fam xs' hpo => by

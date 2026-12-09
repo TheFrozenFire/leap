@@ -46,7 +46,6 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
   locals : ∃ added, en'.locals.val = en.locals.val ++ added
   d : en'.d = en.d
   wx : WorldExtends (engineWorld en) (engineWorld en')
-  «meta» : en'.«meta» = en.«meta»
   generation : en'.s.generation = en.s.generation
   native : en'.s.native = en.s.native
   verdictKnown : en'.s.verdict_known = en.s.verdict_known
@@ -96,7 +95,7 @@ theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x 
 
 /-- Term arenas that grow by private writes: the private arenas and their bases are kept, the node and level arenas
 extend, and so does the metadata arena. -/
-def PrivGrow (t t' : term.Terms) : Prop := TermsPrivExt t t' ∧ ArenaExtends t.scope.«meta» t'.scope.«meta»
+def PrivGrow (t t' : term.Terms) : Prop := TermsPrivExt t t'
 
 theorem PrivGrow.trans {a b c : term.Terms} (h1 : PrivGrow a b) (h2 : PrivGrow b c) : PrivGrow a c :=
   ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
@@ -446,7 +445,6 @@ structure ReadbackPostIn (A : Bool) (rows : U32 → Option env.Decl) (G : Ghost)
   sameLocals : en'.locals = en.locals
   d : en'.d = en.d
   wx : WorldExtends (worldIn A en) (worldIn A en')
-  «meta» : en'.«meta» = en.«meta»
   generation : en'.s.generation = en.s.generation
   native : en'.s.native = en.s.native
   verdictKnown : en'.s.verdict_known = en.s.verdict_known

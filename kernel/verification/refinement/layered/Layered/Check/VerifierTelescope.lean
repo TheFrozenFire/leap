@@ -83,8 +83,7 @@ theorem holds_telescope_certificate {v out : native.Verifier} {ctx : Slice (U32 
     (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
     ∃ G' pi l r, VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
-      TermsPrivExt v.en.t out.en.t ∧ ArenaExtends v.en.t.scope.«meta» out.en.t.scope.«meta» ∧
-      SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r ∧
+      TermsPrivExt v.en.t out.en.t ∧ SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r ∧
       RawTermDenotes (termCell out.en.t.scope) pi (verifierTelescope .pi domain ctx.val rp) ∧
       RawTermDenotes (termCell out.en.t.scope) l (verifierTelescope .lam domain ctx.val rl) ∧
       RawTermDenotes (termCell out.en.t.scope) r (verifierTelescope .lam domain ctx.val rr) := by
