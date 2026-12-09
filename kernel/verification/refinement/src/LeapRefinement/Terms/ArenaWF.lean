@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Terms.Arena
+public import LeapRefinement.Host.Transfer.PageCache
 
 /-!
 # Arenas in memory or over a mapped prefix
@@ -50,7 +51,56 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode image idx = .ok x) →
       ∃ n, inst.decoded_bytes s = .ok n) :
     FlatBaseOK inst b := by
-  sorry
+  unfold snapshot.thaw.base at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hlay := Leap.Host.Transfer.pages_new_layoutOK inst hp
+  have hfields : p.cache.len = len ∧ p.cache.image = image := by
+    unfold storage.page_cache.Pages.new at hp
+    obtain ⟨c, hc, hp⟩ := bind_eq_ok hp
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at hp
+    cases Result.ok_injective hp
+    unfold storage.page_cache.Cache.new at hc
+    iterate 8 obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨rfl, rfl⟩
+  obtain ⟨hl, him⟩ := hfields
+  unfold storage.Base.from_packed at h
+  cases Result.ok_injective h
+  -- every handle below the length reads its decoded record through the fresh pages
+  have hget : ∀ i : Usize, i.val < len.val →
+      ∃ v, inst.decode image i = .ok v ∧ storage.page_cache.Pages.get inst p i = .ok v := by
+    intro i hi
+    classical
+    have : Nonempty T := ⟨Classical.choose (hdec i hi)⟩
+    let f : Nat → T := fun n =>
+      if hn : ∃ v, ∃ idx : Usize, idx.val = n ∧ inst.decode image idx = .ok v then
+        Classical.choose hn
+      else Classical.ofNonempty
+    have hf : ∀ idx : Usize, idx.val < len.val → inst.decode image idx = .ok (f idx.val) := by
+      intro idx hidx
+      have hex : ∃ v, ∃ idx' : Usize, idx'.val = idx.val ∧ inst.decode image idx' = .ok v := by
+        obtain ⟨v, hv⟩ := hdec idx hidx
+        exact ⟨v, idx, rfl, hv⟩
+      simp only [f, hex, ↓reduceDIte]
+      obtain ⟨idx', hval, hdec'⟩ := Classical.choose_spec hex
+      obtain rfl : idx' = idx := UScalar.eq_of_val_eq hval
+      exact hdec'
+    refine ⟨f i.val, hf i hi, Leap.Host.Transfer.pages_get_of_decode inst hlay (by rw [hl]; exact hi)
+      (hrep i hi) (fun idx _ h2 => by rw [him]; exact hf idx (by rw [hl] at h2; omega))
+      (by rw [him]; exact hbytes)⟩
+  refine ⟨by simp [alloc.vec.Vec.new], fun fl hfl => ?_⟩
+  cases hfl
+  refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
+    fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
+  cases hpg
+  refine ⟨by rw [hl], fun i hi => ?_⟩
+  simp only at hi
+  obtain ⟨v, hv, hpv⟩ := hget i hi
+  refine ⟨v, by rw [him]; exact hv, ?_⟩
+  unfold storage.Base.get storage.Base.get_packed
+  simp [alloc.vec.Vec.new, alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec,
+    core.option.Option.as_ref, core.option.Option.is_none, hpv,
+    show ¬ len.val ≤ i.val by omega, hi]
 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, and whose
 cells past it are empty. -/
