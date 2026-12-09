@@ -5,6 +5,8 @@ import LeapRefinement.Statement.NonVacuous
 import LeapRefinement.Host.Concurrent
 import LeapRefinement.Host.AttemptFinish
 import LeapRefinement.Host.BudgetPoll
+import LeapRefinement.Host.WorkerProgram
+import LeapRefinement.Host.Transfer.Exclusive
 
 /-!
 # Milestone 5 simulation-to-trace bridge (`Layered.Stateful.StepSim`)
@@ -18,19 +20,20 @@ concurrent host layer (`LeapRefinement.Host.Concurrent`) to `Leap.Statement.kern
    so concurrent out-of-return-order `checkpoint` draws on distinct inputs remain sound), drop
    persistence (`input_absent_after_drop`, `meaningAt_frozen_after_drop`), framing across
    `HostFrameBetween`, and `OwnsActiveCheckpoint ↔ inp.transaction = some cp.owner`.
-3. Per-step `StepGraph` simulation for the pure `Call` arms (all 11 `InspectOp`s and both
-   `ViewCallOp`s); the effectful arms are simulated on `σ.replay` in §4.
+3. Per-step `StepGraph` simulation for `newInput` and the 8 pure `Implementation.lift` arms
+   (builders, all 11 `InspectOp`s, both `ViewCallOp`s, memory release); the effectful arms are
+   simulated directly on `σ.replay` in §4.
 4. Concurrent `ExecToConcurrent` bridge decomposed along the three `Host/` seams:
    - Pure arms (`bodyEq_pure_to_sourceEq`);
    - Seam A (`draw` / `Host.CheckpointLog` / `Host.Checkpoint`): `ConcurrentDrawTracking`,
-     `checkpoint_bodyEq_extract_draw`, `concurrent_owner_fresh`, `same_input_owner_strict`,
-     `checkpoint_bodyEq_factors_through_flush`;
-   - Seam B (`declaring` / `pass` / `Host.BudgetPoll`): `engine_arbitrary_budget_sound`,
-     `query_bodyEq_factors_through_flush`, `declare_bodyEq_factors_through_install`;
-   - Seam C (`spawn` / `wait` / `catch` / `Host.AttemptFinish`): `flush_bodyEq_worker_deliveries`,
-     `flush_bodyEq_settle_sim`;
-   - Plus `MarksMatchTranscript` and `checkpoint_token_unique` discharging `Readable.restored`
-     for `execToConcurrent_trace_sim`.
+     `checkpoint_bodyEq_extract_draw`, `concurrent_owner_fresh`, `same_input_owner_strict`;
+   - Seam B (`pass` / `Host.BudgetPoll` / `Host.AttemptFinish`): `budget_beat_ok_no_abort`,
+     `budget_finish_ok`, `declarationChecks_phys_frame`, `declarationChecks_sound`;
+   - Seam C (`spawn` / `wait` / `catch` / `Host.WorkerProgram`): `workerClosure_body_outcome`,
+     `dispatch_bodyEq_worker_entries`, `flush_bodyEq_worker_deliveries`;
+   - Declare bridges (`installCore_deferred_sim`, `declareCore_inductive_to_addTypedReply`) and
+     per-arm `bodyEq_*_sim` corollaries, plus `MarksMatchTranscript` and `checkpoint_token_unique`
+     discharging `Readable.restored` for `execToConcurrent_trace_sim`.
 5. Top-level M5 assembly (`kernel_sound_assembled`) combining `non_vacuous_of_host`,
    `execToConcurrent_trace_sim`, and `kernel_sound_of_trace_sim`.
 -/
@@ -203,8 +206,8 @@ inputs may return concurrent checkpoints out of draw order. -/
 structure HostSim (st : HostState) (k : InputId → Model.K) (g : InputId → RepGhost)
     (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop where
   freshInputs : ∀ iid, st.nextInputId ≤ iid →
-    st.inputs iid = none ∧ st.activeOwnerIds iid = [] ∧ k iid = Model.K.init ∧ tids iid = [] ∧
-    ctr iid = 0
+    st.inputs iid = none ∧ st.activeOwnerIds iid = [] ∧ k iid = Model.K.init ∧
+    (g iid).marks = [] ∧ tids iid = [] ∧ ctr iid = 0
   liveInv : ∀ iid inp, st.inputs iid = some inp →
     if (k iid).failed then RepFailed inp (k iid) (g iid) (ctr iid)
     else Rep inp (k iid) (g iid) (ctr iid)
@@ -229,7 +232,7 @@ theorem repFailed_ctr_mono {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr c
 theorem hostSim_empty :
     HostSim HostState.empty (fun _ => Model.K.init) (fun _ => ⟨fun _ => none, []⟩)
       (fun _ => []) (fun _ => 0#u64) (fun _ => 0) := by
-  refine ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ h => by simp [HostState.empty] at h,
+  refine ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun _ _ h => by simp [HostState.empty] at h,
     fun _ => ⟨Model.inv_init, standardQuots_init⟩,
     ⟨fun _ _ h => absurd h (Nat.not_lt_zero _), fun _ _ h => by simp [HostState.empty] at h,
       fun _ _ h => by simp [HostState.empty] at h, fun _ _ h => by simp [HostState.empty] at h⟩⟩
@@ -245,8 +248,8 @@ theorem hostSim_frame_between {c : Call} {st pre : HostState} {obs : HostObs c}
   obtain ⟨hfresh, hlive, hall, ⟨hinj, hlt, hmatch, hmarks⟩⟩ := hsim
   refine ⟨fun iid hle => ?_, fun iid inp h => ?_, hall, ⟨?_, ?_, ?_, ?_⟩⟩
   · rw [hnext] at hle
-    obtain ⟨h1, h2, h3, h4, h5⟩ := hfresh iid hle
-    refine ⟨?_, ?_, h3, h4, h5⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hfresh iid hle
+    refine ⟨?_, ?_, h3, h4, h5, h6⟩
     · rw [hin, h1]; split <;> rfl
     · rw [hact, h2]; split <;> rfl
   · rw [hin] at h
@@ -411,6 +414,34 @@ structure StepReadable (msPre msPost : InputId → Meaning) (ev : Event) : Prop 
     | .checkpoint iid, .Ok _ => msPost iid = msPre iid
     | _, _ => True
 
+/-- Per-step post-state relation between `(k, g, tids, ownerOf, ctr)` and
+`(k', g', tids', ownerOf', ctr')` for one simulated `CallEvent`. -/
+def StepSimStep (st : HostState) (ev : CallEvent)
+    (msPre msPost : InputId → Meaning)
+    (k : InputId → Model.K) (g : InputId → RepGhost)
+    (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat)
+    (k' : InputId → Model.K) (g' : InputId → RepGhost)
+    (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat) : Prop :=
+  HostSim ev.post k' g' tids' ownerOf' ctr' ∧
+  (∀ iid, ctr iid ≤ ctr' iid) ∧
+  (∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid) ∧
+  (∀ (i : Nat) (iid : InputId),
+    ModelEventSim (fun t => if t ≤ i then msPre else msPost) iid i ⟨ev.call, ev.ret⟩
+      (k iid) (k' iid) (tids iid) (tids' iid)) ∧
+  StepReadable msPre msPost ⟨ev.call, ev.ret⟩ ∧
+  (match ev.call, ev.ret with
+    | .checkpoint iid, .Ok tid =>
+        ∃ m, (g' iid).marks = m :: (g iid).marks ∧
+          m.tokenId = tid ∧ meaningOfInput m.inpC = msPre iid
+    | .rollbackCp iid tid, .Ok () =>
+        ∃ m rest, (g iid).marks = m :: rest ∧ (g' iid).marks = rest ∧
+          m.tokenId = tid ∧ msPost iid = meaningOfInput m.inpC
+    | .commitCp iid _, .Ok () =>
+        ∃ m rest, (g iid).marks = m :: rest ∧ (g' iid).marks = rest
+    | _, _ =>
+        ∀ iid, (g' iid).marks = (g iid).marks) ∧
+  (∀ iid, (⟨ev.call, ev.ret⟩ : Event).input ≠ iid → (g' iid).marks = (g iid).marks)
+
 /-- Uniform post-step witness of one simulated `CallEvent` from `HostSim st k g tids ownerOf ctr`. -/
 def StepSimPost (st : HostState) (ev : CallEvent)
     (msPre msPost : InputId → Meaning)
@@ -418,25 +449,7 @@ def StepSimPost (st : HostState) (ev : CallEvent)
     (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop :=
   ∃ (k' : InputId → Model.K) (g' : InputId → RepGhost)
     (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
-    HostSim ev.post k' g' tids' ownerOf' ctr' ∧
-    (∀ iid, ctr iid ≤ ctr' iid) ∧
-    (∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid) ∧
-    (∀ (i : Nat) (iid : InputId),
-      ModelEventSim (fun t => if t ≤ i then msPre else msPost) iid i ⟨ev.call, ev.ret⟩
-        (k iid) (k' iid) (tids iid) (tids' iid)) ∧
-    StepReadable msPre msPost ⟨ev.call, ev.ret⟩ ∧
-    (match ev.call, ev.ret with
-      | .checkpoint iid, .Ok tid =>
-          ∃ m, (g' iid).marks = m :: (g iid).marks ∧
-            m.tokenId = tid ∧ meaningOfInput m.inpC = msPre iid
-      | .rollbackCp iid _, .Ok () =>
-          ∃ m rest, (g iid).marks = m :: rest ∧ (g' iid).marks = rest ∧
-            msPost iid = meaningOfInput m.inpC
-      | .commitCp iid _, .Ok () =>
-          ∃ m rest, (g iid).marks = m :: rest ∧ (g' iid).marks = rest
-      | _, _ =>
-          ∀ iid, (g' iid).marks = (g iid).marks) ∧
-    (∀ iid, (⟨ev.call, ev.ret⟩ : Event).input ≠ iid → (g' iid).marks = (g iid).marks)
+    StepSimStep st ev msPre msPost k g tids ownerOf ctr k' g' tids' ownerOf' ctr'
 
 /-- Helper computing the freeze-on-drop post-step meaning map from `msPre` and `post`. -/
 noncomputable def stepMeaningPost (msPre : InputId → Meaning) (post : HostState) :
@@ -507,15 +520,17 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
   sorry
 
-/-- Full single-step `StepGraph` simulation assembling all 17 `Call` arms. -/
+/-- Single-step `StepGraph` simulation assembling the 8 pure `Implementation.lift` arms
+(`strName`, `numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`). The
+effectful arms (`newInput`, `declare`, `flush`, `checkpoint`, `commitCp`, `rollbackCp`, queries)
+are simulated directly on `σ.replay` in §4. -/
 theorem stepGraph_sim {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
-    (hown : match ev.call, ev.ret with
-      | .checkpoint iid, .Ok tid =>
-          ∀ cp, ev.post.tokens tid = some cp →
-            ctr iid < cp.owner.val ∧ ∀ oid, oid < st.nextTokenEvent → ownerOf oid ≠ cp.owner
-      | _, _ => True)
+    (hpure : match ev.call with
+      | .strName .. | .numName .. | .level .. | .node ..
+      | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
+      | _ => False)
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
@@ -532,10 +547,7 @@ theorem liftCore_ok {α : Type} {f : Result α} {q rest : Leap.Host.Cursor Leap.
 
 /-- Pure arms: for the 8 `Call` arms whose `armEquation` is `Implementation.lift` (`strName`,
 `numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`), `BodyEq` reduces
-directly to `SourceEq` (and hence `StepGraph` via `stepGraph_iff_retained`). As a seam for the real
-call this is sound only where the lifted source reaches no host-answered primitive: for M2–M5
-(unpacked inputs, where the packed-base `Pages.get` branch is dead), and not for arms that reach
-`Arc.get_mut` (`level`, `node`, `releaseMem`) or for mapped inputs. -/
+directly to `SourceEq` (and hence `StepGraph` via `stepGraph_iff_retained`). -/
 theorem bodyEq_pure_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
     {q : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hpure : match ev.call with
@@ -557,33 +569,69 @@ theorem bodyEq_pure_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
 
 /-- Tracks, for every logical checkpoint owner ID `oid < st.nextTokenEvent` returned before prefix
 index `idx`, the exact log index `drawPos oid < σ.log.length` of its `.returned` `DrawRecord` in
-`σ.log` and the log index `leavePos oid < σ.log.length` of its `leaveABI`. -/
-structure ConcurrentDrawTracking (σ : ConcurrentRuntime) (st : HostState)
+`σ.log`, its enclosing `leaveABI` at `leavePos oid < σ.log.length` (with `projectLeaveReturns`
+rank `< idx`), and its target input `drawInput oid`. -/
+structure ConcurrentDrawTracking (σ : ConcurrentRuntime) (idx : Nat) (st : HostState)
     (ownerOf : Nat → U64) (ctr : InputId → Nat)
     (drawPos : Nat → Nat) (leavePos : Nat → Nat) (drawInput : Nat → InputId) : Prop where
   drawRecord : ∀ oid, oid < st.nextTokenEvent →
-    ∃ r : Leap.Host.DrawRecord σ.p,
+    ∃ (owner : Leap.Host.Occurrence.Activation σ.p) (r : Leap.Host.DrawRecord σ.p)
+      (c : Call) (args : SessionArgs c) (ret : CallReturn c) (out : SessionWriteback c args ret),
       (σ.log.map Leap.Host.Occurrence.Label.drawEvent)[drawPos oid]? = some (some (.returned r)) ∧
+      r.call.parent = owner.ticket ∧
       r.answer = some (UInt64.ofNat (ownerOf oid).val) ∧
+      σ.log[leavePos oid]? = some ⟨owner, .leaveABI c args ret out⟩ ∧
+      Call.targetInput c = some (drawInput oid) ∧
+      (projectLeaveReturns (σ.log.take (leavePos oid))).length < idx ∧
       drawPos oid < leavePos oid
   drawPosInj : ∀ oid₁ oid₂, oid₁ < st.nextTokenEvent → oid₂ < st.nextTokenEvent →
     drawPos oid₁ = drawPos oid₂ → oid₁ = oid₂
   ctrBound : ∀ oid, oid < st.nextTokenEvent →
     (ownerOf oid).val ≤ ctr (drawInput oid)
+  ctrWitness : ∀ iid, ctr iid = 0 ∨
+    ∃ oid, oid < st.nextTokenEvent ∧ drawInput oid = iid ∧ ctr iid = (ownerOf oid).val
   sameInputLeaveOrder : ∀ oid iid, oid < st.nextTokenEvent → drawInput oid = iid →
-    ∃ (evIdx : Nat) (owner : Leap.Host.Occurrence.Activation)
-      (c : Call) (args : List Leap.Host.Value) (ret : CallReturn c) (out : List Leap.Host.Value),
-      evIdx < st.nextTokenEvent ∧
-      σ.log[leavePos oid]? = some ⟨owner, .leaveABI c args ret out⟩ ∧
-      c.input? = some iid ∧
-      ∀ (ePos : Nat) (owner' : Leap.Host.Occurrence.Activation)
-        (c' : Call) (args' : List Leap.Host.Value),
-        σ.log[ePos]? = some ⟨owner', .enterABI c' args'⟩ →
-        c'.input? = some iid → leavePos oid < ePos ∨ ePos < drawPos oid
+    ∀ (ePos : Nat) (owner' : Leap.Host.Occurrence.Activation σ.p)
+      (c' : Call) (args' : SessionArgs c'),
+      σ.log[ePos]? = some ⟨owner', .enterABI c' args'⟩ →
+      Call.targetInput c' = some iid → leavePos oid < ePos ∨ ePos < drawPos oid
+
+/-- Initial `ConcurrentDrawTracking` at `idx = 0`, `HostState.empty` (`nextTokenEvent = 0`). -/
+theorem concurrentDrawTracking_empty (σ : ConcurrentRuntime) :
+    ConcurrentDrawTracking σ 0 HostState.empty (fun _ => 0#u64) (fun _ => 0)
+      (fun _ => 0) (fun _ => 0) (fun _ => 0) :=
+  ⟨fun _ h => absurd h (Nat.not_lt_zero _),
+   fun _ _ h => absurd h (Nat.not_lt_zero _),
+   fun _ h => absurd h (Nat.not_lt_zero _),
+   fun _ => Or.inl rfl,
+   fun _ _ h => absurd h (Nat.not_lt_zero _)⟩
+
+/-- Monotonicity of `ConcurrentDrawTracking` across any non-checkpoint-Ok step that keeps
+`nextTokenEvent`, agrees with `ownerOf` below `nextTokenEvent`, keeps `ctr`, and advances `idx`. -/
+theorem concurrentDrawTracking_mono {σ : ConcurrentRuntime} {idx idx' : Nat}
+    {st st' : HostState} {ownerOf ownerOf' : Nat → U64} {ctr : InputId → Nat}
+    {drawPos leavePos : Nat → Nat} {drawInput : Nat → InputId}
+    (htrack : ConcurrentDrawTracking σ idx st ownerOf ctr drawPos leavePos drawInput)
+    (hidx : idx ≤ idx')
+    (hnte : st'.nextTokenEvent = st.nextTokenEvent)
+    (hown : ∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid) :
+    ConcurrentDrawTracking σ idx' st' ownerOf' ctr drawPos leavePos drawInput := by
+  refine ⟨fun oid h => ?_, fun o₁ o₂ h₁ h₂ => htrack.drawPosInj o₁ o₂ (hnte ▸ h₁) (hnte ▸ h₂),
+    fun oid h => ?_, fun iid => ?_, fun oid iid h => htrack.sameInputLeaveOrder oid iid (hnte ▸ h)⟩
+  · have h₀ : oid < st.nextTokenEvent := hnte ▸ h
+    obtain ⟨owner, r, c, args, ret, out, h1, h2, h3, h4, h5, h6, h7⟩ := htrack.drawRecord oid h₀
+    exact ⟨owner, r, c, args, ret, out, h1, h2, by rw [hown oid h₀]; exact h3, h4, h5,
+      Nat.lt_of_lt_of_le h6 hidx, h7⟩
+  · have h₀ : oid < st.nextTokenEvent := hnte ▸ h
+    rw [hown oid h₀]
+    exact htrack.ctrBound oid h₀
+  · rcases htrack.ctrWitness iid with hz | ⟨oid, hoid, hdi, hcw⟩
+    · exact Or.inl hz
+    · exact Or.inr ⟨oid, hnte.symm ▸ hoid, hdi, by rw [hown oid hoid]; exact hcw⟩
 
 /-- Seam A1: a returned `Ok` `checkpoint` event at index `idx` of `ExecToConcurrent b pref σ`
-contains a `.returned` `DrawRecord` inside its `[enterABI, leaveABI]` span whose `answer` equals
-`some cp.owner`, strictly after every earlier `leaveABI` on the same `iid`. -/
+contains a `.returned` `DrawRecord` inside its `[enterABI, leaveABI]` span whose `parent` is its
+`owner.ticket` and whose `answer` equals `some cp.owner`, with `projectLeaveReturns` rank `idx`. -/
 theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
     {iid : InputId} {tid : TokenId} {cp : parse.transaction.Checkpoint}
@@ -591,20 +639,25 @@ theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
     (hcall : (pref[idx]'hidx).call = .checkpoint iid)
     (hret : (pref[idx]'hidx).ret = (hcall ▸ (.Ok tid : CallReturn (.checkpoint iid))))
     (htok : (pref[idx]'hidx).post.tokens tid = some cp) :
-    ∃ (dPos lPos : Nat) (r : Leap.Host.DrawRecord σ.p),
+    ∃ (dPos lPos : Nat) (owner : Leap.Host.Occurrence.Activation σ.p)
+      (r : Leap.Host.DrawRecord σ.p) (args : SessionArgs (pref[idx]'hidx).call)
+      (out : SessionWriteback (pref[idx]'hidx).call args (pref[idx]'hidx).ret),
       (σ.log.map Leap.Host.Occurrence.Label.drawEvent)[dPos]? = some (some (.returned r)) ∧
+      r.call.parent = owner.ticket ∧
       r.answer = some (UInt64.ofNat cp.owner.val) ∧
+      σ.log[lPos]? = some ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ ∧
+      (projectLeaveReturns (σ.log.take lPos)).length = idx ∧
       dPos < lPos ∧ lPos < σ.log.length := by
   sorry
 
 /-- Seam A2: cross-input owner freshness directly from `BoundaryReplay.draws σ.replay` +
 `DrawReplay.ordered_return_owners_ne` (`Host/CheckpointLog.lean:236`). Works even when concurrent
 checkpoints on distinct inputs return out of draw order. -/
-theorem concurrent_owner_fresh {σ : ConcurrentRuntime} {st : HostState}
+theorem concurrent_owner_fresh {σ : ConcurrentRuntime} {idx : Nat} {st : HostState}
     {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {drawPos leavePos : Nat → Nat} {drawInput : Nat → InputId}
     {dPos : Nat} {r : Leap.Host.DrawRecord σ.p} {owner : U64}
-    (htrack : ConcurrentDrawTracking σ st ownerOf ctr drawPos leavePos drawInput)
+    (htrack : ConcurrentDrawTracking σ idx st ownerOf ctr drawPos leavePos drawInput)
     (hret : (σ.log.map Leap.Host.Occurrence.Label.drawEvent)[dPos]? = some (some (.returned r)))
     (hans : r.answer = some (UInt64.ofNat owner.val))
     (hfresh : ∀ oid, oid < st.nextTokenEvent → drawPos oid ≠ dPos) :
@@ -620,90 +673,142 @@ theorem same_input_owner_strict {b : BuildIdentity} {pref : RustPrefix} {σ : Co
     {drawPos leavePos : Nat → Nat} {drawInput : Nat → InputId}
     {iid : InputId} {tid : TokenId} {cp : parse.transaction.Checkpoint}
     (hconc : ExecToConcurrent b pref σ)
-    (htrack : ConcurrentDrawTracking σ (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
+    (htrack : ConcurrentDrawTracking σ idx (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
     (hcall : (pref[idx]'hidx).call = .checkpoint iid)
     (hret : (pref[idx]'hidx).ret = (hcall ▸ (.Ok tid : CallReturn (.checkpoint iid))))
     (htok : (pref[idx]'hidx).post.tokens tid = some cp) :
     ctr iid < cp.owner.val := by
   sorry
 
-/-! #### Seam B: Arbitrary `Budget` / `PollToken` engine soundness (`Host.BudgetPoll`) -/
+/-! #### Seam B: Polled `Budget` / `DeclarationChecks` soundness (`Host.BudgetPoll`, `Host.AttemptFinish`) -/
 
-/-- Seam B0 (`limits.Budget.beat`): whenever `beat` returns `.Ok ()`, `reached` remains `none`
-and no non-budget state is affected (any `.Ok ()` beat agrees with an unlimited budget). -/
+/-- Seam B0 (`limits.Budget.beat`): a `reached = none` post-state implies `b.reached = none` and
+the beat returned `.Ok ()` (hence `b.reached.isSome → b'.reached.isSome`, though a later beat may
+replace one reached limit with the other). -/
 theorem budget_beat_ok_no_abort {b b' : limits.Budget}
-    (hnone : b.reached = none)
-    (hcall : limits.Budget.beat b = .ok (.Ok (), b')) :
-    b'.reached = none := by
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcall : limits.Budget.beat b = .ok (r, b')) :
+    b'.reached = none → b.reached = none ∧ r = .Ok () := by
   sorry
 
-/-- Seam B1 (`Proof.Core.induct`): any core evaluator call returning `.Ok v` under arbitrary
-`(hb, tok)` returns the identical `(v, after)` (up to `budget`) under an unlimited budget,
-because every `Budget.beat` along the `.Ok` path succeeded without aborting. -/
-theorem core_arbitrary_budget_ok_det {en after : nbe.Engine}
-    {envId : nbe.EnvId} {e : U32} {v : nbe.V}
-    {hb : U64} {tok : limits.CancelToken} {bU : limits.Budget}
-    (hunlim : limits.Budget.unlimited = .ok bU)
-    (hrun : nbe.Engine.eval { en with budget := ⟨hb, tok, none⟩ } envId e = .ok (.Ok v, after)) :
-    ∃ after₀, nbe.Engine.eval { en with budget := bU } envId e = .ok (.Ok v, after₀) ∧
-      after₀.t = after.t ∧ after₀.s = after.s := by
+/-- Seam B1 (`limits.Budget.finish`): accepting verdict `.Ok ()` forces `b.reached = none` and
+`r = .Ok ()` (since a reached limit overrides any `r` in `limits.rs:134`). -/
+theorem budget_finish_ok {b : limits.Budget}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hfin : limits.Budget.finish b r = .ok (.Ok ())) :
+    b.reached = none ∧ r = .Ok () := by
   sorry
 
-/-- Seam B2: replacing `Budget`'s cancel token with any polled `limits.CancelToken` (as supplied by
-`PassSite` in `σ.replay`, `Host/BudgetPoll.lean`) preserves both physical framing and mathematical
-soundness (`Model.Answers` / `Model.Checks`) on every `.Ok` return (via
-`core_arbitrary_budget_ok_det`), while `.Err` (including cancellation/heartbeat exhaustion)
-preserves the physical error core. -/
-theorem engine_arbitrary_budget_sound {env : Kernel.env.Environment} {ctx : synthetic.Context}
-    {d : Kernel.env.Decl} {val : Option U32} {thm : Bool}
-    {en after : nbe.Engine} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {hb : U64} {tok : limits.CancelToken}
-    (hrun : check.check_typed { en with budget := ⟨hb, tok, none⟩ } d val thm = .ok (r, after)) :
-    (r = .Ok () →
-      ∃ after₀, check.check_typed en d val thm = .ok (.Ok (), after₀) ∧
-        TermsPrefix en.t after.t ∧ TermsPrefix en.t after₀.t) ∧
-    (∀ err, r = .Err err → TermsPrefix en.t after.t) := by
+/-- Seam B2 (`Host.Occurrence.DeclarationChecks` physical frame): any completed checking loop
+under arbitrary `PassSite`-supplied `CancelToken`s preserves `TermsPhysOK`, `TermNamesIn`,
+`TermsPrefix`, `StorePhysOK`, and `StorePoolEntryOK`, and yields `ErrorPhysOK` on `.Err`. -/
+theorem declarationChecks_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store} {job : parse.Job}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : Rep s₀ k g ctr)
+    (hjobMem : job ∈ s₀.jobs.val)
+    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (htEq : TermsCellsEq t s₀.t)
+    (hrows : EnvRows ev g.rows) (hen : EnvNamesIn g.rows (arenaLen ev.names))
+    (hkeys : FlushNameKeysOK ev) (hnamesEq : NamesCellsEq ev s₀.env)
+    (hst : StorePhysOK st t.scope ev.names) (hpool : StorePoolEntryOK s₀ g.rows st)
+    (hgen : st.generation = none ∨ st.generation = some job.context.generation)
+    (hctx : ContextNamesIn job.context ev.names)
+    (hjobDecl : DeclNamesIn (arenaLen ev.names) job.decl ∧ job.decl.ty.val < termLen t.scope)
+    (hjobVal : ∀ v, job.value = some v → v.val < termLen t.scope)
+    (hrun : Leap.Host.Occurrence.DeclarationChecks ev job.context job.decl job.value job.theorem
+      job.limits (t, st) q (t', st', r) rest) :
+    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
+    StorePhysOK st' t'.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
+    (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
 
-/-! #### Seam C: Worker-pool delivery & `flushCore` settlement (`Host.AttemptFinish`) -/
-
-/-- Seam C0a (`Host/AttemptFinish.lean` + 2b-8 worker-delivery replay): every settled worker
-outcome delivered to `Handle.wait` inside `flushCore`'s `settle_batch_loop` on `σ.replay` was
-produced by a dispatched `workerEntryCode` activation running on the frozen `(inp.t, batch.env)`
-snapshot created by `dispatch_batch`. -/
-theorem flushCore_dispatched_workers {b : BuildIdentity} {pref : RustPrefix}
-    {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
-    {inp : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hconc : ExecToConcurrent b pref σ)
-    (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
-    {owner : Leap.Host.Occurrence.Activation} {prior inner later : List Leap.Host.Occurrence.Label}
-    {args out : List Leap.Host.Value}
-    (hlog : σ.log = prior ++ ⟨owner, .enterABI (pref[idx]'hidx).call args⟩ ::
-      (inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later)) :
-    ∀ (t : term.Terms) (ev : env.Environment) (jobs : Slice parse.Job) (order : Slice Usize)
-      (st st' : nbe.Store) (r : core.result.Result Unit (Usize × error_ast.Error error.Diagnostic))
-      (largeRel panicked : Bool) (covered : alloc.vec.Vec (Usize × Usize)),
-      TermsPhysOK t → TermNamesIn t ev.names → TermsCellsEq t inp.t →
-      EnvRows ev g.rows → ev.names = inp.env.names → StorePhysOK st t.scope ev.names →
-      (∃ (R : Type) (inst : parse.Ranges R) (ranges : R) (sb : Usize × Usize) (clean : Bool),
-        parse.worker_entry inst t ev st jobs order ranges sb =
-          .ok ((r, st', largeRel, panicked, covered), clean)) →
-      StorePhysOK st' t.scope ev.names ∧
-      CoveredJobsChecked t ev jobs order covered.val ∧
-      (∀ errIdx err, r = .Err (errIdx, err) → ErrorPhysOK err ev.names) := by
+/-- Seam B3 (`Host.Occurrence.DeclarationChecks` soundness): an `.Ok ()` completion of
+`DeclarationChecks` under arbitrary `PassSite`-supplied `CancelToken`s discharges `Model.Checks`
+via `budget_finish_ok` and `Flush.check_typed_sound` (which is parametric over `en.budget`). -/
+theorem declarationChecks_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
+    {j idx : Nat} {job : parse.Job} {e : Model.Entry}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hj : s.jobs.val[j]? = some job)
+    (hidx : (deferredIndices k.entries)[j]? = some idx)
+    (he : k.entries[idx]? = some e)
+    (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s.t)
+    (hsnapE : EnvRows ev g.rows ∧ NamesCellsEq ev s.env ∧ FlushNameKeysOK ev)
+    (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope ev.names)
+    (hgen : st.generation = none ∨ st.generation = some job.context.generation)
+    (hrun : Leap.Host.Occurrence.DeclarationChecks ev job.context job.decl job.value job.theorem
+      job.limits (t, st) q (t', st', .Ok ()) rest) :
+    Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
 
-/-- Seam C0b: combines `flushCore_dispatched_workers` (C0a), `Host/Transfer/Exclusive` (for
-`Arc.get_mut`), `Seam B` (`engine_arbitrary_budget_sound`), `Flush.dispatch_batch_phys_frame`,
+/-! #### Seam C: Worker-pool delivery & `flushCore` settlement (`Host.WorkerProgram`) -/
+
+/-- Cursor contract for `.catchWorker_parse_worker_entry_{0,1}` replies: every `.Ok` catch reply
+in `q` comes from an actual execution of `sharedWorkerCallback` / `cursorWorkerCallback` on an
+inner cursor satisfying `CursorContractsOK`. -/
+def WorkerCatchRepliesOK (q : Leap.Host.Cursor Leap.Host.Generated.signature) : Prop :=
+  ∀ r ∈ q,
+    match r with
+    | ⟨.catchWorker_parse_worker_entry_0, arg, (.Ok out, p'), _⟩ =>
+        ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
+          (Leap.Host.Generated.sharedWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+            .ok ((out, p'), [])
+    | ⟨.catchWorker_parse_worker_entry_1, arg, (.Ok out, p'), _⟩ =>
+        ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
+          (Leap.Host.Generated.cursorWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+            .ok ((out, p'), [])
+    | _ => True
+
+/-- Seam C0a (`Host/WorkerProgram.lean` + Seam B): any completed `workerEntryCode` closure
+(`runClosureProgram_0` or `runClosureProgram_1`) dispatched for `batch` under `CursorContractsOK`
+and `WorkerCatchRepliesOK` delivers a `WorkerOutcomeOK s₀ g.rows batch` outcome. -/
+theorem workerClosure_body_outcome {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {batch : parse.Batch} {capture : Leap.Host.WorkerClosure}
+    {outcome : Leap.Host.WorkerValue} {clean : Bool}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : Rep s₀ k g ctr) (hinv : Model.Inv k)
+    (hjobsSub : ∀ j ∈ batch.jobs.val, j ∈ s₀.jobs.val)
+    (hrows : EnvRows batch.env g.rows) (hen : EnvNamesIn g.rows (arenaLen batch.env.names))
+    (hkeys : FlushNameKeysOK batch.env) (hnamesEq : NamesCellsEq batch.env s₀.env)
+    (hjobs : ∀ j ∈ batch.jobs.val, ContextNamesIn j.context batch.env.names ∧
+      DeclNamesIn (arenaLen batch.env.names) j.decl ∧
+      j.decl.ty.val < termLen s₀.t.scope ∧
+      ∀ v, j.value = some v → v.val < termLen s₀.t.scope)
+    (hcap : match capture with
+      | .cursor c =>
+          TermsPhysOK c.1 ∧ TermNamesIn c.1 batch.env.names ∧ TermsCellsEq c.1 s₀.t ∧
+          c.2.1 = batch.env ∧
+          StorePhysOK c.2.2.1 c.1.scope batch.env.names ∧ StorePoolEntryOK s₀ g.rows c.2.2.1 ∧
+          c.2.2.2.1 = batch.jobs ∧ c.2.2.2.2.1 = batch.order
+      | .shared c =>
+          TermsPhysOK c.1 ∧ TermNamesIn c.1 batch.env.names ∧ TermsCellsEq c.1 s₀.t ∧
+          c.2.1 = batch.env ∧
+          StorePhysOK c.2.2.1 c.1.scope batch.env.names ∧ StorePoolEntryOK s₀ g.rows c.2.2.1 ∧
+          c.2.2.2.1 = batch.jobs ∧ c.2.2.2.2.1 = batch.order)
+    (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hcatch : WorkerCatchRepliesOK q)
+    (hrun : (match capture with
+      | .cursor c => (Leap.Host.Generated.runClosureProgram_0 c ()).implementation.core q
+      | .shared c => (Leap.Host.Generated.runClosureProgram_1 c ()).implementation.core q) =
+        .ok ((outcome, clean), rest)) :
+    WorkerOutcomeOK s₀ g.rows batch outcome := by
+  sorry
+
+/-- Seam C0b: combines `workerClosure_body_outcome` (C0a), `Seam B`, `Flush.dispatch_batch_phys_frame`,
 `Flush.settle_batch_sound`, and `Flush.clique_complete_sound` to discharge `k.FlushOK` and exact
 arena preservation on `.Ok ()` for `flushCore` directly at `Body` level. -/
 theorem dispatch_bodyEq_worker_entries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
     {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result Unit KernelError}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hconc : ExecToConcurrent b pref σ)
     (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
-    (hbody : ∃ owner prior inner later args out,
+    (hbody : ∃ (owner : Leap.Host.Occurrence.Activation σ.p)
+      (prior inner later : List (Leap.Host.Occurrence.Label sessionABI σ.p))
+      (args : SessionArgs (pref[idx]'hidx).call)
+      (out : SessionWriteback (pref[idx]'hidx).call args (pref[idx]'hidx).ret),
       σ.log = prior ++ ⟨owner, .enterABI (pref[idx]'hidx).call args⟩ ::
         (inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later) ∧
       (Leap.Host.Generated.flushCore inp).core (Leap.Host.Occurrence.cursorFor owner inner) =
@@ -717,10 +822,13 @@ and `Rep` / `RepFailed`. -/
 theorem flush_bodyEq_worker_deliveries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
     {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result Unit KernelError}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hconc : ExecToConcurrent b pref σ)
     (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
-    (hbody : ∃ owner prior inner later args out,
+    (hbody : ∃ (owner : Leap.Host.Occurrence.Activation σ.p)
+      (prior inner later : List (Leap.Host.Occurrence.Label sessionABI σ.p))
+      (args : SessionArgs (pref[idx]'hidx).call)
+      (out : SessionWriteback (pref[idx]'hidx).call args (pref[idx]'hidx).ret),
       σ.log = prior ++ ⟨owner, .enterABI (pref[idx]'hidx).call args⟩ ::
         (inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later) ∧
       (Leap.Host.Generated.flushCore inp).core (Leap.Host.Occurrence.cursorFor owner inner) =
@@ -733,10 +841,60 @@ theorem flush_bodyEq_worker_deliveries {b : BuildIdentity} {pref : RustPrefix}
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed inp' k' g' ctr) := by
   sorry
 
-/-! #### Effectful `BodyEq` core-lifting corollaries (assembled from Seams A, B, C) -/
+/-! #### Declare cursor bridges and effectful `BodyEq` core-lifting corollaries -/
 
-/-- Concurrent core-lifting lemma for `newInput` (`inputNewCore` on `σ.replay` via
-`Host.Transfer.Exclusive.inputNewBody_transfer` under `ArcGetMutIsModel`). -/
+/-- Body-level deferred `install` simulation (`Host.Generated.installProgram`): replaces the opaque
+`limits.Limits.declaring` call with the cursor-supplied `Limits` value (which `RepJobs` leaves
+unconstrained), establishing the same post-state as `Declare.install_deferred_sim`. -/
+theorem installCore_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool}
+    {d : Model.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hden : DenotesInstallInput s rawRow val isThm d)
+    (hfp : fp = true → isThm = true)
+    (hnotImm : ¬ Model.Immediate d)
+    (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hcall : (Leap.Host.Generated.installProgram s rawRow val isThm fp).implementation.core q =
+      .ok ((r, s'), rest)) :
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ sp rs g',
+        sp ⊆ Model.spelledNames ∧
+        Model.RowsOf k.entries d rs ∧
+        Rep s' { k with entries := k.entries ++ [⟨d, rs, false, sp⟩] } g' ctr) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
+  sorry
+
+/-- Layered-side bridge from `Host.Generated.declareCore` on `.Inductive block` to the 11-function
+`save_decls` reply chain (`Inductive.declareReply`): under `InputUnpacked inp` (so mapped-page
+`Pages.get` / `OnceLock` / `Mutex` paths are dead), witnesses `reply` at the single environment
+where `save_decls` runs (and `deviceReply` elsewhere), avoiding any `ArcGetMutIsModel` premise. -/
+theorem declareCore_inductive_to_declareReply {inp inp' : parse.Input}
+    {block : declaration.InductiveBlock}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hunpacked : InputUnpacked inp)
+    (hcore : (Leap.Host.Generated.declareCore inp (.Inductive block)).core q = .ok ((r, inp'), rest))
+    (hq : Leap.Host.Transfer.CursorContractsOK q) :
+    ∃ reply : env.Environment → DeclMapReply,
+      (∀ ev, ArcReplyOK ev.decls (reply ev)) ∧
+      declareReply reply inp (.Inductive block) = .ok (r, inp') := by
+  sorry
+
+/-- Combined post-step witness of one simulated `CallEvent` together with updated
+`ConcurrentDrawTracking` at `idx + 1` for the inductive trace step. -/
+def StepSimTrackPost (σ : ConcurrentRuntime) (idx : Nat) (st : HostState) (ev : CallEvent)
+    (msPre msPost : InputId → Meaning)
+    (k : InputId → Model.K) (g : InputId → RepGhost)
+    (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop :=
+  ∃ (k' : InputId → Model.K) (g' : InputId → RepGhost)
+    (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat)
+    (drawPos' leavePos' : Nat → Nat) (drawInput' : Nat → InputId),
+    StepSimStep st ev msPre msPost k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+    ConcurrentDrawTracking σ (idx + 1) ev.post ownerOf' ctr' drawPos' leavePos' drawInput'
+
+/-- Concurrent core-lifting lemma for `newInput` (`inputNewCore` on `σ.replay`). -/
 theorem bodyEq_newInput_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -751,8 +909,10 @@ theorem bodyEq_newInput_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concur
       k g tids ownerOf ctr := by
   sorry
 
-/-- Concurrent core-lifting lemma for `declare` (`declareCore` on `σ.replay` via Seams B & C,
-`Host.Transfer.Chains.declare_body_sim`, and `Host.Transfer.EnvBranches`). -/
+/-- Concurrent core-lifting lemma for `declare` (`declareCore` on `σ.replay`, combining
+`installCore_deferred_sim`, `declareCore_inductive_to_declareReply`, `Inductive.declare_body_sim`,
+and `Declare.{identical_redeclaration_sound,install_immediate_sim,mutual_definition_block_sim,
+quotient_declare_sim}`). -/
 theorem bodyEq_declare_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -782,7 +942,8 @@ theorem bodyEq_flush_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concurren
       k g tids ownerOf ctr := by
   sorry
 
-/-- Concurrent core-lifting lemma for `checkpoint` (`checkpointCore` on `σ.replay` via Seams A & C). -/
+/-- Concurrent core-lifting lemma for `checkpoint` (`checkpointCore` on `σ.replay` via Seams A & C),
+extending `ConcurrentDrawTracking` to `idx + 1`. -/
 theorem bodyEq_checkpoint_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -792,10 +953,10 @@ theorem bodyEq_checkpoint_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Conc
     (hconc : ExecToConcurrent b pref σ)
     (hcall : (pref[idx]'hidx).call = .checkpoint iid)
     (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
-    (htrack : ConcurrentDrawTracking σ (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
+    (htrack : ConcurrentDrawTracking σ idx (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
     (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
     let ev := pref[idx]'hidx
-    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+    StepSimTrackPost σ idx (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
       k g tids ownerOf ctr := by
   sorry
 
@@ -830,7 +991,7 @@ theorem bodyEq_rollback_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concur
   sorry
 
 /-- Concurrent core-lifting lemma for the three query arms (`whnfCore`, `inferCore`, `defEqCore`
-on `σ.replay` via Seams B & C). -/
+on `σ.replay` via Seam C). -/
 theorem bodyEq_query_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -848,7 +1009,7 @@ theorem bodyEq_query_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concurren
 
 /-- Full single-step concurrent simulation at index `idx < pref.length` of `ExecToConcurrent b pref σ`:
 dispatches pure arms via `ExecToConcurrent.to_bodyEq` + `bodyEq_pure_to_sourceEq` + `stepGraph_sim`
-and effectful arms via Seams A–C above. -/
+and effectful arms via Seams A–C above, carrying `ConcurrentDrawTracking` forward to `idx + 1`. -/
 theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -856,10 +1017,10 @@ theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : 
     {drawPos leavePos : Nat → Nat} {drawInput : Nat → InputId}
     (hconc : ExecToConcurrent b pref σ)
     (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
-    (htrack : ConcurrentDrawTracking σ (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
+    (htrack : ConcurrentDrawTracking σ idx (endState (pref.take idx)) ownerOf ctr drawPos leavePos drawInput)
     (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
     let ev := pref[idx]'hidx
-    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+    StepSimTrackPost σ idx (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
       k g tids ownerOf ctr := by
   sorry
 

@@ -165,8 +165,8 @@ private theorem slice_index_eq_list {α : Type} {sl : Slice α} {xs : List α} {
   have h1 := slice_index_val_eq (hsl.symm ▸ hlt) h
   subst hsl; exact h1
 
-private theorem result_map_some_spec {r0 : core.result.Result nbe.V nbe.Failure}
-    {r1 : core.result.Result (Option nbe.V) nbe.Failure}
+private theorem result_map_some_spec {r0 : core.result.Result nbe.V nbe.Fail}
+    {r1 : core.result.Result (Option nbe.V) nbe.Fail}
     (h : core.result.Result.map
       (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption nbe.V) r0 () = ok r1) :
     (∀ e, r0 = .Err e → r1 = .Err e) ∧ (∀ v, r0 = .Ok v → r1 = .Ok (some v)) := by
@@ -189,7 +189,7 @@ private theorem result_map_some_spec {r0 : core.result.Result nbe.V nbe.Failure}
 
 @[reducible] private def IotaStepPost (W : World) (G G' : Ghost) (Δ : Ctx) (en' : nbe.Engine)
     (n : U32) (us : List Lvl) (args : List CVal) (vs : List nbe.V)
-    (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
+    (r : core.result.Result (Option nbe.V) nbe.Fail) : Prop :=
   match r with
   | .Err f => FailureIn W G' Δ en' f
   | .Ok none => True
@@ -212,7 +212,7 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     {cus : List Lvl} {rule : env.Rule} {cparent : U32} {cparams fields : Usize}
     {m0 m1 m2 m3 : CVal} {σ₀ : CEnv} {rhsV : nbe.V} {rhs : CVal}
     {major_index : Usize}
-    {r : core.result.Result (Option nbe.V) nbe.Failure}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
     (hp08 : EnginePost W G Δ en en8 G8)
     (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
     (hspH8 : SpineHandles (EngineRd en8) sp vs)
@@ -366,7 +366,7 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
   | Err e =>
     have hr4Eq : r4 = .Err e := hmap.1 e rfl
     subst hr4Eq
-    exact ⟨G9, hp09, (by receipt)⟩
+    exact ⟨G9, hp09, hamPost⟩
   | Ok outV =>
     have hr4Eq : r4 = .Ok (some outV) := hmap.2 outV rfl
     subst hr4Eq
@@ -405,19 +405,24 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
   have hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args := by
     obtain ⟨vs', hvs', hfor'⟩ := SpineHandles.of_reads hspR
     exact (SpineHandles.functional hspH hvs') ▸ hfor'
-  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  simp only [hvw, bind_ok] at h
-  obtain ⟨rDecl, hrDecl, h⟩ := bind_eq_ok h
+  obtain ⟨⟨rDecl, en1⟩, hrDecl, h⟩ := bind_eq_ok h
+  obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
   cases rDecl with
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    exact ⟨G, hpD, (by receipt)⟩
   | Ok dRec =>
-    dsimp only at h
+    obtain ⟨hen1, hget⟩ := hokD dRec rfl
+    subst en1
+    obtain ⟨vw, hvw⟩ : ∃ vw, nbe.Engine.view en = ok vw := ⟨_, rfl⟩
+    have hvd : nbe.View.decl vw n = ok (some dRec) := by
+      unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hget
+    dsimp only [uncurry] at h
     cases hkind : dRec.kind with
     | Recursor params indices motives minors rules k induct =>
       rw [hkind] at h
-      obtain ⟨di, hdi, hdiParams, _, hdiKind, _, _⟩ := hinv.world.decl vw n dRec hvw hrDecl
+      simp only [hvw, bind_ok] at h
+      obtain ⟨di, hdi, hdiParams, _, hdiKind, _, _⟩ := hinv.world.decl vw n dRec hvw hvd
       rw [hkind] at hdiKind
       obtain ⟨slLvls, hslLvls, h⟩ := bind_eq_ok h
       have hforLvls := view_levels_spec hvw hlvls hslLvls
@@ -705,7 +710,6 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                   have hp04 := hp03.trans hp4
                   -- Step 5: inspect `major3 = Neutral (Const c clevels Constructor) csp`
                   obtain ⟨vw4, hvw4, h⟩ := bind_eq_ok h
-                  simp only [hvw4, bind_ok] at h
                   obtain ⟨v5, hv5, h⟩ := bind_eq_ok h
                   obtain ⟨_, _, _, hsv5⟩ := view_val_spec hvw4 hv5
                   cases v5 with
@@ -733,47 +737,55 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                               exact ⟨G4, hp04, trivial⟩
                             | some rule =>
                               have hFind : rules.val.find? (·.ctor == c) = some rule := hFindEq.symm
-                              obtain ⟨rCtor, hrCtor, h⟩ := bind_eq_ok h
+                              obtain ⟨⟨rCtor, en6⟩, hrCtor, h⟩ := bind_eq_ok h
+                              obtain ⟨hpC, hokC⟩ := hp4.inv.of_decl hrCtor
                               cases rCtor with
                               | Err e =>
                                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                exact ⟨G4, hp04, (by receipt)⟩
+                                exact ⟨G4, hp04.trans hpC, (by receipt)⟩
                               | Ok dCtor =>
-                                dsimp only at h
+                                obtain ⟨hen6, hgetC⟩ := hokC dCtor rfl
+                                subst en6
+                                have hrCtorV : nbe.View.decl vw4 c = ok (some dCtor) := by
+                                  unfold nbe.View.decl; rw [(view_spec hvw4).2.2.2.2.1]; exact hgetC
+                                dsimp only [uncurry] at h
                                 cases hckind : dCtor.kind with
                                 | Constructor cparent cparams fields =>
                                   rw [hckind] at h
-                                  obtain ⟨cd, hcd, _, _, hcdKind, _, _⟩ := hp4.inv.world.decl vw4 c dCtor hvw4 hrCtor
+                                  obtain ⟨cd, hcd, _, _, hcdKind, _, _⟩ := hp4.inv.world.decl vw4 c dCtor hvw4 hrCtorV
                                   rw [hckind] at hcdKind
                                   obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
                                   have hs6Post :
                                       (∀ res1 enX, s6 = .inr (res1, enX) →
                                         res1 = .Ok none ∧ enX = self4) ∧
-                                      (s6 = .inl () → stringMajor = true → cparams.val = 0) := by
+                                      (∀ e6, s6 = .inl e6 → e6 = self4 ∧ (stringMajor = true → cparams.val = 0)) := by
                                     cases stringMajor with
                                     | false =>
                                       simp only [Bool.false_eq_true, ↓reduceIte] at hs6
                                       cases Result.ok_injective hs6
-                                      exact ⟨(fun _ _ hc => by cases hc), fun _ hc => by cases hc⟩
+                                      exact ⟨(fun _ _ hc => by cases hc), fun _ hc => by cases hc; exact ⟨rfl, fun hc' => by cases hc'⟩⟩
                                     | true =>
                                       simp only [↓reduceIte] at hs6
                                       by_cases hne0 : (cparams != 0#usize) = true
                                       · rw [ite_eq_left hne0] at hs6
                                         cases Result.ok_injective hs6
                                         exact ⟨(fun _ _ hc => by cases hc; exact ⟨rfl, rfl⟩),
-                                          fun hc => by cases hc⟩
+                                          fun _ hc => by cases hc⟩
                                       · rw [ite_eq_right hne0] at hs6
                                         cases Result.ok_injective hs6
                                         have hc0 : cparams.val = 0 := by simpa [bne_iff_ne] using hne0
-                                        exact ⟨(fun _ _ hc => by cases hc), fun _ _ => hc0⟩
+                                        exact ⟨(fun _ _ hc => by cases hc), fun _ hc => by cases hc; exact ⟨rfl, fun _ => hc0⟩⟩
                                   cases s6 with
                                   | inr p2 =>
                                     rcases p2 with ⟨r0, en0⟩
                                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                                     obtain ⟨rfl, rfl⟩ := hs6Post.1 r0 en0 rfl
                                     exact ⟨G4, hp04, trivial⟩
-                                  | inl _ =>
-                                    have hStrZero : stringMajor = true → cparams.val = 0 := hs6Post.2 rfl
+                                  | inl e6 =>
+                                    obtain ⟨he6, hStrZero⟩ := hs6Post.2 e6 rfl
+                                    subst e6
+                                    dsimp only at h
+                                    simp only [hvw4, bind_ok] at h
                                     by_cases hneF : (fields != rule.nfields) = true
                                     · rw [ite_eq_left hneF] at h
                                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1041,9 +1053,12 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                                         exact ⟨(fun _ _ hc => by cases hc),
                                                           fun _ hc => by cases hc; exact ⟨G8, hp48, hinhEv rfl⟩⟩
                                                       | false =>
-                                                        obtain ⟨fErr, _, hs7⟩ := bind_eq_ok hs7
+                                                        obtain ⟨⟨fErr, en9⟩, hfE, hs7⟩ := bind_eq_ok hs7
                                                         cases Result.ok_injective hs7
-                                                        exact ⟨(fun _ _ hc => by cases hc; exact ⟨G8, hp48, .inr ⟨fErr, rfl, by receipt⟩⟩),
+                                                        exact ⟨(fun _ _ hc => by
+                                                            cases hc
+                                                            exact ⟨G8, hp48.trans (EnginePost.of_fail_str hp48.inv hfE),
+                                                              .inr ⟨fErr, rfl, FailureIn.of_plain (fail_str_plain hfE)⟩⟩),
                                                           (fun _ hc => by cases hc)⟩
                                         cases s7 with
                                         | inr p2 =>
@@ -1658,9 +1673,10 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                           have hp02 := hp1.trans hp2
                           cases inhabits with
                           | false =>
-                            obtain ⟨_, _, h⟩ := bind_eq_ok h
+                            obtain ⟨⟨_, en3⟩, hf3, h⟩ := bind_eq_ok h
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            exact ⟨G2, hp02, (by receipt)⟩
+                            exact ⟨G2, hp02.trans (EnginePost.of_fail_str hp02.inv hf3),
+                              FailureIn.of_plain (fail_str_plain hf3)⟩
                           | true =>
                             have hCheckEv := hQuotCheckEv rfl
                             obtain ⟨vw3, hvw3, h⟩ := bind_eq_ok h

@@ -226,7 +226,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       (hinv.cache.keyEnv.mono_same hx hg
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-        (by dsimp only [en']; rw [heq]))
+        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq]))
       (by dsimp only [en']; rw [heq])
       (hinv.cache.substIds.mono hx (fun _ _ hk => by dsimp only [en'] at hk; rw [heq] at hk; exact hk))
   have hLocalHead' : LocalHeadOK G' (EngineRd en') := by
@@ -425,14 +425,14 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
-    by dsimp only [en']; rw [heq]⟩,
+    by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq]⟩,
     hGlNew, hReadV, hClV, hGv⟩
   exact
     { world := hinv.world.of_same_static
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
-        (by dsimp only [en']; rw [heq])
+        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
       levels := by dsimp only [en']; rw [heq]; exact hinv.levels
       clearable := hcl'
       localEvalClearable := by dsimp only [en']; rw [heq]; exact hinv.localEvalClearable
@@ -466,19 +466,13 @@ theorem make_local_step {W : World} {fs : Proof.Core.Functions}
   obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
   have hget := slice_get_usize_eq ho
   rw [cast_u32_usize_val] at hget
-  obtain ⟨r0, hr0, hcall⟩ := bind_eq_ok hcall
   cases o with
   | none =>
-    unfold core.option.Option.ok_or_else at hr0
-    obtain ⟨e, _, hr0⟩ := bind_eq_ok hr0
-    cases Result.ok_injective hr0
-    obtain ⟨e1, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨f, en1⟩, hf, hcall⟩ := bind_eq_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    exact ⟨G, EnginePost.of_fail_str hinv hf, FailureIn.of_plain (fail_str_plain hf)⟩
   | some p =>
     obtain ⟨ty, value⟩ := p
-    unfold core.option.Option.ok_or_else at hr0
-    cases Result.ok_injective hr0
     have hslot : en.locals.val[i.val]? = some (ty, value) := by
       simpa [alloc.vec.Vec.deref, Slice.from_val] using hget.symm
     obtain ⟨o1, ho1, hcall⟩ := bind_eq_ok hcall
