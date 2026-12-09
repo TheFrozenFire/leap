@@ -478,7 +478,7 @@ fn visit<C: Core, S: ShareState>(
         local.insert(addr, (e_owned.clone(), form.clone()));
     }
     if handle && !form.borrow().same(term) {
-        rt.host.hs.set_alpha_shared(term.erase(), form.clone());
+        rt.host.hs.set_alpha_shared(e_owned.erase(), form.clone());
     }
     Ok(Ok((form, state)))
 }
@@ -523,21 +523,21 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     fn save[C: Core](rt: H<C>) for lean_rt::overrides::SymAlphaShareCommonSymSaveredArg => (e, r, state) -> Obj<ShareResult<lean::AlphaShareState>> {
-        let (value, state) = lean::AlphaShareState::save(rt, state, e, r)?;
+        let (value, state) = lean::AlphaShareState::save(rt, state, e, r, None)?;
         Ok(Obj::<ShareResult<_>>::ok(value, state))
     }
 }
 
 lean_rt::prim! {
     fn save_incremental[C: Core](rt: H<C>) for lean_rt::overrides::SymAlphaShareCommonSymSaveIncredArg => (e, state) -> Obj<ShareResult<AlphaSet>> {
-        let (value, state) = AlphaSet::save(rt, state, e.clone(), e)?;
+        let (value, state) = AlphaSet::save(rt, state, e.clone(), e, None)?;
         Ok(Obj::<ShareResult<_>>::ok(value, state))
     }
 }
 
 lean_rt::prim! {
     fn save_incremental_full[C: Core](rt: H<C>) for lean_rt::overrides::SymAlphaShareCommonSymSaveInc => (e, _ctx, state) -> Obj<ShareResult<AlphaSet>> {
-        let (value, state) = AlphaSet::save(rt, state, e.clone(), e)?;
+        let (value, state) = AlphaSet::save(rt, state, e.clone(), e, None)?;
         Ok(Obj::<ShareResult<_>>::ok(value, state))
     }
 }

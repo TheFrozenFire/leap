@@ -1191,7 +1191,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     fn grind_quick_entry[C: Core](rt: H<C>) for lean_rt::overrides::GrindIsProofOrDecidableQuick => (e, mctx, ms, cctx, cs, w) -> Io<lean::QuickResult> {
-        grind_quick(rt, e.borrow(), MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
+        grind_quick_in(rt, e.borrow(), MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs }, &mut None)
     }
 }
 
