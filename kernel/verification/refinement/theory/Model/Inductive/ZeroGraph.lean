@@ -117,4 +117,372 @@ def matchedHead (gp : GroupPartition P.rows syn.registry) (g : Fin gp.ngroups) {
       if ∃ hτ : τ < n, (famAux ⟨τ, hτ⟩).val = a' then some (.priv a') else none
   | _, _ => none
 
+/-! ### N5′: a recursive exit to an auxiliary mentions it in the field's domain -/
+
+section ExitMentions
+
+variable {Hd : Type}
+
+/-- `e` contains the head `h` as a constant or a projection owner. -/
+def OpenTermH.MentionsHd (h : Hd) : OpenTermH Hd → Prop
+  | .const hd _ => hd = h
+  | .proj o _ s => o = h ∨ s.MentionsHd h
+  | .app f a => f.MentionsHd h ∨ a.MentionsHd h
+  | .lam t b | .pi t b => t.MentionsHd h ∨ b.MentionsHd h
+  | .letE t v b => t.MentionsHd h ∨ v.MentionsHd h ∨ b.MentionsHd h
+  | _ => False
+
+theorem OpenTermH.mentionsHd_mapVars {h : Hd} {onB onF : Nat → Nat → OpenTermH Hd} :
+    ∀ (e : OpenTermH Hd) (d : Nat), (e.mapVars onB onF d).MentionsHd h →
+      e.MentionsHd h ∨ (∃ d' i, (onB d' i).MentionsHd h) ∨ (∃ d' x, (onF d' x).MentionsHd h)
+  | .bound i, d, hm => Or.inr (Or.inl ⟨d, i, hm⟩)
+  | .free x, d, hm => Or.inr (Or.inr ⟨d, x, hm⟩)
+  | .sort _, _, hm => hm.elim
+  | .const _ _, _, hm => Or.inl hm
+  | .natLit _, _, hm => hm.elim
+  | .strLit _, _, hm => hm.elim
+  | .app f a, d, hm => by
+    rcases hm with hm | hm
+    · rcases OpenTermH.mentionsHd_mapVars f d hm with h1 | h1
+      · exact Or.inl (Or.inl h1)
+      · exact Or.inr h1
+    · rcases OpenTermH.mentionsHd_mapVars a d hm with h1 | h1
+      · exact Or.inl (Or.inr h1)
+      · exact Or.inr h1
+  | .lam t b, d, hm | .pi t b, d, hm => by
+    rcases hm with hm | hm
+    · rcases OpenTermH.mentionsHd_mapVars t d hm with h1 | h1
+      · exact Or.inl (Or.inl h1)
+      · exact Or.inr h1
+    · rcases OpenTermH.mentionsHd_mapVars b (d + 1) hm with h1 | h1
+      · exact Or.inl (Or.inr h1)
+      · exact Or.inr h1
+  | .letE t v b, d, hm => by
+    rcases hm with hm | hm | hm
+    · rcases OpenTermH.mentionsHd_mapVars t d hm with h1 | h1
+      · exact Or.inl (Or.inl h1)
+      · exact Or.inr h1
+    · rcases OpenTermH.mentionsHd_mapVars v d hm with h1 | h1
+      · exact Or.inl (Or.inr (Or.inl h1))
+      · exact Or.inr h1
+    · rcases OpenTermH.mentionsHd_mapVars b (d + 1) hm with h1 | h1
+      · exact Or.inl (Or.inr (Or.inr h1))
+      · exact Or.inr h1
+  | .proj o i s, d, hm => by
+    rcases hm with hm | hm
+    · exact Or.inl (Or.inl hm)
+    · rcases OpenTermH.mentionsHd_mapVars s d hm with h1 | h1
+      · exact Or.inl (Or.inr h1)
+      · exact Or.inr h1
+
+theorem OpenTermH.mentionsHd_shift {h : Hd} {v : OpenTermH Hd} {n : Nat}
+    (hm : (v.shift n).MentionsHd h) : v.MentionsHd h := by
+  rcases OpenTermH.mentionsHd_mapVars v 0 hm with h1 | ⟨_, _, h1⟩ | ⟨_, _, h1⟩
+  · exact h1
+  · exact h1.elim
+  · exact h1.elim
+
+theorem OpenTermH.mentionsHd_substOne {h : Hd} {body v : OpenTermH Hd} {d : Nat}
+    (hm : (body.substOne v d).MentionsHd h) : body.MentionsHd h ∨ v.MentionsHd h := by
+  rcases OpenTermH.mentionsHd_mapVars body d hm with h1 | ⟨d', i, h1⟩ | ⟨_, _, h1⟩
+  · exact Or.inl h1
+  · right
+    split at h1
+    · exact h1.elim
+    · split at h1
+      · exact OpenTermH.mentionsHd_shift h1
+      · exact h1.elim
+  · exact h1.elim
+
+theorem OpenTermH.mentionsHd_abstractAt {h : Hd} {e : OpenTermH Hd} {x d : Nat}
+    (hm : e.MentionsHd h) : (e.abstractAt x d).MentionsHd h := by
+  induction e generalizing d with
+  | bound _ | free _ | sort _ | natLit _ | strLit _ => exact hm.elim
+  | const _ _ => exact hm
+  | app f a ihf iha => rcases hm with hm | hm; exacts [Or.inl (ihf hm), Or.inr (iha hm)]
+  | lam t b iht ihb => rcases hm with hm | hm; exacts [Or.inl (iht hm), Or.inr (ihb hm)]
+  | pi t b iht ihb => rcases hm with hm | hm; exacts [Or.inl (iht hm), Or.inr (ihb hm)]
+  | letE t v b iht ihv ihb =>
+    rcases hm with hm | hm | hm
+    exacts [Or.inl (iht hm), Or.inr (Or.inl (ihv hm)), Or.inr (Or.inr (ihb hm))]
+  | proj o i s ihs => rcases hm with hm | hm; exacts [Or.inl hm, Or.inr (ihs hm)]
+
+theorem OpenTermH.mentionsHd_apps {h : Hd} :
+    ∀ (xs : List (OpenTermH Hd)) (f : OpenTermH Hd), (f.apps xs).MentionsHd h →
+      f.MentionsHd h ∨ ∃ x ∈ xs, x.MentionsHd h
+  | [], f, hm => Or.inl hm
+  | x :: xs, f, hm => by
+    rcases OpenTermH.mentionsHd_apps xs (.app f x) hm with (h1 | h1) | ⟨y, hy, h1⟩
+    · exact Or.inl h1
+    · exact Or.inr ⟨x, by simp, h1⟩
+    · exact Or.inr ⟨y, by simp [hy], h1⟩
+
+theorem OpenTermH.apps_spine : ∀ (e : OpenTermH Hd), e = e.spine.1.apps e.spine.2
+  | .app f a => by
+    have ih := OpenTermH.apps_spine f
+    simp only [OpenTermH.spine, OpenTermH.apps, List.foldl_append, List.foldl_cons, List.foldl_nil]
+    exact congrArg (OpenTermH.app · a) ih
+  | .bound _ | .free _ | .sort _ | .const _ _ | .lam _ _ | .pi _ _ | .letE _ _ _ | .proj _ _ _
+  | .natLit _ | .strLit _ => rfl
+
+theorem OpenTermH.mentionsHd_apps_of {h : Hd} :
+    ∀ (xs : List (OpenTermH Hd)) (f : OpenTermH Hd),
+      (f.MentionsHd h ∨ ∃ x ∈ xs, x.MentionsHd h) → (f.apps xs).MentionsHd h
+  | [], f, hm => by
+    rcases hm with hm | ⟨x, hx, _⟩
+    · exact hm
+    · cases hx
+  | x :: xs, f, hm => by
+    apply OpenTermH.mentionsHd_apps_of xs (.app f x)
+    rcases hm with hm | ⟨y, hy, hm⟩
+    · exact Or.inl (Or.inl hm)
+    · rcases List.mem_cons.mp hy with rfl | hy
+      · exact Or.inl (Or.inr hm)
+      · exact Or.inr ⟨y, hy, hm⟩
+
+theorem OpenTermH.mentionsHd_of_spine {h : Hd} {e : OpenTermH Hd}
+    (hm : e.spine.1.MentionsHd h ∨ ∃ x ∈ e.spine.2, x.MentionsHd h) : e.MentionsHd h := by
+  rw [OpenTermH.apps_spine e]
+  exact OpenTermH.mentionsHd_apps_of _ _ hm
+
+theorem OpenTermH.mentionsHd_of_lvlMapEq {h : Hd} {e e' : OpenTermH Hd}
+    (hl : OpenTermH.LvlMapEq e e') (hm : e'.MentionsHd h) : e.MentionsHd h := by
+  induction hl with
+  | bound | free | sort _ | natLit | strLit => exact hm
+  | const _ => exact hm
+  | app _ _ ihf iha => rcases hm with hm | hm; exacts [Or.inl (ihf hm), Or.inr (iha hm)]
+  | lam _ _ iht ihb => rcases hm with hm | hm; exacts [Or.inl (iht hm), Or.inr (ihb hm)]
+  | pi _ _ iht ihb => rcases hm with hm | hm; exacts [Or.inl (iht hm), Or.inr (ihb hm)]
+  | letE _ _ _ iht ihv ihb =>
+    rcases hm with hm | hm | hm
+    exacts [Or.inl (iht hm), Or.inr (Or.inl (ihv hm)), Or.inr (Or.inr (ihb hm))]
+  | proj _ ihs => rcases hm with hm | hm; exacts [Or.inl hm, Or.inr (ihs hm)]
+
+theorem OpenTermH.mentionsHd_substLevels {h : Hd} {ps : List Name} {us : List ULevel} :
+    ∀ {e : OpenTermH Hd}, (e.substLevels ps us).MentionsHd h → e.MentionsHd h
+  | .bound _, hm | .free _, hm | .sort _, hm | .natLit _, hm | .strLit _, hm => hm.elim
+  | .const _ _, hm => hm
+  | .app f a, hm => by
+    rcases hm with hm | hm
+    exacts [Or.inl (OpenTermH.mentionsHd_substLevels hm), Or.inr (OpenTermH.mentionsHd_substLevels hm)]
+  | .lam t b, hm | .pi t b, hm => by
+    rcases hm with hm | hm
+    exacts [Or.inl (OpenTermH.mentionsHd_substLevels hm), Or.inr (OpenTermH.mentionsHd_substLevels hm)]
+  | .letE t v b, hm => by
+    rcases hm with hm | hm | hm
+    exacts [Or.inl (OpenTermH.mentionsHd_substLevels hm),
+      Or.inr (Or.inl (OpenTermH.mentionsHd_substLevels hm)),
+      Or.inr (Or.inr (OpenTermH.mentionsHd_substLevels hm))]
+  | .proj o i s, hm => by
+    rcases hm with hm | hm
+    exacts [Or.inl hm, Or.inr (OpenTermH.mentionsHd_substLevels hm)]
+
+theorem Term.toOpen_not_mentions_priv (a : Nat) :
+    ∀ (t : Term), ¬ t.toOpen.MentionsHd (.priv a)
+  | .bound _, hm | .free _, hm | .sort _, hm | .natLit _, hm | .strLit _, hm => hm
+  | .const _ _, hm => by cases hm
+  | .app f x, hm => by
+    rcases hm with hm | hm
+    exacts [Term.toOpen_not_mentions_priv a f hm, Term.toOpen_not_mentions_priv a x hm]
+  | .lam t b, hm | .pi t b, hm => by
+    rcases hm with hm | hm
+    exacts [Term.toOpen_not_mentions_priv a t hm, Term.toOpen_not_mentions_priv a b hm]
+  | .letE t v b, hm => by
+    rcases hm with hm | hm | hm
+    exacts [Term.toOpen_not_mentions_priv a t hm, Term.toOpen_not_mentions_priv a v hm,
+      Term.toOpen_not_mentions_priv a b hm]
+  | .proj o i s, hm => by
+    rcases hm with hm | hm
+    · cases hm
+    · exact Term.toOpen_not_mentions_priv a s hm
+
+/-- A private head at the end of a field walk was already in the walked term. -/
+theorem mentions_priv_of_fieldWalk {rows₀ : List Row} {Avoid Indep : OpenTerm → Prop}
+    {unary binary : List Name} {x z : OpenTerm} {bs : List OpenBinderT} (a : Nat)
+    (hw : FieldWalkT rows₀ Avoid Indep unary binary x bs z)
+    (hz : z.MentionsHd (.priv a)) : x.MentionsHd (.priv a) := by
+  induction hw with
+  | done => exact hz
+  | expose hexp _ ih =>
+    rename_i x y _ _
+    have hy := ih hz
+    rcases hexp with ⟨A, b, v, rest, hsp, rfl⟩ | ⟨A, v, b, rest, hsp, rfl⟩ |
+        ⟨n, us, rest, r, v, hdef, V', hsp, _, _, _, _, _, _, hlv, rfl⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · rcases OpenTermH.mentionsHd_substOne h1 with h2 | h2
+        · exact Or.inl (Or.inr h2)
+        · exact Or.inr ⟨v, by simp, h2⟩
+      · exact Or.inr ⟨y, by simp [hy], h1⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · rcases OpenTermH.mentionsHd_substOne h1 with h2 | h2
+        · exact Or.inl (Or.inr (Or.inr h2))
+        · exact Or.inl (Or.inr (Or.inl h2))
+      · exact Or.inr ⟨y, hy, h1⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · exact absurd (OpenTermH.mentionsHd_substLevels (OpenTermH.mentionsHd_of_lvlMapEq hlv h1))
+          (Term.toOpen_not_mentions_priv a v)
+      · exact Or.inr ⟨y, hy, h1⟩
+  | peel _ _ _ _ ih =>
+    rcases OpenTermH.mentionsHd_substOne (ih hz) with h1 | h1
+    · exact Or.inr h1
+    · exact h1.elim
+
+/-- The `k`-th leading `Π` domain of an open tree. -/
+def OpenTermH.piDomAt : OpenTermH Hd → Nat → Option (OpenTermH Hd)
+  | .pi d _, 0 => some d
+  | .pi _ b, k + 1 => OpenTermH.piDomAt b k
+  | _, _ => none
+
+theorem OpenTermH.piDomAt_abstractAt (x : Nat) :
+    ∀ (k : Nat) (e : OpenTermH Hd) (d : Nat),
+      (e.abstractAt x d).piDomAt k = (e.piDomAt k).map (·.abstractAt x (d + k))
+  | 0, .pi A B, d => rfl
+  | k + 1, .pi A B, d => by
+    rw [OpenTermH.abstractAt_pi]
+    simp only [OpenTermH.piDomAt]
+    rw [OpenTermH.piDomAt_abstractAt x k B (d + 1)]
+    congr 2; funext y; congr 1; omega
+  | _, .bound _, _ | _, .sort _, _ | _, .const _ _, _ | _, .app _ _, _ | _, .lam _ _, _
+  | _, .letE _ _ _, _ | _, .proj _ _ _, _ | _, .natLit _, _ | _, .strLit _, _ => by
+    cases ‹Nat› <;> rfl
+  | k, .free y, d => by
+    simp only [OpenTermH.abstractAt_free]
+    split <;> cases k <;> rfl
+
+/-- A head mentioned in a binder's domain is mentioned in that domain of the `Π` telescope. -/
+theorem OpenTermH.piDomAt_bindRaw_mentions {h : Hd} :
+    ∀ (bs : List (OpenBinderH Hd)) (body : OpenTermH Hd) (k : Nat) (hk : k < bs.length),
+      (bs[k]'hk).2.MentionsHd h →
+      ∃ D, (OpenTermH.bindRaw false bs body).piDomAt k = some D ∧ D.MentionsHd h
+  | [], _, _, hk, _ => absurd hk (Nat.not_lt_zero _)
+  | (x, A) :: bs, body, 0, _, hm => ⟨A, rfl, hm⟩
+  | (x, A) :: bs, body, k + 1, hk, hm => by
+    obtain ⟨D, hD, hDm⟩ := OpenTermH.piDomAt_bindRaw_mentions bs body k (by simpa using hk) hm
+    refine ⟨D.abstractAt x (0 + k), ?_, OpenTermH.mentionsHd_abstractAt hDm⟩
+    change ((OpenTermH.bindRaw false bs body).abstractAt x 0).piDomAt k = _
+    rw [OpenTermH.piDomAt_abstractAt, hD]
+    rfl
+
+end ExitMentions
+
+section ExitMentionsDExpr
+
+theorem toClosedDExpr_mentions {h : SessionHead} :
+    ∀ {e : OpenTerm} {r : DExpr SessionHead}, OpenTerm.toClosedDExpr e = some r →
+      e.MentionsHd h → r.Mentions (fun hd => hd = h) (fun _ _ => False)
+  | .const _ _, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, Option.some.injEq] at he; subst he; exact hm
+  | .app f a, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rf, hf, ra, ha, rfl⟩ := he
+    rcases hm with hm | hm
+    exacts [Or.inl (toClosedDExpr_mentions hf hm), Or.inr (toClosedDExpr_mentions ha hm)]
+  | .lam t b, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rt, ht, rb, hb, rfl⟩ := he
+    rcases hm with hm | hm
+    exacts [Or.inl (toClosedDExpr_mentions ht hm), Or.inr (toClosedDExpr_mentions hb hm)]
+  | .pi t b, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rt, ht, rb, hb, rfl⟩ := he
+    rcases hm with hm | hm
+    exacts [Or.inl (toClosedDExpr_mentions ht hm), Or.inr (toClosedDExpr_mentions hb hm)]
+  | .letE t v b, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rt, ht, rv, hv, rb, hb, rfl⟩ := he
+    rcases hm with hm | hm | hm
+    exacts [Or.inl (toClosedDExpr_mentions ht hm), Or.inr (Or.inl (toClosedDExpr_mentions hv hm)),
+      Or.inr (Or.inr (toClosedDExpr_mentions hb hm))]
+  | .proj o i s, r, he, hm => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rs, hs, rfl⟩ := he
+    rcases hm with hm | hm
+    exacts [Or.inl hm, Or.inr (toClosedDExpr_mentions hs hm)]
+  | .bound _, _, _, hm | .free _, _, _, hm | .sort _, _, _, hm | .natLit _, _, _, hm
+  | .strLit _, _, _, hm => hm.elim
+
+theorem toClosedDExpr_piDomAt :
+    ∀ (k : Nat) {e : OpenTerm} {r : DExpr SessionHead} {D : OpenTerm},
+      OpenTerm.toClosedDExpr e = some r → e.piDomAt k = some D →
+      ∃ D', DExpr.piDomainAt r k = some D' ∧ OpenTerm.toClosedDExpr D = some D'
+  | k, .pi t b, r, D, he, hD => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rt, ht, rb, hb, rfl⟩ := he
+    cases k with
+    | zero =>
+      simp only [OpenTermH.piDomAt, Option.some.injEq] at hD; subst hD
+      exact ⟨rt, rfl, ht⟩
+    | succ k => exact toClosedDExpr_piDomAt k hb hD
+  | k, .bound _, _, _, _, hD | k, .free _, _, _, _, hD | k, .sort _, _, _, _, hD
+  | k, .const _ _, _, _, _, hD | k, .app _ _, _, _, _, hD | k, .lam _ _, _, _, _, hD
+  | k, .letE _ _ _, _, _, _, hD | k, .proj _ _ _, _, _, _, hD | k, .natLit _, _, _, _, hD
+  | k, .strLit _, _, _, _, hD => by cases k <;> simp [OpenTermH.piDomAt] at hD
+
+theorem DExpr.piDomainAt_peelPis :
+    ∀ (n : Nat) {r body : DExpr SessionHead} (k : Nat), DExpr.peelPis n r = some body →
+      DExpr.piDomainAt r (n + k) = DExpr.piDomainAt body k
+  | 0, r, body, k, h => by simp only [DExpr.peelPis, Option.some.injEq] at h; subst h; simp
+  | n + 1, .pi d b, body, k, h => by
+    simp only [DExpr.peelPis] at h
+    rw [show n + 1 + k = (n + k) + 1 by omega]
+    exact DExpr.piDomainAt_peelPis n k h
+  | n + 1, .bound _, _, _, h | n + 1, .sort _, _, _, h | n + 1, .const _ _, _, _, h
+  | n + 1, .app _ _, _, _, h | n + 1, .lam _ _, _, _, h | n + 1, .letE _ _ _, _, _, h
+  | n + 1, .proj _ _ _, _, _, h | n + 1, .natLit _, _, _, h | n + 1, .strLit _, _, _, h => by
+    simp [DExpr.peelPis] at h
+
+variable {P b syn bev} in
+/-- N5′: a recursive exit to an auxiliary mentions it in that field's domain of the expanded
+constructor. -/
+theorem exit_mentions_priv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    {a : Fin syn.registry.length}
+    {c : Fin (ctorsOfT syn.outss (Fin.natAdd b.types.length a : Fin (memberCountT b syn.registry)).val)}
+    {g : Fin (syn.fields (Fin.natAdd b.types.length a) c).length}
+    {a' : Fin syn.registry.length} {idx : List OpenTerm}
+    (h : syn.exits (Fin.natAdd b.types.length a) c g = .recursive (.inr a') idx) :
+    ∃ ct dom, (syn.outss[b.types.length + a.val]?.bind (·[c.val]?)) = some ct ∧
+      DExpr.piDomainAt ct g.val = some dom ∧
+      dom.Mentions (fun hd => hd = .priv a'.val) (fun _ _ => False) := by
+  let j : Fin (memberCountT b syn.registry) := Fin.natAdd b.types.length a
+  have hwalk := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j c g
+  obtain ⟨hfw, hexit, _, _⟩ := hwalk
+  rw [h] at hexit
+  obtain ⟨hd, hmem, hsp, _, _⟩ := hexit
+  have hhd : hd = .priv a'.val := by
+    have hnlt : ¬ b.types.length + a'.val < b.types.length := by omega
+    simp only [memberHeadT, hnlt, ↓reduceDIte, Nat.add_sub_cancel_left, a'.isLt, ↓reduceIte,
+      Option.some.injEq] at hmem
+    exact hmem.symm
+  have hz : (syn.tails j c g).MentionsHd (SessionHead.priv a'.val) := by
+    apply OpenTermH.mentionsHd_of_spine
+    rw [hsp, hhd]
+    exact Or.inl rfl
+  have hfield := mentions_priv_of_fieldWalk a'.val hfw hz
+  obtain ⟨hpm, hroot, _, _, _, _, _, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j c
+  have hne : syn.registry ≠ [] := List.ne_nil_of_length_pos (Nat.lt_of_le_of_lt (Nat.zero_le _) a.isLt)
+  obtain ⟨r, body, hr, hpeel, hbody⟩ := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j c).2 hne
+  have hPlen : (syn.ctorParams j c).length = b.params := by
+    have := congrArg List.length hpm
+    simp only [List.length_map] at this
+    rw [this]; exact hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hbs : (syn.ctorParams j c ++ syn.fields j c)[b.params + g.val]'(by
+      simp only [List.length_append, hPlen]; exact Nat.add_lt_add_left g.isLt _) = (syn.fields j c)[g] := by
+    rw [List.getElem_append_right (by omega)]
+    simp [hPlen]
+  obtain ⟨D, hD, hDm⟩ := OpenTermH.piDomAt_bindRaw_mentions (syn.ctorParams j c ++ syn.fields j c)
+    (syn.ret j c) (b.params + g.val) (by simp only [List.length_append, hPlen]; exact Nat.add_lt_add_left g.isLt _)
+    (by rw [hbs]; exact hfield)
+  rw [OpenTermH.bindRaw_append, ← hroot] at hD
+  obtain ⟨D', hD', hDD'⟩ := toClosedDExpr_piDomAt _ hr hD
+  rw [DExpr.piDomainAt_peelPis _ _ hpeel] at hD'
+  exact ⟨body, D', hbody, hD', toClosedDExpr_mentions hDD' hDm⟩
+
+end ExitMentionsDExpr
+
 end Model
