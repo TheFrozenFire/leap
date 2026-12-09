@@ -496,7 +496,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
             inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
               (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) →
             inp2.env = input3.env →
-            ArenaExtends input.t.scope.nodes inp2.t.scope.nodes →
+            TermArenasExtend input.t.scope inp2.t.scope →
             ArenaExtends input.t.u.levels inp2.t.u.levels →
             ArenaExtends input.env.names inp2.env.names →
             StoreOK inp2.t.u.levels inp2.t.scope → LevelArenaWF inp2.t.u.levels → InstOK inp2.t →
@@ -547,7 +547,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = ctx2 ∧ ck3.en.known = ctx2.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
                 (ctx2 = ctx1 → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) →
                 LevelArenaWF ck3.en.t.u.levels →
-                ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes →
+                TermArenasExtend ck1.en.t.scope ck3.en.t.scope →
                 ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels →
                 Δ3.params = i0.d.params.val → Δ3.unsafe_ = i0.d.unsafe_ → Δ3.partial_ = false →
                 List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -558,7 +558,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 Inv (engineWorld ck5.en) G5 Δ5 ck5.en →
                 (ctx3 = ctx2 → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) →
                 LevelArenaWF ck5.en.t.u.levels →
-                ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes →
+                TermArenasExtend ck3.en.t.scope ck5.en.t.scope →
                 ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels →
                 Δ5.params = i0.d.params.val → Δ5.unsafe_ = i0.d.unsafe_ → Δ5.partial_ = false →
                 (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -636,7 +636,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta →
                       StoreOK out.t.u.levels out.t.scope → LevelArenaWF out.t.u.levels → InstOK out.t →
                       NameTablesOK out.env →
-                      ArenaExtends out4.t.scope.nodes out.t.scope.nodes → ArenaExtends out4.t.u.levels out.t.u.levels →
+                      TermArenasExtend out4.t.scope out.t.scope → ArenaExtends out4.t.u.levels out.t.u.levels →
                       out.env.names = out4.env.names → out.checks = out4.checks →
                       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) →
                       HolderOK out.t out.env out.checks.verdict_known out.checks.native →
@@ -665,8 +665,8 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                         c ∉ omittedNames decls.val recs.val) →
                   DepClosed out →
                   (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) →
-                  ArenaExtends input.t.scope.nodes out4.t.scope.nodes → ArenaExtends input.t.u.levels out4.t.u.levels →
-                  ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
+                  TermArenasExtend input.t.scope out4.t.scope → ArenaExtends input.t.u.levels out4.t.u.levels →
+                  TermArenasExtend ck5.en.t.scope out4.t.scope → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
                   (∀ d ∈ decls.val, rows d.name = none) →
                   (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
                   (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) →

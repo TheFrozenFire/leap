@@ -48,7 +48,7 @@ private theorem NodeBelow.back {a b : verified_arena.Arena expr_ast.Node} {root 
 /-- Diagnostic readback can append nodes between attempts. Every declaration root already
 decodes before the append, so the appended nodes introduce no new literal or constant dependency. -/
 theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : EnvOK t ev ctx rows)
-    (growth : ArenaExtends t.scope.nodes t'.scope.nodes) : DeclsClosed t' ev where
+    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev where
   partialShape := closed.partialShape
   blockMeta := closed.blockMeta
   consts := by

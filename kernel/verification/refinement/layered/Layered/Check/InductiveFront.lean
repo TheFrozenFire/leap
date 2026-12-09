@@ -47,12 +47,12 @@ theorem inductive_generate_inner_of_front
     (base3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
     (hnt3 : NameTablesOK input3.env) (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
     (hlw3 : LevelArenaWF input3.t.u.levels)
-    (hxN3 : ArenaExtends input.t.scope.nodes input3.t.scope.nodes)
+    (hxN3 : TermArenasExtend input.t.scope input3.t.scope)
     (hxL3 : ArenaExtends input.t.u.levels input3.t.u.levels)
     (hgen : inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4))
     (hinp2 : inp2 = { input3 with t := inp2.t, checks := inp2.checks })
-    (hxN2 : ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes)
+    (hxN2 : TermArenasExtend input3.t.scope inp2.t.scope)
     (hxL2 : ArenaExtends input3.t.u.levels inp2.t.u.levels)
     (hok2 : StoreOK inp2.t.u.levels inp2.t.scope) (hlw2 : LevelArenaWF inp2.t.u.levels) (hinst2 : InstOK inp2.t)
     (holder2 : HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native)
@@ -64,8 +64,8 @@ theorem inductive_generate_inner_of_front
     (hTail : ∀ (ds : List env.Decl) (ck5 : check.Checker) (names : alloc.vec.Vec U32),
       StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels → InstOK out4.t →
       res.val < arenaLen out4.t.u.levels →
-      ArenaExtends input.t.scope.nodes out4.t.scope.nodes → ArenaExtends input.t.u.levels out4.t.u.levels →
-      ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
+      TermArenasExtend input.t.scope out4.t.scope → ArenaExtends input.t.u.levels out4.t.u.levels →
+      TermArenasExtend ck5.en.t.scope out4.t.scope → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
       ArenaExtends input.env.names out4.env.names → NameTablesOK out4.env →
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE →
       (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) →
@@ -172,7 +172,7 @@ theorem inductive_generate_inner_of_front
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
-      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+      TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -183,7 +183,7 @@ theorem inductive_generate_inner_of_front
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
       (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
-      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+      TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -213,9 +213,9 @@ theorem inductive_generate_inner_of_front
         recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
       StoreOK out4.t.u.levels out4.t.scope ∧ LevelArenaWF out4.t.u.levels ∧ InstOK out4.t ∧
       res.val < arenaLen out4.t.u.levels ∧
-      ArenaExtends inp2.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
-      ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
-      ArenaExtends ck8.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend inp2.t.scope out4.t.scope ∧ ArenaExtends inp2.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend ck5.en.t.scope out4.t.scope ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend ck8.en.t.scope out4.t.scope ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
       ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
       ArenaExtends inp2.env.names out4.env.names ∧ NameTablesOK out4.env ∧
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new inp2.env synthetic.Context.LIVE ∧
@@ -274,7 +274,7 @@ theorem inductive_generate_inner_of_front
               m).isSome) ∧
       NameTablesOK ck3.en.env ∧
       WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) ∧
-      ArenaExtends inp2.t.scope.nodes ck1.en.t.scope.nodes ∧
+      TermArenasExtend inp2.t.scope ck1.en.t.scope ∧
       TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs ∧
       SpellingAgrees p1.taken p1.ctx ∧ SpellingAgrees p2.taken p2.ctx ∧
       SpellingAgrees p3.taken p3.ctx ∧ SpellingAgrees p4.taken p4.ctx := by
@@ -441,7 +441,7 @@ theorem inductive_generate_inner_of_front
     rw [vec_deref_val]
     exact hlvC1.imp fun _ _ h => (((hxL13.trans hxL35).trans hxL5O) _ _ h)
   -- the tail
-  have hxN0O : ArenaExtends input.t.scope.nodes out4.t.scope.nodes := (hxN3.trans hxN2).trans hxNO
+  have hxN0O : TermArenasExtend input.t.scope out4.t.scope := (hxN3.trans hxN2).trans hxNO
   have hxL0O : ArenaExtends input.t.u.levels out4.t.u.levels := (hxL3.trans hxL2).trans hxLO
   have hnm0O : ArenaExtends input.env.names out4.env.names := by
     have h := hnmO; rw [he2] at h; exact hxNm3.trans h

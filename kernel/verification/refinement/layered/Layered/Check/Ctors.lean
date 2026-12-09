@@ -386,9 +386,9 @@ theorem ctor_step_ok
             nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
             RawTermDenotes (termCell cA.en.t.scope) a ra ∧
             cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
-            ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
+            TermArenasExtend ck.en.t.scope cA.en.t.scope ∧ q.1.val = cB.en.locals.val.length ∧
             (∃ added, cA.en.locals.val = ck.en.locals.val ++ added) ∧
-            ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+            TermArenasExtend cB.en.t.scope ck'.en.t.scope ∧
             ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
             (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
             ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
@@ -769,9 +769,9 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
       nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
       RawTermDenotes (termCell cA.en.t.scope) a ra ∧
       cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
-      ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
+      TermArenasExtend ck.en.t.scope cA.en.t.scope ∧ q.1.val = cB.en.locals.val.length ∧
       (∃ added, cA.en.locals.val = ck.en.locals.val ++ added) ∧
-      ArenaExtends cB.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      TermArenasExtend cB.en.t.scope ck'.en.t.scope ∧
       ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
       (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
       ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
@@ -790,7 +790,7 @@ theorem CtorArg.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck ck' ck'' 
     {rf rf' : alloc.vec.Vec U32} {shapes shapes' : alloc.vec.Vec (Option (U32 × Usize))}
     (h : CtorArg rows W T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' shapes shapes')
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends ck'.en.t.scope.nodes ck''.en.t.scope.nodes)
+    (hn : TermArenasExtend ck'.en.t.scope ck''.en.t.scope)
     (hl : ArenaExtends ck'.en.t.u.levels ck''.en.t.u.levels)
     (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added) :
     CtorArg rows W' T' Δ ck ck'' np ps ul f inds lvls count ra a x q qs rf rf' shapes shapes' := by
@@ -1043,7 +1043,7 @@ theorem ctor_tele_loop_ok :
             · exact List.mem_append_left _ (hov ▸ hrfv y h1)
             · exact List.mem_append_right _ (List.mem_singleton_self _))
           hgI1 vs rest ckF nextF k0 k1 k2 k3 rfl
-      have hxF : ArenaExtends self.en.t.scope.nodes ckF.en.t.scope.nodes := hqS.xN.trans (hq1.xN.trans hqR.xN)
+      have hxF : TermArenasExtend self.en.t.scope ckF.en.t.scope := hqS.xN.trans (hq1.xN.trans hqR.xN)
       have hstep : CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls (qs, rf, shapes) a x
           (qs ++ [q], rf', shapes') :=
         ⟨{ self with en := { self.en with t := t } }, q, ra, d, rfl,
@@ -1091,7 +1091,7 @@ theorem CtorStep.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ckF ckF' : 
     {lvls : Slice U32} {s s' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))}
     {a x : U32} (h : CtorStep rows W T Δ ckF np ps ul f inds lvls s a x s')
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends ckF.en.t.scope.nodes ckF'.en.t.scope.nodes)
+    (hn : TermArenasExtend ckF.en.t.scope ckF'.en.t.scope)
     (hl : ArenaExtends ckF.en.t.u.levels ckF'.en.t.u.levels)
     (hloc : ∃ added, ckF'.en.locals.val = ckF.en.locals.val ++ added)
     (he : ckF'.en.env = ckF.en.env) (hc : ckF'.en.context = ckF.en.context) :
@@ -1156,7 +1156,7 @@ theorem CtorCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck0 ck' ck'
     {fields : inductive.Fields} {shapes : alloc.vec.Vec (Option (U32 × Usize))}
     (h : CtorCert rows W T Δ ck0 ck' c inds params levels ul fields shapes)
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends ck'.en.t.scope.nodes ck''.en.t.scope.nodes)
+    (hn : TermArenasExtend ck'.en.t.scope ck''.en.t.scope)
     (hl : ArenaExtends ck'.en.t.u.levels ck''.en.t.u.levels)
     (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added)
     (he : ck''.en.env = ck'.en.env) (hc : ck''.en.context = ck'.en.context) :

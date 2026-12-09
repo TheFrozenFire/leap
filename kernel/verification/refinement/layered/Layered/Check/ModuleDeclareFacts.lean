@@ -1500,7 +1500,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
   | Ok former =>
   have hEqRow : ∃ eqi, env.Environment.get input.env eq = Result.ok (.Ok eqi) := ⟨former, familyEq⟩
   have hStage : ∃ t2, third = .inl (t2, some eq) ∧
-      StoreOK t2.u.levels t2.scope ∧ ArenaExtends input.t.scope.nodes t2.scope.nodes := by
+      StoreOK t2.u.levels t2.scope ∧ TermArenasExtend input.t.scope t2.scope := by
     cases tag : former.kind <;> simp only [tag] at guardEq
     all_goals try (obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim)
     rename_i np ni ctors recursive reflexive nested all result index
@@ -1581,7 +1581,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
       rw [scope1]
       exact rows key row found
     have hEqRes : StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
-        ArenaExtends t1.scope.nodes t2.scope.nodes := by
+        TermArenasExtend t1.scope t2.scope := by
       obtain ⟨shape, store', levels', inst', _, levelCell⟩ := terms_level_ok store1 levels1 inst1 level
       have scope : startEq.scope = t1.scope := by rw [shape]
       have terms := checker_new_terms fresh
@@ -1680,7 +1680,7 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
     (hAtEqT.symm ▸ hT)
   obtain ⟨-, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
   subst returned
-  have hx : ArenaExtends inp.t.scope.nodes t.scope.nodes := (hAtEqT ▸ xP).trans xV
+  have hx : TermArenasExtend inp.t.scope t.scope := (hAtEqT ▸ xP).trans xV
   have hcP := quotient_primitive_frame primitive
   have hvw : checked.views = inp.views := by rw [hcP, hAtEqViews]
   have hflag : checked.string_package = inp.string_package := by rw [hcP, hAtEqFlag]

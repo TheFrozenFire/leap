@@ -612,7 +612,7 @@ theorem termClosed_of_scoped {t : term.Terms} {e : U32} (h : RawScoped t.scope.n
   exact ⟨raw, hr, freeBound_eq_zero_iff.mpr fun i hi => hf i hi⟩
 
 theorem termClosed_mono {t t' : term.Terms} {e : U32} (h : TermClosed t e)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : TermClosed t' e :=
+    (hx : TermArenasExtend t.scope t'.scope) : TermClosed t' e :=
   termClosed_of_scoped (RawScoped.of_closed h hx)
 
 theorem RowOK.scope_grow {t t' : term.Terms} {ev : env.Environment} {d : env.Decl} (h : RowOK t ev d)
@@ -878,7 +878,7 @@ def NestedRestoreOK (t : term.Terms) (nst : inductive.Nested) : Prop :=
   ∃ pqs, NestedRestoreAt t.scope.nodes nst pqs
 
 theorem NestedRestoreOK.mono {t t' : term.Terms} {nst : inductive.Nested} (h : NestedRestoreOK t nst)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : NestedRestoreOK t' nst := by
+    (hx : TermArenasExtend t.scope t'.scope) : NestedRestoreOK t' nst := by
   obtain ⟨pqs, hn⟩ := h
   exact ⟨pqs, hn.mono hx⟩
 

@@ -222,7 +222,7 @@ private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} 
     (hn : term.Terms.import_node inp.t n = ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = ok im) :
     let inp' : parse.Input := { inp with t := t', exprs := im }
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
       InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ := terms_import_node_store_ok hok hr hn
   have hu : t'.u = inp.t.u := by rw [hsc]
@@ -266,7 +266,7 @@ theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ing
     (h : parse.Input.expr_record inp id ex = ok (.Ok (), inp')) :
     (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
       InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
   have fin : ∀ {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {im : parse.IndexMap},
       RawOfNode (termCell inp.t.scope) n r → r.freeBound = 0 →
@@ -274,7 +274,7 @@ theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ing
       inp' = { inp with t := t', exprs := im } →
       (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
       inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
-        ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+        TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
         InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
     intro n r e t' im hr hf hn him he
     subst he

@@ -160,7 +160,7 @@ structure LitInv (a : parse.Input) : Prop where
 declared name, and spellings kept. -/
 theorem LitInv.grow {a b : parse.Input} (h : LitInv a) (store : StoreOK b.t.u.levels b.t.scope)
     (levels : LevelArenaWF b.t.u.levels) (inst : InstOK b.t) (tables : NameTablesOK b.env) (rows : ∃ R, EnvRows b.env R)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (nodes : TermArenasExtend a.t.scope b.t.scope)
     (rec : b.recording_deps = a.recording_deps) (owner : b.dep_graph.owner = a.dep_graph.owner)
     (deps : b.dependencies = a.dependencies) (flag : b.string_package = a.string_package)
     (declared : ∀ n, Declared a n → Declared b n)
@@ -495,7 +495,7 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
   · have ls := block_header_lit hl hbh
     obtain ⟨-, -, -, -, -, hpl, hs⟩ := block_header_ok hbh
     obtain ⟨hsc, -, hlw1, -, hxL⟩ := (terms_param_levels_steps hpl).ok hc.store hc.levels hc.inst
-    have hxN : ArenaExtends inp.t.scope.nodes s.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+    have hxN : TermArenasExtend inp.t.scope s.t.scope := by rw [hsc]; exact ArenaExtends.refl _
     have he : s.env = inp.env := by rw [hs]
     refine check_block_lit hArc hGenL (fun o hr => ?_) hcb
     exact record_lit vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)

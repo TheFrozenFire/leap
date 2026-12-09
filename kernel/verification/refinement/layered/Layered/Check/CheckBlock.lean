@@ -39,7 +39,7 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
         out.env.name_keys = inX.env.name_keys ∧ out.env.name_intern = inX.env.name_intern ∧
         (NameTablesOK inX.env → NameTablesOK out.env) ∧ StoreOK out.t.u.levels out.t.scope ∧
         LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-        ArenaExtends inX.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inX.t.u.levels out.t.u.levels ∧
+        TermArenasExtend inX.t.scope out.t.scope ∧ ArenaExtends inX.t.u.levels out.t.u.levels ∧
         EnvOK out.t out.env synthetic.Context.LIVE
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
         (DepClosed inX → DepClosed out ∧ out.recording_deps = inX.recording_deps ∧
@@ -471,7 +471,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
           out.checks = out4.checks ∧ out.env.names = out4.env.names ∧ out.env.name_map = out4.env.name_map ∧
           out.env.name_keys = out4.env.name_keys ∧ out.env.name_intern = out4.env.name_intern ∧
           (NameTablesOK out4.env → NameTablesOK out.env) ∧ StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-          ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+          TermArenasExtend out4.t.scope out.t.scope ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
@@ -560,7 +560,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
+      TermArenasExtend input.t.scope input3.t.scope ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, InputFrame recorded input1' ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -572,7 +572,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-          ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+          TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
           HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
@@ -584,7 +584,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
           out.checks = out4.checks ∧ out.env.names = out4.env.names ∧ out.env.name_map = out4.env.name_map ∧
           out.env.name_keys = out4.env.name_keys ∧ out.env.name_intern = out4.env.name_intern ∧
           (NameTablesOK out4.env → NameTablesOK out.env) ∧ StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-          ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+          TermArenasExtend out4.t.scope out.t.scope ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
           EnvOK out.t out.env synthetic.Context.LIVE
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
@@ -724,7 +724,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
+      TermArenasExtend input.t.scope input3.t.scope ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
       (∃ input1' : parse.Input, InputFrame recorded input1' ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
@@ -736,7 +736,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-          ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+          TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
           HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks

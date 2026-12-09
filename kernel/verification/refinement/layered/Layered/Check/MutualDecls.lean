@@ -47,7 +47,7 @@ theorem mutual_insert_loop_flag (names : alloc.vec.Vec U32) (scope : alloc.vec.V
 
 /-- The checking loop of `mutual_definitions` (`parse.rs:1291-1305`): every member's walks read the input's store and
 environment, which the loop keeps up to the captured context and the string-package flag, whose support it spells. -/
-theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
+theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
     (decls : alloc.vec.Vec (env.Decl × U32)) (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
     (hfl : ∀ q ∈ decls.val, q.1.unsafe_ = true ∨ q.1.«partial» = true) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,
@@ -139,7 +139,7 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
       have ht : self.t = inp.t := by rw [hself]
       have hvw : self.views = inp.views := by rw [hself]
       have hntS : NameTablesOK self.env := he ▸ hnt
-      have hwfS : InMemoryArenaWF self.t.scope.nodes := ht ▸ hwf
+      have hwfS : TermStoreWF self.t.scope := ht ▸ hwf
       obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS hwfS (fun h' nm m => he ▸ hsp h' nm m) hu1
       obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hwfS hc1 hu2
       have hflag3 : self3.string_package = sp2 := by
@@ -177,7 +177,7 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
 input, with the members' names in scope for its value, and the string-package flag it leaves has its support spelled.
 -/
 theorem mutual_definitions_roots {inp out : parse.Input} {decls : alloc.vec.Vec (env.Decl × U32)}
-    (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
     (hsp : inp.string_package = true → ∀ nm ∈ strLitNames, Spelled inp.env nm)
     (hfl : ∀ q ∈ decls.val, q.1.unsafe_ = true ∨ q.1.«partial» = true)
     (h : parse.Input.mutual_definitions inp decls = Result.ok (.Ok (), out)) :

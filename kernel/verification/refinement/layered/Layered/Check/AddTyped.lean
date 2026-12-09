@@ -545,7 +545,7 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
         CtorFromBlock input block.params tyb.signature.name cb c) ∧
       header.names.val = inds.val.map (·.d.name) ∧ header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧
-      ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
+      TermArenasExtend input.t.scope input1.t.scope ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input1.env synthetic.Context.LIVE = ok kn ∧
@@ -553,7 +553,7 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
   obtain ⟨inds, -, ctorsO, header, input1, hindsB, hctorsB, hbh, -, hcb, -, -, -⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have hev : input1.env = input.env := by rw [hinp1]
   have hck : input1.checks = input.checks := by rw [hinp1]
   have hE1 : EnvOK input1.t input.env synthetic.Context.LIVE rows := hEI.grow hxN hlwI.mem hlw1.mem hxL

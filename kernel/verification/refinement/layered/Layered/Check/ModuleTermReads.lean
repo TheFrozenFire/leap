@@ -577,7 +577,7 @@ theorem TermRowsRead.store_ok {imports input reader rows needs literals records
     (columns : UniverseOperandsOK input.t.u.levels rows imports)
     (store : StoreOK input.t.u.levels input.t.scope) (inst : InstOK input.t) :
     StoreOK out.t.u.levels out.t.scope ∧ InstOK out.t ∧ out.t.u = input.t.u ∧
-      ArenaExtends input.t.scope.nodes out.t.scope.nodes := by
+      TermArenasExtend input.t.scope out.t.scope := by
   induction trace with
   | nil => exact ⟨store, inst, rfl, ArenaExtends.refl _⟩
   | @cons input reader rows needs literals literals' after need poly node record scope key termRows nextNeeds
@@ -616,7 +616,7 @@ theorem ReplayBinds.syntax_store {opened replayed : parse.Input}
     StoreOK call.afterTerms.t.u.levels call.afterTerms.t.scope ∧
       LevelArenaWF call.afterTerms.t.u.levels ∧ InstOK call.afterTerms.t ∧
       ArenaExtends opened.t.u.levels call.afterTerms.t.u.levels ∧
-      ArenaExtends opened.t.scope.nodes call.afterTerms.t.scope.nodes ∧
+      TermArenasExtend opened.t.scope call.afterTerms.t.scope ∧
       LocalUniversesOK call.afterTerms.t.u.levels rows := by
   obtain ⟨_, _, _, afterNames, _, named, _, _, _, _, _, names, _, _, levelRows⟩ := read_tables_rows call.readTables
   obtain ⟨namedTerms, namedLevels, namedFlags⟩ := names.level_frame

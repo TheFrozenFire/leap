@@ -505,7 +505,7 @@ theorem EnvAgrees.trans {a b c : env.Environment} (h : EnvAgrees a b) (h' : EnvA
   ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5, h6.trans g6, h7.trans g7, h8.trans g8⟩
 
 theorem terms_checkpoint_spec {t : term.Terms} {mark : Usize × Usize}
-    (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
+    (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
     (h : term.Terms.checkpoint t = Result.ok mark) :
     mark.1.val = termLen t.scope ∧ mark.2.val = arenaLen t.u.levels := by
   unfold term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h

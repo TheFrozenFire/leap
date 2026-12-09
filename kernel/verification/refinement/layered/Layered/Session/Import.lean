@@ -58,7 +58,7 @@ structure ImportTermsOK (terms : term.Terms) : Prop where
 /-- The target keeps every old cell, and memoized handles are live target handles. -/
 structure ImporterOK (entry : term.Terms) (i : error.Importer) : Prop where
   terms : ImportTermsOK i.target
-  nodesKept : ArenaExtends entry.scope.nodes i.target.scope.nodes
+  nodesKept : TermArenasExtend entry.scope i.target.scope
   metasKept : ArenaExtends entry.scope.meta i.target.scope.meta
   levelsKept : ArenaExtends entry.u.levels i.target.u.levels
   mapKept : i.target.u.map.base.flat = entry.u.map.base.flat
@@ -481,7 +481,7 @@ theorem signatures_import_ok (hArc : ArcGetMutLaw) :
 /-- Importing a diagnostic grows only terms, retaining each node and level already present. -/
 theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : ImportTermsOK entry) (h : error.ErrorDiagnostic.import e entry = Result.ok (e', t')) :
-    ImportTermsOK t' ∧ ArenaExtends entry.scope.nodes t'.scope.nodes ∧ ArenaExtends entry.u.levels t'.u.levels ∧
+    ImportTermsOK t' ∧ TermArenasExtend entry.scope t'.scope ∧ ArenaExtends entry.u.levels t'.u.levels ∧
       t'.u.map.base.flat = entry.u.map.base.flat ∧ ArenaExtends entry.scope.meta t'.scope.meta := by
   unfold error.ErrorDiagnostic.import at h
   obtain ⟨⟨d, back⟩, _, h⟩ := bind_eq_ok h
@@ -537,7 +537,7 @@ theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
 theorem InputCore.importDiag (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : InputCore inp rows k) (h : error.ErrorDiagnostic.import e inp.t = Result.ok (e', t')) :
-    InputCore { inp with t := t' } rows k ∧ ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧
+    InputCore { inp with t := t' } rows k ∧ TermArenasExtend inp.t.scope t'.scope ∧
       ArenaExtends inp.t.u.levels t'.u.levels := by
   obtain ⟨terms, nodes, levels, levelMap, _⟩ := import_diag_terms_ok hArc ⟨hc.store, hc.levels, hc.inst⟩ h
   exact ⟨hc.ofTerms terms.store terms.levels terms.inst nodes levels (levelMap.trans hc.unpacked.2.2.2.1), nodes, levels⟩

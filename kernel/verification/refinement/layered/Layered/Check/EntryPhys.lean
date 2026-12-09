@@ -178,7 +178,7 @@ theorem physCore_flushInput {s : parse.Input} (hT : IngestTablesOK s) (hdc : Dep
 theorem IngestTablesOK.transferNames {a b : parse.Input} (hT : IngestTablesOK a)
     (hm : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
     (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env) (hxNm : ArenaExtends a.env.names b.env.names)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels) :
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels) :
     IngestTablesOK b := by
   obtain ⟨hn, hl, hx⟩ := hm
   refine ⟨?_, ?_, ?_⟩
@@ -189,7 +189,7 @@ theorem IngestTablesOK.transferNames {a b : parse.Input} (hT : IngestTablesOK a)
 /-- The tables of an entry point carry over to an input whose arenas extend, with the same index maps and a closed
 dependency table in the same mode and with the same owner table. -/
 theorem PhysCore.frame' {a b : parse.Input} (h : PhysCore a) (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
     (hxNm : ArenaExtends a.env.names b.env.names) (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
     (hdc : DepClosed b) (hrec : b.recording_deps = a.recording_deps) (hown : b.dep_graph.owner = a.dep_graph.owner) :
     PhysCore b :=
@@ -200,7 +200,7 @@ with the same index maps and dependency tables. -/
 theorem PhysCore.frame {a b : parse.Input} (h : PhysCore a) (hok : StoreOK a.t.u.levels a.t.scope)
     (hca : a.views.current = none) (hcb : b.views.current = none)
     (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
     (hxNm : ArenaExtends a.env.names b.env.names)
     (hget : ∀ n d, env.Environment.get a.env n = Result.ok (.Ok d) → env.Environment.get b.env n = Result.ok (.Ok d))
     (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs) (hdk : DepKeep b a) : PhysCore b :=

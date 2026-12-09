@@ -202,7 +202,7 @@ theorem EnvOK.root_closed {t : term.Terms} {ev : env.Environment} {ctx : synthet
 /-- The declarations stay closed while the node arena grows. -/
 theorem DeclsClosed.grow {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (h : DeclsClosed t ev) (hE : EnvOK t ev ctx rows)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : DeclsClosed t' ev where
+    (hx : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev where
   partialShape := h.partialShape
   consts := fun m d hd root hroot n hreach => by
     obtain ⟨raw, hraw, -⟩ := hE.root_closed hd hroot
@@ -441,7 +441,7 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
     obtain ⟨ysl, hysl, hyslen⟩ := openSteps_locals hsA
     have hlen0 : ck.en.locals.val.length = 0 := by rw [hloc]; rfl
     rw [hlen0] at hob
-    have hx12 : ArenaExtends c1.en.t.scope.nodes ck2.en.t.scope.nodes := hpSA.xN.trans hq.xN
+    have hx12 : TermArenasExtend c1.en.t.scope ck2.en.t.scope := hpSA.xN.trans hq.xN
     have hloc2 : ck2.en.locals.val = [] ++ zs := by
       rw [hlocs2]
       change c1.en.locals.val = [] ++ zs
@@ -606,7 +606,7 @@ theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR 
     (st : QueryState rows ev kn t s) (hops : ∀ x ∈ queryOperands q, x.val < termLen t.scope)
     (pass : QueryPass ev params q n t s ck r ck' (some op))
     (auth : native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = Result.ok (b, t2, hm)) :
-    QueryState rows ev kn t2 { ck'.en.s with native := hm } ∧ ArenaExtends t.scope.nodes t2.scope.nodes ∧
+    QueryState rows ev kn t2 { ck'.en.s with native := hm } ∧ TermArenasExtend t.scope t2.scope ∧
       ArenaExtends t.u.levels t2.u.levels := by
   obtain ⟨hqc, hans, hwant⟩ := pass
   obtain ⟨G, hst⟩ := st.inv
@@ -616,7 +616,7 @@ theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR 
   have hE1 : EnvOK ck'.en.t ev synthetic.Context.LIVE rows := by
     have := hp.outer.env
     rwa [hp.env, hp.context, hcke, hckc] at this
-  have hxN : ArenaExtends t.scope.nodes ck'.en.t.scope.nodes := hckt ▸ hp.xN
+  have hxN : TermArenasExtend t.scope ck'.en.t.scope := hckt ▸ hp.xN
   have hxL : ArenaExtends t.u.levels ck'.en.t.u.levels := hckt ▸ hp.xL
   have hclosed1 : DeclsClosed ck'.en.t ev := st.closed.grow st.env hxN
   have hv1 : VerdictsOK ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native := by
@@ -649,7 +649,7 @@ theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR
     {t : term.Terms} {s : nbe.Store} {out : term.Terms × nbe.Store}
     (hp : QueryPasses ev params q n t s out) :
     QueryState rows ev kn t s → (∀ x ∈ queryOperands q, x.val < termLen t.scope) →
-      QueryState rows ev kn out.1 out.2 ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧
+      QueryState rows ev kn out.1 out.2 ∧ TermArenasExtend t.scope out.1.scope ∧
         ArenaExtends t.u.levels out.1.u.levels := by
   induction hp with
   | done => intro st _; exact ⟨st, fun _ _ h => h, fun _ _ h => h⟩
@@ -705,7 +705,7 @@ theorem query_last_pass_state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) 
           KnownResolutions ready.env synthetic.Context.LIVE kn ∧ QueryState rows ready.env kn t s ∧
           (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
             NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) ∧
-          ArenaExtends ready.t.scope.nodes t.scope.nodes ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
+          TermArenasExtend ready.t.scope t.scope ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
           ∀ x ∈ queryOperands q, x.val < termLen t.scope) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, last, hout⟩ := query_last_pass run
   refine ⟨ready, store, t, s, ck, ck', start, passes, last, hout, ?_⟩

@@ -88,7 +88,7 @@ def NativeAuthorizedPersists (M F : nbe.Engine) : Prop :=
 /-- The world of an engine whose term arenas extend `M`'s, over the same environment and known
 constants, extends the world of `M`. -/
 theorem engineWorld_extends {M F : nbe.Engine}
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) where
   node _ _ h := hxN _ _ h
@@ -117,7 +117,7 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
     (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
     (hnb : NodeOverlayOK M) (hmb : MetaOverlayOK M)
     (hE : EnvOK M.t M.env M.context rows)
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
     (ext : WorldExtends { engineWorld M with authorized := authM } { engineWorld F with authorized := authF }) :
     WorldMatches { engineWorld F with authorized := authF } M where
@@ -182,7 +182,7 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
     (hnb : NodeOverlayOK M) (hmb : MetaOverlayOK M)
     (hE : EnvOK M.t M.env M.context rows)
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
     (hauth : NativeAuthorizedPersists M F) :
     WorldMatches (engineWorld F) M :=

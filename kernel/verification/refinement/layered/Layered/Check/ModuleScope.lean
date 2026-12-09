@@ -114,7 +114,7 @@ theorem get_dependency_fields {inp : parse.Input} {n : U32} {d : env.Decl}
 constant and projection-owner references inside the module's installed closure. -/
 theorem check_dependencies_in_imports {inp out : parse.Input} {root current : U32}
     {rows : U32 → Option env.Decl}
-    (hRows : EnvRows inp.env rows) (hArena : InMemoryArenaWF inp.t.scope.nodes)
+    (hRows : EnvRows inp.env rows) (hArena : TermStoreWF inp.t.scope)
     (hDeps : DepClosed inp) (hCurrent : inp.views.current = some current)
     (hOwned : ∀ n d, rows n = some d → ∃ owner index,
       storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)))

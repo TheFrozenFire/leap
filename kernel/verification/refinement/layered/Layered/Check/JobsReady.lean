@@ -23,7 +23,7 @@ theorem KnownResolutions.dead {ev ev' : env.Environment} {ctx : synthetic.Contex
 
 /-- A call that keeps the queue and grows the store keeps the queued jobs' readiness, over dead job contexts. -/
 theorem JobsReady.transport {a b : parse.Input} (h : JobsReady a) (hjobs : b.jobs = a.jobs)
-    (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hdead : ∀ j ∈ a.jobs.val, j.context.live = false) :
+    (hx : TermArenasExtend a.t.scope b.t.scope) (hdead : ∀ j ∈ a.jobs.val, j.context.live = false) :
     JobsReady b := by
   intro j hj
   rw [hjobs] at hj
@@ -107,7 +107,7 @@ theorem install_flagged_jobsReady {inp out : parse.Input} {d : env.Decl} {value 
 
 /-- A builder that grows the store and keeps the rest of the input keeps the queued jobs ready. -/
 theorem JobsReady.store_grow {a b : parse.Input} (h : JobsReady a) (hdead : ∀ j ∈ a.jobs.val, j.context.live = false)
-    (hb : b = { a with t := b.t }) (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) :
+    (hb : b = { a with t := b.t }) (hx : TermArenasExtend a.t.scope b.t.scope) :
     JobsReady b ∧ ∀ j ∈ b.jobs.val, j.context.live = false := by
   have hjobs : b.jobs = a.jobs := by rw [hb]
   exact ⟨h.transport hjobs hx hdead, fun j hj => hdead j (by rw [← hjobs]; exact hj)⟩
@@ -198,7 +198,7 @@ theorem quotient_grows {inp out : parse.Input} {d : env.Decl} {kind : Str} {k : 
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
     (hroot : inp.root = false) (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
-    ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ StoreOK out.t.u.levels out.t.scope ∧ out.jobs = inp.jobs := by
+    TermArenasExtend inp.t.scope out.t.scope ∧ StoreOK out.t.u.levels out.t.scope ∧ out.jobs = inp.jobs := by
   have hELive := envOK_live_of_nameTablesOK henv hnt
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hsig, -⟩ :=
     quotient_declare_sound hok hlw hinst hELive hk hks hroot h
@@ -299,7 +299,7 @@ otherwise `add_typed` and `finish_package` keep the queue, with `finish_package`
 theorem declare_inductive_jobsReady {inp out : parse.Input} {blk : declaration.InductiveBlock}
     (hidle : inp.views.current = none)
     (hx : ∀ inp1, inductive.add_typed inp blk = Result.ok (.Ok (), inp1) →
-      ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes)
+      TermArenasExtend inp.t.scope inp1.t.scope)
     (hj : JobsReady inp) (hdead : ∀ j ∈ inp.jobs.val, j.context.live = false)
     (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (.Ok (), out)) :
     JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by

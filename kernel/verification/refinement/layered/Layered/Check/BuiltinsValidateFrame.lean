@@ -320,7 +320,7 @@ private theorem checker_app_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t
 
 private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
     {x : U32} (hx : x.val < termLen t₀.scope)
-    (hwf0 : InMemoryArenaWF t₀.scope.nodes) :
+    (hwf0 : TermStoreWF t₀.scope) :
     x.val < termLen t₁.scope :=
   Nat.lt_of_lt_of_le hx (arenaLen_le_of_extends hwf0 hExt.1.terms.nodesWF hExt.2.2.2.2.2.2.2.2.2.1)
 
@@ -1403,7 +1403,7 @@ private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.level
 
 private theorem node_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
-    (hwf0 : InMemoryArenaWF t₀.scope.nodes) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hwf0 : TermStoreWF t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e : U32} {nd : expr_ast.Node} (he : e.val < termLen t₀.scope)
     (h1 : (staticWorld t₁ ev ctx kn).node e = some nd) :
     (staticWorld t₀ ev ctx kn).node e = some nd := by
@@ -1477,7 +1477,7 @@ private theorem args_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx :
 
 private theorem avoids_iff_of_lt {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
-    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e : U32} {i : Nat} (he : e.val < termLen t₀.scope) :
     Avoids (staticWorld t₀ ev ctx kn) e i ↔ Avoids (staticWorld t₁ ev ctx kn) e i := by
   constructor
@@ -1535,7 +1535,7 @@ private theorem avoids_iff_of_lt {t₀ t₁ : term.Terms} {ev : env.Environment}
 
 private theorem lamsTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
-    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e b : U32} {k : Nat} (h : LamsTo (staticWorld t₁ ev ctx kn) e k b)
     (he : e.val < termLen t₀.scope) :
     LamsTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < termLen t₀.scope := by
@@ -1549,7 +1549,7 @@ private theorem lamsTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
 
 private theorem pisTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
-    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e b : U32} {k : Nat} (h : PisTo (staticWorld t₁ ev ctx kn) e k b)
     (he : e.val < termLen t₀.scope) :
     PisTo (staticWorld t₀ ev ctx kn) e k b ∧ b.val < termLen t₀.scope := by
@@ -1584,7 +1584,7 @@ private theorem decl_to_rows {t : term.Terms} {ev : env.Environment} {ctx : synt
 theorem absentArg_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     {n : U32} {i : Nat} (h : AbsentArg (staticWorld t₁ ev ctx kn) n i) :
     AbsentArg (staticWorld t₀ ev ctx kn) n i := by
   obtain ⟨d, val, hints, k, body, t, dom, rest, hd, hdk, hsafe, hlams, hik, havB, hpis, hpi, havR⟩ := h
@@ -2517,7 +2517,7 @@ private theorem stringTypeSchema_restrict_arenas {t₀ t₁ : term.Terms} {ev : 
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     {e : U32} (he : e.val < termLen t₀.scope)
     (h : (staticWorld t₁ ev ctx kn).StringTypeSchema e) :
@@ -2607,7 +2607,7 @@ theorem derives_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels) :
     ∀ {Δ : Ctx} {f : Form},
       Derives (staticWorld t₁ ev ctx kn) Δ f →
@@ -2699,7 +2699,7 @@ private theorem nativeOK_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Envi
     {s : nbe.Store}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hNat1 : NativeOK (staticWorld t₁ ev ctx kn) ⟨s, ev⟩) :
     NativeOK (staticWorld t₀ ev ctx kn) ⟨s, ev⟩ := by
@@ -2716,7 +2716,7 @@ private theorem signaturesOK_init_restrict_arenas {t₀ t₁ : term.Terms} {ev :
     {s : nbe.Store}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hSig1 : SignaturesOK (staticWorld t₁ ev ctx kn) Ghost.init ⟨s, ev⟩) :
     SignaturesOK (staticWorld t₀ ev ctx kn) Ghost.init ⟨s, ev⟩ := by
@@ -2735,7 +2735,7 @@ theorem store_clear_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environme
     {G : Ghost} {s s' : nbe.Store}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hinv : StoreInv (staticWorld t₁ ev ctx kn) G s ev)
     (h : nbe.Store.clear s = Result.ok s') :
@@ -2755,7 +2755,7 @@ theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.
     {G : Ghost} {s s' : nbe.Store}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hinv : StoreInv (staticWorld t₁ ev ctx kn) G s ev)
     (h : nbe.Store.release_values s = Result.ok s') :

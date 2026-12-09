@@ -17,7 +17,7 @@ theorem verifier_term_step {en : nbe.Engine} {t : term.Terms} {rows : U32 → Op
     (envOK : EnvOK en.t en.env en.context rows) (known : KnownOK en.env en.context en.known)
     (nodes : NodeOverlayOK en) (metas : MetaOverlayOK en)
     (store' : StoreOK t.u.levels t.scope) (levels' : LevelArenaWF t.u.levels)
-    (growN : ArenaExtends en.t.scope.nodes t.scope.nodes)
+    (growN : TermArenasExtend en.t.scope t.scope)
     (growL : ArenaExtends en.t.u.levels t.u.levels) (metas' : MetaOverlayOK { en with t := t }) :
     Inv (natFree (engineWorld { en with t := t })) G Δ { en with t := t } ∧
       WorldExtends (natFree (engineWorld en)) (natFree (engineWorld { en with t := t })) := by

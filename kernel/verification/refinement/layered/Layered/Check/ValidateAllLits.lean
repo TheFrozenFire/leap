@@ -19,7 +19,7 @@ namespace Layered.Check
 /-- `check_dependencies` (`parse.rs:1529-1545`) in either mode: the marks keep their literal support and every
 literal below the root has its support spelled. -/
 theorem dep_literals {self self' : parse.Input} {root : U32} (hnt : NameTablesOK self.env)
-    (hwf : InMemoryArenaWF self.t.scope.nodes) (hdc : DepClosed self) (hlit : LiteralAdmission self)
+    (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self) (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by
   cases hr : self.recording_deps with
@@ -40,7 +40,7 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → InMemoryArenaWF input.t.scope.nodes → NameTablesOK input.env →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → NameTablesOK input.env →
         DepClosed input → LiteralAdmission input →
         DepClosed inp' ∧ LiteralAdmission inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧
         inp'.views = input.views ∧
@@ -190,7 +190,7 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3
         (by rw [he2]; exact hnt) hdc3
         (LiteralAdmission.grow_cells hsok2 hdc2 hlit2 hxN3 (fun _ hu => hu) rfl (fun _ _ sp => sp))
-    have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
     refine ⟨hlitR, ?_⟩
     intro n hn d hd
     simp only [hrem, List.mem_cons] at hn

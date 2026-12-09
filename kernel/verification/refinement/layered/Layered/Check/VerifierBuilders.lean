@@ -76,7 +76,7 @@ theorem verifier_prop_term {v w : native.Verifier} {i : U32} (base : TermsPrivEx
   exact ⟨rfl, built_node base node rfl⟩
 
 private theorem inputs_bounded {t : term.Terms} {xs : List U32} {rs : List RawTerm}
-    (wf : InMemoryArenaWF t.scope.nodes)
+    (wf : TermStoreWF t.scope)
     (args : List.Forall₂ (RawTermDenotes (termCell t.scope)) xs rs) :
     ∀ x ∈ xs, x.val < termLen t.scope := by
   induction args with

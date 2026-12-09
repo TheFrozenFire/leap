@@ -178,7 +178,7 @@ world, when the later stage's environment gains rows over the same names and its
 slots. -/
 theorem engineWorld_extends_known {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
     {added : List U32} {names : Nat → Option Str}
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hnames : F.env.names = M.env.names) (hkeys : F.env.name_keys = M.env.name_keys)
     (hR1 : KnownResolutions M.env M.context M.known) (hR3 : KnownResolutions F.env F.context F.known)

@@ -2730,7 +2730,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-      ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
+      TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
       inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
@@ -2747,7 +2747,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
           EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+          TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
           ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node decl.ty) L →
@@ -2864,7 +2864,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-      ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
+      TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
       inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
@@ -2881,7 +2881,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
           EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+          TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
           ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node decl.ty) L →

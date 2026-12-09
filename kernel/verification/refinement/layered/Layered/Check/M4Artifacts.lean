@@ -1490,7 +1490,7 @@ theorem m4_input_rollback_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsEx
           hPmcC.2.2 orig hmem
         have hcurEq : cur0 = cur := Option.some.inj (hcurC.symm.trans (hcpCur.symm.trans hcv))
         subst hcurEq
-        have hxN : ArenaExtends inpC.t.scope.nodes inp'.t.scope.nodes := fun k v hv => by
+        have hxN : TermArenasExtend inpC.t.scope inp'.t.scope := fun k v hv => by
           rw [congrFun hcN k]; exact hv
         have hxNm : ArenaExtends inpC.env.names inp'.env.names := fun k v hv => by
           have hcn := arenaCell_agree hntC.1 hwN' hagC.2.2.2.2.2.2.1
@@ -2776,7 +2776,7 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
     intro c htfC hrtC hctxC hcrC hgenC hvwC _ hchkC hfpC hokC hlwC hinstC hpN hpM hpL hwNC hwKC
       hagC hccC ⟨hpC, hpbC⟩ hjbC htf0
     have hntC : NameTablesOK c.env := NameTablesOK.agree hnt hagC hwNC hwKC
-    have hxN : ArenaExtends inp.t.scope.nodes c.t.scope.nodes :=
+    have hxN : TermArenasExtend inp.t.scope c.t.scope :=
       arenaExtends_of_prefix hok.terms.nodesWF hokC.terms.nodesWF hpN
     have hxL : ArenaExtends inp.t.u.levels c.t.u.levels :=
       arenaExtends_of_prefix hlw.mem hlwC.mem hpL

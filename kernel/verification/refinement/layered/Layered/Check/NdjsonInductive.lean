@@ -290,7 +290,7 @@ theorem add_export_ok {input out : parse.Input} {v : json.Value}
 #print axioms add_export_ok
 
 theorem IngestTablesOK.with_t {inp : parse.Input} {t' : term.Terms} (hT : IngestTablesOK inp)
-    (hxN : ArenaExtends inp.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends inp.t.u.levels t'.u.levels) :
+    (hxN : TermArenasExtend inp.t.scope t'.scope) (hxL : ArenaExtends inp.t.u.levels t'.u.levels) :
     IngestTablesOK { inp with t := t' } :=
   ⟨hT.1, hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩, hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩⟩
 
@@ -319,7 +319,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
       (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧ header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
-      ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
+      TermArenasExtend input.t.scope input1.t.scope ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input1.env synthetic.Context.LIVE = ok kn ∧
@@ -328,7 +328,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
   obtain ⟨inds, -, ctors, header, recs, input1, hI, hC, hR, hbh, -, hcb⟩ := add_export_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have hev : input1.env = input.env := by rw [hinp1]
   have hck : input1.checks = input.checks := by rw [hinp1]
   have hE1 : EnvOK input1.t input.env synthetic.Context.LIVE rows := hEI.grow hxN hlwI.mem hlw1.mem hxL

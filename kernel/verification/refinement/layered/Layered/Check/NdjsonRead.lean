@@ -370,7 +370,7 @@ theorem ReadPhys.expr_record {inp inp' : parse.Input} {rows : U32 → Option env
 extend. -/
 theorem IngestTablesOK.transfer {a b : parse.Input} (hT : IngestTablesOK a)
     (hm : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
-    (hK : ArenaExtends a.env.name_keys b.env.name_keys) (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hK : ArenaExtends a.env.name_keys b.env.name_keys) (hxN : TermArenasExtend a.t.scope b.t.scope)
     (hxL : ArenaExtends a.t.u.levels b.t.u.levels) : IngestTablesOK b := by
   obtain ⟨hn, hl, hx⟩ := hm
   refine ⟨?_, ?_, ?_⟩
@@ -391,7 +391,7 @@ def InstallPost (inp inp' : parse.Input) (rows : U32 → Option env.Decl) (d : e
     ReadPhys inp' (Function.update rows d.name (some d1)) ∧
     inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
     DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) ∧
-    inp'.defer_submit = true ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    inp'.defer_submit = true ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
     ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys ∧
     MapsKeep inp' inp
 
@@ -484,7 +484,7 @@ theorem RowsIn.congr {a b : verified_arena.Arena expr_ast.Node} {rows : U32 → 
   rw [hc]
   exact h
 
-theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : TermArenasExtend t.scope t'.scope)
     (hc : TermClosed t' e) (hd : ∃ raw, RawTermDenotes (termCell t.scope) e raw) : TermClosed t e := by
   obtain ⟨raw, hr⟩ := hd
   obtain ⟨raw', hr', h0⟩ := hc
@@ -494,7 +494,7 @@ theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : ArenaExtends t.sco
 /-- An environment admissible over a term store stays admissible over a prefix of its node arena with the
 same universes, in which its rows decode. -/
 theorem EnvOK.shrink {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hE : EnvOK t' ev ctx rows) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    {rows : U32 → Option env.Decl} (hE : EnvOK t' ev ctx rows) (hx : TermArenasExtend t.scope t'.scope)
     (hu : t.u = t'.u) (hR : RowsIn t.scope.nodes rows) : EnvOK t ev ctx rows where
   table := hE.table
   tyClosed n d h := (hE.tyClosed n d h).shrink hx (hR n d h).1
@@ -519,7 +519,7 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
     (hlw2 : LevelArenaWF self2.t.u.levels) (hnt2 : NameTablesOK self2.env)
     (hE2 : EnvOK self2.t self2.env self2.context rows2)
     (hm2 : self2.names = self1.names ∧ self2.levels = self1.levels ∧ self2.exprs = self1.exprs)
-    (hxN : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes)
+    (hxN : TermArenasExtend self1.t.scope self2.t.scope)
     (hxL : ArenaExtends self1.t.u.levels self2.t.u.levels)
     (hxK : ArenaExtends self1.env.name_keys self2.env.name_keys)
     (hR : RowsIn self1.t.scope.nodes rows2)
@@ -537,7 +537,7 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
     commit_rewind_ok hArc hok1 hok2 hxN hn hdc hmb htw hrw hkh
   subst he1
   have hcellsF : termCell t.scope = termCell self1.t.scope := funext hcells
-  have hxT : ArenaExtends t.scope.nodes self2.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
+  have hxT : TermArenasExtend t.scope self2.t.scope := fun i x h => hxN i x (by rw [← hcells]; exact h)
   refine ⟨⟨hokT, by rw [hu]; exact hlw2, hinstT, hnt2.congr rfl rfl rfl rfl, ?_, ?_⟩, hdc', hmb', hcells⟩
   · exact (hE2.env_congr (ev' := { self2.env with written := none }) rfl rfl rfl rfl).shrink hxT hu (hR.congr hcellsF)
   · exact hT1.transfer hm2 hxK (fun i x h => by rw [hcells]; exact h) (by rw [hu]; exact hxL)
@@ -604,7 +604,7 @@ def ArmPost (inp inp' : parse.Input) : Prop :=
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env inp'.context rows2 ∧
     (inp'.names = inp.names ∧ inp'.levels = inp.levels ∧ inp'.exprs = inp.exprs) ∧
-    ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+    TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
     ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope.nodes rows2 ∧
     DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) ∧
     inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧

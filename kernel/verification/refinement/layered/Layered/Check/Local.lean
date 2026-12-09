@@ -52,13 +52,13 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
       (lb : alloc.vec.Vec (U32 × U32)),
       ck' = { ck with en := { ck.en with t := t', locals := lv, local_binders := lb } } ∧
       i.val = ck.en.locals.val.length ∧ lv.val = ck.en.locals.val ++ [(ty, val)] ∧
-      StoreOK t'.u.levels t'.scope ∧ ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
+      StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
       termCell t'.scope r.val = some (.Free i) := by
   unfold check.Checker.local at h
   obtain ⟨⟨i, e⟩, hp, h⟩ := bind_eq_ok h
   obtain ⟨hi, lv, hlv, rfl⟩ := push_local_spec hp
   have key : ∀ {t' : term.Terms}, term.Terms.node ck.en.t (.Free i) = ok (r, t') →
-      StoreOK t'.u.levels t'.scope ∧ ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
+      StoreOK t'.u.levels t'.scope ∧ TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
         termCell t'.scope r.val = some (.Free i) := fun hn => by
     obtain ⟨hok1, hx1, hu1, _⟩ := terms_node_store_ok (node := .Free i) (r := .free i) hok rfl hn
     obtain ⟨_, _, _, ⟨old, hc, hs⟩, -⟩ := terms_node_spec hok.terms.wf hn

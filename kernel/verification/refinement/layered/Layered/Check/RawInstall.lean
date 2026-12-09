@@ -48,7 +48,7 @@ private structure RawChecked (a b : parse.Input) : Prop where
   literals : LiteralAdmission b
 
 private theorem RawChecked.dep {a b c root} (start : RawChecked a b) (tables : NameTablesOK a.env)
-    (wf : InMemoryArenaWF a.t.scope.nodes) (call : parse.Input.check_dependencies b root = Result.ok (.Ok (), c)) :
+    (wf : TermStoreWF a.t.scope) (call : parse.Input.check_dependencies b root = Result.ok (.Ok (), c)) :
     RawChecked a c ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
   have wf' := start.core.1 ▸ wf
   obtain ⟨_, _, _, mode, closed, _⟩ := dep_ok wf' start.closed call

@@ -34,7 +34,7 @@ theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     (htc : RawTermDenotes (termCell ck.en.t.scope) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
     (h : quotient.check_eq ck eq eu eqi eqc = ok (r, ck')) :
-    Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+    Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
       LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       (ScopeOnly ck.en.t ck'.en.t ∨ ∃ t5 e ps us r', ScopeOnly ck.en.t t5 ∧
@@ -109,7 +109,7 @@ theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
       (by qmem) h10
     obtain ⟨tb5, hck5, S10'⟩ := checker_bind_scope h10
     have S10 : ScopeOnly ck.en.t ck5.en.t := by rw [hck5]; exact S9.trans S10'
-    have E10 : ArenaExtends ck.en.t.scope.nodes ck5.en.t.scope.nodes := E9.trans e10
+    have E10 : TermArenasExtend ck.en.t.scope ck5.en.t.scope := E9.trans e10
     have hu5 : ck5.en.t.u = ck.en.t.u := by rw [S10]
     obtain ⟨⟨actual, t4⟩, h11, h⟩ := bind_eq_ok h
     have hvals : List.Forall₂ (LvlEval (arenaCell ck5.en.t.u.levels)) (Array.to_slice (Array.make 1#usize [eu])).val [ueq] := by
@@ -162,7 +162,7 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
     TI = eqTypeRaw eu ∧
       RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) ∧
-      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
       LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t := by
   obtain ⟨hg, hxN, hxL, hok', hw', hi', -, hsem⟩ := check_eq_frame hok hw hinst hti htc heu h

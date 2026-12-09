@@ -67,7 +67,7 @@ macro "qclose" : tactic => `(tactic|
 
 /-- Two concrete handles' raw terms, for the selected `expected` signature. -/
 private def SigOK (ck0 ck : check.Checker) (ty expected : U32) (T E : RawTerm) : Prop :=
-  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ ArenaExtends ck0.en.t.scope.nodes ck.en.t.scope.nodes ∧
+  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ TermArenasExtend ck0.en.t.scope ck.en.t.scope ∧
     ScopeOnly ck0.en.t ck.en.t ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (termCell ck.en.t.scope) ty T ∧
     RawTermDenotes (termCell ck.en.t.scope) expected E
 
@@ -80,7 +80,7 @@ theorem check_quotient_type_frame {ck ck' : check.Checker} {d : env.Decl} {kind 
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (r, ck')) :
-    ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+    ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
       ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
       RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
       ((ck' = ck6 ∧ ∃ e, r = .Err e) ∨
@@ -334,7 +334,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
     (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
         ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
         RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
         check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by

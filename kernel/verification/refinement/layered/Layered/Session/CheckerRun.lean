@@ -21,7 +21,7 @@ structure TermsRun (t t' : term.Terms) : Prop where
   store : StoreOK t'.u.levels t'.scope
   levels : LevelArenaWF t'.u.levels
   inst : InstOK t'
-  xN : ArenaExtends t.scope.nodes t'.scope.nodes
+  xN : TermArenasExtend t.scope t'.scope
   xL : ArenaExtends t.u.levels t'.u.levels
   map : MapKeep t t'
   xM : ArenaExtends t.scope.«meta» t'.scope.«meta»

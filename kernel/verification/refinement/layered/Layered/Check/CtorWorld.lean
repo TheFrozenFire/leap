@@ -48,7 +48,7 @@ theorem genKnownMatch_of_known {W W' : World} {g : GenContextC} (h : W'.known = 
 /-- An edge of an engine's row in a later engine whose arena extends it and which keeps the row is an edge
 in the earlier engine. -/
 theorem cRowEdge_back_engine {e₀ e₁ : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hE₀ : EnvOK e₀.t e₀.env ctx rows) (hxN : ArenaExtends e₀.t.scope.nodes e₁.t.scope.nodes)
+    (hE₀ : EnvOK e₀.t e₀.env ctx rows) (hxN : TermArenasExtend e₀.t.scope e₁.t.scope)
     {n m : U32} (hdecl : (engineWorld e₁).decl n = (engineWorld e₀).decl n)
     (he : CRowEdge (engineWorld e₁) n m) : CRowEdge (engineWorld e₀) n m := by
   have hxNode : ∀ e nd, (engineWorld e₀).node e = some nd → (engineWorld e₁).node e = some nd :=
@@ -118,7 +118,7 @@ theorem ctorWorld_masked {e₀ e₁ : nbe.Engine} {rows rows₁ : U32 → Option
     (hE₁ : EnvOK e₁.t e₁.env ctx₁ rows₁)
     (hrows : ∀ n, n ∉ names → rows₁ n = rows n)
     (hkn : e₁.known = e₀.known) (hnames : e₁.env.names = e₀.env.names)
-    (hxN : ArenaExtends e₀.t.scope.nodes e₁.t.scope.nodes)
+    (hxN : TermArenasExtend e₀.t.scope e₁.t.scope)
     (hxL : ArenaExtends e₀.t.u.levels e₁.t.u.levels)
     (hFresh : ∀ m ∈ names, S m = true)
     (hClosed : ∀ n d m, (engineWorld e₀).decl n = some d → S n = false →

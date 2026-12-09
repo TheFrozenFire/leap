@@ -278,7 +278,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
   obtain ⟨hok11, hlw11, hinst11, hxN11, hxL11, -⟩ := hccr _ _ _ hcr hok10 hlw10 hinst10
   have hinp11 := (check_computation_rules_frame hcr).fields
   have hev11 : input11.env = input9.env := by rw [hinp11, hinp10]
-  have hxN811 : ArenaExtends input8.t.scope.nodes input11.t.scope.nodes := by
+  have hxN811 : TermArenasExtend input8.t.scope input11.t.scope := by
     rw [← ht9]; exact hxN10.trans hxN11
   have hxL811 : ArenaExtends input8.t.u.levels input11.t.u.levels := by
     rw [← ht9]; exact hxL10.trans hxL11
@@ -657,7 +657,7 @@ theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
   quotKind := hE.quotKind
 
 theorem DeclFacts.grow {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : DeclFacts t ev d)
-    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hwf : InMemoryArenaWF ev.names)
+    (hn : TermArenasExtend t.scope t'.scope) (hwf : InMemoryArenaWF ev.names)
     (hwf' : InMemoryArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : DeclFacts t' ev' d := by
   obtain ⟨⟨raw, hr, h0⟩, hs, hl⟩ := h
   refine ⟨⟨raw, hr.mono hn, h0⟩, fun text hc ht => ?_, Nat.lt_of_lt_of_le hl (arenaLen_le_of_extends hwf hwf' hx)⟩

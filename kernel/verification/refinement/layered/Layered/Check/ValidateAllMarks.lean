@@ -33,7 +33,7 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (s0 : parse.Input) (root : U32) (todo : alloc.vec.Vec U32) (self : parse.Input)
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out)
-    (hok : out.1 = .Ok ()) (hwf : InMemoryArenaWF self.t.scope.nodes) (ht : self.t = s0.t) :
+    (hok : out.1 = .Ok ()) (hwf : TermStoreWF self.t.scope) (ht : self.t = s0.t) :
     (∀ u, Marked self.dep_graph.owner u → Marked out.2.1.dep_graph.owner u) ∧
       ((Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (termCell s0.t.scope) root) →
         Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (termCell s0.t.scope) root) := by
@@ -73,7 +73,7 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
 /-- `check_dependencies_for` (`parse.rs:1552-1576`) keeps every mark and marks its root, unless the root is a quiet
 leaf. -/
 theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : owner_id ≠ core.num.U32.MAX)
-    (hwf : InMemoryArenaWF self.t.scope.nodes)
+    (hwf : TermStoreWF self.t.scope)
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
     (∀ u, Marked self.dep_graph.owner u → Marked self'.dep_graph.owner u) ∧
       (Marked self'.dep_graph.owner root ∨ QuietLeaf (termCell self.t.scope) root) := by
@@ -156,7 +156,7 @@ theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : ow
 
 /-- The plain walk (`parse.rs:1529-1545`, loop `:1577-1621`) keeps every mark and marks its root. -/
 theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_deps = false)
-    (wf : InMemoryArenaWF a.t.scope.nodes)
+    (wf : TermStoreWF a.t.scope)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, MarkedB a.dependencies u → MarkedB b.dependencies u) ∧ MarkedB b.dependencies root := by
   unfold parse.Input.check_dependencies at call
@@ -187,7 +187,7 @@ theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_de
     exact ⟨fun u hu => mono u (keep u hu), mono root atRoot⟩
 
 /-- `check_dependencies` in either mode keeps every mark and leaves its root marked or a quiet leaf. -/
-theorem dep_marks {a b : parse.Input} {root : U32} (wf : InMemoryArenaWF a.t.scope.nodes) (hdc : DepClosed a)
+theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) (hdc : DepClosed a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, DepMarked a u → DepMarked b u) ∧ RootMarked b root := by
   obtain ⟨ht, -, -, hr, -, -, -⟩ := dep_ok wf hdc call
@@ -216,7 +216,7 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : InMemoryArenaWF a.t.sco
       · exact hq h
 
 theorem RootMarked.mono {a b : parse.Input} {r : U32} (h : RootMarked a r) (hm : ∀ u, DepMarked a u → DepMarked b u)
-    (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) : RootMarked b r := by
+    (hx : TermArenasExtend a.t.scope b.t.scope) : RootMarked b r := by
   rcases h with h | ⟨x, hx', hc, hn, hs, hk⟩
   · exact .inl (hm r h)
   · exact .inr ⟨x, hx _ _ hx', hc, hn, hs, hk⟩
@@ -228,7 +228,7 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → InMemoryArenaWF input.t.scope.nodes → DepClosed input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         (∀ u, DepMarked input u → DepMarked inp' u) ∧ ∀ r ∈ sliceRest iter, RootMarked inp' r.rhs := by
   partial_induct inductive.validate_all_loop0_loop0
@@ -271,7 +271,7 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       DepClosed inp →
-      (∀ u, DepMarked inp u → DepMarked res.2 u) ∧ ArenaExtends inp.t.scope.nodes res.2.t.scope.nodes ∧
+      (∀ u, DepMarked inp u → DepMarked res.2 u) ∧ TermArenasExtend inp.t.scope res.2.t.scope ∧
       ∀ n ∈ it.remaining, ∀ d, rows n = some d →
         RootMarked res.2 d.ty ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
@@ -371,10 +371,10 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
       DepClosed.grow hdc2 hsok2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨monoR, xR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
-    have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
     have monoAll : ∀ u, DepMarked inp u → DepMarked res.2 u := fun u hu => monoR u (mono2 u (mono1 u hu))
-    have x1 : ArenaExtends input1.t.scope.nodes res.2.t.scope.nodes := by rw [h1t]; exact hx'.trans xR
-    have x2 : ArenaExtends input2.t.scope.nodes res.2.t.scope.nodes := by rw [ht2]; exact hx'.trans xR
+    have x1 : TermArenasExtend input1.t.scope res.2.t.scope := by rw [h1t]; exact hx'.trans xR
+    have x2 : TermArenasExtend input2.t.scope res.2.t.scope := by rw [ht2]; exact hx'.trans xR
     refine ⟨monoAll, hx'.trans xR, ?_⟩
     intro n hn d hd
     simp only [hrem, List.mem_cons] at hn
@@ -394,7 +394,7 @@ theorem validate_all_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
-    (∀ u, DepMarked inp u → DepMarked inp' u) ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    (∀ u, DepMarked inp u → DepMarked inp' u) ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
       ∀ n, SetMem used n → ∀ d, rows n = some d → RootMarked inp' d.ty ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           RootMarked inp' r.rhs := by

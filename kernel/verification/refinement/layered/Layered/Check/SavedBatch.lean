@@ -290,7 +290,7 @@ theorem worker_store_at_base {parent child : term.Terms} {reader : env.Environme
     (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
     (envOK : EnvOK parent reader tag rows) (dead : tag.live = false)
     (childLevels : LevelArenaWF child.u.levels)
-    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes) (univs : ArenaExtends parent.u.levels child.u.levels)
+    (nodes : TermArenasExtend parent.scope child.scope) (univs : ArenaExtends parent.u.levels child.u.levels)
     (gen : s.generation = some tag.generation) (key : s.verdict_known = tag.known)
     (known : KnownResolutions reader tag tag.known) (receipts : HolderOK child reader s.verdict_known s.native)
     (inv : StoreInv (staticWorld child reader tag tag.known) G s reader)
@@ -386,8 +386,8 @@ theorem submitted_worker_start
 /-- At detachment the stored receipt comes from the batch snapshot. Eligibility supplies the class-bearing store only on a matching generation. -/
 theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.BatchReach H Q inp b mid)
     (member : s ∈ inp.stores.val) (entry : StorePoolEntryOK inp rows s)
-    (postNodes : InMemoryArenaWF b.post.t.scope.nodes) (postLevels : InMemoryArenaWF b.post.t.u.levels)
-    (nodes : InMemoryArenaWF inp.t.scope.nodes) (levels : InMemoryArenaWF inp.t.u.levels) :
+    (postNodes : TermStoreWF b.post.t.scope) (postLevels : InMemoryArenaWF b.post.t.u.levels)
+    (nodes : TermStoreWF inp.t.scope) (levels : InMemoryArenaWF inp.t.u.levels) :
     SavedStore inp.t b.pb s := by
   obtain ⟨prefixN, _, prefixL⟩ := reach.terms
   refine ⟨(reach.poolAtBatch s member).grow (extends_of_prefix postNodes nodes prefixN)

@@ -106,7 +106,7 @@ theorem flush_physCore
   obtain ⟨hDF2, hMF2, -, -, -, hcn2, hcl2, hd2, -, -, hcc2, -, hck2, -⟩ :=
     finish_dep_frame hMapErrOk hok1 hlw1 hinst1 hnt1 hfin
   have hK : ArenaExtends inp.env.name_keys inp'.env.name_keys := arenaExtends_of_cells fun k => (hck2 k).trans (hck1 k)
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes :=
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope :=
     arenaExtends_of_cells fun k => (hcn2 k).trans (hcn1 k)
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := arenaExtends_of_cells fun k => (hcl2 k).trans (hcl1 k)
   have hT' : IngestTablesOK inp' := by
