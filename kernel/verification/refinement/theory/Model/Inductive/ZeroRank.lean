@@ -1213,4 +1213,71 @@ theorem matchedHead_of_recExit {rs : List Row} (hlay : BlockLayoutPos P.rows b s
 
 end MatchedHeadSec
 
+/-! ### 11. The installing step's constructor at a field -/
+
+section TemplateSec
+
+/-- At an ordinary field of a member of `k₀`'s group, the installing step's constructor has a
+domain at the same position, and the matched head is `none`. -/
+theorem primary_template (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (gp : GroupPartition P.rows syn.registry) {k₀ e : Fin syn.registry.length}
+    (i : Installed P (bev.entry k₀).η) (s₁ : Fin (bev.entry k₀).J.nsorts)
+    (hSk : StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev e)
+      ((nestedStates P b syn bev k₀).fam (.inl s₁)))
+    (c : Fin ((bev.entry e).J.nctors (bev.entry e).sort))
+    (fd : Fin ((bev.entry e).J.ctors (bev.entry e).sort c).nfields) :
+    ∃ tCt tDom, (i.syn.outss[(syn.registry[e]).key.containerSort]?.bind (·[c.val]?)) = some tCt ∧
+      DExpr.piDomainAt tCt (wr bev e c fd).val = some tDom ∧
+      ∀ (famAux : Fin i.syn.registry.length → Fin syn.registry.length) (bDom : DExpr SessionHead),
+        matchedHead P b syn gp (gp.groupOf k₀) famAux tDom bDom = none := by
+  let i' : Installed P (bev.entry e).η := i.transport hSk.sig_eq.symm hSk.head_heq.symm
+  obtain ⟨hgK, hexK⟩ := installed_wr_exit_ord bev e c fd i'
+  let s_K : Fin i'.b.types.length := (bev.entry e).sort.cast (congrArg IndSig.nsorts i'.sig_eq.symm)
+  let c_K : Fin (i'.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq i' (bev.entry e).sort)
+  let c_K_out : Fin (ctorsOfT i'.syn.outss s_K.val) := c_K.cast (i'.bev.dims_prim_ctors s_K)
+  obtain ⟨body, dom, hbody, hdom, hpeel⟩ := outss_dom_peeledHead i'.layout
+    (Fin.castAdd i'.syn.registry.length s_K) c_K_out ⟨(wr bev e c fd).val, hgK⟩
+  obtain ⟨hfw, hexit, _, _⟩ := i'.layout.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    (Fin.castAdd i'.syn.registry.length s_K) c_K_out ⟨(wr bev e c fd).val, hgK⟩
+  rw [hexK] at hexit
+  have hsv : (syn.registry[e]).key.containerSort = s_K.val :=
+    ((group_of_entry P b syn bev hprov gp e).2.2).symm
+  refine ⟨body, dom, by rw [hsv]; exact hbody, hdom, fun famAux bDom => ?_⟩
+  have hbad : ∀ hd, DExpr.peeledHead dom = some hd →
+      hd ∈ (i'.b.types.map fun t => SessionHead.name t.sig.name) ++
+        List.ofFn (fun a : Fin i'.syn.registry.length => SessionHead.priv a.val) →
+      (∀ n, hd = .name n → n ∈ i'.b.types.map (·.sig.name)) → False := by
+    intro hd hdh hmem hname
+    rw [hpeel] at hdh
+    have hdef : ∀ n, hd = .name n → ∀ r ∈ i'.P₀.rows, r.name = n → ∀ v h, r.kind ≠ .definition v h := by
+      intro n hn r hr hrn _ _ _
+      obtain ⟨k, hk, hkn⟩ := List.mem_iff_getElem.mp (hname n hn)
+      simp only [List.getElem_map] at hkn
+      have hk' : k < i'.b.types.length := by simpa using hk
+      exact i'.bev.names_fresh _ (primNamesFn_mem_blockRowNames i'.b i'.syn ⟨k, hk'⟩)
+        (List.mem_map.mpr ⟨r, hr, hrn.trans hkn.symm⟩)
+    have hz := fieldWalk_peeledHead hfw hdef hdh
+    exact not_mentionsHd_of_mentions_false hmem _ hexit.1 (OpenTermH.mentionsHd_of_peeledHead hz)
+  obtain ⟨hslen, hsco⟩ := group_sib_coords P b syn bev hprov gp k₀
+  have hsibs : gp.groupSibs (gp.groupOf k₀) = i.b.types.map (·.sig.name) := installed_sibs i hslen hsco
+  unfold matchedHead
+  split
+  · rename_i sib a'' ht _
+    rw [if_neg]
+    rintro ⟨ha', _, hsib⟩
+    have hmemS : sib ∈ i'.b.types.map (·.sig.name) := by
+      have := List.mem_of_getElem? hsib
+      rwa [hsibs] at this
+    refine hbad (.name sib) ht ?_ (fun n hn => by injection hn with hn; subst hn; exact hmemS)
+    obtain ⟨t, ht', rfl⟩ := List.mem_map.mp hmemS
+    exact List.mem_append_left _ (List.mem_map_of_mem ht')
+  · rename_i τ a'' ht _
+    rw [if_neg]
+    rintro ⟨hτ, _⟩
+    exact hbad (.priv τ) ht (List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨τ, hτ⟩, rfl⟩))
+      (fun n hn => by cases hn)
+  · rfl
+
+end TemplateSec
+
 end Model
