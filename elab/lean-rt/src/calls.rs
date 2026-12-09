@@ -311,7 +311,7 @@ pub fn message_has_tag<H: Host>(rt: &mut Rt<H>, m: Obj<MessageData>, tag_: Obj<N
 
 /// `Leap.scopeOps : Lean.Environment → Lean.ScopedEnvExtension Lean.EnvExtensionEntry Lean.EnvExtensionEntry Lean.EnvExtensionState → Array (Prod Nat (Prod Lean.Name Nat)) → Lean.Environment`
 #[inline(always)]
-pub fn scope_ops<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Obj<ScopedEnvExtension<Any, Any, Any>>, ops: Obj<Array<Prod<Nat, Prod<Name, Nat>>>>) -> R<Obj<Any>> {
+pub fn scope_ops<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, ext: Obj<ScopedEnvExtension<Any, Any, Any>>, ops: Ref<'_, Array<Prod<Nat, Prod<Name, Nat>>>>) -> R<Obj<Any>> {
     rt.call_stub(50, (env, ext, ops, ))
 }
 
@@ -3031,7 +3031,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.zetaDeltaFVarIds", Sig { params: &[<Obj<MetaContext> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.exceptionInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Nat, Str>>> as Param>::PASS }),
     ("Leap.messageHasTag", Sig { params: &[<Obj<MessageData> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
-    ("Leap.scopeOps", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<ScopedEnvExtension<Any, Any, Any>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<Name, Nat>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.scopeOps", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<ScopedEnvExtension<Any, Any, Any>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, Prod<Name, Nat>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.scopedEnvExtensionsRef", Sig { params: &[], result: <Obj<StRef<Array<ScopedEnvExtension<Any, Any, Any>>>> as Param>::PASS }),
     ("Leap.parserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.forwardedParserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
