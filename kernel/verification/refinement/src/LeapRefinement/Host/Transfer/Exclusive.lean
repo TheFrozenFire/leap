@@ -125,6 +125,7 @@ theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
 theorem hasTransfer_lift {α : Type} (source : Result α) :
     HasTransfer (BodyImplementation.lift source).implementation.core source := by
   intro q out rest h _
+  replace h := (Body.MatchesCore.lift source q out rest).1 h
   obtain ⟨v, hv, heq⟩ := bind_eq_ok h
   cases Result.ok_injective heq
   exact hv
@@ -136,6 +137,7 @@ theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Resul
     (hg : ∀ a, HasTransfer (g a).implementation.core (next a)) :
     HasTransfer (f.bind g).implementation.core (first >>= next) := by
   intro q out rest h hq
+  replace h := ((f.agrees.bind fun a => (g a).agrees) q out rest).1 h
   obtain ⟨⟨a, mid⟩, h1, h2⟩ := bind_eq_ok h
   obtain ⟨used, rfl, -⟩ := f.implementation.recovers _ a mid h1
   rw [hf _ a mid h1 hq, bind_tc_ok]
@@ -163,6 +165,7 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
       rw [repeatSource, hs, bind_ok]
       exact ih next mid out rest h hq.of_suffix
   intro q out rest h hq
+  replace h := (Body.MatchesCore.iterate (fun s => (round s).agrees) start q out rest).1 h
   exact (returns out).2 (key start q out rest h hq)
 
 /-- Prefix-consuming contract recovery (`RecoversOn ReplyContractOK`) implies `HasTransfer`. -/

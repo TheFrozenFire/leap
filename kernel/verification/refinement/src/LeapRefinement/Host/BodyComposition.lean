@@ -417,30 +417,45 @@ theorem Body.MatchesCore.iterate {S R : Type} {round : S → Body (Sum R S)}
     | inl value => cases Result.ok_injective later; exact ⟨rfl, rfl⟩
     | inr next => exact ih next mid out rest later
 
-/-- The same compiled source expression supplies a consuming equation and
-a typed program that retains its suspended frames. -/
+/-- A body whose own execution recovers the source on each successful run. -/
+theorem RecoversOn.of_matches {P : ReplyAt Generated.signature → Prop} {α : Type} {original : Result α}
+    {b : Body α} {core : Core Generated.signature α} (agrees : b.MatchesCore core) (h : RecoversOn P original core) :
+    RecoversOn P original (b.eval b.entry) :=
+  fun q x rest run => h q x rest ((agrees q x rest).1 run)
+
+/-- A typed program that retains its suspended frames, whose execution recovers the compiled source expression.
+Its consuming equation is the program's own execution. -/
 structure BodyImplementation {α : Type} (original : Result α) where
-  implementation : Implementation (σ := Generated.signature) Generated.sourceCall original
   body : Body α
-  agrees : body.MatchesCore implementation.core
+  recovers : Recovers (σ := Generated.signature) Generated.sourceCall original (body.eval body.entry)
+
+/-- The consuming equation of a body: its execution. -/
+noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation original) :
+    Implementation (σ := Generated.signature) Generated.sourceCall original :=
+  ⟨b.body.eval b.body.entry, b.recovers⟩
+
+theorem BodyImplementation.agrees {α : Type} {original : Result α} (b : BodyImplementation original) :
+    b.body.MatchesCore b.implementation.core :=
+  fun _ _ _ => Iff.rfl
 
 noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation original :=
-  ⟨Implementation.lift original, Body.lift original, .lift original⟩
+  ⟨Body.lift original, RecoversOn.of_matches (.lift original) (Recovers.liftCore original)⟩
 
 noncomputable def BodyImplementation.read (site : Generated.Site) (arg : Generated.Arg site) :
     BodyImplementation (Generated.sourceCall site arg) :=
-  ⟨Implementation.read (σ := Generated.signature) (call := Generated.sourceCall) site arg,
-    Body.read site arg, .read site arg⟩
+  ⟨Body.read site arg, RecoversOn.of_matches (.read site arg)
+    (Implementation.read (σ := Generated.signature) (call := Generated.sourceCall) site arg).recovers⟩
 
 noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {next : α → Result β}
     (f : BodyImplementation first) (g : ∀ a, BodyImplementation (next a)) :
     BodyImplementation (first >>= next) :=
-  ⟨f.implementation.bind (fun a => (g a).implementation),
-    f.body.bind (fun a => (g a).body), f.agrees.bind (fun a => (g a).agrees)⟩
+  ⟨f.body.bind (fun a => (g a).body),
+    RecoversOn.of_matches (f.agrees.bind (fun a => (g a).agrees))
+      (Recovers.bind f.recovers (fun a => (g a).recovers))⟩
 
 noncomputable def BodyImplementation.of_eq {α : Type} {o₁ o₂ : Result α} (h : o₁ = o₂)
     (b : BodyImplementation o₂) : BodyImplementation o₁ :=
-  ⟨b.implementation.of_eq h, b.body, b.agrees⟩
+  ⟨b.body, h ▸ b.recovers⟩
 
 /-- Compile repeated rounds when the extracted loop and the rounds have the same returns. -/
 noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (Sum R S)}
@@ -448,9 +463,9 @@ noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (
     (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out) :
     BodyImplementation original := by
   let body := Body.iterate (fun s => (round s).body) start
-  have hrec := repeat_recovers (fun s => (round s).implementation.recovers) start
-  refine ⟨⟨_, fun q out rest h => ?_⟩,
-    body, Body.MatchesCore.iterate (fun s => (round s).agrees) start⟩
+  have hrec := repeat_recovers (fun s => (round s).recovers) start
+  have agrees := Body.MatchesCore.iterate (fun s => (round s).agrees) start
+  refine ⟨body, RecoversOn.of_matches agrees fun q out rest h => ?_⟩
   obtain ⟨used, consumed, recover⟩ := hrec q out rest h
   exact ⟨used, consumed, fun m => (returns out).2 (recover m)⟩
 
@@ -1190,7 +1205,7 @@ def MBodyImpl.of_eq {I : Type} {In Out : I → Type}
 def MBodyImpl.ofBody {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} {original : Result α}
     (b : BodyImplementation original) : MBodyImpl target original :=
-  ⟨MBody.ofBody b.body, MBodyRecovers.ofBody b.agrees b.implementation.recovers⟩
+  ⟨MBody.ofBody b.body, MBodyRecovers.ofBody b.agrees b.recovers⟩
 
 def MBodyImpl.lift {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} (original : Result α) :
@@ -1222,9 +1237,7 @@ noncomputable def BodyImplementation.mutual {I : Type} {In Out : I → Type}
     (members : ∀ i (x : In i), MBodyImpl target (target i x))
     (i₀ : I) (x₀ : In i₀) : BodyImplementation (target i₀ x₀) :=
   let bodies := fun i x => (members i x).body
-  let body := Body.mutual bodies i₀ x₀
-  ⟨⟨body.eval body.entry, Body.mutual_recovers bodies (fun i x => (members i x).recovers) i₀ x₀⟩,
-    body, Body.MatchesCore.eval_self body⟩
+  ⟨Body.mutual bodies i₀ x₀, Body.mutual_recovers bodies (fun i x => (members i x).recovers) i₀ x₀⟩
 
 /-- Convenience specialization of `BodyImplementation.mutual` for a single recursive function
 (`I := Unit`, covering both tail loops and non-tail single recursion). -/
