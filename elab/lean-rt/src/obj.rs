@@ -732,11 +732,11 @@ fn big_alloc(sz: usize) -> O {
 /// `o` must have been allocated by `raw_alloc(sz)` (with the same `sz`), have no remaining live references,
 /// and have already had any owned Rust payload (`BigInt`/finalizer) dropped.
 #[inline(always)]
-unsafe fn raw_free(o: O, sz: usize) {
+unsafe fn raw_free(o: O, sz: usize, free: Option<&mut Free>) {
     #[cfg(feature = "rc-check")]
     // SAFETY: caller guarantees exclusive dead cell `o`; under `rc-check` cells are poisoned in place rather than freed.
     unsafe {
-        let _ = sz;
+        let _ = (sz, free);
         (*o).rc.store(POISON, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rc-check"))]
@@ -746,7 +746,7 @@ unsafe fn raw_free(o: O, sz: usize) {
         unsafe { dealloc(o as *mut u8, layout); }
     } else {
         let c = (sz + 7) / 8;
-        with_free(|f| {
+        let push = |f: &mut Free| {
             // SAFETY: `o` is a dead `8 * c`-byte small cell pushed onto this thread's free list.
             unsafe {
                 #[cfg(feature = "heap-check")]
@@ -756,7 +756,11 @@ unsafe fn raw_free(o: O, sz: usize) {
                 heap_check::mark(o as *mut u8, c);
                 f.heads[c] = o as *mut u8;
             }
-        });
+        };
+        match free {
+            Some(f) => push(f),
+            None => with_free(push),
+        }
     }
 }
 #[inline(always)]
@@ -1210,10 +1214,10 @@ impl Obj {
         let ctx = (owner << 2) | if converted { CONVERTED_TASK_RESULT } else { 0 };
         alloc_cell(TASK, Some(value), Some(Obj::scalar(0)), ctx, false)
     }
-    /// A pending task holding `action`, owned by `owner` and marked shared from creation.
+    /// A pending task holding `action`, owned by `owner`. Stays single-threaded until `mark_mt` or
+    /// `mark_persistent` publishes it across runtimes (which also marks `action` and observes completion).
     pub fn pending_task(action: Obj, owner: usize) -> Obj {
-        mark_mt_task_action(action.0);
-        alloc_cell(TASK, None, Some(action), owner << 2, true)
+        alloc_cell(TASK, None, Some(action), owner << 2, false)
     }
     /// A new cell (`REF`, `THUNK`, `PROMISE`) in native `context`.
     pub fn new_cell_in(tag: u8, value: Obj, fun: Obj, context: usize) -> Obj {
@@ -2537,15 +2541,12 @@ fn release_ref(h: &Header) -> bool {
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
 /// publishes `o` to another thread only after marking it, through a release/acquire handoff. Reference cells
-/// synchronize access to their payloads and thunks publish their evaluation once. Pending tasks already have shared
-/// counts; a promise's result task is shared from creation.
+/// synchronize access to their payloads and thunks publish their evaluation once. Pending tasks and promises are
+/// marked shared and observed when published.
 /// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
-pub fn mark_mt(o: O) { mark_mt_inner(o, true); }
-
-/// A task's action may run on another thread, but its references are not published as results.
-pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
+pub fn mark_mt(o: O) { mark_mt_inner(o); }
 
 /// Address ranges `[begin, end)` of mapped compacted regions (`.olean`/`.ir`/`Section::Entries`/`Section::Ir`).
 /// Every object inside a compacted region has `rc == 0` and is never a `Task` or `Promise`, so `mark_persistent`
@@ -2687,7 +2688,7 @@ fn is_in_immutable_range(addr: usize) -> bool {
     range_span(&ranges, min, max, addr).2
 }
 
-fn mark_mt_inner(o: O, observe_tasks: bool) {
+fn mark_mt_inner(o: O) {
     if is_scalar(o) || o.is_null() { return; }
     let mut imm = SpanLookup::new();
     if imm.is_immutable(o as usize) { return; }
@@ -2726,15 +2727,13 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         let h = r.header().expect("heap object");
         let count = h.rc.load(Ordering::Relaxed);
         if count <= 0 {
-            if observe_tasks {
-                match h.tag {
-                    TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                    PROMISE => {
-                        let v = r.cell_val_atomic().load(Ordering::Relaxed);
-                        if !is_scalar(v) && !v.is_null() { todo.push(v); }
-                    }
-                    _ => {}
+            match h.tag {
+                TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
+                PROMISE => {
+                    let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                    if !is_scalar(v) && !v.is_null() { todo.push(v); }
                 }
+                _ => {}
             }
             let Some(p) = pop_heap(&mut todo) else { return; };
             cur = p;
@@ -2752,7 +2751,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
-                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                            if matches!(ch.tag, TASK | PROMISE) {
                                 if next.is_null() { next = p; } else { todo.push(p); }
                             }
                             continue;
@@ -2771,11 +2770,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                 push_borrowable_children(r, &mut todo);
             }
             TASK => {
-                if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
-                else {
-                    let res = r.task_result_raw();
-                    if !is_scalar(res) && !res.is_null() { todo.push(res); }
-                }
+                mark_task_result(r, &mut todo, &mut seen_tasks);
                 let f = r.cell_fun_atomic().load(Ordering::Acquire);
                 if !is_scalar(f) && !f.is_null() { todo.push(f); }
             }
@@ -2791,7 +2786,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
-                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                            if matches!(ch.tag, TASK | PROMISE) {
                                 if next.is_null() { next = p; } else { todo.push(p); }
                             }
                             continue;
@@ -2977,6 +2972,12 @@ fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn push_overflow(overflow: &mut Vec<O>, c: O) {
+    overflow.push(c);
+}
+
 /// # Safety
 /// The final reference to heap object `o` has just been released; no other references to `o` remain.
 unsafe fn destroy(mut o: O) {
@@ -2990,58 +2991,134 @@ unsafe fn destroy(mut o: O) {
         };
     }
     // Constructors, strings, scalar arrays, closures, and arrays have no finalizer: drain them on an uninitialized
-    // inline worklist without touching TLS `RELEASES` unless an object with a finalizer/cell protocol is reached.
-    let mut stack: smallvec::SmallVec<[O; 64]> = smallvec::SmallVec::new();
-    loop {
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        let Some(h) = r.header() else { break };
-        let tag = h.tag;
-        let size = h.cs_sz as usize;
-        let mut next: O = std::ptr::null_mut();
-        let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
-            release_ctor_children(fields, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
-        } else if tag == STRING || tag == SCALAR_ARRAY {
-            Some(r.cell_size())
-        } else if tag == ARRAY {
-            let elems = r.array_parts().expect("array").1;
-            release_ctor_children(elems, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(r.cell_size())
-        } else if tag == CLOSURE {
-            let elems = r.closure_parts().expect("closure").1;
-            release_ctor_children(elems, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(r.cell_size())
-        } else {
-            None
-        };
-        if let Some(sz) = free_sz {
-            // SAFETY: `o` has no finalizer, its children have been released, and no remaining references exist.
-            unsafe { raw_free(o, sz); }
-            if !next.is_null() {
-                o = next;
-                continue;
+    // stack buffer with a single hoisted `with_free` lookup unless an object with a finalizer/cell protocol is reached.
+    let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
+    let mut len: usize = 0;
+    let mut overflow: Vec<O> = Vec::new();
+    let rem = with_free(|free| {
+        // SAFETY: `o` and every object pushed onto `stack`/`overflow` have zero remaining references and no
+        // finalizer; `stack[..len]` is initialized; `with_free` ends before any finalizer in `RELEASES` runs.
+        unsafe {
+            loop {
+                if is_scalar(o) {
+                    return Some(o);
+                }
+                let h = &*o;
+                let tag = h.tag;
+                let size = h.cs_sz as usize;
+                let mut next: O = std::ptr::null_mut();
+                let free_sz = if tag <= MAX_CTOR_TAG {
+                    let n = h.other as usize;
+                    if n != 0 {
+                        let fields = std::slice::from_raw_parts((o as *const Ref<'_>).add(1), n);
+                        release_ctor_children(fields, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                    }
+                    if size > 0 && size <= SMALL {
+                        #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                        {
+                            let c = (size + 7) >> 3;
+                            *(o as *mut *mut u8) = free.heads[c];
+                            free.heads[c] = o as *mut u8;
+                            if !next.is_null() {
+                                o = next;
+                                continue;
+                            }
+                            if len > 0 {
+                                len -= 1;
+                                o = stack[len].assume_init();
+                                continue;
+                            }
+                            if let Some(prev) = overflow.pop() {
+                                o = prev;
+                                continue;
+                            }
+                            return None;
+                        }
+                        #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                        Some(size)
+                    } else {
+                        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                        Some(r.cell_size())
+                    }
+                } else {
+                    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                    if tag == STRING || tag == SCALAR_ARRAY {
+                        Some(r.cell_size())
+                    } else if tag == ARRAY {
+                        let elems = r.array_parts().expect("array").1;
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                        Some(r.cell_size())
+                    } else if tag == CLOSURE {
+                        let elems = r.closure_parts().expect("closure").1;
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                        Some(r.cell_size())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(sz) = free_sz {
+                    raw_free(o, sz, Some(free));
+                    if !next.is_null() {
+                        o = next;
+                        continue;
+                    }
+                    if len > 0 {
+                        len -= 1;
+                        o = stack[len].assume_init();
+                        continue;
+                    }
+                    if let Some(prev) = overflow.pop() {
+                        o = prev;
+                        continue;
+                    }
+                    return None;
+                }
+                return Some(o);
             }
-            if let Some(prev) = stack.pop() {
-                o = prev;
-                continue;
-            }
-            return;
         }
-        break;
-    }
+    });
+    let Some(mut o) = rem else { return };
     RELEASES.with(|cell| {
         let releases = cell.get();
-        // SAFETY: `RELEASES` is thread-local; no Rust reference into `RELEASES` is held across `free_cell(o)`
-        // (which may run an external finalizer that reenters `destroy`).
+        // SAFETY: `RELEASES` is thread-local; `stack[..len]` is initialized; no Rust reference into `RELEASES`
+        // spans `free_cell(o)` (which may run an external finalizer that reenters `destroy`).
         unsafe {
-            if !stack.is_empty() {
-                (*releases).pending.extend_from_slice(&stack);
+            if len > 0 {
+                let pending = &mut (*releases).pending;
+                pending.reserve(len + overflow.len());
+                for slot in &stack[..len] {
+                    pending.push(slot.assume_init());
+                }
+            }
+            if !overflow.is_empty() {
+                (*releases).pending.extend_from_slice(&overflow);
             }
             if (*releases).draining {
                 (*releases).pending.push(o);
@@ -3056,7 +3133,7 @@ unsafe fn destroy(mut o: O) {
                     release_ctor_children(fields, |c| {
                         if next.is_null() { next = c; } else { (*releases).pending.push(c); }
                     });
-                    raw_free(o, sz);
+                    raw_free(o, sz, None);
                     if !next.is_null() {
                         o = next;
                         continue;
@@ -3151,7 +3228,7 @@ pub(crate) unsafe fn free_cell(o: O) {
                 finalize(data);
             }
         }
-        raw_free(o, sz);
+        raw_free(o, sz, None);
     }
 }
 
@@ -3528,6 +3605,25 @@ mod tests {
         promise.mark_mt();
         assert_eq!((promise.borrow().ref_count(), promise.borrow().promise_task_ref().ref_count()), (-1, -1));
         drop(promise);
+    }
+
+    #[test]
+    fn pending_task_stays_single_threaded_until_published() {
+        let action = Obj::ctor(0, [Obj::string("payload")], 0);
+        let task = Obj::pending_task(action.clone(), 1);
+        assert_eq!((task.borrow().ref_count(), action.borrow().ref_count()), (1, 2));
+        assert!(!task.borrow().task_has_foreign_observer());
+        task.mark_mt();
+        assert_eq!((task.borrow().ref_count(), action.borrow().ref_count()), (-1, -2));
+        assert!(task.borrow().task_has_foreign_observer());
+        drop(task);
+        drop(action);
+
+        let action2 = Obj::ctor(0, [Obj::string("persistent")], 0);
+        let task2 = Obj::pending_task(action2.clone(), 1);
+        task2.mark_persistent();
+        assert_eq!((task2.borrow().ref_count(), action2.borrow().ref_count()), (0, 0));
+        assert!(task2.borrow().task_has_foreign_observer());
     }
 
     #[test]
@@ -4864,6 +4960,12 @@ impl<'a> Ref<'a> {
     /// Mark a local task's result as converted to a lasting host value.
     pub fn task_mark_result_converted(self) {
         self.task_context_atomic().expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release);
+    }
+    /// Mark a completed, converted task's result as stable (free of mutable cells and pending inner tasks).
+    pub fn task_mark_result_stable(self) {
+        if let Some(ctx) = self.task_context_atomic() {
+            ctx.fetch_or(STABLE_TASK_RESULT, Ordering::Release);
+        }
     }
     /// Mark a pending task as observed by a foreign runtime.
     pub fn task_observe(self) {

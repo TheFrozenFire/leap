@@ -499,6 +499,8 @@ impl<H: Host> Functions<H> {
     pub fn len(&self) -> usize { self.imported.fns.len() + self.added.len() }
     /// The imported functions are the first this many.
     pub(crate) fn imported_len(&self) -> usize { self.imported.fns.len() }
+    #[inline(always)]
+    pub(crate) fn imported_name(&self, id: usize) -> Ref<'static, crate::views::Name> { self.imported.fns[id].name }
 
     #[inline(always)]
     fn is_changed(&self, id: usize) -> bool {
@@ -1510,16 +1512,34 @@ impl<H: Host> Rt<H> {
     }
 
     /// The id of the function named `name`, if it has one.
+    #[inline]
     pub fn find_name(&self, name: Ref<'_, crate::views::Name>) -> Option<u32> {
-        let key = NameRef(name);
-        self.by_name.get(&key).or_else(|| self.inherited_by_name.get(&key)).copied().or_else(|| self.imported_names.find(name, &self.fns))
+        if !self.by_name.is_empty()
+            && let Some(&id) = self.by_name.get(&NameRef(name))
+        {
+            return Some(id);
+        }
+        if !self.inherited_by_name.is_empty()
+            && let Some(&id) = self.inherited_by_name.get(&NameRef(name))
+        {
+            return Some(id);
+        }
+        self.imported_names.find(name, &self.fns)
     }
 
     /// Find a function by its hashed name and a structural comparison against its stored name.
     pub(crate) fn find_hashed(&self, hash: u64, mut matches: impl FnMut(Ref<'_, crate::views::Name>) -> bool) -> Option<u32> {
-        self.by_name.raw_entry().from_hash(hash, |key| matches(key.name()))
-            .or_else(|| self.inherited_by_name.raw_entry().from_hash(hash, |key| matches(key.name()))).map(|(_, id)| *id)
-            .or_else(|| self.imported_names.find_hashed(hash, &self.fns, matches))
+        if !self.by_name.is_empty()
+            && let Some((_, &id)) = self.by_name.raw_entry().from_hash(hash, |key| matches(key.name()))
+        {
+            return Some(id);
+        }
+        if !self.inherited_by_name.is_empty()
+            && let Some((_, &id)) = self.inherited_by_name.raw_entry().from_hash(hash, |key| matches(key.name()))
+        {
+            return Some(id);
+        }
+        self.imported_names.find_hashed(hash, &self.fns, matches)
     }
 
     /// Find a function by dot-separated string components, releasing the temporary lookup name.

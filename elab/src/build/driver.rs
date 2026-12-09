@@ -618,6 +618,15 @@ fn build_with(
         // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
         crate::elab::lean_meta::plan_build_warm_layers(&cx.e, &planned_modules);
         let mut entered_target = None;
+        for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, &planned_modules) {
+            if entered_target != Some(target) {
+                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                enter_module_name(&mut cx, mod_name);
+                entered_target = Some(target);
+                cx.e.lean_meta_warm_image_parser_decodes();
+                cx.e.lean_meta_warm_source_map_base();
+            }
+        }
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
                 let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);

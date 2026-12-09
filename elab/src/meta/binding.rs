@@ -85,8 +85,9 @@ impl Meta {
                         }
                     }
                     Bound::MVar(m) => {
+                        let mty = self.mvar_ty(m);
                         let d = self.mvars[m as usize].clone();
-                        let t = self.st.head_beta(d.ty);
+                        let t = self.st.head_beta(mty);
                         let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;
                         let name = if d.user_name == Name::ANON {
                             fresh.next().expect("a fresh binder name for each anonymous metavariable bound")

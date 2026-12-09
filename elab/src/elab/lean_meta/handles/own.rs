@@ -162,7 +162,25 @@ impl Published {
         }
     }
 
+    #[inline(always)]
+    fn child_needs_visit(&self, field: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        if field.is_scalar() { return false; }
+        let fa = field.addr();
+        if images.contains(fa) { return false; }
+        let frc = field.ref_count();
+        if frc == 0 && persistent.contains(fa) { return false; }
+        if frc != 1 && self.contains_id(field.id()) { return false; }
+        match field.graph_node() {
+            lean_rt::obj::GraphNode::Leaf => false,
+            lean_rt::obj::GraphNode::Compound(fs) => !fs.is_empty(),
+            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => frc > 0,
+            lean_rt::obj::GraphNode::External => extensions(field) || local_handle(field),
+            lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Task => true,
+        }
+    }
+
     fn immutable_fresh(&mut self, root: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        if root.is_scalar() || images.contains(root.addr()) { return true; }
         self.path.clear();
         self.open.clear();
         let mut pending: smallvec::SmallVec<[Ref<'_>; 64]> = smallvec::SmallVec::new();
@@ -187,9 +205,6 @@ impl Published {
                 continue;
             }
             let addr = o.addr();
-            // Check immutable image ranges BEFORE reading the count, so unfaulted `Section::Entries` / `Section::Ir`
-            // pages are never faulted in. Only `rc == 0` heap objects can be in `persistent`.
-            if images.contains(addr) { continue; }
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
             // The index owns a reference to each node, so an indexed node is never exclusive: its count is above 1, or
@@ -216,55 +231,29 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
-            let mut has_child = false;
-            for &field in fields.iter() {
-                if !field.is_scalar() {
-                    let fa = field.addr();
-                    if !images.contains(fa) && !persistent.contains(fa) {
-                        has_child = true;
-                        break;
-                    }
+            let track = o.same(root) || rc != 1;
+            let mark = pending.len();
+            if track {
+                pending.push(o);
+                pending.push(Ref::scalar(0));
+            }
+            let after_sentinel = pending.len();
+            for &field in fields.iter().rev() {
+                if self.child_needs_visit(field, images, persistent) {
+                    pending.push(field);
                 }
             }
-            if !has_child {
-                if o.same(root) || rc != 1 {
-                    if o.is_persistent() {
+            if track {
+                if pending.len() == after_sentinel {
+                    pending.truncate(mark);
+                    if rc == 0 {
                         persistent.insert(addr);
                     } else {
                         self.nodes.insert(Root::of(o));
                     }
-                }
-                continue;
-            }
-            if o.same(root) || rc != 1 {
-                let mut has_child = false;
-                for &field in fields {
-                    if !field.is_scalar() && !images.contains(field.addr()) {
-                        has_child = true;
-                        break;
-                    }
-                }
-                if !has_child {
-                    if o.same(root) {
-                        if rc == 0 {
-                            persistent.insert(addr);
-                        } else {
-                            self.nodes.insert(Root::of(o));
-                        }
-                    }
-                    continue;
-                }
-                if !self.path.push(addr) { return false; }
-                pending.push(o);
-                pending.push(Ref::scalar(0));
-                self.open.push(true);
-            }
-            for &field in fields.iter().rev() {
-                if !field.is_scalar() {
-                    let fa = field.addr();
-                    if !images.contains(fa) && !persistent.contains(fa) {
-                        pending.push(field);
-                    }
+                } else {
+                    if !self.path.push(addr) { return false; }
+                    self.open.push(true);
                 }
             }
         }
@@ -272,9 +261,10 @@ impl Published {
     }
 
     fn immutable_delta(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
-        if root.same(previous) { return true; }
+        if root.same(previous) || root.is_scalar() || images.contains(root.addr()) { return true; }
         self.path.clear();
         self.open.clear();
+        // `(o, prior)`: when `o` is scalar, `prior` is the node whose open immutability frame is closing.
         let mut pending: smallvec::SmallVec<[(Ref<'_>, Ref<'_>); 64]> = smallvec::SmallVec::new();
         pending.push((root, previous));
         let mut root_ok = true;
@@ -297,9 +287,6 @@ impl Published {
                 continue;
             }
             let addr = o.addr();
-            // Check immutable image ranges BEFORE reading the count, so unfaulted `Section::Entries` / `Section::Ir`
-            // pages are never faulted in. Only `rc == 0` heap objects can be in `persistent`.
-            if images.contains(addr) { continue; }
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
             if rc != 1 && self.contains_id(o.id()) { continue; }
@@ -325,37 +312,28 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if prior.is_scalar() {
-                let mut has_child = false;
-                for &field in fields {
-                    if !field.is_scalar() {
-                        let fa = field.addr();
-                        if !images.contains(fa) && !persistent.contains(fa) {
-                            has_child = true;
-                            break;
-                        }
+                let track = o.same(root) || rc != 1;
+                let mark = pending.len();
+                if track {
+                    pending.push((Ref::scalar(0), o));
+                }
+                let after_sentinel = pending.len();
+                for &field in fields.iter().rev() {
+                    if self.child_needs_visit(field, images, persistent) {
+                        pending.push((field, Ref::scalar(0)));
                     }
                 }
-                if !has_child {
-                    if o.same(root) || rc != 1 {
+                if track {
+                    if pending.len() == after_sentinel {
+                        pending.truncate(mark);
                         if rc == 0 {
                             persistent.insert(addr);
                         } else {
                             self.nodes.insert(Root::of(o));
                         }
-                    }
-                    continue;
-                }
-                if o.same(root) || rc != 1 {
-                    if !self.path.push(addr) { return false; }
-                    pending.push((Ref::scalar(0), o));
-                    self.open.push(true);
-                }
-                for &field in fields.iter().rev() {
-                    if !field.is_scalar() {
-                        let fa = field.addr();
-                        if !images.contains(fa) && !persistent.contains(fa) {
-                            pending.push((field, Ref::scalar(0)));
-                        }
+                    } else {
+                        if !self.path.push(addr) { return false; }
+                        self.open.push(true);
                     }
                 }
                 continue;
@@ -364,42 +342,19 @@ impl Published {
             if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
                 continue;
             }
-            let mut has_child = false;
-            for (index, &field) in fields.iter().enumerate() {
+            let track = o.same(root) || rc != 1;
+            let mark = pending.len();
+            if track {
+                pending.push((Ref::scalar(0), o));
+            }
+            let after_sentinel = pending.len();
+            let same_tag = o.tag() == prior.tag();
+            for (index, &field) in fields.iter().enumerate().rev() {
                 if field.is_scalar() || field.same(prior) { continue; }
                 let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                 if field.same(old) { continue; }
                 if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
-                let fa = field.addr();
-                if !images.contains(fa) && !persistent.contains(fa) {
-                    has_child = true;
-                    break;
-                }
-            }
-            if !has_child {
-                if o.same(root) || rc != 1 {
-                    if rc == 0 {
-                        persistent.insert(addr);
-                    } else {
-                        self.nodes.insert(Root::of(o));
-                    }
-                }
-                continue;
-            }
-            if o.same(root) || rc != 1 {
-                if !self.path.push(addr) { return false; }
-                pending.push((Ref::scalar(0), o));
-                self.open.push(true);
-            }
-            let same_tag = o.tag() == prior.tag();
-            for (index, &field) in fields.iter().enumerate().rev() {
-                if field.is_scalar() { continue; }
-                if field.same(prior) { continue; }
-                let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
-                if field.same(old) { continue; }
-                if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
-                let fa = field.addr();
-                if !images.contains(fa) && !persistent.contains(fa) {
+                if self.child_needs_visit(field, images, persistent) {
                     let next_prior = if !old.is_scalar() {
                         old
                     } else if same_tag {
@@ -408,6 +363,19 @@ impl Published {
                         Ref::scalar(0)
                     };
                     pending.push((field, next_prior));
+                }
+            }
+            if track {
+                if pending.len() == after_sentinel {
+                    pending.truncate(mark);
+                    if rc == 0 {
+                        persistent.insert(addr);
+                    } else {
+                        self.nodes.insert(Root::of(o));
+                    }
+                } else {
+                    if !self.path.push(addr) { return false; }
+                    self.open.push(true);
                 }
             }
         }
@@ -483,6 +451,7 @@ impl<'s> Children<'s> {
 struct Node<'s> {
     shape: Shape,
     children: Children<'s>,
+    tracked: bool,
 }
 
 /// An object's conversion: in progress, in progress with the shell a cycle refers to, or done (stable or unstable).
@@ -491,6 +460,8 @@ enum Out {
     Shell(lean_rt::obj::Shell),
     DoneStable(Obj),
     DoneUnstable(Obj),
+    /// The object keeps its identity unchanged, but reaches a mutable cell, pending task, or uncertified prior subtree.
+    UnchangedUnstable,
 }
 
 const _: () = assert!(std::mem::size_of::<Out>() == 16);
@@ -720,23 +691,29 @@ impl Objects {
                 if !first.is_scalar() {
                     let (o, prior) = (first, second);
                     let key = o.addr();
-                    if let Some(out) = values.get_mut(&key) {
-                        // A pending conversion is an ancestor whose immutable shell a cycle needs.
-                        if matches!(out, Out::Pending) { *out = Out::Shell(lean_rt::obj::Shell::of(o)); }
+                    let rc = o.ref_count();
+                    if rc == 0 && self.persistent.contains(key) {
                         continue;
                     }
-                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains_id(o.id()) {
-                        continue;
+                    if rc != 1 {
+                        if let Some(out) = values.get_mut(&key) {
+                            // A pending conversion is an ancestor whose immutable shell a cycle needs.
+                            if matches!(out, Out::Pending) { *out = Out::Shell(lean_rt::obj::Shell::of(o)); }
+                            continue;
+                        }
+                        if self.published.contains_id(o.id()) {
+                            continue;
+                        }
                     }
                     if o.same(prior) {
                         let node_kind = o.graph_node();
                         if !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
                             // A shared published subtree may still contain mutable cells.
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             continue;
                         }
                     }
-                    if let Some((_, output)) = self.stable.get(&key) {
+                    if rc != 1 && let Some((_, output)) = self.stable.get(&key) {
                         values.insert(key, Out::DoneStable(output.clone()));
                         continue;
                     }
@@ -782,13 +759,13 @@ impl Objects {
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
                             owned.extend(o.promise_task().map(|task| holder.keep(task)));
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             (Shape::Promise, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::Task => {
                             let state = o.task_state();
                             if !state.completed {
-                                values.insert(key, Out::DoneUnstable(o.to_owned()));
+                                values.insert(key, Out::UnchangedUnstable);
                                 continue;
                             }
                             let convert = !state.converted;
@@ -800,7 +777,7 @@ impl Objects {
                                 }
                                 let mut owned = smallvec::SmallVec::new();
                                 owned.push(holder.keep(o.task_result_owned().expect("a completed task's result")));
-                                values.insert(key, Out::DoneUnstable(o.to_owned()));
+                                values.insert(key, Out::UnchangedUnstable);
                                 (Shape::Task { convert }, Children::Owned(owned))
                             }
                         }
@@ -814,25 +791,40 @@ impl Objects {
                             owned.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
                             // Mutable cells keep their identity, including cycles through environments and
                             // promise maps. They and their ancestors are visited on every copy.
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             (shape, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::External if extensions(o) => (Shape::Extensions, Children::Slice(&[])),
                         _ => (Shape::Plain, Children::Slice(&[])),
                     };
                     if matches!(shape, Shape::Plain) {
-                        values.insert(key, Out::DoneStable(o.to_owned()));
                         continue;
                     }
-                    values.entry(key).or_insert(Out::Pending);
+                    let tracked = !(rc == 1 && matches!(shape, Shape::Compound));
+                    if tracked {
+                        values.entry(key).or_insert(Out::Pending);
+                    }
                     stack.push((Ref::scalar(0), o));
                     let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
+                    let images = &mut rt.host.hs.images;
                     for (i, &child) in children.as_slice().iter().enumerate().rev() {
                         if child.is_scalar() { continue; }
+                        let ca = child.addr();
+                        if images.contains(ca) { continue; }
+                        let crc = child.ref_count();
+                        if crc == 0 && self.persistent.contains(ca) { continue; }
+                        if crc != 1 && self.published.contains_id(child.id()) { continue; }
+                        match child.graph_node() {
+                            lean_rt::obj::GraphNode::Leaf => continue,
+                            lean_rt::obj::GraphNode::Compound(fs) if fs.is_empty() => continue,
+                            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if crc <= 0 => continue,
+                            lean_rt::obj::GraphNode::External if !extensions(child) && !local_handle(child) => continue,
+                            _ => {}
+                        }
                         let old = if child.same(prior) { prior } else { prior_fields.get(i).copied().unwrap_or(Ref::scalar(0)) };
                         stack.push((child, old));
                     }
-                    pending.push((key, Node { shape, children }));
+                    pending.push((key, Node { shape, children, tracked }));
                     continue;
                 }
                 let o = second;
@@ -840,34 +832,65 @@ impl Objects {
                 let (pending_key, node) = pending.pop().expect("an object's children were visited");
                 debug_assert_eq!(key, pending_key);
                 // Mutable cells already have their identity in the value table.
-                let shell = match values.get_mut(&key).expect("a visited object") {
-                    out @ Out::Shell(_) if !matches!(node.shape, Shape::Cell { .. }) => match std::mem::replace(out, Out::Pending) {
-                        Out::Shell(shell) => Some(shell),
-                        _ => unreachable!(),
-                    },
-                    _ => None,
+                let shell = if node.tracked {
+                    match values.get_mut(&key).expect("a visited object") {
+                        out @ Out::Shell(_) if !matches!(node.shape, Shape::Cell { .. }) => match std::mem::replace(out, Out::Pending) {
+                            Out::Shell(shell) => Some(shell),
+                            _ => unreachable!(),
+                        },
+                        _ => None,
+                    }
+                } else {
+                    None
                 };
                 let mut stable = !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions);
                 let mut unchanged = true;
                 let child_slice = node.children.as_slice();
-                for &child in child_slice {
-                    if child.is_scalar() { continue; }
-                    if let Some(out) = values.get(&child.addr()) {
-                        match out {
-                            Out::DoneStable(v) => unchanged &= child.same(v.borrow()),
-                            Out::DoneUnstable(v) => {
-                                stable = false;
-                                unchanged &= child.same(v.borrow());
-                            }
-                            Out::Shell(_) | Out::Pending => {
-                                stable = false;
-                                unchanged = false;
+                if !values.is_empty() {
+                    for &child in child_slice {
+                        if child.is_scalar() { continue; }
+                        if let Some(out) = values.get(&child.addr()) {
+                            match out {
+                                Out::DoneStable(v) => unchanged &= child.same(v.borrow()),
+                                Out::DoneUnstable(v) => {
+                                    stable = false;
+                                    unchanged &= child.same(v.borrow());
+                                }
+                                Out::UnchangedUnstable => {
+                                    stable = false;
+                                }
+                                Out::Shell(_) | Out::Pending => {
+                                    stable = false;
+                                    unchanged = false;
+                                }
                             }
                         }
                     }
                 }
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
                 let compound = matches!(node.shape, Shape::Compound);
+                if compound && unchanged && shell.is_none() {
+                    if stable {
+                        let rc = o.ref_count();
+                        if rc == 0 {
+                            self.persistent.insert(key);
+                            if node.tracked { values.remove(&key); }
+                        } else if PUBLISH {
+                            let shared = rc > 1 || rc < 0;
+                            if o.same(root) || shared {
+                                self.published.retain(o);
+                                if node.tracked { values.remove(&key); }
+                            }
+                        } else {
+                            let owned = o.to_owned();
+                            self.stable.insert(key, (owned.clone(), owned));
+                            if node.tracked { values.remove(&key); }
+                        }
+                    } else {
+                        values.insert(key, Out::UnchangedUnstable);
+                    }
+                    continue;
+                }
                 let output = match node.shape {
                     Shape::Compound if unchanged && (stable || shell.is_none()) => o.to_owned(),
                     Shape::Compound => {
@@ -918,7 +941,7 @@ impl Objects {
                         let v = value.then(|| { let r = out_obj(child_slice[idx], &values); idx += 1; r });
                         let f = fun.then(|| out_obj(child_slice[idx], &values));
                         o.escape_cell(v, f);
-                        o.to_owned()
+                        continue;
                     }
                     Shape::Task { convert } => {
                         let result = out_obj(child_slice[0], &values);
@@ -926,13 +949,20 @@ impl Objects {
                             o.convert_task_result(rt.tasks.owner_id(), result, stable);
                         } else {
                             assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
+                            if stable {
+                                o.task_mark_result_stable();
+                            }
                         }
-                        o.to_owned()
+                        if stable {
+                            values.remove(&key);
+                        }
+                        continue;
                     }
-                    Shape::Promise => o.to_owned(),
+                    Shape::Promise => continue,
                     Shape::Extensions => {
                         super::super::env::own_extension_version(rt, self, o)?;
-                        o.to_owned()
+                        values.insert(key, Out::UnchangedUnstable);
+                        continue;
                     }
                     Shape::Plain => unreachable!("an atomic object has no changed children"),
                 };
@@ -953,6 +983,7 @@ impl Objects {
             let out = match values.get(&root.addr()) {
                 Some(Out::DoneStable(v)) => (v.clone(), true),
                 Some(Out::DoneUnstable(v)) => (v.clone(), false),
+                Some(Out::UnchangedUnstable) => (root.to_owned(), false),
                 Some(Out::Shell(shell)) => (shell.object(), false),
                 _ => (root.to_owned(), true),
             };
