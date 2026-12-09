@@ -510,7 +510,12 @@ impl<C: Core> Elab<C> {
             if let Some(info) = me.m.structural_info(c).cloned() {
                 let v = me.m.st().strip_mdata(info.value);
                 let (ty, _) = me.with_equation_options(c, |me| me.unfold_eq_type(c, &info.lparams, v, false))?;
-                return Ok(Some(me.m.let_to_have(ty)?));
+                let ty = me.m.let_to_have(ty)?;
+                if me.has_sorry(ty) {
+                    let c_stub = Const { name, lparams: info.lparams, ty, kind: Kind::Axiom, unsafe_: false };
+                    me.warn_if_realization_uses_sorry(&c_stub)?;
+                }
+                return Ok(Some(ty));
             }
             if let Some(module) = me.m.module_of(c) {
                 let user = me.private_to_user(c);
@@ -537,7 +542,17 @@ impl<C: Core> Elab<C> {
                     me.m.let_to_have(ty)
                 })();
                 me.m.set_lctx(saved);
-                return Ok(Some(r?));
+                let ty = r?;
+                let non_rec_val = if info.fix_eq.is_none() { me.m.find(info.non_rec).and_then(|k| me.m.const_value(k)) } else { None };
+                if me.has_sorry(ty) || non_rec_val.is_some_and(|v| me.has_sorry(v)) {
+                    let kind = match non_rec_val {
+                        Some(v) => Kind::Thm { value: v.into(), all: Block::Alone },
+                        None => Kind::Axiom,
+                    };
+                    let c_stub = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: false };
+                    me.warn_if_realization_uses_sorry(&c_stub)?;
+                }
+                return Ok(Some(ty));
             }
             Ok(None)
         })))
