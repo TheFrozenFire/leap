@@ -683,15 +683,6 @@ writer_waiting() {
   return 1
 }
 
-# A priority lease may reserve a host slot shared with its role.
-priority_waiting_for_slot() {
-  local role
-  for role in $(awk -v id="$1" '$1 == id {print $2}' "$R/pool.tsv"); do
-    priority_waiting "$role" && return 0
-  done
-  return 1
-}
-
 # lease_key_release: give up the VM's lock for the lease's checkout (lease's LEASE_KEY_FD), if it holds one.
 lease_key_release() {
   [ -z "${LEASE_KEY_FD:-}" ] || exec {LEASE_KEY_FD}>&-
@@ -862,10 +853,7 @@ lease() {
     local slot lock
     ahead=
     for id in $ids; do
-      if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
-        continue
-      fi
-      if [ -z "$writer" ] && [[ $id != host-* ]] && writer_waiting "$id"; then
+      if [ -z "$writer" ] && writer_waiting "$id"; then
         continue
       fi
       # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
