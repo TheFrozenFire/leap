@@ -54,6 +54,7 @@ The reviewers decide technical questions jointly: each derives independently, th
 - **2b:** the push spec (`free_variable`, `same_packed` hint hits, `Storage::node`), then `Layered/Terms/*` onto the new store API.
 - **W3:** `Host/Generated` bodies via the call-stack machine (lemmas proved by the 1c prover), and the gate fix.
 - **Lead:** explain and close the gap between leap-path checking and the arena (see below). Fixes land as `kernel-proof-fixes-2`, gated on leap-path wall time (elab-ab).
+- **Host replay soundness (2b-8, co-signed at plan `59c6d74864`, not yet implemented):** with `ConcurrentRuntime` constraining only `code (.abi ..)` and the `ResourceReplay.heapEffect` wildcard, `kernel_sound` is false as stated (Astra, at `97f18b0017`). 2a makes `heapEffect` wildcard-free and pins `code (.site ..)` and `code (.work _)`, NonVacuous follows, then 2b proves the seams. M5 can't close before this.
 - **Known kernel bug, not fixed under the freeze:** the image writer allows `2^31 - 1` wide masks and the loader refuses that count (`flat.rs:222`, `>=` should be `>`).
 
 ## Performance reference (frozen kernel)
