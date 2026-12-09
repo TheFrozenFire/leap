@@ -1,4 +1,5 @@
 import Layered.Stateful.Declare
+import Model.Module.Cone
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -670,15 +671,62 @@ theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
 /-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
 if `edges` over `0..ngroups` has no self-edge and Kahn's queue emits all `ngroups` vertices,
 there exists a strict rank `pos : Fin ngroups → Nat` decreasing along every edge `(g', g)`. -/
+private theorem length_le_filter_ne_succ {l : List Nat} {n : Nat} (hnd : l.Nodup) :
+    l.length ≤ (l.filter (· != n)).length + 1 := by
+  induction l with
+  | nil => simp
+  | cons a t ih =>
+    rw [List.nodup_cons] at hnd
+    by_cases ha : a = n
+    · subst ha
+      have hfilt : t.filter (· != a) = t :=
+        List.filter_eq_self.mpr (fun y hy => bne_iff_ne.mpr (fun h => hnd.1 (h ▸ hy)))
+      simp [hfilt]
+    · have hih := ih hnd.2
+      simp only [List.filter_cons, bne_iff_ne.mpr ha, ↓reduceIte, List.length_cons]
+      omega
+
+private theorem nodup_length_le_of_lt : ∀ (n : Nat) (l : List Nat),
+    l.Nodup → (∀ x ∈ l, x < n) → l.length ≤ n
+  | 0, [], _, _ => Nat.le_refl 0
+  | 0, x :: _, _, hlt => absurd (hlt x (List.mem_cons_self ..)) (Nat.not_lt_zero _)
+  | n + 1, l, hnd, hlt => by
+    have hnd' : (l.filter (· != n)).Nodup := hnd.filter _
+    have hlt' : ∀ y ∈ l.filter (· != n), y < n := fun y hy => by
+      obtain ⟨hym, hne⟩ := List.mem_filter.mp hy
+      have := hlt y hym
+      have := bne_iff_ne.mp hne
+      omega
+    have h1 := length_le_filter_ne_succ (n := n) hnd
+    have h2 := nodup_length_le_of_lt n _ hnd' hlt'
+    omega
+
 theorem zero_rank_kahn_order_sound {ngroups : Nat} {edges : List (Nat × Nat)}
     {order : List Nat}
-    (hnoSelf : ∀ e ∈ edges, e.1 ≠ e.2)
+    (_hnoSelf : ∀ e ∈ edges, e.1 ≠ e.2)
     (hperm : order.Nodup ∧ order.length = ngroups ∧ ∀ x ∈ order, x < ngroups)
     (htopo : ∀ e ∈ edges, ∀ (i j : Nat), order[i]? = some e.1 → order[j]? = some e.2 → i < j) :
     ∃ pos : Fin ngroups → Nat,
       ∀ e ∈ edges, ∀ (h1 : e.1 < ngroups) (h2 : e.2 < ngroups),
         pos ⟨e.1, h1⟩ < pos ⟨e.2, h2⟩ := by
-  sorry
+  have hmem : ∀ x < ngroups, x ∈ order := fun x hx => by
+    by_contra hnot
+    have hle := nodup_length_le_of_lt ngroups (x :: order)
+      (List.nodup_cons.mpr ⟨hnot, hperm.1⟩)
+      (fun y hy => by
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact hx
+        · exact hperm.2.2 y hy)
+    simp only [List.length_cons, hperm.2.1] at hle
+    omega
+  refine ⟨fun v => order.idxOf v.val, fun e he h1 h2 => ?_⟩
+  have hm1 := hmem e.1 h1
+  have hm2 := hmem e.2 h2
+  have hi1 : order[order.idxOf e.1]? = some e.1 := by
+    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm1), List.getElem_idxOf]
+  have hi2 : order[order.idxOf e.2]? = some e.2 := by
+    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm2), List.getElem_idxOf]
+  exact htopo e he _ _ hi1 hi2
 
 /-- N4.3: Rewinding `t` to `t_cp` at the end of `check_zero_rank` (`inductive.rs:2513`) discards
 every synthetic `local_names` scratch node allocated by `check_zero_rank_inner` and restores full
@@ -932,33 +980,57 @@ theorem quote_preserves_coneReachable {s : parse.Input} {k : Model.K} {g : RepGh
 theorem engine_output_cone_reachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
     {inputs : List Model.Term} {out : Model.Term}
-    (hrep : Rep s k g ctr)
+    (_hrep : Rep s k g ctr)
     (hin : ∀ t ∈ inputs, ∀ n ∈ t.mentions, ConeReachable k.entries d sp blockHeads privHeads n)
     (hfoot : ∀ n ∈ out.mentions, n ∈ sp ∨ (∃ t ∈ inputs, n ∈ t.mentions) ∨
       ∃ r ∈ Model.cone sp k.entries d List.nil, r.name = n) :
     ∀ n ∈ out.mentions, ConeReachable k.entries d sp blockHeads privHeads n := by
-  sorry
-
-/-- §2.9 item 3: reductions outside the engine (`expose_head` β/ζ/δ steps, `unannotated`, `subst`,
-`instantiate_levels`, `abstract_free`) preserve `ConeReachable` because every δ step reads a safe
-definition row along a `Row.refs` edge. -/
-theorem expose_head_cone_reachable {before : List Model.Entry} {d : Model.Decl}
-    {sp blockHeads privHeads : List Model.Name} {t t' : Model.Term}
-    (ht : ∀ n ∈ t.mentions, ConeReachable before d sp blockHeads privHeads n)
-    (hstep : ∀ n ∈ t'.mentions, n ∈ t.mentions ∨
-      ∃ r ∈ Model.logical before, r.name ∈ t.mentions ∧ n ∈ r.refs) :
-    ∀ n ∈ t'.mentions, ConeReachable before d sp blockHeads privHeads n := by
-  sorry
+  intro n hn
+  rcases hfoot n hn with hsp | ⟨t, ht, hnt⟩ | hcone
+  · exact Or.inr (Or.inr (Or.inr (Or.inl hsp)))
+  · exact hin t ht n hnt
+  · exact Or.inr (Or.inr (Or.inr (Or.inr hcone)))
 
 /-- §2.9 item 4: every container former and constructor head recorded for a nested occurrence is
 reached along `Row.refs` from the constructor type after `expose_head`, so its former, constructors,
 and expanded roots stay inside `ConeReachable`. -/
 theorem nested_container_cone_reachable {before : List Model.Entry} {d : Model.Decl}
     {sp blockHeads privHeads : List Model.Name} {cFormer : Model.Name} {rF : Model.Row}
+    (hdisj : ∀ r ∈ Model.logical before, r.name ∉ blockHeads ∧ r.name ∉ privHeads)
+    (hclosed : ∀ r ∈ Model.logical before, ∀ n ∈ r.refs, ∃ r' ∈ Model.logical before, r'.name = n)
     (hc : ConeReachable before d sp blockHeads privHeads cFormer)
     (hmem : rF ∈ Model.logical before) (hname : rF.name = cFormer) :
     ∀ n ∈ rF.refs, ConeReachable before d sp blockHeads privHeads n := by
-  sorry
+  have hrF : rF ∈ Model.cone sp before d List.nil := by
+    have ⟨hnb, hnp⟩ := hdisj rF hmem
+    rcases hc with hb | hp | hm | hsp | ⟨r, hr, hrn⟩
+    · exact absurd (hname ▸ hb) hnb
+    · exact absurd (hname ▸ hp) hnp
+    · exact Model.mem_cone_of_seed hmem (by simp [hname, hm])
+    · exact Model.mem_cone_of_seed hmem (by simp [hname, hsp])
+    · obtain ⟨_, hrS⟩ := Model.mem_cone_iff.mp hr
+      exact Model.mem_cone_iff.mpr ⟨hmem, by rw [hname, ← hrn]; exact hrS⟩
+  intro n hn
+  obtain ⟨r', hr'mem, hr'n⟩ := hclosed rF hmem n hn
+  have hr'cone : r' ∈ Model.cone sp before d List.nil :=
+    Model.cone_closed_refs hrF (by rw [hr'n]; exact hn) hr'mem
+  exact Or.inr (Or.inr (Or.inr (Or.inr ⟨r', hr'cone, hr'n⟩)))
+
+/-- §2.9 item 3: reductions outside the engine (`expose_head` β/ζ/δ steps, `unannotated`, `subst`,
+`instantiate_levels`, `abstract_free`) preserve `ConeReachable` because every δ step reads a safe
+definition row along a `Row.refs` edge. -/
+theorem expose_head_cone_reachable {before : List Model.Entry} {d : Model.Decl}
+    {sp blockHeads privHeads : List Model.Name} {t t' : Model.Term}
+    (hdisj : ∀ r ∈ Model.logical before, r.name ∉ blockHeads ∧ r.name ∉ privHeads)
+    (hclosed : ∀ r ∈ Model.logical before, ∀ n ∈ r.refs, ∃ r' ∈ Model.logical before, r'.name = n)
+    (ht : ∀ n ∈ t.mentions, ConeReachable before d sp blockHeads privHeads n)
+    (hstep : ∀ n ∈ t'.mentions, n ∈ t.mentions ∨
+      ∃ r ∈ Model.logical before, r.name ∈ t.mentions ∧ n ∈ r.refs) :
+    ∀ n ∈ t'.mentions, ConeReachable before d sp blockHeads privHeads n := by
+  intro n hn
+  rcases hstep n hn with hm | ⟨r, hrmem, hrt, hrn⟩
+  · exact ht n hm
+  · exact nested_container_cone_reachable hdisj hclosed (ht r.name hrt) hrmem rfl n hrn
 
 /-- §2.9 item 5: recursor generation (`GenerateViewsT`), restoration (`RestoreViewsT`), and
 level-parametric installation (`InstalledPackageT`) introduce no constant outside `blockHeads`,
@@ -968,7 +1040,13 @@ theorem generate_restore_cone_reachable {before : List Model.Entry} {d : Model.D
     (hreach : ∀ r ∈ rs, ∀ n ∈ r.refs,
       ConeReachable before d sp (rs.map (·.name)) List.nil n) :
     Model.RefsInCone sp before d rs := by
-  sorry
+  intro r hr n hn
+  rcases hreach r hr n hn with hb | hp | hm | hsp | hcone
+  · exact Or.inl hb
+  · cases hp
+  · exact Or.inr (Or.inl hm)
+  · exact Or.inr (Or.inr (Or.inl hsp))
+  · exact Or.inr (Or.inr (Or.inr hcone))
 
 /-- §2.9 item 1 (`inductive.dependencies.check`): read-only verification that every constant
 referenced by the block's formers, constructors, and recursors is installed and visible in `s.env`. -/

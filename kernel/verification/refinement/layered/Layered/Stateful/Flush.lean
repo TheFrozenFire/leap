@@ -354,6 +354,19 @@ theorem flushOK_of_deferred_checks {k : Model.K}
       k.entries[idx]? = some e →
       Model.Checks e.spelled (k.entries.take idx) e.decl e.rows) :
     k.FlushOK := by
-  sorry
+  intro idx e hget hchk
+  have hlt : idx < k.entries.length := by
+    by_contra hge
+    simp [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hget
+  have hmem : idx ∈ deferredIndices k.entries := by
+    unfold deferredIndices
+    rw [List.mem_filterMap]
+    refine ⟨⟨idx, hlt⟩, List.mem_finRange _, ?_⟩
+    have heq : k.entries[idx]'hlt = e := by
+      rw [List.getElem?_eq_getElem hlt] at hget
+      exact Option.some.inj hget
+    simp [heq, hchk]
+  obtain ⟨j, hj, hjEq⟩ := List.getElem_of_mem hmem
+  exact h j idx e (by rw [List.getElem?_eq_getElem hj, hjEq]) hget
 
 end Layered.Stateful
