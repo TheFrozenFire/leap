@@ -1,4 +1,5 @@
 import Layered.Nbe.CTermNames
+import Layered.Nbe.Motives
 
 /-!
 # Strengthening Operational Derivations
@@ -11,7 +12,7 @@ dropped locals (`derives_strengthen_stage1`).
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel
-open Layered.Nbe Layered.Nbe.Physical
+open Layered.Nbe
 
 namespace Layered.Check
 
