@@ -306,8 +306,12 @@ def stat_run(args, cwd, env=None, stdin=None, program=False):
     os.close(fd)
     wrapper = [sys.executable, '-I', '-c', EXIT_THROUGH] if program else []
     # Standard output and error in the order written, as the runner's `> FILE 2>&1` has them.
-    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, *wrapper, *map(str, args)], cwd=cwd, env=env,
-                       stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    try:
+        r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, *wrapper, *map(str, args)], cwd=cwd, env=env,
+                           stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+    except subprocess.TimeoutExpired:
+        os.remove(stat)
+        return 124, 'timeout', None
     instr = None
     try:
         for line in open(stat):
