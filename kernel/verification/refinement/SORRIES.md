@@ -8,11 +8,11 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
 | M3 | 105 | 0 | 103 | 1 | 1 | 33 / 72 / 0 |
-| M4 | 24 | 0 | 22 | 0 | 2 | 7 / 17 / 0 |
+| M4 | 95 | 0 | 22 | 0 | 73 | 68 / 27 / 0 |
 | M5 | 76 | 0 | 67 | 0 | 9 | 43 / 33 / 0 |
 | M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
 | M6d | 6 | 0 | 1 | 0 | 5 | 1 / 5 / 0 |
-| **Total** | **386** | **0** | **368** | **1** | **17** | **174 / 206 / 6** |
+| **Total** | **457** | **0** | **368** | **1** | **88** | **235 / 216 / 6** |
 
 ## Complete Inventory
 
@@ -404,3 +404,74 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_node_type` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_strName_D` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/Theorem.lean` | `kernel_sound` | M5 | other sorry (`StepSim.kernel_sound_assembled`, `AnswerSim.kernel_sound_of_trace_sim`, `NonVacuous.non_vacuous_{good,bad}`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `cfootprint_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `worldAgreesC_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `denotesHead_of_safe_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `VState.vworld_mono` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `VRead.mono` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `VRead.wk` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `VTeles.mono` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_c` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_c1` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_hole` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_lit` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_prop` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_app` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_app2` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_nat` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_zero` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_succ` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_bool_type` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_bool_lit` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_bool_arrow2` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_arrow` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_konst` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_pi` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `v_lam` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `holds_loop_denotes` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Core.lean` | `holds_closedCheck` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/Core.lean` | `congruence_closedCheck` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_not` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_decidable` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_dite` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_cdite` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_intro_refl` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_eq` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_dite_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_decides_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_decides_bool_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_decides_le_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_fuel_builders` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `v_rec_builders` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_entry_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_step_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_fuel_recursion_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_mod_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/DecideFuel.lean` | `verifier_modulo_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `v_fix_builders` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_recursion_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_measure_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_logic_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_step_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_fix_common_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_unfolds_to_fix_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `fix_functional_closed_read` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `fix_functional_wrapped_read` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `bitwise_function_closed_read` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_euclid_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_gcd_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_bits_schemas_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/FixOps.lean` | `verifier_bitwise_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_base_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_succ_succ_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_add_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_sub_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_beq_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_ble_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_power_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_shift_left_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/PrimRec.lean` | `verifier_shift_right_sound` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Sound.lean` | `closure_of_in_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
+| `layered/Layered/Stateful/Native/Sound.lean` | `verifier_init_state_world` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
+| `layered/Layered/Stateful/Native/Sound.lean` | `native_verify_verifiedClosed` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
