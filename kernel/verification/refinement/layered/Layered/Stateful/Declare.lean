@@ -130,6 +130,33 @@ def DenotesInstallInput (s : parse.Input) (rawRow : env.Decl) (val : Option U32)
         rawRow.identity = none ∧ val = some vh ∧ isThm = false
   | _ => False
 
+/-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
+theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
+    ∃ n, DenotesName s nm n := by
+  sorry
+
+/-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
+theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
+    ∃ tm, DenotesTerm s e tm := by
+  sorry
+
+/-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
+(requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
+both `raw` and the resulting `env.Decl`. -/
+theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+    {raw : declaration.Signature} {kind : env.Kind} {u p : Bool} {d : env.Decl}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Signature.into_decl raw s kind u p = .ok (.Ok d)) :
+    ∃ sig,
+      DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
+      d.params.val.Nodup ∧ d.kind = kind ∧ d.unsafe_ = u ∧ d.«partial» = p ∧
+      d.identity = none := by
+  sorry
+
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
 /-- Physical core preserved by every mutation inside `declare_inner` / `inductive::add_typed` /
@@ -148,13 +175,15 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
 
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 
-/-- `identical_redeclaration` reads `s` without mutating it; returning `.Ok true` establishes
-`Model.Identical k.entries d` via `RepRows` + `DeclIdentityOK` + `FingerprintsValidFor`. -/
+/-- `identical_redeclaration` reads `s` without mutating it; returning `.Ok true` establishes both
+that `raw` denotes a `Model.Decl` (every compared handle is verified in `s.t` / `s.env` by
+`Equal::expr` or `Fingerprints::expr`) and `Model.Identical k.entries d` via `RepRows` +
+`DeclIdentityOK` + `FingerprintsValidFor`. -/
 theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {raw : declaration.Declaration} {d : Model.Decl}
-    (hrep : Rep s k g ctr) (hden : DenotesDeclaration s raw d)
+    {raw : declaration.Declaration}
+    (hrep : Rep s k g ctr)
     (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
-    Model.Identical k.entries d := by
+    ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d := by
   sorry
 
 /-! ### Constant, flagged, and mutual declarations (`parse.Input.install`, `mutual_definition_block`) -/
@@ -210,6 +239,7 @@ theorem install_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     {d : Model.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hden : DenotesInstallInput s rawRow val isThm d)
+    (hfp : fp = true → isThm = true)
     (hnotImm : ¬ Model.Immediate d)
     (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s')) :
     ArenasExtend s s' ∧
@@ -232,6 +262,7 @@ theorem install_immediate_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
     {d : Model.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hden : DenotesInstallInput s rawRow val isThm d)
+    (hfp : fp = true → isThm = true)
     (himm : Model.Immediate d)
     (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s')) :
     ArenasExtend s s' ∧
@@ -244,19 +275,22 @@ theorem install_immediate_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   sorry
 
-/-- `declaration.Input.mutual_definition_block`: installs a non-empty unsafe/partial mutual
-definition block with `checked = true` (`Model.Step.declareNow` on `.mutualDefs`), preserving
-`ArenasExtend`, `Rep` on `Ok`, and `IndFailCore` on `Err`. -/
+/-- `declaration.Input.mutual_definition_block`: validates every member via `valid_expr` and
+`into_decl` and installs a non-empty unsafe/partial mutual definition block with `checked = true`
+(`Model.Step.declareNow` on `.mutualDefs`), preserving `ArenasExtend`, producing the denoted
+`defs` and `Rep` on `Ok`, and preserving `IndFailCore` on `Err` (including when a handle is
+unknown). -/
 theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawDefs : alloc.vec.Vec declaration.MutualDefinition} {rawSf : declaration.Safety}
-    {defs : List Model.MutualDef} {sf : Model.Safety}
+    {sf : Model.Safety}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hdefs : List.Forall₂ (DenotesMutualDef s) rawDefs.val defs) (hsf : safetyOfRaw rawSf = sf)
+    (hsf : safetyOfRaw rawSf = sf)
     (hcall : declaration.Input.mutual_definition_block s rawDefs rawSf = .ok (r, s')) :
     ArenasExtend s s' ∧
     (r = .Ok () →
-      ∃ sp rs g',
+      ∃ defs sp rs g',
+        List.Forall₂ (DenotesMutualDef s) rawDefs.val defs ∧
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries (.mutualDefs defs sf) rs ∧
         Model.Checks sp k.entries (.mutualDefs defs sf) rs ∧
@@ -264,15 +298,19 @@ theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepG
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   sorry
 
-/-- `parse.Input.finish_package`: increments `s.count` on `.Ok ()` and leaves `s` unchanged on
-`.Err _`, preserving `Rep` (when `s` already satisfies `Rep` at the extended model state) and
-`IndFailCore`. -/
-theorem finish_package_sim {s s' : parse.Input}
-    {r r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcall : parse.Input.finish_package s r = .ok (r', s')) :
-    r' = r ∧
-    (r = .Ok () → s' = { s with count := Std.Usize.wrapping_add s.count 1#usize }) ∧
-    (∀ err, r = .Err err → s' = s) := by
+/-- `parse.Input.finish_package`: on `.Ok ()`, wraps-increments `s.count` and leaves all arenas,
+environment, marks, and verdicts unchanged; on `.Err _`, returns `(res, s)` verbatim, preserving
+`RepPhysFailed`, `IndFailCore`, and `Rep`. -/
+theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {res r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcall : parse.Input.finish_package s res = .ok (r', s')) :
+    r' = res ∧
+    (res = .Ok () → s' = { s with count := Std.Usize.wrapping_add s.count 1#usize }) ∧
+    (∀ err, res = .Err err → s' = s) ∧
+    s'.t = s.t ∧ s'.env = s.env ∧ s'.package_verdicts = s.package_verdicts ∧
+    (∀ rows, RepPhysFailed s rows → RepPhysFailed s' rows) ∧
+    (IndFailCore s₀ k g ctr s → IndFailCore s₀ k g ctr s') ∧
+    (Rep s k g ctr → Rep s' k g ctr) := by
   sorry
 
 /-! ### Quotient declarations (`quotient.rs`) -/
@@ -371,6 +409,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     (hcall : quotient.declare s rawRow kindStr = .ok (r, s')) :
     ArenasExtend s s' ∧
     (r = .Ok () →
+      sig.name = Model.quotName qk ∧
       ∃ sp rs g',
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries (.quotient sig qk) rs ∧

@@ -111,18 +111,7 @@ theorem identical_inductive_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {
     r = .Ok true → Model.Identical k.entries (.inductive b.params b.types) := by
   sorry
 
-/-! ### §1.4 Package finalization and package store / verdict lifecycle -/
-
-/-- `parse.Input.finish_package`: on `.Ok ()`, increments `s.count` and leaves all arenas,
-environment, marks, and verdicts unchanged; on `.Err _`, returns `(res, s)` verbatim. -/
-theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {res r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcall : parse.Input.finish_package s res = .ok (r', s')) :
-    r' = res ∧ s'.t = s.t ∧ s'.env = s.env ∧ s'.package_verdicts = s.package_verdicts ∧
-    (∀ rows, RepPhysFailed s rows → RepPhysFailed s' rows) ∧
-    (IndFailCore s₀ k g ctr s → IndFailCore s₀ k g ctr s') ∧
-    (Rep s k g ctr → Rep s' k g ctr) := by
-  sorry
+/-! ### §1.4 Package store and verdict lifecycle -/
 
 /-- `parse.Input.stage_store` (`stateful-layer-m3-inductive.md` §1.4): preserves `StorePhysOK`
 and `HolderOK` across every intra-block checker stage, resetting values/verdicts whenever
@@ -2542,17 +2531,18 @@ theorem inductive_add_typed_eq_deviceReply
   sorry
 
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
-`addTypedReply` installs `rs`, establishes `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and
-`RefsInCone` on safe blocks, preserves `ArenasExtend`, and restores `Rep` for `k` extended by the
-checked inductive entry. -/
+`addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
+establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
+safe blocks, preserves `ArenasExtend`, and restores `Rep` for `k` extended by the checked inductive
+entry. -/
 theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : Model.BlockDecl}
+    {block : declaration.InductiveBlock}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInductiveBlock s block b)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : addTypedReply reply s block = .ok (.Ok (), s')) :
-    ∃ sp rs g',
+    ∃ b sp rs g',
+      DenotesInductiveBlock s block b ∧
       sp ⊆ Model.spelledNames ∧
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
@@ -2563,13 +2553,13 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
   sorry
 
 /-- Body-level §1 ↔ §2 contract on refusal (both `Arc::get_mut` branches of `save_decls`): every
-error exit from `addTypedReply` preserves `IndFailCore`. -/
+error exit from `addTypedReply` (including unknown handles refused inside `into_decl`) preserves
+`IndFailCore`. -/
 theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : Model.BlockDecl}
+    {block : declaration.InductiveBlock}
     {err : error_ast.Error error.Diagnostic}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInductiveBlock s block b)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
@@ -2577,11 +2567,11 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
 
 /-- Source-level corollary of `inductive_add_typed_body_ok` at `deviceReply`. -/
 theorem inductive_add_typed_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : Model.BlockDecl}
+    {block : declaration.InductiveBlock}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInductiveBlock s block b)
     (hrun : inductive.add_typed s block = .ok (.Ok (), s')) :
-    ∃ sp rs g',
+    ∃ b sp rs g',
+      DenotesInductiveBlock s block b ∧
       sp ⊆ Model.spelledNames ∧
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
@@ -2589,18 +2579,17 @@ theorem inductive_add_typed_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost}
         Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr :=
-  inductive_add_typed_body_ok hrep hinv hden deviceReply_arcReplyOK
+  inductive_add_typed_body_ok hrep hinv deviceReply_arcReplyOK
     (by rw [inductive_add_typed_eq_deviceReply]; exact hrun)
 
 /-- Source-level corollary of `inductive_add_typed_body_err` at `deviceReply`. -/
 theorem inductive_add_typed_err {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : Model.BlockDecl}
+    {block : declaration.InductiveBlock}
     {err : error_ast.Error error.Diagnostic}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInductiveBlock s block b)
     (hrun : inductive.add_typed s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' :=
-  inductive_add_typed_body_err hrep hinv hden deviceReply_arcReplyOK
+  inductive_add_typed_body_err hrep hinv deviceReply_arcReplyOK
     (by rw [inductive_add_typed_eq_deviceReply]; exact hrun)
 
 /-- Verbatim body-level extraction of `declaration.Input.declare_inner` (`Funs.lean:86417-86492`)
@@ -2689,7 +2678,7 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
   | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
 /-- Verbatim body-level extraction of `declaration.Input.declare.closure_1::call_once`
-(`Funs.lean:86518-86538`) with only `declaration.Input.declare_inner` replaced by
+(`Funs.lean:86527-86546`) with only `declaration.Input.declare_inner` replaced by
 `declareInnerReply reply`. -/
 def declareClosure1Reply (reply : env.Environment → DeclMapReply)
     (c : declaration.Input.declare.closure_1) (_ : Unit) :
@@ -2834,12 +2823,14 @@ theorem declare_flagged_body_sim {reply : env.Environment → DeclMapReply}
 /-- Body-level uniform 3.4 simulation theorem for `declareReply` across all 7 declaration kinds
 (covering both `Arc::get_mut` branches of `save_decls`). Under `Rep`, `ViewsIdle.root` ensures
 `s.root = false`, so `root_declaration` never returns early and every error passes through
-`transaction_result`, establishing `RepFailed`. -/
+`transaction_result`, establishing `RepFailed`. `hstdQuot` carries the trace invariant
+`StandardQuots` across the identical-redeclaration path. -/
 theorem declare_body_sim {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : declareReply reply s raw = .ok (r, s')) :
     ∃ k' g',
@@ -2874,6 +2865,7 @@ theorem declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hcall : declaration.Input.declare s raw = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
@@ -2884,7 +2876,7 @@ theorem declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat
       (∀ err, r = .Err err →
         (∃ d, Model.Step k (.declare d) .err k') ∧
         k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) :=
-  declare_body_sim hrep hinv deviceReply_arcReplyOK
+  declare_body_sim hrep hinv hstdQuot deviceReply_arcReplyOK
     (by rw [declare_eq_deviceReply]; exact hcall)
 
 end Layered.Stateful
