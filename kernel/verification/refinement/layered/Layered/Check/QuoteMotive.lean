@@ -18,7 +18,8 @@ levels over a declaration's own parameters, so this is a premise on the returned
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
+open Leap.EndStatement hiding World
 open Leap.Refinement.Terms Layered.Terms
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Physical
 open Layered.Nbe.Sound

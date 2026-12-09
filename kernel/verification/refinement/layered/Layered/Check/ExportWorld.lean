@@ -13,7 +13,8 @@ the world the block leaves.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel
-open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement hiding World
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check

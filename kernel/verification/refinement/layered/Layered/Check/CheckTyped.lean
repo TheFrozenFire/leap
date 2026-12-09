@@ -12,7 +12,8 @@ value, if any, checks against the type, in every frame of the engine's checking 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Layered.Nbe Layered.Nbe.Physical Leap.EndStatement Leap.Refinement.Levels
+open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels
+open Leap.EndStatement hiding World
 
 namespace Layered.Check
 

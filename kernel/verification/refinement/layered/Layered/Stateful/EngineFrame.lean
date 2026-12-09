@@ -23,7 +23,8 @@ and subsequent groups' `Nested::new_template` (`param_locals`) still execute und
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement hiding World
 open Layered.Terms Layered.Check
 
 namespace Layered.Stateful

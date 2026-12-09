@@ -18,7 +18,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
-open Leap.EndStatement
+open Leap.EndStatement hiding World
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
     denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
     recrHeadSpecWithPerm)

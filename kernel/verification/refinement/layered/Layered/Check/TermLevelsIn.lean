@@ -4,7 +4,8 @@ import Layered.Nbe.Judgments
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement
+open Aeneas Aeneas.Std Kernel
+open Leap.EndStatement hiding World
 
 namespace Layered.Check
 

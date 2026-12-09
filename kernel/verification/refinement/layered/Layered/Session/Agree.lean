@@ -10,7 +10,8 @@ A check for a cut `h` in a theory world `W` reads in the concrete counterpart `L
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
+open Aeneas Aeneas.Std Kernel Leap.SessionTheory
+open Leap.EndStatement hiding World
 open Metalean Metalean.Checker.Value Layered.Nbe
 
 namespace Layered.Session

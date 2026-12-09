@@ -13,7 +13,8 @@ as `QuoteSpec` (`ideas/quote-soundness.md`).
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.EndStatement hiding World
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 open Metalean Metalean.Checker.Value Layered.Nbe.Sound
 

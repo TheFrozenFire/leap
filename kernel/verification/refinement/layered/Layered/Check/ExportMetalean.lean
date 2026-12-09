@@ -17,7 +17,8 @@ rows are validated after the omitted recursors are removed.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean Metalean.Checker.Value CategoryTheory
-open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement hiding World
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
