@@ -235,9 +235,10 @@ theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMar
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
   exact hv.current
 
-/-- `ModuleViews::commit` (`parse/views.rs`) on idle views closes one frame. -/
+/-- `ModuleViews::commit` (`parse/views.rs`) on idle views, to a mark saved with no view current,
+closes one frame. -/
 theorem viewsIdle_commit {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
-    {mv : parse.views.ModuleViews} (hv : ViewsIdle s (k + 1))
+    {mv : parse.views.ModuleViews} (hv : ViewsIdle s (k + 1)) (hm : mark.current = none)
     (h : parse.views.ModuleViews.commit s.views mark = Result.ok mv) :
     ViewsIdle { s with views := mv } k := by
   sorry

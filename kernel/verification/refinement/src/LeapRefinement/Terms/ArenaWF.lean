@@ -40,10 +40,15 @@ structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base 
       ∃ v, storage.Base.get inst b i = .ok (some v)
 
 /-- A base thawed over an image (`snapshot::thaw::base`: fresh pages over the image, then
-`Base::from_packed`) is well formed when every record below its length decodes from the image. -/
+`Base::from_packed`) is well formed when every record below its length decodes from the image, the
+end of every page below its length is representable, and the record type's `decoded_bytes` returns on
+decoded slices (the page cache counts decoded bytes when it caches a page). -/
 theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : alloc.sync.Arc flat.Image}
     {len : Usize} {b : storage.Base T} (h : snapshot.thaw.base inst image len = Result.ok b)
-    (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode image i = .ok v) :
+    (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode image i = .ok v)
+    (hrep : ∀ i : Usize, i.val < len.val → (i.val / 64) * 64 + 64 ≤ Usize.max)
+    (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode image idx = .ok x) →
+      ∃ n, inst.decoded_bytes s = .ok n) :
     FlatBaseOK inst b := by
   sorry
 
