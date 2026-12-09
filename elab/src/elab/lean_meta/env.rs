@@ -5593,10 +5593,6 @@ pub(in crate::elab) fn added_parser_entries<C: Core>(
         };
         out.push((entry, kind));
     }
-    // `Frontend::register` expands an `Entry::Parser` into its tokens and kinds; omit those already emitted alongside one.
-    if out.iter().any(|(e, _)| matches!(e, Entry::Parser { .. })) {
-        out.retain(|(e, _)| !matches!(e, Entry::Token(_) | Entry::Kind(_)));
-    }
     Ok(out)
 }
 

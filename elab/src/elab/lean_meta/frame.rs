@@ -283,7 +283,7 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
         }
     }
     if super::file_build() && rt.host.realizing.is_empty() && !env0.ref_handle().same(env) {
-        let recs = super::take_up_environment(rt, env0, env).map_err(lean_rt::interp::Trap)?;
+        let recs = super::take_up_environment(rt, env0, env, None).map_err(lean_rt::interp::Trap)?;
         rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
     }
     Ok(())

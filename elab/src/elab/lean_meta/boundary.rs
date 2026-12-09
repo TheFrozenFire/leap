@@ -2453,6 +2453,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
         && let Some(mut frontend) = e.parser_frontend.take()
     {
         let effects = e.effects.parser.split_off(parser0);
+        for effect in &effects {
+            if let crate::elab::command::ParserEffect::Register(pe, pk, _) = effect {
+                rt.host.applied_parser_effects.push((pe.clone(), *pk));
+            }
+        }
         let out = frontend.apply(rt.elab(), effects);
         rt.elab().parser_frontend = Some(frontend);
         if let Err(x) = out {

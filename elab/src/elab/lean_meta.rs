@@ -289,6 +289,7 @@ pub struct MetaHost<C: Core> {
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
+    applied_parser_effects: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     forwarding_parser_entries: bool,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, Obj<lean_rt::views::LeapLakeSetup>)>,
@@ -994,7 +995,7 @@ pub fn drop_records(module: &str) {
 /// Take up what Lean code changed in the extensions of the environment it ran in, from `env0_root` to `env1` (borrowed):
 /// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
 /// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
-fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: Ref<'_>) -> Result<Vec<LeanRecord>, String> {
+fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: Ref<'_>, harvest_parser: Option<(usize, usize)>) -> Result<Vec<LeanRecord>, String> {
     let checked = env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?;
     let env1_held = env::State::of(env1);
     let tr = |Trap(t)| format!("meta layer: {t}");
@@ -1078,15 +1079,30 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             }, crate::record::MODULE_LAYER);
         }
     }
-    if !rt.host.forwarding_parser_entries
-        && let Some(&(_, _, parser_idx)) = rest.iter().find(|(n, _, _)| n == "Lean.Parser.parserExtension")
-    {
-        let added = env::added_parser_entries(rt, env0_root.ref_handle(), checked, parser_idx).map_err(tr)?;
-        if !added.is_empty() {
+    if let Some((parser_before, applied_before)) = harvest_parser {
+        let applied: Vec<_> = rt.host.applied_parser_effects.drain(applied_before..).collect();
+        if !rt.host.forwarding_parser_entries
+            && let Some(&(_, _, parser_idx)) = rest.iter().find(|(n, _, _)| n == "Lean.Parser.parserExtension")
+        {
+            let mut added = env::added_parser_entries(rt, env0_root.ref_handle(), checked, parser_idx).map_err(tr)?;
+            // `Frontend::register` expands an `Entry::Parser` into its tokens and kinds; omit those already emitted alongside one.
+            if added.iter().any(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. })) {
+                added.retain(|(e, _)| !matches!(e, crate::parse::state::Entry::Token(_) | crate::parse::state::Entry::Kind(_)));
+            }
+            for (pe, pk) in applied {
+                added.retain(|(ae, ak)| *ae != pe || *ak != pk);
+            }
             let e = rt.elab();
-            let layer = e.m.local_entry_layer();
-            for (entry, kind) in added {
-                e.effects.parser.push(super::command::ParserEffect::Register(entry, kind, layer));
+            for effect in e.effects.parser.get(parser_before..).unwrap_or_default() {
+                if let super::command::ParserEffect::Register(pe, pk, _) = effect {
+                    added.retain(|(ae, ak)| ae != pe || ak != pk);
+                }
+            }
+            if !added.is_empty() {
+                let layer = e.m.local_entry_layer();
+                for (entry, kind) in added {
+                    e.effects.parser.push(super::command::ParserEffect::Register(entry, kind, layer));
+                }
             }
         }
     }
@@ -1882,6 +1898,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         thrown_environment: None,
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
+        applied_parser_effects: Vec::new(),
         forwarding_parser_entries: false,
         file_setup: None,
         options_memo: FxHashMap::default(),
@@ -2503,6 +2520,8 @@ impl<C: Core> Meta<C> {
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
+        let parser_before = rt.elab().effects.parser.len();
+        let applied_before = rt.host.applied_parser_effects.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
@@ -2531,6 +2550,7 @@ impl<C: Core> Meta<C> {
             Ok(())
         };
         let failed = |rt: &mut Rt<MetaHost<C>>, scope_frame: scopes::CommandFrame, error: String| -> Result<Option<Vec<LeanRecord>>, String> {
+            rt.host.applied_parser_effects.truncate(applied_before);
             scope_frame.restore(rt.elab());
             drop(rt, env0_root.ref_handle())?;
             Err(error)
@@ -2549,6 +2569,7 @@ impl<C: Core> Meta<C> {
             }
         };
         let Some(t) = out.borrow().get() else {
+            rt.host.applied_parser_effects.truncate(applied_before);
             scope_frame.restore(rt.elab());
             drop(rt, env0_root.ref_handle())?;
             return Ok(None);
@@ -2580,7 +2601,7 @@ impl<C: Core> Meta<C> {
         drop(rt, env1)?;
         let completed = env::State::from(env::completed_environment(rt, env0_root.ref_handle(), env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         crate::elab::hygiene::advance_next_scope(next as u64);
-        take_up_environment(rt, &env0_root, completed.ref_handle()).map(Some)
+        take_up_environment(rt, &env0_root, completed.ref_handle(), Some((parser_before, applied_before))).map(Some)
     }
 
     /// Run the term elaborator `f` on `stx` (consumed) with the expected type `expected`, in the engine's local
