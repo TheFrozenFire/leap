@@ -351,7 +351,7 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
             | none => cases (Prod.mk.inj (Result.ok_injective hslow')).1
             | some mt =>
               simp only at hslow'
-              obtain ⟨hwf', hx', hf', hlen', hi'⟩ := pack_and_push_spec hwf hslow'
+              obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := pack_and_push_spec hwf hslow'
               obtain ⟨hk, -⟩ := pack_and_push_meta (L := L) hwf hok.tailBase (meta_of_exact hok hom hraw0)
                 (meta_of_poly hok hleaf hom hraw0) hslow'
               exact hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
@@ -366,7 +366,7 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
           | some val =>
             cases Result.ok_injective hs1
             refine node_tail_ok ?_ h6
-            obtain ⟨hwf', hx', hf', hlen', hi'⟩ := hpr
+            obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := hpr
             obtain ⟨hk, -⟩ := try_push_inline_meta hok hraw0 hleaf hti
             exact hok.push_cell hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
               (fun hne => by rw [hlen']; exact hk.base hne)
