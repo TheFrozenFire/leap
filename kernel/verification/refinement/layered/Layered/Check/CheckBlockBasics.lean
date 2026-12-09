@@ -531,6 +531,9 @@ def RecursorNamesAuthFrame : Prop :=
       NativeMatch t inp.env synthetic.Context.LIVE m →
       NativeMatch t' inp'.env synthetic.Context.LIVE m
 
+theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
+  sorry
+
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :

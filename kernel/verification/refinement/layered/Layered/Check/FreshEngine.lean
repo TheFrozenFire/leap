@@ -198,6 +198,9 @@ def AuthorizedNatReserved : Prop :=
     en.context = synthetic.Context.LIVE → nbe.Known.new en.env synthetic.Context.LIVE = Result.ok en.known →
     ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
 
+theorem authorizedNatReserved : AuthorizedNatReserved := by
+  sorry
+
 /-- A continuing checker over the earlier checker's terms and a grown environment at the same known
 constants has a world extending the earlier checker's. -/
 theorem continuing_extends {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}

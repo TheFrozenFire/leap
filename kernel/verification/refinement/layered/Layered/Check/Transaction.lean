@@ -135,6 +135,9 @@ def MapErrOkLaw : Prop :=
   ∀ t, core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (.Ok ()) t =
     Result.ok (.Ok (), t)
 
+theorem mapErrOkLaw : MapErrOkLaw := fun t => by
+  simp [core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1, bind_ok]
+
 theorem settle_batch_loop_empty (b : parse.Batch) :
     ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (inp : parse.Input) (seen : alloc.vec.Vec Bool)
       (covered : Usize) (coverage : Bool) (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic))) out,
