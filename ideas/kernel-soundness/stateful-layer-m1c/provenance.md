@@ -76,7 +76,7 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
 
 `provenance_ext` composes each recorded `ext` with the step's prefix (`Roles.Extends.trans`, `Model/Inductive/Evidence.lean:118`). For a step that adds a constant or a quotient, `hnew` is vacuous or about a non-inductive head. `provenance_block` uses `provenance_ext` for the old heads and, for `Head.here`, the step itself with `ext` the identity. `Checks` (`Model/Step.lean:60-62`) quantifies the *evidence* over every host of a declaration's cone and is unchanged: provenance is a fact about the one `Pred` being extended.
 
-The interface changes of this file are the argument `hprov` on `block_supported`, `blockPred`, `extendBlock` and `extendPred` with their lemmas, the new `extendPred_provenance`, the model-level `OrientedRuleRhs` placed in `Model/Pred.lean` (next to `RowReadsT`, taking `coord : Name → Option (RoleCoord (ζ := ζ))` and aliased by `Leap.Statement.OrientedRuleRhs`), and the two exported provenance corollaries (`Provenance.former_extra`, `Provenance.recursor_rules_oriented`) in `Model/Inductive.lean`.
+The interface changes of this file are the argument `hprov` on `block_supported`, `blockPred`, `extendBlock` and `extendPred` with their lemmas, the new `extendPred_provenance`, the model-level `OrientedRuleRhs` placed in `Model/Pred.lean` (next to `RowReadsT`, taking `coord : Name → Option (RoleCoord (ζ := ζ))` and aliased by `Leap.Statement.OrientedRuleRhs`), and the three exported provenance corollaries (`Provenance.former_extra`, `Provenance.recursor_rules_oriented`, `Provenance.recursor_head_typed`) in `Model/Inductive.lean`.
 
 ## 4. What is derived from it
 
@@ -119,15 +119,34 @@ theorem Installed.recursor_rules_oriented (i : Installed P η) {r : Row} (hr : r
              P.ρ.coord rule.ctor = some (.ctor aux.head aux.sort
                ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
         Model.OrientedRuleRhs P.ρ.coord η dec r.params idx c' rule.rhs
+
+/-- D7: every recursor row's public head specification `recrHeadSpecWithPerm` is well typed at the
+row's own universe levels `ls` and motive level `l` (flag 2b-6, used by `rowMatchesE_of_pred` with
+`Defeq.uniqTy` to relate `RowReadsT`'s `ty₀` to `H.type`). -/
+theorem Installed.recursor_head_typed (i : Installed P η) {r : Row} (hr : r ∈ P.rows)
+    {np ni nm nmin rules kf ind} (hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec)
+    (hps : r.params.length = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    let ls : Fin ι.nlevels → Level r.params.length := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩
+    let l : Level r.params.length :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hps; omega⟩
+    let H := recrHeadSpecWithPerm P.E η idx ls l dec
+    P.E[.nil] ⊢ H.term : H.type
 ```
 
-D1 from `BlockLayoutPos` (former rows carry `syn.registry.length`, `Layout.lean:365-367`), `blockSig` (`nnested := syn.registry.length`, `Block.lean:386`) and uniqueness of row names in `P.rows` (`RowsDenote.nodup`). D2 from `blockCoords` (`Block.lean:844-846`) and `Roles.Extends.coord_mono`. D3 because the decoration at a primary constructor is `CtorEv.stablePerm` (`Block.lean:310`, `:750`). D6 from `InstalledPackageT` (`stateful-layer-m1c.md` §1.2, `Generate.lean:309`) at `i.layout`, `GenerateViewsT`/`RestoreViewsT`, `blockBind` + `Roles.Extends.coord_mono` (and container `RowsDenote` mapped along `i.ext` for `.inr a`), `blockDecor` mapped along `i.ext` (matching `publicIhCoreIdx`), `OpenTermH.LvlMapEq` preserving the lambda/application/bound-variable skeleton, and the `HasConst` clause in `InstalledPackageT` fixing `ls = r.params.map ULevel.param` on every occurrence of a recursor name of the package in `rule.rhs`.
+D1 from `BlockLayoutPos` (former rows carry `syn.registry.length`, `Layout.lean:365-367`), `blockSig` (`nnested := syn.registry.length`, `Block.lean:386`) and uniqueness of row names in `P.rows` (`RowsDenote.nodup`). D2 from `blockCoords` (`Block.lean:844-846`) and `Roles.Extends.coord_mono`. D3 because the decoration at a primary constructor is `CtorEv.stablePerm` (`Block.lean:310`, `:750`). D6 from `InstalledPackageT` (`stateful-layer-m1c.md` §1.2, `Generate.lean:309`) at `i.layout`, `GenerateViewsT`/`RestoreViewsT`, `blockBind` + `Roles.Extends.coord_mono` (and container `RowsDenote` mapped along `i.ext` for `.inr a`), `blockDecor` mapped along `i.ext` (matching `publicIhCoreIdx`), `OpenTermH.LvlMapEq` preserving the lambda/application/bound-variable skeleton, and the `HasConst` clause in `InstalledPackageT` fixing `ls = r.params.map ULevel.param` on every occurrence of a recursor name of the package in `rule.rhs`. D7 from `recrHeadSpecWithPerm_term_hasType` (`Model/Inductive/RecSpec.lean:1401`, proved for primary and auxiliary sorts at arbitrary `ι.nnested` from `EnvWF`, `RecAllowed`, and `RowFieldExchange`) at `i.P₀` mapped along `i.ext` via `Defeq.map` and `recrHeadSpecWithPerm_map`.
 
 D4 and D5 are not single statements: they are the definitions of `blockOf` and `blockSig` read at `i.P₀`. The files that use them state what they take:
 - D4, an auxiliary sort of the block is the installing step's registry entry: `auxSorts a` has head, sort and levels of `i.bev.entry a` and parameters `primMap ((i.bev.entry a).d q)` (`Block.lean:683-692`), and the slots of an auxiliary constructor are the recursive exits of its expanded constructor (`Block.lean:397-408`). Used in [zero-graph.md](zero-graph.md) and [ctor-valid.md](ctor-valid.md).
 - D5, the walks, exits and readings of the installing step: `i.layout` and `i.bev.reads`. An ordinary field's type is the collapse of the reading of its clean exit (`Block.lean:663-667`). Used in [ctor-valid.md](ctor-valid.md).
 
-`Model/Inductive.lean` exports two `Pred.Provenance` wrappers for milestone 5 (`rowMatchesE_of_pred`), eliminating `η.position ≠ seedPos` via `RowReadsT` (`P.ρ.indDecor η = some _`) and `RolesBound` (`P.ρ.indDecor = none` on the seed head):
+`Model/Inductive.lean` exports three `Pred.Provenance` wrappers for milestone 5 (`rowMatchesE_of_pred`), eliminating `η.position ≠ seedPos` via `RowReadsT` (`P.ρ.indDecor η = some _`) and `RolesBound` (`P.ρ.indDecor = none` on the seed head):
 
 ```lean
 /-- Exported wrapper of D1 and D2 for `Model.Inductive`. -/
@@ -156,4 +175,21 @@ theorem Provenance.recursor_rules_oriented {P : Pred} (hprov : P.Provenance) {r 
              P.ρ.coord rule.ctor = some (.ctor aux.head aux.sort
                ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
         Model.OrientedRuleRhs P.ρ.coord η dec r.params idx c' rule.rhs
+
+/-- Exported wrapper of D7 for `Model.Inductive` (flag 2b-6). -/
+theorem Provenance.recursor_head_typed {P : Pred} (hprov : P.Provenance) {r : Row} (hr : r ∈ P.rows)
+    {np ni nm nmin rules kf ind} (hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec)
+    (hps : r.params.length = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    let ls : Fin ι.nlevels → Level r.params.length := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩
+    let l : Level r.params.length :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hps; omega⟩
+    let H := recrHeadSpecWithPerm P.E η idx ls l dec
+    P.E[.nil] ⊢ H.term : H.type
 ```
