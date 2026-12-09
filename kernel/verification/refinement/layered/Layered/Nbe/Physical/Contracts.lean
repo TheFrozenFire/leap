@@ -2434,7 +2434,7 @@ def InferCompoundLoop0Spec (W : World)
         PackedAt en' head' hp' ∧
         (∀ k, σ.Below k → σ_h'.Below k) ∧
         UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
-        args_len'.val ≤ args1.val.length ∧
+        args_len'.val = args1.val.length ∧
         AppChain W eHead' (args1.val.take args_len'.val).reverse e ∧
         (HasFree W head' → HasFree W e) ∧
         (∀ a ∈ args1.val.take args_len'.val, HasFree W a → HasFree W e) ∧
