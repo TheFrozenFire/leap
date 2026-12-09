@@ -2049,18 +2049,6 @@ theorem primary_fields_ret_avoidsPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn
       exact avoidsPriv_of_peelPis_bindRaw (syn.ctorParams j cExp) _ hrD hpeel hBodyDAv
   exact avoidsPriv_of_bindRaw hBodyAv
 
-theorem avoidsPriv_teleOpens (P : Pred) {priv : Nat → Name}
-    (hnone : ∀ a, P.ρ.coord (priv a) = none) :
-    ∀ {x : OpenTerm} {bs : List OpenBinderT} {z : OpenTerm},
-      TeleOpensT P.rows x bs z → x.AvoidsPriv priv →
-      (∀ b ∈ bs, b.2.AvoidsPriv priv) ∧ z.AvoidsPriv priv
-  | _, _, _, .done, hx => ⟨fun _ h => (nomatch h), hx⟩
-  | _, _, _, .expose hstep hrest, hx =>
-    avoidsPriv_teleOpens P hnone hrest (avoidsPriv_exposeStep P hnone hstep hx)
-  | _, _, _, .peel hrest, ⟨hA, hB⟩ =>
-    let ⟨hbs, hz⟩ := avoidsPriv_teleOpens P hnone hrest (avoidsPriv_substOne hB trivial)
-    ⟨fun b hb => (List.mem_cons.mp hb).elim (fun h => h ▸ hA) (hbs b), hz⟩
-
 /-- Every primary field walk produces `args` and `tails` avoiding `.name (bev.priv a)`. -/
 theorem primary_fieldWalk_avoidsPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)

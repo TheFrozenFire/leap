@@ -54,12 +54,6 @@ def peelPis : Nat → Term → Option (List Term × Term)
   | n + 1, .pi d b => (peelPis n b).map fun (doms, body) => (d :: doms, body)
   | _ + 1, _ => none
 
-/-- Peel the first `n` leading `.lam` binders of a tree. -/
-def peelLams : Nat → Term → Option (List Term × Term)
-  | 0, e => some (List.nil, e)
-  | n + 1, .lam d b => (peelLams n b).map fun (doms, body) => (d :: doms, body)
-  | _ + 1, _ => none
-
 /-- Reading of peeled written λ/let binders into a `LocalTele`. -/
 inductive PeelTeleReads (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
     List (Term ⊕ (Term × Term)) → {n m : Nat} → LocalTele P.ζ ps.length n m → Prop where

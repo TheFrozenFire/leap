@@ -5,11 +5,11 @@ public import Model.Inductive.Syntax
 /-!
 # Recursor generation and restoration (milestone 1c §1.3.4)
 
-`ExposeStepT`, `TeleOpensT`, `memberHeadT`, `totalCtorsT`, `GenerateViewsT`, `ScopedG`,
-`BinderScopeG`, `genBinderIdsG`, `GenInputWFT`, `instLamsT`, `restoreExprT`, `openBindersT`,
-`restoreBindersT`, `RestoreViewsT`, `auxTemplate`, `RestoreMaps`, `restoreMaps`, `GenSortOfT`,
-`recShapeT`, `GenCtorOfT`, `InstalledPackageT`, `famHead`, `recHead`, `ctorHead`, and
-`GenRestoreOK`.
+`ExposeStepT`, `OpenTermH.Simple`, `OpenTermH.isWhnfShape`, `FormerOpensT`, `memberHeadT`,
+`totalCtorsT`, `GenerateViewsT`, `ScopedG`, `BinderScopeG`, `genBinderIdsG`, `GenInputWFT`,
+`instLamsT`, `restoreExprT`, `openBindersT`, `restoreBindersT`, `RestoreViewsT`, `auxTemplate`,
+`RestoreMaps`, `restoreMaps`, `GenSortOfT`, `recShapeT`, `GenCtorOfT`, `Term.HasConst`,
+`InstalledPackageT`, `famHead`, `recHead`, `ctorHead`, and `GenRestoreOK`.
 -/
 
 @[expose] public section
@@ -31,12 +31,34 @@ def ExposeStepT (rows₀ : List Row) (x y : OpenTerm) : Prop :=
     OpenTermH.LvlMapEq (v.toOpen.substLevels r.params us) V' ∧
     y = V'.apps rest)
 
-/-- Opening a former type's telescope by head exposures and Π-peeling. -/
-inductive TeleOpensT (rows₀ : List Row) : OpenTerm → List OpenBinderT → OpenTerm → Prop where
-  | done {x} : TeleOpensT rows₀ x List.nil x
-  | expose {x y bs z} : ExposeStepT rows₀ x y → TeleOpensT rows₀ y bs z → TeleOpensT rows₀ x bs z
-  | peel {A B i bs z} : TeleOpensT rows₀ (B.substOne (.free i) 0) bs z →
-      TeleOpensT rows₀ (.pi A B) ((i, A) :: bs) z
+/-- Purely variable/sort/product syntactic terms (no constants, apps, lets, projections, or literals). -/
+def OpenTermH.Simple {Hd : Type} : OpenTermH Hd → Prop
+  | .bound _ | .free _ | .sort _ => True
+  | .pi d b => d.Simple ∧ b.Simple
+  | _ => False
+
+theorem OpenTermH.simple_mapVars {Hd : Type} (onB onF : Nat → Nat → OpenTermH Hd)
+    (hB : ∀ d i, (onB d i).Simple) (hF : ∀ d x, (onF d x).Simple) :
+    ∀ (d : Nat) {e : OpenTermH Hd}, e.Simple → (e.mapVars onB onF d).Simple
+  | d, .bound i, _ => hB d i
+  | d, .free x, _ => hF d x
+  | _, .sort _, _ => trivial
+  | d, .pi _ _, ⟨ha, hb⟩ => ⟨simple_mapVars onB onF hB hF d ha, simple_mapVars onB onF hB hF (d + 1) hb⟩
+
+/-- Syntactic shapes that `Checker::is_whnf` (`check.rs:431-455`) recognizes without looking up a row. -/
+def OpenTermH.isWhnfShape {Hd : Type} : OpenTermH Hd → Bool
+  | .pi _ _ | .sort _ | .free _ | .bound _ | .lam _ _ | .natLit _ | .strLit _ => true
+  | _ => false
+
+/-- Syntactic opening of a former type's telescope: a `Π` is peeled keeping any `Simple` domain
+unchanged (non-simple domains may have gadgets stripped by `unannotated` or convert up to `defeq`,
+certified by `FormerReadsT`); any non-WHNF-shape term may be replaced by its `Checker::whnf` reduct. -/
+inductive FormerOpensT : OpenTerm → List OpenBinderT → OpenTerm → Prop where
+  | done {x} : FormerOpensT x List.nil x
+  | reduce {x y bs z} : x.isWhnfShape = false → FormerOpensT y bs z → FormerOpensT x bs z
+  | peel {A A' B i bs z} : (A.Simple → A' = A) →
+      FormerOpensT (B.substOne (.free i) 0) bs z →
+      FormerOpensT (.pi A B) ((i, A') :: bs) z
 
 def memberHeadT (b : BlockDecl) (reg : Registry) (t : Nat) : Option SessionHead :=
   if ht : t < b.types.length then some (.name (b.types[t]).sig.name)
@@ -255,11 +277,13 @@ def restoreMaps (b : BlockDecl) (syn : BlockSyn b)
 
 /-! ### Generator input, installed package, and `GenRestoreOK` -/
 
-def GenSortOfT (rows₀ : List Row) {k : Nat} (genP : List (OpenBinderH GenHead)) (former : OpenTerm)
-    (s : GenSortT k) : Prop :=
+def GenSortOfT {k : Nat} (isFirst : Bool) (genP : List (OpenBinderH GenHead))
+    (former : OpenTerm) (s : GenSortT k) : Prop :=
   ∃ (P' idx : List OpenBinderT) (l : ULevel),
-    P'.map OpenBinderT.toGen = genP ∧ idx.map OpenBinderT.toGen = s.indices ∧
-    TeleOpensT rows₀ former (P' ++ idx) (.sort l)
+    P'.map Prod.fst = genP.map Prod.fst ∧
+    (isFirst = true → P'.map OpenBinderT.toGen = genP) ∧
+    idx.map OpenBinderT.toGen = s.indices ∧
+    FormerOpensT former (P' ++ idx) (.sort l)
 
 def recShapeT (P earlier args : List (OpenBinderH GenHead)) (head : GenTerm)
     (indices : List GenTerm) : GenTerm :=
@@ -306,6 +330,15 @@ def Term.LevelsIn (ps : List Name) : Term → Prop
   | .letE t v b => t.LevelsIn ps ∧ v.LevelsIn ps ∧ b.LevelsIn ps
   | .proj _ _ s => s.LevelsIn ps
 
+/-- `t` contains a `.const n ls` node at some position. -/
+def Term.HasConst (n : Name) (ls : List ULevel) : Term → Prop
+  | .const n' ls' => n' = n ∧ ls' = ls
+  | .app f a => f.HasConst n ls ∨ a.HasConst n ls
+  | .lam t b | .pi t b => t.HasConst n ls ∨ b.HasConst n ls
+  | .letE t v b => t.HasConst n ls ∨ v.HasConst n ls ∨ b.HasConst n ls
+  | .proj _ _ s => s.HasConst n ls
+  | .bound _ | .free _ | .natLit _ | .strLit _ | .sort _ => False
+
 def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackageT) : Prop :=
   rs.length = p + totalCtors + G.length ∧
   ∀ j : Fin G.length, ∃ r, rs[p + totalCtors + j.val]? = some r ∧
@@ -314,7 +347,9 @@ def InstalledPackageT (rs : List Row) (p totalCtors : Nat) (G : GeneratedPackage
     ∃ rules, r.kind = .recursor G[j].nparams G[j].nindices G[j].nmotives G[j].nminors rules
         G[j].k G[j].owner ∧
       List.Forall₂ (fun (ri gi : Rule) => ri.ctor = gi.ctor ∧ ri.nfields = gi.nfields ∧
-        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params) rules G[j].rules
+        OpenTermH.LvlMapEq gi.rhs.toOpen ri.rhs.toOpen ∧ ri.rhs.LevelsIn r.params ∧
+        ∀ n ls, ri.rhs.HasConst n ls → n ∈ G.map (·.name) → ls = r.params.map ULevel.param)
+        rules G[j].rules
 
 def famHead (b : BlockDecl) (syn : BlockSyn b) (j : Nat) : Option GenHead :=
   (memberHeadT b syn.registry j).map SessionHead.toGen
@@ -338,7 +373,7 @@ def GenRestoreOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs : L
     (∀ j : Fin (memberCountT b syn.registry),
       some (syn.genSorts j).family = famHead b syn j.val ∧
       some (syn.genSorts j).recName = recHead b syn j.val ∧
-      GenSortOfT rows₀ syn.genP (syn.former j) (syn.genSorts j) ∧
+      GenSortOfT (j.val == 0) syn.genP (syn.former j) (syn.genSorts j) ∧
       (syn.genSorts j).ctors.length = ctorsOfT syn.outss j.val ∧
       ∀ (c : Fin (ctorsOfT syn.outss j.val)) (gc : GenCtorT (memberCountT b syn.registry)),
         (syn.genSorts j).ctors[c.val]? = some gc →

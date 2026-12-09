@@ -3277,7 +3277,7 @@ theorem blockOf_recursor_rowReadsT (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           let gi := rm.rules[idx]'(by omega)
           let pr := pm.rules[idx]'(by omega)
           let gr := gm.rules[idx]'hidx_gm
-          have ⟨hrl_ctor, hrl_nf, hrl_lvl, hrl_lin⟩ :=
+          have ⟨hrl_ctor, hrl_nf, hrl_lvl, hrl_lin, _⟩ :=
             (List.forall₂_iff_get.mp hr_rules_f2).2 idx hidx_lt (by rw [← hf2Len]; exact hidx_lt)
           have hpr_toM0 := (list_mapM_getElem hrmRulesM).2 idx (by omega) (by rw [hrmRulesEq]; omega)
           have ⟨hpr_lbl, hpr_nf, hpr_rest⟩ := hpm_rules idx hidx_gm

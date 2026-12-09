@@ -300,13 +300,77 @@ def DExpr.MentionsOutsidePeeledHead (matchedHead : Option SessionHead) (target :
        | _ => hd.Mentions (fun h => h = target) (fun _ _ => False)) ∨
       ∃ a ∈ args, a.Mentions (fun h => h = target) (fun _ _ => False)
 
-/-- Confined zero check R1–R4 (§0.3, N7b, N8). -/
-def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
+/-- Confined zero check R1–R4 (§0.3, N7b, N8) with direct row-lookup trigger. Equivalent to
+`ZeroCheckNestedOK` under `(rows₀.map (·.name)).Nodup` and `GroupOrderOK`. -/
+def ZeroCheckNestedOKTrig (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧
     ∃ a : Fin syn.registry.length, ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,
         r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0) →
   ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
+    ∀ g : Fin gp.ngroups,
+      ∃ (tContainers : List (Name × ContainerAt SessionHead Name))
+        (tSeeds tOutss : List (List (DExpr SessionHead)))
+        (tReg : Registry) (tParams : Nat) (tLevels : List Name),
+        ∃ hlen : tSeeds.length = (gp.groupSibs g).length,
+        (∀ s : Fin (gp.groupSibs g).length,
+          ∃ rf ∈ rows₀, rf.name = (gp.groupSibs g)[s] ∧ rf.params = tLevels ∧
+            rf.unsafeFlag = false ∧ rf.partialFlag = false ∧
+            ∃ ni cs rec refl res idx,
+              rf.kind = .former tParams ni cs rec refl (gp.groupNested g) (gp.groupSibs g) res idx ∧
+              List.Forall₂ (fun (cn : Name) (seed : DExpr SessionHead) =>
+                ∃ rc ∈ rows₀, rc.name = cn ∧ rc.params = tLevels ∧
+                  rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+                  ∃ nf, rc.kind = .ctor (gp.groupSibs g)[s] tParams nf ∧
+                  (OpenTerm.toClosedDExpr rc.type.toOpen).bind (DExpr.peelPis tParams) = some seed)
+                cs (tSeeds[s.val]'(by omega))) ∧
+        ContainerCatalogueT rows₀ (gp.groupSibs g) tContainers tSeeds ∧
+        (if gp.groupNested g = 0 then tReg = [] ∧ tOutss = tSeeds
+         else ReplaceQueueAt
+           (fun | .name n => (tContainers.find? (·.1 == n)).map Prod.snd | .priv _ => none)
+           ((gp.groupSibs g).map .name) SessionHead.priv sessionLitSupport
+           tParams (tLevels.map .param) List.nil tSeeds tOutss tReg) ∧
+        ∃ (famAux : Fin tReg.length → Fin syn.registry.length),
+          (∀ τ : Fin tReg.length,
+            let tk := tReg[τ].key
+            let ek := syn.registry[famAux τ].key
+            ek.containerOcc = tk.containerOcc ∧ ek.containerSort = tk.containerSort ∧
+            (∃ ls', tk.rawLevels.mapM (fun u => (univCopy tLevels (gp.groupLevels g) u).map (·.1)) = some ls' ∧
+              ek.rawLevels = ls') ∧
+            (∃ ps', tk.abstractedParams.mapM (fun p =>
+                (DExpr.copyLevels tLevels (gp.groupLevels g) p).map (DExpr.instTerms (gp.groupParams g) 0)) = some ps' ∧
+              ek.abstractedParams = ps')) ∧
+          ∀ (mem : Fin (gp.groupSibs g).length ⊕ Fin tReg.length)
+            (e : Fin syn.registry.length),
+            (match mem with
+             | .inl s => gp.groupOf e = g ∧ syn.registry[e].key.containerSort = s.val
+             | .inr τ => e = famAux τ) →
+            let tIdx := match mem with | .inl s => s.val | .inr τ => (gp.groupSibs g).length + τ.val
+            ∀ (c : Nat) (tCt bCt : DExpr SessionHead),
+              (tOutss[tIdx]?.bind (·[c]?)) = some tCt →
+              (syn.outss[b.types.length + e.val]?.bind (·[c]?)) = some bCt →
+              ∀ (k : Nat) (tDom bDom : DExpr SessionHead),
+                DExpr.piDomainAt tCt k = some tDom → DExpr.piDomainAt bCt k = some bDom →
+                let matchedHead : Option SessionHead :=
+                  match DExpr.peeledHead tDom, DExpr.peeledHead bDom with
+                  | some (.name sib), some (.priv a') =>
+                      if ∃ (ha' : a' < syn.registry.length),
+                          gp.groupOf ⟨a', ha'⟩ = g ∧
+                          (gp.groupSibs g)[(syn.registry[a']).key.containerSort]? = some sib
+                      then some (.priv a') else none
+                  | some (.priv τ), some (.priv a') =>
+                      if ∃ hτ : τ < tReg.length, (famAux ⟨τ, hτ⟩).val = a'
+                      then some (.priv a') else none
+                  | _, _ => none
+                ∀ a' : Fin syn.registry.length,
+                  DExpr.MentionsOutsidePeeledHead matchedHead (.priv a'.val) bDom →
+                  pos (gp.groupOf a') < pos g
+
+/-- Confined zero check R1–R4 (§0.3, N7b, N8), strictly positive in `rows₀` by reading nested
+counts from the group partition `gp`. -/
+def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
+  ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
+    (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧ ∃ g, gp.groupNested g > 0) →
     ∀ g : Fin gp.ngroups,
       ∃ (tContainers : List (Name × ContainerAt SessionHead Name))
         (tSeeds tOutss : List (List (DExpr SessionHead)))
