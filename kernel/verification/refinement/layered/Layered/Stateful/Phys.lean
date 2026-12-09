@@ -744,9 +744,9 @@ theorem _root_.Layered.Terms.TermStoreOK.of_same {L L' : verified_arena.Arena le
     (h : TermStoreSame s s') : TermStoreOK L' s' := by
   have hcell := h.termCell
   have hlen := h.termLen
-  obtain ⟨hlw, hwf, hdec, hcells, hlin, htb⟩ := hok
+  obtain ⟨hlw, hwf, hdec, hcells, hlin, htb, -⟩ := hok
   refine ⟨hL.wf hlw, h.wf hwf, fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_,
-    fun hne => ?_⟩
+    fun hne => ?_, sorry⟩
   · rw [hcell]; exact hdec e (hlen ▸ he)
   · rw [h.packed.cell] at hc
     rw [hcell] at hraw
