@@ -10,8 +10,10 @@ public import Kernel
 open Aeneas.Std Kernel
 namespace Leap.Host
 
+/-- One kind per payload type: allocation identity is the cell's `ResourceId`, so fields of one type share a kind. -/
 inductive OpeningArc where
   | levelInterner | levelBase | nameBase | nameKeyBase | declMap | nameMap
+  | packedBase | pairBase | levelArgsBase | wideMasksBase | natsBase | strsBase | hintMap
 
 abbrev OpeningArc.Value : OpeningArc → Type
   | .levelInterner => storage.Map level_ast.Univ U32
@@ -20,6 +22,13 @@ abbrev OpeningArc.Value : OpeningArc → Type
   | .nameKeyBase => storage.Base env.NameKey
   | .declMap => storage.Map U32 (alloc.sync.Arc env.Decl)
   | .nameMap => storage.Map (alloc.sync.Arc Str) U32
+  | .packedBase => storage.Base scope_backend.PackedNode
+  | .pairBase => storage.Base (Array U32 2#usize)
+  | .levelArgsBase => storage.Base U32
+  | .wideMasksBase => storage.Base U64
+  | .natsBase => storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint)
+  | .strsBase => storage.Base (alloc.sync.Arc String)
+  | .hintMap => storage.Map U32 U32
 
 inductive ArcRole where
   | strong | weak
