@@ -19,7 +19,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Layered.Terms Layered.Check Layered.Sim
 
 namespace Layered.Stateful
 
@@ -142,7 +142,7 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hnd : NodeNamesIn (arenaLen s.env.names) nd)
     (hcall : parse.Input.node s nd = .ok (res, s')) :
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
-    res.val < arenaLen s'.t.scope.nodes ∧
+    res.val < termLen s'.t.scope ∧
     (RepPhys s rows → RepPhys s' rows) := by
   sorry
 
@@ -155,7 +155,7 @@ theorem rep_caches_forget_fingerprints {s s' : parse.Input} {g : RepGhost}
     RepCaches s' g ∧ s'.t = s.t ∧ s'.env = s.env := by
   sorry
 
-/-- `clear_checking_stores` empties `s.stores` and resets `s.checks` to default, preserving
+/-- `clear_checking_stores` empties `s.stores` and resets `s.package_verdicts`, preserving
 `RepCaches` (and `RepCachesFailed`). -/
 theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
     (hc : RepCaches s g)
@@ -186,12 +186,9 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hp : RepPhys s g.rows) (hm : RepMarks s k g ctr) (hc : RepCaches s g) (hj : RepJobs s k g)
     (ht' : TermsPhysOK t') (hn' : TermNamesIn t' s.env.names) (hpre : TermsPrefix s.t t')
-    (hunp : t'.scope.nodes.base.flat = none ∧ t'.scope.«meta».base.flat = none ∧
-      t'.u.levels.base.flat = none ∧ t'.u.map.base.flat = none)
+    (hunp : InputUnpacked { s with t := t' })
     (hfb : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize)
-    (hunl : t'.scope.nodes.leases = 0#usize ∧ t'.scope.«meta».leases = 0#usize ∧
-      t'.scope.hints.heads.leases = 0#usize ∧ t'.scope.hints.previous.leases = 0#usize ∧
-      t'.u.levels.leases = 0#usize ∧ t'.u.map.leases = 0#usize) :
+    (hunl : Unleased { s with t := t' }) :
     let s' := { s with t := t' }
     RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
   sorry
