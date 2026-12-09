@@ -10,7 +10,8 @@ public import LeapRefinement.Terms.Unpack
 `Let`/`Proj` payloads, pooled universe arguments, wide masks, natural and string literals, and
 free bounds. `termCell` (`LeapRefinement.Decode`) reads the node at a handle. This file states
 the store's length, in-memory well-formedness and cell-wise extension:
-- `termLen`, `TermStoreWF`, `termCell_none_of_ge`, `termCell_some_lt`;
+- `termLen`, `TermStoreWF` (in memory, with the bounds `Storage` keeps), `termCell_none_of_ge`,
+  `termCell_some_lt`;
 - `TermCellsExtend` (every node read at a handle survives) and `TermArenasExtend` (every cell of
   each of the seven arenas survives), with `TermArenasExtend.cells`.
 -/
@@ -24,7 +25,9 @@ namespace Leap.Refinement.Terms
 /-- The number of term handles: the length of the packed arena. -/
 def termLen (sc : scope_backend.Storage) : Nat := arenaLen sc.packed
 
-/-- Each of the seven term arenas is in memory and fits in `usize`. -/
+/-- Each of the seven term arenas is in memory, and the arenas keep the bounds `Storage` enforces
+when it writes: a handle fits in `u32`, the `Let`/`Proj` payloads and literals grow only with a
+packed cell, and pooled universe arguments and wide masks stay below `WIDE_BIT`. -/
 structure TermStoreWF (sc : scope_backend.Storage) : Prop where
   packed : InMemoryArenaWF sc.packed
   extra : InMemoryArenaWF sc.extra
@@ -33,6 +36,12 @@ structure TermStoreWF (sc : scope_backend.Storage) : Prop where
   nats : InMemoryArenaWF sc.nats
   strs : InMemoryArenaWF sc.strs
   free_bounds : InMemoryArenaWF sc.free_bounds
+  packedBound : arenaLen sc.packed ≤ U32.max
+  extraLe : arenaLen sc.extra ≤ arenaLen sc.packed
+  natsLe : arenaLen sc.nats ≤ arenaLen sc.packed
+  strsLe : arenaLen sc.strs ≤ arenaLen sc.packed
+  levelArgsBound : arenaLen sc.level_args < 2 ^ 31
+  wideMasksBound : arenaLen sc.wide_masks < 2 ^ 31
 
 theorem termCell_none_of_ge {sc : scope_backend.Storage} (hwf : InMemoryArenaWF sc.packed) {i : Nat}
     (hge : termLen sc ≤ i) : termCell sc i = none := by
