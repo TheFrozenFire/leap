@@ -209,6 +209,11 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   viewMask : ∀ (vw : nbe.View) (e : U32) (bits : U64),
     nbe.Engine.view en = ok vw → nbe.View.mask vw e = ok bits → bits ≠ scope_backend.ALL_VARIABLES →
     ∀ i, (i < 64 ∧ bits.val.testBit i = true) ↔ ¬ Avoids W e i
+  packedMask : ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode) (bits : U64),
+    nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
+    scope_backend.Storage.mask_from_packed en.t.scope p = ok bits →
+    bits ≠ scope_backend.ALL_VARIABLES →
+    ∀ i, (i < 64 ∧ bits.val.testBit i = true) ↔ ¬ Avoids W e i
   packedShortBoundLe : ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode) (sb : U16),
     nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
     scope_backend.PackedNode.short_bound p = ok sb → sb ≤ 64#u16 →
@@ -443,6 +448,13 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     obtain ⟨htv, _, hpv, _, _, _, _⟩ := view_spec hvw
     exact hw.viewMask _ e bits hvw0
       (by rwa [← view_mask_eq_of_fields (hpv.trans hpacked) (htv.trans ht)]) hne
+  packedMask vw e p bits hvw hp hm hne := by
+    have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.packed en.extra
+        en.decl_meta en.env en.known) := rfl
+    obtain ⟨htv, _, hpv, _, _, _, _⟩ := view_spec hvw
+    exact hw.packedMask _ e p bits hvw0
+      (by rwa [← view_packed_eq_of_fields (hpv.trans hpacked) (htv.trans ht)])
+      (by rwa [← ht]) hne
   packedShortBoundLe vw e p sb hvw hp hsb hle := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.packed en.extra
         en.decl_meta en.env en.known) := rfl
