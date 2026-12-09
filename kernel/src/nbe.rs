@@ -3964,33 +3964,34 @@ impl<'a> Engine<'a> {
     /// `v` as a numeral after reduction: a literal, `Nat.zero` or `Nat.succ` of one.
     fn as_nat(&mut self, v: V) -> Result<Option<BigUint>> {
         let w = self.whnf(v)?;
-        Ok(self.nat_from_whnf(w))
+        self.nat_from_whnf(w)
     }
 
-    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. A predecessor is read
-    /// as it is or as its known weak head normal form, never reduced: an open term under the successors is no numeral,
-    /// and reducing it to find that out can take as many steps as the numeral it is added to (`x + k` reduces to
-    /// `Nat.succ (x + (k - 1))`).
-    fn nat_from_whnf(&self, mut v: V) -> Option<BigUint> {
+    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. Only a closed
+    /// predecessor is reduced: an open one is no numeral, and reducing it to find that out can take as many steps as
+    /// the numeral it is added to (`x + k` reduces to `Nat.succ (x + (k - 1))`).
+    fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
         loop {
             if let Some(n) = self.view().nat_value(v) {
-                return Some(n + succs);
+                return Ok(Some(n + succs));
             }
             let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(v) else {
-                return None;
+                return Ok(None);
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
-                return Some(BigUint::from(succs));
+                return Ok(Some(BigUint::from(succs)));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
-                let known = self.s.vals[pred.0 as usize].whnf_or_domain;
-                v = if matches!(self.view().val(pred), Val::Neutral(..)) && known != NONE { V(known) } else { pred };
+                if !self.closed(pred) {
+                    return Ok(None);
+                }
+                v = self.whnf(pred)?;
                 continue;
             }
-            return None;
+            return Ok(None);
         }
     }
 
@@ -4399,7 +4400,7 @@ impl<'a> Engine<'a> {
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(number) = self.nat_from_whnf(cur) {
+            if let Some(number) = self.nat_from_whnf(cur)? {
                 return Ok(Some(self.finish_increment_pending(number, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
