@@ -55,11 +55,11 @@ private theorem vec_index_mut_usize_spec' {α : Type} {v : alloc.vec.Vec α} {i 
 theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     StepClosureSpec W
-      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once
+      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once.eq_body]
+  rw [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.eq_body]
   intro G Δ en en' hd sp v whnfFlag a r hinv hsv hread hbel hallow h
-  core_opaque dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.body] at h
   cases hread with
   | neutral hv hh hspR =>
     rw [hsv] at hv; cases hv

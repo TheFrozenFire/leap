@@ -42,6 +42,15 @@ inductive Observation (A : ABI) (p : Nat) where
   | bindPool (pool : ResourceId p .pool)
   | flagWrite (flag : ResourceId p .flag) (value : Bool)
   | poll (flag : Flag p) (source : WriteId) (value : Bool)
+  | registerWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+  | enterWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+  | leaveWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+      (val : WorkerValue) (keep : Bool)
+  | disconnectWork (handle : parse.checkers.Handle WorkerValue)
+  | onceLockInit (ticket : ResourceId p .invocation)
+      (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)
+      (cell : std.sync.once_lock.OnceLock (l.Value k)) (val : l.Value k)
+  | unwindMutex (m : Generated.MutexKind) (cellId : Nat) (val : m.Value)
 
 /-- Position is the index in the process-wide list. Atomics share this coordinate space. -/
 structure Label (A : ABI) (p : Nat) where

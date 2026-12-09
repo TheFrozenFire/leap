@@ -105,7 +105,7 @@ private theorem vec_resize_eval_mem {v v' : alloc.vec.Vec nbe.reduction.Evaluati
   · exact .inr (List.eq_of_mem_replicate hr)
 
 private theorem whnf_in_whnf_toggle {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en)
     (hbody : WhnfResult W G Δ { en with in_whnf := true } en' v a r) :
     WhnfResult W G Δ en { en' with in_whnf := false } v a r := by
@@ -340,7 +340,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
   obtain ⟨adm, _, h7⟩ := bind_eq_ok h6
   obtain ⟨s, hs, h8⟩ := bind_eq_ok h7
   -- Helper for the `Sum.inl (self1.s, result)` drain path (shared by commit `Ok` and error `Err`).
-  have hdrain : ∀ (s1 : nbe.Store) (result1 : core.result.Result nbe.V nbe.Failure),
+  have hdrain : ∀ (s1 : nbe.Store) (result1 : core.result.Result nbe.V nbe.Fail),
       s1 = self1.s → result1 = result →
       (do
         let (iter, v2) ← alloc.vec.Vec.drain alloc.alloc.Global

@@ -87,6 +87,32 @@ private theorem start_prefix {A p} (code : CodeTable A) (owner : Activation p) (
   simp only [SuspendedAt, Saved.start, empty]
   exact .stop _
 
+private theorem return_current_history {A p} {code : CodeTable A} {history n t k a v child}
+    {ancestor : Option (Activation p)} {e : Entry A} {f : (code e).body.Frame}
+    {g : CursorState (code e).body.Frame} {stack : List (Saved code p)}
+    (l : Label A p) (br : l.bracket = some (.returnSite ⟨k, a, v, t.serial⟩))
+    (resume : BodyPrefix (code e).body (.waiting f t.serial) [.leave ⟨k, a, v, t.serial⟩] g)
+    (frames : StackHistory history l.activation.lane n
+      (⟨⟨l.activation.lane, t⟩, some l.activation, .site k a, child⟩ ::
+        ⟨l.activation, ancestor, e, .waiting f t.serial⟩ :: stack)) :
+    StackHistory (history ++ [l]) l.activation.lane n (⟨l.activation, ancestor, e, g⟩ :: stack) := by
+  cases frames with
+  | cons _ childIssued _ parents =>
+    cases parents with
+    | cons _ parentIssued previous older =>
+      have untouched := older.skip (fun who e _ lt => by
+        have parentNe : l.activation ≠ who := fun eq => Nat.lt_irrefl _ (eq ▸ lt)
+        have childNe : (⟨l.activation.lane, t⟩ : Activation p) ≠ who := by
+          intro eq
+          cases eq
+          exact Nat.lt_asymm parentIssued lt
+        rw [singletonEvents, br]
+        simp [bracketInputs, parentNe, childNe])
+      refine .cons rfl (Nat.lt_trans parentIssued childIssued) ?_ untouched
+      unfold SuspendedAt at *
+      rw [Entry.events_append, singletonEvents, br]
+      simpa [bracketInputs] using previous.append resume
+
 private theorem current_history {A p} {code : CodeTable A} {history n stack op next after}
     (l : Label A p) (br : l.bracket = op)
     (step : BracketStep code l.activation n stack op next after)
@@ -94,9 +120,10 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
     (fresh : ∀ (a : Activation p) (e : Entry A), n ≤ a.ticket.serial → e.events a history = []) :
     StackHistory (history ++ [l]) l.activation.lane next after := by
   cases step with
-  | other => exact frames.skip fun a e _ _ => by rw [singletonEvents, br]; simp [bracketInputs]
-  | callerDrop | leave => exact .nil
-  | enter h =>
+  | other | onceLockInit | registerWorkCursor | registerWorkShared =>
+    exact frames.skip fun a e _ _ => by rw [singletonEvents, br]; simp [bracketInputs]
+  | callerDrop | leave | leaveWork => exact .nil
+  | enter h | enterWork h =>
     refine .cons rfl (by simp [Saved.start, h]) (start_prefix _ _ _ _ ?_) .nil
     rw [Entry.events_append, fresh _ _ (by omega), singletonEvents, br]
     simp [bracketInputs]
@@ -119,23 +146,12 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
       · unfold SuspendedAt at *
         rw [Entry.events_append, singletonEvents, br]
         simpa [bracketInputs] using previous.append call
-  | @returnSite ancestor e f g t k a v child stack done_ resume =>
-    cases frames with
-    | cons _ childIssued _ parents =>
-      cases parents with
-      | cons _ parentIssued previous older =>
-        have untouched := older.skip (fun who e _ lt => by
-          have parentNe : l.activation ≠ who := fun eq => Nat.lt_irrefl _ (eq ▸ lt)
-          have childNe : (⟨l.activation.lane, t⟩ : Activation p) ≠ who := by
-            intro eq
-            cases eq
-            exact Nat.lt_asymm parentIssued lt
-          rw [singletonEvents, br]
-          simp [bracketInputs, parentNe, childNe])
-        refine .cons rfl (Nat.lt_trans parentIssued childIssued) ?_ untouched
-        unfold SuspendedAt at *
-        rw [Entry.events_append, singletonEvents, br]
-        simpa [bracketInputs] using previous.append resume
+  | returnSite _ _ _ resume =>
+    exact return_current_history l br resume frames
+  | returnCatchErr _ resume =>
+    exact return_current_history l br resume frames
+  | returnOnceLockGetOrInit _ resume =>
+    exact return_current_history l br resume frames
   | @draw t arg answer f g rest consume =>
     cases frames with
     | cons on issued prev older =>
@@ -152,6 +168,27 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
         rw [singletonEvents, br]
         simp [bracketInputs, different]
 
+private theorem return_future_silent {A p} {code : CodeTable A} {history n t k a v child}
+    {ancestor : Option (Activation p)} {e : Entry A} {f : (code e).body.Frame}
+    {stack : List (Saved code p)}
+    (l : Label A p) (_br : l.bracket = some (.returnSite ⟨k, a, v, t.serial⟩))
+    (frames : StackHistory history l.activation.lane n
+      (⟨⟨l.activation.lane, t⟩, some l.activation, .site k a, child⟩ ::
+        ⟨l.activation, ancestor, e, .waiting f t.serial⟩ :: stack))
+    (act : Activation p) (ent : Entry A) (future : n ≤ act.ticket.serial) :
+    bracketInputs (A := A) ent.resourceLeaf act l.activation (some (.returnSite ⟨k, a, v, t.serial⟩)) = [] := by
+  cases frames with
+  | cons _ childIssued _ parents =>
+    cases parents with
+    | cons _ parentIssued _ _ =>
+      have lt : l.activation.ticket.serial < n := Nat.lt_trans parentIssued childIssued
+      have ne : l.activation ≠ act := by intro eq; subst act; omega
+      have childNe : (⟨l.activation.lane, t⟩ : Activation p) ≠ act := by
+        intro eq
+        cases eq
+        exact (Nat.not_lt_of_ge future) childIssued
+      simp [bracketInputs, ne, childNe]
+
 private theorem future_silent {A p} {code : CodeTable A} {history n stack op next after}
     (l : Label A p) (br : l.bracket = op)
     (step : BracketStep code l.activation n stack op next after)
@@ -165,18 +202,12 @@ private theorem future_silent {A p} {code : CodeTable A} {history n stack op nex
       change l.activation.ticket.serial < n at issued
       have ne : l.activation ≠ a := by intro eq; subst a; omega
       simp [bracketInputs, ne]
-  case returnSite ancestor entry f g t k arg v child stack done_ resume =>
-    cases frames with
-    | cons _ childIssued _ parents =>
-      cases parents with
-      | cons _ parentIssued _ _ =>
-        have lt : l.activation.ticket.serial < n := Nat.lt_trans parentIssued childIssued
-        have ne : l.activation ≠ a := by intro eq; subst a; omega
-        have childNe : (⟨l.activation.lane, t⟩ : Activation p) ≠ a := by
-          intro eq
-          cases eq
-          exact (Nat.not_lt_of_ge future) childIssued
-        simp [bracketInputs, ne, childNe]
+  case returnSite =>
+    exact return_future_silent l br frames a e future
+  case returnCatchErr =>
+    exact return_future_silent l br frames a e future
+  case returnOnceLockGetOrInit =>
+    exact return_future_silent l br frames a e future
   case draw t arg answer f g rest consume =>
     cases frames with
     | cons _ issued _ _ =>
@@ -233,6 +264,39 @@ theorem ActivationStep.finished_abi {A p} {code : CodeTable A}
     cases frames with
     | cons _ _ suspended _ => exact finish_saved suspended done_
 
+theorem ActivationStep.finished_work {A p} {code : CodeTable A}
+    {history} {s t : Activations code p} {owner : Activation p} {h cap val keep}
+    (step : ActivationStep s ⟨owner, .leaveWork h cap val keep⟩ t)
+    (prev : ActivationHistory history s) :
+    FinishedAt code owner (.work cap) (val, keep) history := by
+  have frames := prev.frames owner.lane
+  have one := step.current
+  change BracketStep code owner _ _ (some (.leaveWork h cap val keep)) _ _ at one
+  generalize s.stack owner.lane = stack at one frames
+  generalize t.nextTicket = next at one
+  generalize t.stack owner.lane = after at one
+  cases one with
+  | leaveWork done_ =>
+    cases frames with
+    | cons _ _ suspended _ => exact finish_saved suspended done_
+
+theorem ActivationStep.finished_onceLockInit {A p} {code : CodeTable A}
+    {history} {s t : Activations code p} {owner : Activation p}
+    {ticket k l c val}
+    (step : ActivationStep s ⟨owner, .onceLockInit ticket k l c val⟩ t)
+    (prev : ActivationHistory history s) :
+    ∃ fn, FinishedAt code ⟨owner.lane, ticket⟩ (.site (.onceLockGetOrInit k l) (c, fn)) val history := by
+  have frames := prev.frames owner.lane
+  have one := step.current
+  change BracketStep code owner _ _ (some (.onceLockInit ticket k l c val)) _ _ at one
+  generalize s.stack owner.lane = stack at one frames
+  generalize t.nextTicket = next at one
+  generalize t.stack owner.lane = after at one
+  cases one with
+  | onceLockInit done_ =>
+    cases frames with
+    | cons _ _ suspended _ => exact ⟨_, finish_saved suspended done_⟩
+
 private theorem finishReturnSite {A p} {code : CodeTable A} {history : List (Label A p)}
     {owner : Activation p} {t : ResourceId p .invocation} {k args value child}
     (ordered : owner.ticket.serial < t.serial)
@@ -259,7 +323,9 @@ private theorem finishReturnSite {A p} {code : CodeTable A} {history : List (Lab
 theorem ActivationStep.finished_site {A p} {code : CodeTable A}
     {history} {s t : Activations code p} {owner : Activation p} {k args value ticket}
     (step : ActivationStep s ⟨owner, .returnSite ⟨k, args, value, ticket⟩⟩ t)
-    (prev : ActivationHistory history s) :
+    (prev : ActivationHistory history s)
+    (notInit : isOnceLockGetOrInit k = false)
+    (notCatchErr : isCatchErr ⟨k, args, value, ticket⟩ = false) :
     FinishedAt code ⟨owner.lane, ⟨ticket⟩⟩ (.site k args) value
       (history ++ [⟨owner, .returnSite ⟨k, args, value, ticket⟩⟩]) := by
   have frames := prev.frames owner.lane
@@ -269,11 +335,15 @@ theorem ActivationStep.finished_site {A p} {code : CodeTable A}
   generalize t.nextTicket = next at one
   generalize t.stack owner.lane = after at one
   cases one with
-  | returnSite done_ _ =>
+  | returnSite _ _ done_ _ =>
     cases frames with
     | cons _ _ suspended parents =>
       cases parents with
       | cons _ parentIssued _ _ => exact finishReturnSite parentIssued suspended done_
+  | returnCatchErr catchErr _ =>
+    rw [catchErr] at notCatchErr; cases notCatchErr
+  | returnOnceLockGetOrInit _ _ =>
+    simp [isOnceLockGetOrInit] at notInit
 
 /-- A public return in the replay recovers its completed body on this activation's
 projection of the preceding process log, even when other lanes interleave. -/
@@ -286,6 +356,17 @@ theorem BoundaryReplay.finished_abi {A p} {code : CodeTable A} {ops : PublicOps 
   have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
   exact step.stack.finished_abi (by simpa using front.activations.history start)
 
+/-- A worker completion in the replay recovers its completed worker body on this
+worker activation's projection of the preceding process log. -/
+theorem BoundaryReplay.finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t before later} {owner : Activation p} {h cap val keep}
+    (run : BoundaryReplay ops atom [] s (before ++ ⟨owner, .leaveWork h cap val keep⟩ :: later) t)
+    (initial : s.activations = Activations.empty code) :
+    FinishedAt code owner (.work cap) (val, keep) before := by
+  obtain ⟨_, _, front, step, _⟩ := run.stepAt
+  have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
+  exact step.stack.finished_work (by simpa using front.activations.history start)
+
 private theorem ActivationStep.enter_fresh {A p} {code : CodeTable A} {s t : Activations code p}
     {owner : Activation p} {c args}
     (step : ActivationStep s ⟨owner, .enterABI c args⟩ t) : owner.ticket.serial = s.nextTicket := by
@@ -296,6 +377,17 @@ private theorem ActivationStep.enter_fresh {A p} {code : CodeTable A} {s t : Act
   generalize t.stack owner.lane = after at one
   cases one with
   | enter fresh => exact fresh
+
+private theorem ActivationStep.enterWork_fresh {A p} {code : CodeTable A} {s t : Activations code p}
+    {owner : Activation p} {h cap}
+    (step : ActivationStep s ⟨owner, .enterWork h cap⟩ t) : owner.ticket.serial = s.nextTicket := by
+  have one := step.current
+  change BracketStep code owner _ _ (some (.enterWork h cap)) _ _ at one
+  generalize s.stack owner.lane = stack at one
+  generalize t.nextTicket = next at one
+  generalize t.stack owner.lane = after at one
+  cases one with
+  | enterWork fresh => exact fresh
 
 /-- The matching public entry starts a fresh ticket. The only binds needed at its exit
 therefore come from the slice between the two labels. -/
@@ -316,5 +408,69 @@ theorem BoundaryReplay.finished_between {A p} {code : CodeTable A} {ops : Public
   simp only [Entry.events, Entry.resourceLeaf, Bool.false_eq_true, ite_false] at done_ ⊢
   rw [bindEvents_append, empty, List.nil_append] at done_
   simpa [bindEvents, List.filterMap_cons] using done_
+
+/-- The matching worker entry starts a fresh ticket; its completed body therefore reads only
+the binds in the slice between `enterWork` and `leaveWork`. -/
+theorem BoundaryReplay.finished_work_between {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t prior inner later} {owner : Activation p} {h cap val keep}
+    (run : BoundaryReplay ops atom [] s
+      (prior ++ ⟨owner, .enterWork h cap⟩ :: (inner ++ ⟨owner, .leaveWork h cap val keep⟩ :: later)) t)
+    (initial : s.activations = Activations.empty code) :
+    FinishedAt code owner (.work cap) (val, keep) inner := by
+  obtain ⟨_, _, front, enterStep, _⟩ := run.stepAt
+  have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
+  have entered := front.activations.history start
+  have empty : bindEvents owner prior = [] := by
+    simpa [Entry.events, Entry.resourceLeaf] using
+      entered.fresh owner (.work cap) enterStep.stack.enterWork_fresh.ge
+  have done_ := BoundaryReplay.finished_work (before := prior ++ ⟨owner, .enterWork h cap⟩ :: inner)
+    (by simpa only [List.append_assoc, List.cons_append] using run) initial
+  unfold FinishedAt at done_ ⊢
+  simp only [Entry.events, Entry.resourceLeaf, Bool.false_eq_true, ite_false] at done_ ⊢
+  rw [bindEvents_append, empty, List.nil_append] at done_
+  simpa [bindEvents, List.filterMap_cons] using done_
+
+
+/-- Any `wait_parse_Input_join_abandoned_loop` returning `.Ok val` on handle `h` in a replay
+starting from empty activations and empty `WorkState` is backed by a completed worker activation
+`.work cap` in the prefix. -/
+theorem BoundaryReplay.wait_join_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t before later} {owner : Activation p}
+    {h : parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
+    (run : BoundaryReplay ops atom [] s
+      (before ++ ⟨owner, .returnSite
+        ⟨.wait_parse_Input_join_abandoned_loop, h, .Ok val, ticket⟩⟩ :: later) t)
+    (initAct : s.activations = Activations.empty code)
+    (initWork : s.cells.work = WorkState.empty) :
+    ∃ (cap : WorkerClosure) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
+      pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
+  obtain ⟨_, _, front, step, _⟩ := run.stepAt
+  obtain ⟨cap, _, hwork⟩ := step.cells.wait_join_ok
+  obtain ⟨pre, post, worker, keep, hbef, _⟩ :=
+    front.cells.work_done_has_leave initWork hwork
+  have hfin := BoundaryReplay.finished_work (before := pre) (later := post)
+    (hbef ▸ front) initAct
+  exact ⟨cap, worker, keep, pre, ⟨⟨worker, .leaveWork h cap val keep⟩ :: post, hbef.symm⟩, hfin⟩
+
+/-- Any `wait_parse_Input_settle_batch_loop` returning `.Ok val` on handle `h` in a replay
+starting from empty activations and empty `WorkState` is backed by a completed worker activation
+`.work cap` in the prefix. -/
+theorem BoundaryReplay.wait_settle_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t before later} {owner : Activation p}
+    {h : parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
+    (run : BoundaryReplay ops atom [] s
+      (before ++ ⟨owner, .returnSite
+        ⟨.wait_parse_Input_settle_batch_loop, h, .Ok val, ticket⟩⟩ :: later) t)
+    (initAct : s.activations = Activations.empty code)
+    (initWork : s.cells.work = WorkState.empty) :
+    ∃ (cap : WorkerClosure) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
+      pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
+  obtain ⟨_, _, front, step, _⟩ := run.stepAt
+  obtain ⟨cap, _, hwork⟩ := step.cells.wait_settle_ok
+  obtain ⟨pre, post, worker, keep, hbef, _⟩ :=
+    front.cells.work_done_has_leave initWork hwork
+  have hfin := BoundaryReplay.finished_work (before := pre) (later := post)
+    (hbef ▸ front) initAct
+  exact ⟨cap, worker, keep, pre, ⟨⟨worker, .leaveWork h cap val keep⟩ :: post, hbef.symm⟩, hfin⟩
 
 end Leap.Host.Occurrence

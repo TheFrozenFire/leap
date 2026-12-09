@@ -463,7 +463,7 @@ private theorem evalAppNeutralPre_push {W G G1 Δ} {en self1 : nbe.Engine}
 private theorem evalAppNeutralPost_step {W G G1 Δ} {en self1 en' : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i i2 : Usize} {i3 : U32}
     {σ : CEnv} {ch : CHead} {base preVals : List CVal} {aVal : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hrep : EnvRep (EngineRd en) env1 σ)
     (hallow : (G.handles.env env1).Allows Δ)
     (hi2Val : i2.val + 1 = i.val)
@@ -501,16 +501,16 @@ private theorem eval_app_inner0_generic {W : World} {fs : Proof.Core.Functions}
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i : Usize}
     {hd : nbe.Head} {vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     {rec : nbe.Engine → Usize → smallvec.SmallVec (Array nbe.V 16#usize) nbe.V →
-      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)}
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)}
     (hrec : ∀ {G1 en1 i1 vals1 preVals1},
       EvalAppNeutralPre W G1 Δ en1 env1 e args i1 hd 0#u32 σ ch base bvs vals1.data.val preVals1 →
       rec en1 i1 vals1 = ok (r, en') →
       EvalAppNeutralPost W G1 Δ en1 en' env1 e args i1 σ ch base preVals1 r)
     (hpre : EvalAppNeutralPre W G Δ en env1 e args i hd 0#u32 σ ch base bvs vals.data.val preVals)
     (h : (do
-      let s4 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      let s4 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
           (nbe.Engine × Usize × smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) ←
         if i > 0#usize
         then
@@ -573,9 +573,9 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i : Usize}
     {h1 : nbe.Head} {sp1 : U32} {vals : Array nbe.V 16#usize} {k : Usize}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     {rec : nbe.Engine → Usize → Array nbe.V 16#usize → Usize →
-      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)}
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)}
     (hrec : ∀ {G1 en1 i1 vals1 k1 preVals1},
       k1.val + i1.val ≤ 16 →
       EvalAppNeutralPre W G1 Δ en1 env1 e args i1 h1 sp1 σ ch base bvs (vals1.val.take k1.val) preVals1 →
@@ -584,7 +584,7 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
     (hki : k.val + i.val ≤ 16)
     (hpre : EvalAppNeutralPre W G Δ en env1 e args i h1 sp1 σ ch base bvs (vals.val.take k.val) preVals)
     (h : (do
-      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
           (nbe.Engine × Usize × Array nbe.V 16#usize × Usize) ←
         if i > 0#usize
         then
@@ -652,16 +652,16 @@ private theorem eval_app_inner2_generic {W : World} {fs : Proof.Core.Functions}
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i : Usize}
     {h1 : nbe.Head} {sp1 : U32} {vals : alloc.vec.Vec nbe.V}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     {rec : nbe.Engine → Usize → alloc.vec.Vec nbe.V →
-      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)}
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)}
     (hrec : ∀ {G1 en1 i1 vals1 preVals1},
       EvalAppNeutralPre W G1 Δ en1 env1 e args i1 h1 sp1 σ ch base bvs vals1.val preVals1 →
       rec en1 i1 vals1 = ok (r, en') →
       EvalAppNeutralPost W G1 Δ en1 en' env1 e args i1 σ ch base preVals1 r)
     (hpre : EvalAppNeutralPre W G Δ en env1 e args i h1 sp1 σ ch base bvs vals.val preVals)
     (h : (do
-      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
           (nbe.Engine × Usize × alloc.vec.Vec nbe.V) ←
         if i > 0#usize
         then
@@ -895,14 +895,14 @@ theorem eval_app_loop6_step {W : World} {fs : Proof.Core.Functions}
 
 private def EvalAppOutOk (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
     (env1 : nbe.EnvId) (e : U32) (args : Slice U32) (i : Usize) (σ : CEnv) (vf : CVal) :
-    _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine) → Prop
+    _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine) → Prop
   | .inl (r, en') => ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf r
   | .inr (fOut, en') => ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf (.Ok fOut)
 
 private theorem eval_app_loop_inner1_finish {W G Δ} {en e2 : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {f : nbe.V} {i : Usize}
     {hd : nbe.Head} {sp : U32} {σ : CEnv} {ch : CHead} {base : List CVal}
-    {r0 : core.result.Result nbe.V nbe.Failure}
+    {r0 : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
@@ -945,7 +945,7 @@ private theorem eval_app_loop_inner1_finish {W G Δ} {en e2 : nbe.Engine}
 private theorem eval_app_loop_inner2_finish {W G Δ} {en e2 : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {f : nbe.V} {i : Usize}
     {hd : nbe.Head} {sp : U32} {σ : CEnv} {ch : CHead} {base : List CVal}
-    {r0 : core.result.Result nbe.V nbe.Failure}
+    {r0 : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
@@ -986,7 +986,7 @@ private theorem eval_app_loop_succ_none_finish {W G G1 Δ} {en self1 e2 : nbe.En
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {f : nbe.V} {i i1 : Usize} {i2 : U32}
     {n : U32} {lvls : nbe.List} {us : List Lvl} {σ : CEnv} {val : nbe.V} {aVal : CVal}
     {v2 : nbe.View} {i3 : Usize} {vals0 vals1 : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
-    {r1 : core.result.Result nbe.V nbe.Failure}
+    {r1 : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hsv : (EngineRd en).slotVal f = some (.Neutral (.Const n lvls .Constructor) 0#u32))
@@ -1061,7 +1061,7 @@ private theorem eval_app_loop_succ_some_finish {W G G1 Δ} {en self1 self2 : nbe
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i i1 : Usize} {i2 : U32}
     {n : U32} (us : List Lvl) {σ : CEnv} {val f1 : nbe.V} {aVal : CVal}
     {v2 : nbe.View} {num bu n1 : num_bigint.biguint.BigUint}
-    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)}
     (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hfreeArgs : ∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e)
@@ -1244,7 +1244,7 @@ private theorem eval_app_loop_lam_ok {W : World} {fs : Proof.Core.Functions}
     {G G1 Δ} {en self1 self2 self3 self4 : nbe.Engine}
     {env1 lenv lenv1 lenv2 : nbe.EnvId} {e d body body1 : U32} {args : Slice U32}
     {f val val2 : nbe.V} {i i1 next : Usize} {i2 : U32} {σ σL : CEnv} {aVal : CVal}
-    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hsv : (EngineRd en).slotVal f = some (.Lam d lenv body))
@@ -1391,7 +1391,7 @@ private theorem eval_app_loop_other_ok {W : World} {fs : Proof.Core.Functions}
     {G G1 Δ} {en self1 self2 : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {args : Slice U32}
     {f val val1 : nbe.V} {i i1 : Usize} {i2 : U32} {σ : CEnv} {vf aVal : CVal}
-    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)}
     (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
     (hreadF : ReadsVal (EngineRd en) f vf) (hscF : ScopedBy σ.Below vf)
@@ -1688,7 +1688,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
 private theorem inner0_adapter {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {selfFn} (hself : EvalAppInner0Spec W selfFn) :
     EvalAppInner0Spec W (fun self env1 e head args f i h sp n l sp1 n1 a vals i1 e1 c s s1 e2 c1 s2 s3 e3 c2 => do
-      let s4 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × _) _ ←
+      let s4 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × _) _ ←
         if i > 0#usize
         then
           do
@@ -1740,7 +1740,7 @@ private theorem inner0_adapter {W : World} {fs : Proof.Core.Functions}
 private theorem inner1_adapter {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {selfFn} (hself : EvalAppInner1Spec W selfFn) :
     EvalAppInner1Spec W (fun self env1 e head args f i h sp h1 sp1 vals k i1 v e1 c s s1 e2 c1 => do
-      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × _) _ ←
+      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × _) _ ←
         if i > 0#usize
         then
           do
@@ -1794,7 +1794,7 @@ private theorem inner1_adapter {W : World} {fs : Proof.Core.Functions}
 private theorem inner2_adapter {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {selfFn} (hself : EvalAppInner2Spec W selfFn) :
     EvalAppInner2Spec W (fun self env1 e head args f i h sp h1 sp1 vals i1 e1 c s s1 e2 c1 => do
-      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × _) _ ←
+      let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × _) _ ←
         if i > 0#usize
         then
           do
@@ -2016,7 +2016,7 @@ theorem eval_app_loop13_loop2_step {W : World} {fs : Proof.Core.Functions} (hc :
 private theorem eval_app_general_branch {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {loopFn} (hloop : EvalAppLoopSpec W loopFn)
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e head : U32} {args : Slice U32}
-    {σ : CEnv} {r : core.result.Result nbe.V nbe.Failure}
+    {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
     (hallow : (G.handles.env env1).Allows Δ)
     (hpeel : PeelApps W e head args.val)

@@ -2,8 +2,9 @@ module
 
 public import LeapRefinement.Host.Runtime
 
-/-! The brackets of public calls and their directly reached instruction sites.
-Each instruction return resumes the exact parent continuation that opened it. -/
+/-! The brackets of public calls, worker pool invocations, and their directly reached
+instruction sites. Each instruction return resumes the exact parent continuation that
+opened it. -/
 
 @[expose] public section
 
@@ -34,15 +35,57 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
         (n+1) (Saved.start code ⟨owner.lane,t⟩ (some owner) (.site k a) ::
           ⟨owner, ancestor, e, .waiting g t.serial⟩ :: stack)
   | returnSite {n ancestor e f g t k a v child stack}
+      (notInit : isOnceLockGetOrInit k = false)
+      (notCatchErr : isCatchErr ⟨k, a, v, t.serial⟩ = false)
       (done_ : FinishedFrom (code (.site k a)).body child (returnInputs ⟨k,a,v,t.serial⟩) ((code (.site k a)).pack v))
       (resume : BodyPrefix (code e).body (.waiting f t.serial) [.leave ⟨k,a,v,t.serial⟩] g) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site k a, child⟩ ::
         ⟨owner, ancestor, e, .waiting f t.serial⟩ :: stack) (some (.returnSite ⟨k,a,v,t.serial⟩))
         n (⟨owner, ancestor, e, g⟩ :: stack)
+  | returnCatchErr {n ancestor e f g t k a v child stack}
+      (catchErr : isCatchErr ⟨k, a, v, t.serial⟩ = true)
+      (resume : BodyPrefix (code e).body (.waiting f t.serial) [.leave ⟨k,a,v,t.serial⟩] g) :
+      BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site k a, child⟩ ::
+        ⟨owner, ancestor, e, .waiting f t.serial⟩ :: stack) (some (.returnSite ⟨k,a,v,t.serial⟩))
+        n (⟨owner, ancestor, e, g⟩ :: stack)
+  | returnOnceLockGetOrInit {n ancestor e f g t k l c fn v child stack}
+      (settled : child = .running (code (.site (.onceLockGetOrInit k l) (c, fn))).body.entry ∨
+        ∃ v₁, FinishedFrom (code (.site (.onceLockGetOrInit k l) (c, fn))).body child []
+          ((code (.site (.onceLockGetOrInit k l) (c, fn))).pack v₁))
+      (resume : BodyPrefix (code e).body (.waiting f t.serial)
+        [.leave ⟨.onceLockGetOrInit k l, (c, fn), v, t.serial⟩] g) :
+      BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ ::
+        ⟨owner, ancestor, e, .waiting f t.serial⟩ :: stack)
+        (some (.returnSite ⟨.onceLockGetOrInit k l, (c, fn), v, t.serial⟩))
+        n (⟨owner, ancestor, e, g⟩ :: stack)
   | draw {n t a answer f g stack}
       (consume : BodyPrefix (code (.site DrawSite a)).body f (drawInputs t a answer) g) :
       BracketStep code owner n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, f⟩ :: stack)
         (some (.draw t a answer)) n (⟨⟨owner.lane,t⟩, some owner, .site DrawSite a, g⟩ :: stack)
+  | onceLockInit {n t k l c fn val child stack}
+      (done_ : FinishedFrom (code (.site (.onceLockGetOrInit k l) (c, fn))).body child []
+        ((code (.site (.onceLockGetOrInit k l) (c, fn))).pack val)) :
+      BracketStep code owner n
+        (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
+        (some (.onceLockInit t k l c val))
+        n (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
+  | registerWorkCursor {n t c h child stack} :
+      BracketStep code owner n
+        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_0 c, child⟩ :: stack)
+        (some (.registerWork h (.cursor c)))
+        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_0 c, child⟩ :: stack)
+  | registerWorkShared {n t c h child stack} :
+      BracketStep code owner n
+        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_1 c, child⟩ :: stack)
+        (some (.registerWork h (.shared c)))
+        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_1 c, child⟩ :: stack)
+  | enterWork {n h cap} (fresh : owner.ticket.serial = n) :
+      BracketStep code owner n [] (some (.enterWork h cap)) (n+1)
+        [Saved.start code owner none (.work cap)]
+  | leaveWork {n h cap val keep f}
+      (done_ : FinishedFrom (code (.work cap)).body f [] ((code (.work cap)).pack (val, keep))) :
+      BracketStep code owner n [⟨owner, none, .work cap, f⟩]
+        (some (.leaveWork h cap val keep)) n []
 
 theorem BracketStep.monotone {A p} {code : CodeTable A} {owner : Activation p}
     {n stack op next after} (step : BracketStep code owner n stack op next after) : n ≤ next := by

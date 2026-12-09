@@ -747,17 +747,19 @@ theorem declarationChecks_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
 
 /-- Cursor contract for `.catchWorker_parse_worker_entry_{0,1}` replies: every `.Ok` catch reply
 in `q` comes from an actual execution of `sharedWorkerCallback` / `cursorWorkerCallback` on an
-inner cursor satisfying `CursorContractsOK`. -/
+inner cursor satisfying `CursorContractsOK`. (`Host/Instructions.lean:25, 89-90` gives
+`arg : WorkerState R × Progress × Unit`; `Funs.lean:102860-102861` takes `Unit` first and
+`(ws, p)` second.) -/
 def WorkerCatchRepliesOK (q : Leap.Host.Cursor Leap.Host.Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
     | ⟨.catchWorker_parse_worker_entry_0, arg, (.Ok out, p'), _⟩ =>
         ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
-          (Leap.Host.Generated.sharedWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+          (Leap.Host.Generated.sharedWorkerCallback arg.2.2 (arg.1, arg.2.1)).implementation.core qInner =
             .ok ((out, p'), [])
     | ⟨.catchWorker_parse_worker_entry_1, arg, (.Ok out, p'), _⟩ =>
         ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
-          (Leap.Host.Generated.cursorWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+          (Leap.Host.Generated.cursorWorkerCallback arg.2.2 (arg.1, arg.2.1)).implementation.core qInner =
             .ok ((out, p'), [])
     | _ => True
 
@@ -867,14 +869,17 @@ theorem installCore_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhos
   sorry
 
 /-- Layered-side bridge from `Host.Generated.declareCore` on `.Inductive block` to the 11-function
-`save_decls` reply chain (`Inductive.declareReply`): under `InputUnpacked inp` (so mapped-page
-`Pages.get` / `OnceLock` / `Mutex` paths are dead), witnesses `reply` at the single environment
-where `save_decls` runs (and `deviceReply` elsewhere), avoiding any `ArcGetMutIsModel` premise. -/
+`save_decls` reply chain (`Inductive.declareReply`): under `Rep` (which carries `InputUnpacked`,
+`ViewsIdle` with `views.owners.base = none`, and `freshBase` with `scope.hints.packed = none`, so
+all mapped-page `Pages.get` / `OnceLock` / `Mutex` paths are dead), witnesses `reply` at the single
+environment where `save_decls` runs (and `deviceReply` elsewhere), avoiding any `ArcGetMutIsModel`
+premise. -/
 theorem declareCore_inductive_to_declareReply {inp inp' : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
-    (hunpacked : InputUnpacked inp)
+    (hrep : Rep inp k g ctr)
     (hcore : (Leap.Host.Generated.declareCore inp (.Inductive block)).core q = .ok ((r, inp'), rest))
     (hq : Leap.Host.Transfer.CursorContractsOK q) :
     ∃ reply : env.Environment → DeclMapReply,
