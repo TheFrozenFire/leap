@@ -16,9 +16,6 @@ struct Normalize<'a> {
     core: CoreArgs<'a>,
     component: Obj<Str>,
     beta: bool,
-    has_cancel_tk: bool,
-    max_hb: u64,
-    init_hb: u64,
     ptr_cache: FxHashMap<usize, Obj<lean::Expr>>,
     cache: FxHashMap<u32, smallvec::SmallVec<[(Obj<lean::Expr>, Obj<lean::Expr>); 1]>>,
 }
@@ -39,14 +36,8 @@ impl Normalize<'_> {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let check_slow = self.has_cancel_tk || (self.max_hb != 0 && {
-            let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
-            now.saturating_sub(self.init_hb) > self.max_hb
-        });
-        if check_slow {
-            if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
-                return Ok(Step::Error(err.rethrow()));
-            }
+        if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
+            return Ok(Step::Error(err.rethrow()));
         }
         macro_rules! visit {
             ($child:expr) => {
@@ -169,16 +160,10 @@ fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, c
         (Some(max), Some(depth)) => if max != 0 && depth <= max { max - depth } else { usize::MAX },
         _ => 0,
     };
-    let has_cancel_tk = cold.cancel_tk().get().is_some();
-    let max_hb = cold.max_heartbeats().to_machine::<u64>().unwrap_or(0);
-    let init_hb = cold.init_heartbeats().to_machine::<u64>().unwrap_or(u64::MAX);
     let mut n = Normalize {
         core,
         component: Obj::<Str>::string_of("transform"),
         beta: BETA,
-        has_cancel_tk,
-        max_hb,
-        init_hb,
         ptr_cache: FxHashMap::default(),
         cache: FxHashMap::default(),
     };

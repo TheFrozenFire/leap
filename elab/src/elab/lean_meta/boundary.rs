@@ -942,9 +942,17 @@ pub(super) fn check_system_of<C: Core>(
     }
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
-    if let Some(max) = limit.to_machine::<u64>() && max != 0 {
+    let max = match limit.small() {
+        Some(v) => v as u64,
+        None => limit.to_machine::<u64>().unwrap_or(0),
+    };
+    if max != 0 {
         let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
-        if now.saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max {
+        let init_val = match init.small() {
+            Some(v) => v as u64,
+            None => init.to_machine::<u64>().unwrap_or(u64::MAX),
+        };
+        if now.saturating_sub(init_val) > max {
             let label = match module {
                 Ok(s) => s.to_owned(),
                 Err(s) => Obj::<lean_rt::view::Str>::string_of(s),

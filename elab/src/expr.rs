@@ -737,6 +737,9 @@ struct FrontEntry {
 }
 
 const FRONT_MIN_BITS: u32 = 8;
+/// Front-cache generation sentinel for immutable base terms (`e.0 < base_len`), which never call
+/// `note_persisted_use` and stay valid across declaration rewinds.
+const BASE_GEN: u32 = u32::MAX;
 
 pub struct Exprs {
     base_nodes: std::sync::Arc<BaseNodes>,
@@ -1182,10 +1185,15 @@ impl Exprs {
     }
 
     #[inline(always)]
+    fn app_front_slot(&self, f: u32, a: u32) -> usize {
+        (((u64::from(f) | (u64::from(a) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u32 >> self.app_front_shift) as usize
+    }
+
+    #[inline(always)]
     fn clear_app_front(&mut self) {
         self.app_front_misses = 0;
         self.app_front_gen = self.app_front_gen.wrapping_add(1);
-        if self.app_front_gen == 0 {
+        if self.app_front_gen == 0 || self.app_front_gen == BASE_GEN {
             self.app_front.fill([[0; 4]; 2]);
             self.app_front_gen = 1;
         }
@@ -1201,29 +1209,30 @@ impl Exprs {
         self.app_front_gen = 1;
     }
 
-    /// Fast path for `E::App(f, a)` interning: computes `hash_app` once in registers and checks an inline
-    /// 2-way set-associative `[f, a, result, gen]` cache with zero `StoredNode` slab reads on hit.
+    /// Fast path for `E::App(f, a)` interning: uses a 1-multiply index into the inline 2-way set-associative
+    /// `[f, a, result, gen]` cache with zero `StoredNode` reads on hit, computing `hash_app` only on miss.
     #[inline]
     fn intern_app_fast(&mut self, lv: &LevelStore, f: Expr, a: Expr) -> Expr {
-        let h = hash_app(f.0, a.0);
-        let slot = (h >> self.app_front_shift) as usize;
+        let slot = self.app_front_slot(f.0, a.0);
         let [w0, w1] = self.app_front[slot];
         let g = self.app_front_gen;
-        if w0[3] == g && w0[0] == f.0 && w0[1] == a.0 {
+        if (w0[3] == g || w0[3] == BASE_GEN) && w0[0] == f.0 && w0[1] == a.0 {
             return Expr(w0[2]);
         }
-        if w1[3] == g && w1[0] == f.0 && w1[1] == a.0 {
+        if (w1[3] == g || w1[3] == BASE_GEN) && w1[0] == f.0 && w1[1] == a.0 {
             return Expr(w1[2]);
         }
+        let h = hash_app(f.0, a.0);
         let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
         self.app_front_misses += 1;
         if self.app_front_misses > self.app_front.len() * 2 && self.app_front.len() < (1 << 14) {
             self.grow_app_front();
         }
-        let slot = (h >> self.app_front_shift) as usize;
+        let slot = self.app_front_slot(f.0, a.0);
         let b = &mut self.app_front[slot];
         b[1] = b[0];
-        b[0] = [f.0, a.0, e.0, self.app_front_gen];
+        let entry_gen = if e.0 < self.base_len { BASE_GEN } else { self.app_front_gen };
+        b[0] = [f.0, a.0, e.0, entry_gen];
         e
     }
 
@@ -1276,7 +1285,7 @@ impl Exprs {
         // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
         // and decoding an imported constant does not fill it), so a persisted term found there is the declaration's
         // already (`note_persisted_use`).
-        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == d {
+        if (entry.epoch == self.front_gen || entry.epoch == BASE_GEN) && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == d {
             return Expr(entry.res);
         }
         let n = Node { tag: tag_a as u32, a: (tag_a >> 32) as u32, b: b_c as u32, c: (b_c >> 32) as u32, d };
@@ -1285,7 +1294,8 @@ impl Exprs {
         if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
             self.grow_front();
         }
-        self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d, res: e.0, epoch: self.front_gen, _pad: 0 };
+        let epoch = if e.0 < self.base_len { BASE_GEN } else { self.front_gen };
+        self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d, res: e.0, epoch, _pad: 0 };
         e
     }
 
@@ -1325,7 +1335,7 @@ impl Exprs {
     fn clear_front(&mut self) {
         self.front_misses = 0;
         self.front_gen = self.front_gen.wrapping_add(1);
-        if self.front_gen == 0 {
+        if self.front_gen == 0 || self.front_gen == BASE_GEN {
             self.front.fill(FrontEntry::default());
             self.front_gen = 1;
         }
@@ -1454,7 +1464,7 @@ impl Exprs {
                 }
                 let (f, a) = (Expr(n.a), Expr(n.b));
                 let (x, y) = (self.properties(f), self.properties(a));
-                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let properties = (x.0 & !0xff).max(y.0 & !0xff) | ((x.0 | y.0) & 0xff);
                 let (head, k) = self.app_head(f);
                 let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
                 let idx = self.nodes.len() as u32;
@@ -1584,7 +1594,8 @@ impl Exprs {
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
         if n.tag == T_APP {
-            let b = &mut self.app_front[(h >> self.app_front_shift) as usize];
+            let slot = self.app_front_slot(n.a, n.b);
+            let b = &mut self.app_front[slot];
             if b[0][0] == n.a && b[0][1] == n.b { b[0][3] = 0; }
             if b[1][0] == n.a && b[1][1] == n.b { b[1][3] = 0; }
         } else {
