@@ -2935,7 +2935,7 @@ fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
         let raw = c.0;
         check_live(raw, "release of a field");
         watch(raw, "release as a field");
-        if !is_scalar(raw) && !raw.is_null() && let Some(h) = c.header() && release_ref(h) {
+        if let Some(h) = c.header() && release_ref(h) {
             on_dead(raw);
         }
     }
@@ -2953,11 +2953,9 @@ unsafe fn destroy(mut o: O) {
             std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
         };
     }
-    // Constructors, strings, scalar arrays, closures, and small arrays have no finalizer: drain them on a fixed
-    // stack worklist without touching TLS `RELEASES` unless the stack fills or an object with a finalizer/cell
-    // protocol is reached.
-    let mut stack = [std::ptr::null_mut::<Header>(); 64];
-    let mut top = 0usize;
+    // Constructors, strings, scalar arrays, closures, and arrays have no finalizer: drain them on an uninitialized
+    // inline worklist without touching TLS `RELEASES` unless an object with a finalizer/cell protocol is reached.
+    let mut stack: smallvec::SmallVec<[O; 64]> = smallvec::SmallVec::new();
     loop {
         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
         let Some(h) = r.header() else { break };
@@ -2965,27 +2963,24 @@ unsafe fn destroy(mut o: O) {
         let size = h.cs_sz as usize;
         let mut next: O = std::ptr::null_mut();
         let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
-            if top + fields.len() <= stack.len() + 1 {
-                release_ctor_children(fields, |c| {
-                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
-                });
-                Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
-            } else {
-                None
-            }
+            release_ctor_children(fields, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
         } else if tag == STRING || tag == SCALAR_ARRAY {
             Some(r.cell_size())
-        } else if tag == ARRAY || tag == CLOSURE {
-            if let GraphNode::Compound(elems) = r.graph_node()
-                && top + elems.len() <= stack.len() + 1
-            {
-                release_ctor_children(elems, |c| {
-                    if next.is_null() { next = c; } else { stack[top] = c; top += 1; }
-                });
-                Some(r.cell_size())
-            } else {
-                None
-            }
+        } else if tag == ARRAY {
+            let elems = r.array_parts().expect("array").1;
+            release_ctor_children(elems, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(r.cell_size())
+        } else if tag == CLOSURE {
+            let elems = r.closure_parts().expect("closure").1;
+            release_ctor_children(elems, |c| {
+                if next.is_null() { next = c; } else { stack.push(c); }
+            });
+            Some(r.cell_size())
         } else {
             None
         };
@@ -2996,9 +2991,8 @@ unsafe fn destroy(mut o: O) {
                 o = next;
                 continue;
             }
-            if top > 0 {
-                top -= 1;
-                o = stack[top];
+            if let Some(prev) = stack.pop() {
+                o = prev;
                 continue;
             }
             return;
@@ -3010,8 +3004,8 @@ unsafe fn destroy(mut o: O) {
         // SAFETY: `RELEASES` is thread-local; no Rust reference into `RELEASES` is held across `free_cell(o)`
         // (which may run an external finalizer that reenters `destroy`).
         unsafe {
-            if top > 0 {
-                (*releases).pending.extend_from_slice(&stack[..top]);
+            if !stack.is_empty() {
+                (*releases).pending.extend_from_slice(&stack);
             }
             if (*releases).draining {
                 (*releases).pending.push(o);
