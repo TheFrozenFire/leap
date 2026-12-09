@@ -4230,6 +4230,12 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<State> {
     Some(o)
 }
 
+/// Whether `env` has constants added to `asyncConstsMap` directly by Lean (e.g. `addConstAsync`).
+#[inline]
+fn has_lean_async(env: Env<'_>) -> bool {
+    env.full() && !async_consts::reports_no_states(env)
+}
+
 /// The constant `name` of `env` (both borrowed), an `Option ConstantInfo`.
 fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<Obj> {
     find_form(rt, env, name, Form::Info)
@@ -4238,10 +4244,10 @@ lean_rt::prim! {
     /// `Environment.find? (env) (n) (skipRealize)`.
     fn find[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
         let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env.borrow(), c)) {
-            Some(checked) => checked,
-            None => {
+            Some(checked) if !has_lean_async(checked) => checked,
+            _ => {
                 let checked = Env::of(env.borrow())?;
-                if !checked.engine() {
+                if !checked.engine() || has_lean_async(checked) {
                     return rt.fallback_fn((env, name, skip_realize));
                 }
                 checked
@@ -4291,7 +4297,7 @@ pub(super) fn find_const_val_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: 
 lean_rt::prim! {
     fn find_const_val[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        if !checked_env.engine() {
+        if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
         find_const_val_in(rt, checked_env, name.borrow())
@@ -4300,7 +4306,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     fn find_task[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        if !checked_env.engine() {
+        if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
@@ -4312,7 +4318,7 @@ lean_rt::prim! {
     /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
     fn find_async[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        if !checked_env.engine() {
+        if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
         find_form(rt, checked_env, name.borrow(), Form::Async)
@@ -4472,7 +4478,7 @@ lean_rt::prim! {
     /// `containsOnBranch (env) (n)`.
     fn is_imported[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
         let checked_env = Env::of(env)?;
-        if !checked_env.engine() {
+        if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name));
         }
         realize::with_environment(rt, checked_env, |rt| Ok(contains_in(rt, checked_env, name)? as u8))
@@ -4496,6 +4502,7 @@ lean_rt::prim! {
         let skip = skip_realize & 1 != 0;
         if let Some(checked) = &rt.host.exts.checked_env
             && checked.object.ref_handle().same(env_ref)
+            && !has_lean_async(Env::of_checked(env_ref, checked).expect("checked environment"))
         {
             if !checked.exporting
                 && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
@@ -4509,7 +4516,7 @@ lean_rt::prim! {
             return Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))? as u8);
         }
         let checked = Env::of(env_ref)?;
-        if !checked.engine() {
+        if !checked.engine() || has_lean_async(checked) {
             return rt.fallback_fn((env, name, skip_realize));
         }
         Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))? as u8)
