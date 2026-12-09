@@ -137,7 +137,7 @@ structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wher
 
 /-! ### In-memory arena WF, prefix-to-cell bridge, and bound monotonicity -/
 
-private theorem arenaCell_some_of_lt_ph {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+private theorem arenaCell_some_of_lt_ph {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
   rw [arenaCell_eq_append hw]
   have hlt : i < (a.base.values.val ++ a.tail.val).length := by
@@ -145,7 +145,7 @@ private theorem arenaCell_some_of_lt_ph {α : Type} [ArenaRecord α] {a : verifi
     simpa [List.length_append] using hi
   exact ⟨_, List.getElem?_eq_getElem hlt⟩
 
-private theorem arenaExtends_of_prefix_ph {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem arenaExtends_of_prefix_ph {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
     (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
     ArenaExtends a b := by
@@ -446,7 +446,7 @@ theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opti
 section Frames
 open Leap.Refinement.Fixpoint
 
-private theorem prefix_of_extends_ph {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem prefix_of_extends_ph {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (h : ArenaExtends a b) :
     a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val := by
   rw [List.prefix_iff_eq_take]
@@ -589,7 +589,7 @@ theorem ArenaSame.of_eq {α : Type} {a b : verified_arena.Arena α} (h : b = a) 
 theorem ArenaSame.symm {α : Type} {a b : verified_arena.Arena α} (h : ArenaSame a b) : ArenaSame b a :=
   ⟨h.base.symm, h.tail.symm⟩
 
-theorem ArenaSame.cell {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaSame a b) :
+theorem ArenaSame.cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaSame a b) :
     arenaCell b = arenaCell a := by
   obtain ⟨hb, ht⟩ := h
   cases a; cases b

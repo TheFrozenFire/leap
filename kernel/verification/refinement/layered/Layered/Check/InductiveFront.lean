@@ -350,7 +350,7 @@ theorem inductive_generate_inner_of_front
   simp only [vec_deref_val] at hi0R hMivLen hRuleIn hDeclOut hMinC hMC hgI8
   simp only [vec_deref_val] at hall1 hCleanRaw1 hCtorsFilt hds1 hils1 hcerts3 hb5 htys7 hcls7 hcrs7
   simp only [vec_deref_val] at hlen7 hkEq hRowO hkeepO hEO hDeclRec hDeclNames hrlen
-  have hEqDeref : ∀ {α : Type} [ArenaRecord α] (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
+  have hEqDeref : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
     fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
   -- the name-free formers
   have hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →

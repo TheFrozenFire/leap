@@ -747,7 +747,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (s : S) (o o' : O) (f : F) (r : R),
         parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
         inst.call_once f (s, o) = Result.ok (r, o'))
-      (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+      (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
         (back : Option (storage.Base α) → storage.Base α),
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -2134,7 +2134,7 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -3244,7 +3244,7 @@ theorem m1_chain_new_level_node_declare_flush
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))

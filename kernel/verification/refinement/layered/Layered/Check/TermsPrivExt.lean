@@ -161,7 +161,7 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
   unfold term.Terms.succ term.Universes.succ at h
   exact terms_level_priv_ext hExt h
 
-theorem ArenaGrowth.cells {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
   sorry
 

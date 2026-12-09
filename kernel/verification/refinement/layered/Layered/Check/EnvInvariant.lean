@@ -122,11 +122,11 @@ def KnownOK (ev : env.Environment) (ctx : synthetic.Context) (known : nbe.Known)
   ∀ slot text, (slot, text) ∈ knownSlots known → synthetic.resolve ev ctx text = Result.ok slot
 
 /-- Every index read of `a` answers the same in `b`. -/
-def IndexExtends {α : Type} [ArenaRecord α] (a b : verified_arena.Arena α) : Prop :=
+def IndexExtends {α : Type} [Leap.EndStatement.ArenaRecord α] (a b : verified_arena.Arena α) : Prop :=
   ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x →
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = Result.ok x
 
-theorem IndexExtends.refl {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : IndexExtends a a :=
+theorem IndexExtends.refl {α : Type} [Leap.EndStatement.ArenaRecord α] (a : verified_arena.Arena α) : IndexExtends a a :=
   fun _ _ h => h
 
 /-- The name-map lookup of a live context (`synthetic.rs:96-104`). -/

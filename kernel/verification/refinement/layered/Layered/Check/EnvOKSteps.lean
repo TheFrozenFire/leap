@@ -264,7 +264,7 @@ theorem resolve_keep {ev ev' : env.Environment} (hget : ∀ q a, nameGet ev q = 
     cases Result.ok_injective h
     rw [hget _ _ ho, bind_ok]
 
-theorem arenaExtends_of_cells {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hc : ∀ k, arenaCell b k = arenaCell a k) :
+theorem arenaExtends_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hc : ∀ k, arenaCell b k = arenaCell a k) :
     ArenaExtends a b := fun i _ h => (hc i).trans h
 
 end Layered.Check

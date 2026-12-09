@@ -683,7 +683,7 @@ theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
 
 /-- Structural base-arena equality between a sealed `storage.Base T` and an active
 `verified_arena.Arena T` (`snapshot/thaw.rs`). -/
-def BaseMatchesArena {T : Type} [ArenaRecord T] (inst : storage.PageRecord T)
+def BaseMatchesArena {T : Type} [Leap.EndStatement.ArenaRecord T] (inst : storage.PageRecord T)
     (b : storage.Base T) (a : verified_arena.Arena T) : Prop :=
   FlatBaseOK inst b ∧
   b.len.val = arenaLen a ∧

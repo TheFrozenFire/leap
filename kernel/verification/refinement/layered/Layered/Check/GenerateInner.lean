@@ -511,7 +511,7 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
 
 #print axioms declare_constructors_ok
 
-theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
+theorem try_get_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
     (h : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x)) : arenaCell a i.val = some x := by
   unfold arenaCell
   split

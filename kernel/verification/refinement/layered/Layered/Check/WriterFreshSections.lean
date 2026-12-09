@@ -812,7 +812,7 @@ def WriteHintsFreshSpec : Prop :=
 
 /-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs (0 sorry) -/
 
-theorem arena_cells_of_uncached {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+theorem arena_cells_of_uncached {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}
     (hu : ArenaUncachedMatches a) {i : Nat} (hi : i < arenaLen a) :
     ∃ x, arenaCell a i = some x :=
   let ⟨v, hv, _⟩ := hu i hi; ⟨v, hv⟩

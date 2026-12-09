@@ -2328,7 +2328,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
       fun snaps hj => hjR snaps (by rw [s13]; exact hjS snaps hj),
       (fun _ _ => ⟨s11, s12⟩), fun hc => by cases hc⟩
 
-private theorem arenaExtends_of_prefix {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+private theorem arenaExtends_of_prefix {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
     (hp : arenaVals a <+: arenaVals b) : ArenaExtends a b := by
   intro k v hv

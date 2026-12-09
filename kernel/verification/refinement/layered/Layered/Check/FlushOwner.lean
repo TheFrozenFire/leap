@@ -44,7 +44,7 @@ theorem FlushOwnerFrame.trans {a b c rows ownerCtx}
 
 theorem FlushOwnerFrame.reader {a b rows ownerCtx} (frame : FlushOwnerFrame a b rows ownerCtx) {ctx}
     (start : EnvOK a.t a.env ctx rows) (levels : LevelArenaWF a.t.u.levels) : EnvOK b.t b.env ctx rows := by
-  have length {α : Type} [ArenaRecord α] {x y : verified_arena.Arena α} (wx : InMemoryArenaWF x) (wy : InMemoryArenaWF y)
+  have length {α : Type} [Leap.EndStatement.ArenaRecord α] {x y : verified_arena.Arena α} (wx : InMemoryArenaWF x) (wy : InMemoryArenaWF y)
       (cells : ∀ k, arenaCell y k = arenaCell x k) : arenaLen y = arenaLen x :=
     Nat.le_antisymm (arenaLen_le_of_extends wy wx (arenaExtends_of_cells (fun k => (cells k).symm)))
       (arenaLen_le_of_extends wx wy (arenaExtends_of_cells cells))

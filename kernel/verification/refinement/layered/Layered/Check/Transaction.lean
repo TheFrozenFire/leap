@@ -310,7 +310,7 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
 
 #print axioms terms_rewind_restores
 
-theorem arenaVals_eq_of_cells {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arenaVals_eq_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hc : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
   List.ext_getElem? fun k => by rw [← arenaCell_eq_vals hwb, ← arenaCell_eq_vals hwa, hc]
 
@@ -748,7 +748,7 @@ theorem arena_index_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InM
   simp only [arenaVals] at hv
   rw [hv]
 
-theorem arenaCell_agree {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arenaCell_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
   funext fun k => by rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
 

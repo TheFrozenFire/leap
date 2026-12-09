@@ -334,7 +334,7 @@ theorem levelInst_closed {A : verified_arena.Arena level_ast.Univ} (hw : LevelAr
     obtain ⟨r', hr', he⟩ := rawUnivDenotes_closed (qs := qs) (hqs := hqs) (σ := σ) hr hc
     exact ⟨r', hr', he.symm⟩⟩
 
-theorem arenaLen_le_of_extends {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
+theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
     (hb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
   sorry
 

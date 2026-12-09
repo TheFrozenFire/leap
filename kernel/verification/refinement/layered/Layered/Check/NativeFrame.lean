@@ -11,7 +11,7 @@ open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
-theorem arena_cell_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
+theorem arena_cell_try_get {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
     arenaCell a i.val = some x ↔ verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) := by
   have hEq : ∀ hle, Usize.ofNatCore i.val hle = i := fun _ => UScalar.eq_of_val_eq rfl
   constructor
@@ -40,7 +40,7 @@ theorem arena_cell_try_get {α : Type} [ArenaRecord α] {a : verified_arena.Aren
       exact absurd (by scalar_tac) hgt
 
 /-- An arena read answers exactly the arena's cell, whatever the arena's shape. -/
-theorem index_cell_iff {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
+theorem index_cell_iff {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α} :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x ↔ arenaCell a i.val = some x := by
   rw [arena_cell_try_get]
   unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
@@ -57,12 +57,12 @@ theorem index_cell_iff {α : Type} [ArenaRecord α] {a : verified_arena.Arena α
     rw [h, bind_ok]
     rfl
 
-theorem index_ext {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} {i : Usize} {x : α} (hx : ArenaExtends a b)
+theorem index_ext {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} {i : Usize} {x : α} (hx : ArenaExtends a b)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = Result.ok x :=
   index_cell_iff.mpr (hx _ _ (index_cell_iff.mp h))
 
-theorem IndexExtends.of_extends {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (hx : ArenaExtends a b) :
+theorem IndexExtends.of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hx : ArenaExtends a b) :
     IndexExtends a b := fun _ _ h => index_ext hx h
 
 end Layered.Check
