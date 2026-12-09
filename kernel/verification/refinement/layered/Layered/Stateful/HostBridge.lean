@@ -1159,18 +1159,6 @@ theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Opti
     | proj h' hs => cases nd_eq h h'; exact ihs hs
     | _ => exact absurd (nd_eq h ‹_›) (by simp)
 
-/-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes` for a
-level whose parameters are among `psN`. -/
-theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
-    {decodeName : U32 → Option Model.Name}
-    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
-    {l : U32} {u : Model.ULevel} {lv : Level psH.length}
-    (hinj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
-    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    (hl : PhysLevelTree srcLevels decodeName l u) (hu : u.ParamsIn psN) :
-    UnivDenotes srcLevels psH hndH l lv ↔
-      Model.LvlDenotes psN u (hps.length_eq ▸ lv) := by
-  sorry
 
 theorem forall₂_getElem {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 →
@@ -1246,6 +1234,76 @@ theorem physLevel_ulevel_denotes {srcLevels : Nat → Option level_ast.Univ}
       rw [hnm]
       exact ulv_param hps.length_eq i
     | _ => exact absurd (lvl_eq_of h ‹_›) (by simp)
+
+/-- A structural level reading is a semantic one. -/
+theorem denotes_lvlDenotes {ps : List Model.Name} {u : Model.ULevel} {lv : Level ps.length}
+    (h : Model.ULevel.Denotes ps u lv) : Model.LvlDenotes ps u lv := by
+  intro ν φ hφ
+  induction h with
+  | zero => rfl
+  | succ _ ih => simp [Model.ULevel.eval, ih]
+  | max _ _ iha ihb => simp [Model.ULevel.eval, iha, ihb]
+  | imax _ _ iha ihb => simp [Model.ULevel.eval, iha, ihb, Nat.imax]
+  | param i => simp only [Model.ULevel.eval]; exact hφ i
+
+/-- A level tree whose parameters are among `psN` has a raw reading over `psH`. -/
+theorem raw_of_physLevel {srcLevels : Nat → Option level_ast.Univ}
+    {decodeName : U32 → Option Model.Name} {psH : List U32} {psN : List Model.Name}
+    {hndH : psH.Nodup}
+    (hinj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN) :
+    ∀ {l : U32} {u : Model.ULevel}, PhysLevelTree srcLevels decodeName l u → u.ParamsIn psN →
+      ∃ r, Leap.EndStatement.RawUnivDenotes srcLevels psH hndH l r := by
+  intro l u hl hu
+  induction hl with
+  | zero h => exact ⟨_, .zero h⟩
+  | succ h _ ih => obtain ⟨r, hr⟩ := ih hu; exact ⟨_, .succ h hr⟩
+  | max h _ _ iha ihb =>
+    obtain ⟨r₁, hr₁⟩ := iha hu.1; obtain ⟨r₂, hr₂⟩ := ihb hu.2; exact ⟨_, .max h hr₁ hr₂⟩
+  | imax h _ _ iha ihb =>
+    obtain ⟨r₁, hr₁⟩ := iha hu.1; obtain ⟨r₂, hr₂⟩ := ihb hu.2; exact ⟨_, .imax h hr₁ hr₂⟩
+  | param h hdec =>
+    obtain ⟨i, hi, hnm⟩ := List.getElem_of_mem (show _ ∈ psN from hu)
+    have hiH : i < psH.length := hps.length_eq ▸ hi
+    have hget := forall₂_getElem hps i hiH hi
+    rw [hnm] at hget
+    exact ⟨.param ⟨i, hiH⟩, .param h (hinj _ _ _ hget hdec)⟩
+
+theorem level_cast_inj {a b : Nat} (h : a = b) {x y : Level a}
+    (hxy : (h ▸ x : Level b) = h ▸ y) : x = y := by
+  subst h; exact hxy
+
+/-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes` for a
+level whose parameters are among `psN`. -/
+theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
+    {decodeName : U32 → Option Model.Name}
+    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
+    {l : U32} {u : Model.ULevel} {lv : Level psH.length}
+    (hinj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    (hl : PhysLevelTree srcLevels decodeName l u) (hu : u.ParamsIn psN) :
+    UnivDenotes srcLevels psH hndH l lv ↔
+      Model.LvlDenotes psN u (hps.length_eq ▸ lv) := by
+  constructor
+  · rintro ⟨r, hr, rfl⟩
+    exact denotes_lvlDenotes (physLevel_ulevel_denotes hps hl hr)
+  · intro hL
+    obtain ⟨r, hr⟩ := raw_of_physLevel (hndH := hndH) hinj hps hl hu
+    refine ⟨r, hr, ?_⟩
+    have hR := denotes_lvlDenotes (physLevel_ulevel_denotes hps hl hr)
+    apply level_cast_inj hps.length_eq
+    apply Level.ext
+    intro ν
+    classical
+    let φ : Model.Name → Nat := fun n =>
+      if hx : ∃ i : Fin psN.length, psN[i] = n then ν hx.choose else 0
+    have hφ : ∀ i : Fin psN.length, φ psN[i] = ν i := by
+      intro i
+      have hex : ∃ j : Fin psN.length, psN[j] = psN[i] := ⟨i, rfl⟩
+      simp only [φ, dif_pos hex]
+      congr 1
+      exact Fin.ext ((List.Nodup.getElem_inj_iff hndN).mp hex.choose_spec)
+    rw [← hL ν φ hφ, ← hR ν φ hφ]
 
 /-- Pairwise level reading of a universe argument list. -/
 theorem forall₂_levels {srcLevels : Nat → Option level_ast.Univ}
