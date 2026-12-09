@@ -36,6 +36,7 @@ pub struct State {
     /// Searches started (`synth_core` calls), counted to tell whether a search ran others inside it.
     searches: u64,
     alpha_keys: super::termcache::ShapeKeys<true>,
+    has_binder: FxHashMap<Expr, bool>,
     /// The candidate caches of one instance scope, one per environment view (index: `Meta::exporting`), so
     /// switching the view and back keeps both.
     scopes: [ScopeCaches; 2],
@@ -191,15 +192,21 @@ impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
     pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         self.sync_reducibility();
-        let old_cfg = self.cfg;
-        let old_t = self.transparency;
-        self.cfg.stuck_ex = true;
-        self.cfg.fo_approx = true;
-        self.cfg.ctx_approx = true;
-        self.cfg.const_approx = false;
-        self.cfg.univ_approx = false;
-        self.cfg.in_tc = true;
-        self.transparency = T::Instances;
+        let eta_saved = (!self.eta_struct).then(|| self.enter_eta_struct(true));
+        let zeta_saved = (!self.zeta_delta).then(|| {
+            let set = self.zeta_delta_set.clone();
+            self.enter_zeta_delta(true, set)
+        });
+        let old_cfg = std::mem::replace(&mut self.cfg, super::defeq::Cfg {
+            stuck_ex: true,
+            fo_approx: true,
+            ctx_approx: true,
+            const_approx: false,
+            univ_approx: false,
+            in_tc: true,
+            ..Default::default()
+        });
+        let old_t = std::mem::replace(&mut self.transparency, T::Instances);
         let i0 = if self.trace_tc_stats { crate::instr::count() } else { 0 };
         let r = self.trace_action(Class::Synth, |me| me.synth_core(ty), |me, result| {
             (me.instantiate_mvars(ty).into(), matches!(result, Ok(Some(_))))
@@ -210,6 +217,8 @@ impl Meta {
         }
         self.cfg = old_cfg;
         self.transparency = old_t;
+        if let Some(s) = zeta_saved { self.exit_zeta_delta(s); }
+        if let Some(s) = eta_saved { self.exit_eta_struct(s); }
         r
     }
 
@@ -1035,25 +1044,60 @@ impl Meta {
         Ex::error(self.message_from_parts(vec![MsgData::Text("failed to synthesize".into()), MsgData::Indent(ty), MsgData::Text(tail)]))
     }
 
-    fn expr_has_binder(&self, e: Expr) -> bool {
-        let mut stack: SmallVec<[Expr; 16]> = SmallVec::new();
-        let mut seen: rustc_hash::FxHashSet<Expr> = Default::default();
-        stack.push(e);
-        while let Some(cur) = stack.pop() {
-            if !seen.insert(cur) {
+    fn expr_has_binder(&mut self, e: Expr) -> bool {
+        if let Some(&b) = self.synth.has_binder.get(&e) {
+            return b;
+        }
+        let mut stack: SmallVec<[(Expr, bool); 16]> = SmallVec::new();
+        stack.push((e, false));
+        while let Some((cur, done)) = stack.pop() {
+            if self.synth.has_binder.contains_key(&cur) {
                 continue;
             }
-            match self.st.get(cur) {
-                E::Lam(..) | E::Pi(..) | E::Let(..) => return true,
-                E::App(f, a) => {
-                    stack.push(f);
-                    stack.push(a);
+            if !done {
+                match self.st.get(cur) {
+                    E::Lam(..) | E::Pi(..) | E::Let(..) => {
+                        self.synth.has_binder.insert(cur, true);
+                    }
+                    E::App(f, a) => {
+                        let fb = self.synth.has_binder.get(&f).copied();
+                        let ab = self.synth.has_binder.get(&a).copied();
+                        match (fb, ab) {
+                            (Some(true), _) | (_, Some(true)) => {
+                                self.synth.has_binder.insert(cur, true);
+                            }
+                            (Some(false), Some(false)) => {
+                                self.synth.has_binder.insert(cur, false);
+                            }
+                            _ => {
+                                stack.push((cur, true));
+                                if ab.is_none() { stack.push((a, false)); }
+                                if fb.is_none() { stack.push((f, false)); }
+                            }
+                        }
+                    }
+                    E::Proj(_, _, x) | E::MData(_, x) => {
+                        if let Some(&xb) = self.synth.has_binder.get(&x) {
+                            self.synth.has_binder.insert(cur, xb);
+                        } else {
+                            stack.push((cur, true));
+                            stack.push((x, false));
+                        }
+                    }
+                    _ => {
+                        self.synth.has_binder.insert(cur, false);
+                    }
                 }
-                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                _ => {}
+            } else {
+                let b = match self.st.get(cur) {
+                    E::App(f, a) => self.synth.has_binder[&f] || self.synth.has_binder[&a],
+                    E::Proj(_, _, x) | E::MData(_, x) => self.synth.has_binder[&x],
+                    _ => false,
+                };
+                self.synth.has_binder.insert(cur, b);
             }
         }
-        false
+        self.synth.has_binder[&e]
     }
 
     fn all_fvars_below(&self, e: Expr, limit: usize) -> bool {

@@ -1973,8 +1973,8 @@ impl Meta {
             realization_memos: Vec::new(),
             membership_pool: Vec::new(),
             env,
+            caches_red: info.red.version(),
             info,
-            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),

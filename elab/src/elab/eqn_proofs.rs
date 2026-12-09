@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
         let snap_len = if self.is_imported_const(for_const) {
             self.m.env().imported_len()
         } else if let Some(&len) = self.realization_env_len.get(&for_const) {
-            len
+            len.max(self.m.env().index_of(for_const).map_or(0, |i| i + 1))
         } else {
             return false;
         };
@@ -72,7 +72,7 @@ impl<C: Core> Elab<C> {
 
     /// Whether `n` is a constant of an imported module: of another module of the build, or of the dependencies'
     /// snapshot.
-    fn is_imported_const(&self, n: Name) -> bool {
+    pub(in crate::elab) fn is_imported_const(&self, n: Name) -> bool {
         self.m.module_of(n).is_some() || self.m.env().index_of(n).is_some_and(|i| i < self.m.env().imported_len())
     }
 

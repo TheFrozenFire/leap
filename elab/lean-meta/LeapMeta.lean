@@ -671,7 +671,7 @@ inductive NativeMsg where
   | inlineExprTrailing (e : Expr)
   | level (l : Level)
   | exprList (es : Array Expr)
-  | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
+  | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr) (disableSmartUnfolding : Bool)
   | levelList (ls : Array Level)
   | universeConstraint (entry : Meta.PostponedEntry) (stuck : Bool)
 
@@ -713,9 +713,13 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
   | .level l => pure (.ofLevel l)
   | .exprList es => pure (Lean.toMessageData es.toList)
-  | .exprDiff before lhs between rhs =>
-    pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
-      let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+  | .exprDiff before lhs between rhs disableSmartUnfolding => do
+    let config ← getConfig
+    pure <| MessageData.ofLazyM (es := #[lhs, rhs]) <| withConfig (fun _ => config) do
+      let (lhs, rhs) ← if disableSmartUnfolding then
+        withOptions (smartUnfolding.set · false) <| addPPExplicitToExposeDiff lhs rhs
+      else
+        addPPExplicitToExposeDiff lhs rhs
       return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
   | .levelList ls => pure (Lean.toMessageData ls.toList)
   | .universeConstraint entry stuck =>
@@ -1539,8 +1543,9 @@ def throwRflExpectedRelation (goal : Expr) : MetaM Unit :=
   throwTacticEx `rfl goal.mvarId! <| m!"Expected the goal to be a binary relation"
     ++ MessageData.hint' m!"Reflexivity tactics can only be used on goals of the form `x ~ x` or `R x x`"
 
-def throwRflMismatch (goal lhs rhs : Expr) : MetaM Unit :=
-  throwTacticEx `rfl goal.mvarId! <| MessageData.ofLazyM (es := #[lhs, rhs]) do
+def throwRflMismatch (goal lhs rhs : Expr) : MetaM Unit := do
+  let config ← getConfig
+  throwTacticEx `rfl goal.mvarId! <| MessageData.ofLazyM (es := #[lhs, rhs]) <| withConfig (fun _ => config) do
     let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
     return m!"The left-hand side{indentExpr lhs}\nis not definitionally equal to the right-hand side{indentExpr rhs}"
 
@@ -2263,7 +2268,6 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
     prevLinterStates := ← frontendLinterStates.get
-    codeQualityEntryTasks := ← frontendCodeQualityEntryTasks.get
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
     nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
@@ -2307,7 +2311,6 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     commitMessages initial st.messages
     commitSnapshotTasks initialTasks st.snapshotTasks
     frontendLinterStates.set st.prevLinterStates
-    frontendCodeQualityEntryTasks.set st.codeQualityEntryTasks
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
@@ -4664,9 +4667,11 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
         getInfoState
       finally
         modifyInfoState fun _ => old
-    -- `runFrontend`: once the last command's linters ran, the entries they captured go into the module's environment.
+    -- `runFrontend`: accumulate per-command capture tasks without leaking them into the next command's state,
+    -- then merge them into the module's environment at end of file.
+    frontendCodeQualityEntryTasks.modify (· ++ (← get).codeQualityEntryTasks)
     if Parser.isTerminalCommand stx then
-      for task in (← get).codeQualityEntryTasks do
+      for task in ← frontendCodeQualityEntryTasks.get do
         modifyEnv fun env => Linter.codeQualityLogExt.modifyState env (· ++ task.get)
     -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages, once the
     -- linters' trees are in it.

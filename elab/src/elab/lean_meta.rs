@@ -6667,6 +6667,9 @@ impl<C: Core> Elab<C> {
         if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
             *self.m.opts_mut() = declared;
             self.scope.options = scope;
+        } else if self.is_imported_const(decl) {
+            *self.m.opts_mut() = self.m.project_opts();
+            self.scope.options = Default::default();
         }
         self.set_eqn_options(entries);
         let result = f(self);

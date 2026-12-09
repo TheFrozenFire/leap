@@ -1080,7 +1080,11 @@ impl<C: Core> Elab<C> {
         // An asynchronous theorem's outer registration uses the command's option.
         let async_theorem = el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name);
         let export = if async_theorem {
-            self.private_decl_export(name).unwrap_or(el.exported)
+            match self.private_decl_export(name) {
+                Some(crate::modules::Exported::AsIs) => crate::modules::Exported::Axiom,
+                Some(export) => export,
+                None => el.exported,
+            }
         } else {
             el.exported
         };

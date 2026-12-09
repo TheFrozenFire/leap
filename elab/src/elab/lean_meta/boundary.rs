@@ -2338,9 +2338,13 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
         MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l).erase()], 0),
         MsgData::ExprList(es) => Obj::ctor(21, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
-        MsgData::ExprDiff { before, lhs, between, rhs } => Obj::ctor(22, [
-            Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
-        ], 0),
+        MsgData::ExprDiff { before, lhs, between, rhs, disable_smart_unfolding } => {
+            let mut message = Obj::ctor(22, [
+                Obj::string(before), expr(&mut rt.host, *lhs), Obj::string(between), expr(&mut rt.host, *rhs),
+            ], 1);
+            message.set_scalar_field::<u8>(4, 0, u8::from(*disable_smart_unfolding));
+            message
+        }
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
             let mut message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
@@ -2586,15 +2590,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
         && let Some(mut frontend) = e.parser_frontend.take()
     {
         let effects = e.effects.parser.split_off(parser0);
-        for effect in &effects {
-            if let crate::elab::command::ParserEffect::Register(pe, pk, _) = effect {
-                rt.host.applied_parser_effects.push((pe.clone(), *pk));
-            }
-        }
         let out = frontend.apply(rt.elab(), effects);
         rt.elab().parser_frontend = Some(frontend);
-        if let Err(x) = out {
-            return trap(format!("the parser state of a command Lean code elaborates: {x}"));
+        match out {
+            Ok(registered) => rt.host.applied_parser_effects.extend(registered),
+            Err(x) => return trap(format!("the parser state of a command Lean code elaborates: {x}")),
         }
     }
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).

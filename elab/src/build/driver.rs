@@ -727,7 +727,7 @@ fn build_with(
         crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
     // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
-    let mut installed = if stripe.is_some() && lane.is_some() { Vec::new() } else { held.present.clone() };
+    let mut installed = if recovery::in_lane() { Vec::new() } else { held.present.clone() };
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = if stripe.is_some() && lane.is_some() { Vec::new() } else { order.clone() }.into_iter();
     // The module this process built last: a lane's process leaves what it learned under its name.
@@ -756,9 +756,10 @@ fn build_with(
             if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
+                let restored = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
+                if let Some(slot) = installed.get_mut(k) { *slot = restored; }
                 recovery.leave();
-                if installed[k] {
+                if restored {
                     trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);
                     continue;
                 }
@@ -2862,17 +2863,17 @@ impl CommandParser {
     pub(super) fn into_parts(self) -> (Box<crate::parse::module::Frontend>, Box<crate::parse::parsers::Parsers>, Vec<(Option<Name>, crate::parse::state::Entry)>) {
         (self.fe, self.ps, self.entries)
     }
-    fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+    fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>, String> {
         let boot = self.boot.as_deref().map(|(ex, env)| (ex, env));
         let mut src = crate::parse::parsers::Src::new(e, boot);
-        apply_parser_effects(&mut self.fe, &mut self.ps, &mut src, &mut self.entries, effects)?;
+        let registered = apply_parser_effects(&mut self.fe, &mut self.ps, &mut src, &mut self.entries, effects)?;
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: self.fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
-        Ok(())
+        Ok(registered)
     }
 }
 
 impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
-    fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+    fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>, String> {
         let journal = self.journal.get_or_insert_with(|| ParserJournal { start: self.fe.save(), entries: self.entries.len(), applied: Vec::new() });
         journal.applied.extend(effects.iter().cloned().map(|effect| (effect, true)));
         self.run(e, effects)
@@ -2895,7 +2896,7 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
         self.fe.restore(&journal.start);
         self.entries.truncate(journal.entries);
         let selected = journal.applied.iter().filter(|(_, visible)| *visible).map(|(effect, _)| effect.clone()).collect();
-        self.run(e, selected)
+        self.run(e, selected).map(|_| ())
     }
 
     fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
@@ -2905,12 +2906,14 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
 
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
 /// scoped entries) added to `parser_entries`.
-pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>, String> {
     use crate::elab::command::ParserEffect;
+    let mut registered = Vec::new();
     for p in effects {
         match p {
             ParserEffect::Register(entry, scope, _) => {
                 for (entry, scope) in fe.register(ps, src, &entry, scope)? {
+                    registered.push((entry.clone(), scope));
                     match scope {
                         crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
                         crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
@@ -2924,7 +2927,7 @@ pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: 
             ParserEffect::Activate(ns, _) => fe.activate(ns),
         }
     }
-    Ok(())
+    Ok(registered)
 }
 
 /// Lean's `String.crlfToLf`: each `\r\n` becomes `\n`.
