@@ -23,19 +23,27 @@ namespace Layered.Nbe.Physical
 
 theorem batch_c1_locals_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    LocalSpec W (Proof.Core.make_local (Proof.Core.body fs)) ∧
-    LocalSpec W (Proof.Core.local (Proof.Core.body fs)) :=
+    LocalSpec W
+      (Proof.Core.make_local (Proof.Core.body fs)) ∧
+    LocalSpec W
+      (Proof.Core.local (Proof.Core.body fs)) :=
   ⟨make_local_step hc,
    local_step hc⟩
 
 theorem batch_c1_strings_nats_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    StringListLoopSpec W (Proof.Core.string_list_loop (Proof.Core.body fs)) ∧
-    StringListSpec W (Proof.Core.string_list (Proof.Core.body fs)) ∧
-    StringCtorSpec W (Proof.Core.string_constructor (Proof.Core.body fs)) ∧
-    AsNatSpec W (Proof.Core.as_nat (Proof.Core.body fs)) ∧
-    NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop (Proof.Core.body fs)) ∧
-    AsNatSpec W (Proof.Core.nat_from_whnf (Proof.Core.body fs)) :=
+    StringListLoopSpec W
+      (Proof.Core.string_list_loop (Proof.Core.body fs)) ∧
+    StringListSpec W
+      (Proof.Core.string_list (Proof.Core.body fs)) ∧
+    StringCtorSpec W
+      (Proof.Core.string_constructor (Proof.Core.body fs)) ∧
+    AsNatSpec W
+      (Proof.Core.as_nat (Proof.Core.body fs)) ∧
+    NatFromWhnfLoopSpec W
+      (Proof.Core.nat_from_whnf_loop (Proof.Core.body fs)) ∧
+    AsNatSpec W
+      (Proof.Core.nat_from_whnf (Proof.Core.body fs)) :=
   ⟨string_list_loop_step hc,
    string_list_step hc,
    string_constructor_step hc,
@@ -45,16 +53,22 @@ theorem batch_c1_strings_nats_steps {W : World} {fs : Proof.Core.Functions}
 
 theorem batch_c1_delta_arith_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    DefinitionSpec W (Proof.Core.definition (Proof.Core.body fs)) ∧
+    DefinitionSpec W
+      (Proof.Core.definition (Proof.Core.body fs)) ∧
     DeltaStepClosureSpec W
-      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once
-        (Proof.Core.body fs)) ∧
-    UnfoldBodySpec W (Proof.Core.unfold_body (Proof.Core.body fs)) ∧
-    DeltaStepSpec W (Proof.Core.delta_step (Proof.Core.body fs)) ∧
-    IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop (Proof.Core.body fs)) ∧
-    IncrementOperandSpec W (Proof.Core.increment_operand (Proof.Core.body fs)) ∧
-    NativeArithmeticSpec W (Proof.Core.native_arithmetic (Proof.Core.body fs)) ∧
-    UnfoldSpec W (Proof.Core.unfold (Proof.Core.body fs)) :=
+      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once (Proof.Core.body fs)) ∧
+    UnfoldBodySpec W
+      (Proof.Core.unfold_body (Proof.Core.body fs)) ∧
+    DeltaStepSpec W
+      (Proof.Core.delta_step (Proof.Core.body fs)) ∧
+    IncrementOperandLoopSpec W
+      (Proof.Core.increment_operand_loop (Proof.Core.body fs)) ∧
+    IncrementOperandSpec W
+      (Proof.Core.increment_operand (Proof.Core.body fs)) ∧
+    NativeArithmeticSpec W
+      (Proof.Core.native_arithmetic (Proof.Core.body fs)) ∧
+    UnfoldSpec W
+      (Proof.Core.unfold (Proof.Core.body fs)) :=
   ⟨definition_step hc,
    delta_step_closure_step hc,
    unfold_body_step hc,
