@@ -1303,4 +1303,73 @@ theorem famAux_state (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngr
 
 end FamAuxState
 
+/-! ### 6. Index typing of ordinary children -/
+
+section IdxTyping
+
+variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+
+theorem pi_body_isTypeR {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n} :
+    ∀ {m : Nat} (Δ : Ctx ζ ℓ n m) {e : Expr ζ ℓ m} {l : Level ℓ},
+      E[Γ] ⊢[K] Δ.pi e : .sort l → E[Γ ++ Δ] ⊢[K] e typ
+  | _, .nil, _, l, h => ⟨l, h⟩
+  | _, .snoc Δ _, _, _, h => by
+    obtain ⟨_, hforall⟩ := pi_body_isTypeR Δ h
+    exact hforall.forallE_inv.2
+
+/-- The indices of a positive child field are typed at the target state's index telescope: the
+field's conversion types the `Π` telescope ending in the target's sort, whose inversion types each
+index. -/
+theorem posField_idxTyping (hE₀ : EnvWF E₀) {nStates : Nat} {S : Fin nStates → NestedState E₀ I}
+    {st : NestedState E₀ I} {c : Fin (st.sig.nctors st.sort)}
+    {isChild : Fin (st.sig.ctors st.sort c).nfields → Bool} {f : Fin (st.sig.ctors st.sort c).nfields}
+    (pf : NestedPosField S st c isChild f) (k' : Fin nStates) (htgt : pf.target = .inr k') :
+    NestedTarget.IdxEqNoRec S (by omega)
+      (st.ctorOrdCtx c f.val (Nat.le_of_lt f.isLt) ++ pf.tele.map (Sigs.Prefix.step (sig := .inductive ι) .refl))
+      (.inr k')
+      (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl))
+      (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl)) := by
+  obtain ⟨arity, tele, _, target, indices, conv, _⟩ := pf
+  dsimp only at htgt ⊢
+  subst htgt
+  obtain ⟨_, hpi⟩ := conv.right
+  obtain ⟨_, hind⟩ := pi_body_isTypeR _ hpi
+  obtain ⟨ps₁, is₁, hps, his, _⟩ := DefeqR.ind_inv hind
+  have hB : InductiveWF (E₀.snoc (.inductive I)) (.there (S k').head) .noRec :=
+    (hE₀.inductiveWF (S k').head).map (.step (sig := .inductive ι) .refl) (fun _ _ _ => trivial)
+      HeadRuleSet.noRec_quotRegular
+  intro i
+  have h := hB.indexType_conv i hps his
+  have hblk : ((E₀.snoc (.inductive I)).get (.there (S k').head)).block =
+      (E₀.get (S k').head).block.map (.step .refl) :=
+    Entry.block_map (E₀.get (S k').head) (.step .refl)
+  have hwk : ∀ q, ((((S k').params q).wkN f.val).wkN arity) =
+      ((S k').params q).rename (Fin.castLE (by omega)) := by
+    intro q
+    rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename]
+    congr 1
+  unfold Inductive.indexType at h
+  rw [hblk] at h
+  simp only [hwk] at h
+  exact h
+
+/-- The `idxTyping` field of `NestedZeroGraph`, for any certificate. -/
+theorem zero_idxTyping (hE₀ : EnvWF E₀) {nStates : Nat} {S : Fin nStates → NestedState E₀ I}
+    (hvalid : ∀ k, NestedStateValid₀ (E₀ := E₀) (I := I) S (S k)) :
+    ∀ (k : Fin nStates) (c : Fin ((S k).sig.nctors (S k).sort))
+      (fd : Fin ((S k).sig.ctors (S k).sort c).nfields)
+      (his : ((hvalid k).ctors c).isChild fd = true)
+      (k' : Fin nStates)
+      (htgt : (((hvalid k).ctors c).ordChild fd his).target = .inr k'),
+      let pf := ((hvalid k).ctors c).ordChild fd his
+      NestedTarget.IdxEqNoRec S (by omega)
+        ((S k).ctorOrdCtx c fd.val (Nat.le_of_lt fd.isLt) ++
+          pf.tele.map (Sigs.Prefix.step (sig := .inductive ι) .refl))
+        (.inr k')
+        (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl))
+        (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl)) :=
+  fun _ _ _ _ k' htgt => posField_idxTyping hE₀ _ k' htgt
+
+end IdxTyping
+
 end Model
