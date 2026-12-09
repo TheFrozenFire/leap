@@ -696,16 +696,14 @@ structure Instruction where
   Reply : Type
   call : Arg → Result Reply
 
-abbrev runInstruction {F T : Type} (_ : core.ops.function.FnOnce F Unit (T × Bool)) :
+/-- The worker closure's dictionary is the site's: the argument is the closure's captures. -/
+abbrev runInstruction {F T : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) :
     Instruction :=
-  ⟨core.ops.function.FnOnce F Unit (T × Bool) × F,
-   core.result.Result (parse.checkers.Handle T) core.io.error.Error,
-   fun (inst, f) => parse.checkers.run inst f⟩
+  ⟨F, core.result.Result (parse.checkers.Handle T) core.io.error.Error, fun f => parse.checkers.run inst f⟩
 
-abbrev catchInstruction {S O R F : Type} (_ : core.ops.function.FnOnce F (S × O) (R × O)) :
+abbrev catchInstruction {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O)) :
     Instruction :=
-  ⟨core.ops.function.FnOnce F (S × O) (R × O) × S × O × F, core.result.Result R Unit × O,
-   fun (inst, s, o, f) => parse.catch_worker inst s o f⟩
+  ⟨S × O × F, core.result.Result R Unit × O, fun (s, o, f) => parse.catch_worker inst s o f⟩
 
 {kinds}
 
@@ -1189,8 +1187,9 @@ namespace Leap.Host.Generated.Rule""")
             names = ["f"] if callback[1] == "runInstruction" else ["s", "o", "f"]
             target = "parse.checkers.run" if callback[1] == "runInstruction" else "parse.catch_worker"
             vs = " ".join(names)
+            arg = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
             print(f"\ndef {ctor} : ∀ {vs}, BodyImplementation ({target} {inst} {vs}) :=\n"
-                  f"  fun {vs} => BodyImplementation.read {site_expr} ({inst}, {', '.join(names)})")
+                  f"  fun {vs} => BodyImplementation.read {site_expr} {arg}")
         elif pattern == "()":
             print(f"\ndef {ctor} {params} : BodyImplementation ({rhs}) :=\n  BodyImplementation.read {site_expr} ()")
         elif pattern.startswith("("):

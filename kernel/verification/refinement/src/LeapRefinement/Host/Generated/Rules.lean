@@ -26,19 +26,19 @@ def wait_parse_Input_settle_batch_loop  (a0 : Arg .wait_parse_Input_settle_batch
   BodyImplementation.read .wait_parse_Input_settle_batch_loop a0
 
 def run_parse_Input_dispatch_loop_0 : ∀ f, BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_0 (parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool, f)
+  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
 
 def run_parse_Input_dispatch_loop_1 : ∀ f, BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_1 (parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool, f)
+  fun f => BodyImplementation.read .run_parse_Input_dispatch_loop_1 f
 
 def catchWorker_parse_worker_entry_0 : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges), s, o, f)
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
 
 def catchWorker_parse_worker_entry_1 : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 ((parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges), s, o, f)
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
 
 def catchWorker_parse_Input_recheck_0 : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore, s, o, f)
+  fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
 
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
