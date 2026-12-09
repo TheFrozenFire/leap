@@ -153,13 +153,193 @@ def SafeCheckMotive (W : Layered.Nbe.World) (Δ : Layered.Nbe.Ctx) : Layered.Nbe
       SafeTerm W Δ.params t → SafeTerm W Δ.params v
   | _ => True
 
+private theorem nd_eq {node : U32 → Option expr_ast.Node} {e : U32} {a b : expr_ast.Node}
+    (h : node e = some a) (h' : node e = some b) : a = b :=
+  Option.some.inj (h.symm.trans h')
+
+section SafeTermBuild
+variable {W : Layered.Nbe.World} {ps : List U32} {e : U32}
+
+theorem safeTerm_bound {i : U32} (h : W.node e = some (.Bound i)) : SafeTerm W ps e :=
+  ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .bound h,
+   fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_free {i : U32} (h : W.node e = some (.Free i)) : SafeTerm W ps e :=
+  ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .free h,
+   fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_nat {k : alloc.sync.Arc num_bigint.biguint.BigUint} (h : W.node e = some (.Nat k)) :
+    SafeTerm W ps e :=
+  ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .natLit h,
+   fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_str {s : alloc.sync.Arc String} (h : W.node e = some (.Str s))
+    (hss : StringSupportSafe W) : SafeTerm W ps e :=
+  ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .strLit h, fun _ => hss⟩
+
+theorem safeTerm_sort {j : U32} (h : W.node e = some (.«Sort» j)) (hl : W.LevelUsesOnly j ps) :
+    SafeTerm W ps e :=
+  ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .sort h hl,
+   fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_const {n : U32} {us : expr_ast.universe_args.UniverseArgs}
+    (h : W.node e = some (.Const n us)) (hd : ∃ d, W.decl n = some d ∧ d.Safe)
+    (hl : ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j ps) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | const h' => cases nd_eq h h'; exact hd
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .const h hl, fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_app {f a : U32} (h : W.node e = some (.App f a)) (hf : SafeTerm W ps f)
+    (ha : SafeTerm W ps a) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | appL h' hc => cases nd_eq h h'; exact hf.1 c hc
+     | appR h' hc => cases nd_eq h h'; exact ha.1 c hc
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .app h hf.2.1 ha.2.1, fun hs => by
+     cases hs with
+     | appL h' hs => cases nd_eq h h'; exact hf.2.2 hs
+     | appR h' hs => cases nd_eq h h'; exact ha.2.2 hs
+     | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_lam {d b : U32} (h : W.node e = some (.Lam d b)) (hd : SafeTerm W ps d)
+    (hb : SafeTerm W ps b) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | lamDom h' hc => cases nd_eq h h'; exact hd.1 c hc
+     | lamBody h' hc => cases nd_eq h h'; exact hb.1 c hc
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .lam h hd.2.1 hb.2.1, fun hs => by
+     cases hs with
+     | lamDom h' hs => cases nd_eq h h'; exact hd.2.2 hs
+     | lamBody h' hs => cases nd_eq h h'; exact hb.2.2 hs
+     | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_pi {d b : U32} (h : W.node e = some (.Pi d b)) (hd : SafeTerm W ps d)
+    (hb : SafeTerm W ps b) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | piDom h' hc => cases nd_eq h h'; exact hd.1 c hc
+     | piBody h' hc => cases nd_eq h h'; exact hb.1 c hc
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .pi h hd.2.1 hb.2.1, fun hs => by
+     cases hs with
+     | piDom h' hs => cases nd_eq h h'; exact hd.2.2 hs
+     | piBody h' hs => cases nd_eq h h'; exact hb.2.2 hs
+     | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_pi_inv {d b : U32} (h : W.node e = some (.Pi d b)) (he : SafeTerm W ps e) :
+    SafeTerm W ps d ∧ SafeTerm W ps b := by
+  obtain ⟨hn, hl, hs⟩ := he
+  have hl' : Layered.Check.TermLevelsIn W ps d ∧ Layered.Check.TermLevelsIn W ps b := by
+    cases hl with
+    | pi h' hd hb => cases nd_eq h h'; exact ⟨hd, hb⟩
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  exact ⟨⟨fun c hc => hn c (.piDom h hc), hl'.1, fun hs' => hs (.piDom h hs')⟩,
+    ⟨fun c hc => hn c (.piBody h hc), hl'.2, fun hs' => hs (.piBody h hs')⟩⟩
+
+theorem safeTerm_let {t v b : U32} (h : W.node e = some (.Let t v b)) (ht : SafeTerm W ps t)
+    (hv : SafeTerm W ps v) (hb : SafeTerm W ps b) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | letTy h' hc => cases nd_eq h h'; exact ht.1 c hc
+     | letVal h' hc => cases nd_eq h h'; exact hv.1 c hc
+     | letBody h' hc => cases nd_eq h h'; exact hb.1 c hc
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .letE h ht.2.1 hv.2.1 hb.2.1, fun hs => by
+     cases hs with
+     | letTy h' hs => cases nd_eq h h'; exact ht.2.2 hs
+     | letVal h' hs => cases nd_eq h h'; exact hv.2.2 hs
+     | letBody h' hs => cases nd_eq h h'; exact hb.2.2 hs
+     | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+theorem safeTerm_proj {n i s : U32} (h : W.node e = some (.Proj n i s))
+    (hn : ∃ d, W.decl n = some d ∧ d.Safe) (hs : SafeTerm W ps s) : SafeTerm W ps e :=
+  ⟨fun c hc => by
+     cases hc with
+     | projOwner h' => cases nd_eq h h'; exact hn
+     | projRecv h' hc => cases nd_eq h h'; exact hs.1 c hc
+     | _ => exact absurd (nd_eq h ‹_›) (by simp),
+   .proj h hs.2.1, fun hs' => by
+     cases hs' with
+     | projRecv h' hs' => cases nd_eq h h'; exact hs.2.2 hs'
+     | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
+
+end SafeTermBuild
+
+theorem stringSupportSafe_of_schema {W : Layered.Nbe.World} {e : U32} (h : W.StringTypeSchema e) :
+    StringSupportSafe W := by
+  obtain ⟨-, nStr, nOfList, nChar, nOfNat, nList, nNil, nCons, nNat, nZero, nSucc,
+    dStr, dOfList, dChar, dOfNat, dList, dNil, dCons, dNat, dZero, dSucc,
+    h1, h1d, h1s, h2, h2d, h2s, h3, h3d, h3s, h4, h4d, h4s, h5, h5d, h5s, h6, h6d, h6s,
+    h7, h7d, h7s, h8, h8d, h8s, h9, h9d, h9s, h10, h10d, h10s, -⟩ := h
+  intro n hn
+  rcases hn with hn | hn | hn | hn | hn | hn | hn | hn | hn | hn
+  · rw [h1] at hn; cases hn; exact ⟨_, h1d, h1s⟩
+  · rw [h2] at hn; cases hn; exact ⟨_, h2d, h2s⟩
+  · rw [h3] at hn; cases hn; exact ⟨_, h3d, h3s⟩
+  · rw [h4] at hn; cases hn; exact ⟨_, h4d, h4s⟩
+  · rw [h5] at hn; cases hn; exact ⟨_, h5d, h5s⟩
+  · rw [h6] at hn; cases hn; exact ⟨_, h6d, h6s⟩
+  · rw [h7] at hn; cases hn; exact ⟨_, h7d, h7s⟩
+  · rw [h8] at hn; cases hn; exact ⟨_, h8d, h8s⟩
+  · rw [h9] at hn; cases hn; exact ⟨_, h9d, h9s⟩
+  · rw [h10] at hn; cases hn; exact ⟨_, h10d, h10s⟩
+
 /-- Every derivation satisfies `SafeCheckMotive` (induction on `Derives`). The non-congruence cases
 are `inferConst` (its `.full` premise gives `d.Safe` and the level scope), `inferSort` (level scope),
 `inferProj` (the owner's `d.Safe` from the `projType` premise), `inferStr` (`stringFullSchema`'s
 `StringTypeSchema`), and `checkValueLamSame` (the shared domain is safe as part of the type). -/
 theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : Layered.Nbe.Form}
     (h : Derives W Δ f) : SafeCheckMotive W Δ f := by
-  sorry
+  induction h with
+  | inferBound h1 _ _ _ => intro _ _ _; exact safeTerm_bound h1
+  | inferFree h1 _ _ => intro _ _ _; exact safeTerm_free h1
+  | inferSort h1 _ h3 => intro hg _ hns; exact safeTerm_sort h1 ((h3 hg).2 hns)
+  | inferConst h1 _ h3 _ h5 _ _ =>
+    intro hg hu hns
+    obtain ⟨hs, -, hl⟩ := h5 hg
+    exact safeTerm_const h1 ⟨_, h3, hs hu⟩ (hl hns)
+  | inferNat h1 _ _ => intro _ _ _; exact safeTerm_nat h1
+  | inferStr h1 hst _ =>
+    intro hg _ _
+    subst hg
+    cases hst with
+    | stringFullSchema _ _ hsch => exact safeTerm_str h1 (stringSupportSafe_of_schema hsch)
+  | appFullUses h1 _ _ _ _ _ _ _ _ _ ihf _ _ iha _ _ _ _ =>
+    intro _ hu hns; exact safeTerm_app h1 (ihf rfl hu hns) (iha rfl hu hns)
+  | appFullAvoids h1 _ _ _ _ _ _ _ _ _ ihf _ _ iha _ _ _ =>
+    intro _ hu hns; exact safeTerm_app h1 (ihf rfl hu hns) (iha rfl hu hns)
+  | appFullLamClosed h1 h2 _ _ _ _ _ _ _ _ _ _ ihd _ _ ihb iha _ _ =>
+    intro _ hu hns
+    exact safeTerm_app h1 (safeTerm_lam h2 (ihd rfl hu hns) (ihb rfl hu (by simpa using hns)))
+      (iha rfl hu hns)
+  | inferAgree _ h2 _ ih =>
+    intro hg hu hns; exact ih hg hu (by rw [h2.noSubst_eq]; exact hns)
+  | lamFull h1 _ _ _ _ _ _ _ _ ihd _ _ ihb =>
+    intro _ hu hns; exact safeTerm_lam h1 (ihd rfl hu hns) (ihb rfl hu (by simpa using hns))
+  | inferPi h1 _ _ _ _ _ _ _ ihd _ _ ihb _ =>
+    intro hg hu hns; exact safeTerm_pi h1 (ihd hg hu hns) (ihb hg hu (by simpa using hns))
+  | letFull h1 _ _ _ _ _ _ _ _ iht _ ihv _ _ _ _ ihb =>
+    intro _ hu hns
+    exact safeTerm_let h1 (iht rfl hu hns) (ihv rfl hu hns) (ihb rfl hu (by simpa using hns))
+  | inferProj h1 _ _ h4 ihs _ _ =>
+    intro hg hu hns
+    subst hg
+    cases h4 with
+    | projType _ hd hsf _ _ _ _ _ _ _ _ _ _ _ => exact safeTerm_proj h1 ⟨_, hd, hsf rfl hu⟩ (ihs rfl hu hns)
+  | checkValueBase _ _ _ _ ihv _ _ _ => intro hu hns _; exact ihv rfl hu hns
+  | checkValueLamSame h1 h2 _ _ _ _ _ ihb =>
+    intro hu hns ht
+    obtain ⟨ha, htb⟩ := safeTerm_pi_inv h2 ht
+    exact safeTerm_lam h1 ha (ihb hu (by simpa using hns) htb)
+  | checkValueLamDiff h1 h2 _ _ _ _ _ _ _ _ _ _ iha _ _ _ _ _ ihb =>
+    intro hu hns ht
+    obtain ⟨-, htb⟩ := safeTerm_pi_inv h2 ht
+    exact safeTerm_lam h1 (iha rfl hu hns) (ihb hu (by simpa using hns) htb)
+  | _ => first | trivial | (intro hg; cases hg)
 
 theorem safeTerm_of_infer_full {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
     (hsafe : Δ.unsafe_ = false) (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
@@ -172,10 +352,6 @@ theorem safeTerm_of_checkValue {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
     (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
     SafeTerm W Δ.params v := by
   exact derives_safeCheck hd hsafe rfl (safeTerm_of_infer_full hsafe hinfTy)
-
-private theorem nd_eq {node : U32 → Option expr_ast.Node} {e : U32} {a b : expr_ast.Node}
-    (h : node e = some a) (h' : node e = some b) : a = b :=
-  Option.some.inj (h.symm.trans h')
 
 theorem noFree_frees_false {node : U32 → Option expr_ast.Node} {e : U32} (h : NoFree node e) :
     ∀ {i}, ¬ Layered.Check.CTermFrees node e i := by
