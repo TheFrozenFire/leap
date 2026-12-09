@@ -243,14 +243,22 @@ structure RepRows (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   identityOK : DeclIdentityOK s k.entries g.rows
   safeBlockRefs : SafeBlockRefs s g.rows
 
-/-- `g.marks` and `k.marks` have the same length, and the `i`-th saved checkpoint carries `RepRows`
-for `k.entries.take (k.marks[i])` (including `DeclIdentityOK` and `SafeBlockRefs`). -/
+/-- `g.marks` and `k.marks` have the same length, each saved cut is bounded by `k.entries.length`,
+cuts are non-increasing (`k.marks.Pairwise (· ≥ ·)`), the `i`-th saved checkpoint carries `RepRows`
+for `k.entries.take (k.marks[i])` (including `DeclIdentityOK` and `SafeBlockRefs`), and every entry
+in `k.entries.take (k.marks[i])` is already checked (`e.checked = true`, since `checkpoint` flushes
+before recording a mark). -/
 structure RepMarksModel (k : K) (g : RepGhost) : Prop where
   lenEq : g.marks.length = k.marks.length
+  markBounds : ∀ c ∈ k.marks, c ≤ k.entries.length
+  markDesc : k.marks.Pairwise (· ≥ ·)
   markRows : ∀ (i : Nat) (hi : i < g.marks.length),
     let m := g.marks[i]'hi
     let cut := k.marks[i]'(lenEq ▸ hi)
     RepRows m.inpC ⟨k.entries.take cut, [], false⟩ ⟨m.rowsC, []⟩
+  markChecked : ∀ (i : Nat) (hi : i < g.marks.length),
+    let cut := k.marks[i]'(lenEq ▸ hi)
+    ∀ e ∈ k.entries.take cut, e.checked = true
 
 /-- Indices of unchecked (deferred) entries in `k.entries`, in order. -/
 def deferredIndices (es : List Entry) : List Nat :=
@@ -708,20 +716,115 @@ theorem RepRows.of_flushed {s : parse.Input} {k : K} {g : RepGhost}
        obtain ⟨e', he', hde⟩ := hmem e he
        exact ⟨e', he', by rw [hde]; exact rest⟩)
 
-/-- `RepMarksModel` pushes a new mark whose `rowsC` satisfies `RepRows` at `k.entries.length`.
+/-- `deferredIndices es` is empty iff every entry in `es` is already checked. -/
+theorem deferredIndices_eq_nil_iff {es : List Entry} :
+    deferredIndices es = [] ↔ ∀ e ∈ es, e.checked = true := by
+  simp only [deferredIndices, List.filterMap_eq_nil_iff, List.mem_finRange, true_implies]
+  constructor
+  · intro h e he
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp he
+    have hfi := h ⟨i, hi⟩
+    cases hc : es[i].checked <;> simp_all
+  · intro h i
+    have hc : es[i.val].checked = true := h es[i.val] (List.getElem_mem i.isLt)
+    simp [hc]
+
+/-- When `s.jobs` is empty, `RepJobsModel` implies every entry in `k.entries` is already checked. -/
+theorem RepJobsModel.all_checked_of_empty {s : parse.Input} {k : K} {g : RepGhost}
+    (hjobs : RepJobsModel s k g) (hempty : s.jobs.val = []) :
+    ∀ e ∈ k.entries, e.checked = true := by
+  have hlen : (deferredIndices k.entries).length = 0 := by
+    rw [← hjobs.lenEq, hempty]; rfl
+  exact deferredIndices_eq_nil_iff.mp (List.eq_nil_of_length_eq_zero hlen)
+
+/-- When `s.jobs` is empty and every entry in `k.entries` is checked, `RepJobsModel` holds. -/
+theorem RepJobsModel.of_all_checked {s : parse.Input} {k : K} {g : RepGhost}
+    (hempty : s.jobs.val = []) (hchk : ∀ e ∈ k.entries, e.checked = true) :
+    RepJobsModel s k g := by
+  have hd : deferredIndices k.entries = [] := deferredIndices_eq_nil_iff.mpr hchk
+  refine ⟨by rw [hempty, hd]; rfl, ?_⟩
+  intro j hj
+  simp [hempty] at hj
+
+/-- `RepMarksModel` pushes a new mark whose `rowsC` satisfies `RepRows` at `k.entries.length`,
+given that every entry currently in `k.entries` is already checked.
 Proof idea: `k.entries.take k.entries.length = k.entries`; split index `0` vs `i + 1`. -/
 theorem RepMarksModel.cons {k : K} {g : RepGhost} {m : SavedMark}
-    (hmarks : RepMarksModel k g) (hrows : RepRows m.inpC k ⟨m.rowsC, []⟩) :
+    (hmarks : RepMarksModel k g) (hrows : RepRows m.inpC k ⟨m.rowsC, []⟩)
+    (hchk : ∀ e ∈ k.entries, e.checked = true) :
     RepMarksModel { k with marks := k.entries.length :: k.marks }
       { g with marks := m :: g.marks } := by
-  refine ⟨by simp [hmarks.lenEq], ?_⟩
-  intro i hi
-  cases i with
-  | zero =>
-    obtain ⟨a, b, c, d, e⟩ := hrows
-    simp only [List.getElem_cons_zero, List.take_length]
-    exact ⟨a, b, c, d, e⟩
-  | succ i => exact hmarks.markRows i (by simpa using hi)
+  refine ⟨by simp [hmarks.lenEq], ?_, ?_, ?_, ?_⟩
+  · intro c hc
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact Nat.le_refl _
+    · exact hmarks.markBounds c hc
+  · exact List.pairwise_cons.mpr ⟨fun c hc => hmarks.markBounds c hc, hmarks.markDesc⟩
+  · intro i hi
+    cases i with
+    | zero =>
+      obtain ⟨a, b, c, d, e⟩ := hrows
+      simp only [List.getElem_cons_zero, List.take_length]
+      exact ⟨a, b, c, d, e⟩
+    | succ i => exact hmarks.markRows i (by simpa using hi)
+  · intro i hi
+    cases i with
+    | zero =>
+      simp only [List.getElem_cons_zero, List.take_length]
+      exact hchk
+    | succ i => exact hmarks.markChecked i (by simpa using hi)
+
+/-- `RepMarksModel` is preserved when appending new entries to `k.entries` (e.g., `declare` or
+`import_module`), because every saved mark cut is bounded by `k.entries.length`. -/
+theorem RepMarksModel.append {k : K} {g : RepGhost} (extra : List Entry)
+    (hmarks : RepMarksModel k g) :
+    RepMarksModel { k with entries := k.entries ++ extra } g := by
+  have htake : ∀ (i : Nat) (hi : i < g.marks.length),
+      (k.entries ++ extra).take (k.marks[i]'(hmarks.lenEq ▸ hi)) =
+        k.entries.take (k.marks[i]'(hmarks.lenEq ▸ hi)) := fun i hi =>
+    List.take_append_of_le_length (hmarks.markBounds _ (List.getElem_mem (hmarks.lenEq ▸ hi)))
+  refine ⟨hmarks.lenEq, ?_, hmarks.markDesc, ?_, ?_⟩
+  · intro c hc
+    exact Nat.le_trans (hmarks.markBounds c hc) (by simp)
+  · intro i hi
+    simpa only [htake i hi] using hmarks.markRows i hi
+  · intro i hi
+    simpa only [htake i hi] using hmarks.markChecked i hi
+
+/-- `RepMarksModel` is preserved by `k.flushed`. -/
+theorem RepMarksModel.of_flushed {k : K} {g : RepGhost}
+    (hmarks : RepMarksModel k g) :
+    RepMarksModel k.flushed g := by
+  refine ⟨hmarks.lenEq, ?_, hmarks.markDesc, ?_, ?_⟩
+  · intro c hc
+    simpa [K.flushed] using hmarks.markBounds c hc
+  · intro i hi
+    have hfl := RepRows.of_flushed (hmarks.markRows i hi)
+    simpa only [K.flushed, List.map_take] using hfl
+  · intro i hi e he
+    have he' := List.mem_of_mem_take he
+    simp only [K.flushed, List.mem_map] at he'
+    obtain ⟨e₀, _, rfl⟩ := he'
+    rfl
+
+/-- `RepMarksModel` pops the innermost mark on `commit_checkpoint`. -/
+theorem RepMarksModel.tail {k : K} {m : SavedMark} {ms : List SavedMark}
+    {cut : Nat} {cuts : List Nat} {g : RepGhost}
+    (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
+    (hmarks : RepMarksModel k g) :
+    RepMarksModel { k with marks := cuts } { g with marks := ms } := by
+  obtain ⟨grows, gmarks⟩ := g
+  obtain ⟨es, kms, kf⟩ := k
+  simp only at hmk hk
+  subst hmk hk
+  have hlen : ms.length = cuts.length := by simpa using hmarks.lenEq
+  refine ⟨hlen, ?_, (List.pairwise_cons.mp hmarks.markDesc).2, ?_, ?_⟩
+  · intro c hc
+    exact hmarks.markBounds c (List.mem_cons_of_mem cut hc)
+  · intro i hi
+    exact hmarks.markRows (i + 1) (by simpa using hi)
+  · intro i hi
+    exact hmarks.markChecked (i + 1) (by simpa using hi)
 
 /-- `RepMarksModel` restores `RepRows` (including `DeclIdentityOK` and `SafeBlockRefs`) on
 rollback to the top saved mark `m`, transported across arena growth from `m.inpC` to `s'`.
@@ -741,14 +844,52 @@ theorem RepMarksModel.rollback_rows {s' : parse.Input} {k : K} {m : SavedMark}
   obtain ⟨a, b, c, d, e⟩ := RepRows.of_arenasExtend hext hEnv h0
   exact ⟨a, b, c, d, e⟩
 
+/-- `RepMarksModel` is restored for all outer marks `ms`/`cuts` on rollback to the top saved
+mark `m`, because `markDesc` gives `c ≤ cut` for every `c ∈ cuts` so
+`(k.entries.take cut).take c = k.entries.take c`. -/
+theorem RepMarksModel.rollback_marks {k : K} {m : SavedMark} {ms : List SavedMark}
+    {cut : Nat} {cuts : List Nat} {g : RepGhost}
+    (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
+    (hmarks : RepMarksModel k g) :
+    RepMarksModel ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
+  obtain ⟨grows, gmarks⟩ := g
+  obtain ⟨es, kms, kf⟩ := k
+  simp only at hmk hk
+  subst hmk hk
+  have hlen : ms.length = cuts.length := by simpa using hmarks.lenEq
+  have hcut_le : cut ≤ es.length := hmarks.markBounds cut (by simp)
+  obtain ⟨hge, hpw⟩ := List.pairwise_cons.mp hmarks.markDesc
+  have htake : ∀ (i : Nat) (hi : i < ms.length),
+      (es.take cut).take (cuts[i]'(hlen ▸ hi)) = es.take (cuts[i]'(hlen ▸ hi)) := by
+    intro i hi
+    have hci : cuts[i]'(hlen ▸ hi) ≤ cut := hge _ (List.getElem_mem (hlen ▸ hi))
+    rw [List.take_take, Nat.min_eq_left hci]
+  refine ⟨hlen, ?_, hpw, ?_, ?_⟩
+  · intro c hc
+    rw [List.length_take, Nat.min_eq_left hcut_le]
+    exact hge c hc
+  · intro i hi
+    simpa only [htake i hi] using hmarks.markRows (i + 1) (by simpa using hi)
+  · intro i hi
+    simpa only [htake i hi] using hmarks.markChecked (i + 1) (by simpa using hi)
+
+/-- On rollback to the top saved mark `m` (which clears `s'.jobs`), `RepJobsModel` holds for
+`k.entries.take cut`, because `markChecked 0` ensures every entry below `cut` is already checked. -/
+theorem RepMarksModel.rollback_jobs {s' : parse.Input} {k : K} {m : SavedMark}
+    {ms : List SavedMark} {cut : Nat} {cuts : List Nat} {g : RepGhost}
+    (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
+    (hmarks : RepMarksModel k g) (hempty : s'.jobs.val = []) :
+    RepJobsModel s' ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
+  obtain ⟨grows, gmarks⟩ := g
+  obtain ⟨es, kms, kf⟩ := k
+  simp only at hmk hk
+  subst hmk hk
+  exact RepJobsModel.of_all_checked hempty (hmarks.markChecked 0 (by simp))
+
 /-- After flushing (`s.jobs.val = []`), `RepJobsModel` holds for `k.flushed`.
 Proof idea: `deferredIndices k.flushed.entries = []` because every entry has `checked = true`. -/
 theorem RepJobsModel.of_flushed {s : parse.Input} {k : K} {g : RepGhost}
-    (hempty : s.jobs.val = []) : RepJobsModel s k.flushed g := by
-  have hd : deferredIndices k.flushed.entries = [] := by
-    simp [deferredIndices, K.flushed]
-  refine ⟨by rw [hempty, hd]; rfl, ?_⟩
-  intro j hj
-  simp [hempty] at hj
+    (hempty : s.jobs.val = []) : RepJobsModel s k.flushed g :=
+  RepJobsModel.of_all_checked hempty (by simp [K.flushed])
 
 end Layered.Sim
