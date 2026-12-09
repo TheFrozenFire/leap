@@ -119,7 +119,8 @@ mod tests {
     }
 
     fn call(rt: &mut Rt<NoHost>, name: &str, args: Vec<Value>) -> Obj {
-        let f = rt.find_str(name).unwrap_or_else(|| panic!("missing extern {name}"));
+        let n = Obj::<crate::views::Name>::of_str(name);
+        let f = rt.fun_id_of(n.borrow());
         rt.call_values(f, args).unwrap_or_else(|e| panic!("{name} trapped: {e:?}"))
     }
 
