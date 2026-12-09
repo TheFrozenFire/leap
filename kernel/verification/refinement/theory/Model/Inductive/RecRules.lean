@@ -1551,6 +1551,68 @@ theorem Provenance.recursor_rules_oriented {P : Pred} (hprov : P.Provenance) {r 
   obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
   exact i.recursor_rules_oriented hr hk hc hdec
 
+theorem Inductive.recAllowed_map {ζ₁ ζ₂ : Sigs} {ι : IndSig} (pre : ζ₁ ⟶ ζ₂) (I : Inductive ζ₁ ι)
+    {ℓ : Nat} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ} (h : I.RecAllowed ls l) :
+    (I.map pre).RecAllowed ls l := by
+  have hlev : (I.map pre).level = I.level := rfl
+  simpa only [Inductive.RecAllowed, Inductive.subsingleton_map, hlev] using h
+
+/-- D7: every recursor row's public head specification `recrHeadSpecWithPerm` is well typed at the
+row's own universe levels `ls` and motive level `l`. -/
+theorem Installed.recursor_head_typed {P : Pred} {ι : IndSig} {η : Head P.ζ (.inductive ι)}
+    (i : Installed P η) {r : Row} (_hr : r ∈ P.rows)
+    {np ni nm nmin : Nat} {rules : List Rule} {kf : Bool} {ind : Name}
+    (_hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (_hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec)
+    (hps : r.params.length = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    let ls : Fin ι.nlevels → Level r.params.length := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩
+    let l : Level r.params.length :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hps; omega⟩
+    let H := recrHeadSpecWithPerm P.E η idx ls l dec
+    P.E[.nil] ⊢ H.term : H.type := by
+  intro ls l H
+  rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
+  have hdec₁ := roles.indDecor_mono .here (blockDecor P₀ b syn bev) rfl
+  rw [hdec] at hdec₁
+  cases hdec₁
+  apply recrHeadSpecWithPerm_term_hasType idx ls l _ P.wf
+  · rw [Leap.SessionTheory.block_map ext .here]
+    apply Inductive.recAllowed_map
+    change ((blockOf P₀ b syn bev).map (.step .refl)).RecAllowed ls l
+    apply Inductive.recAllowed_map
+    apply blockOf_recAllowed P₀ b syn bev layout ls l
+    intro hop
+    have hop' : ((blockDecor P₀ b syn bev).map ext).onlyProp = true := hop
+    simp only [l, hop', ↓reduceDIte]
+  · intro t c
+    exact Leap.SessionTheory.rowFieldExchange_map ext
+      (blockOf_all_rowFieldExchange P₀ b syn bev layout t c)
+
+/-- Exported wrapper of D7. -/
+theorem Provenance.recursor_head_typed {P : Pred} (hprov : P.Provenance) {r : Row} (hr : r ∈ P.rows)
+    {np ni nm nmin rules kf ind} (hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec)
+    (hps : r.params.length = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    let ls : Fin ι.nlevels → Level r.params.length := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩
+    let l : Level r.params.length :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hps; omega⟩
+    let H := recrHeadSpecWithPerm P.E η idx ls l dec
+    P.E[.nil] ⊢ H.term : H.type := by
+  obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
+  exact i.recursor_head_typed hr hk hc hdec hps
+
 end D6
 
 end Model
