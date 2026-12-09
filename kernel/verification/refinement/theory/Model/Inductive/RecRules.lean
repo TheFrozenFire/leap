@@ -2,6 +2,7 @@ module
 
 public import Model.Inductive.Exports
 public import Model.Inductive.RecFinal
+public import Model.Inductive.Provenance
 
 /-!
 # The role map and recursor rules of an installed block (milestone 1c §1.2, provenance.md §4)
@@ -1414,5 +1415,138 @@ theorem blockOf_recursor_rules (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
       · rw [hrl_has n ls hhas hmem, hrParamsEq]
 
 end D6Local
+
+/-! ### D6 along a provenance record, and the exported wrappers -/
+
+section D6
+
+open Metalean CategoryTheory Leap.EndStatement
+
+theorem orientedRuleRhs_map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : E₀.as ⟶ E₁.as)
+    {coord₀ : Name → Option (RoleCoord (ζ := ζ₀))} {coord₁ : Name → Option (RoleCoord (ζ := ζ₁))}
+    (hco : ∀ n rc, coord₀ n = some rc → coord₁ n = some (rc.map ext.sigs))
+    {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {dec : IndBlockDecor E₀ η} {ps : List Name}
+    {idx : ι.SortIdx} {c : Fin (ι.allNctors idx)} {rhs : Term}
+    (h : Model.OrientedRuleRhs coord₀ η dec ps idx c rhs) :
+    Model.OrientedRuleRhs coord₁ (η.map ext.sigs) (dec.map ext) ps idx c rhs := by
+  obtain ⟨doms, body, hp, h2⟩ := h
+  refine ⟨doms, body, hp, ?_⟩
+  revert h2
+  generalize Term.appSpine body = sp
+  obtain ⟨hd, args⟩ := sp
+  rintro ⟨h1, h2, h3, h4⟩
+  refine ⟨h1, h2, h3, fun q => ?_⟩
+  obtain ⟨ihNode, ihDoms, ihBody, recName, a1, a2, a3, a4⟩ := h4 q
+  exact ⟨ihNode, ihDoms, ihBody, recName, a1, a2, hco _ _ a3, a4⟩
+
+theorem auxSorts_get_map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : E₀.as ⟶ E₁.as)
+    {ι : IndSig} (η : Head ζ₀ (.inductive ι)) (a : Fin ι.nnested) :
+    (E₁.get (η.map ext.sigs)).block.auxSorts a = ((E₀.get η).block.auxSorts a).map ext.sigs := by
+  rw [Leap.SessionTheory.block_map ext η]
+  rfl
+
+/-- D6: every recursor row of an installed block has one rule per constructor in order,
+matching `nfields`, constructor coordinate, and `Model.OrientedRuleRhs`. -/
+theorem Installed.recursor_rules_oriented {P : Pred} {ι : IndSig} {η : Head P.ζ (.inductive ι)}
+    (i : Installed P η) {r : Row} (hr : r ∈ P.rows)
+    {np ni nm nmin : Nat} {rules : List Rule} {kf : Bool} {ind : Name}
+    (hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec) :
+    ∃ hlen : rules.length = ι.allNctors idx,
+      ∀ c : Fin rules.length,
+        let rule := rules[c]
+        let c' : Fin (ι.allNctors idx) := c.cast hlen
+        rule.nfields = ι.allCtorArity idx c' ∧
+        (match (generalizing := false) hidx : idx with
+         | .inl s => P.ρ.coord rule.ctor = some (.ctor η s (c'.cast (by rw [hidx])))
+         | .inr a =>
+             let aux := (P.E.get η).block.auxSorts a
+             P.ρ.coord rule.ctor = some (.ctor aux.head aux.sort
+               ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
+        Model.OrientedRuleRhs P.ρ.coord η dec r.params idx c' rule.rhs := by
+  rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
+  obtain ⟨j, rfl⟩ : ∃ j, toSortIdx b.types.length syn.registry.length j = idx :=
+    ⟨_, toSortIdx_fromSortIdx _ _ idx⟩
+  have hlenRs : rs.length = b.types.length + totalCtorsT b + memberCountT b syn.registry :=
+    layout.2.2.2.2.2.2.2.2.2.1
+  have hpos : b.types.length + totalCtorsT b + j.val < rs.length := by
+    have := j.isLt; simp only [memberCountT] at hlenRs this; omega
+  have hr₀ : rs[b.types.length + totalCtorsT b + j.val]? = some (rs[b.types.length + totalCtorsT b + j.val]'hpos) :=
+    List.getElem?_eq_getElem hpos
+  have hco₀ := blockRoles_coord_recRow P₀ b syn bev layout j hr₀
+  have hco₁ := roles.coord_mono _ _ hco₀
+  have hnm : r.name = (rs[b.types.length + totalCtorsT b + j.val]'hpos).name :=
+    P.ρ.coordInj r.name _ _ hc hco₁
+  have hr₀P : rs[b.types.length + totalCtorsT b + j.val]'hpos ∈ P.rows :=
+    rows_sub _ (List.mem_append_right _ (List.getElem_mem hpos))
+  have hrr := row_eq_of_name_eq_nodup P.denotes.nodup hr hr₀P hnm
+  subst hrr
+  obtain ⟨hlen, hall⟩ := blockOf_recursor_rules P₀ b syn bev layout j hr₀ hk
+  have hdec₁ := roles.indDecor_mono .here (blockDecor P₀ b syn bev) rfl
+  rw [hdec] at hdec₁
+  cases hdec₁
+  refine ⟨hlen, fun c => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hall c
+  refine ⟨h1, ?_, orientedRuleRhs_map ext roles.coord_mono h4⟩
+  split
+  · rename_i s hs
+    exact roles.coord_mono _ _ (h2 s hs)
+  · rename_i a ha
+    dsimp only
+    rw [auxSorts_get_map ext .here a]
+    exact roles.coord_mono _ _ (h3 a ha)
+
+/-- A head with a decoration is not the private seed, so it has a provenance record. -/
+theorem Pred.installed_of_indDecor {P : Pred} (hprov : P.Provenance) {ι : IndSig}
+    {η : Head P.ζ (.inductive ι)} {dec : IndBlockDecor P.E η} (hdec : P.ρ.indDecor η = some dec) :
+    Nonempty (Installed P η) := by
+  apply hprov η
+  intro hpos
+  have hb := P.denotes.bound (.inductive ι) η
+  simp only [RolesBound, hpos, ↓reduceIte] at hb
+  rw [hdec] at hb
+  cases hb
+
+/-- Exported wrapper of D1 and D2: every safe `.former` row reports `nst = ι.nnested` and lists all
+sorts of `η` in order. -/
+theorem Provenance.former_extra {P : Pred} (hprov : P.Provenance) {r : Row} (hr : r ∈ P.rows)
+    {np ni cs rec refl nst all res idx} (hk : r.kind = .former np ni cs rec refl nst all res idx)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {s : Fin ι.nsorts}
+    (hc : P.ρ.coord r.name = some (.ind η s)) :
+    nst = ι.nnested ∧
+    ∃ hlen : all.length = ι.nsorts,
+      ∀ s' : Fin all.length, P.ρ.coord all[s'] = some (.ind η (s'.cast hlen)) := by
+  obtain ⟨rc, _, _, _, hrc, _, _, _, _, _, hform, _, _, _⟩ := P.denotes.reads r hr
+  obtain ⟨ι', η', s', dec, hrcEq, hdec, _⟩ := hform np ni cs rec refl nst all res idx hk
+  rw [hc, hrcEq] at hrc
+  cases hrc
+  obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
+  refine ⟨i.nested_count hr hk hc, ?_⟩
+  obtain ⟨hlen, hsib⟩ := i.sibling_coords hr hk hc
+  exact ⟨hlen, fun s'' => hsib (s''.cast hlen)⟩
+
+/-- Exported wrapper of D6. -/
+theorem Provenance.recursor_rules_oriented {P : Pred} (hprov : P.Provenance) {r : Row}
+    (hr : r ∈ P.rows) {np ni nm nmin rules kf ind}
+    (hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (hdec : P.ρ.indDecor η = some dec) :
+    ∃ hlen : rules.length = ι.allNctors idx,
+      ∀ c : Fin rules.length,
+        let rule := rules[c]
+        let c' : Fin (ι.allNctors idx) := c.cast hlen
+        rule.nfields = ι.allCtorArity idx c' ∧
+        (match (generalizing := false) hidx : idx with
+         | .inl s => P.ρ.coord rule.ctor = some (.ctor η s (c'.cast (by rw [hidx])))
+         | .inr a =>
+             let aux := (P.E.get η).block.auxSorts a
+             P.ρ.coord rule.ctor = some (.ctor aux.head aux.sort
+               ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
+        Model.OrientedRuleRhs P.ρ.coord η dec r.params idx c' rule.rhs := by
+  obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
+  exact i.recursor_rules_oriented hr hk hc hdec
+
+end D6
 
 end Model
