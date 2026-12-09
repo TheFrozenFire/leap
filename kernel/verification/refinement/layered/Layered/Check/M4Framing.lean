@@ -71,7 +71,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes lookupDeclInMap)
+  fixedSpellings litC litN denoteCoord ExprDenotes lookupDeclInMap termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
