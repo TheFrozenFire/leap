@@ -676,9 +676,13 @@ mod tests {
     use super::{core_id, for_core};
     use std::path::Path;
 
+    /// A complete dependency set (`DependencySet::is_complete`) with `manifest`, over Lean core `core`.
     fn set(dir: &Path, manifest: &str, core: Option<&str>) {
-        std::fs::create_dir_all(dir).unwrap();
+        std::fs::create_dir_all(dir.join("artifacts")).unwrap();
         std::fs::write(dir.join("modules.txt"), manifest).unwrap();
+        std::fs::write(dir.join("format"), crate::artifact::hex(&crate::artifact::toolchain())).unwrap();
+        std::fs::write(dir.join("head.jsonl"), "").unwrap();
+        std::fs::write(dir.join(super::BUILTIN_PARSER), "").unwrap();
         if let Some(core) = core { std::fs::write(dir.join("core-id"), format!("{core}\n")).unwrap(); }
     }
 
