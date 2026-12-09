@@ -547,4 +547,126 @@ theorem blockRoles_safe_shape {rs : List Row} (hlay : BlockLayoutPos P.rows b sy
 
 end RoleShape
 
+/-! ### `ReservedOK` under a renaming -/
+
+section ReservedRename
+
+variable (ν : Renaming)
+
+private theorem fix (n : Name) (h : n ∈ fixedNames) : ν.f n = n := ν.fixed n h
+
+theorem expectedType_rename (n : Name) (ps : List Name) :
+    (expectedType n ps).rename ν = expectedType n ps := by
+  have hTrue := fix ν `True (by simp [fixedNames])
+  have hEq := fix ν `Eq (by simp [fixedNames])
+  have hNat := fix ν `Nat (by simp [fixedNames])
+  have hBool := fix ν `Bool (by simp [fixedNames])
+  have hNonempty := fix ν `Nonempty (by simp [fixedNames])
+  have hIff := fix ν `Iff (by simp [fixedNames])
+  have hQuot := fix ν `Quot (by simp [fixedNames])
+  have hQuotMk := fix ν `Quot.mk (by simp [fixedNames])
+  unfold expectedType
+  split <;> simp [Term.rename, hTrue, hEq, hNat, hBool, hNonempty, hIff, hQuot, hQuotMk]
+
+theorem isReservedName_cases {n : Name} (h : isReservedName n = true) :
+    n = `Quot ∨ n = `Quot.mk ∨ n = `Quot.lift ∨ n = `Quot.ind ∨ n = `False ∨ n = `True ∨
+    n = `True.intro ∨ n = `Eq ∨ n = `Eq.refl ∨ n = `Nat ∨ n = `Nat.zero ∨ n = `Nat.succ ∨
+    n = `Bool ∨ n = `Bool.false ∨ n = `Bool.true ∨ n = `Nonempty ∨ n = `Nonempty.intro ∨
+    n = `Iff ∨ n = `Iff.intro ∨ n = `propext ∨ n = `Classical.choice ∨ n = `Quot.sound ∨
+    n = `Lean.trustCompiler := by
+  simp only [isReservedName, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with (((((((((((((((((((((h | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h) | h <;> simp [h]
+
+theorem isReservedName_mem_fixedNames {n : Name} (h : isReservedName n = true) :
+    n ∈ fixedNames := by
+  rcases isReservedName_cases h with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h |
+    h | h | h | h | h | h | h | h <;> subst h <;> simp [fixedNames]
+
+theorem reservedOK_of_not_reserved {rows : List Row} {r : Row}
+    (h : isReservedName r.name = false) : ReservedOK rows r := by
+  have ne : ∀ X, isReservedName X = true → r.name ≠ X := fun X hX e => by
+    rw [e, hX] at h; cases h
+  unfold ReservedOK
+  rw [ite_eq_right (ne `Quot (by simp [isReservedName])), ite_eq_right (ne `Quot.mk (by simp [isReservedName])), ite_eq_right (ne `Quot.lift (by simp [isReservedName])), ite_eq_right (ne `Quot.ind (by simp [isReservedName])), ite_eq_right (ne `False (by simp [isReservedName])), ite_eq_right (ne `True (by simp [isReservedName])), ite_eq_right (ne `True.intro (by simp [isReservedName])), ite_eq_right (ne `Eq (by simp [isReservedName])), ite_eq_right (ne `Eq.refl (by simp [isReservedName])), ite_eq_right (ne `Nat (by simp [isReservedName])), ite_eq_right (ne `Nat.zero (by simp [isReservedName])), ite_eq_right (ne `Nat.succ (by simp [isReservedName])), ite_eq_right (ne `Bool (by simp [isReservedName])), ite_eq_right (ne `Bool.false (by simp [isReservedName])), ite_eq_right (ne `Bool.true (by simp [isReservedName])), ite_eq_right (ne `Nonempty (by simp [isReservedName])), ite_eq_right (ne `Nonempty.intro (by simp [isReservedName])), ite_eq_right (ne `Iff (by simp [isReservedName])), ite_eq_right (ne `Iff.intro (by simp [isReservedName])), ite_eq_right (ne `propext (by simp [isReservedName])), ite_eq_right (ne `Classical.choice (by simp [isReservedName])), ite_eq_right (ne `Quot.sound (by simp [isReservedName])), ite_eq_right (ne `Lean.trustCompiler (by simp [isReservedName]))]
+  trivial
+
+-- One closing tactic serves all 23 reserved names, each using a different subset of the facts.
+set_option linter.unusedSimpArgs false in
+/-- A former, constructor or recursor row keeps `ReservedOK` under a renaming, against any rows. -/
+theorem reservedOK_rename {rows₁ rows₂ : List Row} {r : Row}
+    (hk : (∃ np ni cs rec refl nst all res idx, r.kind = .former np ni cs rec refl nst all res idx) ∨
+          (∃ ind np nf, r.kind = .ctor ind np nf) ∨
+          (∃ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind))
+    (hok : ReservedOK rows₁ r) : ReservedOK rows₂ (r.rename ν) := by
+  cases hres : isReservedName r.name with
+  | false =>
+    apply reservedOK_of_not_reserved
+    cases hres' : isReservedName (ν.f r.name) with
+    | false => exact hres'
+    | true =>
+      have hfx := ν.fixed _ (isReservedName_mem_fixedNames hres')
+      have heq : r.name = ν.f r.name := ν.inj (by rw [hfx])
+      rw [← heq, hres] at hres'
+      cases hres'
+  | true =>
+    have hfix : ν.f r.name = r.name := ν.fixed _ (isReservedName_mem_fixedNames hres)
+    have hn : (r.rename ν).name = r.name := hfix
+    have f0 : ν.f `Quot = `Quot := ν.fixed _ (by simp [fixedNames])
+    have f1 : ν.f `Quot.mk = `Quot.mk := ν.fixed _ (by simp [fixedNames])
+    have f2 : ν.f `Quot.lift = `Quot.lift := ν.fixed _ (by simp [fixedNames])
+    have f3 : ν.f `Quot.ind = `Quot.ind := ν.fixed _ (by simp [fixedNames])
+    have f4 : ν.f `False = `False := ν.fixed _ (by simp [fixedNames])
+    have f5 : ν.f `True = `True := ν.fixed _ (by simp [fixedNames])
+    have f6 : ν.f `True.intro = `True.intro := ν.fixed _ (by simp [fixedNames])
+    have f7 : ν.f `Eq = `Eq := ν.fixed _ (by simp [fixedNames])
+    have f8 : ν.f `Eq.refl = `Eq.refl := ν.fixed _ (by simp [fixedNames])
+    have f9 : ν.f `Nat = `Nat := ν.fixed _ (by simp [fixedNames])
+    have f10 : ν.f `Nat.zero = `Nat.zero := ν.fixed _ (by simp [fixedNames])
+    have f11 : ν.f `Nat.succ = `Nat.succ := ν.fixed _ (by simp [fixedNames])
+    have f12 : ν.f `Bool = `Bool := ν.fixed _ (by simp [fixedNames])
+    have f13 : ν.f `Bool.false = `Bool.false := ν.fixed _ (by simp [fixedNames])
+    have f14 : ν.f `Bool.true = `Bool.true := ν.fixed _ (by simp [fixedNames])
+    have f15 : ν.f `Nonempty = `Nonempty := ν.fixed _ (by simp [fixedNames])
+    have f16 : ν.f `Nonempty.intro = `Nonempty.intro := ν.fixed _ (by simp [fixedNames])
+    have f17 : ν.f `Iff = `Iff := ν.fixed _ (by simp [fixedNames])
+    have f18 : ν.f `Iff.intro = `Iff.intro := ν.fixed _ (by simp [fixedNames])
+    have f19 : ν.f `propext = `propext := ν.fixed _ (by simp [fixedNames])
+    have f20 : ν.f `Classical.choice = `Classical.choice := ν.fixed _ (by simp [fixedNames])
+    have f21 : ν.f `Quot.sound = `Quot.sound := ν.fixed _ (by simp [fixedNames])
+    have f22 : ν.f `Lean.trustCompiler = `Lean.trustCompiler := ν.fixed _ (by simp [fixedNames])
+    have hkne : r.kind ≠ .axiom ∧ ∀ qk fam eqName, r.kind ≠ .quotient qk fam eqName := by
+      constructor
+      · rcases hk with ⟨_, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, h⟩ <;>
+          rw [h] <;> nofun
+      · intro qk fam eqName
+        rcases hk with ⟨_, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, h⟩ <;>
+          rw [h] <;> nofun
+    have hty : ∀ n ps, r.type = expectedType n ps → (r.rename ν).type = expectedType n ps := by
+      intro n ps ht
+      change r.type.rename ν = _
+      rw [ht, expectedType_rename]
+    have hu : (r.rename ν).unsafeFlag = r.unsafeFlag := rfl
+    have hp : (r.rename ν).partialFlag = r.partialFlag := rfl
+    have hps : (r.rename ν).params = r.params := rfl
+    have hkr : (r.rename ν).kind = r.kind.rename ν := rfl
+    rcases isReservedName_cases hres with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h |
+      h | h | h | h | h | h | h | h <;>
+    · unfold ReservedOK at hok ⊢
+      rw [h] at hok
+      rw [hn, h]
+      simp only [Lean.Name.str.injEq, String.reduceEq, and_false, reduceCtorEq, ↓reduceIte] at hok ⊢
+      first
+      | (obtain ⟨_, _, ⟨_, _, _, hq⟩⟩ := hok; exact absurd hq (hkne.2 _ _ _))
+      | (obtain ⟨_, _, _, hq, _⟩ := hok; exact absurd hq hkne.1)
+      | (obtain ⟨h1, h2, h3, ⟨rec, refl, res, idx, hk'⟩, ht⟩ := hok
+         refine ⟨hu ▸ h1, hp ▸ h2, hps ▸ h3, ⟨rec, refl, res, idx, ?_⟩, hty _ _ (hps ▸ ht)⟩
+         rw [hkr, hk']
+         simp [Kind.rename, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22])
+      | (obtain ⟨h1, h2, h3, hk', ht⟩ := hok
+         refine ⟨hu ▸ h1, hp ▸ h2, hps ▸ h3, ?_, hty _ _ (hps ▸ ht)⟩
+         rw [hkr, hk']
+         simp [Kind.rename, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22])
+
+end ReservedRename
+
 end Model
