@@ -1815,7 +1815,7 @@ impl Fun<'_> {
 /// index's `HashMap` (its `DHashMap.Raw` at run time) and `AsyncConsts`; and the impure phase's `obj` and `tobj` of a
 /// `case` with only a default, which stand for any type. A `case` on any other type reads its object's tag, and the
 /// projections of its alternatives read their fields.
-const HOST_CASED: [&str; 8] = ["Lean.Expr", "Lean.Level", "Lean.SMap", "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "obj", "tobj"];
+const HOST_CASED: [&str; 9] = ["Lean.Expr", "Lean.Level", "Lean.SMap", "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "Lean.Meta.DiscrTree.Trie", "obj", "tobj"];
 thread_local! {
     /// The trap messages of the function being emitted: global name and bytes.
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };

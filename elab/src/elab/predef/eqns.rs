@@ -658,7 +658,8 @@ impl<C: Core> Elab<C> {
         // caller's under `withEqnOptions`; each equation's proof in its `realizeConst`, under `c`'s declaration options
         // and in the realization's environment: for a public declaration of the module its exported view, whatever
         // scope asks, where `tryURefl` does not see what the module imports privately.
-        let types = self.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))?;
+        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))));
+        let types = types?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             self.check_realization_owner(c)?;

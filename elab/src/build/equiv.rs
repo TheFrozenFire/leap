@@ -302,7 +302,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             if m == b {
                 return true;
             }
-            if scope_key(names, m) != scope_key(names, b) {
+            if scope_key(names, m) != scope_key(names, b) && !same_hyg_base_different_ctx(names, m, b) {
                 return false;
             }
             return match self.binders_inv.get(&b) {
@@ -364,8 +364,8 @@ impl<'a, 'p> Renaming<'a, 'p> {
     fn terms_in(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
         let body = root.filter(|_| self.env.is_some());
         let mut visits: Vec<Visit> = Vec::new();
-        let mut todo = vec![(a, b, usize::MAX, None)];
-        while let Some((a, b, parent, step)) = todo.pop() {
+        let mut todo = vec![(a, b, usize::MAX, None, false)];
+        while let Some((a, b, parent, step, in_arg)) = todo.pop() {
             if !self.seen.insert((a, b)) {
                 continue;
             }
@@ -384,32 +384,37 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 (E::Sort(u), E::Sort(v)) => self.level(u, v),
                 (E::Const(n, us), E::Const(m, vs)) => self.name(n, m) && self.levels(us, vs),
                 (E::App(f, x), E::App(g, y)) => {
-                    todo.extend([(f, g, at, Some(Step::Function)), (x, y, at, Some(Step::Argument))]);
+                    todo.extend([(f, g, at, Some(Step::Function), in_arg), (x, y, at, Some(Step::Argument), true)]);
                     true
                 }
-                (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
-                    todo.extend([(t, s, at, Some(Step::Domain)), (e, f, at, Some(Step::Body))]);
+                (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) => {
+                    todo.extend([(t, s, at, Some(Step::Domain), in_arg), (e, f, at, Some(Step::Body), in_arg)]);
                     i == j && self.binder(n, m)
+                }
+                (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
+                    todo.extend([(t, s, at, Some(Step::Domain), in_arg), (e, f, at, Some(Step::Body), in_arg)]);
+                    let arrow_in_arg = in_arg && !has_loose_bvar(ex, e, 0) && !has_loose_bvar(ex, f, 0);
+                    i == j && (arrow_in_arg || self.binder(n, m))
                 }
                 // Stock's exports write every `let` as dependent (`have`s included): the flag is not compared.
                 (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) => {
-                    todo.extend([(t, s, at, Some(Step::LetType)), (v, w, at, Some(Step::LetValue)), (e, f, at, Some(Step::LetBody))]);
+                    todo.extend([(t, s, at, Some(Step::LetType), in_arg), (v, w, at, Some(Step::LetValue), in_arg), (e, f, at, Some(Step::LetBody), in_arg)]);
                     self.binder(n, m)
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
                 (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
                 (E::Str(i), E::Str(j)) => ex.strs[i as usize] == ex.strs[j as usize],
                 (E::Proj(n, i, e), E::Proj(m, j, f)) => {
-                    todo.push((e, f, at, Some(Step::Projected)));
+                    todo.push((e, f, at, Some(Step::Projected), in_arg));
                     ex.proj_index_eq(i, j) && self.name(n, m)
                 }
                 // Up to metadata, as the kernel compares (stock's exports keep only `@&` annotations).
                 (E::MData(_, e), _) => {
-                    todo.push((e, b, at, None));
+                    todo.push((e, b, at, None, in_arg));
                     true
                 }
                 (_, E::MData(_, f)) => {
-                    todo.push((a, f, at, Some(Step::Annotated)));
+                    todo.push((a, f, at, Some(Step::Annotated), in_arg));
                     true
                 }
                 _ => false,
@@ -1100,6 +1105,26 @@ fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
     let s = names.display(n).to_string();
     let i = s.rfind("._hyg.")?;
     Some(s[..i + 5].to_string())
+}
+
+/// Whether `e` mentions loose bound variable `idx`.
+fn has_loose_bvar(ex: &crate::expr::Exprs, e: Expr, idx: u32) -> bool {
+    let mut stack = vec![(e, idx)];
+    let mut seen = FxHashSet::default();
+    while let Some((x, k)) = stack.pop() {
+        if !seen.insert((x, k)) {
+            continue;
+        }
+        match ex.get(x) {
+            E::BVar(i) => if i == k { return true; }
+            E::App(f, a) => { stack.push((f, k)); stack.push((a, k)); }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((t, k)); stack.push((b, k + 1)); }
+            E::Let(_, t, v, b, _) => { stack.push((t, k)); stack.push((v, k)); stack.push((b, k + 1)); }
+            E::MData(_, b) | E::Proj(_, _, b) => stack.push((b, k)),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether two macro-scoped names share their user-visible base name but come from different quotation contexts
