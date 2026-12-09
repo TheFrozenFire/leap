@@ -21,12 +21,37 @@ structure TailKept (s s' : scope_backend.Storage) : Prop where
   bounds : s'.free_bounds = s.free_bounds
   older : ∀ e, e < termLen s → tailBound s' e = tailBound s e
   base : s'.free_tail.val ≠ [] → s'.free_tail_base.val ≤ termLen s + 1
+  shape : s'.free_tail.val ≠ [] →
+    (s.free_tail.val ≠ [] ∧ s'.free_tail_base = s.free_tail_base) ∨ s'.free_tail_base.val = termLen s
+  tailEnd : (s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ termLen s) →
+    s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ termLen s + 1
+  baseLen : s'.base_len = s.base_len
+
+/-- The tail-shape facts of a fresh write followed by `record_free_bound` at its handle. -/
+theorem tailShape_of_record {s S s' : scope_backend.Storage} {index : U32} (hidx : index.val = termLen s)
+    (ht : S.free_tail = s.free_tail) (htb : S.free_tail_base = s.free_tail_base)
+    (hsh : s'.free_tail.val ≠ [] →
+      (S.free_tail.val ≠ [] ∧ s'.free_tail_base = S.free_tail_base) ∨ s'.free_tail_base.val = index.val)
+    (hend : (S.free_tail.val ≠ [] → S.free_tail_base.val + S.free_tail.val.length ≤ index.val) →
+      s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ index.val + 1) :
+    (s'.free_tail.val ≠ [] →
+      (s.free_tail.val ≠ [] ∧ s'.free_tail_base = s.free_tail_base) ∨ s'.free_tail_base.val = termLen s) ∧
+    ((s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ termLen s) →
+      s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ termLen s + 1) := by
+  refine ⟨fun hne => ?_, fun hpre hne => ?_⟩
+  · rcases hsh hne with ⟨h1, h2⟩ | h2
+    · exact .inl ⟨by rw [← ht]; exact h1, by rw [h2, htb]⟩
+    · exact .inr (by rw [h2, hidx])
+  · have := hend (fun h1 => by rw [ht, htb, hidx]; exact hpre (by rw [← ht]; exact h1)) hne
+    rw [hidx] at this
+    exact this
 
 /-- The tail effects of writing a cell at `index = termLen s` and then possibly recording its
 saturated free bound. -/
 theorem tailKept_of_record {s S s' : scope_backend.Storage} {index free : U32} (rec : Bool)
     (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
     (hS : S.free_bounds = s.free_bounds ∧ S.free_tail = s.free_tail ∧ S.free_tail_base = s.free_tail_base)
+    (hbl : S.base_len = s.base_len)
     (hidx : index.val = termLen s) (hmax : index.val < U32.max) (hnz : free ≠ 0#u32)
     (h : (if rec then scope_backend.Storage.record_free_bound S index free else ok S) = ok s') :
     TailKept s s' ∧ (rec = true → tailBound s' index.val = some free) := by
@@ -34,13 +59,17 @@ theorem tailKept_of_record {s S s' : scope_backend.Storage} {index free : U32} (
   cases rec with
   | false =>
     cases Result.ok_injective h
-    refine ⟨⟨hb, fun e _ => by simp only [tailBound, ht, htb], fun hne => ?_⟩, by simp⟩
+    refine ⟨⟨hb, fun e _ => by simp only [tailBound, ht, htb], fun hne => ?_,
+      fun hne => .inl ⟨ht ▸ hne, htb⟩, fun hp hne => by rw [ht, htb]; exact Nat.le_succ_of_le (hp (ht ▸ hne)),
+      hbl⟩, by simp⟩
     rw [htb]; have := hbase (ht ▸ hne); omega
   | true =>
     simp only [↓reduceIte] at h
-    obtain ⟨⟨t, b, rfl⟩, hold, hnew, hle⟩ := record_free_bound_spec h
+    obtain ⟨⟨t, b, rfl⟩, hold, hnew, hle, hsh, hend⟩ := record_free_bound_spec h
       (fun hne => by rw [ht, htb] at *; rw [hidx]; exact hbase hne) hnz hmax
-    refine ⟨⟨by simp [hb], fun e he => ?_, fun _ => by simp only at hle ⊢; omega⟩, fun _ => hnew⟩
+    have hsh' := tailShape_of_record hidx ht htb hsh hend
+    refine ⟨⟨by simp [hb], fun e he => ?_, fun _ => by simp only at hle ⊢; omega, hsh'.1, hsh'.2,
+      by simp [hbl]⟩, fun _ => hnew⟩
     rw [hold e (by omega)]
     simp only [tailBound, ht, htb]
 
@@ -252,9 +281,10 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
       have hidx : index.val = termLen s := by rw [hii, hi]
       have hmax : index.val < U32.max := by rw [hidx]; simp only [termLen]; omega
       have hnz : mt.free ≠ 0#u32 := fun hz => by rw [hz] at hge'; simp at hge'
-      obtain ⟨⟨t, b', heq⟩, hold, hnew, hle⟩ := record_free_bound_spec hrec
+      obtain ⟨⟨t, b', heq⟩, hold, hnew, hle, hsh, hend⟩ := record_free_bound_spec hrec
         (fun hne => by rw [hidx]; exact hbase hne) hnz hmax
-      refine ⟨hii, ⟨by rw [heq], fun e he => by rw [hold e (by omega)]; rfl, fun _ => by omega⟩,
+      refine ⟨hii, ⟨by rw [heq], fun e he => by rw [hold e (by omega)]; rfl, fun _ => by omega,
+        (tailShape_of_record hidx rfl rfl hsh hend).1, (tailShape_of_record hidx rfl rfl hsh hend).2, by rw [heq]⟩,
         by rw [heq], by rw [heq], fun _ => hnew⟩
     · rename_i hlt
       have hlt' : ¬ 127 ≤ mt.free.val := by
@@ -263,7 +293,8 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
       have hii : index = i := Option.some.inj hpair.1
       have hs1' := hpair.2
       subst hs1'
-      refine ⟨hii, ⟨rfl, fun e _ => rfl, fun hne => ?_⟩, rfl, rfl, fun hle => absurd hle hlt'⟩
+      refine ⟨hii, ⟨rfl, fun e _ => rfl, fun hne => ?_, fun hne => .inl ⟨hne, rfl⟩,
+        fun hp hne => Nat.le_succ_of_le (hp hne), rfl⟩, rfl, rfl, fun hle => absurd hle hlt'⟩
       have := hbase hne
       show s.free_tail_base.val ≤ termLen s + 1
       omega
@@ -377,11 +408,12 @@ theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
         subst hs'
         have hidx : val1.val = termLen s := hval1
         have hnz : val ≠ 0#u32 := fun hz => by rw [hz] at hge'; simp at hge'
-        obtain ⟨⟨t, b', heq⟩, hold, hnew, hle⟩ := record_free_bound_spec hrec
+        obtain ⟨⟨t, b', heq⟩, hold, hnew, hle, hsh, hend⟩ := record_free_bound_spec hrec
           (fun hne => by rw [hidx]; exact hbase hne) hnz (by rw [hidx]; simp only [termLen]; omega)
         have hp1 : self1.packed = a := by rw [heq]
         refine ⟨⟨by show self1.free_bounds = _; rw [heq], fun e he => (hold e (by omega)).trans rfl,
-            fun _ => by change self1.free_tail_base.val ≤ termLen s + 1; omega⟩,
+            fun _ => by change self1.free_tail_base.val ≤ termLen s + 1; omega,
+            (tailShape_of_record hidx rfl rfl hsh hend).1, (tailShape_of_record hidx rfl rfl hsh hend).2, by rw [heq]⟩,
           by change arenaLen self1.packed = _; rw [hp1, hla]; rfl, by rw [← hii, hidx],
           by show self1.wide_masks = _; rw [heq], ?_⟩
         intro p hp
@@ -399,7 +431,8 @@ theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
         have hii : val1 = i := Option.some.inj hpair.1
         have hs' := hpair.2
         subst hs'
-        refine ⟨⟨rfl, fun e _ => rfl, fun hne => ?_⟩, by simp only [termLen]; omega,
+        refine ⟨⟨rfl, fun e _ => rfl, fun hne => ?_, fun hne => .inl ⟨hne, rfl⟩,
+          fun hp hne => Nat.le_succ_of_le (hp hne), rfl⟩, by simp only [termLen]; omega,
           by rw [← hii]; exact hval1, rfl, ?_⟩
         · have := hbase hne
           change s.free_tail_base.val ≤ termLen s + 1
