@@ -6633,10 +6633,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     // without retaining the unfinalized accumulator).
     super::simp::trie::lazy::seal(rt)?;
     let finalize = descr.ref_handle().field(5).to_owned();
-    let active = template.ref_handle().field(0).field(0).field(1).to_owned();
+    let active = template.ref_handle().field(0).field(0).field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?.to_owned();
     let finalized = rt.apply_obj(finalize, [state])?;
-    let mut stack = Obj::ctor(0, [finalized, active], 1);
-    stack.set_scalar_field::<u8>(2, 0, 1);
+    let stack = Obj::<lean::ScopedState<Any>>::new(finalized, active, true, false, Obj::array_of(std::iter::empty())).erase();
     let state = State::from(Obj::ctor(0, [Obj::ctor(1, [stack, Obj::scalar(0)], 0), scoped, Obj::scalar(0)], 0));
     if in_lane {
         rt.host.exts.lane_scoped_finalized.insert((i, key), state.clone());

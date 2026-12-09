@@ -8,11 +8,14 @@ use crate::view::Array;
 use num_bigint::BigInt;
 use std::ffi::{c_char, c_void, CStr};
 
+pub type FinalizeFn = unsafe extern "C" fn(*mut c_void);
+pub type ForeachFn = unsafe extern "C" fn(*mut c_void, O);
+
 /// `lean_external_class`: the finalizer and the traversal of a C external object's data.
 #[repr(C)]
 pub struct ExternalClass {
-    pub finalize: unsafe extern "C" fn(*mut c_void),
-    pub foreach: unsafe extern "C" fn(*mut c_void, O),
+    pub finalize: FinalizeFn,
+    pub foreach: ForeachFn,
 }
 
 /// The registered C classes, at most [`CLASS_SLOTS`]: a C external object's kind is a slot's address, which tells it
@@ -32,10 +35,7 @@ pub fn c_class(kind: usize) -> Option<&'static ExternalClass> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_register_external_class(
-    finalize: unsafe extern "C" fn(*mut c_void),
-    foreach: unsafe extern "C" fn(*mut c_void, O),
-) -> *const ExternalClass {
+pub extern "C" fn lean_register_external_class(finalize: FinalizeFn, foreach: ForeachFn) -> *const ExternalClass {
     static CLAIMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let i = CLAIMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     assert!(i < CLASS_SLOTS, "more than {CLASS_SLOTS} C external classes");
@@ -56,23 +56,23 @@ pub unsafe extern "C" fn lean_alloc_object(sz: usize) -> O {
 
 /// `lean_alloc_small_object`'s allocation, counted as Lean's runtime counts it (`lean_alloc_object` is not).
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_alloc_small_object_core(sz: u32) -> O {
+pub unsafe extern "C" fn lean_alloc_small_object_core(sz: u32) -> O {
     crate::obj::count_object();
     unsafe { lean_alloc_object(sz as usize) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_free_object(o: O) {
+pub unsafe extern "C" fn lean_free_object(o: O) {
     unsafe { free_cell(o) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_inc_ref_cold(o: O) {
+pub unsafe extern "C" fn lean_inc_ref_cold(o: O) {
     inc_n(o, 1)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_dec_ref_cold(o: O) {
+pub unsafe extern "C" fn lean_dec_ref_cold(o: O) {
     // SAFETY: C runtime calls `lean_dec_ref_cold` to release one owned reference.
     drop(unsafe { Obj::from_word(o as u64) })
 }
@@ -80,7 +80,7 @@ pub extern "C" fn lean_dec_ref_cold(o: O) {
 /// `lean_inc_ref_n` beyond `LEAN_RC_INC_MAX` references (`lean_mk_array`'s of its element): all `n` of them, and a
 /// count they would overflow an internal panic.
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
+pub unsafe extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
     let count = unsafe { Ref::from_word(o as u64) }.ref_count().unsigned_abs() as u64;
     match u32::try_from(n) {
         Ok(n) if count + n as u64 <= i32::MAX as u64 => inc_n(o, n),
@@ -126,21 +126,21 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 
 /// `s ++ t`: `s` owned, `t` borrowed.
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_string_append(s: O, t: O) -> O {
+pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
     // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `push_str` handles aliasing.
     unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_str(Ref::from_word(t as u64).cast()).into_raw() }
 }
 
 /// Cold path of inline `lean_string_push`: `s` owned, `c` Unicode scalar value.
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_string_push_cold(s: O, c: u32) -> O {
+pub unsafe extern "C" fn lean_string_push_cold(s: O, c: u32) -> O {
     let ch = char::from_u32(c).unwrap_or('\u{fffd}');
     // SAFETY: the C ABI passes `s` as an owned string object.
     unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_char(ch).into_raw() }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_array_push(a: O, v: O) -> O {
+pub unsafe extern "C" fn lean_array_push(a: O, v: O) -> O {
     // SAFETY: the C ABI passes `a`, an array, and `v` owned.
     unsafe { Obj::from_word(a as u64).cast::<Array<Any>>().push(Obj::from_word(v as u64)).into_raw() }
 }
@@ -158,19 +158,19 @@ pub unsafe extern "C" fn lean_notify_assert(file: *const c_char, line: i32, cond
     panic!("{}:{line}: assertion violation: {}", s(file), s(condition));
 }
 
-fn parse(s: *const c_char) -> BigInt {
+unsafe fn parse(s: *const c_char) -> BigInt {
     let s = unsafe { CStr::from_ptr(s) }.to_str().expect("a decimal numeral");
     s.parse().unwrap_or_else(|_| panic!("not a decimal numeral: {s}"))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_cstr_to_nat(s: *const c_char) -> O {
-    num::mk_nat(parse(s))
+pub unsafe extern "C" fn lean_cstr_to_nat(s: *const c_char) -> O {
+    num::mk_nat(unsafe { parse(s) })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_cstr_to_int(s: *const c_char) -> O {
-    num::mk_int(parse(s))
+pub unsafe extern "C" fn lean_cstr_to_int(s: *const c_char) -> O {
+    num::mk_int(unsafe { parse(s) })
 }
 
 #[unsafe(no_mangle)]
@@ -193,26 +193,20 @@ pub extern "C" fn lean_big_int64_to_int(n: i64) -> O {
     num::mk_int(BigInt::from(n))
 }
 
-/// The big `Nat` a C caller lends.
-fn lent_nat<'a>(o: O) -> Ref<'a> {
-    // SAFETY: the C caller lends a `Nat` for the call.
-    unsafe { Ref::from_word(o as u64) }
-}
-
 /// The low bits of a big `Nat`, borrowed, as `lean_usize_of_nat` takes them.
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_usize_of_big_nat(o: O) -> usize {
-    num::nat_u64(lent_nat(o)) as usize
+pub unsafe extern "C" fn lean_usize_of_big_nat(o: O) -> usize {
+    num::nat_u64(unsafe { Ref::from_word(o as u64) }) as usize
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_uint64_of_big_nat(o: O) -> u64 {
-    num::nat_u64(lent_nat(o))
+pub unsafe extern "C" fn lean_uint64_of_big_nat(o: O) -> u64 {
+    num::nat_u64(unsafe { Ref::from_word(o as u64) })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn lean_uint32_of_big_nat(o: O) -> u32 {
-    num::nat_u64(lent_nat(o)) as u32
+pub unsafe extern "C" fn lean_uint32_of_big_nat(o: O) -> u32 {
+    num::nat_u64(unsafe { Ref::from_word(o as u64) }) as u32
 }
 
 /// The runtime that called the C code running on this thread, for the Lean functions it applies and the `@[export]`
@@ -266,8 +260,10 @@ unsafe fn apply(f: O, args: &[O]) -> O {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn leap_call_export(name: *const u8, args: *const u64, n: u32) -> u64 {
     let (rt, _, call) = current();
-    let args = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
-    ran(unsafe { call(rt, name, args) }.map(Word)).0
+    unsafe {
+        let args = if n == 0 { &[][..] } else { std::slice::from_raw_parts(args, n as usize) };
+        ran(call(rt, name, args).map(Word)).0
+    }
 }
 
 /// A Lean value's word, as C gets it.
@@ -431,29 +427,49 @@ mod tests {
     }
 
     #[test]
-    fn string_push_cold_and_cadical_in_process() {
+    fn string_push_cold_grows_and_copies_shared() {
+        unsafe {
+            let s = Obj::<crate::view::Str>::string_of("hi");
+            let shared = s.clone();
+            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), '!' as u32) as u64).cast::<crate::view::Str>();
+            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), 'λ' as u32) as u64).cast::<crate::view::Str>();
+            assert_eq!(s.borrow().as_str(), "hi!λ");
+            assert_eq!(shared.borrow().as_str(), "hi");
+        }
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn cadical_in_process() {
         ensure_cadical_init();
         unsafe extern "C" {
             fn lean_cadical_signature(u: O) -> O;
             fn lean_cadical_solver_new() -> O;
             fn lean_cadical_solver_add(s: O, lit: u32) -> O;
+            fn lean_cadical_solver_clause(s: O, lits: O) -> O;
+            fn lean_cadical_solver_set(s: O, opt: O, val: u32) -> u8;
+            fn lean_cadical_solver_get(s: O, opt: O) -> u32;
             fn lean_cadical_solver_solve(s: O) -> u8;
             fn lean_cadical_solver_val(s: O, lit: u32) -> u32;
         }
         unsafe {
-            let s = Obj::<crate::view::Str>::string_of("hi");
-            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), '!' as u32) as u64).cast::<crate::view::Str>();
-            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), 'λ' as u32) as u64).cast::<crate::view::Str>();
-            assert_eq!(s.borrow().as_str(), "hi!λ");
-
             let sig = Obj::from_word(lean_cadical_signature(bx(0)) as u64).cast::<crate::view::Str>();
             assert!(sig.borrow().as_str().contains("cadical"), "unexpected CaDiCaL signature: {}", sig.borrow().as_str());
 
             let sp = lean_cadical_solver_new();
-            // Clauses: [1] and [-1, 2] -> SAT with x1 = 1, x2 = 2.
-            for lit in [1u32, 0, (-1i32) as u32, 2, 0] {
+            let opt = Obj::<crate::view::Str>::string_of("quiet").into_raw();
+            assert_eq!(lean_cadical_solver_set(sp, opt, 1), 1);
+            assert_eq!(lean_cadical_solver_get(sp, opt) as i32, 1);
+            drop(Obj::from_word(opt as u64));
+
+            // Clause [1] via `add`, then [-1, 2] via `clause` (Array Int32) -> SAT with x1 = 1, x2 = 2.
+            for lit in [1u32, 0] {
                 let _ = Obj::from_word(lean_cadical_solver_add(sp, lit) as u64);
             }
+            let clause = Obj::<Array<Any>>::array_of([Obj::scalar((-1i32) as u32 as usize), Obj::scalar(2)]).into_raw();
+            let _ = Obj::from_word(lean_cadical_solver_clause(sp, clause) as u64);
+            drop(Obj::from_word(clause as u64));
+
             let status = lean_cadical_solver_solve(sp);
             assert_eq!(status, 0, "expected SolveResult.sat (0), got {status}");
             assert_eq!(lean_cadical_solver_val(sp, 1) as i32, 1);

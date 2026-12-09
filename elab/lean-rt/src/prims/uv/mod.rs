@@ -84,17 +84,92 @@ pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: Ref<'_, Promis
     crate::tasks::resolve(rt, promise, v)
 }
 
+/// `Some(err)` when `size` is zero: libuv reports an empty receive buffer as `UV_ENOBUFS`, which reads as a resource
+/// shortage rather than an invalid argument.
+pub(crate) fn recv_size_error(size: u64) -> Option<R<crate::obj::Obj>> {
+    (size == 0).then(|| super::io::invalid_argument("receive buffer size must be positive"))
+}
+
 crate::prim! {
-    /// `Std.Internal.UV.Loop.configure (options : @&)`: { accumulateIdleTime, blockSigProfSignal : Bool }.
+    /// `Std.Internal.UV.Loop.configure (options : @&) : IO Unit`: { accumulateIdleTime, blockSigProfSignal : Bool }.
     pub(crate) fn loop_configure(rt, options: crate::obj::Ref, _w: crate::typed::Erased) -> crate::obj::Obj {
-        let r = ffi::loop_configure(options.scalar_field::<u8>(0, 0) != 0, options.scalar_field::<u8>(0, 1) != 0);
-        if r != 0 { return uv_fail(r); }
-        Ok(crate::obj::Obj::scalar(0))
+        uv_status(ffi::loop_configure(options.scalar_field::<u8>(0, 0) != 0, options.scalar_field::<u8>(0, 1) != 0))
     }
 }
 crate::prim! {
     /// `Std.Internal.UV.Loop.alive`.
     pub(crate) fn loop_alive(rt, _w: crate::typed::Erased) -> bool {
         Ok(ffi::loop_alive())
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use super::*;
+    use crate::interp::{Host, R, Rt};
+    use crate::obj::{Obj, Ref};
+    use crate::typed::Value;
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    fn call(rt: &mut Rt<NoHost>, name: &str, args: Vec<Value>) -> Obj {
+        let f = rt.find_str(name).unwrap_or_else(|| panic!("missing extern {name}"));
+        rt.call_values(f, args).unwrap_or_else(|e| panic!("{name} trapped: {e}"))
+    }
+
+    fn world() -> Value { Value::Obj(Obj::scalar(0)) }
+
+    #[test]
+    fn uv_436_contracts() {
+        let mut rt = Rt::new(NoHost);
+        crate::externs::register(&mut rt);
+
+        // `Loop.configure` returns `IO Unit` (`EST.Out.ok ()`: tag 0 heap ctor, not scalar 0).
+        let opts = Obj::ctor(0, [], 2);
+        let res = call(&mut rt, "Std.Internal.UV.Loop.configure", vec![Value::Obj(opts), world()]);
+        assert_eq!(res.borrow().heap_tag(), Some(0), "Loop.configure must return EST.Out.ok");
+        assert_eq!(res.borrow().field(0).unbox(), 0);
+
+        // `System.osSetPriority` out-of-range i64 returns `EST.Out.error` (tag 1).
+        let res = call(&mut rt, "Std.Internal.UV.System.osSetPriority", vec![Value::U64(0), Value::U64((i32::MAX as i64 + 1) as u64), world()]);
+        assert_eq!(res.borrow().heap_tag(), Some(1), "out-of-range priority must error");
+
+        // `System.random` > 0x7FFF_FFFF returns `EST.Out.error` (UV_E2BIG) without allocating.
+        let res = call(&mut rt, "Std.Internal.UV.System.random", vec![Value::U64(0x8000_0000), world()]);
+        assert_eq!(res.borrow().heap_tag(), Some(1), "oversized random request must error");
+
+        // `TCP.Socket.recv?` with size 0 returns `EST.Out.error` (invalidArgument), and `waitAcceptable` before
+        // `listen` returns `EST.Out.error` (invalidArgument).
+        let sock_res = call(&mut rt, "Std.Internal.UV.TCP.Socket.new", vec![world()]);
+        assert_eq!(sock_res.borrow().heap_tag(), Some(0));
+        let sock = sock_res.borrow().field(0).to_owned();
+        let recv0 = call(&mut rt, "Std.Internal.UV.TCP.Socket.recv?", vec![Value::Obj(sock.clone()), Value::U64(0), world()]);
+        assert_eq!(recv0.borrow().heap_tag(), Some(1), "tcp_recv(0) must error");
+        let wait_acc = call(&mut rt, "Std.Internal.UV.TCP.Socket.waitAcceptable", vec![Value::Obj(sock.clone()), world()]);
+        assert_eq!(wait_acc.borrow().heap_tag(), Some(1), "waitAcceptable on non-listening socket must error");
+
+        // `UDP.Socket.recv` with size 0 returns `EST.Out.error` (invalidArgument).
+        let udp_res = call(&mut rt, "Std.Internal.UV.UDP.Socket.new", vec![world()]);
+        assert_eq!(udp_res.borrow().heap_tag(), Some(0));
+        let usock = udp_res.borrow().field(0).to_owned();
+        let urecv0 = call(&mut rt, "Std.Internal.UV.UDP.Socket.recv", vec![Value::Obj(usock.clone()), Value::U64(0), world()]);
+        assert_eq!(urecv0.borrow().heap_tag(), Some(1), "udp_recv(0) must error");
+
+        // `Timer.mk` with timeout 0 & repeating=true starts, cancels, and stops cleanly without leaking.
+        let t_res = call(&mut rt, "Std.Internal.UV.Timer.mk", vec![Value::U64(0), Value::U8(1), world()]);
+        assert_eq!(t_res.borrow().heap_tag(), Some(0));
+        let t = t_res.borrow().field(0).to_owned();
+        let p_res = call(&mut rt, "Std.Internal.UV.Timer.next", vec![Value::Obj(t.clone()), world()]);
+        assert_eq!(p_res.borrow().heap_tag(), Some(0));
+        let _ = call(&mut rt, "Std.Internal.UV.Timer.cancel", vec![Value::Obj(t.clone()), world()]);
+        let _ = call(&mut rt, "Std.Internal.UV.Timer.stop", vec![Value::Obj(t.clone()), world()]);
+        drop((p_res, t, t_res, urecv0, usock, udp_res, wait_acc, recv0, sock, sock_res, res));
+        while run_once(&mut rt).unwrap() {}
     }
 }

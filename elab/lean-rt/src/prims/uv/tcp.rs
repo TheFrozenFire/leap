@@ -5,7 +5,7 @@ use super::addr::{of_sockaddr, to_sockaddr};
 use super::handles::buffers;
 use leap_sys::uv::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, set_buf, uv_buf_t, uv_handle_t,
     uv_req_t, uv_stream_t};
-use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, resolve_with_code, uv_error, uv_fail,
+use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, recv_size_error, resolve_with_code, uv_error, uv_fail,
     uv_status};
 use crate::containers::ByteArray;
 use crate::interp::{Host, R};
@@ -143,6 +143,9 @@ extern "C" fn alloc_recv(h: *mut uv_handle_t, _suggested: usize, buf: *mut uv_bu
     s.bytes.set(Some(bytes));
 }
 extern "C" fn on_recv<H: Host>(stream: *mut uv_stream_t, nread: isize, _buf: *const uv_buf_t) {
+    if nread == 0 {
+        return;
+    }
     UvHandle::of_callback(stream).read_stop();
     let s = handle_ref::<Socket>(stream).state();
     let (promise, bytes, keep) = (s.read.take(), s.bytes.take(), s.reading.take());
@@ -172,6 +175,9 @@ crate::prim! {
         if is_set(&s.read) {
             return already();
         }
+        if let Some(err) = recv_size_error(size) {
+            return err;
+        }
         let promise = new_promise(rt);
         s.bytes.set(Some(vec![0; size as usize]));
         s.read.set(Some(promise.clone()));
@@ -190,12 +196,21 @@ extern "C" fn alloc_none(_h: *mut uv_handle_t, _suggested: usize, buf: *mut uv_b
     set_buf(buf, &mut []);
 }
 extern "C" fn on_readable<H: Host>(stream: *mut uv_stream_t, nread: isize, _buf: *const uv_buf_t) {
+    if nread == 0 {
+        return;
+    }
     UvHandle::of_callback(stream).read_stop();
     let s = handle_ref::<Socket>(stream).state();
     let (promise, keep) = (s.read.take(), s.reading.take());
     in_callback::<H>(|rt| {
         let n = nread as i32;
-        let v = if n == UV_ENOBUFS { except_ok(Obj::scalar(1)) } else if n == UV_EOF { except_ok(Obj::scalar(0)) } else { except_error(uv_error(n)) };
+        let v = if n == UV_EOF {
+            except_ok(Obj::scalar(0))
+        } else if n < 0 && n != UV_ENOBUFS {
+            except_error(uv_error(n))
+        } else {
+            except_ok(Obj::scalar(1))
+        };
         resolve(rt, promise.expect("a wait's promise").borrow(), v)
     });
     drop(keep);
@@ -300,14 +315,11 @@ crate::prim! {
         if !s.listening.get() {
             return not_listening();
         }
-        let promise = new_promise(rt);
         let client = match new_socket() {
             Ok(c) => c,
-            Err(r) => {
-                resolve_with_code(rt, promise.borrow(), r)?;
-                return ok_value(promise);
-            }
+            Err(r) => return uv_fail(r),
         };
+        let promise = new_promise(rt);
         let r = s.uv.accept(client.borrow().state().uv);
         if r != UV_EAGAIN && s.pending_connections.get() > 0 {
             s.pending_connections.set(s.pending_connections.get() - 1);
