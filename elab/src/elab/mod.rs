@@ -1180,6 +1180,8 @@ impl<C: Core> Elab<C> {
         self.do_action_base += self.do_actions.len();
         self.do_actions.clear();
         self.term_reader = Default::default();
+        self.section_fvars.clear();
+        self.let_recs_to_lift.clear();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
