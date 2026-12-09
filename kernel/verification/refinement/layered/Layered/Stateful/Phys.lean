@@ -867,6 +867,18 @@ private theorem cache_default_none {c : verified_cache.Cache}
   rintro ⟨k, -, hl⟩
   simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
+private theorem allCellNames_of_termNamesIn {t : term.Terms}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} (hn : TermNamesIn t names) :
+    AllCellNames (arenaLen names) t.scope := fun k x hk => by
+  have := hn.nodes k x hk
+  cases x <;> exact this
+
+private theorem termNamesIn_of_allCellNames {t : term.Terms}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (hl : ∀ i u, arenaCell t.u.levels i = some u → UnivNamesIn (arenaLen names) u)
+    (hc : AllCellNames (arenaLen names) t.scope) : TermNamesIn t names :=
+  ⟨hl, fun k x hk => by have := hc k x hk; cases x <;> exact this⟩
+
 /-- `Terms.level` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `UnivNamesIn`. -/
 theorem terms_level_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {u : level_ast.Univ} {l : U32}
@@ -957,7 +969,35 @@ theorem terms_close_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < termLen t.scope)
     (hcall : term.scope_adapter.close t e var depth = .ok (res, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  unfold term.scope_adapter.close at hcall
+  obtain ⟨⟨target, t1⟩, hnode, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨ht1, hn1, hpre1, -⟩ := terms_node_phys_frame ht hn (nd := .Free var) trivial hnode
+  obtain ⟨-, -, hu1, hfound⟩ := terms_node_store_ok ht.store hnode
+  have hcellT : termCell t1.scope target.val = some (.Free var) := by
+    obtain ⟨old, hc, hs⟩ := hfound
+    cases old <;> simp only [NodeSame] at hs
+    subst hs; exact hc
+  obtain ⟨⟨o, s⟩, hcl, hcall⟩ := bind_eq_ok hcall
+  unfold scope_backend.Storage.close at hcl
+  obtain ⟨hst, hxs, hns, hres⟩ := close_atom_ok target var _ _ _ _ hcl ht1.store hcellT
+  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  cases o with
+  | none => simp [core.option.Option.expect] at hi
+  | some r' =>
+    simp only [core.option.Option.expect] at hi
+    cases Result.ok_injective hi
+    have he1 : e.val < termLen t1.scope := by
+      have := arenaLen_le_of_prefix_ph ht.store.terms.store.packed ht1.store.terms.store.packed hpre1.packed
+      exact Nat.lt_of_lt_of_le he this
+    obtain ⟨raw, hraw⟩ := ht1.store.terms.decodes e he1
+    have hr := hres _ rfl raw hraw
+    refine ⟨⟨hst, ht1.levels, ht1.inst.scope_grow rfl hxs⟩,
+      termNamesIn_of_allCellNames hn1.levels (hns _ (allCellNames_of_termNamesIn hn1)),
+      hpre1.trans (termsPrefix_of_extend_ph ht1.store.terms.store hst.terms.store hxs ht1.levels.mem
+        ht1.levels.mem (ArenaExtends.refl _)), ?_⟩
+    obtain ⟨x, hx⟩ := rawTermDenotes_cell hr
+    exact termCell_some_lt hst.terms.store.packed hx
 
 /-- `Terms.abstract_range` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
 theorem terms_abstract_range_phys_frame {t t' : term.Terms}
