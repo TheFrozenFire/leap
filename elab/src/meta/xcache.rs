@@ -75,7 +75,7 @@ pub struct XCache {
     shaped: [FxHashMap<Expr, Option<Shaped>>; 2],
     /// The declaration `inst_blocks` and `shaped` belong to, by its set of looked-up constants, and the first term
     /// made after the checkpoint then (a term before it is written by its id).
-    blocks_of: (super::Found, u32),
+    blocks_of: (super::Found, u32, u64),
     /// The interned shapes, which the keys in `map` name, and their generation: keys of an earlier one name shapes
     /// since forgotten.
     shapes: FxHashMap<Box<[u32]>, u32>,
@@ -248,17 +248,26 @@ impl Meta {
         // The key is the tree's tokens with each term written by its shape (`Shaped`); `extra` counts the tokens the
         // tree has more (or fewer), for its size limit.
         let checkpoint = self.st.ex.checkpoint_lens().0;
-        if !Rc::ptr_eq(&self.xcache.blocks_of.0, &self.found) || self.xcache.blocks_of.1 != checkpoint {
+        let alias_ver = self.st.fvar_alias_ver;
+        if !Rc::ptr_eq(&self.xcache.blocks_of.0, &self.found)
+            || self.xcache.blocks_of.1 != checkpoint
+            || self.xcache.blocks_of.2 != alias_ver
+        {
             for b in &mut self.xcache.inst_blocks { b.clear(); }
             for s in &mut self.xcache.shaped { s.clear(); }
-            self.xcache.blocks_of = (self.found.clone(), checkpoint);
+            self.xcache.blocks_of = (self.found.clone(), checkpoint, alias_ver);
         }
         let slot = alpha as usize;
-        let (mut toks, mut vars, mut lvars, mut extra) = match self.xcache.inst_blocks[slot].get(insts) {
+        let aliased = !self.st.fvar_alias.is_empty();
+        let (mut toks, mut vars, mut lvars, mut extra) = match (!aliased).then(|| self.xcache.inst_blocks[slot].get(insts)).flatten() {
             Some(b) => (b.0.clone(), b.1.clone(), b.2.clone(), b.3),
             None => {
                 let mut toks = Vec::with_capacity(64);
-                let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
+                let mut vars: Vec<(bool, u32)> = if aliased {
+                    insts.iter().map(|&x| (true, self.st.fvar_root(x))).collect()
+                } else {
+                    insts.iter().map(|&x| (true, x)).collect()
+                };
                 let mut lvars: Vec<u32> = Vec::new();
                 let mut extra = 0;
                 self.ser_vars(0, &mut toks, &mut vars, &mut lvars, &mut extra, alpha)?;
@@ -266,7 +275,7 @@ impl Meta {
                     return None;
                 }
                 // Types with metavariables may change; others are fixed for the declaration.
-                if lvars.is_empty() && vars.iter().all(|v| v.0) {
+                if !aliased && lvars.is_empty() && vars.iter().all(|v| v.0) {
                     self.xcache.inst_blocks[slot].insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone(), extra)));
                 }
                 (toks, vars, lvars, extra)
@@ -357,7 +366,8 @@ impl Meta {
             let (fv, i) = vars[k];
             toks.push(u32::MAX);
             if fv {
-                let d = &self.fvars[i as usize];
+                let decl_id = if self.st.fvar_alias.is_empty() { i } else { self.local_fvar(self.lctx, i).unwrap_or(i) };
+                let d = &self.fvars[decl_id as usize];
                 let (ty, val, bi) = (d.ty, d.val, d.bi);
                 if alpha && val.is_some() {
                     return None;
@@ -530,6 +540,7 @@ impl Meta {
                 return leaf(toks, None, None, true, self);
             }
             E::FVar(i) => {
+                let i = if self.st.fvar_alias.is_empty() { i } else { self.st.fvar_root(i) };
                 toks.extend([1, 0]);
                 return leaf(toks, Some(Rc::from([(true, i)])), None, true, self);
             }
@@ -643,6 +654,7 @@ impl Meta {
             E::BVar(i) => out.extend([0, i]),
             E::FVar(i) if i >= TC_FVAR_BASE - 1 => out.extend([13, i]),
             E::FVar(i) => {
+                let i = if self.st.fvar_alias.is_empty() { i } else { self.st.fvar_root(i) };
                 let k = var(true, i, vars);
                 out.extend([1, k]);
             }
@@ -918,6 +930,46 @@ mod tests {
         let key_b = m.xkey(goal_b, &[], true).unwrap();
         m.xcache_put(key_a, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
         assert!(m.xcache_get(&key_b).is_none());
+    }
+
+    #[test]
+    fn instance_cache_key_normalizes_fvar_aliases() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (nc, nw, nwl, nwr, nil, nir) = (m.n("C"), m.n("W"), m.n("wl"), m.n("wr"), m.n("instL"), m.n("instR"));
+        let cls = m.st.cnst(nc, &[]);
+        let ty_w = m.st.cnst(nw, &[]);
+        // Root variables wl_root, wr_root, and cleaned-up aliases wl_cur, wr_cur in the active lctx.
+        let wl_root = m.push_local(nwl, ty_w, None, BI::Default, false);
+        let wr_root = m.push_local(nwr, ty_w, None, BI::Default, false);
+        let wl_cur = m.push_local(nwl, ty_w, None, BI::Default, false);
+        let wr_cur = m.push_local(nwr, ty_w, None, BI::Default, false);
+        let E::FVar(wl_root_id) = m.st.get(wl_root) else { unreachable!() };
+        let E::FVar(wr_root_id) = m.st.get(wr_root) else { unreachable!() };
+        let E::FVar(wl_cur_id) = m.st.get(wl_cur) else { unreachable!() };
+        let E::FVar(wr_cur_id) = m.st.get(wr_cur) else { unreachable!() };
+        m.st.add_fvar_alias(wl_cur_id, wl_root_id);
+        m.st.add_fvar_alias(wr_cur_id, wr_root_id);
+        let c_wl_cur = m.st.app(cls, wl_cur);
+        let c_wr_cur = m.st.app(cls, wr_cur);
+        let inst_l = m.push_local(nil, c_wl_cur, None, BI::Inst, false);
+        let inst_r = m.push_local(nir, c_wr_cur, None, BI::Inst, false);
+        let E::FVar(inst_l_id) = m.st.get(inst_l) else { unreachable!() };
+        let E::FVar(inst_r_id) = m.st.get(inst_r) else { unreachable!() };
+        let insts = [inst_r_id, inst_l_id];
+
+        // Query mentioning the root fvar `wl_root` must not collide with one mentioning `wr_root`,
+        // and must match the query mentioning `wl_cur`.
+        let q_wl_root = m.st.app(cls, wl_root);
+        let q_wr_root = m.st.app(cls, wr_root);
+        let q_wl_cur = m.st.app(cls, wl_cur);
+        let k_wl_root = m.xkey(q_wl_root, &insts, false).unwrap();
+        let k_wr_root = m.xkey(q_wr_root, &insts, false).unwrap();
+        let k_wl_cur = m.xkey(q_wl_cur, &insts, false).unwrap();
+        assert_eq!(k_wl_root.toks, k_wl_cur.toks);
+        assert_ne!(k_wl_root.toks, k_wr_root.toks);
+        m.xcache_put(k_wl_root, &Some(Cached { expr: inst_l, num_mvars: 0, lparams: Vec::new() }));
+        assert!(m.xcache_get(&k_wr_root).is_none());
+        assert_eq!(m.xcache_get(&k_wl_cur).flatten().unwrap().expr, inst_l);
     }
 
     /// A key writes a term by its shape: two terms' shapes compare as their trees do, after the same variables and
