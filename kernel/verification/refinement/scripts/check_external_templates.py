@@ -88,6 +88,7 @@ def parse_template_decls(path: pathlib.Path) -> tuple[list[tuple[str, str]], lis
             monos.append(m_mono.group(1))
             i += 1
             continue
+        line = re.sub(r"^@\[[^\]]*\]\s*(?=axiom\b)", "", line)
         if re.match(r"^axiom\b", line):
             buf = [line]
             i += 1

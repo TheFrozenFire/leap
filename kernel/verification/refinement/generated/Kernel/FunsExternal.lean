@@ -1452,3 +1452,6 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
   {T : Type _} :
   std.sync.poison.PoisonError T → core.fmt.Formatter → Result
     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+
+@[rust_fun "std::process::id"]
+axiom std.process.id : Result Std.U32

@@ -23719,7 +23719,21 @@ def nbe.Engine.conv_loop1
         eager verdict
 partial_fixpoint
 
-set_option maxHeartbeats 20000 in
+@[reducible] def nbe.evaluatorUsize0 : Std.Usize := 0#usize
+@[reducible] def nbe.evaluatorUsize1 : Std.Usize := 1#usize
+@[reducible] def nbe.evaluatorUsize2 : Std.Usize := 2#usize
+@[reducible] def nbe.evaluatorUsize3 : Std.Usize := 3#usize
+@[reducible] def nbe.evaluatorUsize4 : Std.Usize := 4#usize
+@[reducible] def nbe.evaluatorUsize5 : Std.Usize := 5#usize
+@[reducible] def nbe.evaluatorUsize8 : Std.Usize := 8#usize
+@[reducible] def nbe.evaluatorUsize16 : Std.Usize := 16#usize
+@[reducible] def nbe.evaluatorUsize54 : Std.Usize := 54#usize
+@[reducible] def nbe.evaluatorUsize64 : Std.Usize := 64#usize
+@[reducible] def nbe.evaluatorUsize81 : Std.Usize := 81#usize
+@[reducible] def nbe.evaluatorUsize100 : Std.Usize := 100#usize
+@[reducible] def nbe.evaluatorUsize128 : Std.Usize := 128#usize
+@[reducible] def nbe.evaluatorUsize1024 : Std.Usize := 1024#usize
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono0 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call51 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono51 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call51) :
@@ -23729,7 +23743,7 @@ theorem nbe.evaluatorMono0 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   let checkpoint ← nbe.reduction.ReductionCheckpoint.new self
   let i := alloc.vec.Vec.len self.s.envs
   let i1 ← nbe.id i
-  let i2 ← lift (Std.Usize.wrapping_shl 1#usize nbe.reduction.WINDOW_BITS)
+  let i2 ← lift (Std.Usize.wrapping_shl nbe.evaluatorUsize1 nbe.reduction.WINDOW_BITS)
   let v1 ←
     alloc.vec.Vec.resize nbe.reduction.Evaluation.Insts.CoreCloneClone
       self.trial_evals i2
@@ -23793,7 +23807,7 @@ theorem nbe.evaluatorMono0 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono1 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call2 : recursionDomain → (∀ (c : nbe.reduction.Engine.scoped_eval.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono2 : @Lean.Order.monotone recursionDomain inferInstance (∀ (c : nbe.reduction.Engine.scoped_eval.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun tupled_args => (inferInstance))))) call2) :
@@ -23845,7 +23859,7 @@ theorem nbe.evaluatorMono1 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   | Sum.inr p1 => ok p1) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono2 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call15 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono15 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun p => (inferInstance))))))) call15) :
@@ -23856,7 +23870,7 @@ theorem nbe.evaluatorMono2 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   (call15 recursion) tupled_args ei pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono3 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call123 : recursionDomain → (∀ (c : nbe.Engine.congruent_step.closure) (tupled_args : (nbe.Engine × nbe.V)), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
     nbe.Engine.congruent_step.closure)))
@@ -23884,7 +23898,7 @@ theorem nbe.evaluatorMono3 {recursionDomain : Type} [Lean.Order.PartialOrder rec
        ok (r, { self2 with d := i1 }, (b, v, v1, i2))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono4 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call5 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -23912,7 +23926,7 @@ theorem nbe.evaluatorMono4 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   | _ => (call5 recursion) self env1 e p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono5 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call13 : recursionDomain → (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono13 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))) call13) :
@@ -24011,7 +24025,7 @@ theorem nbe.evaluatorMono5 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono6 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call1 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (expr : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -24105,7 +24119,7 @@ theorem nbe.evaluatorMono6 {recursionDomain : Type} [Lean.Order.PartialOrder rec
       | some v => ok (core.result.Result.Ok v, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono7 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call15 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono15 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun p => (inferInstance))))))) call15) :
@@ -24116,7 +24130,7 @@ theorem nbe.evaluatorMono7 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   (call15 recursion) tupled_args ei pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono8 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call6 : recursionDomain → (∀ (self : nbe.Engine) (key : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -24189,7 +24203,7 @@ theorem nbe.evaluatorMono8 {recursionDomain : Type} [Lean.Order.PartialOrder rec
     | core.result.Result.Err e1 => ok (core.result.Result.Err e1, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono9 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call15 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono15 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun p => (inferInstance))))))) call15) :
@@ -24200,7 +24214,7 @@ theorem nbe.evaluatorMono9 {recursionDomain : Type} [Lean.Order.PartialOrder rec
   (call15 recursion) tupled_args ei pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono10 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call15 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono15 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun p => (inferInstance))))))) call15) :
@@ -24211,7 +24225,7 @@ theorem nbe.evaluatorMono10 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (call15 recursion) tupled_args ei pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono11 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24241,7 +24255,7 @@ theorem nbe.evaluatorMono11 {recursionDomain : Type} [Lean.Order.PartialOrder re
     let idx ← lift (UScalar.cast .Usize i)
     if idx < n
     then
-      let i1 ← lift (Std.Usize.wrapping_sub n 1#usize)
+      let i1 ← lift (Std.Usize.wrapping_sub n nbe.evaluatorUsize1)
       let i2 ← lift (Std.Usize.wrapping_sub i1 idx)
       let v1 ← Slice.index_usize pushed i2
       ok (core.result.Result.Ok v1, self, env1, n)
@@ -24291,7 +24305,7 @@ theorem nbe.evaluatorMono11 {recursionDomain : Type} [Lean.Order.PartialOrder re
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   nbe.EnvNode) self.s.envs i1
               let cons_hit ←
-                if n = 1#usize
+                if n = nbe.evaluatorUsize1
                 then
                   if node.len < 64#u32
                   then
@@ -24342,11 +24356,11 @@ theorem nbe.evaluatorMono11 {recursionDomain : Type} [Lean.Order.PartialOrder re
           nbe.Engine.eval_under_args_mut_loop iter
             { self with t := t1, s := s1 } env2
         let (r, self1) ← (call8 recursion) e env3 body bp
-        ok (r, self1, env3, 0#usize)
+        ok (r, self1, env3, nbe.evaluatorUsize0)
       | Sum.inr t => ok t) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono12 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call11 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V) (n : Std.Usize)
   (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × nbe.EnvId ×
@@ -24364,7 +24378,7 @@ theorem nbe.evaluatorMono12 {recursionDomain : Type} [Lean.Order.PartialOrder re
   ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono13 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call14 : recursionDomain → (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono14 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))) call14) :
@@ -24391,7 +24405,7 @@ theorem nbe.evaluatorMono13 {recursionDomain : Type} [Lean.Order.PartialOrder re
       let i1 := alloc.vec.Vec.len self1.local_values
       if i1 <= index
       then
-        let i2 ← lift (Std.Usize.wrapping_add index 1#usize)
+        let i2 ← lift (Std.Usize.wrapping_add index nbe.evaluatorUsize1)
         let v ←
           alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
             nbe.V.Insts.CoreCloneClone) self1.local_values i2 none
@@ -24410,7 +24424,7 @@ theorem nbe.evaluatorMono13 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono14 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4) :
@@ -24470,7 +24484,7 @@ theorem nbe.evaluatorMono14 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | some v => ok (core.result.Result.Ok v, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono15 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24502,16 +24516,16 @@ theorem nbe.evaluatorMono15 {recursionDomain : Type} [Lean.Order.PartialOrder re
     let v ← nbe.Engine.view self
     let i ← scope_backend.PackedNode.extra_index p
     let a ← nbe.View.impl.extra v i
-    let value ← Array.index_usize a 0#usize
-    let body ← Array.index_usize a 1#usize
+    let value ← Array.index_usize a nbe.evaluatorUsize0
+    let body ← Array.index_usize a nbe.evaluatorUsize1
     (call31 recursion) self env1 value body
   | scope_backend.PackedKind.Proj =>
     let s ← scope_backend.PackedNode.unary p
     let v ← nbe.Engine.view self
     let i ← scope_backend.PackedNode.extra_index p
     let a ← nbe.View.impl.extra v i
-    let n ← Array.index_usize a 0#usize
-    let i1 ← Array.index_usize a 1#usize
+    let n ← Array.index_usize a nbe.evaluatorUsize0
+    let i1 ← Array.index_usize a nbe.evaluatorUsize1
     let (r, self1) ← (call4 recursion) self env1 s
     match r with
     | core.result.Result.Ok val => (call35 recursion) self1 val n i1
@@ -24519,7 +24533,7 @@ theorem nbe.evaluatorMono15 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono16 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call12 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V)
   (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -24558,27 +24572,27 @@ theorem nbe.evaluatorMono16 {recursionDomain : Type} [Lean.Order.PartialOrder re
               let (v4, self1) ← nbe.Engine.nat self n1
               ok (core.result.Result.Ok v4, self1)
             else
-              let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+              let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
               let (v3, self1) ← nbe.Engine.neutral_apply_slice self h sp s
               ok (core.result.Result.Ok v3, self1)
           else
-            let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+            let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
             let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
             ok (core.result.Result.Ok v2, self1)
         | _ =>
-          let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+          let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
           let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
           ok (core.result.Result.Ok v2, self1)
       | _ =>
-        let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+        let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
         let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
         ok (core.result.Result.Ok v2, self1)
     | _ =>
-      let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+      let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
       let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
       ok (core.result.Result.Ok v2, self1)
   | nbe.Val.Lam _ env1 body =>
-    let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+    let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
     (call12 recursion) self env1 s body
   | _ =>
     let e ←
@@ -24592,7 +24606,7 @@ theorem nbe.evaluatorMono16 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Err f1, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono17 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24601,53 +24615,53 @@ theorem nbe.evaluatorMono17 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono17 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call17) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i3 ← Slice.index_usize args i2
     let (r, self1) ← (call4 recursion) self env1 i3
     match r with
@@ -24667,7 +24681,7 @@ theorem nbe.evaluatorMono17 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24681,9 +24695,9 @@ theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono18 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -24693,9 +24707,9 @@ theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call18) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -24705,9 +24719,9 @@ theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -24717,14 +24731,14 @@ theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i3 ← Slice.index_usize args i2
     let (r, self1) ← (call4 recursion) self env1 i3
     match r with
@@ -24740,32 +24754,32 @@ theorem nbe.evaluatorMono18 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (core.result.Result.Ok f, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono19 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
     (call19 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono19 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call19) :
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call19) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance)))))))))))))))))))
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance)))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize) =>
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i2 ← Slice.index_usize args i1
     let (r, self1) ← (call4 recursion) self env1 i2
     match r with
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      let k1 ← lift (Std.Usize.wrapping_add k nbe.evaluatorUsize1)
       (call19 recursion) self1 env1 args n l «class» i1 a k1
     | core.result.Result.Err _ => ok (r, self1)
   else
@@ -24778,32 +24792,32 @@ theorem nbe.evaluatorMono19 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono20 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
     (call20 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono20 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call20) :
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call20) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance)))))))))))))))))))
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance)))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize) =>
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i2 ← Slice.index_usize args i1
     let (r, self1) ← (call4 recursion) self env1 i2
     match r with
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      let k1 ← lift (Std.Usize.wrapping_add k nbe.evaluatorUsize1)
       (call20 recursion) self1 env1 args n l «class» i1 a k1
     | core.result.Result.Err _ => ok (r, self1)
   else
@@ -24816,7 +24830,7 @@ theorem nbe.evaluatorMono20 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono21 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24833,9 +24847,9 @@ theorem nbe.evaluatorMono21 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
   (vals : alloc.vec.Vec nbe.V) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i2 ← Slice.index_usize args i1
     let (r, self1) ← (call4 recursion) self env1 i2
     match r with
@@ -24850,7 +24864,7 @@ theorem nbe.evaluatorMono21 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -24879,64 +24893,64 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono23 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call23)
     (call24 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono24 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call24)
     (call25 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono25 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call25)
     (call26 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -24945,7 +24959,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono26 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -24954,7 +24968,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))) call26)
     (call29 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)))
@@ -24974,7 +24988,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (e : env.Environment) (c : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
     let v ← nbe.Engine.view self
     let v1 ← nbe.View.val v f
@@ -25014,7 +25028,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
                         core.cmp.PartialEqU32 (some n) self.known.nat_succ
                     if b
                     then
-                      let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+                      let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
                       let i2 ← Slice.index_usize args i1
                       let (r, self1) ← (call4 recursion) self env1 i2
                       let s4 ←
@@ -25025,7 +25039,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
                           let o ← nbe.View.nat_value v2 val
                           match o with
                           | none =>
-                            let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
+                            let i3 ← lift (Std.Usize.wrapping_add i1 nbe.evaluatorUsize1)
                             let vals ←
                               smallvec.SmallVec.with_capacity
                                 (ArrayT16.Insts.SmallvecArray nbe.V) i3
@@ -25072,25 +25086,25 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
           match s1 with
           | Sum.inl p =>
             let (k, h1) := p
-            if i <= 4#usize
+            if i <= nbe.evaluatorUsize4
             then
               do
-              let vals := Array.repeat 4#usize nbe.UNUSED
+              let vals := Array.repeat nbe.evaluatorUsize4 nbe.UNUSED
               let (r, self1) ←
                 (call24 recursion) { self with known := k } env1
                   first_f first_a fp f2 a2 head hp args f i h sp h1 sp vals
-                  0#usize pk pk1 nbe.UNUSED e c self.packed self.extra
+                  nbe.evaluatorUsize0 pk pk1 nbe.UNUSED e c self.packed self.extra
                   self.decl_meta self.env self.context
               ok (Sum.inl (r, self1))
             else
               if i <= nbe.SPINE
               then
                 do
-                let vals := Array.repeat 16#usize nbe.UNUSED
+                let vals := Array.repeat nbe.evaluatorUsize16 nbe.UNUSED
                 let (r, self1) ←
                   (call25 recursion) { self with known := k } env1
                     first_f first_a fp f2 a2 head hp args f i h sp h1 sp vals
-                    0#usize pk pk1 nbe.SPINE nbe.UNUSED e c self.packed
+                    nbe.evaluatorUsize0 pk pk1 nbe.SPINE nbe.UNUSED e c self.packed
                     self.extra self.decl_meta self.env self.context
                 ok (Sum.inl (r, self1))
               else
@@ -25111,14 +25125,14 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
         | Sum.inr t => ok (Sum.inr (Sum.inl t))
       | nbe.Val.Lam _ lenv body =>
         do
-        let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+        let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
         let i2 ← Slice.index_usize args i1
         let (r, self1) ← (call4 recursion) self env1 i2
         match r with
         | core.result.Result.Ok val =>
           let s1 : _root_.Sum _ (_root_.Sum _ ((core.result.Result nbe.V
             nbe.Fail) × _)) ←
-            if i1 = 0#usize
+            if i1 = nbe.evaluatorUsize0
             then ok (Sum.inl self1)
             else
               do
@@ -25145,7 +25159,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
             match s1 with
             | Sum.inl self2 =>
               do
-              let s3 ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+              let s3 ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
               let (r1, self3) ← (call12 recursion) self2 lenv s3 body
               match r1 with
               | core.result.Result.Ok val1 => ok (Sum.inl (self3, val1, i1))
@@ -25161,7 +25175,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
         | core.result.Result.Err _ => ok (Sum.inr (Sum.inr (r, self1)))
       | _ =>
         do
-        let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+        let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
         let i2 ← Slice.index_usize args i1
         let (r, self1) ← (call4 recursion) self env1 i2
         match r with
@@ -25192,7 +25206,7 @@ theorem nbe.evaluatorMono22 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (Sum.inr (f, self))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono23 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25201,53 +25215,53 @@ theorem nbe.evaluatorMono23 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono23 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call23) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
   (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
+  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i3 ← Slice.index_usize args i2
     let (r, self1) ← (call4 recursion) self env1 i3
     match r with
@@ -25268,7 +25282,7 @@ theorem nbe.evaluatorMono23 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono24 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25276,52 +25290,52 @@ theorem nbe.evaluatorMono24 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono24 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call24) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 4#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize4)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (v : nbe.V) (e : env.Environment)
   (c : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c1 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i2 ← Slice.index_usize args i1
     let (r, self1) ← (call4 recursion) self env1 i2
     match r with
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      let k1 ← lift (Std.Usize.wrapping_add k nbe.evaluatorUsize1)
       (call24 recursion) self1 env1 first_f first_a fp f2 a2 head
         hp args f i1 h sp h1 sp1 a k1 pk pk1 v e c s s1 s2 e1 c1
     | core.result.Result.Err _ => ok (r, self1)
@@ -25334,7 +25348,7 @@ theorem nbe.evaluatorMono24 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v1, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono25 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25342,52 +25356,52 @@ theorem nbe.evaluatorMono25 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono25 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call25) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V 16#usize)
+  (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : Array nbe.V nbe.evaluatorUsize16)
   (k : Std.Usize) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.Usize) (v : nbe.V)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i3 ← Slice.index_usize args i2
     let (r, self1) ← (call4 recursion) self env1 i3
     match r with
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      let k1 ← lift (Std.Usize.wrapping_add k nbe.evaluatorUsize1)
       (call25 recursion) self1 env1 first_f first_a fp f2 a2 head
         hp args f i2 h sp h1 sp1 a k1 pk pk1 i1 v e c s s1 s2 e1 c1
     | core.result.Result.Err _ => ok (r, self1)
@@ -25400,7 +25414,7 @@ theorem nbe.evaluatorMono25 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v1, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25411,7 +25425,7 @@ theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono26 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -25420,7 +25434,7 @@ theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))) call26) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -25429,7 +25443,7 @@ theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun h1 => (@Lean.Order.instOrderPi _ _ (fun sp1 => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -25438,12 +25452,12 @@ theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (sp : Std.U32) (h1 : nbe.Head) (sp1 : Std.U32) (vals : alloc.vec.Vec nbe.V)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.Usize) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let i3 ← Slice.index_usize args i2
     let (r, self1) ← (call4 recursion) self env1 i3
     match r with
@@ -25458,7 +25472,7 @@ theorem nbe.evaluatorMono26 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok v, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25469,24 +25483,24 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono17 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
   (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
   (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
+  (vals : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) (c : nbe.Class)
   (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
   (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call17)
     (call18 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -25496,9 +25510,9 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono18 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
@@ -25508,22 +25522,22 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (c : nbe.Class) (pk : scope_backend.PackedKind)
   (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
   (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun fp => (@Lean.Order.instOrderPi _ _ (fun f2 => (@Lean.Order.instOrderPi _ _ (fun a2 => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun n1 => (@Lean.Order.instOrderPi _ _ (fun class1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun a => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun pk => (@Lean.Order.instOrderPi _ _ (fun pk1 => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call18)
     (call19 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono19 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call19)
+  (vals : Array nbe.V nbe.evaluatorUsize4) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call19)
     (call20 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono20 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call20)
+  (vals : Array nbe.V nbe.evaluatorUsize16) (k : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun l => (@Lean.Order.instOrderPi _ _ (fun «class» => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun vals => (@Lean.Order.instOrderPi _ _ (fun k => (inferInstance))))))))))))))))))) call20)
     (call21 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
   (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
   (vals : alloc.vec.Vec nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -25581,7 +25595,7 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
               let o ← nbe.View.nat_value v1 val
               match o with
               | none =>
-                let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+                let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
                 let (v2, self3) ← nbe.Engine.neutral_apply_head self2 h s
                 ok (core.result.Result.Ok v2, self3)
               | some num =>
@@ -25592,15 +25606,15 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
                 let (v2, self3) ← nbe.Engine.nat self2 next
                 ok (core.result.Result.Ok v2, self3)
             else
-              let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+              let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
               let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
               ok (core.result.Result.Ok v1, self3)
           | _ =>
-            let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+            let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
             let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
             ok (core.result.Result.Ok v1, self3)
         | _ =>
-          let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+          let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
           let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
           ok (core.result.Result.Ok v1, self3)
       | core.result.Result.Err _ => ok (r, self2)
@@ -25614,13 +25628,13 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
         | core.result.Result.Err _ => ok (r1, self2)
       | core.result.Result.Err _ => ok (r, self1)
   else
-    let buf := Array.repeat 16#usize 0#u32
-    let buf1 ← Array.update buf 0#usize first_a
+    let buf := Array.repeat nbe.evaluatorUsize16 0#u32
+    let buf1 ← Array.update buf nbe.evaluatorUsize0 first_a
     let (f2, a2) ← scope_backend.PackedNode.binary fp
-    let buf2 ← Array.update buf1 1#usize a2
+    let buf2 ← Array.update buf1 nbe.evaluatorUsize1 a2
     let v1 ← nbe.Engine.view self
     let ((head, hp, args), _) ←
-      nbe.View.peel_apps_from v1 f2 2#usize buf2 (alloc.vec.Vec.new Std.U32)
+      nbe.View.peel_apps_from v1 f2 nbe.evaluatorUsize2 buf2 (alloc.vec.Vec.new Std.U32)
     let pk1 ← scope_backend.PackedNode.impl.kind hp
     let b1 ←
       scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq pk1
@@ -25644,10 +25658,10 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
             let s1 ←
               if b3
               then
-                if i > 0#usize
+                if i > nbe.evaluatorUsize0
                 then
                   do
-                  let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+                  let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
                   let i2 ← Slice.index_usize args i1
                   let (r, self2) ← (call4 recursion) self1 env1 i2
                   match r with
@@ -25660,7 +25674,7 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
                         o ()
                     match next_num with
                     | none =>
-                      let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
+                      let i3 ← lift (Std.Usize.wrapping_add i1 nbe.evaluatorUsize1)
                       let vals ←
                         smallvec.SmallVec.with_capacity
                           (ArrayT16.Insts.SmallvecArray nbe.V) i3
@@ -25696,17 +25710,17 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
           else ok (Sum.inl self1)
         match s with
         | Sum.inl self2 =>
-          if i <= 4#usize
+          if i <= nbe.evaluatorUsize4
           then
-            let vals := Array.repeat 4#usize nbe.UNUSED
+            let vals := Array.repeat nbe.evaluatorUsize4 nbe.UNUSED
             (call19 recursion) self2 env1 args n l «class» i vals
-              0#usize
+              nbe.evaluatorUsize0
           else
             if i <= nbe.SPINE
             then
-              let vals := Array.repeat 16#usize nbe.UNUSED
+              let vals := Array.repeat nbe.evaluatorUsize16 nbe.UNUSED
               (call20 recursion) self2 env1 args n l «class» i vals
-                0#usize
+                nbe.evaluatorUsize0
             else
               let vals := alloc.vec.Vec.with_capacity nbe.V i
               (call21 recursion) self2 env1 args n l «class» i vals
@@ -25729,7 +25743,7 @@ theorem nbe.evaluatorMono27 {recursionDomain : Type} [Lean.Order.PartialOrder re
       | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono28 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25739,24 +25753,24 @@ theorem nbe.evaluatorMono28 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun body => (inferInstance))))))))) call12)
     (call28 : recursionDomain → (∀ (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)))
     (mono28 : @Lean.Order.monotone recursionDomain inferInstance (∀ (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun lenv => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))))))))))))))) call28) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun lenv => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance)))))))))))))))))))))))))
       (fun recursion (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) =>
       do
   let s : _root_.Sum _ (_root_.Sum _ ((core.result.Result (Std.Usize × nbe.V)
     nbe.Fail) × _)) ←
-    if i > 0#usize
+    if i > nbe.evaluatorUsize0
     then
       do
       let v1 ← nbe.Engine.view e
@@ -25770,7 +25784,7 @@ theorem nbe.evaluatorMono28 {recursionDomain : Type} [Lean.Order.PartialOrder re
       then ok (Sum.inl ())
       else
         let (_, b1) ← scope_backend.PackedNode.binary p
-        let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+        let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
         let i2 ← Slice.index_usize args i1
         let (r, self) ← (call4 recursion) e env1 i2
         match r with
@@ -25787,10 +25801,10 @@ theorem nbe.evaluatorMono28 {recursionDomain : Type} [Lean.Order.PartialOrder re
                   first_a body pushed n b1 val scope_backend.PackedKind.Lam i2
                   v nbe.SPINE e1 c e.packed e.extra e.decl_meta e.env
                   e.context
-              ok (e2, lenv2, 0#usize)
+              ok (e2, lenv2, nbe.evaluatorUsize0)
             else ok (self, lenv, n)
           let a ← Array.update pushed n1 val
-          let n2 ← lift (Std.Usize.wrapping_add n1 1#usize)
+          let n2 ← lift (Std.Usize.wrapping_add n1 nbe.evaluatorUsize1)
           ok (Sum.inr (Sum.inl (self1, env1, i1, lenv1, first_a, b1, a, n2, v,
             e1, c)))
         | core.result.Result.Err e2 =>
@@ -25814,28 +25828,28 @@ theorem nbe.evaluatorMono28 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono29 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call28 : recursionDomain → (∀ (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)))
     (mono28 : @Lean.Order.monotone recursionDomain inferInstance (∀ (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun lenv => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))))))))))))))) call28) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32), Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun lenv => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun body => (inferInstance)))))))))))))))
       (fun recursion (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32) =>
       do
-  let pushed := Array.repeat 16#usize nbe.UNUSED
-  let a ← Array.update pushed 0#usize first_a
-  (call28 recursion) args self env1 i lenv first_a body a 1#usize
+  let pushed := Array.repeat nbe.evaluatorUsize16 nbe.UNUSED
+  let a ← Array.update pushed nbe.evaluatorUsize0 first_a
+  (call28 recursion) args self env1 i lenv first_a body a nbe.evaluatorUsize1
     nbe.UNUSED self.env self.context) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono30 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -25862,17 +25876,17 @@ theorem nbe.evaluatorMono30 {recursionDomain : Type} [Lean.Order.PartialOrder re
       let v1 ← nbe.Engine.view self1
       let i ← scope_backend.PackedNode.extra_index p
       let a ← nbe.View.impl.extra v1 i
-      let nv ← Array.index_usize a 0#usize
-      let nb ← Array.index_usize a 1#usize
+      let nv ← Array.index_usize a nbe.evaluatorUsize0
+      let nb ← Array.index_usize a nbe.evaluatorUsize1
       let (env2, self2) ← nbe.Engine.extend self1 env1 val
       (call30 recursion) nv self2 env2 nb
     else
-      let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+      let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ val ]))
       (call12 recursion) self1 env1 s body
   | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono31 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call30 : recursionDomain → (∀ (value : Std.U32) (self : nbe.Engine) (env1 : nbe.EnvId) (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono30 : @Lean.Order.monotone recursionDomain inferInstance (∀ (value : Std.U32) (self : nbe.Engine) (env1 : nbe.EnvId) (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun value => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun body => (inferInstance))))))))) call30) :
@@ -25882,7 +25896,7 @@ theorem nbe.evaluatorMono31 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (call30 recursion) value self env1 body) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono32 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call12 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V)
   (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -25936,7 +25950,7 @@ theorem nbe.evaluatorMono32 {recursionDomain : Type} [Lean.Order.PartialOrder re
                     Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add bu
                       bu1
                   let (f1, self1) ← nbe.Engine.nat self n1
-                  let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
+                  let i2 ← lift (Std.Usize.wrapping_add i nbe.evaluatorUsize1)
                   ok (Sum.inr (Sum.inl (self1, f1, i2, e, c)))
                 else
                   let s1 ←
@@ -25980,7 +25994,7 @@ theorem nbe.evaluatorMono32 {recursionDomain : Type} [Lean.Order.PartialOrder re
           ok (Sum.inr (Sum.inr (core.result.Result.Ok v2, self1)))
       | nbe.Val.Lam i2 env1 body =>
         do
-        let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+        let i3 ← lift (Std.Usize.wrapping_add i nbe.evaluatorUsize1)
         let (e1, i4, cur_body) ←
           nbe.Engine.apply_many_loop0_loop0 args self f i3 i2 env1 body env1
             body i body e c
@@ -25998,7 +26012,7 @@ theorem nbe.evaluatorMono32 {recursionDomain : Type} [Lean.Order.PartialOrder re
         let (r, self1) ← (call16 recursion) self f v2
         match r with
         | core.result.Result.Ok val =>
-          let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
+          let i2 ← lift (Std.Usize.wrapping_add i nbe.evaluatorUsize1)
           ok (Sum.inl (self1, val, i2))
         | core.result.Result.Err _ => ok (Sum.inr (Sum.inr (r, self1)))
     match s with
@@ -26014,7 +26028,7 @@ theorem nbe.evaluatorMono32 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (core.result.Result.Ok f, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono33 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call32 : recursionDomain → (∀ (args : Slice nbe.V) (self : nbe.Engine) (f : nbe.V) (i : Std.Usize)
   (e : env.Environment) (c : synthetic.Context), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -26023,10 +26037,10 @@ theorem nbe.evaluatorMono33 {recursionDomain : Type} [Lean.Order.PartialOrder re
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun args => (inferInstance)))))))
       (fun recursion (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V) =>
       do
-  (call32 recursion) args self f 0#usize self.env self.context) := by
+  (call32 recursion) args self f nbe.evaluatorUsize0 self.env self.context) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono34 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call33 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono33 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun args => (inferInstance))))))) call33) :
@@ -26047,7 +26061,7 @@ theorem nbe.evaluatorMono34 {recursionDomain : Type} [Lean.Order.PartialOrder re
     (call33 recursion) self f s1) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono35 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call44 : recursionDomain → (∀ (self : nbe.Engine) (s : nbe.V), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono44 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (inferInstance))))) call44)
@@ -26166,7 +26180,7 @@ theorem nbe.evaluatorMono35 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono36 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4) :
@@ -26203,7 +26217,7 @@ theorem nbe.evaluatorMono36 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono37 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4) :
@@ -26215,7 +26229,7 @@ theorem nbe.evaluatorMono37 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | nbe.Ty.Term env1 e => (call4 recursion) self env1 e) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono38 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call37 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono37 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (inferInstance))))) call37)
@@ -26262,7 +26276,7 @@ theorem nbe.evaluatorMono38 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono39 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -26277,7 +26291,7 @@ theorem nbe.evaluatorMono39 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | nbe.Pi.Value p => (call36 recursion) self p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono40 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41) :
@@ -26330,7 +26344,7 @@ theorem nbe.evaluatorMono40 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono41 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call12 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V)
   (body : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -26351,7 +26365,7 @@ theorem nbe.evaluatorMono41 {recursionDomain : Type} [Lean.Order.PartialOrder re
         self.s.insts key
     match o with
     | none =>
-      let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+      let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
       let (r, self1) ← (call12 recursion) self env1 s body
       match r with
       | core.result.Result.Ok val =>
@@ -26367,7 +26381,7 @@ theorem nbe.evaluatorMono41 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono42 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -26383,9 +26397,9 @@ theorem nbe.evaluatorMono42 {recursionDomain : Type} [Lean.Order.PartialOrder re
       (fun recursion (self : nbe.Engine) (chars : alloc.vec.Vec Char) (of_nat : nbe.V)
   (list : nbe.V) (cons : nbe.V) (i : Std.Usize) =>
       do
-  if i > 0#usize
+  if i > nbe.evaluatorUsize0
   then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i1 ← lift (Std.Usize.wrapping_sub i nbe.evaluatorUsize1)
     let c ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Char) chars i1
     let i2 ← lift (UScalar.cast_fromChar .U32 c)
@@ -26407,7 +26421,7 @@ theorem nbe.evaluatorMono42 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (Sum.inr (list, self))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono43 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -26437,9 +26451,9 @@ theorem nbe.evaluatorMono43 {recursionDomain : Type} [Lean.Order.PartialOrder re
       let (char_, nil, cons, of_nat, _) := val
       let s2 ← lift (Array.to_slice (Std.Array.empty Std.U32))
       let (char_ty, self2) ← nbe.Engine.named self1 char_ s2
-      let s3 ← lift (Array.to_slice (Array.make 1#usize [ 0#u32 ]))
+      let s3 ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ 0#u32 ]))
       let (nil1, self3) ← nbe.Engine.named self2 nil s3
-      let s4 ← lift (Array.to_slice (Array.make 1#usize [ 0#u32 ]))
+      let s4 ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ 0#u32 ]))
       let (cons1, self4) ← nbe.Engine.named self3 cons s4
       let s5 ← lift (Array.to_slice (Std.Array.empty Std.U32))
       let (of_nat1, self5) ← nbe.Engine.named self4 of_nat s5
@@ -26463,7 +26477,7 @@ theorem nbe.evaluatorMono43 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono44 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -26495,7 +26509,7 @@ theorem nbe.evaluatorMono44 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (core.result.Result.Ok none, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono45 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call47 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
@@ -26513,7 +26527,7 @@ theorem nbe.evaluatorMono45 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono46 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call46 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) (succs : Std.U64), Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
@@ -26570,7 +26584,7 @@ theorem nbe.evaluatorMono46 {recursionDomain : Type} [Lean.Order.PartialOrder re
                     "nat successor count overflow")
                 let v5 ← nbe.Engine.view self
                 let s1 ← nbe.View.args v5 sp
-                let pred ← Slice.index_usize s1 0#usize
+                let pred ← Slice.index_usize s1 nbe.evaluatorUsize0
                 let (r, self1) ← (call48 recursion) self pred
                 match r with
                 | core.result.Result.Ok val =>
@@ -26588,7 +26602,7 @@ theorem nbe.evaluatorMono46 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Ok (some bu), self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono47 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call46 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) (succs : Std.U64), Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
@@ -26601,7 +26615,7 @@ theorem nbe.evaluatorMono47 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (call46 recursion) self v 0#u64) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono48 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call49 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) («name» : Std.U32) (start : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono49 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V) («name» : Std.U32) (start : Std.Usize), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun «name» => (@Lean.Order.instOrderPi _ _ (fun start => (inferInstance))))))))) call49)
@@ -26673,7 +26687,7 @@ theorem nbe.evaluatorMono48 {recursionDomain : Type} [Lean.Order.PartialOrder re
   else ok (core.result.Result.Ok v, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono49 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call0 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono0 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call0)
@@ -26689,21 +26703,21 @@ theorem nbe.evaluatorMono49 {recursionDomain : Type} [Lean.Order.PartialOrder re
     if b
     then
       do
-      let i ← lift (Std.Usize.wrapping_mul 128#usize 1024#usize)
+      let i ← lift (Std.Usize.wrapping_mul nbe.evaluatorUsize128 nbe.evaluatorUsize1024)
       let i1 ← lift (core.num.Usize.saturating_add self.admission.observe_at i)
       let s1 : _root_.Sum Unit ((core.result.Result nbe.V nbe.Fail) ×
         nbe.Engine) ←
         if start >= i1
         then
           do
-          let i2 ← lift (Std.Usize.wrapping_mul 1024#usize 1024#usize)
+          let i2 ← lift (Std.Usize.wrapping_mul nbe.evaluatorUsize1024 nbe.evaluatorUsize1024)
           let s2 ←
             if start < i2
             then
               do
               let i3 ← nbe.Store.live_size self.s
-              let i4 ← lift (Std.Usize.wrapping_mul 100#usize 1024#usize)
-              let i5 ← lift (Std.Usize.wrapping_mul i4 1024#usize)
+              let i4 ← lift (Std.Usize.wrapping_mul nbe.evaluatorUsize100 nbe.evaluatorUsize1024)
+              let i5 ← lift (Std.Usize.wrapping_mul i4 nbe.evaluatorUsize1024)
               if i3 < i5
               then
                 let (result, self1) ← (call0 recursion) self v
@@ -26734,27 +26748,27 @@ theorem nbe.evaluatorMono49 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono50 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call50 : recursionDomain → (∀ (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))))
     (mono50 : @Lean.Order.monotone recursionDomain inferInstance (∀ (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun trail => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))) call50)
     (call52 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono52 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun whnf => (inferInstance))))))) call52) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun trail => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance)))))))))))))
       (fun recursion (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) =>
       do
   let i ← lift (UScalar.cast .Usize v1)
@@ -26820,24 +26834,24 @@ theorem nbe.evaluatorMono50 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | Sum.inr p => ok (Sum.inr p)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono51 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call50 : recursionDomain → (∀ (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))))
     (mono50 : @Lean.Order.monotone recursionDomain inferInstance (∀ (e : nbe.Engine) (v : nbe.V) (v1 : nbe.V)
-  (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
+  (trail : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize8) nbe.V)
   (e1 : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun trail => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))) call50) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance)))))
       (fun recursion (self : nbe.Engine) (v : nbe.V) =>
       do
   let trail ← smallvec.SmallVec.new (ArrayT8.Insts.SmallvecArray nbe.V)
   let s : _root_.Sum (nbe.Engine × nbe.V × (smallvec.SmallVec (Array nbe.V
-    8#usize) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.evaluatorUsize8) nbe.V) × Std.U32) ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine) ←
     (call50 recursion) self v v trail self.env self.context
   match s with
@@ -26851,7 +26865,7 @@ theorem nbe.evaluatorMono51 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono52 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call53 : recursionDomain → (∀ (c : nbe.Engine.step.closure) (tupled_args : nbe.Engine), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono53 : @Lean.Order.monotone recursionDomain inferInstance (∀ (c : nbe.Engine.step.closure) (tupled_args : nbe.Engine), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun tupled_args => (inferInstance))))) call53) :
@@ -26906,7 +26920,7 @@ theorem nbe.evaluatorMono52 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => ok (core.result.Result.Ok none, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono53 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -27008,7 +27022,7 @@ theorem nbe.evaluatorMono53 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | _ => ok (core.result.Result.Ok none, tupled_args)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono54 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call52 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono52 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun whnf => (inferInstance))))))) call52)
@@ -27046,8 +27060,8 @@ theorem nbe.evaluatorMono54 {recursionDomain : Type} [Lean.Order.PartialOrder re
               then
                 let v5 ← nbe.Engine.view self
                 let args ← nbe.View.args v5 sp
-                let a0 ← Slice.index_usize args 0#usize
-                let a1 ← Slice.index_usize args 1#usize
+                let a0 ← Slice.index_usize args nbe.evaluatorUsize0
+                let a1 ← Slice.index_usize args nbe.evaluatorUsize1
                 let (b1, self1) ← nbe.Engine.closed self a0
                 let s2 ←
                   if b1
@@ -27090,7 +27104,7 @@ theorem nbe.evaluatorMono54 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => (call52 recursion) self v false) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono55 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call34 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (sp : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono34 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (sp : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun sp => (inferInstance))))))) call34)
@@ -27115,7 +27129,7 @@ theorem nbe.evaluatorMono55 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err _ => ok (r, tupled_args1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono56 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4) :
@@ -27175,7 +27189,7 @@ theorem nbe.evaluatorMono56 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | some _ => ok (core.result.Result.Ok o, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono57 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call58 : recursionDomain → (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono58 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun levels => (@Lean.Order.instOrderPi _ _ (fun sp => (inferInstance))))))))) call58)
@@ -27195,7 +27209,7 @@ theorem nbe.evaluatorMono57 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono58 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call34 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (sp : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono34 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (sp : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun sp => (inferInstance))))))) call34)
@@ -27219,7 +27233,7 @@ theorem nbe.evaluatorMono58 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono59 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call45 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
@@ -27273,8 +27287,8 @@ theorem nbe.evaluatorMono59 {recursionDomain : Type} [Lean.Order.PartialOrder re
           then
             let v2 ← nbe.Engine.view self
             let args ← nbe.View.args v2 sp
-            let arg0 ← Slice.index_usize args 0#usize
-            let arg1 ← Slice.index_usize args 1#usize
+            let arg0 ← Slice.index_usize args nbe.evaluatorUsize0
+            let arg1 ← Slice.index_usize args nbe.evaluatorUsize1
             let (r, self1) ← (call45 recursion) self arg1
             match r with
             | core.result.Result.Ok val =>
@@ -27600,7 +27614,7 @@ theorem nbe.evaluatorMono59 {recursionDomain : Type} [Lean.Order.PartialOrder re
           else ok (core.result.Result.Ok none, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono60 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call47 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
@@ -27674,8 +27688,8 @@ theorem nbe.evaluatorMono60 {recursionDomain : Type} [Lean.Order.PartialOrder re
                       do
                       let v3 ← nbe.Engine.view self
                       let args ← nbe.View.args v3 sp
-                      let a0 ← Slice.index_usize args 0#usize
-                      let a1 ← Slice.index_usize args 1#usize
+                      let a0 ← Slice.index_usize args nbe.evaluatorUsize0
+                      let a1 ← Slice.index_usize args nbe.evaluatorUsize1
                       let b1 ← nbe.V.Insts.CoreCmpPartialEqV.eq a1 one
                       let s5 : _root_.Sum _ (_ × nbe.V × _ × _ × _ × _ × Bool ×
                         _ × _ × _) ←
@@ -27819,7 +27833,7 @@ theorem nbe.evaluatorMono60 {recursionDomain : Type} [Lean.Order.PartialOrder re
     (call60 recursion) e1 v2 i1 v3 v4 v5 b i2 e2 c1) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono61 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call60 : recursionDomain → (∀ (self : nbe.Engine) (root : nbe.V) (add : Std.U32) (one : nbe.V)
   (cur : nbe.V) (pending : alloc.vec.Vec (nbe.V × nbe.V)) (stamp_root : Bool)
@@ -27842,7 +27856,7 @@ theorem nbe.evaluatorMono61 {recursionDomain : Type} [Lean.Order.PartialOrder re
     self.env self.context) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -27935,7 +27949,7 @@ theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder re
                 let i6 := alloc.vec.Vec.len rules
                 let (r1, self3) ←
                   (call65 recursion) self2 induct major1 (decide (i6 =
-                    1#usize))
+                    nbe.evaluatorUsize1))
                 match r1 with
                 | core.result.Result.Ok val1 => ok (Sum.inl (self3, val1))
                 | core.result.Result.Err e =>
@@ -28009,7 +28023,7 @@ theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder re
                                 (Option nbe.V) nbe.Fail) × _) ←
                                 if string_major
                                 then
-                                  if ctor_params != 0#usize
+                                  if ctor_params != nbe.evaluatorUsize0
                                   then
                                     ok (Sum.inr (core.result.Result.Ok none,
                                       self6))
@@ -28260,7 +28274,7 @@ theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder re
                                                 applied1 s9
                                             let i14 ←
                                               lift (Std.Usize.wrapping_add
-                                                major_index 1#usize)
+                                                major_index nbe.evaluatorUsize1)
                                             let s10 ←
                                               core.slice.index.Slice.index
                                                 (core.slice.index.SliceIndexRangeFromUsizeSlice
@@ -28336,7 +28350,7 @@ theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder re
                                             applied1 s9
                                         let i14 ←
                                           lift (Std.Usize.wrapping_add
-                                            major_index 1#usize)
+                                            major_index nbe.evaluatorUsize1)
                                         let s10 ←
                                           core.slice.index.Slice.index
                                             (core.slice.index.SliceIndexRangeFromUsizeSlice
@@ -28374,7 +28388,7 @@ theorem nbe.evaluatorMono62 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono63 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call33 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono33 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun args => (inferInstance))))))) call33)
@@ -28458,25 +28472,25 @@ theorem nbe.evaluatorMono63 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono64 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call35 : recursionDomain → (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono35 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))))))) call35)
     (call64 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono64 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun induct => (@Lean.Order.instOrderPi _ _ (fun major => (@Lean.Order.instOrderPi _ _ (fun ctor_args => (inferInstance))))))))))) call64) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun induct => (@Lean.Order.instOrderPi _ _ (fun major => (@Lean.Order.instOrderPi _ _ (fun ctor_args => (inferInstance)))))))))))
       (fun recursion (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) =>
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V) =>
       do
   let (o, iter1) ←
     core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
@@ -28494,7 +28508,7 @@ theorem nbe.evaluatorMono64 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err _ => ok (Sum.inr (r, self1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call33 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono33 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun args => (inferInstance))))))) call33)
@@ -28502,11 +28516,11 @@ theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder re
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
     (call64 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono64 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V)
-  (ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
+  (ctor_args : smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16) nbe.V), Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun induct => (@Lean.Order.instOrderPi _ _ (fun major => (@Lean.Order.instOrderPi _ _ (fun ctor_args => (inferInstance))))))))))) call64)
     (call67 : recursionDomain → (∀ (self : nbe.Engine) (induct : Std.U32) (ls : nbe.List) (sp : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono67 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (induct : Std.U32) (ls : nbe.List) (sp : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun induct => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (inferInstance))))))))) call67)
@@ -28611,7 +28625,7 @@ theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder re
                           let ctor ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              ctors 0#usize
+                              ctors nbe.evaluatorUsize0
                           let (r3, self6) ← nbe.Engine.decl self5 ctor
                           match r3 with
                           | core.result.Result.Ok val3 =>
@@ -28650,7 +28664,7 @@ theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder re
                                             ok (Sum.inr (core.result.Result.Ok
                                               major, self6))
                                           else
-                                            if fields != 2#usize
+                                            if fields != nbe.evaluatorUsize2
                                             then
                                               ok (Sum.inr
                                                 (core.result.Result.Ok major,
@@ -28725,11 +28739,11 @@ theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder re
                                       (ArrayT16.Insts.SmallvecArray nbe.V)
                                       nbe.V.Insts.CoreMarkerCopy ctor_args s5
                                   let s6 : _root_.Sum (nbe.Engine ×
-                                    (smallvec.SmallVec (Array nbe.V 16#usize)
+                                    (smallvec.SmallVec (Array nbe.V nbe.evaluatorUsize16)
                                     nbe.V)) ((core.result.Result nbe.V
                                     nbe.Fail) × nbe.Engine) ←
                                     (call64 recursion)
-                                      { start := 0#usize, «end» := fields }
+                                      { start := nbe.evaluatorUsize0, «end» := fields }
                                       self8 induct major ctor_args1
                                   match s6 with
                                   | Sum.inl p1 =>
@@ -28759,7 +28773,7 @@ theorem nbe.evaluatorMono65 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => ok (core.result.Result.Ok major, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono66 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -28815,7 +28829,7 @@ theorem nbe.evaluatorMono66 {recursionDomain : Type} [Lean.Order.PartialOrder re
       ok (Sum.inr (core.result.Result.Err e, self1, iter1, fun r1 => r1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono67 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call66 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (ty : nbe.V)
   (start : Std.Usize), Result (_root_.Sum ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -28839,7 +28853,7 @@ theorem nbe.evaluatorMono67 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | env.Kind.Inductive params _ ctors _ _ _ _ _ _ =>
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          ctors 0#usize
+          ctors nbe.evaluatorUsize0
       let (r1, self2) ← (call77 recursion) self1 i ls
       match r1 with
       | core.result.Result.Ok val1 =>
@@ -28853,7 +28867,7 @@ theorem nbe.evaluatorMono67 {recursionDomain : Type} [Lean.Order.PartialOrder re
           (core.ops.range.Range Std.Usize) × (core.ops.range.Range Std.Usize →
           core.ops.range.Range Std.Usize)) ←
           (call66 recursion)
-            { start := 0#usize, «end» := params } self2 val1 start
+            { start := nbe.evaluatorUsize0, «end» := params } self2 val1 start
         match s1 with
         | Sum.inl p => ok p
         | Sum.inr t => let (r2, self3, _, _) := t
@@ -28863,7 +28877,7 @@ theorem nbe.evaluatorMono67 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono68 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -28926,7 +28940,7 @@ theorem nbe.evaluatorMono68 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono69 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -28944,7 +28958,7 @@ theorem nbe.evaluatorMono69 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono70 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -29011,7 +29025,7 @@ theorem nbe.evaluatorMono70 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err _ => ok (Sum.inr (r, self1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono71 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call70 : recursionDomain → (∀ («prefix» : Slice nbe.V)
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter nbe.V))
@@ -29044,7 +29058,7 @@ theorem nbe.evaluatorMono71 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono72 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call72 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (cs : Std.Usize)
   (es : Std.Usize), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
@@ -29085,7 +29099,7 @@ theorem nbe.evaluatorMono72 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err _ => ok (Sum.inr (r, self1, iter1, fun r1 => r1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono73 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
@@ -29138,7 +29152,7 @@ theorem nbe.evaluatorMono73 {recursionDomain : Type} [Lean.Order.PartialOrder re
                 (core.ops.range.Range Std.Usize → core.ops.range.Range
                 Std.Usize)) ←
                 (call72 recursion)
-                  { start := 0#usize, «end» := params } self2 cs es
+                  { start := nbe.evaluatorUsize0, «end» := params } self2 cs es
               match s2 with
               | Sum.inl e => ok (core.result.Result.Ok true, e)
               | Sum.inr t => let (r1, self3, _, _) := t
@@ -29149,7 +29163,7 @@ theorem nbe.evaluatorMono73 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono74 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call74 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (as_ : Std.Usize)
   (es : Std.Usize), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
@@ -29190,7 +29204,7 @@ theorem nbe.evaluatorMono74 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err _ => ok (Sum.inr (r, self1, iter1, fun r1 => r1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono75 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
@@ -29259,7 +29273,7 @@ theorem nbe.evaluatorMono75 {recursionDomain : Type} [Lean.Order.PartialOrder re
                       × (core.ops.range.Range Std.Usize → core.ops.range.Range
                       Std.Usize)) ←
                       (call74 recursion)
-                        { start := 0#usize, «end» := len } self3 as_ es
+                        { start := nbe.evaluatorUsize0, «end» := len } self3 as_ es
                     match s3 with
                     | Sum.inl e => ok (core.result.Result.Ok true, e)
                     | Sum.inr t => let (r2, self4, _, _) := t
@@ -29273,7 +29287,7 @@ theorem nbe.evaluatorMono75 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call33 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono33 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun args => (inferInstance))))))) call33)
@@ -29296,8 +29310,8 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
   let c ← nbe.View.class v n
   let major_index ←
     match c with
-    | nbe.Class.QuotLift => ok 5#usize
-    | _ => ok 4#usize
+    | nbe.Class.QuotLift => ok nbe.evaluatorUsize5
+    | _ => ok nbe.evaluatorUsize4
   let v1 ← nbe.Engine.view self
   let i ← nbe.View.spine_len v1 sp
   let sp_len ← lift (UScalar.cast .Usize i)
@@ -29337,7 +29351,7 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
                   if b
                   then
                     let v7 ← nbe.Engine.view self1
-                    let family ← nbe.View.quot_family v7 mk 3#usize false
+                    let family ← nbe.View.quot_family v7 mk nbe.evaluatorUsize3 false
                     let b1 := core.option.Option.is_some family
                     let same_package ←
                       if b1
@@ -29355,12 +29369,12 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
                       core.option.OptionShared0T.copied core.marker.CopyU32 o1
                     let v9 ← nbe.Engine.view self1
                     let margs ← nbe.View.args v9 msp
-                    let mtype ← Slice.index_usize margs 0#usize
-                    let mrel ← Slice.index_usize margs 1#usize
+                    let mtype ← Slice.index_usize margs nbe.evaluatorUsize0
+                    let mrel ← Slice.index_usize margs nbe.evaluatorUsize1
                     let v10 ← nbe.Engine.view self1
                     let args ← nbe.View.args v10 sp
-                    let arg0 ← Slice.index_usize args 0#usize
-                    let arg1 ← Slice.index_usize args 1#usize
+                    let arg0 ← Slice.index_usize args nbe.evaluatorUsize0
+                    let arg1 ← Slice.index_usize args nbe.evaluatorUsize1
                     let (self2, level_agrees) ←
                       match mk_level with
                       | none => ok (self1, false)
@@ -29453,13 +29467,13 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
                 then
                   let v7 ← nbe.Engine.view self2
                   let s4 ← nbe.View.args v7 msp
-                  let rep ← Slice.index_usize s4 2#usize
+                  let rep ← Slice.index_usize s4 nbe.evaluatorUsize2
                   let v8 ← nbe.Engine.view self2
                   let s5 ← nbe.View.args v8 sp
-                  let f ← Slice.index_usize s5 3#usize
+                  let f ← Slice.index_usize s5 nbe.evaluatorUsize3
                   let i2 ← lift (Std.Usize.wrapping_sub sp_len major_index)
-                  let i3 ← lift (Std.Usize.wrapping_sub i2 1#usize)
-                  let i4 ← lift (Std.Usize.wrapping_add 1#usize i3)
+                  let i3 ← lift (Std.Usize.wrapping_sub i2 nbe.evaluatorUsize1)
+                  let i4 ← lift (Std.Usize.wrapping_add nbe.evaluatorUsize1 i3)
                   let applied ←
                     smallvec.SmallVec.with_capacity
                       (ArrayT8.Insts.SmallvecArray nbe.V) i4
@@ -29468,7 +29482,7 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
                       applied rep
                   let v9 ← nbe.Engine.view self2
                   let s6 ← nbe.View.args v9 sp
-                  let i5 ← lift (Std.Usize.wrapping_add major_index 1#usize)
+                  let i5 ← lift (Std.Usize.wrapping_add major_index nbe.evaluatorUsize1)
                   let s7 ←
                     core.slice.index.Slice.index
                       (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) s6
@@ -29498,7 +29512,7 @@ theorem nbe.evaluatorMono76 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono77 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4) :
@@ -29555,7 +29569,7 @@ theorem nbe.evaluatorMono77 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | some v => ok (core.result.Result.Ok v, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono78 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call77 : recursionDomain → (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono77 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun levels => (inferInstance))))))) call77)
@@ -29585,7 +29599,7 @@ theorem nbe.evaluatorMono78 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | nbe.Head.Const n levels _ => (call77 recursion) self n levels) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono79 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -29683,7 +29697,7 @@ theorem nbe.evaluatorMono79 {recursionDomain : Type} [Lean.Order.PartialOrder re
     | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono80 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call82 : recursionDomain → (∀ (self : nbe.Engine) (h : nbe.Head) (sp : Std.U32) (check1 : Bool), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono82 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (h : nbe.Head) (sp : Std.U32) (check1 : Bool), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun check1 => (inferInstance))))))))) call82) :
@@ -29694,7 +29708,7 @@ theorem nbe.evaluatorMono80 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (call82 recursion) tupled_args h i false) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call37 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono37 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (inferInstance))))) call37)
@@ -29707,14 +29721,14 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
     (call81 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono81 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun start1 => (@Lean.Order.instOrderPi _ _ (fun len1 => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))) call81)
@@ -29725,14 +29739,14 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
     @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun start1 => (@Lean.Order.instOrderPi _ _ (fun len1 => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))
       (fun recursion (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context) =>
       do
@@ -29751,7 +29765,7 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
     let s3 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.Engine × nbe.Head × Std.U32 × Bool × nbe.V × Std.U32 × Std.U32 ×
       Std.Usize × Std.Usize × nbe.Ty × (core.ops.range.Range Std.Usize) ×
-      (Slice scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) ×
+      (Slice scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) ×
       (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
       env.Environment × synthetic.Context) ←
       match r with
@@ -29760,7 +29774,7 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
         | none =>
           do
           let i1 ← lift (Std.Usize.wrapping_add start1 position)
-          let i2 ← lift (Std.Usize.wrapping_add i1 1#usize)
+          let i2 ← lift (Std.Usize.wrapping_add i1 nbe.evaluatorUsize1)
           let s4 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
               nbe.V) self1.s.spine_args { start := start1, «end» := i2 }
@@ -29803,7 +29817,7 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
                       else
                         do
                         let i1 ← lift (Std.Usize.wrapping_add start1 position)
-                        let i2 ← lift (Std.Usize.wrapping_add i1 1#usize)
+                        let i2 ← lift (Std.Usize.wrapping_add i1 nbe.evaluatorUsize1)
                         let s6 ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
@@ -29860,21 +29874,21 @@ theorem nbe.evaluatorMono81 {recursionDomain : Type} [Lean.Order.PartialOrder re
         e4 c3) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono82 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call78 : recursionDomain → (∀ (self : nbe.Engine) (h : nbe.Head), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono78 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (h : nbe.Head), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (inferInstance))))) call78)
     (call81 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono81 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
   (start1 : Std.Usize) (len1 : Std.Usize) (ty : nbe.Ty)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e : env.Environment) (c : synthetic.Context)
   (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun start1 => (@Lean.Order.instOrderPi _ _ (fun len1 => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))) call81)
@@ -29910,7 +29924,7 @@ theorem nbe.evaluatorMono82 {recursionDomain : Type} [Lean.Order.PartialOrder re
     let len ← lift (UScalar.cast .Usize s1.len)
     let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) ←
-      (call81 recursion) { start := 0#usize, «end» := len } self1 h sp
+      (call81 recursion) { start := nbe.evaluatorUsize0, «end» := len } self1 h sp
         check1 t1 s1.start s1.len start len (nbe.Ty.Value t1) self1.packed
         self1.extra self1.decl_meta self1.env self1.context e c
     match s2 with
@@ -29919,7 +29933,7 @@ theorem nbe.evaluatorMono82 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono83 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call78 : recursionDomain → (∀ (self : nbe.Engine) (h : nbe.Head), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono78 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (h : nbe.Head), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun h => (inferInstance))))) call78)
@@ -29947,7 +29961,7 @@ theorem nbe.evaluatorMono83 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | _ => (call78 recursion) self h) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono84 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call85 : recursionDomain → (∀ (c : nbe.Engine.checked_type.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono85 : @Lean.Order.monotone recursionDomain inferInstance (∀ (c : nbe.Engine.checked_type.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun tupled_args => (inferInstance))))) call85) :
@@ -29985,7 +29999,7 @@ theorem nbe.evaluatorMono84 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | some t => ok (core.result.Result.Ok t, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono85 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -30144,7 +30158,7 @@ theorem nbe.evaluatorMono85 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Err f, tupled_args1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono86 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call101 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono101 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))))) call101) :
@@ -30159,7 +30173,7 @@ theorem nbe.evaluatorMono86 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (call101 recursion) en true inner i) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono87 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call90 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)))
     (mono90 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun source => (inferInstance))))))))) call90)
@@ -30179,7 +30193,7 @@ theorem nbe.evaluatorMono87 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono88 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -30203,7 +30217,7 @@ theorem nbe.evaluatorMono88 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono89 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call91 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.V), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)))
     (mono91 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.V), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (inferInstance))))) call91) :
@@ -30223,7 +30237,7 @@ theorem nbe.evaluatorMono89 {recursionDomain : Type} [Lean.Order.PartialOrder re
     else ok (core.result.Result.Err (), self2)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono90 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call91 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.V), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)))
     (mono91 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.V), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (inferInstance))))) call91) :
@@ -30246,7 +30260,7 @@ theorem nbe.evaluatorMono90 {recursionDomain : Type} [Lean.Order.PartialOrder re
     else ok (core.result.Result.Err (), self2)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono91 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48) :
@@ -30266,7 +30280,7 @@ theorem nbe.evaluatorMono91 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono92 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call93 : recursionDomain → (∀ (c : nbe.Engine.type_level.closure) (tupled_args : nbe.Engine), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)))
     (mono93 : @Lean.Order.monotone recursionDomain inferInstance (∀ (c : nbe.Engine.type_level.closure) (tupled_args : nbe.Engine), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun tupled_args => (inferInstance))))) call93) :
@@ -30288,7 +30302,7 @@ theorem nbe.evaluatorMono92 {recursionDomain : Type} [Lean.Order.PartialOrder re
       nbe.Engine)) self ty) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono93 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -30387,7 +30401,7 @@ theorem nbe.evaluatorMono93 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono94 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -30405,7 +30419,7 @@ theorem nbe.evaluatorMono94 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono95 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
@@ -30452,7 +30466,7 @@ theorem nbe.evaluatorMono95 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono96 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -30527,7 +30541,7 @@ theorem nbe.evaluatorMono96 {recursionDomain : Type} [Lean.Order.PartialOrder re
     ok (core.result.Result.Err f, tupled_args1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono97 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -30545,7 +30559,7 @@ theorem nbe.evaluatorMono97 {recursionDomain : Type} [Lean.Order.PartialOrder re
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call38 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result (Option nbe.Pi) nbe.Fail) × nbe.Engine)))
     (mono38 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.Ty), Result ((core.result.Result (Option nbe.Pi) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (inferInstance))))) call38)
@@ -30561,13 +30575,13 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))))
     (mono98 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -30580,13 +30594,13 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call98)
     (call99 : recursionDomain → (∀ (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -30599,15 +30613,15 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))))
     (mono99 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -30620,15 +30634,15 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (@Lean.Order.instOrderPi _ _ (fun s13 => (@Lean.Order.instOrderPi _ _ (fun s14 => (@Lean.Order.instOrderPi _ _ (fun s15 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c4 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call99) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -30641,13 +30655,13 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -30660,13 +30674,13 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context) =>
       do
   let (o1, iter1) ←
@@ -30711,7 +30725,7 @@ theorem nbe.evaluatorMono98 {recursionDomain : Type} [Lean.Order.PartialOrder re
       ok (Sum.inl (core.result.Result.Err e4, self1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call35 : recursionDomain → (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono35 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))))))) call35)
@@ -30733,15 +30747,15 @@ theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))))
     (mono99 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -30754,15 +30768,15 @@ theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (@Lean.Order.instOrderPi _ _ (fun s13 => (@Lean.Order.instOrderPi _ _ (fun s14 => (@Lean.Order.instOrderPi _ _ (fun s15 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c4 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call99) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -30775,15 +30789,15 @@ theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (@Lean.Order.instOrderPi _ _ (fun s13 => (@Lean.Order.instOrderPi _ _ (fun s14 => (@Lean.Order.instOrderPi _ _ (fun s15 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c4 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -30796,15 +30810,15 @@ theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder re
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context)
-  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 2#usize))
+  (s13 : Slice scope_backend.PackedNode) (s14 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s15 : Slice env.DeclMeta) (e4 : env.Environment) (c4 : synthetic.Context) =>
       do
   let (o1, iter1) ←
@@ -30938,7 +30952,7 @@ theorem nbe.evaluatorMono99 {recursionDomain : Type} [Lean.Order.PartialOrder re
       ok (Sum.inl (core.result.Result.Err e5, self1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
@@ -30956,13 +30970,13 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))))
     (mono98 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -30975,13 +30989,13 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (o : Option (alloc.sync.Arc env.Identity)) (params1 : Std.Usize)
   (indices1 : Std.Usize) (result1 : Std.U32) (prop : Bool) (ty : nbe.Ty)
   (start : Std.Usize) (s1 : Slice scope_backend.PackedNode)
-  (s2 : Slice (Array Std.U32 2#usize)) (s3 : Slice env.DeclMeta)
+  (s2 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s3 : Slice env.DeclMeta)
   (e : env.Environment) (c : synthetic.Context)
-  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 2#usize))
+  (s4 : Slice scope_backend.PackedNode) (s5 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s6 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 2#usize))
+  (s7 : Slice scope_backend.PackedNode) (s8 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s9 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context)
-  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 2#usize))
+  (s10 : Slice scope_backend.PackedNode) (s11 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s12 : Slice env.DeclMeta) (e3 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun st => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun st1 => (@Lean.Order.instOrderPi _ _ (fun sn => (@Lean.Order.instOrderPi _ _ (fun ls => (@Lean.Order.instOrderPi _ _ (fun sp => (@Lean.Order.instOrderPi _ _ (fun i1 => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun i2 => (@Lean.Order.instOrderPi _ _ (fun params => (@Lean.Order.instOrderPi _ _ (fun indices => (@Lean.Order.instOrderPi _ _ (fun ctors => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun i3 => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun result => (@Lean.Order.instOrderPi _ _ (fun i4 => (@Lean.Order.instOrderPi _ _ (fun b2 => (@Lean.Order.instOrderPi _ _ (fun b3 => (@Lean.Order.instOrderPi _ _ (fun o => (@Lean.Order.instOrderPi _ _ (fun params1 => (@Lean.Order.instOrderPi _ _ (fun indices1 => (@Lean.Order.instOrderPi _ _ (fun result1 => (@Lean.Order.instOrderPi _ _ (fun prop => (@Lean.Order.instOrderPi _ _ (fun ty => (@Lean.Order.instOrderPi _ _ (fun start => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun s9 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s10 => (@Lean.Order.instOrderPi _ _ (fun s11 => (@Lean.Order.instOrderPi _ _ (fun s12 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call98) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V) (st : nbe.V) (n : Std.U32) (i : Std.U32)
@@ -31029,7 +31043,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                           Str.Insts.CoreFmtDisplay) args
                       let a1 ←
                         core.fmt.Arguments.new
-                          (Array.make 54#usize [
+                          (Array.make nbe.evaluatorUsize54 [
                             49#u8, 105#u8, 110#u8, 118#u8, 97#u8, 108#u8,
                             105#u8, 100#u8, 32#u8, 100#u8, 101#u8, 99#u8,
                             108#u8, 97#u8, 114#u8, 97#u8, 116#u8, 105#u8,
@@ -31039,7 +31053,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                             32#u8, 100#u8, 101#u8, 99#u8, 108#u8, 97#u8,
                             114#u8, 97#u8, 116#u8, 105#u8, 111#u8, 110#u8,
                             32#u8, 39#u8, 192#u8, 1#u8, 39#u8, 0#u8
-                            ]) (Array.make 1#usize [ a ])
+                            ]) (Array.make nbe.evaluatorUsize1 [ a ])
                       let s3 ← alloc.fmt.format a1
                       let msg ← core.hint.must_use s3
                       let (f, self3) ←
@@ -31062,7 +31076,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                           Str.Insts.CoreFmtDisplay) args
                       let a1 ←
                         core.fmt.Arguments.new
-                          (Array.make 81#usize [
+                          (Array.make nbe.evaluatorUsize81 [
                             76#u8, 105#u8, 110#u8, 118#u8, 97#u8, 108#u8,
                             105#u8, 100#u8, 32#u8, 100#u8, 101#u8, 99#u8,
                             108#u8, 97#u8, 114#u8, 97#u8, 116#u8, 105#u8,
@@ -31077,7 +31091,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                             99#u8, 108#u8, 97#u8, 114#u8, 97#u8, 116#u8,
                             105#u8, 111#u8, 110#u8, 32#u8, 39#u8, 192#u8, 1#u8,
                             39#u8, 0#u8
-                            ]) (Array.make 1#usize [ a ])
+                            ]) (Array.make nbe.evaluatorUsize1 [ a ])
                       let s3 ← alloc.fmt.format a1
                       let msg ← core.hint.must_use s3
                       let (f, self4) ←
@@ -31092,7 +31106,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
               let (self3, d) := p
               match d.kind with
               | env.Kind.Inductive params indices ctors b b1 i1 v2 result i2 =>
-                if indices != 0#usize
+                if indices != nbe.evaluatorUsize0
                 then
                   let (f, self4) ←
                     nbe.Engine.projection_error self3 s n i (toStr
@@ -31100,7 +31114,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                   ok (core.result.Result.Err f, self4)
                 else
                   let i3 := alloc.vec.Vec.len ctors
-                  if i3 != 1#usize
+                  if i3 != nbe.evaluatorUsize1
                   then
                     let (f, self4) ←
                       nbe.Engine.projection_error self3 s n i (toStr
@@ -31146,7 +31160,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                         let i6 ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                            ctors 0#usize
+                            ctors nbe.evaluatorUsize0
                         let (r2, self4) ← (call77 recursion) e i6 ls
                         match r2 with
                         | core.result.Result.Ok val2 =>
@@ -31159,7 +31173,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
                           let s4 : _root_.Sum ((core.result.Result nbe.V
                             nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine) ←
                             (call98 recursion)
-                              { start := 0#usize, «end» := params } self4 s st
+                              { start := nbe.evaluatorUsize0, «end» := params } self4 s st
                               n i check1 val sn ls sp d.name d.params
                               d.ty params indices ctors b b1 i1 v2 result i2
                               d.unsafe_ d.partial d.identity params indices
@@ -31197,7 +31211,7 @@ theorem nbe.evaluatorMono100 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono101 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call13 : recursionDomain → (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono13 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))) call13)
@@ -31502,7 +31516,7 @@ theorem nbe.evaluatorMono101 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | core.result.Result.Err e1 => ok (core.result.Result.Err e1, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono102 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call109 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -31515,7 +31529,7 @@ theorem nbe.evaluatorMono102 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call109 recursion) tupled_args true ei i pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono103 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call109 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -31528,7 +31542,7 @@ theorem nbe.evaluatorMono103 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call109 recursion) tupled_args b ei i pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono104 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call109 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -31541,7 +31555,7 @@ theorem nbe.evaluatorMono104 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call109 recursion) tupled_args b ei i pn) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono105 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -31575,7 +31589,7 @@ theorem nbe.evaluatorMono105 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (e2 : env.Environment) (c : synthetic.Context) =>
       do
   let s ←
-    if args_len > 0#usize
+    if args_len > nbe.evaluatorUsize0
     then
       do
       let pk ← scope_backend.PackedNode.impl.kind hp
@@ -31587,7 +31601,7 @@ theorem nbe.evaluatorMono105 {recursionDomain : Type} [Lean.Order.PartialOrder r
       then ok (Sum.inl ())
       else
         let (dom, body) ← scope_backend.PackedNode.binary hp
-        let i1 ← lift (Std.Usize.wrapping_sub args_len 1#usize)
+        let i1 ← lift (Std.Usize.wrapping_sub args_len nbe.evaluatorUsize1)
         let arg ← Slice.index_usize args i1
         let (r, self) ← (call4 recursion) e env2 dom
         let s1 ←
@@ -31612,7 +31626,7 @@ theorem nbe.evaluatorMono105 {recursionDomain : Type} [Lean.Order.PartialOrder r
               let (head_env, self2) ← nbe.Engine.extend self1 env2 av
               let v1 ← nbe.Engine.view self2
               let hp1 ← nbe.View.impl.packed v1 body
-              let args_len1 ← lift (Std.Usize.wrapping_sub args_len 1#usize)
+              let args_len1 ← lift (Std.Usize.wrapping_sub args_len nbe.evaluatorUsize1)
               ok (Sum.inr (self2, check1, env1, e1, p, first_f, first_a, body,
                 hp1, args, head_env, args_len1, i, e2, c))
             | Sum.inr p1 => ok (Sum.inl p1)
@@ -31642,7 +31656,7 @@ theorem nbe.evaluatorMono105 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | Sum.inr p1 => ok (Sum.inl p1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -31666,7 +31680,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono106 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -31675,7 +31689,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))) call106)
     (call107 : recursionDomain → (∀ (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -31684,13 +31698,13 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))))
     (mono107 : @Lean.Order.monotone recursionDomain inferInstance (∀ (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -31699,13 +31713,13 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun d => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pe_env1 => (@Lean.Order.instOrderPi _ _ (fun d1 => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun e5 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call107)
     (call108 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -31714,11 +31728,11 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))))
     (mono108 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -31727,11 +31741,11 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun p1 => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pi_env => (@Lean.Order.instOrderPi _ _ (fun dom => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call108)
     (call113 : recursionDomain → (∀ (self : nbe.Engine) (e : Std.U32) (env1 : nbe.EnvId) (a : Std.U32)
@@ -31744,7 +31758,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -31753,10 +31767,10 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context) =>
       do
-  if idx > 0#usize
+  if idx > nbe.evaluatorUsize0
   then
     let (r, self1) ← (call38 recursion) self t
     let s3 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -31764,17 +31778,17 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
       Std.U32 × Std.U32 × Std.U32 × scope_backend.PackedNode × (Slice Std.U32)
       × nbe.EnvId × Std.Usize × nbe.Ty × Std.Usize × Std.U32 × env.Environment
       × synthetic.Context × (Slice Std.U32) × (Slice scope_backend.PackedNode)
-      × (Slice (Array Std.U32 2#usize)) × (Slice env.DeclMeta) ×
+      × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice env.DeclMeta) ×
       env.Environment × synthetic.Context) ←
       match r with
       | core.result.Result.Ok val =>
         match val with
         | none =>
           do
-          let i1 ← lift (Std.Usize.wrapping_sub idx 1#usize)
+          let i1 ← lift (Std.Usize.wrapping_sub idx nbe.evaluatorUsize1)
           let (e3, function) ←
             nbe.Engine.infer_compound_loop1_loop0
-              { start := 0#usize, «end» := i1 } self1 check1 env1 e p first_f
+              { start := nbe.evaluatorUsize0, «end» := i1 } self1 check1 env1 e p first_f
               first_a head hp args head_env args_len t idx e i e1 c args1 s s1
               s2 e2 c1 self.packed self.extra self.decl_meta self.env
               self.context
@@ -31797,9 +31811,9 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                 match t with
                 | nbe.Ty.Value _ => ok none
                 | nbe.Ty.Term _ pe => ok (some pe)
-              if idx = 1#usize
+              if idx = nbe.evaluatorUsize1
               then
-                let a ← Slice.index_usize args 0#usize
+                let a ← Slice.index_usize args nbe.evaluatorUsize0
                 let s5 : _root_.Sum _ ((core.result.Result nbe.V nbe.Fail) × _)
                   ←
                   if check1
@@ -31809,7 +31823,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                     match r1 with
                     | core.result.Result.Ok val1 =>
                       let (r2, self3) ←
-                        (call113 recursion) self2 e env1 a val1 t 0#usize
+                        (call113 recursion) self2 e env1 a val1 t nbe.evaluatorUsize0
                       match r2 with
                       | core.result.Result.Ok _ => ok (Sum.inl (self3, a))
                       | core.result.Result.Err e3 =>
@@ -31849,18 +31863,18 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                       | Sum.inl p2 =>
                         let (self4, av) := p2
                         let s7 ←
-                          lift (Array.to_slice (Array.make 1#usize [ av ]))
+                          lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ av ]))
                         (call12 recursion) self4 pe_env s7 b
                       | Sum.inr p2 => ok p2
                   | Sum.inr p1 => ok p1
                 ok (Sum.inr (r1, self2))
               else
-                let pushed := Array.repeat 16#usize nbe.UNUSED
+                let pushed := Array.repeat nbe.evaluatorUsize16 nbe.UNUSED
                 let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
                   nbe.Engine) (nbe.Engine × nbe.Ty × Std.Usize) ←
                   (call107 recursion) self1 check1 env1 e p
                     first_f first_a head hp args head_env args_len t idx pe_env
-                    d b pe_env d b cur_pi_expr pushed 0#usize i nbe.UNUSED e1 c
+                    d b pe_env d b cur_pi_expr pushed nbe.evaluatorUsize0 i nbe.UNUSED e1 c
                     args1 s s1 s2 e2 c1 self.packed self.extra self.decl_meta
                     self.env self.context self1.packed self1.extra
                     self1.decl_meta self1.env self1.context
@@ -31868,10 +31882,10 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                 | Sum.inl p1 => ok (Sum.inr p1)
                 | Sum.inr t1 => ok (Sum.inl t1)
             | nbe.Pi.Closure p1 pe_env b =>
-              if idx = 1#usize
+              if idx = nbe.evaluatorUsize1
               then
                 do
-                let a ← Slice.index_usize args 0#usize
+                let a ← Slice.index_usize args nbe.evaluatorUsize0
                 let s5 : _root_.Sum _ ((core.result.Result nbe.V nbe.Fail) × _)
                   ←
                   if check1
@@ -31881,7 +31895,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                     match r1 with
                     | core.result.Result.Ok val1 =>
                       let (r2, self3) ←
-                        (call113 recursion) self2 e env1 a val1 t 0#usize
+                        (call113 recursion) self2 e env1 a val1 t nbe.evaluatorUsize0
                       match r2 with
                       | core.result.Result.Ok _ => ok (Sum.inl (self3, a))
                       | core.result.Result.Err e3 =>
@@ -31921,19 +31935,19 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                       | Sum.inl p3 =>
                         let (self4, av) := p3
                         let s7 ←
-                          lift (Array.to_slice (Array.make 1#usize [ av ]))
+                          lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ av ]))
                         (call12 recursion) self4 pe_env s7 b
                       | Sum.inr p3 => ok p3
                   | Sum.inr p2 => ok p2
                 ok (Sum.inr (r1, self2))
               else
                 do
-                let pushed := Array.repeat 16#usize nbe.UNUSED
+                let pushed := Array.repeat nbe.evaluatorUsize16 nbe.UNUSED
                 let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
                   nbe.Engine) (nbe.Engine × nbe.Ty × Std.Usize) ←
                   (call108 recursion) self1 check1 env1 e p
                     first_f first_a head hp args head_env args_len t idx p1
-                    pe_env b pe_env 0#u32 b none pushed 0#usize i nbe.UNUSED e1
+                    pe_env b pe_env 0#u32 b none pushed nbe.evaluatorUsize0 i nbe.UNUSED e1
                     c args1 s s1 s2 e2 c1 self.packed self.extra self.decl_meta
                     self.env self.context
                 match s5 with
@@ -31941,7 +31955,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
                 | Sum.inr t1 => ok (Sum.inl t1)
             | nbe.Pi.Value p1 =>
               do
-              let idx1 ← lift (Std.Usize.wrapping_sub idx 1#usize)
+              let idx1 ← lift (Std.Usize.wrapping_sub idx nbe.evaluatorUsize1)
               let a ← Slice.index_usize args idx1
               let s5 : _root_.Sum _ ((core.result.Result nbe.V nbe.Fail) × _) ←
                 if check1
@@ -32019,7 +32033,7 @@ theorem nbe.evaluatorMono106 {recursionDomain : Type} [Lean.Order.PartialOrder r
        ok (Sum.inr (r, self1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -32041,13 +32055,13 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))))
     (mono107 : @Lean.Order.monotone recursionDomain inferInstance (∀ (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -32056,13 +32070,13 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun d => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pe_env1 => (@Lean.Order.instOrderPi _ _ (fun d1 => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun e5 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call107)
     (call114 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
@@ -32073,13 +32087,13 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun d => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pe_env1 => (@Lean.Order.instOrderPi _ _ (fun d1 => (@Lean.Order.instOrderPi _ _ (fun b1 => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e4 => (@Lean.Order.instOrderPi _ _ (fun c2 => (@Lean.Order.instOrderPi _ _ (fun s6 => (@Lean.Order.instOrderPi _ _ (fun s7 => (@Lean.Order.instOrderPi _ _ (fun s8 => (@Lean.Order.instOrderPi _ _ (fun e5 => (@Lean.Order.instOrderPi _ _ (fun c3 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -32088,23 +32102,23 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (pe_env : nbe.EnvId) (d : Std.U32) (b : Std.U32) (pe_env1 : nbe.EnvId)
   (d1 : Std.U32) (b1 : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e2 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e3 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e4 : env.Environment) (c2 : synthetic.Context)
-  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 2#usize))
+  (s6 : Slice scope_backend.PackedNode) (s7 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s8 : Slice env.DeclMeta) (e5 : env.Environment) (c3 : synthetic.Context) =>
       do
-  let idx1 ← lift (Std.Usize.wrapping_sub idx 1#usize)
+  let idx1 ← lift (Std.Usize.wrapping_sub idx nbe.evaluatorUsize1)
   let a ← Slice.index_usize args idx1
   let s9 ←
     if check1
     then
       do
       let s10 ←
-        if n = 0#usize
+        if n = nbe.evaluatorUsize0
         then
           do
           let (r, self) ← (call4 recursion) e pe_env1 d1
@@ -32203,13 +32217,13 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
     scope_backend.PackedNode × Std.U32 × Std.U32 × Std.U32 ×
     scope_backend.PackedNode × (Slice Std.U32) × nbe.EnvId × Std.Usize × nbe.Ty
     × Std.Usize × nbe.EnvId × Std.U32 × Std.U32 × nbe.EnvId × Std.U32 × Std.U32
-    × (Option Std.U32) × (Array nbe.V 16#usize) × Std.Usize × Std.U32 × nbe.V ×
+    × (Option Std.U32) × (Array nbe.V nbe.evaluatorUsize16) × Std.Usize × Std.U32 × nbe.V ×
     env.Environment × synthetic.Context × (Slice Std.U32) × (Slice
-    scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) × (Slice
+    scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice
     env.DeclMeta) × env.Environment × synthetic.Context × (Slice
-    scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) × (Slice
+    scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice
     env.DeclMeta) × env.Environment × synthetic.Context × (Slice
-    scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) × (Slice
+    scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice
     env.DeclMeta) × env.Environment × synthetic.Context) (nbe.Engine × nbe.Ty ×
     Std.Usize)) ←
     match s9 with
@@ -32226,7 +32240,7 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
           do
           let v2 ← nbe.Engine.view e6
           let pi_env1 ← nbe.View.root_of v2 pi_env
-          ok (Sum.inl (e6, pi_env1, pushed, 0#usize))
+          ok (Sum.inl (e6, pi_env1, pushed, nbe.evaluatorUsize0))
         else
           do
           let v2 ← nbe.Engine.view e6
@@ -32259,10 +32273,10 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
                     s7 s8 e5 c3 e.packed e.extra e.decl_meta e.env e.context
                     e6.packed e6.extra e6.decl_meta e6.env e6.context
                     self.packed self.extra self.decl_meta self.env self.context
-                ok (e8, pi_env2, 0#usize)
+                ok (e8, pi_env2, nbe.evaluatorUsize0)
               else ok (self, pi_env, n1)
             let a2 ← Array.update pushed n2 av
-            let n3 ← lift (Std.Usize.wrapping_add n2 1#usize)
+            let n3 ← lift (Std.Usize.wrapping_add n2 nbe.evaluatorUsize1)
             ok (Sum.inl (e7, pi_env1, a2, n3))
           | Sum.inr p1 => ok (Sum.inr p1)
       let s12 : _root_.Sum _ (_root_.Sum _ (_ × nbe.Ty × _)) ←
@@ -32274,7 +32288,7 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
             × _ × _ × _ × _ × _ × _ × _ × _ × (Option Std.U32) × _ × _ × _ × _
             × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _
             × _) ←
-            if idx2 > 0#usize
+            if idx2 > nbe.evaluatorUsize0
             then
               do
               let pk ← scope_backend.PackedNode.impl.kind bp
@@ -32292,7 +32306,7 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
             else ok (Sum.inl ())
           match s13 with
           | Sum.inl _ =>
-            if n2 = 0#usize
+            if n2 = nbe.evaluatorUsize0
             then ok (Sum.inr (Sum.inr (e7, nbe.Ty.Term pi_env1 b1, idx2)))
             else
               let s14 ←
@@ -32325,7 +32339,7 @@ theorem nbe.evaluatorMono107 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | Sum.inr t1 => ok (Sum.inr t1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -32349,11 +32363,11 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))))
     (mono108 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -32362,11 +32376,11 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun p1 => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pi_env => (@Lean.Order.instOrderPi _ _ (fun dom => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) call108)
     (call114 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
@@ -32377,11 +32391,11 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun p1 => (@Lean.Order.instOrderPi _ _ (fun pe_env => (@Lean.Order.instOrderPi _ _ (fun b => (@Lean.Order.instOrderPi _ _ (fun pi_env => (@Lean.Order.instOrderPi _ _ (fun dom => (@Lean.Order.instOrderPi _ _ (fun body => (@Lean.Order.instOrderPi _ _ (fun cur_pi_expr => (@Lean.Order.instOrderPi _ _ (fun pushed => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (@Lean.Order.instOrderPi _ _ (fun s3 => (@Lean.Order.instOrderPi _ _ (fun s4 => (@Lean.Order.instOrderPi _ _ (fun s5 => (@Lean.Order.instOrderPi _ _ (fun e3 => (@Lean.Order.instOrderPi _ _ (fun c2 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -32390,21 +32404,21 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (p1 : nbe.V) (pe_env : nbe.EnvId) (b : Std.U32) (pi_env : nbe.EnvId)
   (dom : Std.U32) (body : Std.U32) (cur_pi_expr : Option Std.U32)
-  (pushed : Array nbe.V 16#usize) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
+  (pushed : Array nbe.V nbe.evaluatorUsize16) (n : Std.Usize) (i : Std.U32) (v : nbe.V)
   (e1 : env.Environment) (c : synthetic.Context) (args1 : Slice Std.U32)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
+  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s5 : Slice env.DeclMeta) (e3 : env.Environment) (c2 : synthetic.Context) =>
       do
-  let idx1 ← lift (Std.Usize.wrapping_sub idx 1#usize)
+  let idx1 ← lift (Std.Usize.wrapping_sub idx nbe.evaluatorUsize1)
   let a ← Slice.index_usize args idx1
   let s6 ←
     if check1
     then
       do
       let s7 ←
-        if n = 0#usize
+        if n = nbe.evaluatorUsize0
         then
           let b1 := core.option.Option.is_none cur_pi_expr
           if b1
@@ -32512,11 +32526,11 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
     scope_backend.PackedNode × Std.U32 × Std.U32 × Std.U32 ×
     scope_backend.PackedNode × (Slice Std.U32) × nbe.EnvId × Std.Usize × nbe.Ty
     × Std.Usize × nbe.V × nbe.EnvId × Std.U32 × nbe.EnvId × Std.U32 × Std.U32 ×
-    (Option Std.U32) × (Array nbe.V 16#usize) × Std.Usize × Std.U32 × nbe.V ×
+    (Option Std.U32) × (Array nbe.V nbe.evaluatorUsize16) × Std.Usize × Std.U32 × nbe.V ×
     env.Environment × synthetic.Context × (Slice Std.U32) × (Slice
-    scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) × (Slice
+    scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice
     env.DeclMeta) × env.Environment × synthetic.Context × (Slice
-    scope_backend.PackedNode) × (Slice (Array Std.U32 2#usize)) × (Slice
+    scope_backend.PackedNode) × (Slice (Array Std.U32 nbe.evaluatorUsize2)) × (Slice
     env.DeclMeta) × env.Environment × synthetic.Context) (nbe.Engine × nbe.Ty ×
     Std.Usize)) ←
     match s6 with
@@ -32533,7 +32547,7 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
           do
           let v2 ← nbe.Engine.view e4
           let pi_env2 ← nbe.View.root_of v2 pi_env1
-          ok (Sum.inl (e4, pi_env2, pushed, 0#usize))
+          ok (Sum.inl (e4, pi_env2, pushed, nbe.evaluatorUsize0))
         else
           do
           let v2 ← nbe.Engine.view e4
@@ -32567,10 +32581,10 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
                     self.context e4.packed e4.extra e4.decl_meta e4.env
                     e4.context self1.packed self1.extra self1.decl_meta
                     self1.env self1.context
-                ok (e6, pi_env3, 0#usize)
+                ok (e6, pi_env3, nbe.evaluatorUsize0)
               else ok (self1, pi_env1, n1)
             let a2 ← Array.update pushed n2 av
-            let n3 ← lift (Std.Usize.wrapping_add n2 1#usize)
+            let n3 ← lift (Std.Usize.wrapping_add n2 nbe.evaluatorUsize1)
             ok (Sum.inl (e5, pi_env2, a2, n3))
           | Sum.inr p2 => ok (Sum.inr p2)
       let s9 : _root_.Sum _ (_root_.Sum _ (_ × nbe.Ty × _)) ←
@@ -32581,7 +32595,7 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
           let s10 : _root_.Sum _ (_ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _
             × _ × _ × _ × _ × _ × _ × _ × _ × (Option Std.U32) × _ × _ × _ × _
             × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _) ←
-            if idx2 > 0#usize
+            if idx2 > nbe.evaluatorUsize0
             then
               do
               let pk ← scope_backend.PackedNode.impl.kind bp
@@ -32599,7 +32613,7 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
             else ok (Sum.inl ())
           match s10 with
           | Sum.inl _ =>
-            if n2 = 0#usize
+            if n2 = nbe.evaluatorUsize0
             then ok (Sum.inr (Sum.inr (e5, nbe.Ty.Term pi_env2 body, idx2)))
             else
               let s11 ←
@@ -32632,7 +32646,7 @@ theorem nbe.evaluatorMono108 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | Sum.inr t1 => ok (Sum.inr t1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call4 : recursionDomain → (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono4 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))) call4)
@@ -32664,7 +32678,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))))
     (mono106 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -32673,7 +32687,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (head_env : nbe.EnvId) (args_len : Std.Usize) (t : nbe.Ty) (idx : Std.Usize)
   (i : Std.U32) (e1 : env.Environment) (c : synthetic.Context)
   (args1 : Slice Std.U32) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
+  (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2)) (s2 : Slice env.DeclMeta)
   (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun first_f => (@Lean.Order.instOrderPi _ _ (fun first_a => (@Lean.Order.instOrderPi _ _ (fun head => (@Lean.Order.instOrderPi _ _ (fun hp => (@Lean.Order.instOrderPi _ _ (fun args => (@Lean.Order.instOrderPi _ _ (fun head_env => (@Lean.Order.instOrderPi _ _ (fun args_len => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun idx => (@Lean.Order.instOrderPi _ _ (fun i => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun args1 => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))) call106)
     (call110 : recursionDomain → (∀ (c : nbe.Engine.infer_compound.closure) (tupled_args : (nbe.Engine × nbe.V)), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -32697,11 +32711,11 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
   match pk with
   | scope_backend.PackedKind.App =>
     let (first_f, first_a) ← scope_backend.PackedNode.binary p
-    let buf := Array.repeat 16#usize 0#u32
-    let buf1 ← Array.update buf 0#usize first_a
+    let buf := Array.repeat nbe.evaluatorUsize16 0#u32
+    let buf1 ← Array.update buf nbe.evaluatorUsize0 first_a
     let v ← nbe.Engine.view self
     let ((head, hp, args), _) ←
-      nbe.View.peel_apps_from v first_f 1#usize buf1 (alloc.vec.Vec.new
+      nbe.View.peel_apps_from v first_f nbe.evaluatorUsize1 buf1 (alloc.vec.Vec.new
         Std.U32)
     let i := Slice.len args
     let r ← core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i
@@ -32717,7 +32731,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
         if check1
         then
           let i3 := Slice.len args
-          if i3 = 1#usize
+          if i3 = nbe.evaluatorUsize1
           then
             do
             let pk1 ← scope_backend.PackedNode.impl.kind hp
@@ -32755,7 +32769,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
                           nbe.Engine)) self3 val1 (env1, body)
                     match r4 with
                     | core.result.Result.Ok bt =>
-                      let a ← Slice.index_usize args 0#usize
+                      let a ← Slice.index_usize args nbe.evaluatorUsize0
                       let v1 ← nbe.Engine.view self4
                       let b1 ← nbe.View.is_eager_argument v1 a
                       let (r5, self5) ←
@@ -32821,7 +32835,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
                                   «at» := val3,
                                   fn_type := (nbe.Ty.Value v2),
                                   env := env1,
-                                  remaining := 0#usize
+                                  remaining := nbe.evaluatorUsize0
                                 })
                             ok (Sum.inr (core.result.Result.Err f, self9))
                           | core.result.Result.Err _ =>
@@ -32967,8 +32981,8 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
     let v ← nbe.Engine.view self
     let i ← scope_backend.PackedNode.extra_index p
     let a ← nbe.View.impl.extra v i
-    let value ← Array.index_usize a 0#usize
-    let body ← Array.index_usize a 1#usize
+    let value ← Array.index_usize a nbe.evaluatorUsize0
+    let body ← Array.index_usize a nbe.evaluatorUsize1
     let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Fail) × _) ←
       if check1
       then
@@ -33019,8 +33033,8 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
     let v ← nbe.Engine.view self
     let i ← scope_backend.PackedNode.extra_index p
     let a ← nbe.View.impl.extra v i
-    let n ← Array.index_usize a 0#usize
-    let i1 ← Array.index_usize a 1#usize
+    let n ← Array.index_usize a nbe.evaluatorUsize0
+    let i1 ← Array.index_usize a nbe.evaluatorUsize1
     let (r, self1) ← (call101 recursion) self check1 env1 s
     match r with
     | core.result.Result.Ok val =>
@@ -33038,7 +33052,7 @@ theorem nbe.evaluatorMono109 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono110 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call101 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono101 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))))) call101) :
@@ -33051,7 +33065,7 @@ theorem nbe.evaluatorMono110 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call101 recursion) en true inner i) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono111 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call101 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono101 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))))) call101) :
@@ -33066,7 +33080,7 @@ theorem nbe.evaluatorMono111 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call101 recursion) en true inner i) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono112 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call90 : recursionDomain → (∀ (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)))
     (mono90 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32), Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun t => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun source => (inferInstance))))))))) call90)
@@ -33086,7 +33100,7 @@ theorem nbe.evaluatorMono112 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono113 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call101 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono101 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))))) call101)
@@ -33127,7 +33141,7 @@ theorem nbe.evaluatorMono113 {recursionDomain : Type} [Lean.Order.PartialOrder r
     ok (core.result.Result.Err e1, { self2 with eager := self.eager })) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono114 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call116 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono116 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call116) :
@@ -33140,27 +33154,27 @@ theorem nbe.evaluatorMono114 {recursionDomain : Type} [Lean.Order.PartialOrder r
   else (call116 recursion) self x y) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono115 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call115 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))))
     (mono115 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun x1 => (@Lean.Order.instOrderPi _ _ (fun y1 => (@Lean.Order.instOrderPi _ _ (fun visited => (@Lean.Order.instOrderPi _ _ (fun eager => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))))))))) call115)
     (call117 : recursionDomain → (∀ (c : nbe.Engine.conv.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)))
     (mono117 : @Lean.Order.monotone recursionDomain inferInstance (∀ (c : nbe.Engine.conv.closure) (tupled_args : nbe.Engine), Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun tupled_args => (inferInstance))))) call117) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun x1 => (@Lean.Order.instOrderPi _ _ (fun y1 => (@Lean.Order.instOrderPi _ _ (fun visited => (@Lean.Order.instOrderPi _ _ (fun eager => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance)))))))))))))))))))
       (fun recursion (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context) =>
       do
   let b ← nbe.V.Insts.CoreCmpPartialEqV.eq x1 y1
@@ -33262,17 +33276,17 @@ theorem nbe.evaluatorMono115 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | Sum.inr p => ok (Sum.inr p)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono116 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call115 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))))
     (mono115 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (x1 : nbe.V) (y1 : nbe.V)
-  (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
+  (visited : smallvec.SmallVec (Array Std.U64 nbe.evaluatorUsize4) Std.U64)
   (eager : Std.Usize) (e : env.Environment) (c : synthetic.Context), Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun x1 => (@Lean.Order.instOrderPi _ _ (fun y1 => (@Lean.Order.instOrderPi _ _ (fun visited => (@Lean.Order.instOrderPi _ _ (fun eager => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (inferInstance))))))))))))))))))) call115) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance)))))))
       (fun recursion (self : nbe.Engine) (x : nbe.V) (y : nbe.V) =>
@@ -33280,7 +33294,7 @@ theorem nbe.evaluatorMono116 {recursionDomain : Type} [Lean.Order.PartialOrder r
   let visited ← smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray Std.U64)
   let eager ← lift (core.convert.num.FromUsizeBool.from self.eager)
   let s : _root_.Sum (nbe.Engine × nbe.V × nbe.V × (smallvec.SmallVec (Array
-    Std.U64 4#usize) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
+    Std.U64 nbe.evaluatorUsize4) Std.U64) × Bool) ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine) ←
     (call115 recursion) self x y x y visited eager self.env self.context
   match s with
@@ -33294,7 +33308,7 @@ theorem nbe.evaluatorMono116 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono117 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call118 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)))
     (mono118 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call118) :
@@ -33305,7 +33319,7 @@ theorem nbe.evaluatorMono117 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (call118 recursion) tupled_args v v1) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono118 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call116 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono116 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call116)
@@ -33554,7 +33568,7 @@ theorem nbe.evaluatorMono118 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono119 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call122 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)))
     (mono122 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (inferInstance))))))))) call122) :
@@ -33608,7 +33622,7 @@ theorem nbe.evaluatorMono119 {recursionDomain : Type} [Lean.Order.PartialOrder r
         | core.result.Result.Err _ => ok (r, self1, budget1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono120 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call122 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)))
     (mono122 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (inferInstance))))))))) call122) :
@@ -33632,7 +33646,7 @@ theorem nbe.evaluatorMono120 {recursionDomain : Type} [Lean.Order.PartialOrder r
       | core.result.Result.Err _ => ok (r, self1, budget1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call119 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)))
     (mono119 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (inferInstance))))))))) call119)
@@ -33641,7 +33655,7 @@ theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Bool nbe.Fail)
     × nbe.Engine × Std.U32))))
     (mono121 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -33649,7 +33663,7 @@ theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Bool nbe.Fail)
     × nbe.Engine × Std.U32))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (@Lean.Order.instOrderPi _ _ (fun hx => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun hy => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun hx1 => (@Lean.Order.instOrderPi _ _ (fun sx1 => (@Lean.Order.instOrderPi _ _ (fun hy1 => (@Lean.Order.instOrderPi _ _ (fun sy1 => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))) call121) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -33657,7 +33671,7 @@ theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Bool nbe.Fail)
     × nbe.Engine × Std.U32))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (@Lean.Order.instOrderPi _ _ (fun hx => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun hy => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun hx1 => (@Lean.Order.instOrderPi _ _ (fun sx1 => (@Lean.Order.instOrderPi _ _ (fun hy1 => (@Lean.Order.instOrderPi _ _ (fun sy1 => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))))))))))))
       (fun recursion (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -33665,7 +33679,7 @@ theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context) =>
       do
   let (o, iter1) ←
@@ -33701,7 +33715,7 @@ theorem nbe.evaluatorMono121 {recursionDomain : Type} [Lean.Order.PartialOrder r
         i10 e3 c2 s4 s5 s6 e4 c3) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono122 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call3 : recursionDomain → (∀ (self : nbe.Engine) (dom : nbe.V) (f : nbe.Engine.congruent_step.closure), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
     nbe.Engine.congruent_step.closure)))
@@ -33716,7 +33730,7 @@ theorem nbe.evaluatorMono122 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Bool nbe.Fail)
     × nbe.Engine × Std.U32))))
     (mono121 : @Lean.Order.monotone recursionDomain inferInstance (∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -33724,7 +33738,7 @@ theorem nbe.evaluatorMono122 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (sy : Std.U32) (hx1 : nbe.Head) (sx1 : Std.U32) (hy1 : nbe.Head)
   (sy1 : Std.U32) (ax : Std.Usize) (ay : Std.Usize) (len : Std.Usize)
   (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Bool nbe.Fail)
     × nbe.Engine × Std.U32))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (@Lean.Order.instOrderPi _ _ (fun hx => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun hy => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun hx1 => (@Lean.Order.instOrderPi _ _ (fun sx1 => (@Lean.Order.instOrderPi _ _ (fun hy1 => (@Lean.Order.instOrderPi _ _ (fun sy1 => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun len => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))))))))))))) call121) :
     @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Std.U32)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun budget => (inferInstance)))))))))
@@ -33818,7 +33832,7 @@ theorem nbe.evaluatorMono122 {recursionDomain : Type} [Lean.Order.PartialOrder r
               let s6 : _root_.Sum (nbe.Engine × Std.U32) ((core.result.Result
                 Bool nbe.Fail) × nbe.Engine × Std.U32) ←
                 (call121 recursion)
-                  { start := 0#usize, «end» := len } self1 x y budget1 hx sx hy
+                  { start := nbe.evaluatorUsize0, «end» := len } self1 x y budget1 hx sx hy
                   sy hx sx hy sy ax ay len self.env self.context self1.packed
                   self1.extra self1.decl_meta self1.env self1.context
               match s6 with
@@ -33898,7 +33912,7 @@ theorem nbe.evaluatorMono122 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | Sum.inr t => ok t) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono123 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -33953,7 +33967,7 @@ theorem nbe.evaluatorMono123 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | Sum.inr t => ok t) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call116 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono116 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call116)
@@ -33961,7 +33975,7 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))))
@@ -33969,7 +33983,7 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun lenx => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun leny => (@Lean.Order.instOrderPi _ _ (fun ignorable => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))) call124) :
@@ -33977,7 +33991,7 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun lenx => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun leny => (@Lean.Order.instOrderPi _ _ (fun ignorable => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance)))))))))))))))))))))))))))))))))))))
@@ -33985,7 +33999,7 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context) =>
       do
   let (o, iter1) ←
@@ -33994,7 +34008,7 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | none => ok (Sum.inl e)
   | some i =>
     let s3 ←
-      if i < 64#usize
+      if i < nbe.evaluatorUsize64
       then
         do
         let i1 ← lift (Std.UScalar.wrapping_shl_UScalar 1#u64 i)
@@ -34044,13 +34058,13 @@ theorem nbe.evaluatorMono124 {recursionDomain : Type} [Lean.Order.PartialOrder r
         e5 c3) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono125 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call124 : recursionDomain → (∀ (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))))
@@ -34058,7 +34072,7 @@ theorem nbe.evaluatorMono125 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))) (@Lean.Order.instOrderPi _ _ (fun iter => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (@Lean.Order.instOrderPi _ _ (fun sx => (@Lean.Order.instOrderPi _ _ (fun sy => (@Lean.Order.instOrderPi _ _ (fun ax => (@Lean.Order.instOrderPi _ _ (fun lenx => (@Lean.Order.instOrderPi _ _ (fun ay => (@Lean.Order.instOrderPi _ _ (fun leny => (@Lean.Order.instOrderPi _ _ (fun ignorable => (@Lean.Order.instOrderPi _ _ (fun e1 => (@Lean.Order.instOrderPi _ _ (fun c => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun s1 => (@Lean.Order.instOrderPi _ _ (fun s2 => (@Lean.Order.instOrderPi _ _ (fun e2 => (@Lean.Order.instOrderPi _ _ (fun c1 => (inferInstance))))))))))))))))))))))))))))))))))))) call124)
@@ -34114,7 +34128,7 @@ theorem nbe.evaluatorMono125 {recursionDomain : Type} [Lean.Order.PartialOrder r
         let s3 : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
           nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
           Std.Usize → core.ops.range.Range Std.Usize)) ←
-          (call124 recursion) { start := 0#usize, «end» := lenx } self1
+          (call124 recursion) { start := nbe.evaluatorUsize0, «end» := lenx } self1
             x y sx sy ax lenx ay leny ignorable self.env self.context
             self1.packed self1.extra self1.decl_meta self1.env self1.context
         match s3 with
@@ -34124,7 +34138,7 @@ theorem nbe.evaluatorMono125 {recursionDomain : Type} [Lean.Order.PartialOrder r
       | Sum.inr p2 => ok p2) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call116 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono116 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call116)
@@ -34132,10 +34146,10 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool nbe.Fail) ×
     term.Terms × (Slice scope_backend.PackedNode) × (Slice (Array Std.U32
-    2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
+    nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
@@ -34148,10 +34162,10 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool nbe.Fail) ×
     term.Terms × (Slice scope_backend.PackedNode) × (Slice (Array Std.U32
-    2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
+    nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
@@ -34164,10 +34178,10 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool nbe.Fail) ×
     term.Terms × (Slice scope_backend.PackedNode) × (Slice (Array Std.U32
-    2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
+    nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
@@ -34180,7 +34194,7 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context) =>
       do
   let (o, iter1) ←
@@ -34189,7 +34203,7 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | none => ok (Sum.inl (decided, e))
   | some i =>
     let s3 ←
-      if i < 64#usize
+      if i < nbe.evaluatorUsize64
       then
         do
         let i1 ← lift (Std.UScalar.wrapping_shl_UScalar 1#u64 i)
@@ -34272,7 +34286,7 @@ theorem nbe.evaluatorMono126 {recursionDomain : Type} [Lean.Order.PartialOrder r
       | Sum.inr t => ok (Sum.inr t)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call125 : recursionDomain → (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)))
     (mono125 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (x : nbe.V) (y : nbe.V), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun x => (@Lean.Order.instOrderPi _ _ (fun y => (inferInstance))))))) call125)
@@ -34280,10 +34294,10 @@ theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool nbe.Fail) ×
     term.Terms × (Slice scope_backend.PackedNode) × (Slice (Array Std.U32
-    2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
+    nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
@@ -34296,10 +34310,10 @@ theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder r
   (y : nbe.V) (sx : Std.U32) (sy : Std.U32) (ax : Std.Usize) (lenx : Std.Usize)
   (ay : Std.Usize) (leny : Std.Usize) (ignorable : Std.U64) (decided : Bool)
   (e1 : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
+  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 nbe.evaluatorUsize2))
   (s2 : Slice env.DeclMeta) (e2 : env.Environment) (c1 : synthetic.Context), Result (_root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool nbe.Fail) ×
     term.Terms × (Slice scope_backend.PackedNode) × (Slice (Array Std.U32
-    2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
+    nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context ×
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
@@ -34363,7 +34377,7 @@ theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder r
           let (self1, ignorable) := p2
           let s3 : _root_.Sum (Bool × nbe.Engine) ((core.result.Result Bool
             nbe.Fail) × term.Terms × (Slice scope_backend.PackedNode) × (Slice
-            (Array Std.U32 2#usize)) × (Slice env.DeclMeta) × env.Environment ×
+            (Array Std.U32 nbe.evaluatorUsize2)) × (Slice env.DeclMeta) × env.Environment ×
             synthetic.Context × nbe.Store × (alloc.vec.Vec Std.U32) ×
             (alloc.vec.Vec (Std.U32 × (Option Std.U32))) × (alloc.vec.Vec
             (Std.U32 × Std.U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
@@ -34374,7 +34388,7 @@ theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder r
             (Option nbe.Failure) × (core.ops.range.Range Std.Usize) ×
             (core.ops.range.Range Std.Usize → core.ops.range.Range Std.Usize))
             ←
-            (call126 recursion) { start := 0#usize, «end» := lenx }
+            (call126 recursion) { start := nbe.evaluatorUsize0, «end» := lenx }
               self1 x y sx sy ax lenx ay leny ignorable true self.env
               self.context self1.packed self1.extra self1.decl_meta self1.env
               self1.context
@@ -34422,7 +34436,7 @@ theorem nbe.evaluatorMono127 {recursionDomain : Type} [Lean.Order.PartialOrder r
         | Sum.inr p2 => ok p2) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono128 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call52 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono52 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V) (whnf : Bool), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun whnf => (inferInstance))))))) call52)
@@ -34791,7 +34805,7 @@ theorem nbe.evaluatorMono128 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | Sum.inr p => ok p) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono129 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call44 : recursionDomain → (∀ (self : nbe.Engine) (s : nbe.V), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
     (mono44 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V), Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (inferInstance))))) call44)
@@ -34934,7 +34948,7 @@ theorem nbe.evaluatorMono129 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono130 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call79 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono79 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call79)
@@ -35003,7 +35017,7 @@ theorem nbe.evaluatorMono130 {recursionDomain : Type} [Lean.Order.PartialOrder r
       | core.result.Result.Err _ => ok (r, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono131 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call132 : recursionDomain → (∀ (self : nbe.Engine) (n : Std.U32), Result ((core.result.Result nbe.Signature nbe.Fail) × nbe.Engine)))
     (mono132 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (n : Std.U32), Result ((core.result.Result nbe.Signature nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun n => (inferInstance))))) call132) :
@@ -35047,7 +35061,7 @@ theorem nbe.evaluatorMono131 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | _ => ok (core.result.Result.Ok none, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono132 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call133 : recursionDomain → (∀ (self : nbe.Engine) (n : Std.U32), Result ((core.result.Result nbe.Signature nbe.Fail) × nbe.Engine)))
     (mono133 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (n : Std.U32), Result ((core.result.Result nbe.Signature nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun n => (inferInstance))))) call133) :
@@ -35093,7 +35107,7 @@ theorem nbe.evaluatorMono132 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | some sig => ok (core.result.Result.Ok sig, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono133 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call77 : recursionDomain → (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono77 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (n : Std.U32) (levels : nbe.List), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun levels => (inferInstance))))))) call77)
@@ -35117,7 +35131,7 @@ theorem nbe.evaluatorMono133 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono134 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -35215,7 +35229,7 @@ theorem nbe.evaluatorMono134 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono135 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call41 : recursionDomain → (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono41 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (p : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun p => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call41)
@@ -35236,7 +35250,7 @@ theorem nbe.evaluatorMono135 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono136 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call138 : recursionDomain → (∀ (c : nbe.Engine.conv_pis.closure) (_ : Unit), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine.conv_pis.closure ×
     (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
@@ -35256,7 +35270,7 @@ theorem nbe.evaluatorMono136 {recursionDomain : Type} [Lean.Order.PartialOrder r
   ok (res, { self1 with d := self.d })) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono137 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -35362,7 +35376,7 @@ theorem nbe.evaluatorMono137 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | core.result.Result.Err _ => ok (r, v, v1, e1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono138 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call137 : recursionDomain → (∀ (v : nbe.V) (v1 : nbe.V) (e : nbe.Engine) (i : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)))
     (mono137 : @Lean.Order.monotone recursionDomain inferInstance (∀ (v : nbe.V) (v1 : nbe.V) (e : nbe.Engine) (i : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))))))) call137) :
@@ -35391,7 +35405,7 @@ theorem nbe.evaluatorMono138 {recursionDomain : Type} [Lean.Order.PartialOrder r
   ok (r, (v2, v3, e1, i), back, back1, back2)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono139 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call101 : recursionDomain → (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono101 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun check1 => (@Lean.Order.instOrderPi _ _ (fun env1 => (@Lean.Order.instOrderPi _ _ (fun e => (inferInstance))))))))) call101) :
@@ -35407,7 +35421,7 @@ theorem nbe.evaluatorMono139 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | _ => fail panic) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono140 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call142 : recursionDomain → (∀ (c : nbe.Engine.conv_lambdas.closure) (_ : Unit), Result ((core.result.Result Bool nbe.Fail) × nbe.Engine.conv_lambdas.closure
     × (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
@@ -35427,7 +35441,7 @@ theorem nbe.evaluatorMono140 {recursionDomain : Type} [Lean.Order.PartialOrder r
   ok (res, { self1 with d := self.d })) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono141 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -35540,7 +35554,7 @@ theorem nbe.evaluatorMono141 {recursionDomain : Type} [Lean.Order.PartialOrder r
     | core.result.Result.Err _ => ok (r, v, v1, e1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono142 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call141 : recursionDomain → (∀ (v : nbe.V) (v1 : nbe.V) (e : nbe.Engine) (i : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)))
     (mono141 : @Lean.Order.monotone recursionDomain inferInstance (∀ (v : nbe.V) (v1 : nbe.V) (e : nbe.Engine) (i : Std.U32), Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun v => (@Lean.Order.instOrderPi _ _ (fun v1 => (@Lean.Order.instOrderPi _ _ (fun e => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))))))) call141) :
@@ -35569,7 +35583,7 @@ theorem nbe.evaluatorMono142 {recursionDomain : Type} [Lean.Order.PartialOrder r
   ok (r, (v2, v3, e1, i), back, back1, back2)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono143 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call36 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono36 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call36)
@@ -35629,7 +35643,7 @@ theorem nbe.evaluatorMono143 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e => ok (core.result.Result.Err e, self1)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono144 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call16 : recursionDomain → (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono16 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (f : nbe.V) (a : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun f => (@Lean.Order.instOrderPi _ _ (fun a => (inferInstance))))))) call16)
@@ -35671,7 +35685,7 @@ theorem nbe.evaluatorMono144 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, en)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono145 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call35 : recursionDomain → (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono35 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun s => (@Lean.Order.instOrderPi _ _ (fun n => (@Lean.Order.instOrderPi _ _ (fun i => (inferInstance))))))))) call35)
@@ -35719,7 +35733,7 @@ theorem nbe.evaluatorMono145 {recursionDomain : Type} [Lean.Order.PartialOrder r
       ok (Sum.inr (core.result.Result.Err e, self1, iter1, fun r1 => r1))) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono146 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call79 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono79 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call79)
@@ -35787,7 +35801,7 @@ theorem nbe.evaluatorMono146 {recursionDomain : Type} [Lean.Order.PartialOrder r
                             Std.Usize) × (core.ops.range.Range Std.Usize →
                             core.ops.range.Range Std.Usize)) ←
                             (call145 recursion)
-                              { start := 0#usize, «end» := fields } self4 x
+                              { start := nbe.evaluatorUsize0, «end» := fields } self4 x
                               induct params start
                           match s1 with
                           | Sum.inl e => ok (r3, e)
@@ -35808,7 +35822,7 @@ theorem nbe.evaluatorMono146 {recursionDomain : Type} [Lean.Order.PartialOrder r
   | _ => ok (core.result.Result.Ok false, self)) := by
   kernel_monotonicity
 
-set_option maxHeartbeats 20000 in
+set_option maxHeartbeats 200000 in
 theorem nbe.evaluatorMono147 {recursionDomain : Type} [Lean.Order.PartialOrder recursionDomain]
     (call48 : recursionDomain → (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
     (mono48 : @Lean.Order.monotone recursionDomain inferInstance (∀ (self : nbe.Engine) (v : nbe.V), Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) (@Lean.Order.instOrderPi _ _ (fun self => (@Lean.Order.instOrderPi _ _ (fun v => (inferInstance))))) call48)
@@ -35861,7 +35875,7 @@ theorem nbe.evaluatorMono147 {recursionDomain : Type} [Lean.Order.PartialOrder r
                         let i3 ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                            ctors 0#usize
+                            ctors nbe.evaluatorUsize0
                         let (r3, self4) ← nbe.Engine.decl self3 i3
                         match r3 with
                         | core.result.Result.Ok val3 =>
@@ -101689,7 +101703,7 @@ def parse.CheckingBudget.decide
           with
           bytes := i,
           small_streak := i1,
-          large_release := (self.large_release || (decide (cap_size > i2)))
+          large_release := (self.large_release || (Decidable.decide (cap_size > i2)))
       })
   else
     if live_size > i
@@ -101700,7 +101714,7 @@ def parse.CheckingBudget.decide
             with
             bytes := i,
             small_streak := i1,
-            large_release := (self.large_release || (decide (cap_size > i2)))
+            large_release := (self.large_release || (Decidable.decide (cap_size > i2)))
         })
     else
       ok (parse.StoreAction.Keep,
@@ -101709,7 +101723,7 @@ def parse.CheckingBudget.decide
             with
             bytes := i,
             small_streak := i1,
-            large_release := (self.large_release || (decide (cap_size > i2)))
+            large_release := (self.large_release || (Decidable.decide (cap_size > i2)))
         })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}::call_once]:
