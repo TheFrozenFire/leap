@@ -20,10 +20,31 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Le
 
 /-! ### Serial single-lane replay helpers over `ExecToSerial` -/
 
+/-- Whether a site's leaf return consumes a read of its own (`returnInputs` is nonempty). -/
+def siteReadsOnReturn : Generated.Site → Bool
+  | .declaring_parse_Input_install | .pass_check_check_declaration_loop => true
+  | _ => false
+
+/-- The code of every instruction-site leaf in a single-lane serial runtime: it finishes with `()`,
+after one read for the sites whose return consumes one. -/
+def singleLaneSiteCode (k : Generated.Site) (a : Generated.Arg k) :
+    EntryCode (A := sessionABI) (.site k a) :=
+  ⟨Unit, ⟨Bool, false, fun f =>
+      if f then .done () else if siteReadsOnReturn k then .read k a (fun _ => true) else .done ()⟩,
+    fun _ => ()⟩
+
+theorem singleLaneSiteCode_finished (k : Generated.Site) (a : Generated.Arg k)
+    (v : Generated.Reply k) (t : Nat) :
+    FinishedFrom (singleLaneSiteCode k a).body (.running (singleLaneSiteCode k a).body.entry)
+      (returnInputs ⟨k, a, v, t⟩) ((singleLaneSiteCode k a).pack v) := by
+  cases k <;> first
+    | exact ⟨false, .stop _, rfl⟩
+    | exact ⟨true, .enter rfl (.leave rfl (.stop _)), rfl⟩
+
 /-- A single-lane serial `ConcurrentRuntime` carries a distinguished caller lane `lane₀` with
 registered thread-local limits `tls₀`, a trivial atomic execution assigning every log position to
-`lane₀` with `.other`, empty `OpenPublic`, `now.public = endState pref`, and every logged activation
-ticket below `now.nextTicket`. -/
+`lane₀` with `.other`, empty `OpenPublic`, `now.public = endState pref`, every logged activation
+ticket below `now.nextTicket`, `singleLaneSiteCode` at every instruction site, and an idle caller lane. -/
 structure SingleLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) where
   serial : ExecToSerial b pref σ
   lane₀ : ResourceId σ.p .lane
@@ -33,6 +54,8 @@ structure SingleLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : Concurr
   openEmpty : OpenPublic σ.log = []
   pubEq : σ.now.public = endState pref
   ticketsBelow : ∀ l ∈ σ.log, l.activation.ticket.serial < σ.now.nextTicket
+  siteCode : ∀ k a, σ.code (.site k a) = singleLaneSiteCode k a
+  laneIdle : σ.now.stack lane₀ = []
 
 /-- Base single-lane serial runtime for the empty prefix `[]` (from `b.kernel = extractedImage`).
 Proof idea: instantiate `p := 0`, `lane₀ := ⟨0⟩`, `tls₀` with default unlimited limits and
@@ -43,7 +66,7 @@ theorem singleLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage
   let code : CodeTable sessionABI := fun e =>
     match e with
     | .abi c args => sessionEntryCode c args
-    | .site _ _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+    | .site k a => singleLaneSiteCode k a
     | .work _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
   let lane₀ : ResourceId 0 .lane := ⟨0⟩
   let tls₀ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
@@ -65,7 +88,7 @@ theorem singleLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩, lane₀, tls₀, fun _ => rfl, ?_, rfl, rfl,
-      fun _ h => by cases h⟩⟩
+      fun _ h => (nomatch h), fun _ _ => rfl, rfl⟩⟩
   simp [σ, r, heap, Heap.read, Heap.setEntry_here]
   rfl
 
@@ -81,14 +104,223 @@ def SingleLaneCursorOK {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
         captured.StartsAt token ∧ passLocation h token = some ()
     | _ => True
 
+/-! #### Serial replay infrastructure -/
+
+/-- Renumber the tickets of bind events so that the `j`-th enter/leave pair carries `T j`. -/
+def retickEvents (T : Nat → Nat) : Nat → List BindEvent → List BindEvent
+  | _, [] => []
+  | j, .enter _ k a :: xs => .enter (T j) k a :: retickEvents T j xs
+  | j, .leave r :: xs => .leave { r with ticket := T j } :: retickEvents T (j + 1) xs
+
+/-- The number of returns in a list of bind events. -/
+def leaveCount : List BindEvent → Nat
+  | [] => 0
+  | .enter .. :: xs => leaveCount xs
+  | .leave _ :: xs => leaveCount xs + 1
+
+/-- A cursor state with its outstanding ticket renumbered to `T j`. -/
+def retickState {F : Type} (T : Nat → Nat) (j : Nat) : CursorState F → CursorState F
+  | .running f => .running f
+  | .waiting f _ => .waiting f (T j)
+
+/-- Bodies read replies by site, argument and value only, so a prefix run survives renumbering its
+tickets. -/
+theorem BodyPrefix.retick {α : Type} {b : Body α} {s s' : CursorState b.Frame}
+    {xs : List BindEvent} (h : BodyPrefix b s xs s') (T : Nat → Nat) (j : Nat) :
+    BodyPrefix b (retickState T j s) (retickEvents T j xs)
+      (retickState T (j + leaveCount xs) s') := by
+  induction h generalizing j with
+  | stop => simpa only [retickEvents, leaveCount, Nat.add_zero] using BodyPrefix.stop _
+  | reduce atBind _ ih => exact .reduce atBind (ih j)
+  | enter atBind _ ih => exact .enter atBind (ih j)
+  | @leave f k a resume t v xs final atBind tail ih =>
+    have h := ih (j + 1)
+    rw [show j + 1 + leaveCount xs = j + (leaveCount xs + 1) by omega] at h
+    exact .leave atBind h
+
+theorem retickEvents_cursorEvents (T : Nat → Nat) (q : Cursor Generated.signature) (j : Nat) :
+    retickEvents T j (cursorEvents q) = cursorEvents (reticket T j q) := by
+  induction q generalizing j with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, reticket,
+      retickEvents] at ih ⊢
+    rw [ih (j + 1)]
+
+/-- Split a prefix run at its first instruction entry. -/
+theorem BodyPrefix.split_enter {α : Type} {b : Body α} {s s'' : CursorState b.Frame} {t : Nat}
+    {k : Generated.Site} {a : Generated.Arg k} {xs : List BindEvent}
+    (h : BodyPrefix b s (.enter t k a :: xs) s'') :
+    ∃ g, BodyPrefix b s ([.enter t k a]) (.waiting g t) ∧ BodyPrefix b (.waiting g t) xs s'' := by
+  generalize hx : BindEvent.enter t k a :: xs = ys at h
+  induction h with
+  | stop => cases hx
+  | reduce atBind _ ih =>
+    obtain ⟨g, h1, h2⟩ := ih hx
+    exact ⟨g, .reduce atBind h1, h2⟩
+  | enter atBind tail _ =>
+    simp only [List.cons.injEq, BindEvent.enter.injEq] at hx
+    obtain ⟨⟨rfl, rfl, ha⟩, rfl⟩ := hx
+    obtain rfl := eq_of_heq ha
+    exact ⟨_, .enter atBind (.stop _), tail⟩
+  | leave => cases hx
+
+/-- Split a prefix run waiting on an instruction at its return. -/
+theorem BodyPrefix.split_leave {α : Type} {b : Body α} {g : b.Frame} {t : Nat}
+    {r : ReplyAt Generated.signature} {xs : List BindEvent} {s'' : CursorState b.Frame}
+    (h : BodyPrefix b (.waiting g t) (.leave r :: xs) s'') :
+    ∃ s', BodyPrefix b (.waiting g t) ([.leave r]) s' ∧ BodyPrefix b s' xs s'' := by
+  cases h with
+  | leave atBind tail => exact ⟨_, .leave atBind (.stop _), tail⟩
+
+/-- Equal entry codes evaluate alike. -/
+theorem entryEval_congr {e : Entry sessionABI} {E E' : EntryCode e} (h : E = E')
+    {q : Cursor Generated.signature} {r : e.Return}
+    (run : E'.body.eval E'.body.entry q = .ok (E'.pack r, List.nil)) :
+    E.body.eval E.body.entry q = .ok (E.pack r, List.nil) := by
+  subst h; exact run
+
+/-- `R` with the stack of `lane`, the ticket counter and the public state replaced. -/
+def laneAt {code : CodeTable sessionABI} {p : Nat} (R : Resources code p) (lane : ResourceId p .lane)
+    (st : List (Saved code p)) (n : Nat) (pub : HostState) : Resources code p :=
+  { R with «public» := pub, stack := Function.update R.stack lane st, nextTicket := n }
+
+theorem laneAt_self {code : CodeTable sessionABI} {p : Nat} (R : Resources code p)
+    (lane : ResourceId p .lane) : laneAt R lane (R.stack lane) R.nextTicket R.public = R := by
+  unfold laneAt
+  rw [Function.update_eq_self]
+
+theorem activationStep_laneAt {code : CodeTable sessionABI} {p : Nat} {R : Resources code p}
+    {lane : ResourceId p .lane} {l : Label sessionABI p} (hlane : l.activation.lane = lane)
+    {st st' : List (Saved code p)} {n n' : Nat} {pub pub' : HostState}
+    (h : BracketStep code l.activation n st l.bracket n' st') :
+    ActivationStep (laneAt R lane st n pub).activations l (laneAt R lane st' n' pub').activations := by
+  subst hlane
+  refine ⟨by simpa only [Resources.activations, laneAt, Function.update_self] using h,
+    fun lane' hne => ?_⟩
+  simp only [Resources.activations, laneAt, Function.update_of_ne hne]
+
+/-- Bracket labels on a lane with registered thread-local limits leave the heap unchanged. -/
+theorem heapEffect_bracket {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {owner : Activation p} (hreg : h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls)
+    {obs : Observation sessionABI p}
+    (hobs : match obs with | .enterABI .. | .leaveABI .. | .beginSite .. => True | _ => False)
+    (pos : Nat) :
+    heapEffect h (⟨owner, obs⟩ : Label sessionABI p) pos = some (h, []) := by
+  cases obs <;> simp_all [heapEffect] <;> rfl
+
+/-- A replayable instruction return on a lane with registered thread-local limits leaves the heap
+unchanged and is not a checkpoint draw. -/
+theorem returnSite_quiet {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p} {owner : Activation p}
+    (hreg : h.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls)
+    {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t t' : Nat}
+    (hok : SingleLaneCursorOK h tls ([⟨k, a, v, t⟩])) (pos : Nat) :
+    heapEffect h (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p) pos = some (h, []) ∧
+      (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p).drawEvent = none := by
+  have hr := hok _ (List.mem_singleton_self _)
+  cases k <;> simp_all [heapEffect, Label.drawEvent, Option.bind, guard]
+
+/-- One label of a single-lane serial segment that leaves the cells unchanged. -/
+theorem singleLane_step {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (hs : SingleLaneSerial b pref σ) {hist : List (Label sessionABI σ.p)} {owner : Activation σ.p}
+    (howner : owner.lane = hs.lane₀) {obs : Observation sessionABI σ.p}
+    (hheap : heapEffect σ.now.cells.heap (⟨owner, obs⟩ : Label sessionABI σ.p) hist.length =
+      some (σ.now.cells.heap, []))
+    (hdraw : (⟨owner, obs⟩ : Label sessionABI σ.p).drawEvent = none)
+    (haction : (⟨owner, obs⟩ : Label sessionABI σ.p).action = .other)
+    (hpoll : ∀ loc src bit, obs ≠ .poll loc src bit)
+    {st st' : List (Saved σ.code σ.p)} {n n' : Nat} {pub pub' : HostState}
+    (hpublic : PublicStep (sessionPublicOps σ.p) hist (laneAt σ.now hs.lane₀ st n pub) ⟨owner, obs⟩
+      (laneAt σ.now hs.lane₀ st' n' pub'))
+    (hbr : BracketStep σ.code owner n st (⟨owner, obs⟩ : Label sessionABI σ.p).bracket n' st') :
+    BoundaryStep (sessionPublicOps σ.p) σ.atom hist (laneAt σ.now hs.lane₀ st n pub) ⟨owner, obs⟩
+      (laneAt σ.now hs.lane₀ st' n' pub') := by
+  refine ⟨hpublic, ⟨?_, ⟨[], hheap, ?_⟩, fun loc src bit h => (hpoll loc src bit h).elim⟩,
+    activationStep_laneAt howner hbr⟩
+  · unfold DrawAt
+    rw [hdraw]
+    rfl
+  · change σ.atom.event hist.length =
+      some ⟨owner.lane, [], (⟨owner, obs⟩ : Label sessionABI σ.p).action⟩
+    rw [hs.atomTrivial, haction, howner]
+
+/-- The `beginSite` / `returnSite` pairs of a single-lane serial segment, one per reply of `q`
+reticketed from `j`. -/
+theorem singleLane_pairs_replay {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (hs : SingleLaneSerial b pref σ) {c : Call} {args : SessionArgs c} {owner : Activation σ.p}
+    (howner : owner.lane = hs.lane₀) (pub : HostState) :
+    ∀ (q : Cursor Generated.signature) (j : Nat)
+      (s s_end : CursorState (σ.code (.abi c args)).body.Frame)
+      (hist : List (Label sessionABI σ.p)),
+      SingleLaneCursorOK σ.now.cells.heap hs.tls₀ q →
+      BodyPrefix (σ.code (.abi c args)).body s (cursorEvents (reticket id j q)) s_end →
+      ∃ (labels : List (Label sessionABI σ.p)) (s' : CursorState (σ.code (.abi c args)).body.Frame),
+        (∀ l ∈ labels, l.activation = owner ∧ l.isABI = false ∧
+          ∀ d, l.observation ≠ .dropPublic d) ∧
+        BodyPrefix (σ.code (.abi c args)).body s' ([]) s_end ∧
+        BoundaryReplay (sessionPublicOps σ.p) σ.atom hist
+          (laneAt σ.now hs.lane₀ ([⟨owner, none, .abi c args, s⟩]) j pub) labels
+          (laneAt σ.now hs.lane₀ ([⟨owner, none, .abi c args, s'⟩]) (j + q.length) pub) := by
+  have hreg : σ.now.cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some hs.tls₀ := by
+    rw [howner]; exact hs.laneReg
+  intro q
+  induction q with
+  | nil =>
+    intro j s s_end hist _ h
+    exact ⟨[], s, by simp, h, by simpa only [List.length_nil, Nat.add_zero] using .nil _ _⟩
+  | cons r rs ih =>
+    intro j s s_end hist hcur h
+    obtain ⟨k, a, v, t0⟩ := r
+    simp only [reticket, cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, id]
+      at h
+    obtain ⟨g, P1, P2⟩ := BodyPrefix.split_enter h
+    obtain ⟨s1, P3, P4⟩ := BodyPrefix.split_leave P2
+    let l1 : Label sessionABI σ.p := ⟨owner, .beginSite ⟨j⟩ k a⟩
+    let l2 : Label sessionABI σ.p := ⟨owner, .returnSite ⟨k, a, v, j⟩⟩
+    obtain ⟨labels, s', hl, hend, hrun⟩ := ih (j + 1) s1 s_end (hist ++ [l1] ++ [l2])
+      (fun r' hr' => hcur r' (List.mem_cons_of_mem _ hr')) P4
+    have hok : SingleLaneCursorOK σ.now.cells.heap hs.tls₀ ([⟨k, a, v, t0⟩]) := by
+      intro r' hr'
+      rw [List.mem_singleton] at hr'
+      subst hr'
+      exact hcur _ (List.mem_cons_self ..)
+    obtain ⟨hheap2, hdraw2⟩ := returnSite_quiet hreg hok (hist ++ [l1]).length (t' := j)
+    have step1 : BoundaryStep (sessionPublicOps σ.p) σ.atom hist
+        (laneAt σ.now hs.lane₀ ([⟨owner, none, .abi c args, s⟩]) j pub) l1
+        (laneAt σ.now hs.lane₀
+          ([Saved.start σ.code ⟨owner.lane, ⟨j⟩⟩ (some owner) (.site k a),
+            ⟨owner, none, .abi c args, .waiting g j⟩]) (j + 1) pub) :=
+      singleLane_step hs howner (heapEffect_bracket hreg trivial _) rfl rfl
+        (fun _ _ _ h => by cases h) rfl (.beginSite rfl rfl P1)
+    have step2 : BoundaryStep (sessionPublicOps σ.p) σ.atom (hist ++ [l1])
+        (laneAt σ.now hs.lane₀
+          ([Saved.start σ.code ⟨owner.lane, ⟨j⟩⟩ (some owner) (.site k a),
+            ⟨owner, none, .abi c args, .waiting g j⟩]) (j + 1) pub) l2
+        (laneAt σ.now hs.lane₀ ([⟨owner, none, .abi c args, s1⟩]) (j + 1) pub) := by
+      refine singleLane_step hs howner hheap2 hdraw2 rfl (fun _ _ _ h => by cases h) rfl
+        (.returnSite ?_ P3)
+      change FinishedFrom (σ.code (.site k a)).body (.running (σ.code (.site k a)).body.entry)
+        (returnInputs ⟨k, a, v, j⟩) ((σ.code (.site k a)).pack v)
+      rw [hs.siteCode]
+      exact singleLaneSiteCode_finished k a v j
+    refine ⟨l1 :: l2 :: labels, s', ?_, hend, ?_⟩
+    · intro l hl'
+      simp only [List.mem_cons] at hl'
+      rcases hl' with rfl | rfl | hl'
+      · exact ⟨rfl, rfl, fun _ h => by cases h⟩
+      · exact ⟨rfl, rfl, fun _ h => by cases h⟩
+      · exact hl l hl'
+    · have hlen : j + 1 + rs.length = j + (⟨k, a, v, t0⟩ :: rs).length := by
+        simp only [List.length_cons]; omega
+      rw [← hlen]
+      exact .cons step1 (.cons step2 hrun)
+
 /-- Given a `BodyEq` witness for `sessionEntryCode ev.call args` on a single-lane cursor `q`,
 constructs the interior label sequence `inner` (`[beginSite, returnSite]` pairs) and the full
-`BoundaryReplay` from `enterABI` through `inner` to `leaveABI`, leaving `heap` unchanged and
-issuing every activation ticket of the segment below the new `nextTicket`.
-Proof idea: induct on the `Body.eval` derivation (`sessionEntry_eval_iff`), emitting one
-`beginSite` + `returnSite` pair per `read` step with strictly increasing fresh tickets starting
-at `σ.now.nextTicket + 1`; `heapEffect` preserves `σ.now.cells.heap` at every step by
-`SingleLaneCursorOK`. -/
+`BoundaryReplay` from `enterABI` through `inner` to `leaveABI`, leaving `heap` unchanged, issuing
+every activation ticket of the segment below the new `nextTicket`, and leaving the caller lane idle.
+The replies are replayed with the fresh tickets `σ.now.nextTicket + 1, …` that the instruction
+brackets assign. -/
 theorem bodyEval_to_inner_replay {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : SingleLaneSerial b pref σ) {ev : CallEvent}
     {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
@@ -101,14 +333,64 @@ theorem bodyEval_to_inner_replay {b : BuildIdentity} {pref : RustPrefix} {σ : C
     ∃ (inner : List (Label sessionABI σ.p)) (now' : Resources σ.code σ.p),
       (∀ l ∈ inner, l.isABI = false) ∧
       (∀ l ∈ inner, l.activation.lane = owner.lane ∧ ∀ d, l.observation ≠ .dropPublic d) ∧
-      cursorFor owner inner = q ∧
       now'.cells.heap = σ.now.cells.heap ∧
       σ.now.nextTicket < now'.nextTicket ∧
       (∀ l ∈ inner, l.activation.ticket.serial < now'.nextTicket) ∧
+      now'.stack hs.lane₀ = [] ∧
       BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
         (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
         now' := by
-  sorry
+  intro owner
+  have howner : owner.lane = hs.lane₀ := rfl
+  have hreg : σ.now.cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some hs.tls₀ := hs.laneReg
+  let E := σ.code (.abi ev.call args)
+  have hE : E.body.eval E.body.entry q = .ok (E.pack ⟨ev.ret, out⟩, []) := by
+    exact entryEval_congr (σ.codeAbi ev.call args)
+      ((sessionEntry_eval_iff ev args out q List.nil).mpr hbody)
+  obtain ⟨last, P, hdone⟩ := Body.finished_of_eval hE
+  have P' : BodyPrefix E.body (.running E.body.entry)
+      (cursorEvents (reticket id (σ.now.nextTicket + 1) q)) (.running last) := by
+    have := BodyPrefix.retick P id (σ.now.nextTicket + 1)
+    rwa [retickEvents_cursorEvents] at this
+  let pubPre := σ.now.public
+  let enterL : Label sessionABI σ.p := ⟨owner, .enterABI ev.call args⟩
+  obtain ⟨inner, s', hinner, hend, hpairs⟩ :=
+    singleLane_pairs_replay hs (args := args) howner pubPre q (σ.now.nextTicket + 1)
+      (.running E.body.entry) (.running last) (σ.log ++ [enterL]) hcur P'
+  let M := σ.now.nextTicket + 1 + q.length
+  let leaveL : Label sessionABI σ.p := ⟨owner, .leaveABI ev.call args ev.ret out⟩
+  have enterStep : BoundaryStep (sessionPublicOps σ.p) σ.atom σ.log
+      (laneAt σ.now hs.lane₀ ([]) σ.now.nextTicket pubPre) enterL
+      (laneAt σ.now hs.lane₀ ([Saved.start σ.code owner none (.abi ev.call args)])
+        (σ.now.nextTicket + 1) pubPre) := by
+    refine singleLane_step hs howner (heapEffect_bracket hreg trivial _) rfl rfl
+      (fun _ _ _ h => by cases h) ?_ (.enter rfl)
+    refine ⟨hs.tls₀.limits, ?_, ?_⟩
+    · change (σ.now.cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩).map ThreadLocal.limits = _
+      rw [hreg]; rfl
+    · simp [sessionPublicOps, laneAt, pubPre, hs.pubEq, hargs]
+      rfl
+  have leaveStep : BoundaryStep (sessionPublicOps σ.p) σ.atom ((σ.log ++ [enterL]) ++ inner)
+      (laneAt σ.now hs.lane₀ ([⟨owner, none, .abi ev.call args, s'⟩]) M pubPre) leaveL
+      (laneAt σ.now hs.lane₀ ([]) M (endState (pref ++ [ev]))) := by
+    refine singleLane_step hs howner (heapEffect_bracket hreg trivial _) rfl rfl
+      (fun _ _ _ h => by cases h) ?_ (.leave ⟨last, hend, hdone⟩)
+    change sessionLeaveState σ.now.public ev.call args ev.ret out = some (endState (pref ++ [ev]))
+    rw [hs.pubEq]
+    exact hleave
+  have hstart : laneAt σ.now hs.lane₀ ([]) σ.now.nextTicket pubPre = σ.now := by
+    rw [← hs.laneIdle]
+    exact laneAt_self σ.now hs.lane₀
+  refine ⟨inner, laneAt σ.now hs.lane₀ ([]) M (endState (pref ++ [ev])),
+    fun l hl => (hinner l hl).2.1, fun l hl => ⟨by rw [(hinner l hl).1], (hinner l hl).2.2⟩,
+    rfl, by change σ.now.nextTicket < σ.now.nextTicket + 1 + q.length; omega,
+    fun l hl => ?_, by simp [laneAt], ?_⟩
+  · rw [(hinner l hl).1]
+    change σ.now.nextTicket < σ.now.nextTicket + 1 + q.length
+    omega
+  · have run := BoundaryReplay.cons enterStep (hpairs.append (.cons leaveStep (.nil _ _)))
+    rw [hstart] at run
+    exact run
 
 /-- Appends one serial call event `ev` to a `SingleLaneSerial` runtime from `HostFrameBetween`,
 `RetainedFrame`, `BodyEq`, and `SingleLaneCursorOK`.
@@ -125,7 +407,7 @@ theorem singleLaneSerial_snoc {b : BuildIdentity} {pref : RustPrefix} {σ : Conc
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) q)
     (hcur : SingleLaneCursorOK σ.now.cells.heap hs.tls₀ q) :
     ∃ σ' : ConcurrentRuntime, Nonempty (SingleLaneSerial b (pref ++ [ev]) σ') := by
-  obtain ⟨inner, now', hABI, hown, -, hheap, hnext, htick, hseg⟩ :=
+  obtain ⟨inner, now', hABI, hown, hheap, hnext, htick, hidle, hseg⟩ :=
     bodyEval_to_inner_replay hs hargs hleave hbody hcur
   have hfresh : ∀ l ∈ σ.log,
       l.activation.ticket ≠ (⟨σ.now.nextTicket⟩ : ResourceId σ.p .invocation) := by
@@ -144,20 +426,22 @@ theorem singleLaneSerial_snoc {b : BuildIdentity} {pref : RustPrefix} {σ : Conc
     · exact hnext
     · exact htick l hl
     · exact hnext
-  obtain ⟨σ', hser, hopen, hpub, lane₀, tls₀, hatom, hreg, hlog⟩ :=
+  obtain ⟨σ', hser, hopen, hpub, lane₀, tls₀, hatom, hreg, hlog, hsite, hlane⟩ :=
     ExecToSerial.snoc_segment (owner := ⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩) hs.serial hs.openEmpty
       hs.pubEq hframe hleave hret hfresh hABI (fun l hl => (hown l hl).2)
       (fun l hl _ => (hown l hl).1) hseg
-      (fun p _ atom now log => ∃ (lane₀ : ResourceId p .lane) (tls₀ : ThreadLocal p),
+      (fun p code atom now log => ∃ (lane₀ : ResourceId p .lane) (tls₀ : ThreadLocal p),
         (∀ pos, atom.event pos = some ⟨lane₀, [], .other⟩) ∧
         now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀ ∧
-        ∀ l ∈ log, l.activation.ticket.serial < now.nextTicket)
-      ⟨hs.lane₀, hs.tls₀, hs.atomTrivial, by rw [hheap]; exact hs.laneReg, hbelow⟩
-  exact ⟨σ', ⟨hser, lane₀, tls₀, hatom, hreg, hopen, hpub, hlog⟩⟩
+        (∀ l ∈ log, l.activation.ticket.serial < now.nextTicket) ∧
+        (∀ k a, code (.site k a) = singleLaneSiteCode k a) ∧ now.stack lane₀ = [])
+      ⟨hs.lane₀, hs.tls₀, hs.atomTrivial, by rw [hheap]; exact hs.laneReg, hbelow, hs.siteCode,
+        hidle⟩
+  exact ⟨σ', ⟨hser, lane₀, tls₀, hatom, hreg, hopen, hpub, hlog, hsite, hlane⟩⟩
 
 /-- Specialization of `singleLaneSerial_snoc` for pure `Body.lift` calls (`strName`, `node`) with
 empty cursor `q = []`.
-Proof idea: `SingleLaneCursorOK _ _ []` holds vacuously; `BodyEq` reduces directly to the
+Proof idea: `SingleLaneCursorOK _ _ ([])` holds vacuously; `BodyEq` reduces directly to the
 extracted function's `Result.ok` equation. -/
 theorem singleLaneSerial_snoc_pure {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : SingleLaneSerial b pref σ) {ev : CallEvent}
