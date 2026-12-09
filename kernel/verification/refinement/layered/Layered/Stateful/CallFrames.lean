@@ -241,7 +241,7 @@ theorem viewsIdle_commit {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMa
     {mv : parse.views.ModuleViews} (hv : ViewsIdle s (k + 1)) (hm : mark.current = none)
     (h : parse.views.ModuleViews.commit s.views mark = Result.ok mv) :
     ViewsIdle { s with views := mv } k := by
-  sorry
+  exact ViewsIdle.commit hv hm h
 
 /-- `checkpoint_after_flush` (`parse/transaction.rs`) with a drawn owner: the term store is frozen,
 the environment opens a transaction, the three index maps and the views open a frame, and the
