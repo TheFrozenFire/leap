@@ -178,7 +178,7 @@ theorem InputCore.restore (hArc : ArcGetMutLaw) {self1 inpC inp' : parse.Input} 
     terms_freeze_ok hc.store hc.levels hc.inst (fun x o back hx => hArc x o back hx) hfr
   have hvN : arenaVals t.scope = arenaVals self1.t.scope :=
     arenaVals_eq_of_cells hc.store.terms.nodesWF hokT.terms.nodesWF hcNT
-  have hvM : arenaVals t.scope.«meta» = arenaVals self1.t.scope.«meta» :=
+  have hvM : TermArenasEq t.scope self1.t.scope :=
     arenaVals_eq_of_cells hc.store.terms.metasWF hokT.terms.metasWF hcMT
   have hvL : arenaVals t.u.levels = arenaVals self1.t.u.levels :=
     arenaVals_eq_of_cells hc.levels.mem hlwT.mem hcLT

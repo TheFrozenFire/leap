@@ -709,7 +709,7 @@ private theorem recheck_terms_preserves (hArc : ArcGetMutLaw)
     (h : parse.Input.recheck inp batch seen before = Result.ok (o, inp')) :
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inp.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels := by
   unfold parse.Input.recheck at h
   obtain ⟨t, hfr, h⟩ := bind_eq_ok h
@@ -723,7 +723,7 @@ private theorem recheck_terms_preserves (hArc : ArcGetMutLaw)
   have finishRetire : ∀ {t2 : term.Terms}, term.Terms.retire t1 lease = Result.ok t2 →
       StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
       arenaVals t2.scope = arenaVals inp.t.scope ∧
-      arenaVals t2.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+      TermArenasEq t2.scope inp.t.scope ∧
       arenaVals t2.u.levels = arenaVals inp.t.u.levels := by
     intro t2 hret
     obtain ⟨hok2, hlw2, hinst2, _, _, hcn2, hcm2, hcl2⟩ := terms_retire_ok hok1 hlw1 hinst1 hret
@@ -754,7 +754,7 @@ private theorem settle_batch_loop_terms_preserves (batch : Option parse.PendingB
         Result.ok (t', b', v', seen', earliest', panic1') →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       arenaVals t'.scope = arenaVals t.scope ∧
-      arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
+      TermArenasEq t'.scope t.scope ∧
       arenaVals t'.u.levels = arenaVals t.u.levels := by
   partial_induct parse.Input.settle_batch_loop
   intro loop ih iter t b v seen earliest panic1 t' b' v' seen' earliest' panic1' hok hlw hinst h
@@ -838,7 +838,7 @@ private theorem finish_any_result_preserves (hArc : ArcGetMutLaw) (hMapErr : Map
       self1.env = inp.env ∧ self1.pending.val = [] ∧ self1.pending_batch = none ∧
       StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
       arenaVals self1.t.scope = arenaVals inp.t.scope ∧
-      arenaVals self1.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+      TermArenasEq self1.t.scope inp.t.scope ∧
       arenaVals self1.t.u.levels = arenaVals inp.t.u.levels := by
     split at hbr
     · split at hbr
@@ -1277,7 +1277,7 @@ theorem m4_input_rollback_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsEx
     inp'.transaction = cp.parent ∧ inp'.transaction_failed = false ∧
     inp'.env.checking_cache = none ∧
     arenaVals inp'.t.scope = arenaVals inpC.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inpC.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inpC.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inpC.t.u.levels := by
   obtain ⟨rowsC, ctxC, hrootC, hokC, hlwC, hinstC, hntC, hEffC, _, _, hEC, hknOKC, hPmcC, hVrcC, _,
     _, _, _, _, _, hCovC⟩ := hCCoupled
@@ -1288,7 +1288,7 @@ theorem m4_input_rollback_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsEx
     rw [effectiveCtx_staticWorld_unique hEffC hEffW]; exact hWAW
   have hCore : StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       arenaVals inp'.t.scope = arenaVals inpC.t.scope ∧
-      arenaVals inp'.t.scope.«meta» = arenaVals inpC.t.scope.«meta» ∧
+      TermArenasEq inp'.t.scope inpC.t.scope ∧
       arenaVals inp'.t.u.levels = arenaVals inpC.t.u.levels ∧
       EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧
       InMemoryArenaWF inp'.env.names ∧ InMemoryArenaWF inp'.env.name_keys ∧
@@ -2076,7 +2076,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
     inp'.jobs.val = [] ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inp.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels ∧
     InMemoryArenaWF inp'.env.names ∧ InMemoryArenaWF inp'.env.name_keys ∧
     EnvAgrees inp'.env inp.env ∧
@@ -2097,7 +2097,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
       s'.env = s.env ∧
       StoreOK s'.t.u.levels s'.t.scope ∧ LevelArenaWF s'.t.u.levels ∧ InstOK s'.t ∧
       arenaVals s'.t.scope = arenaVals s.t.scope ∧
-      arenaVals s'.t.scope.«meta» = arenaVals s.t.scope.«meta» ∧
+      TermArenasEq s'.t.scope s.t.scope ∧
       arenaVals s'.t.u.levels = arenaVals s.t.u.levels := by
     intro F G instF instG s s' w g res hokS hlwS hinstS hd
     unfold parse.Input.dispatch at hd
@@ -2112,7 +2112,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
         sb.env = sa.env ∧
         StoreOK sb.t.u.levels sb.t.scope ∧ LevelArenaWF sb.t.u.levels ∧ InstOK sb.t ∧
         arenaVals sb.t.scope = arenaVals sa.t.scope ∧
-        arenaVals sb.t.scope.«meta» = arenaVals sa.t.scope.«meta» ∧
+        TermArenasEq sb.t.scope sa.t.scope ∧
         arenaVals sb.t.u.levels = arenaVals sa.t.u.levels := by
       partial_induct parse.Input.join_abandoned_loop
       intro l2 ih2 iter sa sb hoka hlwa hinsta hl2
@@ -2153,7 +2153,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
         sOut.env = s0.env ∧
         StoreOK sOut.t.u.levels sOut.t.scope ∧ LevelArenaWF sOut.t.u.levels ∧ InstOK sOut.t ∧
         arenaVals sOut.t.scope = arenaVals s0.t.scope ∧
-        arenaVals sOut.t.scope.«meta» = arenaVals s0.t.scope.«meta» ∧
+        TermArenasEq sOut.t.scope s0.t.scope ∧
         arenaVals sOut.t.u.levels = arenaVals s0.t.u.levels := by
       partial_induct parse.Input.dispatch_loop
       intro loop ih iter s0 g0 v res0 sOut hok0 hlw0 hinst0 hl
@@ -2272,7 +2272,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
       self1.env = eSnap ∧
       StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
       arenaVals self1.t.scope = arenaVals inp.t.scope ∧
-      arenaVals self1.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+      TermArenasEq self1.t.scope inp.t.scope ∧
       arenaVals self1.t.u.levels = arenaVals inp.t.u.levels := by
     split at hdisp
     · obtain ⟨⟨d1, s2⟩, hd1, hdisp⟩ := bind_eq_ok hdisp
@@ -2333,7 +2333,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
       fun snaps hj => hjR snaps (by rw [s13]; exact hjS snaps hj),
       (fun _ _ => ⟨s11, s12⟩), fun hc => by cases hc⟩
 
-private theorem arenaExtends_of_prefix {α : Type} {a b : verified_arena.Arena α}
+private theorem arenaExtends_of_prefix {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
     (hp : arenaVals a <+: arenaVals b) : ArenaExtends a b := by
   intro k v hv
@@ -3851,7 +3851,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
       FingerprintsValidFor inp inp'.fingerprints ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-      arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+      TermArenasEq inp'.t.scope inp.t.scope ∧
       arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels ∧
       arenaVals inp'.env.name_keys = arenaVals inp.env.name_keys ∧
       (∀ q di, parse.views.Input.declaration_identity inp q = Result.ok (some di) →
@@ -4400,7 +4400,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                       out.generations = inpMid.generations → out.fingerprints = self2.fingerprints →
                       StoreOK out.t.u.levels out.t.scope → LevelArenaWF out.t.u.levels → InstOK out.t →
                       arenaVals out.t.scope = arenaVals inp.t.scope →
-                      arenaVals out.t.scope.«meta» = arenaVals inp.t.scope.«meta» →
+                      TermArenasEq out.t.scope inp.t.scope →
                       arenaVals out.t.u.levels = arenaVals inp.t.u.levels →
                       arenaVals out.env.name_keys = arenaVals inp.env.name_keys →
                       (∀ q di, parse.views.Input.declaration_identity inp q = Result.ok (some di) →
@@ -4435,7 +4435,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                         FingerprintsValidFor inp out.fingerprints ∧
                         StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                         arenaVals out.t.scope = arenaVals inp.t.scope ∧
-                        arenaVals out.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+                        TermArenasEq out.t.scope inp.t.scope ∧
                         arenaVals out.t.u.levels = arenaVals inp.t.u.levels ∧
                         arenaVals out.env.name_keys = arenaVals inp.env.name_keys ∧
                         (∀ q di, parse.views.Input.declaration_identity inp q = Result.ok (some di) →
@@ -4755,7 +4755,7 @@ theorem m4_install_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = false ∧
     inp'.context_reset = false ∧ inp.generations.val ≤ inp'.generations.val ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inp.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) ∧
     (∀ vsnaps, ViewsJournaled inp.views vsnaps → ViewsJournaled inp'.views vsnaps) := by
@@ -5078,7 +5078,7 @@ theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
     inp'.views.current = inp.views.current ∧
     inp.generations.val ≤ inp'.generations.val ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inp.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) ∧
     (∀ vsnaps, ViewsJournaled inp.views vsnaps → ViewsJournaled inp'.views vsnaps) := by
@@ -5424,7 +5424,7 @@ theorem m4_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     cp.names.val = arenaLen inp.env.names ∧
     term.Terms.checkpoint inp'.t = Result.ok cp.terms ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
-    arenaVals inp'.t.scope.«meta» = arenaVals inp.t.scope.«meta» ∧
+    TermArenasEq inp'.t.scope inp.t.scope ∧
     arenaVals inp'.t.u.levels = arenaVals inp.t.u.levels ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env (snaps ++ [inp.env])) ∧
     (∀ vsnaps, ViewsJournaled inp.views vsnaps → ViewsJournaled inp'.views (vsnaps ++ [inp.views])) ∧

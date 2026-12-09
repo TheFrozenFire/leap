@@ -300,7 +300,7 @@ theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
   · rw [synthetic_resolve_eq_context_new_call]; exact ho12
   · rw [synthetic_resolve_eq_context_new_call]; exact ho13
 
-private theorem arena_default_wf_local {α : Type} {a : verified_arena.Arena α}
+private theorem arena_default_wf_local {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
     InMemoryArenaWF a ∧ arenaLen a = 0 ∧ (∀ k, arenaCell a k = none) := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
@@ -848,7 +848,7 @@ theorem input_node_sound {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U3
 /-- `verified_arena.Arena.freeze` preserves `InMemoryArenaWF`, `arenaLen`, and every `arenaCell`,
 and leaves `tail.val = []` (delegates directly to `Leap.Refinement.Terms.arena_freeze_spec` under
 the standard `Arc.get_mut` contract). -/
-theorem arena_freeze_ok {α : Type} {a a' : verified_arena.Arena α}
+theorem arena_freeze_ok {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a)
     (hArcGetMut : ∀ (x : storage.Base α) (o : Option (storage.Base α)) (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -862,7 +862,7 @@ theorem arena_freeze_ok {α : Type} {a a' : verified_arena.Arena α}
 /-- `verified_arena.Arena.fork_leased` preserves `InMemoryArenaWF`, `arenaLen`, and every
 `arenaCell` identically on BOTH the forked child and the updated parent, with `child.private = true`,
 `child.tail.val = []`, and `child.base = a.base`. -/
-theorem arena_fork_leased_ok {α : Type} {a child parent' : verified_arena.Arena α}
+theorem arena_fork_leased_ok {α : Type} [ArenaRecord α] {a child parent' : verified_arena.Arena α}
     {lease : verified_arena.ArenaLease}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.fork_leased a = Result.ok ((child, lease), parent')) :
@@ -900,7 +900,7 @@ theorem arena_fork_leased_ok {α : Type} {a child parent' : verified_arena.Arena
 
 /-- `verified_arena.Arena.retire` preserves `base`, `tail`, `InMemoryArenaWF`, `arenaLen`, and
 every `arenaCell`. -/
-theorem arena_retire_ok {α : Type} {a a' : verified_arena.Arena α}
+theorem arena_retire_ok {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α}
     {lease : verified_arena.ArenaLease}
     (h : verified_arena.Arena.retire a lease = Result.ok a') :
     a'.base = a.base ∧ a'.tail = a.tail ∧
@@ -1064,7 +1064,7 @@ private theorem cache_has_congr_lookup {c c' : verified_cache.Cache}
 and leaves `nodes`/`meta`/`levels` with empty `tail`. -/
 theorem terms_freeze_ok {t t' : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))

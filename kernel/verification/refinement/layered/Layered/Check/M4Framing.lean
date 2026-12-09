@@ -2360,7 +2360,7 @@ theorem get_decl_spec {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem name_key_spec (inp : parse.Input) (n : U32) :
     parse.Input.name_key inp n = env.Environment.name_key inp.env n := rfl
 
-private theorem arena_index_cell {α : Type} {a : verified_arena.Arena α} {i : U32} {v : α}
+private theorem arena_index_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by

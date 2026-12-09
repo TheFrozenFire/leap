@@ -321,7 +321,7 @@ theorem flush_workers
     rcases ret with entry | ⟨j, mem, gen, _, holder, G, inv, empty⟩
     · exact kept _ (entry.reframe rfl rfl rfl rfl id rfl rfl)
     obtain ⟨ej, known, _, dead, bound, agrees, _⟩ := jobFacts j (sameJobs ▸ mem)
-    have toB {α : Type} {x y z : verified_arena.Arena α}
+    have toB {α : Type} [ArenaRecord α] {x y z : verified_arena.Arena α}
         (xz : ∀ k, arenaCell x k = arenaCell z k) (yz : ∀ k, arenaCell y k = arenaCell z k) : ArenaExtends y x :=
       arenaExtends_of_cells (fun k => (xz k).trans (yz k).symm)
     have holder' := holder.grow (toB frame.nodes snC) (toB frame.levels slC)
