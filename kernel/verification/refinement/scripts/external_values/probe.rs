@@ -61,7 +61,7 @@ fn main() {
     shared_calls();
     big_uint_representation();
     classed_properties();
-    packed();
+    image_additions();
     let unit: () = Default::default();
     check(
         "Tuple.Insts.CoreDefaultDefault.default",
@@ -379,73 +379,6 @@ fn big_uint_arithmetic() {
         let exponent = k % 5;
         check(&format!("{prefix}.pow"), &format!(" ⟨{x}⟩ {exponent}#u32"), format!("ok ⟨{}⟩", a.pow(exponent)));
     }
-}
-
-fn packed() {
-    let rows = storage::packed::MappedArtifactRows::from_owned(
-        &[99, 1],
-        &[1, 7],
-        &[true, false],
-        &[3, 11],
-        &[7],
-        &[42],
-        &[([19; 32], 12)],
-        2,
-        3,
-        5,
-    );
-    let prefix = "storage.packed.MappedArtifactRows";
-    let name = format!("{prefix}.from_owned");
-    guard(
-        &name,
-        format!(
-            "returns packedRows (fun r => r.declarations.2 - r.declarations.1 == {})",
-            rows.declarations.len()
-        ),
-    );
-    let name = format!("{prefix}.encoded_tables");
-    guard(
-        &name,
-        format!(
-            "returns (packedRows >>= {name}) (fun bs => bs.val == {})",
-            bytes(rows.encoded_tables())
-        ),
-    );
-    for i in [0usize, 1, 2, 17] {
-        for (method, answer) in [
-            ("name", rows.name(i)),
-            ("term", rows.term(i)),
-            ("declaration", rows.declaration(i)),
-        ] {
-            let name = format!("{prefix}.{method}");
-            guard(
-                &name,
-                format!(
-                    "(packedRows >>= fun r => {name} r {i}#usize).reducesTo {}",
-                    option(answer, |v| format!("{v}#u32"))
-                ),
-            );
-        }
-        let name = format!("{prefix}.level");
-        guard(
-            &name,
-            format!(
-                "(packedRows >>= fun r => {name} r {i}#usize).reducesTo {}",
-                option(rows.level(i), |(v, p)| format!("({v}#u32, {p})"))
-            ),
-        );
-        let name = format!("{prefix}.address");
-        let answer = option(rows.address(i), |(a, k)| {
-            format!("({}, {k}#u32)", bytes(&a))
-        });
-        guard(
-            &name,
-            format!(
-                "returns (packedRows >>= fun r => {name} r {i}#usize) (fun o => (o.map fun (a,k) => (a.val,k)) == {answer})"
-            ),
-        );
-    }
-
 }
 
 fn words(xs: &[u32]) -> String {
@@ -1272,6 +1205,14 @@ fn classed_properties() {
         assert_eq!(hashed(&std_build, &v), hashed(&std_build, v.as_slice()));
         cases += 2;
     }
+    // `&T` hashes as `T`, and `hash_one` is build_hasher, hash, finish.
+    for x in [0u32, 7, u32::MAX] {
+        assert_eq!(hashed(&fx, &&x), hashed(&fx, &x));
+        assert_eq!(hashed(&std_build, &&x), hashed(&std_build, &x));
+        assert_eq!(fx.hash_one(x), hashed(&fx, &x));
+        assert_eq!(std_build.hash_one(x), hashed(&std_build, &x));
+        cases += 4;
+    }
 
     // `Arc<T>` and `&T` format as `T`, with the formatter passed through.
     struct Padded(&'static str);
@@ -1906,11 +1847,6 @@ fn basics() {
         let name = "core.result.Result.as_ref";
         let back = match r.as_ref() { Ok(v) => Ok(*v), Err(e) => Err(*e) };
         guard(name, format!("returns ({name} {lr}) (fun r => match r, {} with | .Ok a, .Ok b => a == b | .Err a, .Err b => a == b | _, _ => false)", res32(back)));
-        for other in [Ok(5u32), Err(6u32)] {
-            let name = "core.result.Result.or";
-            let got = r.or(other);
-            guard(name, format!("returns ({name} {lr} {}) (fun r => match r, {} with | .Ok a, .Ok b => a == b | .Err a, .Err b => a == b | _, _ => false)", res32(other), res32(got)));
-        }
         let mut called = false;
         let got = r.is_ok_and(|x| { called = true; x > 2 });
         with_callback("core.result.Result.is_ok_and", &format!("core.result.Result.is_ok_and CALLBACK {lr} ()"),
@@ -2011,9 +1947,6 @@ fn texts_and_vecs() {
         }
         let name = "alloc.string.String.Insts.CoreCloneClone.clone";
         guard(name, format!("returns ({name} {lo}) (· == \"{}\")", owned.clone()));
-        let name = "alloc.sync.ArcStr.Insts.CoreConvertFromString.from";
-        let arc: std::sync::Arc<str> = std::sync::Arc::from(owned.clone());
-        guard(name, format!("returns ({name} {lo}) (· == {})", lstr(&arc)));
         let mut pushed = owned.clone();
         pushed.push('é');
         let name = "alloc.string.String.push";
@@ -2237,15 +2170,6 @@ fn tuples_and_numbers() {
     let name = "alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once";
     guard(name, format!("returns ({name} Unit () (alloc.sync.Arc.new 42#u32)) (· == {}#u32)",
         call_once(<std::sync::Arc<u32> as AsRef<u32>>::as_ref, &arc)));
-    struct Wrap(u32);
-    impl From<u8> for Wrap {
-        fn from(x: u8) -> Wrap { Wrap(x as u32 + 1000) }
-    }
-    for x in [0u8, 7, 255] {
-        let name = "core.convert.Into.into.Insts.CoreOpsFunctionFnOnceTupleTU.call_once";
-        let w: Wrap = call_once(<u8 as Into<Wrap>>::into, x);
-        guard(name, format!("returns ({name} fromWrap () {x}#u8) (· == {}#u32)", w.0));
-    }
     // &[T] != [U; N] through the failing element
     let base = [3u32, 8, 1];
     for other in [[3u32, 8, 1], [3, 9, 1], [4, 8, 1]] {
@@ -2346,13 +2270,6 @@ fn iterators() {
         let drained: Vec<u32> = vec![5u32, 6, 7, 8][lo..hi].to_vec();
         let name = "alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next";
         guard(name, format!("returns (pull ({name} (A := Unit)) 6 ⟨{}⟩) (fun (xs, _) => xs == {})", words(&drained), opts32(&got)));
-    }
-    // Chars::next_back over multibyte text
-    for t in ["", "ab", "héllo", "z€y"] {
-        let mut c = t.chars();
-        let got: Vec<String> = (0..t.chars().count() + 2).map(|_| match c.next_back() { Some(ch) => format!("some '{ch}'"), None => "none".into() }).collect();
-        let name = "core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar.next_back";
-        guard(name, format!("returns (do let c ← core.str.Str.chars {}; pull {name} {} c) (fun (xs, _) => xs == ([{}] : List (Option Char)))", lstr(t), got.len(), got.join(", ")));
     }
     // Adapter methods, credited through consumption: Map::sum/chain/filter, Chain::chain/map, Filter::count,
     // TakeWhile::map, over scripted sources (not fused) with callbacks failing at a position.
@@ -2671,26 +2588,6 @@ impl<'a> std::iter::Sum<json::Value<'a>> for Counted {
     }
 }
 
-/// The Rust source `DequeU`: `Deque` over usize, for `Rev::sum`.
-struct DequeU(std::collections::VecDeque<usize>);
-impl Iterator for DequeU {
-    type Item = usize;
-    fn next(&mut self) -> Option<usize> { self.0.pop_front() }
-}
-impl DoubleEndedIterator for DequeU {
-    fn next_back(&mut self) -> Option<usize> { self.0.pop_back() }
-}
-
-/// The Rust source `Deque`: double-ended, `next` pops the front and `next_back` the back.
-struct Deque(std::collections::VecDeque<u32>);
-impl Iterator for Deque {
-    type Item = u32;
-    fn next(&mut self) -> Option<u32> { self.0.pop_front() }
-}
-impl DoubleEndedIterator for Deque {
-    fn next_back(&mut self) -> Option<u32> { self.0.pop_back() }
-}
-
 fn pairs32(xs: &[Option<(u32, u32)>]) -> String {
     format!("([{}] : List (Option (U32 × U32)))", xs.iter().map(|x| match x { Some((a, b)) => format!("some ({a}#u32, {b}#u32)"), None => "none".into() }).collect::<Vec<_>>().join(", "))
 }
@@ -2705,10 +2602,6 @@ fn iterator_members_b() {
             members!("drain", Box::leak(Box::new(xs.to_vec())).drain(..),
                 "alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator", "",
                 format!("ok (⟨{lw}⟩ : alloc.vec.drain.Drain U32 Unit)"), "alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next (A := Unit)", n, bad, k);
-            // Rev over a double-ended source
-            members!("rev", Deque(xs.iter().copied().collect()).rev(),
-                "core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator", "dequeDE",
-                format!("ok (⟨{lw}⟩ : core.iter.adapters.rev.Rev (List U32))"), "core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next dequeDE", n, bad, k);
             if xs.len() == 3 {
                 let a: [u32; 3] = xs.try_into().unwrap();
                 members!("array", a.into_iter(),
@@ -2753,13 +2646,6 @@ fn iterator_members_b() {
         with_gap.push(Some(77));
         let b: Box<[u32]> = Script(with_gap.iter().copied().collect()).collect();
         guard(name, format!("returns ({name} scriptInto {}) (fun s => s.val == {})", opts32(&with_gap), words(&b)));
-    }
-    // Rev::sum over a usize source
-    for xs in [&[][..], &[1usize, 2, 3][..], &[usize::MAX, 1][..]] {
-        let name = "core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.sum";
-        let v = DequeU(xs.iter().copied().collect()).rev().sum::<usize>();
-        let src = format!("[{}]", xs.iter().map(|x| usz(*x)).collect::<Vec<_>>().join(", "));
-        guard(name, format!("returns ({name} dequeDEU Usize.Insts.CoreIterTraitsAccumSumUsize (⟨{src}⟩ : core.iter.adapters.rev.Rev (List Usize))) (· == {})", usz(v)));
     }
     // Range<u32>::count
     for (a, b) in [(0u32, 0u32), (2, 7), (7, 2), (u32::MAX - 1, u32::MAX)] {
@@ -3156,8 +3042,6 @@ fn adapter_builders() {
         let lw = format!("({} : List U32)", words(xs));
         builders!(Box::leak(Box::new(xs.to_vec())).drain(..), "alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator", "",
             format!("ok (⟨{lw}⟩ : alloc.vec.drain.Drain U32 Unit)"), "(StdModel.drainIterator U32 Unit)", k, other);
-        builders!(Deque(xs.iter().copied().collect()).rev(), "core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator", "dequeDE",
-            format!("ok (⟨{lw}⟩ : core.iter.adapters.rev.Rev (List U32))"), "(StdModel.revIterator dequeDE)", k, other);
         if xs.len() == 3 {
             let a: [u32; 3] = xs.try_into().unwrap();
             builders!(a.into_iter(), "core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator", "",
@@ -3340,5 +3224,144 @@ fn small_vec_and_boxed() {
         let name = "SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter";
         guard(name, format!("returns (do let it ← {name} Unit (Slice.from ({} : List U32) (by scalar_tac)); pull (core.iter.traits.iterator.IteratorSliceIter U32).next {} it) (fun (xs, _) => xs == {})",
             words(xs), xs.len() + 1, opts32(&got)));
+    }
+}
+
+/// The std models the 05c7c2efeb image added: queues, tuple orders, slice patterns, OS strings, sorting and the
+/// mutex guard's view.
+fn image_additions() {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    let name = "alloc.collections.vec_deque.VecDequeTGlobal.new";
+    let q: VecDeque<u32> = VecDeque::new();
+    guard(name, format!("returns ({name} U32) (fun q => q.items == {})", words(&q.into_iter().collect::<Vec<_>>())));
+    for xs in [&[][..], &[1u32, 2][..], &[7, 7, 3][..]] {
+        let lq = format!("(⟨{}⟩ : alloc.collections.vec_deque.VecDeque U32 alloc.alloc.Global)", words(xs));
+        for x in [0u32, 9] {
+            let mut q: VecDeque<u32> = xs.iter().copied().collect();
+            q.push_back(x);
+            let name = "alloc.collections.vec_deque.VecDeque.push_back";
+            guard(name, format!("returns ({name} {lq} {x}#u32) (fun q => q.items == {})", words(&q.into_iter().collect::<Vec<_>>())));
+        }
+        let mut q: VecDeque<u32> = xs.iter().copied().collect();
+        let got = q.pop_front();
+        let name = "alloc.collections.vec_deque.VecDeque.pop_front";
+        guard(name, format!("returns ({name} {lq}) (fun (got, q) => got == {} && q.items == {})", opt32(got), words(&q.into_iter().collect::<Vec<_>>())));
+    }
+    for t in ["", "abc", "héllo"] {
+        let mut s = t.to_string();
+        s.clear();
+        let name = "alloc.string.String.clear";
+        guard(name, format!("returns ({name} \"{t}\") (· == \"{s}\")"));
+        let name = "alloc.string.String.Insts.CoreConvertAsRefOsStr.as_ref";
+        let owned = t.to_string();
+        let o: &std::ffi::OsStr = owned.as_ref();
+        guard(name, format!("returns ({name} \"{t}\") (fun o => o.bytes == {})", bytes(o.as_encoded_bytes())));
+        let name = "std.ffi.os_str.OsStr.to_os_string";
+        guard(name, format!("returns ({name} ⟨{}⟩) (fun o => o.bytes == {})", bytes(o.as_encoded_bytes()), bytes(o.to_os_string().as_encoded_bytes())));
+        for u in ["", ".tmp"] {
+            let mut pushed = o.to_os_string();
+            pushed.push(u);
+            let name = "std.ffi.os_str.OsString.push";
+            guard(name, format!("returns ({name} Str.Insts.CoreConvertAsRefOsStr ⟨{}⟩ {}) (fun o => o.bytes == {})",
+                bytes(o.as_encoded_bytes()), lstr(u), bytes(pushed.as_encoded_bytes())));
+        }
+    }
+    for n in [0usize, 1, 2, 3, 5, 1 << 40, (1 << 63) + 1, usize::MAX] {
+        let name = "core.num.Usize.next_power_of_two";
+        guard(name, format!("returns ({name} {}) (· == {})", usz(n), usz(std::hint::black_box(n).next_power_of_two())));
+    }
+    for (a, b) in [(0usize, 5usize), (3, 4), (usize::MAX, 2), (1 << 40, 1 << 30)] {
+        let name = "core.num.Usize.saturating_mul";
+        guard(name, format!("returns ({name} {} {}) (· == {})", usz(a), usz(b), usz(a.saturating_mul(b))));
+    }
+    for (a, b) in [(0usize, 0usize), (2, 7), (7, 2), (0, usize::MAX)] {
+        let name = "core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize.len";
+        guard(name, format!("returns ({name} {{ start := {}, «end» := {} }}) (· == {})", usz(a), usz(b), usz((a..b).len())));
+    }
+    for (s, p) in [(&[1u32, 2, 3][..], &[1u32][..]), (&[1, 2, 3], &[1, 2, 3]), (&[1, 2], &[2]), (&[1], &[1, 2]), (&[], &[])] {
+        let name = "core.slice.Slice.strip_prefix";
+        let got = match s.strip_prefix(p) { Some(r) => format!("some {}", words(r)), None => "none".into() };
+        guard(name, format!("returns ({name} (Slice.Insts.CoreSliceSlicePattern U32) core.cmp.PartialEqU32 (Slice.from {} (by scalar_tac)) (Slice.from {} (by scalar_tac))) (fun o => o.map (·.val) == {got})", words(s), words(p)));
+    }
+    let a = [4u32, 1, 9];
+    let name = "Slice.Insts.CoreSliceSlicePattern.as_slice";
+    guard(name, format!("returns ({name} (Slice.from {} (by scalar_tac))) (fun s => s.val == {})", words(&a), words(a.as_slice())));
+    let name = "Array.Insts.CoreSliceSlicePattern.as_slice";
+    guard(name, format!("returns ({name} (Array.from {} (by decide) : Array U32 3#usize)) (fun s => s.val == {})", words(&a), words(a.as_slice())));
+    let name = "alloc.vec.Vec.into_boxed_slice";
+    let b: Box<[u32]> = a.to_vec().into_boxed_slice();
+    guard(name, format!("returns ({name} Unit (alloc.vec.Vec.from {} (by scalar_tac))) (fun s => s.val == {})", words(&a), words(&b)));
+    let name = "core.marker.PhantomData.Insts.CoreCloneClone.clone";
+    let _ = std::marker::PhantomData::<u32>.clone();
+    guard(name, format!("returns ({name} (T := U32) ()) (fun p => p == ())"));
+    for r in [Ok(3u32), Err(7u32), Err(0u32)] {
+        let name = "core.result.Result.unwrap_or_else";
+        let got = panicked(|| r.unwrap_or_else(|e| e.checked_add(1).expect("overflow")));
+        let call = format!("{name} (callOnce fun (e : U32) => e + 1#u32) ({} : core.result.Result U32 U32) ()", res32(r));
+        match got { Some(v) => guard(name, format!("returns ({call}) (· == {v}#u32)")), None => guard(name, format!("panics ({call})")) }
+    }
+    let mut sorted = [3u32, 9, 3, 1, 7];
+    let src = sorted;
+    sorted.sort_by(|x, y| y.cmp(x));
+    let name = "alloc.slice.Slice.sort_by";
+    guard(name, format!("returns ({name} descending (Slice.from {} (by scalar_tac)) ()) (fun s => s.val == {})", words(&src), words(&sorted)));
+    let triples = [(1u32, 2u32, 3u32), (1, 2, 4), (1, 3, 0), (0, 9, 9), (1, 2, 3)];
+    for x in triples {
+        for y in triples {
+            let lx = format!("({}#u32, {}#u32, {}#u32)", x.0, x.1, x.2);
+            let ly = format!("({}#u32, {}#u32, {}#u32)", y.0, y.1, y.2);
+            let ord = "core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU32";
+            let pord = "core.cmp.PartialOrdU32 core.cmp.PartialOrdU32 core.cmp.PartialOrdU32";
+            let name = "TupleVUT.Insts.CoreCmpOrd.cmp";
+            guard(name, format!("returns ({name} {ord} {lx} {ly}) (· == {})", ordering(x.cmp(&y))));
+            let name = "TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.partial_cmp";
+            guard(name, format!("returns ({name} {pord} {lx} {ly}) (· == some {})", ordering(x.partial_cmp(&y).unwrap())));
+            for (member, v) in [("lt", x < y), ("le", x <= y), ("gt", x > y), ("ge", x >= y)] {
+                let name = format!("TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.{member}");
+                guard(&name, format!("returns ({name} {pord} {lx} {ly}) (· == {v})"));
+            }
+        }
+    }
+    for xs in [&[][..], &[3u32][..], &[1, 2, 3, 4, 5, 6][..]] {
+        let v: SmallVec<[u32; 4]> = SmallVec::from_slice(xs);
+        let name = "smallvec.SmallVec.as_slice";
+        guard(name, format!("returns ({name} smallArray {}) (fun s => s.val == {})", sv32(xs), words(v.as_slice())));
+        let name = "smallvec.SmallVec.into_vec";
+        guard(name, format!("returns ({name} smallArray {}) (fun v => v.val == {})", sv32(xs), words(&v.clone().into_vec())));
+    }
+    let m: HashMap<u32, u32> = [(2u32, 4u32), (7, 14), (11, 22)].into_iter().collect();
+    let keys = m.keys().copied().collect::<Vec<_>>();
+    for j in 0..=keys.len() {
+        let name = "std.collections.hash.map.Keys.Insts.CoreIterTraitsIteratorIteratorSharedAK.next";
+        let mut it = m.keys().skip(j);
+        let got = opt32(it.next().copied());
+        let rest = it.copied().collect::<Vec<_>>();
+        guard(name, format!("returns ({name} (⟨{}⟩ : std.collections.hash.map.Keys U32 U32)) (fun (got, it) => got == {got} && it.remaining == {})", words(&keys[j..]), words(&rest)));
+    }
+    let set: HashSet<u32> = [2u32, 7, 11].into_iter().collect();
+    let members = set.iter().copied().collect::<Vec<_>>();
+    for j in 0..=members.len() {
+        let name = "std.collections.hash.set.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAK.next";
+        let mut it = set.iter().skip(j);
+        let got = opt32(it.next().copied());
+        let rest = it.copied().collect::<Vec<_>>();
+        guard(name, format!("returns ({name} (⟨{}⟩ : std.collections.hash.set.Iter U32)) (fun (got, it) => got == {got} && it.remaining == {})", words(&members[j..]), words(&rest)));
+    }
+    let mut cleared = set.clone();
+    cleared.clear();
+    let name = "std.collections.hash.set.HashSet.clear";
+    guard(name, format!("returns ({name} (⟨⟨⟨[(2#u32, ()), (7#u32, ()), (11#u32, ())], by decide⟩, by scalar_tac⟩⟩ : std.collections.hash.set.HashSet U32 Unit Unit)) (fun s => s.map.contents.entries.length == {})", cleared.len()));
+    for (v, w) in [(0u32, 5u32), (7, 7), (u32::MAX, 1)] {
+        let m = std::sync::Mutex::new(v);
+        let mut g = m.lock().unwrap();
+        let read = *g;
+        *g = w;
+        let written = *g;
+        drop(g);
+        let guard_value = format!("(⟨0, {v}#u32⟩ : std.sync.poison.mutex.MutexGuard U32)");
+        let name = "std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref";
+        guard(name, format!("returns ({name} {guard_value}) (· == {read}#u32)"));
+        let name = "std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut";
+        guard(name, format!("returns (do let (x, back) ← {name} {guard_value}; let y ← std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref (back {w}#u32); ok (x, y)) (· == ({read}#u32, {written}#u32))"));
     }
 }

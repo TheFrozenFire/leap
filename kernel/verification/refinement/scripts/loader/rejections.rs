@@ -25,7 +25,9 @@ pub(crate) fn loaded_probe_section(backing: Backing, range: std::ops::Range<usiz
 
 pub(crate) fn check_stable_backing() {
     let source = vec![3u8, 0, 0xff, 9];
-    let backing = Mapped(Arc::new(source.clone()));
+    let shared: Backing = Arc::new(source.clone());
+    let backing = Mapped::new(shared.clone());
+    assert!(Arc::ptr_eq(&backing.0, &shared));
     let (observed, _) = observe(&backing);
     let cloned = backing.clone();
     assert!(Arc::ptr_eq(&backing.0, &cloned.0));

@@ -4,7 +4,7 @@ import LeapRefinement.Models.Host
 /-!
 # Models that delegate to a boundary
 
-Eight linked models in the checked theorems' reach do nothing but hand their argument to an I/O or dispatch boundary
+Thirteen linked models in the checked theorems' reach do nothing but hand their argument to an I/O or dispatch boundary
 that the host rows interpret, so there is no value of theirs to compare by evaluation:
 
 * `String`'s and `Vec`'s `Hash::hash` call the primitive `str` and slice `Hash::hash` boundaries
@@ -13,6 +13,9 @@ that the host rows interpret, so there is no value of theirs to compare by evalu
 * `BigUint`'s `Display::fmt` and `Debug::fmt` call the `Formatter::pad_integral` boundary `padUnsignedDecimal` on its
   canonical decimal digits; the probe compares those digits (`BigUint.decimal`) with Rust's `to_str_radix(10)`.
 * `ParseBigIntError`'s `Debug::fmt` calls the derived-`Debug` boundary `debugParseError` on its kind's variant name.
+* `&T`'s `Hash::hash` is `T`'s; `BuildHasher::hash_one` and Fx's builder hash through `build_hasher`, `hash` and
+  `finish`. The probe asserts both on the Rust side under Fx and std's hasher.
+* `Mapped::new` hands its backing to `flat.packBacking`, and `AsRef<Path>` for `Path` returns its argument.
 
 Each statement below is the delegation, for all arguments. It relates the model to its boundary; the boundary
 itself is the host row's.
@@ -53,5 +56,27 @@ theorem parse_error_debug (e : num_bigint.ParseBigIntError) (f : core.fmt.Format
 theorem biguint_display (a : num_bigint.biguint.BigUint) (f : core.fmt.Formatter) :
     num_bigint.biguint.BigUint.Insts.CoreFmtDisplay.fmt a f =
       num_bigint.Model.padUnsignedDecimal a.decimal f := rfl
+
+theorem ref_hash {T H : Type} (hash : core.hash.Hash T) (hasher : core.hash.Hasher H) (x : T) (state : H) :
+    Shared0T.Insts.CoreHashHash.hash hash hasher x state = hash.hash hasher x state := rfl
+
+theorem hash_one_default {S T H : Type} (build : core.hash.BuildHasher S H) (hash : core.hash.Hash T)
+    (hasher : core.hash.Hasher H) (b : S) (x : T) :
+    core.hash.BuildHasher.hash_one.default build hash hasher b x =
+      (do let h ← build.build_hasher b
+          let h ← hash.hash hasher x h
+          hasher.finish h) := rfl
+
+theorem fx_hash_one {T : Type} (hash : core.hash.Hash T) (hasher : core.hash.Hasher rustc_hash.FxHasher)
+    (b : rustc_hash.FxBuildHasher) (x : T) :
+    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.hash_one hash hasher b x =
+      (do let h ← rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.build_hasher b
+          let h ← hash.hash hasher x h
+          hasher.finish h) := rfl
+
+theorem mapped_new (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8)))) :
+    flat.Mapped.new backing = ok (flat.packBacking backing) := rfl
+
+theorem path_as_ref (p : std.path.Path) : std.path.Path.Insts.CoreConvertAsRefPath.as_ref p = ok p := rfl
 
 end BoundaryDelegations

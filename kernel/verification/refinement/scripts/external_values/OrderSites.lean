@@ -87,7 +87,7 @@ lookup at every key, the tail's value or else the old base's. -/
 theorem freeze_any_permutation {K V : Type _}
     (hH : core.hash.Hash K) (hE : core.cmp.Eq K)
     (hSH : storage.StableHash K) (hCopy : core.marker.Copy K) (hCV : core.clone.Clone V)
-    (hEq : EqSpec hE) (hClV : ∀ v, hCV.clone v = ok v)
+    (hPR : storage.PageRecord (K × V)) (hEq : EqSpec hE) (hClV : ∀ v, hCV.clone v = ok v)
     (tail : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher alloc.alloc.Global)
     (b : Bool) (leases : Usize) (base : storage.Map K V)
     (hflat : base.flat = none) (hundo : base.undo = none)
@@ -95,7 +95,7 @@ theorem freeze_any_permutation {K V : Type _}
     (remaining : Usize) (hrem : remaining.val = xs.length)
     (hbound : base.local.contents.entries.length + xs.length ≤ Usize.max) :
     ∃ base',
-      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV tail b leases base remaining ⟨xs⟩ =
+      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hPR tail b leases base remaining ⟨xs⟩ =
         ok base' ∧
       base'.flat = none ∧ base'.undo = none ∧
       ∀ k : K,
@@ -104,7 +104,7 @@ theorem freeze_any_permutation {K V : Type _}
           | some p => some p.2
           | none => base.local.contents.lookup k := by
   have hnodup : (xs.map Prod.fst).Nodup := (hxs.map Prod.fst).nodup_iff.mpr tail.contents.unique
-  obtain ⟨base', hout, hf, hu, hlu⟩ := interner_freeze_loop_order_indep hH hE hSH hCopy hCV hEq hClV tail b
+  obtain ⟨base', hout, hf, hu, hlu⟩ := interner_freeze_loop_order_indep hH hE hSH hCopy hCV hPR hEq hClV tail b
     leases base hflat hundo xs hnodup remaining hrem hbound
   refine ⟨base', hout, hf, hu, fun k => ?_⟩
   rw [hlu k, find_key_perm hxs tail.contents.unique k]

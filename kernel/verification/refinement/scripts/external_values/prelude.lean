@@ -13,14 +13,6 @@ private def returns (r : Result α) (test : α → Bool) : Bool :=
 private def panics (r : Result α) : Bool :=
   match r.match with | .vis (.fail .panic) _ => true | _ => false
 
-private def packedRows :=
-  storage.packed.MappedArtifactRows.from_owned
-    (Slice.from [99#u32, 1#u32] (by scalar_tac)) (Slice.from [1#u32, 7#u32] (by scalar_tac))
-    (Slice.from [true, false] (by scalar_tac)) (Slice.from [3#u32, 11#u32] (by scalar_tac))
-    (Slice.from [7#u32] (by scalar_tac)) (Slice.from [42#u32] (by scalar_tac))
-    (Slice.from [(Array.from (List.replicate 32 19#u8) (by decide), 12#u32)] (by scalar_tac))
-    2#usize 3#usize 5#usize
-
 private def spanBounds : core.ops.range.RangeBounds (Usize × Usize) Usize :=
   ⟨fun (a, _) => ok (.Included a), fun (_, b) => ok (.Excluded b)⟩
 
@@ -46,6 +38,10 @@ private def cloneUnit : core.clone.Clone Unit where
 private def tens : core.ops.function.FnMut Unit U32 U32 where
   call_mut := fun u n => ok (U32.ofNatCore (n.val / 10) (by scalar_tac), u)
   FnOnceInst := ⟨fun _ n => ok (U32.ofNatCore (n.val / 10) (by scalar_tac))⟩
+
+private def descending : core.ops.function.FnMut Unit (U32 × U32) Ordering where
+  call_mut := fun u (a, b) => ok (compare b.val a.val, u)
+  FnOnceInst := ⟨fun _ (a, b) => ok (compare b.val a.val)⟩
 
 private def vecOne := alloc.vec.Vec.from [5#u32] (by scalar_tac)
 
@@ -163,9 +159,6 @@ private def ordFailingAt (bad : U32) : core.cmp.PartialOrd U32 U32 where
     if a == bad || b == bad then fail .panic
     else ok (some (if a.val < b.val then .lt else if a.val = b.val then .eq else .gt))
 
-/-- The Rust `impl From<u8> for Wrap`: `Wrap(x as u32 + 1000)`. -/
-private def fromWrap : core.convert.From U32 U8 := ⟨fun x => ok (U32.ofNatCore (x.val + 1000) (by scalar_tac))⟩
-
 /-- `x as usize + 1`, recording each operand in the callback's state; panics on the operand `bad`. -/
 private def tracedWiden (bad : U32) : core.ops.function.FnMut (List U32) U32 Usize where
   call_mut := fun seen x =>
@@ -186,11 +179,6 @@ private def tracedLessU (n bad : Usize) : core.ops.function.FnMut (List Usize) U
   call_mut := fun seen x => if x == bad then fail .panic else ok (decide (x.val < n.val), seen ++ [x])
   FnOnceInst := ⟨fun _ x => if x == bad then fail .panic else ok (decide (x.val < n.val))⟩
 
-/-- The Rust source `Deque`: `next` pops the front, `next_back` pops the back. -/
-private def dequeDE : core.iter.traits.double_ended.DoubleEndedIterator (List U32) U32 where
-  iteratorInst := { next := fun s => match s with | [] => ok (none, []) | x :: r => ok (some x, r) }
-  next_back := fun s => match s.getLast? with | none => ok (none, []) | some x => ok (some x, s.dropLast)
-
 /-- `a + b < n` on pairs, recording each operand; panics when the first component is `bad`. -/
 private def pairLess (n bad : U32) : core.ops.function.FnMut (List (U32 × U32)) (U32 × U32) Bool where
   call_mut := fun seen p => if p.1 == bad then fail .panic else ok (decide (p.1.val + p.2.val < n.val), seen ++ [p])
@@ -203,11 +191,6 @@ private def callHit (k bad : Usize) (negate : Bool) : core.ops.function.FnMut Us
     let j ← i + 1#usize
     ok ((i == k) != negate, j)
   FnOnceInst := ⟨fun i _ => if i == bad then fail .panic else ok ((i == k) != negate)⟩
-
-/-- The Rust source `DequeU`: `Deque` over usize. -/
-private def dequeDEU : core.iter.traits.double_ended.DoubleEndedIterator (List Usize) Usize where
-  iteratorInst := { next := fun s => match s with | [] => ok (none, []) | x :: r => ok (some x, r) }
-  next_back := fun s => match s.getLast? with | none => ok (none, []) | some x => ok (some x, s.dropLast)
 
 /-- The items an iterator yields, in order, within `fuel` steps. -/
 private def collectN {I T : Type} (it : core.iter.traits.iterator.Iterator I T) : Nat → I → List T → Result (List T)
