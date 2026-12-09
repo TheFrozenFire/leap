@@ -5,7 +5,7 @@ public import LeapRefinement.Image.Directory
 /-!
 # The layout of an accepted directory
 
-A successful load lays the seventeen sections out in order: each starts at the eight-byte-aligned
+A successful load lays the twenty sections out in order: each starts at the eight-byte-aligned
 end of the previous one (the first at the header's end), occupies its count times its width, and
 the aligned end of the last is the file's length. The sections' ranges are therefore disjoint and,
 with the padding between them, cover the file after the header.
@@ -70,13 +70,13 @@ theorem ite_ok {ε β : Type} {c : Prop} [Decidable c] {e : ε} {x : Except ε �
   · rw [ite_eq_left hc] at h; cases h
   · rw [ite_eq_right hc] at h; exact ⟨hc, h⟩
 
-/-- A successful load lays the seventeen sections out from the header's end to the file's end,
+/-- A successful load lays the twenty sections out from the header's end to the file's end,
 and checks the count relations, the hint directory and the table capacities. -/
 theorem loadDirectory_ok {f : ImageFormat} {b : ByteArray} {d : Directory}
     (h : loadDirectory f b = .ok d) :
     d.counts.length = sectionCount ∧ Laid b.size 0 headerLen d.counts d.offsets b.size ∧
       countsOK d.countOf (2 ^ 32 - 1) = true ∧
-      d.countOf HINT_TABLE = hintKeys (d.countOf NODES) (d.countOf NAMES) + 1 ∧
+      d.countOf HINT_TABLE = hintKeys (d.countOf PACKED_NODES) (d.countOf NAMES) + 1 ∧
       capacityOK (d.countOf LEVEL_TABLE) (d.countOf LEVELS) = true ∧
       capacityOK (d.countOf NAME_TABLE) (d.countOf NAMES) = true ∧
       capacityOK (d.countOf DISPLAY_TABLE) (d.countOf NAMES) = true := by
