@@ -1409,7 +1409,16 @@ impl Meta {
         let inst = s.gstack[top].insts.pop().unwrap();
         let pre_us = s.gstack[top].levels.pop();
         let mvar = s.gstack[top].mvar;
-        self.goto(&s.base, &s.gstack[top].snap);
+        // Lean pops a generator whose instances are exhausted when it is next on top, a step that does nothing else.
+        // It is dropped as soon as its last instance is taken, its step counted here: the search holds only the
+        // generators with instances left, not every goal of a deep chain.
+        let snap = if s.gstack[top].insts.is_empty() {
+            crate::units::unit(crate::units::Path::Synth);
+            s.gstack.pop().expect("the top generator").snap
+        } else {
+            s.gstack[top].snap.clone()
+        };
+        self.goto(&s.base, &snap);
         let us: SmallVec<[Level; 8]> = match pre_us {
             Some(u) => u,
             None => match inst.val {
