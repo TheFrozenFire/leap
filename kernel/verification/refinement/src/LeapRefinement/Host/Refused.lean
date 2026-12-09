@@ -15,6 +15,11 @@ followed. Only the value of a theorem is not, which no value depends on.
 A generated core is therefore a definition that does not mention the source it implements: its body is an unindexed
 `Body α`, and its link to the source is a theorem in a module of its own. `gen-host-graph.py` emits the command, with
 its `REFUSED` set, at the end of every core module it generates.
+
+Every refused symbol is an axiom, an opaque constant, or a definition sealed by `aeneas/seal-stand-ins.py`: its value
+is projection 0 of an opaque constant applied to its own binders. The kernel cannot unfold any of them, so a core
+cannot type against a source occurrence of one without a read. The opaque constant and the `source` definition of a
+sealed symbol are refused with it.
 -/
 
 public meta section
@@ -75,11 +80,46 @@ def reachesRefused (refused : NameSet) (safe : IO.Ref NameSet) (root : Name) : M
   safe.modify fun s => seen.foldl (·.insert ·) s
   return none
 
+/-- The opaque constant a sealed definition projects: its value is, under its binders `xs`, projection 0 of `c xs`
+(as `Subtype.val` or as a primitive projection), with `c` an opaque constant or axiom. -/
+def sealedBy (env : Environment) (d : DefinitionVal) : Option Name := do
+  let mut body := d.value
+  let mut n := 0
+  while body.isLambda do
+    body := body.bindingBody!
+    n := n + 1
+  let sealed ← match body with
+    | .proj ``Subtype 0 x => some x
+    | e => if e.isAppOfArity ``Subtype.val 3 then some e.appArg! else none
+  let .const c us := sealed.getAppFn | none
+  guard (us == d.levelParams.map Level.param)
+  guard (sealed.getAppArgs == (List.range n).reverse.toArray.map Expr.bvar)
+  -- An importing module sees an opaque constant of the module system as an axiom: either is irreducible.
+  match env.find? c with
+  | some (.opaqueInfo _) | some (.axiomInfo _) => return c
+  | _ => none
+
+/-- A refused symbol is an axiom, an opaque constant or a sealed definition, whose opaque constant and `source`
+definition are refused with it. Any other definition is an error: the kernel could unfold it. -/
+def refusedClosure (env : Environment) (names : Array Name) : Except MessageData NameSet := do
+  let mut refused : NameSet := {}
+  for x in names do
+    refused := refused.insert x
+    match env.find? x with
+    | some (.axiomInfo _) | some (.opaqueInfo _) => pure ()
+    | some (.defnInfo d) =>
+      let some c := sealedBy env d | throw m!"the refused {x} is a definition the kernel can unfold"
+      refused := refused.insert c
+      if env.contains (x ++ `source) then refused := refused.insert (x ++ `source)
+    | _ => throw m!"the refused {x} is neither an axiom, an opaque constant nor a sealed definition"
+  return refused
+
 /-- Fail on the first constant of this module, or listed extra root, whose closure reaches a refused symbol. -/
 elab "refuse_in_cores " "[" names:ident,* "]" " with " "[" extra:ident,* "]" : command => do
-  let mut refused : NameSet := {}
-  for id in names.getElems do
-    refused := refused.insert (← liftCoreM (realizeGlobalConstNoOverload id))
+  let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
+  let refused ← match refusedClosure (← getEnv) listed with
+    | .ok r => pure r
+    | .error e => throwError e
   let mut roots : Array Name := #[]
   for (n, _) in (← getEnv).constants.map₂ do
     roots := roots.push n

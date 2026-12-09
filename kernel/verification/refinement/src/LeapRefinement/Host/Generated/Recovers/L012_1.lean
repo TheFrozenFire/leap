@@ -12,13 +12,16 @@ public import LeapRefinement.Host.Generated.Recovers.L004_6
 public import LeapRefinement.Host.Generated.Recovers.L005_5
 public import LeapRefinement.Host.Generated.Recovers.L011_0
 public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.scope_backend.Storage.close Kernel.scope_backend.Storage.single Kernel.term.Terms.abstract_range Kernel.term.Terms.abstract_range.go Kernel.term.Terms.app Kernel.term.Terms.constant Kernel.term.Terms.instantiate_levels Kernel.term.Terms.instantiate_levels.go Kernel.term.Terms.instantiate_levels.subst_levels Kernel.term.Terms.instantiate_levels.subst_levels_loop
+
+check_host_reads

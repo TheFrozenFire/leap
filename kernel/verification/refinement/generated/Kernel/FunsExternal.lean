@@ -331,6 +331,11 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
   core.result.Result T E → core.fmt.Formatter → Result ((core.result.Result
     Unit core.fmt.Error) × core.fmt.Formatter)
 
+def alloc.sync.Arc.get_mut.source {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
+  ok (some a, fun o => o.getD a)
+
+opaque alloc.sync.Arc.get_mut.sealed {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : {r : Result ((Option T) × (Option T → alloc.sync.Arc T)) // r = @alloc.sync.Arc.get_mut.source T A a} := ⟨_, rfl⟩
+
 /-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
     Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::get_mut]
@@ -340,9 +345,17 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
     still references it, so every runtime reach of `Arc::get_mut` goes through a wired
     `.exclusive` host site. -/
 @[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::get_mut"]
-def alloc.sync.Arc.get_mut {T : Type _} (_A : Type _) (a : alloc.sync.Arc T) :
-    Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
-  ok (some a, fun o => o.getD a)
+def alloc.sync.Arc.get_mut {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
+  (@alloc.sync.Arc.get_mut.sealed T A a).1
+
+theorem alloc.sync.Arc.get_mut.eq_source : @alloc.sync.Arc.get_mut = @alloc.sync.Arc.get_mut.source := by
+  funext T A a
+  exact (@alloc.sync.Arc.get_mut.sealed T A a).2
+
+def alloc.vec.Vec.capacity.source {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
+  ok (alloc.vec.Vec.len v)
+
+opaque alloc.vec.Vec.capacity.sealed {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : {r : Result Std.Usize // r = @alloc.vec.Vec.capacity.source T A v} := ⟨_, rfl⟩
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
@@ -352,8 +365,12 @@ def alloc.sync.Arc.get_mut {T : Type _} (_A : Type _) (a : alloc.sync.Arc T) :
     generated body core and arm equation that still references it, so every runtime read goes
     through a wired capacity host site. -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::capacity"]
-def alloc.vec.Vec.capacity {T : Type _} (_A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
-  ok (alloc.vec.Vec.len v)
+def alloc.vec.Vec.capacity {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
+  (@alloc.vec.Vec.capacity.sealed T A v).1
+
+theorem alloc.vec.Vec.capacity.eq_source : @alloc.vec.Vec.capacity = @alloc.vec.Vec.capacity.source := by
+  funext T A v
+  exact (@alloc.vec.Vec.capacity.sealed T A v).2
 
 /-- [leap_kernel::parse::catch_worker]:
     Source: 'src/parse.rs', lines 2533:0-2535:1 -/
@@ -1311,35 +1328,86 @@ axiom core.iter.traits.exact_size.ExactSizeIterator.len.default
 No body core or arm equation calls these symbols: every reach is a host site. A cell's identity is
 the `cell` field of its value; its content lives in the host cell, not in the value. -/
 
-@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::new"]
-def std.sync.once_lock.OnceLock.new (T : Type) : Result (std.sync.once_lock.OnceLock T) :=
+def std.sync.once_lock.OnceLock.new.source (T : Type) : Result (std.sync.once_lock.OnceLock T) :=
   ok ⟨0⟩
 
-@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_or_init"]
-def std.sync.once_lock.OnceLock.get_or_init {T F : Type}
-    (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T)
-    (_c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
+opaque std.sync.once_lock.OnceLock.new.sealed (T : Type) : {r : Result (std.sync.once_lock.OnceLock T) // r = @std.sync.once_lock.OnceLock.new.source T} := ⟨_, rfl⟩
+
+@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::new"]
+def std.sync.once_lock.OnceLock.new (T : Type) : Result (std.sync.once_lock.OnceLock T) :=
+  (@std.sync.once_lock.OnceLock.new.sealed T).1
+
+theorem std.sync.once_lock.OnceLock.new.eq_source : @std.sync.once_lock.OnceLock.new = @std.sync.once_lock.OnceLock.new.source := by
+  funext T
+  exact (@std.sync.once_lock.OnceLock.new.sealed T).2
+
+def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
   coreopsfunctionFnOnceFTupleTInst.call_once f ()
 
-@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_mut"]
-def std.sync.once_lock.OnceLock.get_mut {T : Type} (c : std.sync.once_lock.OnceLock T) :
-    Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) :=
+opaque std.sync.once_lock.OnceLock.get_or_init.sealed {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : {r : Result T // r = @std.sync.once_lock.OnceLock.get_or_init.source T F coreopsfunctionFnOnceFTupleTInst c f} := ⟨_, rfl⟩
+
+@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_or_init"]
+def std.sync.once_lock.OnceLock.get_or_init {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
+  (@std.sync.once_lock.OnceLock.get_or_init.sealed T F coreopsfunctionFnOnceFTupleTInst c f).1
+
+theorem std.sync.once_lock.OnceLock.get_or_init.eq_source : @std.sync.once_lock.OnceLock.get_or_init = @std.sync.once_lock.OnceLock.get_or_init.source := by
+  funext T F coreopsfunctionFnOnceFTupleTInst c f
+  exact (@std.sync.once_lock.OnceLock.get_or_init.sealed T F coreopsfunctionFnOnceFTupleTInst c f).2
+
+def std.sync.once_lock.OnceLock.get_mut.source {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) :=
   ok (none, fun _ => c)
 
-@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::take"]
-def std.sync.once_lock.OnceLock.take {T : Type} (c : std.sync.once_lock.OnceLock T) :
-    Result ((Option T) × (std.sync.once_lock.OnceLock T)) :=
+opaque std.sync.once_lock.OnceLock.get_mut.sealed {T : Type} (c : std.sync.once_lock.OnceLock T) : {r : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) // r = @std.sync.once_lock.OnceLock.get_mut.source T c} := ⟨_, rfl⟩
+
+@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_mut"]
+def std.sync.once_lock.OnceLock.get_mut {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) :=
+  (@std.sync.once_lock.OnceLock.get_mut.sealed T c).1
+
+theorem std.sync.once_lock.OnceLock.get_mut.eq_source : @std.sync.once_lock.OnceLock.get_mut = @std.sync.once_lock.OnceLock.get_mut.source := by
+  funext T c
+  exact (@std.sync.once_lock.OnceLock.get_mut.sealed T c).2
+
+def std.sync.once_lock.OnceLock.take.source {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (std.sync.once_lock.OnceLock T)) :=
   ok (none, c)
+
+opaque std.sync.once_lock.OnceLock.take.sealed {T : Type} (c : std.sync.once_lock.OnceLock T) : {r : Result ((Option T) × (std.sync.once_lock.OnceLock T)) // r = @std.sync.once_lock.OnceLock.take.source T c} := ⟨_, rfl⟩
+
+@[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::take"]
+def std.sync.once_lock.OnceLock.take {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (std.sync.once_lock.OnceLock T)) :=
+  (@std.sync.once_lock.OnceLock.take.sealed T c).1
+
+theorem std.sync.once_lock.OnceLock.take.eq_source : @std.sync.once_lock.OnceLock.take = @std.sync.once_lock.OnceLock.take.source := by
+  funext T c
+  exact (@std.sync.once_lock.OnceLock.take.sealed T c).2
+
+def std.sync.poison.mutex.Mutex.new.source {T : Type} (v : T) : Result (std.sync.poison.mutex.Mutex T) :=
+  ok ⟨0, v⟩
+
+opaque std.sync.poison.mutex.Mutex.new.sealed {T : Type} (v : T) : {r : Result (std.sync.poison.mutex.Mutex T) // r = @std.sync.poison.mutex.Mutex.new.source T v} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new"]
 def std.sync.poison.mutex.Mutex.new {T : Type} (v : T) : Result (std.sync.poison.mutex.Mutex T) :=
-  ok ⟨0, v⟩
+  (@std.sync.poison.mutex.Mutex.new.sealed T v).1
 
-@[rust_fun "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::lock"]
-def std.sync.poison.mutex.Mutex.lock {T : Type} (m : std.sync.poison.mutex.Mutex T) :
-    Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
+theorem std.sync.poison.mutex.Mutex.new.eq_source : @std.sync.poison.mutex.Mutex.new = @std.sync.poison.mutex.Mutex.new.source := by
+  funext T v
+  exact (@std.sync.poison.mutex.Mutex.new.sealed T v).2
+
+def std.sync.poison.mutex.Mutex.lock.source {T : Type} (m : std.sync.poison.mutex.Mutex T) : Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) :=
   ok (.Ok ⟨m.cell, m.init⟩)
+
+opaque std.sync.poison.mutex.Mutex.lock.sealed {T : Type} (m : std.sync.poison.mutex.Mutex T) : {r : Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
+      (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) // r = @std.sync.poison.mutex.Mutex.lock.source T m} := ⟨_, rfl⟩
+
+@[rust_fun "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::lock"]
+def std.sync.poison.mutex.Mutex.lock {T : Type} (m : std.sync.poison.mutex.Mutex T) : Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
+      (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) :=
+  (@std.sync.poison.mutex.Mutex.lock.sealed T m).1
+
+theorem std.sync.poison.mutex.Mutex.lock.eq_source : @std.sync.poison.mutex.Mutex.lock = @std.sync.poison.mutex.Mutex.lock.source := by
+  funext T m
+  exact (@std.sync.poison.mutex.Mutex.lock.sealed T m).2
 
 /-- The guard's value as its holder has it. -/
 @[rust_fun
@@ -1370,6 +1438,11 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
 @[rust_fun "std::process::id"]
 axiom std.process.id : Result Std.U32
 
+def core.mem.size_of_val.source {T : Type _} (x : T) : Result Std.Usize :=
+  ok 0#usize
+
+opaque core.mem.size_of_val.sealed {T : Type _} (x : T) : {r : Result Std.Usize // r = @core.mem.size_of_val.source T x} := ⟨_, rfl⟩
+
 /-- [core::mem::size_of_val]:
     Source: '/rustc/library/core/src/mem/mod.rs', lines 410:0-410:53
     Name pattern: [core::mem::size_of_val]
@@ -1377,8 +1450,17 @@ axiom std.process.id : Result Std.U32
     Proof device: zero. No trusted object depends on it: `gen-host-graph.py` refuses every generated body core and
     arm equation that reaches it; `decoded_bytes`, its one reader, is the `decodedBytes` site. -/
 @[rust_fun "core::mem::size_of_val"]
-def core.mem.size_of_val {T : Type _} (_ : T) : Result Std.Usize :=
+def core.mem.size_of_val {T : Type _} (x : T) : Result Std.Usize :=
+  (@core.mem.size_of_val.sealed T x).1
+
+theorem core.mem.size_of_val.eq_source : @core.mem.size_of_val = @core.mem.size_of_val.source := by
+  funext T x
+  exact (@core.mem.size_of_val.sealed T x).2
+
+def alloc.string.String.capacity.source (s : String) : Result Std.Usize :=
   ok 0#usize
+
+opaque alloc.string.String.capacity.sealed (s : String) : {r : Result Std.Usize // r = @alloc.string.String.capacity.source s} := ⟨_, rfl⟩
 
 /-- [alloc::string::{alloc::string::String}::capacity]:
     Source: '/rustc/library/alloc/src/string.rs', lines 1207:4-1207:41
@@ -1387,6 +1469,10 @@ def core.mem.size_of_val {T : Type _} (_ : T) : Result Std.Usize :=
     Proof device: zero. No trusted object depends on it: `gen-host-graph.py` refuses every generated body core and
     arm equation that reaches it; `decoded_bytes`, its one reader, is the `decodedBytes` site. -/
 @[rust_fun "alloc::string::{alloc::string::String}::capacity"]
-def alloc.string.String.capacity (_ : String) : Result Std.Usize :=
-  ok 0#usize
+def alloc.string.String.capacity (s : String) : Result Std.Usize :=
+  (@alloc.string.String.capacity.sealed s).1
+
+theorem alloc.string.String.capacity.eq_source : @alloc.string.String.capacity = @alloc.string.String.capacity.source := by
+  funext s
+  exact (@alloc.string.String.capacity.sealed s).2
 

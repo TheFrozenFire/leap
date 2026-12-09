@@ -9,13 +9,16 @@ public import LeapRefinement.Host.Generated.Recovers.L004_3
 public import LeapRefinement.Host.Generated.Recovers.L006_1
 public import LeapRefinement.Host.Generated.Recovers.L006_2
 public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.inductive.declare_inductives_loop Kernel.inductive.declare_loop Kernel.inductive.find_nested_key Kernel.inductive.ind_app.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once Kernel.inductive.may_have_nested_loop0_loop0 Kernel.inductive.reject_omitted_reductions Kernel.inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut Kernel.inductive.zero_rank_scan_ctor_loop Kernel.nbe.Engine.fast_key_env_slow Kernel.nbe.Engine.levels_eq Kernel.nbe.Engine.subst_list Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+
+check_host_reads

@@ -26,8 +26,8 @@ public meta import LeapRefinement.Host.Refused
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.error.ErrorDiagnostic.attach Kernel.inductive.Nested.add_auxiliary Kernel.inductive.Nested.restore_binders Kernel.inductive.Recursors.rules Kernel.inductive.validate_all_loop0 Kernel.native.Verifier.bits_right Kernel.native.Verifier.fuel_ty Kernel.native.Verifier.fun_ty Kernel.native.Verifier.go_lam Kernel.native.Verifier.op_lam Kernel.native.Verifier.step_context Kernel.native.Verifier.step_lam

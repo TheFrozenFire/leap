@@ -1084,14 +1084,19 @@ def
     PageRecordInst
 }
 
+def storage.page_cache.unlock.source {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : Result Unit := do
+  core.mem.drop guard
+
+opaque storage.page_cache.unlock.sealed {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : {r : Result Unit // r = @storage.page_cache.unlock.source T guard} := ⟨_, rfl⟩
+
 /-- [leap_kernel::storage::page_cache::unlock]:
     Source: 'src/storage/page_cache.rs', lines 193:0-195:1 -/
-def storage.page_cache.unlock
-  {T : Type _}
-  (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) :
-  Result Unit
-  := do
-  core.mem.drop guard
+def storage.page_cache.unlock {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : Result Unit :=
+  (@storage.page_cache.unlock.sealed T guard).1
+
+theorem storage.page_cache.unlock.eq_source : @storage.page_cache.unlock = @storage.page_cache.unlock.source := by
+  funext T guard
+  exact (@storage.page_cache.unlock.sealed T guard).2
 
 /-- [leap_kernel::storage::page_cache::PAGE]
     Source: 'src/storage/page_cache.rs', lines 17:0-17:23 -/
@@ -2074,12 +2079,7 @@ def P.Insts.CoreOpsFunctionFnMutTupleShared0SelfUsize {Self : Type _}
     FootprintInst
 }
 
-/-- [leap_kernel::snapshot::pages::decoded_bytes]:
-    Source: 'src/snapshot/pages.rs', lines 14:0-16:1 -/
-def snapshot.pages.decoded_bytes
-  {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) :
-  Result Std.Usize
-  := do
+def snapshot.pages.decoded_bytes.source {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : Result Std.Usize := do
   let i ← core.mem.size_of_val page
   let i1 ← core.slice.Slice.iter page
   let m ←
@@ -2092,6 +2092,17 @@ def snapshot.pages.decoded_bytes
       (P.Insts.CoreOpsFunctionFnMutTupleShared0SelfUsize FootprintInst)
       Usize.Insts.CoreIterTraitsAccumSumUsize m
   ok (Std.Usize.wrapping_add i i2)
+
+opaque snapshot.pages.decoded_bytes.sealed {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : {r : Result Std.Usize // r = @snapshot.pages.decoded_bytes.source T FootprintInst page} := ⟨_, rfl⟩
+
+/-- [leap_kernel::snapshot::pages::decoded_bytes]:
+    Source: 'src/snapshot/pages.rs', lines 14:0-16:1 -/
+def snapshot.pages.decoded_bytes {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : Result Std.Usize :=
+  (@snapshot.pages.decoded_bytes.sealed T FootprintInst page).1
+
+theorem snapshot.pages.decoded_bytes.eq_source : @snapshot.pages.decoded_bytes = @snapshot.pages.decoded_bytes.source := by
+  funext T FootprintInst page
+  exact (@snapshot.pages.decoded_bytes.sealed T FootprintInst page).2
 
 /-- [leap_kernel::snapshot::decode::{impl leap_kernel::storage::PageRecord for (leap_kernel::level_ast::Univ, u32)}::decoded_bytes]:
     Source: 'src/snapshot/decode.rs', lines 16:12-18:13; this code is generated from a macro invocation at: 'src/snapshot/decode.rs', lines 22:0-36:1 -/
@@ -102180,9 +102191,7 @@ def nbe.env_index.IdIndex.size
   let i1 ← core.mem.size_of Std.U32
   ok (Std.Usize.wrapping_mul i i1)
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size]:
-    Source: 'src/nbe.rs', lines 924:4-1064:5 -/
-def nbe.Store.size (self : nbe.Store) : Result Std.Usize := do
+def nbe.Store.size.source (self : nbe.Store) : Result Std.Usize := do
   let (u_base_cap, u_tail_cap) ←
     verified_arena.Arena.allocation_counts self.u.levels
   let (_, um_base_cap, _, um_tail_cap) ←
@@ -102372,6 +102381,17 @@ def nbe.Store.size (self : nbe.Store) : Result Std.Usize := do
   let (v, _, _, _) := self.last_scope
   let i104 ← nbe.Store.size.vec v
   ok (Std.Usize.wrapping_add i103 i104)
+
+opaque nbe.Store.size.sealed (self : nbe.Store) : {r : Result Std.Usize // r = @nbe.Store.size.source self} := ⟨_, rfl⟩
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size]:
+    Source: 'src/nbe.rs', lines 924:4-1064:5 -/
+def nbe.Store.size (self : nbe.Store) : Result Std.Usize :=
+  (@nbe.Store.size.sealed self).1
+
+theorem nbe.Store.size.eq_source : @nbe.Store.size = @nbe.Store.size.source := by
+  funext self
+  exact (@nbe.Store.size.sealed self).2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::release_values]:
     Source: 'src/nbe.rs', lines 818:4-826:5 -/

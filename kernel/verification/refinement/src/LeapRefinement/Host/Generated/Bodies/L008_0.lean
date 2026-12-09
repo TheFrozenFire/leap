@@ -20,8 +20,8 @@ public meta import LeapRefinement.Host.Refused
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.declaration.Signature.into_decl_loop Kernel.declaration.identical.Fingerprints.expr Kernel.declaration.identical.Input.identical_type_loop Kernel.inductive.Nested.has_own_prefix Kernel.inductive.check_ctor_params Kernel.inductive.declare Kernel.inductive.declare_checked_inductives Kernel.inductive.declare_constructors Kernel.inductive.declare_inductives Kernel.inductive.ind_app Kernel.inductive.may_have_nested_loop0 Kernel.inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool.call_once

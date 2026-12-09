@@ -2,6 +2,7 @@
 module
 
 public import LeapRefinement.Host.BodyComposition
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
@@ -85,3 +86,7 @@ def mutexUnlock (k : PageRecordKind) (g : Arg (.mutexUnlock k)) : BodyImplementa
   BodyImplementation.read (.mutexUnlock k) g
 
 end Leap.Host.Generated.Rule
+
+check_host_rules
+
+check_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]

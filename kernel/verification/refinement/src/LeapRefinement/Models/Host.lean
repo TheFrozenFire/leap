@@ -483,7 +483,8 @@ theorem interner_clear_local_capacity_indep {K V : Type _}
     verified_interner.Interner.clear_local hH hE hSH hC self =
       ok { self with tail := ⟨FiniteMap.empty, by simp [FiniteMap.empty]⟩ } := by
   unfold verified_interner.Interner.clear_local
-    std.collections.hash.map.HashMap.capacity
+  simp only [std.collections.hash.map.HashMap.capacity.eq_source]
+  unfold std.collections.hash.map.HashMap.capacity.source
     std.collections.hash.map.HashMap.clear
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
     rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
@@ -497,7 +498,8 @@ theorem cache_release_capacity_indep (self : verified_cache.Cache) :
     verified_cache.Cache.release self =
       ok { data := ⟨FiniteMap.empty, by simp [FiniteMap.empty]⟩ } := by
   unfold verified_cache.Cache.release
-    std.collections.hash.map.HashMap.capacity
+  simp only [std.collections.hash.map.HashMap.capacity.eq_source]
+  unfold std.collections.hash.map.HashMap.capacity.source
     std.collections.hash.map.HashMap.clear
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
     rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault

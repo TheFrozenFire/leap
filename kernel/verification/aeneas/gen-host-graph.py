@@ -1257,6 +1257,7 @@ def emit_rules():
 module
 
 public import LeapRefinement.Host.BodyComposition
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
@@ -1293,6 +1294,8 @@ namespace Leap.Host.Generated.Rule""")
             print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation ({rhs}) :=\n"
                   f"  BodyImplementation.read {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
+    # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
+    print("\ncheck_host_rules\n\ncheck_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]")
 
 
 def site_reaching(bodies):
@@ -1427,8 +1430,8 @@ def emit_bodies(out):
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
-        spec += ["public meta import LeapRefinement.Host.DeriveBodies"]
-        spec += options + [f"derive_host_recovers {refused}", functions]
+        spec += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
+        spec += options + [f"derive_host_recovers {refused}", functions, "", "check_host_reads"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", "public meta import LeapRefinement.Host.DeriveBodies", "",

@@ -88,7 +88,7 @@ theorem decoded_bytes_total {T : Type} (fp : snapshot.pages.Footprint T) (s : Sl
     ∃ n, snapshot.pages.decoded_bytes fp s = Result.ok n := by
   obtain ⟨n, hn⟩ := sumLoop_total fp s h _ 0 0#usize rfl
   refine ⟨Usize.wrapping_add 0#usize n, ?_⟩
-  simp [snapshot.pages.decoded_bytes, core.mem.size_of_val, core.slice.Slice.iter,
+  simp [snapshot.pages.decoded_bytes.eq_source, snapshot.pages.decoded_bytes.source, core.mem.size_of_val.eq_source, core.mem.size_of_val.source, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default,
     core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
     Usize.Insts.CoreIterTraitsAccumSumUsize, Usize.Insts.CoreIterTraitsAccumSumUsize.sum, hn]
@@ -108,6 +108,8 @@ in context. -/
 local macro "returns" : tactic => `(tactic| repeat (first
   | exact ⟨_, rfl⟩
   | assumption
+  | rw [alloc.string.String.capacity.eq_source]
+  | rw [core.mem.size_of_val.eq_source]
   | (refine bind_step rfl ?_; try beta_reduce)
   | refine bind_total (by assumption) fun _ _ => ?_
   | split))
@@ -159,6 +161,7 @@ theorem decl_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (x :
   have := host.sizeOfTotal env.Decl
   have := host.sizeOfTotal env.Identity
   unfold PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes
+  simp only [core.mem.size_of_val.eq_source, alloc.string.String.capacity.eq_source]
   refine bind_total (by assumption) fun _ _ => bind_total (by assumption) fun _ _ =>
     bind_step rfl <| bind_step rfl <| bind_step rfl <|
     bind_step rfl <| bind_step rfl <| bind_step rfl <|

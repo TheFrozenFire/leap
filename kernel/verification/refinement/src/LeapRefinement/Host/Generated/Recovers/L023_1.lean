@@ -21,13 +21,16 @@ public import LeapRefinement.Host.Generated.Recovers.L020_0
 public import LeapRefinement.Host.Generated.Recovers.L022_0
 public import LeapRefinement.Host.Generated.Recovers.L022_1
 public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.inductive.package_error Kernel.inductive.param_locals_loop Kernel.inductive.positive_loop Kernel.inductive.restored_types_loop Kernel.native.Verifier.base Kernel.native.Verifier.bits_function_schemas_loop Kernel.native.Verifier.bits_lam Kernel.native.Verifier.dite_schemas_loop Kernel.native.Verifier.fuel_entry_branch_schemas Kernel.native.Verifier.succ_succ Kernel.native.Verifier.typed Kernel.parse.query.answer
+
+check_host_reads

@@ -286,7 +286,7 @@ theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len :
     unfold storage.page_cache.SUPER_PAGES at hns
     exact div_ceil_64_val hns
   have hm_parked : m.init.parked.contents.entries = [] := by
-    simp only [std.sync.poison.mutex.Mutex.new] at hm_eq
+    simp only [std.sync.poison.mutex.Mutex.new.eq_source, std.sync.poison.mutex.Mutex.new.source] at hm_eq
     cases Result.ok_injective hm_eq
     simp only [std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hhm
     obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
@@ -308,7 +308,7 @@ theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len :
       (storage.page_cache.Cache.new.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice T)
       (fun _ _ => ⟨⟨0⟩, (), by
         simp [storage.page_cache.Cache.new.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice.call_mut,
-          std.sync.once_lock.OnceLock.new]⟩)
+          std.sync.once_lock.OnceLock.new.eq_source, std.sync.once_lock.OnceLock.new.source]⟩)
       { start := 0#usize, «end» := num_super } () (.new _) v
       (by
         change (alloc.vec.Vec.new _).val.length + (num_super.val - (0#usize : Usize).val) ≤ Usize.max
@@ -482,7 +482,7 @@ theorem cache_decode_page_sound {T : Type} (inst : storage.PageRecord T)
         inst.decode c.image idx = ok x := by
   unfold storage.page_cache.Cache.decode_page at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
-  simp only [std.sync.poison.mutex.Mutex.lock] at hr; cases Result.ok_injective hr
+  simp only [std.sync.poison.mutex.Mutex.lock.eq_source, std.sync.poison.mutex.Mutex.lock.source] at hr; cases Result.ok_injective hr
   obtain ⟨res0, hres0, h⟩ := bind_eq_ok h
   simp only [unwrap_ok_eq] at hres0; cases Result.ok_injective hres0
   obtain ⟨⟨r1, back⟩, hdm, h⟩ := bind_eq_ok h
@@ -491,11 +491,11 @@ theorem cache_decode_page_sound {T : Type} (inst : storage.PageRecord T)
   obtain ⟨⟨parked, hm⟩, hrem, h⟩ := bind_eq_ok h
   rw [hashmap_remove_empty _ _ _ _ _ _ _ _ hparked] at hrem
   cases Result.ok_injective hrem
-  simp only [storage.page_cache.unlock, core.mem.drop, bind_ok, lift] at h
+  simp only [storage.page_cache.unlock.eq_source, storage.page_cache.unlock.source, core.mem.drop, bind_ok, lift] at h
   obtain ⟨values1, hloop, h⟩ := bind_eq_ok h
   simp only [alloc.vec.Vec.into_boxed_slice, bind_ok] at h
   obtain ⟨bytes, _, h⟩ := bind_eq_ok h
-  simp only [std.sync.poison.mutex.Mutex.lock, unwrap_ok_eq,
+  simp only [std.sync.poison.mutex.Mutex.lock.eq_source, std.sync.poison.mutex.Mutex.lock.source, unwrap_ok_eq,
     std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut,
     alloc.collections.vec_deque.VecDeque.push_back, bind_ok] at h
   cases Result.ok_injective h
@@ -566,9 +566,9 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Usize) Usize.Insts.CoreHashHash core.cmp.EqUsize
       c.residents.init.parked page hparked
-    simp [std.sync.poison.mutex.Mutex.lock, unwrap_ok_eq,
+    simp [std.sync.poison.mutex.Mutex.lock.eq_source, std.sync.poison.mutex.Mutex.lock.source, unwrap_ok_eq,
       std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut,
-      storage.page_cache.unlock, core.mem.drop, lift,
+      storage.page_cache.unlock.eq_source, storage.page_cache.unlock.source, core.mem.drop, lift,
       alloc.vec.Vec.into_boxed_slice, alloc.collections.vec_deque.VecDeque.push_back,
       hrem]
     dsimp only [capArg] at hloop
@@ -593,7 +593,7 @@ theorem pages_get_eq_decode {T : Type} (inst : storage.PageRecord T)
   obtain ⟨ol1, _, hget⟩ := bind_eq_ok hget
   obtain ⟨values, hvalues, hget⟩ := bind_eq_ok hget
   obtain ⟨rem, hrem, hget⟩ := bind_eq_ok hget
-  simp only [std.sync.once_lock.OnceLock.get_or_init,
+  simp only [std.sync.once_lock.OnceLock.get_or_init.eq_source, std.sync.once_lock.OnceLock.get_or_init.source,
     storage.page_cache.Cache.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleBoxSlice.call_once] at hvalues
   have hpage_c : storage.page_cache.PAGE.val = 64 := page_val
   obtain ⟨q, hq, hqval⟩ := usize_div_val i storage.page_cache.PAGE (by rw [hpage_c]; omega)
@@ -674,7 +674,7 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
     (storage.page_cache.Cache.get.closure.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice inst)
     (fun _ _ => ⟨⟨0⟩, (), by
       simp [storage.page_cache.Cache.get.closure.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice.call_mut,
-        std.sync.once_lock.OnceLock.new]⟩)
+        std.sync.once_lock.OnceLock.new.eq_source, std.sync.once_lock.OnceLock.new.source]⟩)
     { start := 0#usize, «end» := count }
     () (.new _)
     (by
@@ -712,7 +712,7 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
     exact Option.some.inj hget
   unfold storage.page_cache.Pages.get storage.page_cache.Cache.get
   simp only [lift, alloc.sync.Arc.deref, bind_ok, hpage, hsuper, hsub_idx, hol_ok,
-    std.sync.once_lock.OnceLock.get_or_init,
+    std.sync.once_lock.OnceLock.get_or_init.eq_source, std.sync.once_lock.OnceLock.get_or_init.source,
     storage.page_cache.Cache.get.closure.Insts.CoreOpsFunctionFnOnceTupleBoxSliceOnceLockBoxSlice.call_once,
     core.iter.traits.iterator.Iterator.map.default,
     core.iter.traits.iterator.Iterator.collect.default,

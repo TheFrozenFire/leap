@@ -19,8 +19,8 @@ public meta import LeapRefinement.Host.Refused
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.parse.views.Input.reject_copy_name Kernel.parse.views.Input.relocate_minted_prefix Kernel.parse.views.Input.screen_copy_names_loop Kernel.parse.views.Input.view_declaration_name_loop Kernel.parse.views.ModuleViews.release_dependents Kernel.parse.views.prop_cheap Kernel.scope_backend.Storage.find_hinted_loop0 Kernel.scope_backend.Storage.free_at Kernel.scope_backend.Storage.meta_from_packed Kernel.scope_backend.Storage.try_push_inline Kernel.scope_backend.Storage.unpack Kernel.scope_backend.StorageView.view_node

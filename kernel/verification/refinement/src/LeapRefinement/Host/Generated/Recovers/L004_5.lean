@@ -13,13 +13,16 @@ public import LeapRefinement.Host.Generated.Recovers.L003_5
 public import LeapRefinement.Host.Generated.Recovers.L003_6
 public import LeapRefinement.Host.Generated.Recovers.L003_7
 public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel
 
--- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxHeartbeats 0 in
+-- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.str_name Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut Kernel.parse.Input.visible_operations Kernel.parse.query.check_levels_loop0 Kernel.parse.transaction.Input.checkpoint_after_flush Kernel.parse.views.Input.display Kernel.parse.views.Input.quotient_member_among_loop Kernel.parse.views.Input.refresh_context Kernel.parse.views.Input.register_installed_loop0 Kernel.parse.views.Input.register_installed_loop1
+
+check_host_reads

@@ -1,0 +1,359 @@
+module
+
+public import LeapRefinement.Host.BodyComposition
+public meta import Lean
+
+/-!
+# One read per site occurrence
+
+`Recovers` certifies a core only at the devices' answers, so it cannot see whether every dynamic site call of the
+source has a read of its own: inside Lean, two calls of a device at equal arguments are one value. That property is
+in the shape of the recovery proofs instead.
+
+* `check_host_reads` walks every recovery the current module declares. A recovery must be a tree of the
+  combinators `lift`, `bind`, `dite`, `fix`, `ofBody`, `call`, the rules (a core reads a site only through its
+  rule), the recoveries of other cores, and
+  `casesOn` with such trees as cases; `of_eq` may rewrite only with `if_pos`, `if_neg`, `dif_pos`, `dif_neg`,
+  `(bind_ok v k).symm` and the unfolding equation of the recovery's own source function. Any other term where a
+  combinator is expected is an error.
+* `check_host_rules` checks that every rule is one `read` of the site it is named for.
+* `check_site_heads` checks that every site a rule reads has a `sourceCall` that, unfolded with the kernel's full
+  transparency, is an application of an axiom or opaque constant or projection 0 of one (a sealed stand-in), `fail`
+  or `div` (a source with no reply to recover), or a `bind` whose first action is one of these. The one exception is
+  `onceLockGetMutBack`, whose source is the pure application `back v` of the function an `onceLockGetMut` reply hands
+  out; `check_host_reads` confines that function in every core to the arguments of `onceLockGetMutBack` reads, so a
+  core cannot apply it without the read.
+
+None of these combinators can merge or drop a site call: `read` takes one occurrence, `bind`'s continuation has no
+hypothesis about its reply, `lift` absorbs only terms the refusal gate proves device-free, and a stand-in is never
+definitionally a term without its own application, since the kernel cannot unfold it. Merging two calls takes an
+equation between source terms, which the `of_eq` whitelist refuses.
+-/
+
+public meta section
+
+open Lean Meta Elab Command
+open Leap.Host.Occurrence
+
+namespace Leap.Host.ReadCheck
+
+def bodyNs : Name := `Leap.Host.Generated.Body
+def ruleNs : Name := `Leap.Host.Generated.Rule
+def recoversModules : Name := `LeapRefinement.Host.Generated.Recovers
+
+/-- `e` without its leading binders, which stay loose, and without the type ascriptions (`@id T e`) a definitional
+change leaves: the walk reads heads only. -/
+partial def stripLams (e : Expr) : Expr :=
+  match e.headBeta with
+  | .lam _ _ b _ => stripLams b
+  | .mdata _ x => stripLams x
+  | e => if e.isAppOfArity ``id 2 then stripLams e.appArg! else e
+
+/-- The argument of the full application `e` at the binder named `n` of its head constant. -/
+def argNamed (e : Expr) (n : Name) : MetaM Expr := do
+  let c := e.getAppFn.constName!
+  let names ← forallTelescope (← getConstInfo c).type fun xs _ => xs.mapM (·.fvarId!.getUserName)
+  unless e.getAppNumArgs == names.size do throwError "{c} is not fully applied in {e}"
+  let some i := names.findIdx? (· == n) | throwError "{c} has no binder {n}"
+  return e.getAppArgs[i]!
+
+/-- Whether `c` is a recovery declared by a recovery module: this one, or an imported one. -/
+def isRecovery (c : Name) : MetaM Bool := do
+  unless bodyNs.isPrefixOf c && c.getString! == "recovers" do return false
+  let env ← getEnv
+  match env.getModuleIdxFor? c with
+  | none => return recoversModules.isPrefixOf env.mainModule
+  | some idx => return recoversModules.isPrefixOf env.allImportedModuleNames[idx.toNat]!
+
+/-- An equation `of_eq` may rewrite with. -/
+def checkEquation (ownEqn : Option Name) (h : Expr) : MetaM Unit := do
+  let h := h.headBeta
+  let some c := h.getAppFn.constName? | throwError "of_eq with a non-constant equation {h}"
+  if [``if_pos, ``if_neg, ``dif_pos, ``dif_neg].contains c || ownEqn == some c then return
+  if c == ``Eq.symm && h.appArg!.headBeta.isAppOf ``Aeneas.Std.bind_ok then return
+  throwError "of_eq with the equation {c}, which is not a conditional's, `bind_ok`'s or the source's unfolding"
+
+mutual
+
+/-- Walk a term where a `BodyImplementation` or `MBodyImpl` (possibly under binders) is expected. -/
+partial def walk (ownEqn : Option Name) (e : Expr) : MetaM Unit := do
+  let e := (stripLams e.headBeta).headBeta
+  let some c := e.getAppFn.constName? | throwError "expected a host combinator, got {e}"
+  if ruleNs.isPrefixOf c then return
+  if [``BodyImplementation.lift, ``MBodyImpl.lift, ``MBodyImpl.call].contains c then
+    let _ ← argNamed e (if c == ``MBodyImpl.call then `arg else `original)
+    return
+  if c == ``BodyImplementation.bind || c == ``MBodyImpl.bind then
+    walk ownEqn (← argNamed e `f)
+    walk ownEqn (← argNamed e `g)
+  else if c == ``BodyImplementation.of_eq then
+    checkEquation ownEqn (← argNamed e `h)
+    walk ownEqn (← argNamed e `b)
+  else if c == ``MBodyImpl.of_eq then
+    checkEquation ownEqn (← argNamed e `h)
+    walk ownEqn (← argNamed e `m)
+  else if c == ``BodyImplementation.dite || c == ``MBodyImpl.dite then
+    walk ownEqn (← argNamed e `t)
+    walk ownEqn (← argNamed e `e)
+  else if c == ``BodyImplementation.fix then
+    walk ownEqn (← argNamed e `member)
+  else if c == ``MBodyImpl.ofBody then
+    walk ownEqn (← argNamed e `b)
+  else if c == ``BodyImplementation.mk || c == ``MBodyImpl.mk then
+    walkProof ownEqn (← argNamed e `recovers)
+  else
+    throwError "{c} is not a host combinator, in {e}"
+
+/-- Walk the recovery field of a structure instance: another core's recovery, or a `casesOn` whose cases are the
+recoveries of walked trees. -/
+partial def walkProof (ownEqn : Option Name) (p : Expr) : MetaM Unit := do
+  let p := (stripLams p.headBeta).headBeta
+  let some c := p.getAppFn.constName? | throwError "expected a recovery, got {p}"
+  if ← isRecovery c then return
+  if isCasesOnRecursor (← getEnv) c then
+    let .inductInfo ind ← getConstInfo c.getPrefix | throwError "{c} is no inductive's casesOn"
+    let minors := p.getAppArgs.extract (ind.numParams + 1 + ind.numIndices + 1) p.getAppNumArgs
+    unless minors.size == ind.ctors.length do throwError "{c} is not fully applied in {p}"
+    for m in minors do
+      let m := (stripLams m.headBeta).headBeta
+      unless m.isAppOf ``BodyImplementation.recovers || m.isAppOf ``MBodyImpl.recovers do
+        throwError "a case of {c} is not a combinator tree's recovery: {m}"
+      walk ownEqn (← argNamed m `self)
+    return
+  throwError "the recovery {p} is neither another core's recovery nor a casesOn of combinator trees"
+
+end
+
+/-- The unfolding equation of the source function a recovery's statement names. -/
+def ownEquation (type : Expr) : MetaM (Option Name) :=
+  forallTelescope type fun _ stmt => do
+    let original ← if stmt.isAppOf ``Leap.Host.Recovers then argNamed stmt `original
+      else if stmt.isAppOf ``Leap.Host.Occurrence.MBodyRecovers then argNamed stmt `original
+      else throwError "a recovery states {stmt}"
+    let some f := original.headBeta.getAppFn.constName? | return none
+    try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
+
+/-- The members of a mutual block's recovery family: recoveries of local members, indexed by nested `Fin.cases`. -/
+partial def checkFamily (e : Expr) : MetaM Unit := do
+  let e := (stripLams e.headBeta).headBeta
+  if e.isAppOf ``Fin.cases then
+    -- `Fin.cases zero succ`, unapplied to its index.
+    unless e.getAppNumArgs == 4 do throwError "Fin.cases applied to {e.getAppNumArgs} arguments in {e}"
+    checkFamily e.getAppArgs[2]!
+    checkFamily e.getAppArgs[3]!
+  else if e.isAppOf ``Fin.elim0 then return
+  else
+    let some c := e.getAppFn.constName? | throwError "expected a member's recovery, got {e}"
+    unless (← isRecovery c) && (c.getPrefix.getString! == "member") do throwError "{c} is not a member's recovery"
+
+def getMutSite : Name := `Leap.Host.Generated.Site.onceLockGetMut
+def backSite : Name := `Leap.Host.Generated.Site.onceLockGetMutBack
+
+/-- A read (`Body.read` or `MBody.read`) of a site whose constructor is `site`: its argument. -/
+def readOf? (site : Name) (e : Expr) : MetaM (Option Expr) := do
+  unless e.isAppOf ``Body.read || e.isAppOf ``MBody.read do return none
+  let k ← argNamed e (if e.isAppOf ``Body.read then `k else `site)
+  unless k.headBeta.getAppFn.isConstOf site do return none
+  return some (← argNamed e `arg)
+
+/-- The reply `r` of `Prod.snd r` or `Prod.fst r`, at projection `i`. -/
+def projOf? (i : Nat) (e : Expr) : Option FVarId :=
+  match e with
+  | .proj ``Prod j (.fvar r) => if i == j then some r else none
+  | e =>
+    let fn := if i == 0 then ``Prod.fst else ``Prod.snd
+    if e.isAppOfArity fn 3 then (match e.appArg! with | .fvar r => some r | _ => none) else none
+
+/-- The back function an `onceLockGetMut` reply hands out is confined to `onceLockGetMutBack` reads: a reply `r`
+bound by a `bind` of that read occurs only as `r.1`, and as `r.2` only as the first component of the argument of an
+`onceLockGetMutBack` read. -/
+partial def confined (replies : Std.HashSet FVarId) (e : Expr) : MetaM Unit := do
+  let visitBinder (b : Expr) (mark : Bool) : MetaM Unit := do
+    let x ← mkFreshFVarId
+    confined (if mark then replies.insert x else replies) (b.instantiate1 (.fvar x))
+  match e with
+  | .fvar f => if replies.contains f then throwError "the reply of an onceLockGetMut read escapes"
+  | .lam _ t b _ | .forallE _ t b _ => confined replies t; visitBinder b false
+  | .letE _ t v b _ => confined replies t; confined replies v; visitBinder b false
+  | .mdata _ x => confined replies x
+  | .proj _ _ x => if (projOf? 0 e).any replies.contains then return else confined replies x
+  | .app .. =>
+    if (projOf? 0 e).any replies.contains then return
+    if let some arg ← readOf? backSite e then
+      let arg := arg.headBeta
+      unless arg.isAppOfArity ``Prod.mk 4 && (projOf? 1 arg.appFn!.appArg!).any replies.contains do
+        throwError "an onceLockGetMutBack read whose function is not an onceLockGetMut reply's: {arg}"
+      return ← confined replies arg.appArg!
+    if e.isAppOf ``Body.bind || e.isAppOf ``MBody.bind then
+      let (first, next) ← if e.isAppOf ``Body.bind then pure (← argNamed e `first, ← argNamed e `next)
+        else pure (← argNamed e `b, ← argNamed e `g)
+      if (← readOf? getMutSite first.headBeta).isSome then
+        confined replies first
+        let .lam _ t b _ := next.headBeta | throwError "an onceLockGetMut reply is not bound by a binder: {next}"
+        confined replies t
+        return ← visitBinder b true
+    confined replies e.getAppFn
+    for a in e.getAppArgs do confined replies a
+  | _ => pure ()
+
+/-- The core a recovery is for satisfies the confinement. -/
+def checkConfined (recovery : Name) : MetaM Unit := do
+  let .defnInfo d ← getConstInfo recovery.getPrefix | throwError "{recovery} recovers no core definition"
+  try confined {} d.value
+  catch e => throwError "{recovery.getPrefix}: {e.toMessageData}"
+
+/-- Walk one recovery. -/
+def checkRecovery (n : Name) : MetaM Unit := do
+  checkConfined n
+  let .thmInfo t ← getConstInfo n | throwError "{n} is not a theorem"
+  let ownEqn ← ownEquation t.type
+  let v := (stripLams t.value).headBeta
+  if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
+    walk ownEqn (← argNamed v `self)
+  else if v.isAppOf ``Body.mutual_recovers then
+    checkFamily (← argNamed v `hrec)
+  else
+    throwError "{n} is not the recovery of a combinator tree: {v}"
+
+/-- Walk every recovery this module declares. -/
+elab "check_host_reads" : command => liftTermElabM do
+  let mut count : Nat := 0
+  for (n, info) in (← getEnv).constants.map₂ do
+    if bodyNs.isPrefixOf n && !n.isInternal && n.getString! == "recovers" then
+      unless info matches .thmInfo _ do throwError "{n} is not a theorem"
+      checkRecovery n
+      count := count + 1
+  logInfo m!"{count} recoveries are combinator trees"
+
+/-- Walk one named recovery (the controls). -/
+elab "check_host_read " n:ident : command => liftTermElabM do
+  checkRecovery (← realizeGlobalConstNoOverload n)
+
+/-- Every rule is one `read` of the site it is named for. -/
+elab "check_host_rules" : command => liftTermElabM do
+  let mut count : Nat := 0
+  for (n, info) in (← getEnv).constants.map₂ do
+    unless ruleNs.isPrefixOf n && !n.isInternal do continue
+    let .defnInfo d := info | throwError "the rule {n} is not a definition"
+    let v := (stripLams d.value).headBeta
+    unless v.isAppOf ``BodyImplementation.read do throwError "the rule {n} is not one read: {v}"
+    let site := (← argNamed v `site).headBeta.getAppFn
+    unless site.isConstOf (`Leap.Host.Generated.Site ++ .mkSimple n.getString!) do
+      throwError "the rule {n} reads the site {site}"
+    count := count + 1
+  logInfo m!"{count} rules are one read of their own site"
+
+/-- A term the kernel cannot reduce further: an application of an axiom or opaque constant, or projection 0 of one. -/
+def stuckOnSealed (e : Expr) : MetaM Bool := do
+  let inner := match e with
+    | .proj _ _ x => x
+    | e => if e.isAppOfArity ``Subtype.val 3 then e.appArg! else e
+  let some c := inner.getAppFn.constName? | return false
+  return match (← getEnv).find? c with
+    | some (.axiomInfo _) | some (.opaqueInfo _) => true
+    | _ => false
+
+/-- Whether `e` unconditionally performs a call the kernel cannot unfold or never returns: unfolded with the
+kernel's full transparency, it is such a call, `fail`, `div`, or a `bind` whose first action is one of these. -/
+partial def performsSealed (fuel : Nat) (e : Expr) : MetaM Bool := do
+  if fuel == 0 then return false
+  let e ← whnfCore e
+  if ← stuckOnSealed e then return true
+  -- A source that never returns has no reply to recover: a kind whose record method is `unreachable!()`.
+  if e.isAppOf ``Aeneas.Std.Result.fail || e.isAppOf ``Aeneas.Std.Result.div then return true
+  if e.isAppOfArity ``Bind.bind 6 then return ← performsSealed (fuel - 1) e.appFn!.appArg!
+  if e.isAppOfArity ``Aeneas.Std.bind 4 then return ← performsSealed (fuel - 1) e.appFn!.appArg!
+  if let some e' ← withTransparency .all <| reduceRecMatcher? e then return ← performsSealed (fuel - 1) e'
+  match ← withTransparency .all <| unfoldDefinition? e with
+  | some e' => performsSealed (fuel - 1) e'
+  | none => return false
+
+/-- Every closed value of a finite, non-recursive inductive type without parameters, or `none`. -/
+partial def values (ty : Expr) : MetaM (Option (Array Expr)) := do
+  let .const n _ := (← whnf ty).getAppFn | return none
+  let .inductInfo ind ← getConstInfo n | return none
+  unless ind.numParams == 0 && ind.numIndices == 0 && !ind.isRec && ind.levelParams.isEmpty do return none
+  let mut out := #[]
+  for c in ind.ctors do
+    let some vs ← forallTelescope (← getConstInfo c).type fun xs _ => do
+        let mut acc : Array (Array Expr) := #[#[]]
+        for x in xs do
+          let some xvs ← values (← inferType x) | return none
+          acc := acc.flatMap fun pre => xvs.map pre.push
+        return some (acc.map (mkAppN (.const c [])))
+      | return none
+    out := out ++ vs
+  return some out
+
+/-- The site constructors the rules read. -/
+def ruleSites : MetaM (Array Name) := do
+  let mut out := #[]
+  for (n, info) in (← getEnv).constants.map₂ do
+    let .defnInfo d := info | continue
+    unless ruleNs.isPrefixOf n && !n.isInternal do continue
+    let v := (stripLams d.value).headBeta
+    if v.isAppOf ``BodyImplementation.read then
+      if let some c := (← argNamed v `site).headBeta.getAppFn.constName? then out := out.push c
+  return out
+
+/-- The sites a rule reads whose `sourceCall` does not reduce to a stand-in the kernel cannot unfold. -/
+def transparentSites : MetaM (Array (Name × Expr)) := do
+  let mut out := #[]
+  for ctor in ← ruleSites do
+    let open_ ← forallTelescope (← getConstInfo ctor).type fun ps _ => do
+      -- A site at every value of its kind parameters, so that a kind's dispatch reduces.
+      let mut sites : Array (Array Expr) := #[#[]]
+      for x in ps do
+        let vs := (← values (← inferType x)).getD #[x]
+        sites := sites.flatMap fun pre => vs.map pre.push
+      sites.findSomeM? fun args => do
+        let k := mkAppN (.const ctor []) args
+        withLocalDeclD `a (mkApp (.const `Leap.Host.Generated.Arg []) k) fun a => do
+          let call := mkApp2 (.const `Leap.Host.Generated.sourceCall []) k a
+          if ← performsSealed 256 call then return none else return some call
+    if let some call := open_ then out := out.push (ctor, call)
+  return out
+
+/-- Every site a rule reads has a `sourceCall` that reduces to an axiom, an opaque constant or a sealed stand-in,
+except the listed sites, whose functions are confined. A site no rule reads is read by no core. -/
+elab "check_site_heads " "except " "[" confined:ident,* "]" : command => liftTermElabM do
+  let confined ← confined.getElems.mapM fun id => realizeGlobalConstNoOverload id
+  let open_ ← transparentSites
+  for (s, call) in open_ do
+    unless confined.contains s do throwError "the site {s} calls a stand-in the kernel can unfold: {call}"
+  for s in confined do
+    unless open_.any (·.1 == s) do throwError "the confined site {s} calls a sealed stand-in; drop it from the list"
+  logInfo m!"every site a rule reads but {confined} calls a stand-in the kernel cannot unfold"
+
+/-- Walk an elaborated combinator tree (the controls). -/
+elab "check_host_tree " t:term : command => liftTermElabM do
+  let e ← instantiateMVars (← Term.elabTermAndSynthesize t none)
+  walk none e
+  logInfo m!"a combinator tree"
+
+/-- Check an elaborated core term's confinement (the controls). -/
+elab "check_confined_term " t:term : command => liftTermElabM do
+  confined {} (← instantiateMVars (← Term.elabTermAndSynthesize t none))
+  logInfo m!"the back functions are confined"
+
+/-- Whether a function's value at fresh arguments reduces to a stand-in the kernel cannot unfold (the controls). -/
+elab "check_stuck_term " t:term : command => liftTermElabM do
+  let e ← instantiateMVars (← Term.elabTermAndSynthesize t none)
+  lambdaTelescope e fun _ b => do
+    unless ← performsSealed 256 b do
+      throwError "the term calls a stand-in the kernel can unfold"
+  logInfo m!"a sealed call"
+
+/-- Elaborate a command that must fail with an error containing `expected`; its effects are discarded. -/
+elab "fails_closed " expected:str cmd:command : command => do
+  let s ← get
+  let before := s.messages.toList.length
+  elabCommand cmd
+  let new := (← get).messages.toList.drop before |>.filter (·.severity == .error)
+  set s
+  let texts ← new.mapM (·.data.toString)
+  unless texts.any (fun t => (t.splitOn expected.getString).length > 1) do
+    throwError "the control did not fail with {expected}: {texts}"
+  logInfo m!"the control fails: {texts}"
+
+end Leap.Host.ReadCheck

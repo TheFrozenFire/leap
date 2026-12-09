@@ -141,6 +141,9 @@ KERNEL_DIR="$work/kernel" DEST="$out" LLBC="$llbc" \
 mkdir -p "$gen_dir"
 cp "$out/Kernel/Types.lean" "$gen_dir/Types.lean"
 cp "$out/Kernel/Funs.lean" "$gen_dir/Funs.lean"
+# Host-site stand-ins generated from the kernel sources are sealed like the model ones in FunsExternal.lean.
+python3 "$here/seal-stand-ins.py" "$gen_dir/Funs.lean" \
+  snapshot.pages.decoded_bytes nbe.Store.size storage.page_cache.unlock
 cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal_Template.lean"
 cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal_Template.lean"
 cp "$here/lean/Kernel/Monotonicity.lean" "$gen_dir/Monotonicity.lean"

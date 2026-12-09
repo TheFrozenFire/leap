@@ -107,6 +107,26 @@ def isFixpoint (f : Name) : MetaM Bool := do
 def marked (cx : Context) (e : Expr) : Bool :=
   (e.find? fun s => s.isConst && cx.reaching.contains s.constName!).isSome
 
+/-- Whether `e` applies the back function an `OnceLock::get_mut` reply hands out: the second component of a local
+pair whose second type is a function into `OnceLock`, as `r.2 v` or `Prod.snd r v`. -/
+def appliesBackFn (e : Expr) : MetaM Bool := do
+  let some (f, r) := (match e.getAppFn with
+    | .proj ``Prod 1 r => if e.isApp then some (e.getAppFn, r) else none
+    | .const ``Prod.snd _ =>
+      if e.getAppNumArgs ≥ 4 then some (mkAppN e.getAppFn (e.getAppArgs.extract 0 3), e.getArg! 2) else none
+    | _ => none) | return false
+  unless r.isFVar do return false
+  let .forallE _ _ out _ ← whnf (← inferType f) | return false
+  return out.getAppFn.isConstOf ``std.sync.once_lock.OnceLock
+
+/-- Whether `e` applies such a back function anywhere: its write-back is a site. -/
+def appliesGetMutBack (e : Expr) : MetaM Bool := do
+  let found ← IO.mkRef false
+  forEachExpr e fun s => do
+    if s.isApp && !s.hasLooseBVars then
+      if ← appliesBackFn s then found.set true
+  found.get
+
 /-- Every value of a finite enumeration type, built from constructors whose arguments are finite enumerations. -/
 partial def enumerate (type : Expr) : MetaM (Option (Array Expr)) := do
   let type ← whnf type
@@ -425,13 +445,14 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       return ← derive cx loc (← goal.change (mkApp ty.appFn! body))
     let lift := do
       let [] ← goal.apply (← mkConstWithFreshMVarLevels (impl ++ `lift)) | throwError "failed to lift {body}"
-    let isMarked := marked cx body ||
+    let writesBack ← appliesGetMutBack body
+    let isMarked := marked cx body || writesBack ||
       (loc.any fun l => l.keys.any fun k => (body.find? (·.isConstOf k.getAppFn.constName!)).isSome)
     if !isMarked then return ← lift
     -- A pure subterm naming a dictionary that reaches a site only as data is lifted once specialized.
     if loc.isNone || !(loc.any fun l => l.keys.any fun k => (body.find? (·.isConstOf k.getAppFn.constName!)).isSome) then
       let special ← specialize cx body
-      if !marked cx special then
+      if !marked cx special && !writesBack then
         let g ← goal.change (mkApp ty.appFn! special)
         let [] ← g.apply (← mkConstWithFreshMVarLevels (impl ++ `lift)) | throwError "failed to lift {special}"
         return
@@ -511,7 +532,9 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
     -- A local function the host handed out, applied in a `let` (the back function of `OnceLock::get_mut`), is the
     -- site a rule for `ok (back v)` names: the source is `ok (back v) >>= rest`.
-    if body.isLet && body.letValue!.getAppFn.isFVar then
+    let backLet ← if body.isLet then
+        pure (body.letValue!.getAppFn.isFVar || (← appliesBackFn body.letValue!)) else pure false
+    if backLet then
       if let some rules := cx.rules.get? ``Aeneas.Std.Result.ok then
         let v := body.letValue!
         let okv ← mkAppM ``Aeneas.Std.Result.ok #[v]
