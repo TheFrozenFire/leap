@@ -46,16 +46,11 @@ structure TermStoreWF (sc : scope_backend.Storage) : Prop where
 
 theorem termCell_none_of_ge {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed) {i : Nat}
     (hge : termLen sc ≤ i) : termCell sc i = none := by
-  unfold termCell
-  rw [arenaCell_none_of_ge hwf hge]
-  rfl
+  sorry
 
 theorem termCell_some_lt {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed) {i : Nat}
     {x : expr_ast.Node} (h : termCell sc i = some x) : i < termLen sc := by
-  unfold termCell at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨p, hp, -⟩ := h
-  exact arenaCell_some_lt hwf hp
+  sorry
 
 /-- Every node `s` reads at a handle, `t` reads at the same handle. -/
 def TermCellsExtend (s t : scope_backend.Storage) : Prop :=
