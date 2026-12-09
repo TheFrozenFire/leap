@@ -2237,7 +2237,7 @@ impl Meta {
         self.config_stash = [const { None }; 8];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
-        self.synth.cache.clear();
+        self.synth.clear_answers();
         self.synth.clear_scope_caches();
     }
 
@@ -2436,7 +2436,7 @@ impl Meta {
         if changed || (!saved.view.is_empty() && saved.aux_revision != self.branch_aux_revision) {
             self.environment_generation += 1;
             self.branch_view_changes += 1;
-            self.synth.cache.clear();
+            self.synth.clear_answers();
             self.synth.clear_scope_caches();
         }
         self.branch_viewing = !saved.view.is_empty();
