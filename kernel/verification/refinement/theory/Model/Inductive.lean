@@ -140,6 +140,26 @@ public theorem Provenance.recursor_rules_oriented {P : Pred} (hprov : P.Provenan
         Model.OrientedRuleRhs P.ρ.coord η dec r.params idx c' rule.rhs :=
   False.elim (hprov η (P.ρ.seedPriv r.name (.recr η idx) hc))
 
+/-- Exported wrapper of provenance clause D7 (`stateful-layer-m1c/provenance.md` §4): the public
+recursor head of every safe `.recursor` row is well typed at the row's own universe parameters. -/
+public theorem Provenance.recursor_head_typed {P : Pred} (hprov : P.Provenance) {r : Row}
+    (_hr : r ∈ P.rows) {np ni nm nmin rules kf ind}
+    (_hk : r.kind = .recursor np ni nm nmin rules kf ind)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {idx : ι.SortIdx} {dec : IndBlockDecor P.E η}
+    (hc : P.ρ.coord r.name = some (.recr η idx)) (_hdec : P.ρ.indDecor η = some dec)
+    (hps : r.params.length = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    let ls : Fin ι.nlevels → Level r.params.length := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩
+    let l : Level r.params.length :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hps; omega⟩
+    P.E[.nil] ⊢ (recrHeadSpecWithPerm P.E η idx ls l dec).term :
+      (recrHeadSpecWithPerm P.E η idx ls l dec).type :=
+  False.elim (hprov η (P.ρ.seedPriv r.name (.recr η idx) hc))
+
 /-- Every block layout installs fresh rows against `rows₀` and `flagged`. -/
 public theorem BlockRows.fresh {rows₀ : List Row} {flagged : List Name} {b : BlockDecl}
     {rs : List Row} (h : BlockRows rows₀ flagged b rs) :

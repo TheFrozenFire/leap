@@ -400,6 +400,40 @@ theorem allRows_subset_of_noRollback {tr : Transcript} {ms : Nat → InputId →
     rintro ⟨tid, htid⟩
     exact hno j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
 
+/-- A recursor role denotes its public head at the row's own universe parameters. -/
+theorem denote_recr_ownLevels {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
+    {η : Head ζ (.inductive ι)} (idx : ι.SortIdx) {dec : IndBlockDecor E η}
+    (hdec : ρ.indDecor η = some dec) {n : Nat}
+    (hps : n = if dec.onlyProp then ι.nlevels else ι.nlevels + 1) :
+    ρ.denote (.recr η idx) (ownLevels n) = some (recrHeadSpecWithPerm E η idx
+      (fun j => if hop : dec.onlyProp then
+          .param ⟨j.val, by have := j.isLt; simp [hop] at hps; omega⟩
+        else
+          .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hps; omega⟩)
+      (if hop : dec.onlyProp then .zero else .param ⟨0, by simp [hop] at hps; omega⟩) dec).term := by
+  by_cases hop : dec.onlyProp
+  · have hn : n = ι.nlevels := by simpa [hop] using hps
+    subst hn
+    have hl : listToFinFun (ownLevels ι.nlevels) ι.nlevels = some Level.param := by
+      unfold listToFinFun
+      simp only [(ownLevels_spec _).1, ↓reduceDIte]
+      exact congrArg some (ownLevels_spec _).2
+    simp only [Roles.denote, hdec, hop, ↓reduceIte, hl, ↓reduceDIte, Option.bind_eq_bind,
+      Option.bind_some, Option.pure_def]
+  · have hn : n = ι.nlevels + 1 := by simpa [hop] using hps
+    subst hn
+    have hown : ownLevels (ι.nlevels + 1) =
+        .param 0 :: (List.finRange ι.nlevels).map (fun i => .param i.succ) := by
+      simp [ownLevels, List.finRange_succ]
+    have hl : listToFinFun ((List.finRange ι.nlevels).map
+        (fun i => (.param i.succ : Level (ι.nlevels + 1)))) ι.nlevels =
+        some (fun i => .param i.succ) := by
+      unfold listToFinFun
+      simp
+    simp only [Roles.denote, hdec, hop, ↓reduceIte, hown, hl, ↓reduceDIte, Option.bind_eq_bind,
+      Option.bind_some, Option.pure_def, Bool.false_eq_true]
+    rfl
+
 /-- Every row `row ∈ P.rows` of a `Pred` denoting an invariant history `es` with provenance and
 realizing `es.map (·.decl)` matches `(P.E, P.ρ)` via `RowMatchesE`.
 Proof idea:
@@ -418,7 +452,135 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
     {row : Row} (hmem : row ∈ P.rows)
     {rc : RoleCoord (ζ := P.ζ)} (hrc : (Roles.ofModel P.ρ).coord row.name = some rc) :
     RowMatchesE P.E (Roles.ofModel P.ρ) row rc := by
-  sorry
+  have hflags := P.denotes.safe row hmem
+  have hrowsT := P.denotes.reads row hmem
+  have hmem₀ := hmem
+  rw [hP] at hmem
+  simp only [logical, List.mem_filter, List.mem_flatMap] at hmem
+  obtain ⟨⟨⟨d, rs, chk, sp⟩, he, hre⟩, -⟩ := hmem
+  obtain ⟨i, hi, hei⟩ := List.getElem_of_mem he
+  have hrows : RowsOf (es.take i) d rs := h.rows i _ (hei ▸ List.getElem?_eq_getElem hi)
+  have hdmem : d ∈ es.map (·.decl) := List.mem_map.mpr ⟨_, he, rfl⟩
+  have hsd : Decl.safe d = true := entry_safe_of_safe_row hrows hre hflags
+  have hsig : ∀ sig, Decl.sigs d = [sig] → sig ∈ Decl.sigs d := fun sig h => by simp [h]
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨-, -, -, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hre
+      subst hre
+      obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, -⟩ := hreal.declared _ hdmem hsd sig (hsig sig rfl)
+      obtain ⟨η, hk⟩ := hreal.kinds _ hdmem hsd
+      obtain rfl := Option.some.inj (hrc.symm.trans hk)
+      exact ⟨rfl, rfl, hnd, A, hh, u, hty, hhead, hhty, η, rfl⟩
+    · simp [Decl.safe] at hsd
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨-, -, -, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hre
+      subst hre
+      obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, hval⟩ := hreal.declared _ hdmem hsd sig (hsig sig rfl)
+      obtain ⟨η, hk⟩ := hreal.kinds _ hdmem hsd
+      obtain rfl := Option.some.inj (hrc.symm.trans hk)
+      obtain ⟨w, hw, hdef⟩ := hval v true rfl
+      exact ⟨rfl, rfl, hnd, A, hh, u, hty, hhead, hhty, η, w, rfl, hw, hdef rfl⟩
+    all_goals simp [Decl.safe] at hsd
+  | «theorem» sig v =>
+    obtain ⟨-, -, -, rfl⟩ := hrows
+    simp only [List.mem_singleton] at hre
+    subst hre
+    obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, -⟩ := hreal.declared _ hdmem hsd sig (hsig sig rfl)
+    obtain ⟨η, hk⟩ := hreal.kinds _ hdmem hsd
+    obtain rfl := Option.some.inj (hrc.symm.trans hk)
+    exact ⟨rfl, rfl, hnd, A, hh, u, hty, hhead, hhty, η, rfl⟩
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨-, -, -, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hre
+      subst hre
+      obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, -⟩ := hreal.declared _ hdmem hsd sig (hsig sig rfl)
+      obtain ⟨η, hk⟩ := hreal.kinds _ hdmem hsd
+      obtain rfl := Option.some.inj (hrc.symm.trans hk)
+      exact ⟨rfl, rfl, hnd, A, hh, u, hty, hhead, hhty, η, rfl⟩
+    · simp [Decl.safe] at hsd
+  | quotient sig qk =>
+    obtain ⟨fam, mk, eqn, -, -, -, -, -, -, -, -, -, -, rfl⟩ := hrows
+    simp only [List.mem_singleton] at hre
+    subst hre
+    obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, -⟩ := hreal.declared _ hdmem hsd sig (hsig sig rfl)
+    obtain ⟨η, hk⟩ := hreal.kinds _ hdmem hsd
+    obtain rfl := Option.some.inj (hrc.symm.trans hk)
+    exact ⟨rfl, rfl, hnd, A, hh, u, hty, hhead, hhty, η, rfl⟩
+  | «inductive» np types =>
+    obtain ⟨hnd, A, hh, u, hty, -, hhead, hhty, -⟩ :=
+      declared_of_rowReadsT_no_val P (sig := ⟨row.name, row.params, row.type⟩) hrowsT rfl rfl rfl
+    obtain ⟨rc', _, _, _, hc, _, _, _, hden, _, hfor, hctor, hrec, _⟩ := hrowsT
+    obtain rfl : rc = rc' := Option.some.inj (hrc.symm.trans hc)
+    rcases (show BlockRows _ _ _ rs from hrows).kinds row hre with
+      ⟨_, _, _, _, _, _, _, _, _, hk⟩ | ⟨_, _, _, hk⟩ | ⟨_, _, _, _, _, _, _, hk⟩
+    · obtain ⟨ι, η, s, -, rfl, -, hnp, hni, -, ⟨hct, hctc⟩, -, -, -, ⟨hEq, -⟩⟩ :=
+        hfor _ _ _ _ _ _ _ _ _ hk
+      obtain ⟨hnst, ha, hac⟩ := Model.Provenance.former_extra hprov hmem₀ hk hc
+      refine ⟨hflags.1, hflags.2, hnd, A, hh, u, hty, hhead, hhty, ?_⟩
+      rw [hk]
+      exact ⟨ι, η, s, rfl, hEq.symm, hnp, hni, hnst, hct, fun c => hctc c.val c.isLt, ha, hac⟩
+    · obtain ⟨ι, η, s, c, rfl, hind, hnp, hnf, -⟩ := hctor _ _ _ hk
+      obtain ⟨t, ht, -⟩ := hden (ownLevels row.params.length) (ownLevels_spec _).1
+      have hlen : row.params.length = ι.nlevels := by
+        by_contra hne
+        rw [← (ownLevels_spec row.params.length).1] at hne
+        cases hd : P.ρ.indDecor η <;> simp [Model.Roles.denote, hd, listToFinFun, hne] at ht
+      refine ⟨hflags.1, hflags.2, hnd, A, hh, u, hty, hhead, hhty, ?_⟩
+      rw [hk]
+      exact ⟨ι, η, s, c, rfl, hind, hlen, hnp, hnf⟩
+    · obtain ⟨ι, η, idx, dec, hps, rfl, hdec, -, hnp, hni, hnm, hnmin, -, hrules⟩ :=
+        hrec _ _ _ _ _ _ _ hk
+      obtain ⟨hlen, hW⟩ := Model.Provenance.recursor_rules_oriented hprov hmem₀ hk hc hdec
+      have hT := Model.Provenance.recursor_head_typed hprov hmem₀ hk hc hdec hps
+      have hsub : ∀ e : Expr P.ζ row.params.length 0,
+          e.subst (LocalTele.nil : LocalTele P.ζ row.params.length 0 0).letSubst = e :=
+        fun e => Expr.subst_closed (n := 0) e _
+      have hΓ : P.E[(LocalTele.nil : LocalTele P.ζ row.params.length 0 0).toCtx] ⊢ ok :=
+        Tele.Forall.nil
+      refine ⟨hflags.1, hflags.2, hnd, A, hh, u, hty, hhead, hhty, ?_⟩
+      rw [hk]
+      refine ⟨ι, η, idx, dec, hps, rfl, hdec, hnp, hni, hnm, hnmin, ?_⟩
+      intro ls l
+      refine ⟨?_, hlen, fun c => ?_⟩
+      · have hden := denote_recr_ownLevels (Roles.ofModel P.ρ) idx hdec hps
+        simp only [Roles.head, Roles.ofModel, hc, Option.bind_eq_bind, Option.bind_some] at hhead
+        have hhH : hh = (recrHeadSpecWithPerm P.E η idx ls l dec).term :=
+          Option.some.inj (hhead.symm.trans hden)
+        subst hhH
+        have hA : P.E[.nil] ⊢ A : .sort u := by
+          have h := hty.2.1
+          rw [hsub] at h
+          exact h
+        obtain ⟨l', hAH⟩ := TypeEq.sort_uniq P.wf hΓ (Defeq.uniqTy P.wf hΓ hhty hT)
+        exact Defeq.retype P.wf hΓ hAH hA
+      · intro rule c'
+        obtain ⟨hnf, hcoord, horient⟩ := hW c
+        obtain ⟨c₀, rhs₀, -, hcoord₀, hread₀, -, htyp₀, hredex₀⟩ :=
+          hrules rule (List.getElem_mem c.isLt)
+        have hcc : c₀ = c' := by
+          cases idx with
+          | inl s =>
+            have h₀ : P.ρ.coord rule.ctor = some (.ctor η s c₀) := hcoord₀
+            have h₁ : P.ρ.coord rule.ctor = some (.ctor η s (c'.cast rfl)) := hcoord
+            have h := Option.some.inj (h₀.symm.trans h₁)
+            injection h
+          | inr a =>
+            have h := Option.some.inj (hcoord₀.1.symm.trans hcoord)
+            injection h with _ _ _ h3
+            exact Fin.ext (show c₀.val = c.val by simpa using congrArg Fin.val h3)
+        subst hcc
+        have hrd : Reads P.E (Roles.ofModel P.ρ) row.params .nil rule.rhs rhs₀ :=
+          (reads_iff_model hnd).mpr hread₀
+        refine ⟨hnf, ?_, horient, rhs₀, ⟨hrd, by rw [hsub]; exact htyp₀, fun r' h2 => ?_⟩,
+          hredex₀⟩
+        · cases idx <;> exact hcoord
+        · exact Reads.coherent P.wf hnd hΓ hrd h2 (by rw [hsub]; exact htyp₀)
+  | mutualDefs defs sf => simp [Decl.safe] at hsd
 
 /-- `InspectAnswerHolds` for a `getDecl` event returning `rawRow` decoded to `row ∈ allRows es`,
 evaluated at any `P` denoting and realizing a prefix `es.take mIdx` with provenance.
