@@ -563,8 +563,8 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
         (g).val).length)
       (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
         ((blockSig P b syn bev).auxCtors a c).ctorNrecFields))
-    (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[
-        (blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
+    (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[(blockOf P b syn bev).params.map
+        (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
         (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c] ⊢[.noRec]
       (fun v => .var (r_ord v)) ⊣
       (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
@@ -802,10 +802,10 @@ theorem teleIdxEqNoRec_of_conv_zc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig
           rw [e1, Expr.rename_subst]
           have e2 : Subst.precomp (Fin.append ps fun prev => is₁ (prev.castLE (Fin.last m).isLt.le))
               (Fin.castAdd m) = ps := funext fun w => by
-            show Fin.append ps _ (Fin.castAdd m w) = ps w
+            change Fin.append ps _ (Fin.castAdd m w) = ps w
             exact Fin.append_left _ _ _
           convert hp using 2
-          all_goals first | exact e2 | rfl
+          exact e2
         | right j =>
           simp only [Fin.append_right]
           have hj := ih' j
@@ -846,8 +846,8 @@ theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
         (g).val).length)
       (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
         ((blockSig P b syn bev).auxCtors a c).ctorNrecFields))
-    (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[
-        (blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
+    (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[(blockOf P b syn bev).params.map
+        (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
         (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c] ⊢[.noRec]
       (fun v => .var (r_ord v)) ⊣
       (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
@@ -1094,15 +1094,15 @@ theorem defeqNoRec_castEnd_zc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I
 theorem ren_liftN_val_zc {m n : Nat} (ρ : Ren m n) :
     ∀ (k : Nat) (v : Fin (m + k)),
       ((ρ.liftN k) v).val = if h : v.val < m then (ρ ⟨v.val, h⟩).val else v.val - m + n
-  | 0, v => by simp [Ren.liftN, v.isLt]
+  | 0, v => by simp [Ren.liftN]
   | k + 1, v => by
-    show ((ρ.liftN k).lift v).val = _
+    change ((ρ.liftN k).lift v).val = _
     unfold Ren.lift
     by_cases h1 : v.val < m + k
-    · rw [dif_pos h1, Fin.coe_castSucc, ren_liftN_val_zc ρ k ⟨v.val, h1⟩]
-    · rw [dif_neg h1]
-      have h2 : ¬ v.val < m := by omega
-      rw [dif_neg h2, Fin.val_last]
+    · simp only [h1, ↓reduceDIte, Fin.val_castSucc]
+      exact ren_liftN_val_zc ρ k ⟨v.val, h1⟩
+    · have h2 : ¬ v.val < m := by omega
+      simp only [h1, h2, ↓reduceDIte, Fin.val_last]
       omega
 
 
@@ -1257,14 +1257,11 @@ theorem idxEqNoRec_of_anchor_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
           (by rw [Expr.instL_param, Expr.subst_vars]; rfl)
       simp only [Env.allIndexType] at hi
       rw [e_ls, e_ps] at hi
-      simp only [Env.get, Entry.block, Entry.map, Inductive.map, Inductive.indexType] at hi
+      simp only [Entry.block, Inductive.indexType] at hi
       convert hi using 3
       all_goals (try rfl)
-      all_goals (try (apply heq_of_eq; funext x; rfl))
-      all_goals (try (apply heq_of_eq; rfl))
-      all_goals (try exact HEq.rfl)
       all_goals (apply heq_of_eq; congr 1)
-      show Ctx.proj _ _ = Ctx.proj _ (((P.E.snoc (.inductive (blockOf P b syn bev))).get
+      change Ctx.proj _ _ = Ctx.proj _ (((P.E.snoc (.inductive (blockOf P b syn bev))).get
         (.there (nestedStates P b syn bev a').head)).block.indices (nestedStates P b syn bev a').sort)
       rw [hblk]
       rfl
@@ -1320,7 +1317,7 @@ theorem ord_branch_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
   obtain ⟨tSyn, idxSyn, hsRec, _, _, _, _⟩ :=
     recExit_reads_zc P b syn bev (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)) g hrec
   have his : hc.isChild fd = true := by
-    show auxIsChild P b syn bev a c fd = true
+    change auxIsChild P b syn bev a c fd = true
     unfold auxIsChild
     rw [show wr bev a c fd = ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩ from Fin.ext rfl, hsRec]
   refine ⟨his, ?_⟩
@@ -1381,7 +1378,7 @@ theorem ord_branch_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
             (bev.entry a).J.allCtorNrecFields (.inl (bev.entry a).sort) c +
             ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recExitAux g hrec).arity =
           nF + ((blockSig P b syn bev).auxCtors a c).ihArity f := by
-        rw [hAux]; show _ + arity = _ + ev.recArity f; rw [hArF]
+        rw [hAux]; change _ + arity = _ + ev.recArity f; rw [hArF]
       rw [ihTele_at_zc P b syn bev a c f g hrec hgf hcast]
       simp only [Δ_pf]
       dsimp only at hTE
@@ -1443,11 +1440,11 @@ theorem ord_branch_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
               (bev.entry a).J.allCtorNrecFields (.inl (bev.entry a).sort) c +
               ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recExitAux g hrec).arity =
             nF + ((blockSig P b syn bev).auxCtors a c).ihArity f := by
-          rw [hAux]; show _ + arity = _ + ev.recArity f; rw [hArF]
+          rw [hAux]; change _ + arity = _ + ev.recArity f; rw [hArF]
         have h₂ : (blockSig P b syn bev).allNindices (((blockSig P b syn bev).auxCtors a c).ihTarget f) =
             bev.fe.nidx ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recExitAux g hrec).target := by
           rw [hAux]
-          show (blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length (ev.recTargetFin f)) = _
+          change (blockSig P b syn bev).allNindices (toSortIdx b.types.length syn.registry.length (ev.recTargetFin f)) = _
           rw [hTgF]; exact blockSig_allNindices_toSortIdx P b syn bev t'
         rw [ihIndices_at_zc P b syn bev a c f g hrec hgf hcast h₂]
         obtain ⟨T, hT⟩ := aux_exit_idx_zc P b syn bev hlay a c g hrec r_ord hσ hag ((i.cast hidxIh).cast h₂)
@@ -1473,7 +1470,7 @@ theorem ord_branch_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
         cases v using Fin.addCases with
         | left w =>
           simp only [Ren.comp, wkInsertCastRen, Fin.val_cast, ren_liftN_castAdd_zc, r_ord, Fin.val_castLE,
-            Fin.coe_castAdd]
+            Fin.val_castAdd]
         | right w =>
           simp only [Ren.comp, wkInsertCastRen, Fin.val_cast, ren_liftN_natAdd_zc, Fin.val_natAdd]
           erw [ren_liftN_natAdd_zc]

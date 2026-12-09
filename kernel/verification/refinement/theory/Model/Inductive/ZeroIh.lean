@@ -971,7 +971,7 @@ theorem matchedHead_gives_ihSlot_core
           have hnlt : ¬ t'.val < i.b.types.length := by omega
           unfold toSortIdx
           simp only [hnlt, ↓reduceDIte]
-          exact congrArg Sum.inr (Fin.ext (by simp only [Fin.val_mk]; omega))
+          exact congrArg Sum.inr (Fin.ext (by dsimp only; omega))
       dsimp only [blockSig, IndSig.auxCtors]
       rw [hrecTgt, htoSort]
       exact hk'_tgt
@@ -1070,7 +1070,7 @@ theorem ctx_instL_substN_zi {ζ : Sigs} {ℓ₁ ℓ₂ m n : Nat}
     (ls : Fin ℓ₁ → Level ℓ₂) (σ : Subst ζ ℓ₁ m n) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ₁ m (m + k)),
       (Ctx.substN σ k Δ){ls} = Ctx.substN (fun v => (σ v){ls}) k (Δ{ls}) :=
-  fun k Δ => Ctx.instL_substN ls σ Δ
+  fun _ Δ => Ctx.instL_substN ls σ Δ
 
 theorem teleEqNoRec_castEnd_right_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {ℓ n d₁ d₂ : Nat} (hd : d₁ = d₂) {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
@@ -1244,11 +1244,11 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
       Expr ζ₀ st₀.sig.nlevels (n₀ + (st₀.sig.auxCtors a₁ c₁).ihArity f) :=
     fun t => match t with
     | .inl _ => fun p => .var ⟨p.val, Nat.lt_of_lt_of_le p.isLt (by
-        show st₀.sig.nparams ≤ st₀.sig.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
+        change st₀.sig.nparams ≤ st₀.sig.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
           (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f
         omega)⟩
     | .inr a' => B.auxParams st₀.head a' Level.param (fun p => .var ⟨p.val, Nat.lt_of_lt_of_le p.isLt (by
-        show st₀.sig.nparams ≤ st₀.sig.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
+        change st₀.sig.nparams ≤ st₀.sig.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
           (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f
         omega)⟩)
   let lsR := lsR' tgt
@@ -1376,7 +1376,7 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
       σ_F (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) =
         (st₀.params p).rename (fun v => Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ v)) := by
     intro p
-    show Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀ (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) = _
+    change Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀ (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) = _
     rw [Subst.liftN_castAdd, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename]
     rfl
   -- 5. Match `σ_r₀` composed with `σ_F` to `Subst.liftN st.params nOrd` renamed by `Fin.castLE hbase`:
@@ -1390,10 +1390,10 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
     intro w
     refine Fin.addCases ?_ ?_ w
     · intro q
-      simp only [σ_r₀, Fin.append_left, Inductive.auxParams, AuxCtorSig.fieldParams,
+      simp only [σ_r₀, Fin.append_left, Inductive.auxParams,
         Expr.instL_param, Expr.map_subst, Expr.instL_subst, Expr.subst_subst]
       erw [Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_rename]
-      show Expr.subst _ _ = Expr.rename _ (((((((B.auxSorts a₁).params q).instSelf st₀.head).map
+      change Expr.subst _ _ = Expr.rename _ (((((((B.auxSorts a₁).params q).instSelf st₀.head).map
         (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}).subst st₀.params))
       rw [Expr.subst_rename]
       congr 1
@@ -1403,15 +1403,15 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
       rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename]
       change σ_F (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) = _
       rw [hσF_param p]
-      all_goals (congr 1 <;> (funext v; apply Fin.ext; rfl))
+      congr 1
     · intro g
       simp only [σ_r₀, Fin.append_right, AuxCtorSig.fieldOrdinary]
       rw [Expr.wkN_eq_rename]
-      show Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀
+      change Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀
           (Fin.castAdd nRec₀ (Fin.natAdd st₀.sig.nparams (g.cast (aux₁.ctorArity_eq c₁).1))) = _
       rw [Subst.liftN_castAdd, Subst.liftN_var, Expr.wkN_eq_rename]
       erw [Subst.liftN_var]
-      show Expr.var _ = Expr.var _
+      change Expr.var _ = Expr.var _
       congr 1
   have hauxL_inst : ∀ (l : Fin aux₁.containerSig.nlevels),
       (B.auxLevels a₁ Level.param l){st₀.levels} = st.levels l := by
@@ -1477,7 +1477,7 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
           (Fin.castAdd ((st₀.sig.auxCtors a₁ c₁).ihArity f) (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ q))) = _
         erw [subst_liftN_castAdd_zi σ_F _ _]
         rw [hσF_param q, Expr.rename_rename]
-        show Expr.rename _ (st₀.params q) = Expr.rename _ (st₀.params q)
+        change Expr.rename _ (st₀.params q) = Expr.rename _ (st₀.params q)
         congr 1
       | inr a' =>
         change ((((B.auxParams st₀.head a' Level.param (fun p => .var ⟨p.val, by omega⟩) q).map
@@ -1487,12 +1487,12 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
           (((((B.auxSorts a').params q).instSelf st₀.head).map (.step .refl)){st₀.levels}.subst st₀.params).rename _
         rw [Expr.subst_rename]
         congr 1; funext p
-        simp only [Subst.comp, Expr.map, Expr.subst]
+        simp only [Subst.comp]
         change (σ_F.liftN ((st₀.sig.auxCtors a₁ c₁).ihArity f))
           (Fin.castAdd ((st₀.sig.auxCtors a₁ c₁).ihArity f) (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p))) = _
         erw [subst_liftN_castAdd_zi σ_F _ _]
         rw [hσF_param p, Expr.rename_rename]
-        show Expr.rename _ (st₀.params p) = Expr.rename _ (st₀.params p)
+        change Expr.rename _ (st₀.params p) = Expr.rename _ (st₀.params p)
         congr 1
     -- Helper: `isL` under `map`, `instLevel`, `subst (σ_F.liftN arity_r)` equals `rfd.indices` renamed
     have hisL_tr : ∀ j : Fin (st'.sig.nindices st'.sort),
@@ -1510,7 +1510,7 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
             (Sigs.Prefix.step (sig := .inductive ι) .refl)){st.levels} := by
         rw [← Expr.map_instL, Expr.instL_instL, ← Expr.map_instL]
         congr 2
-        all_goals first | rfl | (funext l; exact hauxL_inst l)
+        funext l; exact hauxL_inst l
       erw [hinstL]
       congr 1; funext w
       erw [Subst.map_liftN, Subst.instL_liftN]
@@ -1533,10 +1533,9 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
     have hidx_un : TeleIdxEqNoRec E₀ I (Γ_F ++ Ctx.renameN (Fin.castLE hbase) (st.substTele₂ rfd.tele))
         (((E₀.get st'.head).block.indices st'.sort).map (.step .refl))
         st'.levels
-        (fun q => ((st'.params q).rename (Fin.castLE (by
-          show ι.nparams ≤ ι.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
-            (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f
-          omega))).rename (Fin.cast (by omega)))
+        (fun q => ((st'.params q).rename (Fin.castLE (m := ι.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
+          (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f) (by omega))).rename
+          (Fin.cast (by omega)))
         (fun j => ((st.substParams₂ ((rfd.indices ((j.cast hni_LR).cast hniL)).instSelf st.head)).rename
           (wkInsertCastRen hbase harity)).rename (Fin.cast (by omega)))
         (fun j => (st₀.substParams₃ ((ac₁.ihIndices f (j.cast (st₀.fam_nindices tgt))).instSelf st₀.head)).rename
@@ -1553,15 +1552,13 @@ theorem recBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E�
             Expr (ζ₀.snoc (.inductive ι)) st'.sig.nlevels _){st'.levels} := by
         rw [← Expr.map_instL, Expr.instL_instL, ← Ctx.map_proj, ← Expr.map_instL]
         congr 2
-        all_goals first | rfl | exact hlsR_eq
       erw [hproj] at hj
       have hsub : Subst.comp (fun v => ((Fin.append (fun q => (psR q).rename (Fin.cast (congrArg (n₀ + ·) harity.symm)))
             (fun prev => isL ((prev.castLE j.isLt.le).cast hni_LR)) v).map (.step .refl)){st₀.levels})
           (σ_F.liftN ((st.sig.ctors st.sort c').recursiveArity r)) =
-          Fin.append (fun q => ((st'.params q).rename (Fin.castLE (by
-          show ι.nparams ≤ ι.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
-            (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f
-          omega))).rename (Fin.cast (by omega)))
+          Fin.append (fun q => ((st'.params q).rename (Fin.castLE (m := ι.nparams + (st₀.sig.auxCtors a₁ c₁).ctorNfields +
+            (st₀.sig.auxCtors a₁ c₁).ctorNrecFields + (st₀.sig.auxCtors a₁ c₁).ihArity f) (by omega))).rename
+            (Fin.cast (by omega)))
             (fun prev => ((st.substParams₂ ((rfd.indices (((prev.castLE j.isLt.le).cast hni_LR).cast hniL)).instSelf st.head)).rename
               (wkInsertCastRen hbase harity)).rename (Fin.cast (by omega))) := by
         funext v

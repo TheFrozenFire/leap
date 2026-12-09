@@ -55,12 +55,12 @@ theorem backed_of_matched
         hSk.nctors_eq.symm)).ordChild fd his).target = .inr a')
     {tCt bCt tDom bDom : DExpr SessionHead}
     (htC : (i.syn.outss[i.b.types.length + a₁.val]?.bind (·[c₁.val]?)) = some tCt)
-    (hbC : (syn.outss[b.types.length + (famIdx (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt)
+    (_hbC : (syn.outss[b.types.length + (famIdx (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt)
     (htD : DExpr.piDomainAt tCt
       (wr bev (famIdx (.inr a₁))
         ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
           hSk.nctors_eq.symm) fd).val = some tDom)
-    (hbD : DExpr.piDomainAt bCt
+    (_hbD : DExpr.piDomainAt bCt
       (wr bev (famIdx (.inr a₁))
         ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
           hSk.nctors_eq.symm) fd).val = some bDom)

@@ -17,3 +17,11 @@
 
 - In `Metalean.Typing.NestedSupported`, state comparisons in `NestedRecTargetMatches`, `Inductive.NestedSupported`, `Inductive.NestedSupported₀`, `NestedOrdEdgeBacked`, `NestedRecEdgeBacked`, `NestedIhChild`, and `NestedZeroGraph` (injectivity and both rank clauses) are relaxed from syntactic equality `=` to `StateEqNoRec E₀ I`, and `NestedCtorValid`'s `targetNoHere`, `recTeleNoHere`, and `recIdxNoHere` fields are relaxed from syntactic equality to `DefeqNoRec` / `TypeEqNoRec` (with existential target type on `targetNoHere` and `recIdxNoHere`, and `Ctx.take` prefix contexts on `recTeleNoHere`).
 - `Metalean.Entry.SetSupported` and every declaration whose elaborated type or body references `Inductive.NestedSupported₀` or `Entry.SetSupported` (including `Metalean.Env.Model.extend` / `addNestedInductive` and the downstream `Layered` / `ReleaseAudit` claims) change hash; no binder row is added or removed on the top-level contracts.
+
+## Nested-inductive `Metalean` certificate refinements (milestone 1c)
+
+- In `Metalean.Typing.NestedSupported`:
+  - `primAuxParamsUniform` in `Inductive.NestedSupported` and `Inductive.NestedSupported₀` (and `nestedSupported₀_of_positive_states`) is relaxed from syntactic `Expr.SelfUniform` to `Expr.SelfUniformNoRec E₀ I` (closed under `DefeqNoRec`, structural constructors, and 1-constructor 0-index predecessor structure projections).
+  - `NestedCtorValid.recTarget` is split into `recTargetIdx` and `recTargetMatch` (with `NestedCtorValid.recTarget` retained as a theorem).
+  - `NestedZeroGraph` drops `injective` and packages its `rank` witness with a family-index map `famIdx` + `hstate` via `NestedRankAt` (parameterizing `NestedOrdEdgeBacked`, `NestedRecEdgeBacked`, and `NestedIhChild` over `famIdx`).
+- `Metalean.Entry.SetSupported` and every declaration whose elaborated type or body references `Inductive.NestedSupported₀` or `Entry.SetSupported` change hash; no binder row is added or removed on the top-level contracts.

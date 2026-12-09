@@ -23,7 +23,7 @@ open Metalean Metalean.Checker.Value CategoryTheory Leap.SessionTheory Leap.EndS
 /-- An inductive head of `ζ.snoc (.inductive ι)` is either the new head or an older one. -/
 theorem head_snoc_inductive_cases {ζ : Sigs} {ι ι' : IndSig}
     (η : Head (ζ.snoc (.inductive ι)) (.inductive ι')) :
-    (∃ h : ι' = ι, HEq η (Head.here : Head (ζ.snoc (.inductive ι)) (.inductive ι))) ∨
+    (∃ _ : ι' = ι, HEq η (Head.here : Head (ζ.snoc (.inductive ι)) (.inductive ι))) ∨
       ∃ η₀ : Head ζ (.inductive ι'), η = .there η₀ := by
   cases η with
   | here => exact .inl ⟨rfl, HEq.rfl⟩
