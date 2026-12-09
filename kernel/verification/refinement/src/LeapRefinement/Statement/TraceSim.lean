@@ -212,24 +212,6 @@ theorem predChain_init : PredChain List.nil ([Pred.seed]) where
     exact realizes_pred_seed
   extendsStep r hr := by simp at hr
 
-theorem pred_of_mem_takeWhile {α : Type} {p : α → Bool} :
-    ∀ {l : List α} {x : α}, x ∈ l.takeWhile p → p x = true
-  | [], _, h => by cases h
-  | a :: t, x, h => by
-    rw [List.takeWhile_cons] at h
-    split at h
-    · rcases List.mem_cons.mp h with rfl | h
-      · assumption
-      · exact pred_of_mem_takeWhile h
-    · cases h
-
-theorem takeWhile_eq_self_of_all {α : Type} {p : α → Bool} :
-    ∀ {l : List α}, (∀ x ∈ l, p x = true) → l.takeWhile p = l
-  | [], _ => rfl
-  | a :: t, h => by
-    rw [List.takeWhile_cons, ite_eq_left_iff.mpr fun hn => absurd (h a (List.mem_cons_self ..)) hn,
-      takeWhile_eq_self_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
-
 theorem checkedPrefix_length_le (es : List Entry) : (checkedPrefix es).length ≤ es.length :=
   (List.takeWhile_sublist _).length_le
 

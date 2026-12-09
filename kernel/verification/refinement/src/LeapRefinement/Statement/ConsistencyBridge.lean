@@ -359,7 +359,37 @@ theorem declaresRec_unique_entry {es : List Entry} (h : Inv ⟨es, List.nil, fal
     (hrec : Decl.declaresRec (es[j]).decl r.name)
     (hmatch : r.name ∈ (Decl.sigs (es[k]).decl).map (·.name) ∨ Decl.declaresRec (es[k]).decl r.name) :
     k = j := by
-  sorry
+  -- a recursor name `T.rec`/`T.rec_m` determines the submitted type name `T`
+  have hbase : ∀ (d : Decl) (n : Name), Decl.declaresRec d n →
+      ∃ np types t, d = .inductive np types ∧ t ∈ types ∧ ∃ s, n = .str t.sig.name s := by
+    intro d n hd
+    cases d with
+    | «inductive» np types =>
+      rcases hd with ⟨t, ht, rfl⟩ | ⟨t₀, m, h₀, -, rfl⟩
+      · exact ⟨np, types, t, rfl, ht, _, rfl⟩
+      · exact ⟨np, types, t₀, rfl, List.mem_of_mem_head? h₀, _, rfl⟩
+    | _ => exact absurd hd id
+  have hjrows := h.rows j _ (List.getElem?_eq_getElem j.isLt)
+  have hkrows := h.rows k _ (List.getElem?_eq_getElem k.isLt)
+  have hjn : r.name ∈ (es[j.val]).rows.map (·.name) := List.mem_map_of_mem hr
+  rcases hmatch with hsig | hreck
+  · have hkn := primaryNames_subset_rowsOf hkrows r.name hsig
+    exact Fin.ext (entry_eq_of_shared_name h k.isLt j.isLt hkn hjn)
+  · obtain ⟨npj, tj, t, hdj, ht, sj, hnj⟩ := hbase _ _ hrec
+    obtain ⟨npk, tk, t', hdk, ht', sk, hnk⟩ := hbase _ _ hreck
+    have htt : t.sig.name = t'.sig.name := by
+      rw [hnj] at hnk; simp only [Lean.Name.str.injEq] at hnk; exact hnk.1
+    have hmemT : ∀ (np : Nat) (types : List Model.IndDecl) (t₀ : Model.IndDecl), t₀ ∈ types →
+        t₀.sig.name ∈ Decl.primaryNames (.inductive np types) := by
+      intro np types t₀ ht₀
+      simp only [Decl.primaryNames, Decl.sigs, List.map_flatMap, List.mem_flatMap]
+      exact ⟨t₀, ht₀, by simp⟩
+    have hdj' : (es[j.val]).decl = Decl.inductive npj tj := hdj
+    have hdk' : (es[k.val]).decl = Decl.inductive npk tk := hdk
+    have hjt := primaryNames_subset_rowsOf hjrows t.sig.name (by rw [hdj']; exact hmemT _ _ _ ht)
+    have hkt := primaryNames_subset_rowsOf hkrows t.sig.name
+      (by rw [hdk', htt]; exact hmemT _ _ _ ht')
+    exact Fin.ext (entry_eq_of_shared_name h k.isLt j.isLt hkt hjt)
 
 /-- For any safe non-inductive entry `e = es[j]` under `Inv` and `StandardQuots`, every name
 referenced by `r ∈ e.rows` is either in `e.decl.mentions` or in `spelledNames`.
@@ -432,6 +462,99 @@ theorem blockRows_refs_closed {es : List Entry} {i : Nat} {e : Entry}
   have hsafe' : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true := by
     rw [hd] at hsafe; exact hsafe
   exact h.refsInCone i e he b.params b.types hd hsafe'
+
+theorem pred_of_mem_takeWhile {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {x : α}, x ∈ l.takeWhile p → p x = true
+  | [], _, h => by cases h
+  | a :: t, x, h => by
+    rw [List.takeWhile_cons] at h
+    split at h
+    · rcases List.mem_cons.mp h with rfl | h
+      · assumption
+      · exact pred_of_mem_takeWhile h
+    · cases h
+
+theorem takeWhile_eq_self_of_all {α : Type} {p : α → Bool} :
+    ∀ {l : List α}, (∀ x ∈ l, p x = true) → l.takeWhile p = l
+  | [], _ => rfl
+  | a :: t, h => by
+    rw [List.takeWhile_cons, ite_eq_left_iff.mpr fun hn => absurd (h a (List.mem_cons_self ..)) hn,
+      takeWhile_eq_self_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+/-- The owner of a row named by a mention of a safe declaration of `ds'` is in `ds'`. -/
+theorem owner_mem_of_mention {es : List Entry} {ds' : List Decl}
+    (h : Inv ⟨es, List.nil, false⟩) (hdep : DepClosed (es.map (·.decl)) ds')
+    (hsub : ∀ d ∈ ds', d ∈ es.map (·.decl))
+    {d : Decl} (hd : d ∈ ds') (hsafe : Decl.safe d = true) {k : Nat} (hk : k < es.length)
+    {row : Row} (hrow : row ∈ (es[k]).rows) (hn : row.name ∈ d.mentions) : (es[k]).decl ∈ ds' := by
+  obtain ⟨h1, h2⟩ := hdep.1 d hd hsafe row.name hn
+  have hkrows := h.rows k _ (List.getElem?_eq_getElem hk)
+  by_cases hsig : row.name ∈ (Decl.sigs (es[k]).decl).map (·.name)
+  · exact h1 _ (List.mem_map_of_mem (List.getElem_mem hk)) hsig
+  · rcases row_name_shape_of_rowsOf hkrows hrow with hs | hrec
+    · exact absurd hs hsig
+    · have hfind : ∀ d₀ ∈ ds', (row.name ∈ (Decl.sigs d₀).map (·.name) ∨ Decl.declaresRec d₀ row.name) →
+          (es[k]).decl ∈ ds' := by
+        intro d₀ hd₀ hm
+        obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp (hsub d₀ hd₀)
+        obtain ⟨k', hk', rfl⟩ := List.getElem_of_mem he₀
+        have := declaresRec_unique_entry h (j := ⟨k, hk⟩) (k := ⟨k', hk'⟩) hrow hsig hrec hm
+        simp only [Fin.mk.injEq] at this
+        subst this
+        exact hd₀
+      rcases h2 with ⟨d₀, hd₀, hn₀⟩ | ⟨d₀, hd₀, hn₀⟩
+      · exact hfind d₀ hd₀ (Or.inl hn₀)
+      · exact hfind d₀ hd₀ (Or.inr hn₀)
+
+/-- The owner of a row with a spelled name is in `ds'`. -/
+theorem owner_mem_of_spelled {es : List Entry} {ds' : List Decl}
+    (h : Inv ⟨es, List.nil, false⟩) (hdep : DepClosed (es.map (·.decl)) ds')
+    {k : Nat} (hk : k < es.length) {row : Row} (hrow : row ∈ (es[k]).rows)
+    (hsp : row.name ∈ spelledNames) : (es[k]).decl ∈ ds' := by
+  rcases row_name_shape_of_rowsOf (h.rows k _ (List.getElem?_eq_getElem hk)) hrow with hs | hrec
+  · exact hdep.2 _ (List.mem_map_of_mem (List.getElem_mem hk)) ⟨row.name, hs, hsp⟩
+  · exact absurd hrec (spelled_not_recursor hsp)
+
+/-- A safe row of an entry of `es` before position `idx r`, whose declaration is in `ds'`, lies in
+the logical rows of the safe prefix `esSafe.take r`. -/
+theorem mem_logical_safe_of_owner {es esSafe : List Entry} {ds' : List Decl}
+    (h : Inv ⟨es, List.nil, false⟩)
+    (idx : Fin esSafe.length → Fin es.length) (hmono : StrictMono idx)
+    (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
+    (hmap : esSafe.map (·.decl) = ds'.filter Decl.safe)
+    {r : Fin esSafe.length} {k : Nat} (hk : k < es.length) (hkr : k < (idx r).val)
+    {row : Row} (hrow : row ∈ (es[k]).rows)
+    (hsafe : row.unsafeFlag = false ∧ row.partialFlag = false)
+    (hown : (es[k]).decl ∈ ds') : row ∈ logical (esSafe.take r.val) := by
+  have hdsafe := entry_safe_of_safe_row (h.rows k _ (List.getElem?_eq_getElem hk)) hrow hsafe
+  have hmem : (es[(⟨k, hk⟩ : Fin es.length)]).decl ∈ esSafe.map (·.decl) := by
+    rw [hmap]; exact List.mem_filter.mpr ⟨hown, hdsafe⟩
+  obtain ⟨r', hr'⟩ := embed_mem_of_decl_mem (entries_decl_nodup_of_inv h) heq hmem
+  have hlt : r' < r := hmono.lt_iff_lt.mp (by rw [hr']; exact hkr)
+  have hrow' : row ∈ (esSafe[r'.val]).rows := by
+    have h0 : esSafe[r'.val] = es[(idx r').val] := heq r'
+    have hEq : es[(idx r').val] = es[k] := by simp [hr']
+    rw [h0, hEq]; exact hrow
+  refine List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, Model.getElem_mem_take r'.isLt hlt, hrow'⟩, ?_⟩
+  simp [hsafe.1, hsafe.2]
+
+/-- A cone grows with its seed. -/
+theorem cone_nil_subset {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row} :
+    ∀ row ∈ cone sp before d List.nil, row ∈ cone sp before d rs := by
+  have key := Model.cone_ind (sp := sp) (before := before) (d := d) (rs := List.nil)
+    (P := fun n => ∀ x ∈ logical before, x.name = n → x ∈ cone sp before d rs)
+    (fun n hn x hx hxn => by
+      subst hxn
+      simp only [List.flatMap_nil, List.append_nil] at hn
+      exact Model.mem_cone_of_seed hx (List.mem_append_left _ hn))
+    (fun x hx hPx n hn y hy hyn => by
+      subst hyn
+      exact Model.cone_closed_refs (hPx x hx rfl) hn hy)
+    (fun x hx hPx n hn y hy hyn => by
+      subst hyn
+      exact Model.cone_closed_indBlockSiblings (hPx x hx rfl) hn hy)
+  intro row hrow
+  exact key row hrow row ((Model.cone_sublist _ _ _ _).subset hrow) rfl
 
 /-- One `coneStep` preserves membership in `logical (esSafe.take r)` when all earlier safe entries
 `r₀ < r` already have their `cone` inside `logical (esSafe.take r₀)`.
