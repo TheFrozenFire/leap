@@ -131,20 +131,6 @@ theorem nodeOverlayOK_of_base {en : nbe.Engine}
   rw [List.getElem?_append_left hlt]
   exact hx
 
-/-- A metadata overlay equal to the arena's frozen base satisfies `MetaOverlayOK`. -/
-theorem metaOverlayOK_of_base {en : nbe.Engine}
-    (hwf : InMemoryArenaWF en.t.scope.«meta»)
-    (hval : en.«meta».val = en.t.scope.«meta».base.values.val) : MetaOverlayOK en := by
-  intro k x hx
-  rw [hval] at hx
-  rw [arenaCell_eq_append hwf]
-  have hlt : k < en.t.scope.«meta».base.values.val.length := by
-    by_contra hge
-    rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hx
-    cases hx
-  rw [List.getElem?_append_left hlt]
-  exact hx
-
 /-- `Known.new ev ctx` satisfies `KnownOK ev ctx` for any context (unconditionally when
 `ctx.live = true`, and assuming `KnownOK ev ctx ctx.known` when `ctx.live = false`). -/
 theorem knownOK_of_context {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
@@ -470,7 +456,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-      NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+      NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧
       ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       ∀ (g : GenContextC),

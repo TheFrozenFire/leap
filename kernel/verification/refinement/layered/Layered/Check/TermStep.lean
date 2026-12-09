@@ -30,7 +30,6 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
-  metas : MetaOverlayOK en
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
@@ -66,8 +65,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
     {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels) :
     Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
       OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧

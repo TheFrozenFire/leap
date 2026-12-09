@@ -33,7 +33,7 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
       nbe.Known.new ev synthetic.Context.LIVE = ok ck.en.known ∧
-      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧
+      ck.en.packed.val = [] ∧ ck.en.extra.val = [] ∧
       ck.en.locals.val = [] ∧ ck.en.s.verdict_known = ck.en.known ∧
       (s.verdict_known = ck.en.known → ck.en.s.native = s.native) ∧
       (s.verdict_known ≠ ck.en.known → ck.en.s.native.contents.entries = []) := by
@@ -91,7 +91,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         nbe.Known.new e3 synthetic.Context.LIVE = ok ck6.en.known ∧
         ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-        NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+        NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
         ∀ (W : World), WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧

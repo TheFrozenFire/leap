@@ -48,26 +48,29 @@ def FreeClean (idxs : List U32) : expr_ast.Node → Prop
   | .Free i => i ∉ idxs
   | _ => True
 
-/-- A set of handles each either skipped, its free locals all below `first`, or a node that is not
-one of `idxs` with its children in the set. -/
-def IndepClosed (N : Nat → Option expr_ast.Node) (M : Nat → Option scope_backend.Meta) (first : U32)
-    (idxs : List U32) (F : U32 → Prop) : Prop :=
-  ∀ x, F x → (∃ m, M x.val = some m ∧ m.free.val ≤ first.val) ∨
-    ∃ n, N x.val = some n ∧ FreeClean idxs n ∧ ∀ c ∈ nodeChildren n, F c
+/-- A handle the walk skips: `Storage::free_at` bounds its free locals by `first`. -/
+def FreeAtMost (s : scope_backend.Storage) (first x : U32) : Prop :=
+  ∃ i, scope_backend.Storage.free_at s x = ok i ∧ i.val ≤ first.val
+
+/-- A set of handles each either skipped (`B`) or a node that is not one of `idxs` with its children in
+the set. -/
+def IndepClosed (N : Nat → Option expr_ast.Node) (B : U32 → Prop) (idxs : List U32) (F : U32 → Prop) :
+    Prop :=
+  ∀ x, F x → B x ∨ ∃ n, N x.val = some n ∧ FreeClean idxs n ∧ ∀ c ∈ nodeChildren n, F c
 
 theorem indepClosed_no_free {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hok : TermStoreOK L s) {first : U32} {idxs : List U32} {F : U32 → Prop}
-    (hF : IndepClosed (termCell s) (arenaCell s.meta) first idxs F) (hmin : ∀ i ∈ idxs, first.val ≤ i.val) :
+    (hF : IndepClosed (termCell s) (FreeAtMost s first) idxs F) (hmin : ∀ i ∈ idxs, first.val ≤ i.val) :
     ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell s) x raw → F x → ∀ i ∈ idxs, ¬ FreeIn i raw := by
   sorry
 
 /-- The walk's invariant: every seen node is clean, and its children are seen, still to visit, or
-skipped for lying below `first`. -/
-def IndepWalkOK (N : Nat → Option expr_ast.Node) (M : Nat → Option scope_backend.Meta) (first : U32)
-    (idxs : List U32) (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+skipped (`B`). -/
+def IndepWalkOK (N : Nat → Option expr_ast.Node) (B : U32 → Prop) (idxs : List U32)
+    (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
     (todo : List U32) : Prop :=
   ∀ x, SetMem seen x → ∃ n, N x.val = some n ∧ FreeClean idxs n ∧ ∀ c ∈ nodeChildren n,
-    SetMem seen c ∨ c ∈ todo ∨ ∃ m, M c.val = some m ∧ m.free.val ≤ first.val
+    SetMem seen c ∨ c ∈ todo ∨ B c
 
 private theorem vec_pop_spec' {v v' : alloc.vec.Vec U32} {o : Option U32}
     (h : alloc.vec.Vec.pop alloc.alloc.Global v = ok (o, v')) :
@@ -85,10 +88,10 @@ private theorem independent_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms) (e : U32) (indices : alloc.vec.Vec U32) (first : U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
       inductive.independent_loop todo t e indices first seen = ok r → r = Sum.inl () →
-      TermStoreWF t.scope → InMemoryArenaWF t.scope.meta →
-      IndepWalkOK (termCell t.scope) (arenaCell t.scope.meta) first indices.val seen todo.val →
+      TermStoreWF t.scope →
+      IndepWalkOK (termCell t.scope) (FreeAtMost t.scope first) indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val F := by
+        IndepClosed (termCell t.scope) (FreeAtMost t.scope first) indices.val F := by
   sorry
 
 open Classical in

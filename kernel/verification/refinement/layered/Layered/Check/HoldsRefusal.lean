@@ -122,7 +122,6 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
   change built = { v with en := { v.en with t := built.en.t } } at same
   have enEq : built.en = { v.en with t := built.en.t } := congrArg native.Verifier.en same
   have nodes : NodeOverlayOK v.en := fun k x h => by simp [state.noNodes] at h
-  have metas : MetaOverlayOK v.en := fun k x h => by simp [state.noMeta] at h
   obtain ⟨inv, -⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known
     nodes metas ext.1 ext.2.1 ext.nodesExt ext.levelsExt (fun k x h => by simp [state.noMeta] at h)
   rw [← enEq] at inv

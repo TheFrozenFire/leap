@@ -2729,7 +2729,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-      NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+      NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
       inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
@@ -2863,7 +2863,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-      NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+      NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
       inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
