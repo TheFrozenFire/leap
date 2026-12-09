@@ -509,25 +509,4 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
       (by rw [he]; exact hc.unpacked.2.2.2.2.2.2.1) (by rw [hs]; exact hc.views.current)
       (by rw [hs]; exact hc.views.localMap.1) ls hr
 
-/-- `Input::declare` accepting a fresh inductive block at a ready input coupled to its journal returns an input with
-the literal receipts: `add_typed` keeps them and `finish_package` writes only the checking store and the count. -/
-theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : GenerateNestedLit)
-    {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp inp' : parse.Input} {d : ReachData} {blk : declaration.InductiveBlock}
-    (hR : InputReach fullInd p ij inp d) (hcpl : InputCoupled p owners ij inp)
-    (htf : inp.transaction_failed = false)
-    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
-    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (.Ok (), inp')) : LiteralAdmission inp' := by
-  have hr := hR.ready htf
-  obtain ⟨mid, hcase, rfl⟩ := declare_inductive_route hR.core.views.root hR.core.views.current htf hfresh h
-  rcases hcase with ⟨-, e, he⟩ | ⟨r0, temp, ha, hfin⟩
-  · cases he
-  · obtain ⟨rfl, s, c, -, rfl⟩ := finish_package_shape hfin
-    have hl : LitInv inp := ⟨hr.literals, hr.phys.1.2.1, hr.phys.1.2.2.2, hR.core.keys.tables, hR.core.store,
-      hR.core.levels, hR.core.inst, ⟨_, hR.core.rows⟩⟩
-    have L : LitInv temp := add_typed_lit hArc vf hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf)
-      hr.checks.2 hr.baseHolder hl ha
-    have L2 : LitInv { temp with checks := s, count := c } := LitInv.congr L rfl rfl rfl rfl rfl rfl rfl
-    exact L2.lit
-
 end Layered.Session

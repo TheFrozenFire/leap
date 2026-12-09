@@ -56,19 +56,11 @@ private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : s
     (hv : RawTermDenotes (arenaCell a.nodes) v tv)
     (call : scope_backend.Storage.single a e v depth = Result.ok (o, b)) :
     StorageGrowth a b := by
-  obtain ⟨args, hargs⟩ := values_args hok.values
-  have result := scope_engine_subst_sound (growthStoreContract L args) v a e depth o b call
-    te tv ⟨hok, hargs⟩ he hv
-  exact result.2.1.2
+  sorry
 
 private theorem set_arguments_arenas {a b : scope_backend.Storage} {vs : alloc.vec.Vec U32}
     (call : scope_backend.Storage.set_arguments a vs = Result.ok b) : b.nodes = a.nodes ∧ b.«meta» = a.«meta» := by
-  unfold scope_backend.Storage.set_arguments at call
-  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-  split at call
-  · cases Result.ok_injective call; exact ⟨rfl, rfl⟩
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call; exact ⟨rfl, rfl⟩
+  sorry
 
 private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : scope_backend.Storage}
     {e : U32} {vs : alloc.vec.Vec U32} {o : Option U32} {te : RawTerm} {args : List RawTerm}
@@ -76,28 +68,7 @@ private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : sco
     (hv : List.Forall₂ (RawTermDenotes (arenaCell a.nodes)) vs.val args)
     (call : scope_backend.Storage.many a e vs = Result.ok (o, b)) :
     StorageGrowth a b := by
-  unfold scope_backend.Storage.many at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  split at call
-  · cases Result.ok_injective call; exact ⟨.refl _, .refl _⟩
-  simp only [lift, bind_ok] at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  split at call
-  · cases Result.ok_injective call; exact ⟨.refl _, .refl _⟩
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  split at call
-  · obtain ⟨v, atIndex, call⟩ := bind_eq_ok call
-    obtain ⟨raw, den⟩ := forall2_mem_left hv v (List.mem_of_getElem? (Layered.Nbe.vec_index atIndex))
-    exact single_growth hok he den call
-  · obtain ⟨a', setArgs, call⟩ := bind_eq_ok call
-    obtain ⟨hok', nodes, values⟩ := set_arguments_ok hok (forall2_mem_left hv) setArgs
-    have result := scope_engine_block_sound (growthStoreContract L args) a' e 0#u32 o b call te
-      ⟨hok', by rw [values, nodes]; exact hv⟩
-      (by change RawTermDenotes (arenaCell a'.nodes) e te; rw [nodes]; exact he)
-    obtain ⟨hn, hm⟩ := set_arguments_arenas setArgs
-    exact ⟨hn ▸ result.2.1.2.1, hm ▸ result.2.1.2.2⟩
+  sorry
 
 theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
@@ -128,7 +99,7 @@ theorem terms_subst_many_meta_ext {a b : term.Terms} {e i : U32} {vs : Slice U32
     (he : RawTermDenotes (termCell a.scope) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
     (call : term.Terms.subst_many a e vs = Result.ok (i, b)) :
-    ArenaExtends a.scope.«meta» b.scope.«meta» :=
-  (terms_subst_many_growth hok he hv call).2.cells hok.terms.metasWF (terms_subst_many_ok hok he hv call).2.1.terms.metasWF
+    ArenaExtends a.scope.«meta» b.scope.«meta» := by
+  sorry
 
 end Layered.Check

@@ -1,4 +1,3 @@
-import Layered.Session.BlockEntry
 import Layered.Check.DeclareFrames
 import Layered.Session.InstallFrames
 import Layered.Session.Install
@@ -367,7 +366,7 @@ theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} 
     (hb : SameBody a b) : InputCore b rows k :=
   hc.congr hb.env hb.t hb.views hb.root hb.fingerprints
 
-/-- The frame conjuncts of `BlockCalls` that hold on every outcome. -/
+/-- The frame conjuncts of a returned block call that hold on every outcome. -/
 structure ReturnFrame (inp inp' : parse.Input) (frames : List SavedFrame) : Prop where
   terms : TermsPrefix inp.t inp'.t
   names : NamesPrefix inp.env inp'.env

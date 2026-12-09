@@ -60,7 +60,7 @@ private theorem byte_list_loop (bytes : ByteArray) (i : Nat) (acc : List UInt8) 
 termination_by bytes.size - i
 
 theorem byteArray_toList (bytes : ByteArray) : bytes.toList = bytes.data.toList := by
-  simpa [ByteArray.toList] using byte_list_loop bytes 0 []
+  simpa [ByteArray.toList] using byte_list_loop bytes 0 ([] : List _)
 
 theorem utf8EncodeChar_ascii {c : Char} (h : c.toNat < 128) : String.utf8EncodeChar c = [UInt8.ofNat c.toNat] := by
   simp [String.utf8EncodeChar, show c.toNat ≤ 127 by omega]
