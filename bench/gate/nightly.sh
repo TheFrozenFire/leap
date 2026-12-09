@@ -143,10 +143,10 @@ else:
 print(f"{s} {d:.5f}")
 PY
 )
-jq -nc --argjson started "$started" --argjson ended "$ended" --arg revision "$sha" \
+jq -nc --argjson started "$started" --argjson ended "$ended" --arg revision "$sha" --arg branch "$(basename "$out" | cut -d- -f1)" \
   --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" --argjson failures "$(jq '.failures | length' "$out/verdict.json")" \
   --argjson vmSeconds "$seconds" --argjson dollars "$dollars" \
-  '{started: $started, ended: $ended, revision: $revision, pass: $pass, failures: $failures,
+  '{started: $started, ended: $ended, branch: $branch, revision: $revision, pass: $pass, failures: $failures,
     vmSeconds: $vmSeconds, dollars: $dollars}' >> "$R/nightlies.jsonl"
 cat "$out/verdict.txt"
 exit "$status"
