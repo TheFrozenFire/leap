@@ -1649,7 +1649,7 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     use std::os::unix::fs::FileExt;
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
     // Only pack when building enough modules that lane forking amortizes the pack (skip native.sh, lakefile, 1-2 file builds).
-    if running_program() || BUILD_MODULES.with(|b| b.borrow().len() < 16) { return false; }
+    if !is_multi_module_build() { return false; }
     let toolchain = toolchain_set();
     let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
@@ -2343,6 +2343,9 @@ impl<C: Core> Meta<C> {
         if !core {
             return go(self);
         }
+        if !crate::instr::enabled() {
+            return go(self);
+        }
         let t = crate::instr::count();
         self.rt.host.core_depth += 1;
         let r = go(self);
@@ -2873,6 +2876,8 @@ thread_local! {
     /// How many images and mapped build regions this lane's process inherited from its zygote ([`note_inherited_images`]):
     /// a declaration in one of them is the zygote's object at the same address.
     static INHERITED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// Number of entries in `rt.externs_reached` inherited from the zygote at fork time (`externs_reached` is append-only).
+    static INHERITED_EXTERNS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
 /// The ranges of the first `images` images' IR and the first `regions` mapped build regions, sorted: where an inherited
@@ -2936,6 +2941,9 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_entries_pages(&meta.rt.host.im);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
+    if let Some(range) = env::zygote_pack_used_range() {
+        range.release_pages();
+    }
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
@@ -2993,6 +3001,28 @@ pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Lea
 pub fn note_inherited_images() {
     let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
     INHERITED.set((meta.rt.host.im.modules().len(), meta.rt.host.exts.mapped_build_regions().len()));
+    if INHERITED_EXTERNS.get() == usize::MAX - 1 {
+        INHERITED_EXTERNS.set(usize::MAX);
+    } else {
+        INHERITED_EXTERNS.set(meta.rt.externs_reached.len());
+    }
+}
+
+/// Number of unverified externs currently recorded in the meta runtime.
+pub fn externs_reached_len() -> usize {
+    Meta::<crate::meta::Meta>::enter_alone().map_or(0, |meta| meta.rt.externs_reached.len())
+}
+
+/// Force the next forked lane to rewrite its `externs.json`.
+pub fn mark_externs_stale() {
+    INHERITED_EXTERNS.set(usize::MAX - 1);
+}
+
+/// Whether no new externs have been added to `rt.externs_reached` since this lane forked from its zygote.
+pub fn externs_unchanged_since_fork<C: Core>() -> bool {
+    let inherited = INHERITED_EXTERNS.get();
+    if inherited == usize::MAX { return false; }
+    Meta::<C>::enter_alone().is_some_and(|meta| meta.rt.externs_reached.len() == inherited)
 }
 
 /// Load the process-independent learned function set `(encoded_name, computed)` persisted for `key`
@@ -3291,6 +3321,17 @@ const NO_LAKE_SETTINGS: &str = r#"{"settings":[],"package":null}"#;
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`). Its options are the frontend's over Lake's `settings`, when it has
 /// them (`options::prepare_import`).
+/// Pre-warm Lake's `file_setup` options in the build zygote for the most common module `settings` JSON
+/// so forked lanes hit the `prepare_import` fast path and retain zygote-warmed `dependency_states`.
+pub fn warm_import_settings<C: Core>(e: &mut Elab<C>, settings: Option<&str>) {
+    let settings = settings.unwrap_or(NO_LAKE_SETTINGS);
+    let Some(mut meta) = Meta::enter(e) else { return };
+    if !file_build() { return; }
+    if let Err(Trap(t)) = options::prepare_import(&mut meta.rt, settings) {
+        eprintln!("warming import settings: {t}");
+    }
+}
+
 pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
     let module = e.module;
     e.deprecated_syntax = None;
@@ -3731,6 +3772,16 @@ pub(crate) fn install_module_entries<C: Core>(
             }
             content = *h.finalize().as_bytes();
         }
+        // In a multi-module build zygote, pack immutable `Section::Entries` directly into the single shared
+        // `ZygotePack` VMA and index it once so forked lanes inherit it without per-lane open/mmap/index churn.
+        if !meta.rt.host.exts.in_lane_mode()
+            && is_multi_module_build()
+            && entries_immutable != Some(false)
+            && let Some(region) = env::zygote_pack_append(&artifact.file, offset, len, &entries_hash)
+        {
+            env::install_module_entries(&mut meta.rt, module, region, content, true, pending_cold, has_cold_split, pending_ir);
+            return Ok(());
+        }
         let pending_entries = env::PendingModuleEntries {
             path: artifact.path.clone(),
             offset,
@@ -4050,6 +4101,11 @@ pub fn set_running_program() {
 }
 
 /// Whether this process runs a program (`--run-main`): its Lean code runs outside any native frame.
+/// Whether this process is running a multi-module build large enough to amortize packed read-only VMA arenas.
+pub(crate) fn is_multi_module_build() -> bool {
+    !running_program() && BUILD_MODULES.with(|b| b.borrow().len() >= 16)
+}
+
 pub(super) fn running_program() -> bool {
     RUNNING_PROGRAM.get()
 }
@@ -4895,11 +4951,15 @@ impl<C: Core> Elab<C> {
         };
         let mut kept_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
         let result = (|| {
-            let (start, started) = (crate::instr::count(), std::time::Instant::now());
+            let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
+            let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             let converted = info::convert(&mut meta.rt, &trees, &holes);
-            let (converted_at, converted_time) = (crate::instr::count(), std::time::Instant::now());
-            meta.rt.host.linter_instructions[0] += converted_at - start;
-            meta.rt.host.linter_time[0] += converted_time - started;
+            let converted_timing = timing.map(|(start, started)| {
+                let (at, now) = (crate::instr::count(), std::time::Instant::now());
+                meta.rt.host.linter_instructions[0] += at - start;
+                meta.rt.host.linter_time[0] += now - started;
+                (at, now)
+            });
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
@@ -4909,8 +4969,10 @@ impl<C: Core> Elab<C> {
             let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command(stx.clone(), |rt, spec| lean_rt::calls::run_frontend_linters(rt, spec, stx, array, lean_rt::typed::Erased));
             meta.rt.elab().end_lint_realized(outer);
-            meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
-            meta.rt.host.linter_time[1] += converted_time.elapsed();
+            if let Some((converted_at, converted_time)) = converted_timing {
+                meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
+                meta.rt.host.linter_time[1] += converted_time.elapsed();
+            }
             r
         })();
         drop(meta);

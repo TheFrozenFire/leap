@@ -58,7 +58,7 @@ struct Pending<T> {
 }
 
 /// A lazy subtree: the first `len` entries of `pending` inserted into `base`.
-struct LazyTrie<V: LazyValue> {
+pub(super) struct LazyTrie<V: LazyValue> {
     base: Option<Ref<'static, DiscrTrie<V::Lean>>>,
     pending: RefCell<Rc<RefCell<Pending<V::Lean>>>>,
     len: Cell<usize>,
@@ -164,7 +164,35 @@ pub(super) fn defer<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, child: Option<Obj<
     Ok(unsafe { made.stand_in() }.to_owned())
 }
 
-fn checking<C: Core>(rt: &mut Rt<H<C>>) -> bool {
+/// Fast-path append into an already-open `LazyTrie` during an import fold (`!checking`),
+/// avoiding any `PersistentHashMap` / `PhmNode` / `PhmEntry` mutation along the root path.
+pub(super) fn append_open<V: LazyValue>(l: Lazy<'_, V>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>) {
+    let t = l.get();
+    debug_assert!(t.open.get());
+    let entry = (keys.to_owned().persist(), value.to_owned().persist());
+    let len = t.len.get();
+    {
+        let rc = t.pending.borrow();
+        let mut p = rc.borrow_mut();
+        if p.entries.len() == len {
+            p.entries.push(entry);
+            t.len.set(len + 1);
+            return;
+        }
+    }
+    let pending = continued(&t.pending.borrow(), len);
+    pending.borrow_mut().entries.push(entry);
+    *t.pending.borrow_mut() = pending;
+    t.len.set(len + 1);
+}
+
+#[inline]
+pub(super) fn is_open<V: LazyValue>(child: Ref<DiscrTrie<V::Lean>>) -> Option<Lazy<'_, V>> {
+    let l = child.external::<LazyTrie<V>>()?;
+    l.get().open.get().then_some(l)
+}
+
+pub(super) fn checking<C: Core>(rt: &mut Rt<H<C>>) -> bool {
     *rt.host.exts.lazy_tries.check.get_or_insert_with(|| std::env::var("LEAP_SIMP_VIEW").is_ok_and(|v| v == "check"))
 }
 
