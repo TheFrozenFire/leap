@@ -86,6 +86,7 @@ PROOF_DEVICES = {
     "std.sync.once_lock.OnceLock.new", "std.sync.once_lock.OnceLock.get_or_init",
     "std.sync.once_lock.OnceLock.get_mut", "std.sync.once_lock.OnceLock.take",
     "std.sync.poison.mutex.Mutex.new", "std.sync.poison.mutex.Mutex.lock", "alloc.string.String.capacity",
+    "core.mem.size_of_val",
 }
 # Rows proved equal to a direct row: the row, the direct row it rests on, and the equation.
 SPECIFIED = {

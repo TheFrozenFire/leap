@@ -203,7 +203,7 @@ fun	core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsi
 fun	Usize.Insts.CoreIterTraitsAccumSumUsize.sum	D	linked-model-def	1	1	1	models/KernelModel/Std.lean	Kernel.Usize.Insts.CoreIterTraitsAccumSumUsize	Kernel.Usize.Insts.CoreIterTraitsAccumSumUsize	1	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.2725800742._hygCtx._hyg.2,String.Internal.append,System.Platform.getNumBits
 fun	core.marker.PhantomData.Insts.CoreCloneClone.clone	D	linked-model-def	1	1	1	models/KernelModel/StdExtra.lean	Kernel.nbe.env_index.IdIndex.Insts.CoreCloneClone.clone	Kernel.nbe.env_index.IdIndex.Insts.CoreCloneClone.clone	1	axiom-free
 fun	core.mem.size_of	H	host-abi-capacity	1	1	1	models/KernelModel/Std.lean	smallvec.SmallVec.with_capacity	smallvec.SmallVec.with_capacity	22	-
-fun	core.mem.size_of_val	H	host-abi-capacity	1	1	1	generated/Kernel/FunsExternal.lean	Kernel.snapshot.pages.decoded_bytes	Kernel.snapshot.pages.decoded_bytes	2	-
+fun	core.mem.size_of_val	D	linked-model-def	1	1	1	generated/Kernel/FunsExternal.lean	Kernel.snapshot.pages.decoded_bytes	Kernel.snapshot.pages.decoded_bytes	2	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.2725800742._hygCtx._hyg.2,String.Internal.append,System.Platform.getNumBits
 fun	core.mem.take	D	linked-model-def	1	1	1	models/KernelModel/Std.lean	Kernel.native.authorized.mutual	Kernel.native.authorized.mutual	27	axiom-free
 fun	core.mem.drop	D	linked-model-def	1	1	1	models/KernelModel/StdExtra.lean	Kernel.parse.Input.release_batch	Kernel.parse.Input.release_batch	6	axiom-free
 fun	core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt	H	host-fmt-diagnostic	1	1	1	generated/Kernel/FunsExternal.lean	Kernel.core.num.error.TryFromIntError.Insts.CoreFmtDebug	Kernel.core.num.error.TryFromIntError.Insts.CoreFmtDebug	1	-
