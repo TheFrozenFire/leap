@@ -196,4 +196,213 @@ theorem recTarget_aux (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayout
     (hsort₁.trans (hsort.trans hsort₂.symm))
     (hl₁.trans (hls.trans hl₂.symm)) (hpp₁.trans (hps.trans hpp₂.symm))
 
+/-! ### 4. A child edge of an ordinary group leaves the group -/
+
+section NoChild
+
+theorem sizeOf_le_apps_zr (f : OpenTerm) : ∀ (xs : List OpenTerm), sizeOf f ≤ sizeOf (f.apps xs)
+  | [] => Nat.le_refl _
+  | x :: xs => by
+    have h1 := sizeOf_le_apps_zr (.app f x) xs
+    have h2 : sizeOf f < sizeOf (OpenTermH.app f x) := by simp only [OpenTermH.app.sizeOf_spec]; omega
+    change sizeOf f ≤ sizeOf ((OpenTermH.app f x).apps xs)
+    omega
+
+theorem sizeOf_lt_apps_zr (f : OpenTerm) {xs : List OpenTerm}
+    {x : OpenTerm} (hx : x ∈ xs) : sizeOf x < sizeOf (f.apps xs) := by
+  induction xs generalizing f with
+  | nil => cases hx
+  | cons y ys ih =>
+    rcases List.mem_cons.mp hx with rfl | hy
+    · have h1 := sizeOf_le_apps_zr (.app f x) ys
+      have h2 : sizeOf x < sizeOf (OpenTermH.app f x) := by simp only [OpenTermH.app.sizeOf_spec]; omega
+      change sizeOf x < sizeOf ((OpenTermH.app f x).apps ys)
+      omega
+    · exact ih (.app f y) hy
+
+theorem OpenTermH.spine_apps_gen {Hd : Type} :
+    ∀ (xs : List (OpenTermH Hd)) (f : OpenTermH Hd), (f.apps xs).spine = (f.spine.1, f.spine.2 ++ xs)
+  | [], f => by simp [OpenTermH.apps]
+  | x :: xs, f => by
+    change ((OpenTermH.app f x).apps xs).spine = _
+    rw [OpenTermH.spine_apps_gen xs]
+    simp [OpenTermH.spine]
+
+/-- A spine argument is smaller than its term. -/
+theorem sizeOf_lt_of_mem_spine (e : OpenTerm) {x : OpenTerm} (hx : x ∈ e.spine.2) :
+    sizeOf x < sizeOf e := by
+  have h := sizeOf_lt_apps_zr e.spine.1 hx
+  rwa [← OpenTermH.apps_spine e] at h
+
+/-- `t` occurs in `e` as a subterm satisfying `Q`. -/
+inductive HasSub (Q : OpenTerm → Prop) : OpenTerm → Prop
+  | here {e} : Q e → HasSub Q e
+  | appL {f a} : HasSub Q f → HasSub Q (.app f a)
+  | appR {f a} : HasSub Q a → HasSub Q (.app f a)
+  | lamL {t b} : HasSub Q t → HasSub Q (.lam t b)
+  | lamR {t b} : HasSub Q b → HasSub Q (.lam t b)
+  | piL {t b} : HasSub Q t → HasSub Q (.pi t b)
+  | piR {t b} : HasSub Q b → HasSub Q (.pi t b)
+  | letT {t v b} : HasSub Q t → HasSub Q (.letE t v b)
+  | letV {t v b} : HasSub Q v → HasSub Q (.letE t v b)
+  | letB {t v b} : HasSub Q b → HasSub Q (.letE t v b)
+  | proj {o i s} : HasSub Q s → HasSub Q (.proj o i s)
+
+theorem HasSub.apps_fn {Q : OpenTerm → Prop} :
+    ∀ (xs : List OpenTerm) {f : OpenTerm}, HasSub Q f → HasSub Q (f.apps xs)
+  | [], _, h => h
+  | _ :: xs, _, h => HasSub.apps_fn xs (.appL h)
+
+theorem HasSub.apps_arg {Q : OpenTerm → Prop} :
+    ∀ (xs : List OpenTerm) (f : OpenTerm) {x : OpenTerm}, x ∈ xs → HasSub Q x → HasSub Q (f.apps xs)
+  | [], _, _, hx, _ => by cases hx
+  | y :: ys, f, x, hx, h => by
+    rcases List.mem_cons.mp hx with rfl | hy
+    · exact HasSub.apps_fn ys (.appR h)
+    · exact HasSub.apps_arg ys (.app f y) hy h
+
+/-- A `Q`-subterm whose arguments all are larger than `q` is larger than `q`. -/
+theorem HasSub.size_lt {Q : OpenTerm → Prop} {q : OpenTerm}
+    (hQ : ∀ t, Q t → sizeOf q < sizeOf t) : ∀ {e : OpenTerm}, HasSub Q e → sizeOf q < sizeOf e := by
+  intro e h
+  induction h with
+  | here h => exact hQ _ h
+  | appL _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.app.sizeOf_spec]; omega)
+  | appR _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.app.sizeOf_spec]; omega)
+  | lamL _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.lam.sizeOf_spec]; omega)
+  | lamR _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.lam.sizeOf_spec]; omega)
+  | piL _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.pi.sizeOf_spec]; omega)
+  | piR _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.pi.sizeOf_spec]; omega)
+  | letT _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.letE.sizeOf_spec]; omega)
+  | letV _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.letE.sizeOf_spec]; omega)
+  | letB _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.letE.sizeOf_spec]; omega)
+  | proj _ ih => exact Nat.lt_trans ih (by simp only [OpenTermH.proj.sizeOf_spec]; omega)
+
+/-- A private head at the end of a canonical walk was already in the walked term. -/
+theorem canonWalk_mentionsHd_back {rows₀ : List Row} {unary binary : List Name} {x z : OpenTerm}
+    {bs : List OpenBinderT} (k : Nat) (hw : CanonWalk rows₀ unary binary x bs z)
+    (hz : z.MentionsHd (.priv k)) : x.MentionsHd (.priv k) := by
+  induction hw with
+  | done => exact hz
+  | expose hexp _ ih =>
+    rename_i x y _ _
+    have hy := ih hz
+    rcases hexp with ⟨A, b, v, rest, hsp, rfl⟩ | ⟨A, v, b, rest, hsp, rfl⟩ |
+        ⟨n, us, rest, r, v, hdef, hsp, _, _, _, _, _, _, rfl⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · rcases OpenTermH.mentionsHd_substOne h1 with h2 | h2
+        · exact Or.inl (Or.inr h2)
+        · exact Or.inr ⟨v, by simp, h2⟩
+      · exact Or.inr ⟨y, by simp [hy], h1⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · rcases OpenTermH.mentionsHd_substOne h1 with h2 | h2
+        · exact Or.inl (Or.inr (Or.inr h2))
+        · exact Or.inl (Or.inr (Or.inl h2))
+      · exact Or.inr ⟨y, hy, h1⟩
+    · apply OpenTermH.mentionsHd_of_spine
+      rw [hsp]
+      rcases OpenTermH.mentionsHd_apps _ _ hy with h1 | ⟨y, hy, h1⟩
+      · exact absurd (OpenTermH.mentionsHd_substLevels h1) (Term.toOpen_not_mentions_priv k v)
+      · exact Or.inr ⟨y, hy, h1⟩
+  | peel _ _ ih =>
+    rcases OpenTermH.mentionsHd_substOne (ih hz) with h1 | h1
+    · exact Or.inr h1
+    · exact h1.elim
+
+/-- The replacement of entry `k` at the root of a term. -/
+def IsHitAt (ps : List OpenTerm) (occ : Name) (t : OpenTerm) : Prop :=
+  ∃ ls rest, t.spine = (.const (.name occ) ls, ps ++ rest)
+
+/-- A private head in a partially replaced term comes from a replaced occurrence or was there. -/
+theorem partialRepl_priv_source {Pb : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
+    (k : Fin reg.length) {s b : OpenTerm} (h : PartialRepl Pb lsB reg s b)
+    (hm : b.MentionsHd (.priv k.val)) :
+    s.MentionsHd (.priv k.val) ∨
+      HasSub (IsHitAt (reg[k].key.abstractedParams.map (dexprOpenAt Pb)) reg[k].key.containerOcc) s := by
+  match h with
+  | @PartialRepl.hit _ _ _ a rest_s rest_b hrest =>
+    let sTerm := (OpenTermH.const (.name reg[a].key.containerOcc) (reg[a].key.rawLevels.map ULevel.ofRaw)).apps
+      (reg[a].key.abstractedParams.map (dexprOpenAt Pb) ++ rest_s)
+    have hgo : ∀ {rs rb : List OpenTerm}, List.Forall₂ (PartialRepl Pb lsB reg) rs rb →
+        (∀ x ∈ rs, x ∈ rest_s) →
+        (∀ x ∈ rs, sizeOf x < sizeOf sTerm) →
+        ∀ y ∈ rb, y.MentionsHd (.priv k.val) →
+          ∃ x ∈ rest_s, x.MentionsHd (.priv k.val) ∨
+            HasSub (IsHitAt (reg[k].key.abstractedParams.map (dexprOpenAt Pb)) reg[k].key.containerOcc) x := by
+      intro rs rb hfa
+      induction hfa with
+      | nil => intro _ _ y hy; cases hy
+      | @cons x y xs ys hr _ ih =>
+        intro hsub hsz y' hy' hm'
+        rcases List.mem_cons.mp hy' with rfl | hy''
+        · have hlt := hsz x (List.mem_cons_self ..)
+          exact ⟨x, hsub x (List.mem_cons_self ..), partialRepl_priv_source k hr hm'⟩
+        · exact ih (fun z hz => hsub z (List.mem_cons_of_mem _ hz))
+            (fun z hz => hsz z (List.mem_cons_of_mem _ hz)) y' hy'' hm'
+    rcases OpenTermH.mentionsHd_apps _ _ hm with h1 | ⟨y, hy, h1⟩
+    · have hak : a = k := Fin.ext (by simpa [OpenTermH.MentionsHd] using h1)
+      subst hak
+      refine Or.inr (.here ⟨reg[a].key.rawLevels.map ULevel.ofRaw, rest_s, ?_⟩)
+      rw [OpenTermH.spine_apps_gen]
+      simp [OpenTermH.spine]
+    · rcases List.mem_append.mp hy with hv | hr
+      · exfalso
+        simp only [OpenTermH.vars, List.mem_map] at hv
+        obtain ⟨_, _, rfl⟩ := hv
+        exact h1
+      · obtain ⟨x, hx, hx'⟩ := hgo hrest (fun x hx => hx)
+          (fun x hx => sizeOf_lt_apps_zr _ (List.mem_append_right _ hx)) y hr h1
+        rcases hx' with hx' | hx'
+        · exact Or.inl (OpenTermH.mentionsHd_apps_of _ _ (Or.inr ⟨x, List.mem_append_right _ hx, hx'⟩))
+        · exact Or.inr (HasSub.apps_arg _ _ (List.mem_append_right _ hx) hx')
+  | .bound | .free | .sort | .const | .natLit | .strLit => exact Or.inl hm
+  | .app hf ha =>
+    rcases hm with hm | hm
+    · rcases partialRepl_priv_source k hf hm with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr (.appL h)
+    · rcases partialRepl_priv_source k ha hm with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr (.appR h)
+  | .lam ht hb =>
+    rcases hm with hm | hm
+    · rcases partialRepl_priv_source k ht hm with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr (.lamL h)
+    · rcases partialRepl_priv_source k hb hm with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr (.lamR h)
+  | .pi ht hb =>
+    rcases hm with hm | hm
+    · rcases partialRepl_priv_source k ht hm with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr (.piL h)
+    · rcases partialRepl_priv_source k hb hm with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr (.piR h)
+  | .letE ht hv hb =>
+    rcases hm with hm | hm | hm
+    · rcases partialRepl_priv_source k ht hm with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr (.letT h)
+    · rcases partialRepl_priv_source k hv hm with h | h
+      · exact Or.inl (Or.inr (Or.inl h))
+      · exact Or.inr (.letV h)
+    · rcases partialRepl_priv_source k hb hm with h | h
+      · exact Or.inl (Or.inr (Or.inr h))
+      · exact Or.inr (.letB h)
+  | .proj hs =>
+    rcases hm with hm | hm
+    · exact Or.inl (Or.inl hm)
+    · rcases partialRepl_priv_source k hs hm with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr (.proj h)
+termination_by sizeOf s
+
+end NoChild
+
 end Model
