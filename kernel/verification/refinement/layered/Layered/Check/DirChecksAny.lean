@@ -767,4 +767,98 @@ theorem write_packed_nodes_ext_count (hs : SinkFollows wi si abs) {inp : parse.I
       obtain ⟨e, he⟩ := write_packed_nodes_loop1_frame hs _ _ _ _ _ hs4
       cases he
 
+/-- `hashes_from_base_table`'s loop only overwrites hash slots. -/
+theorem hashes_from_base_table_loop_len {base_len : Usize} :
+    ∀ (iter : core.slice.iter.Iter U64) (hashes : alloc.vec.Vec U32) (seen_bits : alloc.vec.Vec U64)
+      (seen : Usize) (r : alloc.vec.Vec U32 × Usize),
+      snapshot.encode.hashes_from_base_table_loop iter base_len hashes seen_bits seen = Result.ok r →
+      r.1.val.length = hashes.val.length := by
+  partial_induct snapshot.encode.hashes_from_base_table_loop
+  intro f ih iter hashes seen_bits seen r h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some entry =>
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · simp only [lift, Std.bind_ok] at h
+      iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, bk⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, bk1⟩, hix, h⟩ := bind_eq_ok h
+      obtain ⟨-, hback⟩ := vec_index_mut_spec hix
+      rw [ih _ _ _ _ _ h, hback, List.length_set]
+    · exact ih _ _ _ _ _ h
+
+/-- `hashes_from_base_table` returns one hash per record of the extended table. -/
+theorem hashes_from_base_table_len {old : Slice U64} {base_len total : Usize} {v : alloc.vec.Vec U32}
+    (h : snapshot.encode.hashes_from_base_table old base_len total = Result.ok v) :
+    v.val.length = total.val := by
+  unfold snapshot.encode.hashes_from_base_table at h
+  obtain ⟨hashes, hh, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨h1, seen⟩, hl, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 total rfl
+    rw [hh, WP.spec_ok] at hsp
+    rw [hashes_from_base_table_loop_len _ _ _ _ _ hl, hsp.1, List.length_replicate]
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact absurd h (by simp)
+
+/-- `write_levels` extending a loaded base image: twelve bytes per level in all, and one hash per
+level. -/
+theorem write_levels_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.u.levels ≤ Usize.max) (hle : d.countOf LEVELS ≤ arenaLen inp.t.u.levels)
+    {out out' : flat.writer.Writer W} {v : alloc.vec.Vec U32} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_levels wi si out inp (some img) = Result.ok (.Ok v, out')) :
+    ∃ n done' cur', verified_arena.Arena.len inp.t.u.levels = Result.ok n ∧ WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.LEVELS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.LEVELS.val - 1)).length =
+        (secView done cur (flat.LEVELS.val - 1)).length + 12 * n.val ∧
+      v.val.length = n.val := by
+  unfold snapshot.encode.write_levels at h
+  obtain ⟨n, hn, hA⟩ := bind_eq_ok h
+  obtain ⟨st, hB, hC⟩ := bind_eq_ok hA
+  simp only [lift, Std.bind_ok] at hB
+  obtain ⟨s1, hs1, hD⟩ := bind_eq_ok hB
+  obtain ⟨⟨r, out1⟩, hput, hE⟩ := bind_eq_ok hD
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hE
+    simp only at hC
+    cases Result.ok_injective hC
+  | Ok u =>
+    simp only [lift, Std.bind_ok, alloc.sync.Arc.deref] at hE
+    obtain ⟨start, hstart, hF⟩ := bind_eq_ok hE
+    obtain ⟨tbl, -, hG⟩ := bind_eq_ok hF
+    obtain ⟨lh, hlh, hH⟩ := bind_eq_ok hG
+    cases Result.ok_injective hH
+    simp only at hC
+    obtain ⟨s2, hs2, hI⟩ := bind_eq_ok hC
+    rcases s2 with ⟨out2, lh2⟩ | p
+    · cases Result.ok_injective hI
+      cases u
+      have hslen := base_section_len hl (by rw [sec_LEVELS_val] <;> decide)
+        (by rw [sec_LEVELS_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_LEVELS_val] <;> decide)
+        (by rw [sec_LEVELS_val] <;> decide) hstart
+      rw [sec_LEVELS_val] at hslen hst0
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, hl2, ho2, hn2⟩ := write_levels_loop_count hs _ _ _ _ _ _ _ hx1 hs2
+      dsimp only at hn2
+      have hw : widths.getD (7 - 1) 0 = 12 := by decide
+      have hle' : d.countOf 7 ≤ arenaLen inp.t.u.levels := hle
+      refine ⟨n, d2, c2, hn, hx2, fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_, ?_⟩
+      · rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen, hw]; omega
+      · rw [hl2, hashes_from_base_table_len hlh]
+    · cases Result.ok_injective hI
+      obtain ⟨e, he⟩ := write_levels_loop_frame hs _ _ _ _ hs2
+      cases he
+
 end Layered.Check
