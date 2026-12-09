@@ -808,7 +808,19 @@ theorem readable_restored_of_marks {tr : Transcript} {ms : Nat → InputId → M
     (hhead : (g iid).marks = m :: rest) (htid : m.tokenId = tid)
     (hpost : ms (i + 1) iid = meaningOfInput m.inpC) :
     ms (i + 1) ev.input = ms j ev.input := by
-  sorry
+  subst hev
+  obtain ⟨j', -, hj', hmean⟩ := hmarks iid m (by rw [hhead]; exact List.mem_cons_self ..)
+  obtain ⟨⟨c, r⟩, hcp, hmatch⟩ := hroll
+  cases c with
+  | checkpoint iid' =>
+    cases r with
+    | Ok tid' =>
+      obtain ⟨rfl, rfl⟩ := hmatch
+      obtain rfl := huniq j j' iid' iid' tid' hcp (by rw [hj', htid])
+      change ms (i + 1) iid' = ms j iid'
+      rw [hpost, hmean]
+    | Err _ => exact hmatch.elim
+  | _ => first | exact hmatch.elim | (cases r <;> exact hmatch.elim)
 
 /-- Full trace simulation for any `ExecPinnedConcurrent b pref`: constructs the freeze-on-drop
 meaning sequence `ms := meaningAt (fun i => endState (pref.take i))` together with per-input
