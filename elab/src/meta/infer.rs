@@ -293,17 +293,14 @@ impl Meta {
         let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
         let mut ft = if let E::Const(c, us) = self.st.get(f) {
             if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
-                crate::units::unit(crate::units::Path::Infer);
                 cached
             } else if let Some(ci) = self.find(c) {
                 let raw_ty = ci.ty;
                 if ci.lparams.is_empty() {
-                    crate::units::unit(crate::units::Path::Infer);
                     raw_ty
                 } else {
                     let lv_list = self.st.lv.list_get(us);
                     if ci.lparams.len() == lv_list.len() {
-                        crate::units::unit(crate::units::Path::Infer);
                         ps.extend_from_slice(&ci.lparams);
                         usv.extend_from_slice(lv_list);
                         raw_ty
