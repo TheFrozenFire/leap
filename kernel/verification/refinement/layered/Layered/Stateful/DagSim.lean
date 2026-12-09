@@ -1,4 +1,5 @@
 import Layered.Stateful.Module
+import Layered.Stateful.StepSim
 import LeapRefinement.Statement.Theorem
 import LeapRefinement.Statement.ConsistencyBridge
 import LeapRefinement.Host.Concurrent
@@ -206,6 +207,75 @@ def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
     let next : U64 := ⟨BitVec.ofNat 64 (c.val + 1)⟩
     ans = some next ∧ c' = next
 
+/-- Host draw-contract bridge for paired artifact checkpoint draws (`beginModuleArtifactDraw` /
+`importModuleArtifactDraw`): two consecutive `DrawOwner` steps from `c` with `ctr ≤ c.val`
+supply the exact strict-ordering premise `hdraws` of `begin_module_artifact_sim`,
+`import_open_module_artifact_sim`, `import_hashed_artifact_sim`, `import_realizes`, and
+`import_module_artifact_sim`. -/
+theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {ctr : Nat}
+    (hctr : ctr ≤ c.val)
+    (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :
+    (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
+    (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val) := by
+  unfold DrawOwner at hd₁ hd₂
+  constructor
+  · intro o₁ ho₁
+    split at hd₁
+    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
+    · rcases hd₁ with ⟨hd₁Eq, _⟩
+      injection hd₁Eq with hEq
+      subst hEq
+      have hlt : c.val < U64.max := Nat.lt_of_le_of_ne c.hBounds.2 (by assumption)
+      have hmod : (c.val + 1) % 2 ^ 64 = c.val + 1 := Nat.mod_eq_of_lt (by unfold U64.max at hlt; omega)
+      show ctr < (BitVec.ofNat 64 (c.val + 1)).toNat
+      rw [BitVec.toNat_ofNat, hmod]
+      omega
+  · intro o₁ o₂ ho₁ ho₂
+    split at hd₁
+    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
+    · rcases hd₁ with ⟨hd₁Eq, rfl⟩
+      injection hd₁Eq with hEq₁
+      subst hEq₁
+      split at hd₂
+      · rcases hd₂ with ⟨rfl, _⟩; cases ho₂
+      · rcases hd₂ with ⟨hd₂Eq, _⟩
+        injection hd₂Eq with hEq₂
+        subst hEq₂
+        have hlt₂ : mid.val < U64.max := Nat.lt_of_le_of_ne mid.hBounds.2 (by assumption)
+        have hmod₂ : (mid.val + 1) % 2 ^ 64 = mid.val + 1 :=
+          Nat.mod_eq_of_lt (by unfold U64.max at hlt₂; omega)
+        show mid.val < (BitVec.ofNat 64 (mid.val + 1)).toNat
+        rw [BitVec.toNat_ofNat, hmod₂]
+        omega
+
+/-- Generated-core bridge for `checkpointCore` (`Host/Generated.lean:113-127, 858-859`): decomposes
+`(Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)` into `(flushCore inp).core q`
+producing `(flushRet, inp1)` and remaining cursor `q₁`, plus on `flushRet = .Ok ()` a recorded
+`.draw_parse_transaction_Input_checkpoint` reply `drawAns` at the head of `q₁` and
+`parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp')` (under
+`CursorContractsOK q`; the host's draw contract supplies `∀ o, drawAns = some o → ctr < o.val`).
+M6 artifact cores (`beginModuleArtifactCore` / `importModuleArtifactCore`, once generated in
+`Host/Generated.lean`) decompose analogously into `flushCore` + two recorded
+`.draw_parse_transaction_Input_checkpoint` replies (`draw₁`, `draw₂`) feeding
+`openModuleArtifactDraw`. -/
+theorem checkpointCore_to_checkpoint_after_flush {inp inp' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hrep : RepM inp k g ctr)
+    (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hcore : (Leap.Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)) :
+    ∃ flushRet inp1 q₁,
+      (Leap.Host.Generated.flushCore inp).core q = .ok ((flushRet, inp1), q₁) ∧
+      match flushRet with
+      | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
+      | .Ok () =>
+          ∃ a drawAns ticket q₂,
+            parse.transaction.CHECKPOINTS = .ok a ∧
+            q₁ = ⟨.draw_parse_transaction_Input_checkpoint, a, drawAns, ticket⟩ :: q₂ ∧
+            parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp') := by
+  sorry
+
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
@@ -355,20 +425,18 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
           (abiSlice imports hi) (abiSlice mask hm) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
   | ⟨.beginModuleArtifact iid arg, pre, ret, post, _⟩ =>
-      ∃ inp inp' rawArg rawRet nextOwner',
+      ∃ inp inp' rawArg draw₁ draw₂ midOwner nextOwner' rawRet,
         pre.inputs iid = some inp ∧
         arg.AtABI rawArg ∧
-        parse.artifact.Input.begin_module_artifact inp rawArg = .ok (rawRet, inp') ∧
+        DrawOwner pre.nextOwner draw₁ midOwner ∧
+        DrawOwner midOwner draw₂ nextOwner' ∧
+        beginModuleArtifactDraw draw₁ draw₂ inp rawArg = .ok (rawRet, inp') ∧
         match rawRet with
         | .Ok rawCp =>
             ret = .Ok pre.nextModToken ∧
-            pre.nextOwner.val < rawCp.publication.owner.val ∧
-            rawCp.publication.owner.val < rawCp.module.owner.val ∧
-            rawCp.module.owner.val ≤ nextOwner'.val ∧
             post = { (pre.updateInput iid inp').allocModToken rawCp with nextOwner := nextOwner' }
         | .Err e =>
             ret = .Err e ∧
-            pre.nextOwner.val ≤ nextOwner'.val ∧
             post = { pre.updateInput iid inp' with nextOwner := nextOwner' }
   | ⟨.commitModuleArtifact iid cp arg prov, pre, ret, post, _⟩ =>
       ∃ inp inp' rawCp rawArg rawRet,
@@ -388,12 +456,13 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         parse.artifact.Input.rollback_module_artifact inp rawCp = .ok (ret, inp') ∧
         post = (pre.updateInput iid inp').dropModToken cp
   | ⟨.importModuleArtifact iid arg bytes hash, pre, ret, post, _⟩ =>
-      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) rawRet nextOwner',
+      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) draw₁ draw₂ midOwner nextOwner' rawRet,
         pre.inputs iid = some inp ∧
         arg.AtABI rawArg ∧
-        parse.artifact.io.Input.import_module_artifact
+        DrawOwner pre.nextOwner draw₁ midOwner ∧
+        DrawOwner midOwner draw₂ nextOwner' ∧
+        importModuleArtifactDraw draw₁ draw₂
           inp rawArg (abiBytes bytes hb) (abiDigest hash) = .ok (rawRet, inp') ∧
-        pre.nextOwner.val ≤ nextOwner'.val ∧
         post = { pre.updateInput iid inp' with nextOwner := nextOwner' } ∧
         match rawRet with
         | .Ok p => ret = .Ok (provenanceOfRaw p)
@@ -838,10 +907,6 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
     (acceptedDagState F W ms importRen k i iid).saved.map (·.1) = cpStackAt tr i iid := by
   sorry
 
-/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
-def IsEqName (n : Model.Name) : Prop :=
-  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
-
 /-- `DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
 of `Eq` into `ds'` (`stateful-layer-m6.md` §4.1). -/
 def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
@@ -849,52 +914,6 @@ def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
   ((∃ s, Model.Decl.quotient s .type ∈ ds') →
     ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
       d₀ ∈ ds')
-
-/-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
-(`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
-def QuotEqName (es : List Model.Entry) : Prop :=
-  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
-
-/-- Exact M6 quotient equality invariant (`quotient.rs:47-50, 59, 245-248`, `views.rs:745-748`):
-every quotient row resolves its equality to `Eq` or a copy of `Eq` in a root input, and to
-exact `` `Eq `` in a non-root input. Committing writers, `writeBootstrap`, and `freeze` all have
-`isRoot = false`, so `` `Eq `` transports across `φ : Model.Renaming` via `φ.fixed `Eq`. -/
-def QuotEqNameM6 (k : Model.KM) : Prop :=
-  ∀ e ∈ k.entries, ∀ r ∈ e.rows, ∀ qk fam eqName,
-    r.kind = .quotient qk fam eqName → if k.isRoot then IsEqName eqName else eqName = `Eq
-
-theorem QuotEqNameM6.init (isRoot : Bool) : QuotEqNameM6 (Model.KM.init isRoot) := by
-  intro e he
-  cases he
-
-theorem QuotEqNameM6.toQuotEqName {k : Model.KM} (h : QuotEqNameM6 k) :
-    QuotEqName (Model.checkedPrefix k.toK.entries) := by
-  intro e he r hr qk fam eqName hkind
-  have he' : e ∈ k.toK.entries := (List.takeWhile_prefix _).sublist.subset he
-  obtain ⟨em, hem, rfl⟩ := List.mem_map.mp he'
-  have hq := h em hem r hr qk fam eqName hkind
-  by_cases hroot : k.isRoot = true
-  · simpa [hroot] using hq
-  · simp [hroot] at hq
-    exact Or.inl hq
-
-theorem QuotEqNameM6.of_loadBootstrap {kW : Model.KM} (hq : kW.Quiescent)
-    (h : QuotEqNameM6 kW) (isRoot : Bool) :
-    QuotEqNameM6 (kW.loadBootstrap isRoot) := by
-  intro e he r hr qk fam eqName hkind
-  have hqW := h e he r hr qk fam eqName hkind
-  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqW
-  cases isRoot
-  · simpa [Model.KM.loadBootstrap] using hqW
-  · simp only [Model.KM.loadBootstrap, ↓reduceIte]; exact Or.inl hqW
-
-theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
-    (h : QuotEqNameM6 kF) :
-    QuotEqNameM6 kF.thaw := by
-  intro e he r hr qk fam eqName hkind
-  have hqF := h e he r hr qk fam eqName hkind
-  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqF
-  simpa [Model.KM.thaw] using hqF
 
 /-- M6 answer specification extending `InspectAnswerHolds` / `QueryAnswerHolds`. -/
 def AnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
@@ -905,63 +924,151 @@ def AnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
       InspectAnswerHolds E ρ ds m ⟨c, r⟩ ∧ QueryAnswerHolds E ρ m ⟨c, r⟩
   | _, _ => True
 
-/-! ### 3. Certified product registry (`CertReg`) and M6 host invariant (`HostSimM6`) -/
+/-! ### 3. Lockstep (`AcceptedSyncM6`, `ModelEventSimM6`), site-linked `CertReg`, and `HostSimM6` -/
 
-/-- Certified artifact section emitted by an earlier `commitModuleArtifact` site `t`. -/
-structure CertSection (emitted : List (List UInt8)) (bytes : List UInt8) (h : Model.Digest) : Prop where
+/-- Lockstep invariant between `k : Model.KM` and `st : AcceptedStateM6` (M6 analogue of
+`TraceSim.AcceptedSync`, matching `acceptedDag` to `Model.checkedPrefix k.toK.entries`). -/
+structure AcceptedSyncM6 (k : Model.KM) (st : AcceptedStateM6) : Prop where
+  declsEq : st.decls.map Prod.fst = k.toK.entries.map (·.decl)
+  settledPrefix : ∀ (j : Nat) (p : Model.Decl × Bool), st.decls[j]? = some p →
+    (p.2 = true ↔ j < settledCount st.decls)
+  settledLeChecked : settledCount st.decls ≤ (Model.checkedPrefix k.toK.entries).length
+  savedLen : st.saved.length = k.marks.length
+  savedAt : ∀ (r : Nat) (hr : r < k.marks.length),
+    let mk := k.marks[r]'hr
+    let sv := st.saved[r]'(savedLen ▸ hr)
+    (match mk.kind, sv.1 with
+      | .session, .session _ => True
+      | .modOuter, .modOuter _ => True
+      | .modInner, .modInner _ => True
+      | _, _ => False) ∧
+    sv.2.map Prod.fst = (k.toK.entries.take mk.len).map (·.decl) ∧
+    (∀ p ∈ sv.2, p.2 = true) ∧
+    mk.len ≤ (Model.checkedPrefix k.toK.entries).length
+
+/-- Per-event simulation agreement for `EventM6` at site `⟨runIdx, i⟩` on input `iid`
+(extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, and handling
+`.session (.declare _ _), .Err _` directly so an import root's unpoisoned `sessionRefusedBefore`
+refusal is permitted alongside `declareRefused`). -/
+def ModelEventSimM6 (ms : Nat → Nat → InputId → Meaning)
+    (importRen : Model.DagSite → Model.Renaming)
+    (runIdx i : Nat) (iid : InputId) (ev : EventM6)
+    (k k' : Model.KM) : Prop :=
+  if ev.input? ≠ some iid then
+    k' = k
+  else match ev.call, ev.ret with
+  | .session (.declare _ _), .Err _ =>
+      k' = k ∨ k' = { k with failed := true }
+  | .session c, r =>
+      ∃ tids tids',
+        ModelEventSim (ms runIdx) iid i ⟨c, r⟩ k.toK k'.toK tids tids'
+  | .commitModuleArtifact .., .Ok (bytes, hash) =>
+      hash = blake3M6 bytes ∧ k'.toK.entries = k.flushed.toK.entries
+  | _, _ => True
+
+/-- Certified artifact section emitted by producer site `t`'s `kW` and `acceptedDagState` `stW`. -/
+structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : AcceptedStateM6)
+    (cpW : ModuleTokenId) (bytes : List UInt8) (h : Model.Digest) : Prop where
   mem : bytes ∈ emitted
   hashEq : blake3M6 bytes = h
-  witness : ∃ (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
-    Model.KM.Inv kW ∧
-    QuotEqNameM6 kW ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW ∧
-    (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) ∧
+  flushOK : kW.toK.FlushOK
+  invW : Model.KM.Inv kW
+  quotW : QuotEqNameM6 kW
+  certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
+  witness : ∃ (MW : Model.ModuleArg) (σ : Model.ASection),
     (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) ∧
-    Model.SectionOf kW MW σ ∧
-    Model.Encodes σ bytes
+    Model.SectionOf kW.flushed MW σ ∧
+    Model.Encodes σ bytes ∧
+    (kW.flushed.entries.filter (·.owner == some MW.index)).map (·.decl) = moduleDecls stW cpW
 
-/-- Certified quiescent bootstrap snapshot emitted by an earlier `writeBootstrap` site `t`. -/
-structure CertSnapshot (emitted : List (List UInt8)) (bytes : List UInt8)
-    (secs : List (U32 × Model.Digest)) (tc : Model.Digest) : Prop where
-  witness : ∃ (kW : Model.KM) (sW : parse.Input) (gW : RepGhost) (ctrW : Nat),
-    kW.Quiescent ∧
-    Model.NoUnowned kW ∧
-    Model.SectionsMatch kW (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc ∧
-    Model.KM.Inv kW ∧
-    QuotEqNameM6 kW ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW ∧
+/-- Certified quiescent bootstrap snapshot emitted by producer site `t`'s `(kW, mW)`. -/
+structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : Meaning)
+    (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) : Prop where
+  quiescent : kW.Quiescent
+  noUnowned : Model.NoUnowned kW
+  secsMatch : Model.SectionsMatch kW (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc
+  invW : Model.KM.Inv kW
+  quotW : QuotEqNameM6 kW
+  certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
+  witness : ∃ (sW : parse.Input) (gW : RepGhost) (ctrW : Nat),
     RepM sW kW gW ctrW ∧
+    meaningOfInput sW = mW ∧
     WriteBootstrapBytes sW secs tc bytes
 
-/-- Certified frozen state created by an earlier `freeze` site in the same run. -/
-structure CertFrozen (emitted : List (List UInt8)) (fr : snapshot.thaw.Frozen) : Prop where
-  witness : ∃ (kF : Model.FrozenK) (sF : parse.Input),
-    kF.Quiescent ∧
-    Model.KM.Inv kF ∧
-    QuotEqNameM6 kF ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF ∧
-    RepFrozen fr kF sF
+/-- Certified frozen state created by an earlier `freeze` site `(kF, mF)` in the same run. -/
+structure CertFrozen (emitted : List (List UInt8)) (kF : Model.FrozenK) (mF : Meaning)
+    (fr : snapshot.thaw.Frozen) : Prop where
+  quiescent : kF.Quiescent
+  invF : Model.KM.Inv kF
+  quotF : QuotEqNameM6 kF
+  certF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF
+  witness : ∃ sF : parse.Input, meaningOfInput sF = mF ∧ RepFrozen fr kF sF
 
-/-- Product registry certified at every site strictly below `cur` in `W.lt`. -/
-structure CertReg {F : List TranscriptM6} (W : DagWiring F) (cur : Model.DagSite) : Prop where
+/-- Site-linked product registry certified at every site `t` strictly below `cur` in `W.lt`,
+binding each producer's `CertSection` / `CertSnapshot` directly to `kAt`, `ms`, and
+`acceptedDagState` at `t`. -/
+structure CertReg (F : List TranscriptM6) (W : DagWiring F)
+    (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
+    (kAt : Nat → Nat → InputId → Model.KM) (cur : Model.DagSite) : Prop where
   sections : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (cpJ : ModuleTokenId)
       (argJ : AbiModuleArg) (provJ : Model.Provenance) (bytes : List UInt8) (h : Model.Digest),
       W.lt t cur → F[t.run]? = some trJ →
       trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ : EventM6) →
-      CertSection (emittedSectionsM6 F) bytes h
+      CertSection (emittedSectionsM6 F) (kAt t.run t.step iidJ)
+        (acceptedDagState F W ms importRen t.run t.step iidJ) cpJ bytes h
   snapshots : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String)
       (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (bytes : List UInt8),
       W.lt t cur → F[t.run]? = some trJ →
       trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6) →
-      CertSnapshot (emittedSectionsM6 F) bytes secs tc
+      CertSnapshot (emittedSectionsM6 F) (kAt t.run t.step iidJ) (ms t.run t.step iidJ)
+        bytes secs tc
 
-/-- Process-wide M6 host simulation invariant (`RepM` / `RepMFailed` + `KM.Inv` +
-`ArtifactsCertified` + per-input `ctr : InputId → Nat` + certified `frozens`). -/
+/-- Cross-input M6 checkpoint and module-token ownership invariant tying `HostStateM6`'s
+`tokens`, `modTokens`, `nextTokenEvent`, `nextModToken`, and `nextOwner` to each live input's
+`RepGhost.marks`, `ctr`, and `cpStack`. -/
+structure HostTokensM6OK (st : HostStateM6) (g : InputId → RepGhost)
+    (cpStack : InputId → List OpenCp) (ctr : InputId → Nat) : Prop where
+  tokenOwnerInj : ∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ →
+    c₁.owner = c₂.owner → t₁ = t₂
+  modOwnerInj : ∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
+    (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
+     c₁.publication.owner = c₂.module.owner) → m₁ = m₂
+  modDistinct : ∀ m c, st.modTokens m = some c → c.publication.owner ≠ c.module.owner
+  disjointOwners : ∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
+    c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner
+  heldLeNext : ∀ o, heldOwners st o → o.val ≤ st.nextOwner.val
+  ctrLeNext : ∀ iid, ctr iid ≤ st.nextOwner.val
+  tokensLt : ∀ tid cp, st.tokens tid = some cp → ∃ oid, oid < st.nextTokenEvent ∧ tid = (oid, 0)
+  modTokensLt : ∀ m mcp, st.modTokens m = some mcp → m < st.nextModToken
+  inputMarks : ∀ iid inp, st.inputs iid = some inp →
+    (cpStack iid).length = (g iid).marks.length ∧
+    (∀ pos tid m, (cpStack iid)[pos]? = some (.session tid) → (g iid).marks[pos]? = some m →
+      m.tokenId = tid ∧ ∀ cp, st.tokens tid = some cp → cp = m.cp) ∧
+    (∀ pos cp mIn mOut,
+      (cpStack iid)[pos]? = some (.modInner cp) →
+      (cpStack iid)[pos + 1]? = some (.modOuter cp) →
+      (g iid).marks[pos]? = some mIn →
+      (g iid).marks[pos + 1]? = some mOut →
+      ∀ mcp, st.modTokens cp = some mcp → mcp.module = mIn.cp ∧ mcp.publication = mOut.cp)
+  openMarkSessionDisjoint : ∀ iid inp pos m tid cp,
+    st.inputs iid = some inp → (g iid).marks[pos]? = some m →
+    (cpStack iid)[pos]? ≠ some (.session tid) → st.tokens tid = some cp →
+    cp.owner ≠ m.cp.owner
+  openMarkModDisjoint : ∀ iid inp pos m mId mcp,
+    st.inputs iid = some inp → (g iid).marks[pos]? = some m →
+    st.modTokens mId = some mcp →
+    ((cpStack iid)[pos]? ≠ some (.modInner mId) → mcp.module.owner ≠ m.cp.owner) ∧
+    ((cpStack iid)[pos]? ≠ some (.modOuter mId) → mcp.publication.owner ≠ m.cp.owner)
+
+/-- Process-wide M6 host simulation invariant (`RepM` / `RepMFailed` + `KM.Inv` + `QuotEqNameM6` +
+`ArtifactsCertified` + `HostTokensM6OK` + site-linked certified `frozens`). -/
 structure HostSimM6 (emitted : List (List UInt8)) (st : HostStateM6)
     (k : InputId → Model.KM) (g : InputId → RepGhost)
-    (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop where
+    (cpStack : InputId → List OpenCp) (ctr : InputId → Nat)
+    (frozenModel : FrozenId → Model.FrozenK) (frozenMeaning : FrozenId → Meaning) : Prop where
   freshInputs : ∀ iid, st.nextInputId ≤ iid →
-    st.inputs iid = none ∧ k iid = Model.KM.init false ∧ (g iid).marks = [] ∧ ctr iid = 0
+    st.inputs iid = none ∧ k iid = Model.KM.init false ∧
+    (g iid).marks = [] ∧ cpStack iid = [] ∧ ctr iid = 0
   liveInv : ∀ iid inp, st.inputs iid = some inp →
     if (k iid).failed then RepMFailed inp (k iid) (g iid) (ctr iid)
     else RepM inp (k iid) (g iid) (ctr iid)
@@ -969,52 +1076,85 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : HostStateM6)
     Model.KM.Inv (k iid) ∧
     QuotEqNameM6 (k iid) ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) (k iid)
-  frozenCert : ∀ fid fr, st.frozens fid = some fr → CertFrozen emitted fr
-  ownerInj : ∀ oid₁ oid₂, oid₁ < st.nextTokenEvent → oid₂ < st.nextTokenEvent →
-    ownerOf oid₁ = ownerOf oid₂ → oid₁ = oid₂
+  frozenCert : ∀ fid fr, st.frozens fid = some fr →
+    fid < st.nextFrozenId ∧ CertFrozen emitted (frozenModel fid) (frozenMeaning fid) fr
+  tokens : HostTokensM6OK st g cpStack ctr
 
 /-! ### 4. Single-site DAG simulation lemmas (connecting `Module.lean` and `Model.DagTransition`) -/
 
-/-- Local (non-import, non-bootstrap-load, non-thaw) M6 step: preserves `HostSimM6`, builds
-`Model.DagTransition.localStep`, and certifies any emitted section (`commit_encodes`), snapshot
-(`writeBootstrap`), or frozen state (`freeze_sim`). -/
+/-- Local (non-import, non-bootstrap-load, non-thaw) M6 step from `StepGraphM6`: preserves
+`HostSimM6`, steps `Model.DagTransition.localStep`, updates `cpStack`, and certifies any emitted
+section (`commit_encodes`), bootstrap snapshot (`WriteBootstrapBytes`), or frozen base (`freeze_sim`). -/
 theorem dag_step_local {F : List TranscriptM6} (W : DagWiring F) {cur : Model.DagSite}
-    {st st' : HostStateM6} {k : InputId → Model.KM} {g : InputId → RepGhost}
-    {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {st : HostStateM6} {ev : CallEventM6}
+    {k : InputId → Model.KM} {g : InputId → RepGhost}
+    {cpStack : InputId → List OpenCp} {ctr : InputId → Nat}
+    {frozenModel : FrozenId → Model.FrozenK} {frozenMeaning : FrozenId → Meaning}
     {stateAt : Model.DagSite → Model.KM} {iid : InputId}
-    {c : Model.MCall} {o : Model.MOutcome} {kNext : Model.KM}
     (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hsim : HostSimM6 (emittedSectionsM6 F) st k g ownerOf ctr)
-    (hlocal : Model.KM.Step blake3M6 (k iid) c o kNext)
-    (hnoImp : ∀ M bytes h, c ≠ .importModule M bytes h)
-    (hmem : ∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h →
-      bytes ∈ emittedSectionsM6 F) :
-    Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur (k iid) kNext ∧
-    Model.KM.Inv kNext ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kNext := by
+    (hsim : HostSimM6 (emittedSectionsM6 F) st k g cpStack ctr frozenModel frozenMeaning)
+    (hstep : StepGraphM6 st ev)
+    (hwork : ∀ j inp, ev.pre.inputs j = some inp → (k j).failed = false →
+      FlushWorkerContracts inp (k j).toK (g j))
+    (hlocal : (∀ j arg bs h p, (⟨ev.call, ev.ret⟩ : EventM6) ≠ ⟨.importModuleArtifact j arg bs h, .Ok p⟩) ∧
+      (∀ bs secs tc th j, (⟨ev.call, ev.ret⟩ : EventM6) ≠ ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩) ∧
+      (∀ bs secs tc th j, (⟨ev.call, ev.ret⟩ : EventM6) ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩) ∧
+      (∀ fid th j, (⟨ev.call, ev.ret⟩ : EventM6) ≠ ⟨.thaw fid th, j⟩))
+    (hmem : ∀ j cp arg prov bs h,
+      (⟨ev.call, ev.ret⟩ : EventM6) = ⟨.commitModuleArtifact j cp arg prov, .Ok (bs, h)⟩ →
+      bs ∈ emittedSectionsM6 F) :
+    ∃ (k' : InputId → Model.KM) (g' : InputId → RepGhost)
+      (cpStack' : InputId → List OpenCp) (ctr' : InputId → Nat)
+      (frozenModel' : FrozenId → Model.FrozenK) (frozenMeaning' : FrozenId → Meaning),
+      HostSimM6 (emittedSectionsM6 F) ev.post k' g' cpStack' ctr' frozenModel' frozenMeaning' ∧
+      (∀ x, cpStack' x = cpStep x ⟨ev.call, ev.ret⟩ (cpStack x)) ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur (k iid) (k' iid) := by
   sorry
 
 /-- Certified module import step (`import_realizes` + `CertReg.sections` + `Model.Module.ImportSound`):
-from an earlier site `src = W.importSrc cur` with `W.lt src cur`, produces `importRen : Model.Renaming`,
-steps `Model.DagTransition.importFrom`, and preserves `KM.Inv`, `ArtifactsCertified`, and `RepM`. -/
+from producer site `src = W.importSrc cur` (`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`,
+produces `φ : Model.Renaming`, steps `Model.DagTransition.importFrom` with the exact renamed
+writer entries, and preserves `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, and `RepM`. -/
 theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
-    {cur src : Model.DagSite} {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM}
+    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {cpJ : ModuleTokenId}
+    {argJ : AbiModuleArg} {provJ : Model.Provenance}
+    {draw₁ draw₂ : Option U64}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {prov : parse.artifact.manifest.Provenance}
     {stateAt : Model.DagSite → Model.KM}
     (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hreg : CertReg W cur)
+    (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
     (hsrc : W.importSrc cur = some src)
+    (hFsrc : F[src.run]? = some trJ)
+    (hevSrc : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
+      .Ok (bytesOfU8List rawBytes.val, digestOfArray rawHash)⟩ : EventM6))
+    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
     (hwork : FlushWorkerContracts s k.toK g)
     (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
     (hmod : DenotesModuleArg s rawMod M)
-    (hcertSec : CertSection (emittedSectionsM6 F) (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
-    (hcall : parse.artifact.io.Input.import_module_artifact s rawMod rawBytes rawHash =
+    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
+      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
+    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash =
       .ok (.Ok prov, s')) :
-    ∃ (φ : Model.Renaming) (k' : Model.KM) (g' : RepGhost),
+    ∃ (φ : Model.Renaming) (MW : Model.ModuleArg) (σ : Model.ASection)
+      (k' : Model.KM) (g' : RepGhost),
+      let kW := kAt src.run src.step iidJ
+      let new := (kW.flushed.entries.filter (·.owner == some MW.index)).map
+        (Model.MEntry.renameForImport φ M.index)
+      k' = { k.flushed with
+        entries := k.flushed.entries ++ new
+        artifacts := (M.index, k.flushed.entries.length + new.length,
+          ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+            M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
+      new.map (·.decl) = (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map
+        (·.rename φ) ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur k k' ∧
       Model.KM.Inv k' ∧
       QuotEqNameM6 k' ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
@@ -1023,22 +1163,32 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
   sorry
 
 /-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
-`Model.DagTransition.loadBootstrapFrom`): from an earlier quiescent snapshot site
-`src = W.snapshotSrc cur` (`W.lt src cur`), verifies that `load_bootstrap_mapped{,_root}`
-produces a fresh input at `kW.loadBootstrap isRoot` with `TermsCellsEq` and `NamesCellsEq`
-agreeing with the writer `sW`, preserving `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, and `RepM`. -/
-theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F} {cur src : Model.DagSite}
+`Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
+(`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
+produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
+`meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
+theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM}
+    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
     {backing : Backing} {bytes : List UInt8}
     {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
     {threads : NonZeroUsize} {s' : parse.Input}
     (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
+    (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
-    (hsnap : CertSnapshot (emittedSectionsM6 F) bytes secs tc)
+    (hsrc : W.snapshotSrc cur = some src)
+    (hFsrc : F[src.run]? = some trJ)
+    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6))
+    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hback : BackingBytes backing bytes)
     (hload : LoadBootstrapStep isRoot backing secs tc threads (.Ok s')) :
-    ∃ (kW : Model.KM) (sW : parse.Input) (g' : RepGhost),
+    let kW := kAt src.run src.step iidJ
+    ∃ (g' : RepGhost),
       kW.Quiescent ∧
-      TermsCellsEq s'.t sW.t ∧ NamesCellsEq s'.env sW.env ∧
+      meaningOfInput s' = ms src.run src.step iidJ ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
+        (Model.KM.init isRoot) (kW.loadBootstrap isRoot) ∧
       Model.KM.Inv (kW.loadBootstrap isRoot) ∧
       QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
@@ -1047,18 +1197,23 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F} {cur sr
   sorry
 
 /-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
-from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`),
-produces a fresh input at `kF.thaw` preserving `TermsCellsEq`, `NamesCellsEq`, `KM.Inv`,
-`QuotEqNameM6`, `ArtifactsCertified`, and `RepM`. -/
+from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`)
+with `stateAt ⟨runIdx, j⟩ = kF`, produces a fresh input at `kF.thaw` with `meaningOfInput s' = mF`
+(for `ReadableDag.thawInherits`). -/
 theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Nat}
+    {kF : Model.FrozenK} {mF : Meaning}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
+    {stateAt : Model.DagSite → Model.KM}
     (hj : j < i)
-    (hcertF : CertFrozen (emittedSectionsM6 F) fr)
+    (hstateSrc : stateAt ⟨runIdx, j⟩ = kF)
+    (hcertF : CertFrozen (emittedSectionsM6 F) kF mF fr)
     (hcall : snapshot.thaw.thaw fr threads = .ok s') :
     W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩ ∧
-    ∃ (kF : Model.FrozenK) (sF : parse.Input) (g' : RepGhost),
+    ∃ (g' : RepGhost),
       kF.Quiescent ∧
-      TermsCellsEq s'.t sF.t ∧ NamesCellsEq s'.env sF.env ∧
+      meaningOfInput s' = mF ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt ⟨runIdx, i⟩
+        (Model.KM.init false) kF.thaw ∧
       Model.KM.Inv kF.thaw ∧
       QuotEqNameM6 kF.thaw ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kF.thaw ∧
@@ -1069,8 +1224,9 @@ theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Na
 
 /-- Strong-induction DAG trace simulation along `W.wf`: either `F` exhibits an explicit BLAKE3
 collision, or there exist handle meanings `ms`, import renamings `importRen`, and per-site `KM`
-states satisfying `ReadableDag`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, and `Model.Sound`
-at every site of every run. -/
+states satisfying `ReadableDag`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, `AcceptedSyncM6`
+(tying `kAt` to `acceptedDagState`/`acceptedDag`), `ModelEventSimM6` (tying `kAt` to `tr` and
+`AnswerHoldsM6`), and settled-prefix monotonicity across `NoRollbackBetweenM6` (for `EnvExtends`). -/
 theorem dag_trace_sim {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
     (hruns : ∀ k tr, F[k]? = some tr → RunsM6 b tr) :
@@ -1084,7 +1240,13 @@ theorem dag_trace_sim {b : BuildIdentity}
         Model.KM.Inv (kAt k i iid) ∧
         QuotEqNameM6 (kAt k i iid) ∧
         Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
-        Model.Sound (kAt k i iid).toK) := by
+        AcceptedSyncM6 (kAt k i iid) (acceptedDagState F W ms importRen k i iid) ∧
+        (∀ ev, tr[i]? = some ev →
+          ModelEventSimM6 ms importRen k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
+        (∀ i₀, i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
+          let sc := settledCount (acceptedDagState F W ms importRen k i₀ iid).decls
+          sc ≤ settledCount (acceptedDagState F W ms importRen k i iid).decls ∧
+          (kAt k i₀ iid).toK.entries.take sc = (kAt k i iid).toK.entries.take sc)) := by
   sorry
 
 /-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` -/
