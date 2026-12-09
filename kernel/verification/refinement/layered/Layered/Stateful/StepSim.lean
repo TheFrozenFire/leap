@@ -211,18 +211,28 @@ structure HostSim (st : HostState) (k : InputId → Model.K) (g : InputId → Re
   allInv : ∀ iid, Model.Inv (k iid) ∧ StandardQuots (k iid).entries
   tokens : HostTokensOK st g tids ownerOf
 
+/-- `RepMarks` only bounds the open checkpoint owners by `ctr`, so it survives raising `ctr`. -/
+theorem repMarks_ctr_mono {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr ctr' : Nat}
+    (hm : RepMarks s k g ctr) (hle : ctr ≤ ctr') : RepMarks s k g ctr' :=
+  { hm with owners := ⟨hm.owners.1, fun m hm' => (hm.owners.2 m hm').trans hle⟩ }
+
 theorem rep_ctr_mono {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr ctr' : Nat}
     (hrep : Rep s k g ctr) (hle : ctr ≤ ctr') : Rep s k g ctr' := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hrep
+  exact ⟨h1, h2, h3, h4, repMarks_ctr_mono h5 hle, h6, h7⟩
 
 theorem repFailed_ctr_mono {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr ctr' : Nat}
     (hfail : RepFailed s k g ctr) (hle : ctr ≤ ctr') : RepFailed s k g ctr' := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hfail
+  exact ⟨h1, h2, h3, h4, repMarks_ctr_mono h5 hle, h6, h7⟩
 
 theorem hostSim_empty :
     HostSim HostState.empty (fun _ => Model.K.init) (fun _ => ⟨fun _ => none, []⟩)
       (fun _ => []) (fun _ => 0#u64) (fun _ => 0) := by
-  sorry
+  refine ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ h => by simp [HostState.empty] at h,
+    fun _ => ⟨Model.inv_init, standardQuots_init⟩,
+    ⟨fun _ _ h => absurd h (Nat.not_lt_zero _), fun _ _ h => by simp [HostState.empty] at h,
+      fun _ _ h => by simp [HostState.empty] at h, fun _ _ h => by simp [HostState.empty] at h⟩⟩
 
 /-- Caller-owned drops of inputs or tokens and thread-limit changes preserve `HostSim`. -/
 theorem hostSim_frame_between {c : Call} {st pre : HostState} {obs : HostObs c}
@@ -231,7 +241,51 @@ theorem hostSim_frame_between {c : Call} {st pre : HostState} {obs : HostObs c}
     (hsim : HostSim st k g tids ownerOf ctr)
     (hframe : HostFrameBetween st obs pre) :
     HostSim pre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨hin, hnext, htok, hnte, hact, hown, -⟩ := hframe
+  obtain ⟨hfresh, hlive, hall, ⟨hinj, hlt, hmatch, hmarks⟩⟩ := hsim
+  refine ⟨fun iid hle => ?_, fun iid inp h => ?_, hall, ⟨?_, ?_, ?_, ?_⟩⟩
+  · rw [hnext] at hle
+    obtain ⟨h1, h2, h3, h4, h5⟩ := hfresh iid hle
+    refine ⟨?_, ?_, h3, h4, h5⟩
+    · rw [hin, h1]; split <;> rfl
+    · rw [hact, h2]; split <;> rfl
+  · rw [hin] at h
+    split at h
+    · cases h
+    · exact hlive iid inp h
+  · rw [hnte]; exact hinj
+  · intro tid cp h
+    rw [htok] at h
+    split at h
+    · cases h
+    · rename_i hnd
+      obtain ⟨oid, h1, h2, h3, h4⟩ := hlt tid cp h
+      refine ⟨oid, by rw [hnte]; exact h1, h2, ?_, h4⟩
+      rw [hown]; simp [hnd, h3]
+  · intro tid oid h
+    rw [hown] at h
+    split at h
+    · cases h
+    · rename_i hnd
+      obtain ⟨cp, h1, h2, h3⟩ := hmatch tid oid h
+      refine ⟨cp, ?_, h2, by rw [hnte]; exact h3⟩
+      rw [htok]; simp [hnd, h1]
+  · intro iid inp h
+    rw [hin] at h
+    split at h
+    · cases h
+    · rename_i hnd
+      obtain ⟨h1, h2, h3, h4⟩ := hmarks iid inp h
+      have hA : pre.activeOwnerIds iid = st.activeOwnerIds iid := by rw [hact]; simp [hnd]
+      refine ⟨by rw [hA]; exact h1, by rw [hA]; exact h2, by rw [hA, hnte]; exact h3, ?_⟩
+      intro pos oid m hp hm
+      rw [hA] at hp
+      obtain ⟨a, b, c⟩ := h4 pos oid m hp hm
+      refine ⟨a, b, fun cp hcp => c cp ?_⟩
+      rw [htok] at hcp
+      split at hcp
+      · cases hcp
+      · exact hcp
 
 /-- Under `HostSim`, `HostState`'s logical value-ID ownership predicate `OwnsActiveCheckpoint`
 agrees exactly with the Rust `owns_checkpoint` check `inp.transaction = some cp.owner`, and
