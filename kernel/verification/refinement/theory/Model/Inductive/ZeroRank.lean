@@ -853,7 +853,7 @@ theorem child_mentionsPriv (hprov : P.Provenance) {rs : List Row} (hlay : BlockL
   | some cts =>
     rw [hcts] at hct
     simp only [Option.bind_some] at hct
-    simp only [hcts, Option.getD_some]
+    simp only [Option.getD_some]
     exact List.mem_of_getElem? hct
 
 theorem zero_rank_ordinary (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
@@ -898,5 +898,202 @@ theorem zero_rank_ordinary (hprov : P.Provenance) {rs : List Row} (hlay : BlockL
       rw [← hgk]; exact h
   · intro a₁
     exact Fin.elim0 (a₁.cast (hord k₀))
+
+/-! ### 9. Peeled heads of fields -/
+
+section PeeledHead
+
+variable {Hd : Type}
+
+/-- The constant at the head of a spine. -/
+def OpenTermH.spineHead (e : OpenTermH Hd) : Option Hd :=
+  match e.spine.1 with
+  | .const hd _ => some hd
+  | _ => none
+
+/-- The constant at the head of the body under the leading `Π`s. -/
+def OpenTermH.peeledHead : OpenTermH Hd → Option Hd
+  | .pi _ b => OpenTermH.peeledHead b
+  | e => e.spineHead
+
+def OpenTermH.IsVar (t : OpenTermH Hd) : Prop := (∃ j, t = .bound j) ∨ (∃ x, t = .free x)
+
+theorem OpenTermH.spineHead_app (f a : OpenTermH Hd) : (OpenTermH.app f a).spineHead = f.spineHead := by
+  simp only [OpenTermH.spineHead, OpenTermH.spine_app']
+
+theorem OpenTermH.spineHead_var {t : OpenTermH Hd} (h : t.IsVar) : t.spineHead = none := by
+  rcases h with ⟨j, rfl⟩ | ⟨x, rfl⟩ <;> rfl
+
+theorem OpenTermH.peeledHead_var {t : OpenTermH Hd} (h : t.IsVar) : t.peeledHead = none := by
+  rcases h with ⟨j, rfl⟩ | ⟨x, rfl⟩ <;> rfl
+
+theorem OpenTermH.spineHead_mapVars {onB onF : Nat → Nat → OpenTermH Hd}
+    (hB : ∀ d i, (onB d i).IsVar) (hF : ∀ d x, (onF d x).IsVar) :
+    ∀ (e : OpenTermH Hd) (d : Nat), (e.mapVars onB onF d).spineHead = e.spineHead
+  | .app f a, d => by
+    change (OpenTermH.app (f.mapVars onB onF d) (a.mapVars onB onF d)).spineHead = _
+    rw [OpenTermH.spineHead_app, OpenTermH.spineHead_app, OpenTermH.spineHead_mapVars hB hF f d]
+  | .bound i, d => by change (onB d i).spineHead = _; rw [OpenTermH.spineHead_var (hB d i)]; rfl
+  | .free x, d => by change (onF d x).spineHead = _; rw [OpenTermH.spineHead_var (hF d x)]; rfl
+  | .sort _, _ | .const _ _, _ | .lam _ _, _ | .pi _ _, _ | .letE _ _ _, _ | .proj _ _ _, _
+  | .natLit _, _ | .strLit _, _ => rfl
+
+theorem OpenTermH.peeledHead_mapVars {onB onF : Nat → Nat → OpenTermH Hd}
+    (hB : ∀ d i, (onB d i).IsVar) (hF : ∀ d x, (onF d x).IsVar) :
+    ∀ (e : OpenTermH Hd) (d : Nat), (e.mapVars onB onF d).peeledHead = e.peeledHead
+  | .pi A B, d => OpenTermH.peeledHead_mapVars hB hF B (d + 1)
+  | .bound i, d => by change (onB d i).peeledHead = _; rw [OpenTermH.peeledHead_var (hB d i)]; rfl
+  | .free x, d => by change (onF d x).peeledHead = _; rw [OpenTermH.peeledHead_var (hF d x)]; rfl
+  | .app f a, d => OpenTermH.spineHead_mapVars hB hF (.app f a) d
+  | .sort _, _ | .const _ _, _ | .lam _ _, _ | .letE _ _ _, _ | .proj _ _ _, _
+  | .natLit _, _ | .strLit _, _ => rfl
+
+theorem OpenTermH.peeledHead_substOne_free (B : OpenTermH Hd) (i d : Nat) :
+    (B.substOne (.free i) d).peeledHead = B.peeledHead := by
+  unfold OpenTermH.substOne
+  apply OpenTermH.peeledHead_mapVars
+  · intro d' j
+    split
+    · exact Or.inl ⟨_, rfl⟩
+    · split
+      · exact Or.inr ⟨i, rfl⟩
+      · exact Or.inl ⟨_, rfl⟩
+  · intro _ x; exact Or.inr ⟨x, rfl⟩
+
+theorem OpenTermH.peeledHead_abstractAt (x d : Nat) (e : OpenTermH Hd) :
+    (e.abstractAt x d).peeledHead = e.peeledHead := by
+  unfold OpenTermH.abstractAt
+  apply OpenTermH.peeledHead_mapVars
+  · intro _ i; exact Or.inl ⟨i, rfl⟩
+  · intro d' j
+    split
+    · exact Or.inl ⟨d', rfl⟩
+    · exact Or.inr ⟨j, rfl⟩
+
+theorem OpenTermH.piDomAt_bindRaw_peeledHead :
+    ∀ (bs : List (OpenBinderH Hd)) (body : OpenTermH Hd) (k : Nat) (hk : k < bs.length),
+      ∃ D, (OpenTermH.bindRaw false bs body).piDomAt k = some D ∧ D.peeledHead = (bs[k]'hk).2.peeledHead
+  | [], _, _, hk => absurd hk (Nat.not_lt_zero _)
+  | (x, A) :: bs, body, 0, _ => ⟨A, rfl, rfl⟩
+  | (x, A) :: bs, body, k + 1, hk => by
+    obtain ⟨D, hD, hDh⟩ := OpenTermH.piDomAt_bindRaw_peeledHead bs body k (by simpa using hk)
+    refine ⟨D.abstractAt x (0 + k), ?_, by rw [OpenTermH.peeledHead_abstractAt, hDh]; rfl⟩
+    change ((OpenTermH.bindRaw false bs body).abstractAt x 0).piDomAt k = _
+    rw [OpenTermH.piDomAt_abstractAt, hD]
+    rfl
+
+end PeeledHead
+
+def DExpr.spineHead (e : DExpr SessionHead) : Option SessionHead :=
+  match e.spine.1 with
+  | .const hd _ => some hd
+  | _ => none
+
+theorem DExpr.peeledHead_eq : ∀ (e : DExpr SessionHead),
+    DExpr.peeledHead e = match e with | .pi _ b => DExpr.peeledHead b | e => DExpr.spineHead e
+  | .pi _ _ => rfl
+  | .bound _ | .sort _ | .const _ _ | .app _ _ | .lam _ _ | .letE _ _ _ | .proj _ _ _
+  | .natLit _ | .strLit _ => rfl
+
+theorem toClosedDExpr_spineHead :
+    ∀ {e : OpenTerm} {r : DExpr SessionHead}, OpenTerm.toClosedDExpr e = some r →
+      DExpr.spineHead r = e.spineHead
+  | .app f a, r, he => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨rf, hf, ra, _, rfl⟩ := he
+    rw [OpenTermH.spineHead_app, ← toClosedDExpr_spineHead hf]
+    try simp [DExpr.spineHead, DExpr.spine]
+  | .const _ _, r, he => by
+    simp only [OpenTerm.toClosedDExpr, Option.some.injEq] at he; subst he; rfl
+  | .free _, r, he => by simp [OpenTerm.toClosedDExpr] at he
+  | .bound _, r, he | .sort _, r, he | .natLit _, r, he | .strLit _, r, he => by
+    simp only [OpenTerm.toClosedDExpr, Option.some.injEq] at he; subst he; rfl
+  | .lam _ _, r, he | .pi _ _, r, he => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, _, _, rfl⟩ := he; rfl
+  | .letE _ _ _, r, he => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, _, _, _, _, rfl⟩ := he; rfl
+  | .proj _ _ _, r, he => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, rfl⟩ := he; rfl
+
+theorem toClosedDExpr_peeledHead :
+    ∀ {e : OpenTerm} {r : DExpr SessionHead}, OpenTerm.toClosedDExpr e = some r →
+      DExpr.peeledHead r = e.peeledHead
+  | .pi t b, r, he => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, rb, hb, rfl⟩ := he
+    have h := toClosedDExpr_peeledHead hb
+    exact h
+  | .app f a, r, he => by
+    have h := toClosedDExpr_spineHead he
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, _, _, rfl⟩ := he
+    rw [DExpr.peeledHead_eq]; exact h
+  | .lam _ _, r, he => by
+    have h := toClosedDExpr_spineHead he
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, _, _, rfl⟩ := he
+    exact h
+  | .letE _ _ _, r, he => by
+    have h := toClosedDExpr_spineHead he
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, _, _, _, _, rfl⟩ := he
+    exact h
+  | .proj _ _ _, r, he => by
+    have h := toClosedDExpr_spineHead he
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
+    obtain ⟨_, _, rfl⟩ := he
+    exact h
+  | .const _ _, r, he | .bound _, r, he | .sort _, r, he | .natLit _, r, he | .strLit _, r, he => by
+    have h := toClosedDExpr_spineHead he
+    simp only [OpenTerm.toClosedDExpr, Option.some.injEq] at he
+    subst he; exact h
+  | .free _, r, he => by simp [OpenTerm.toClosedDExpr] at he
+
+/-- A field walk keeps a peeled head that no definition unfolds. -/
+theorem fieldWalk_peeledHead {rows₀ : List Row} {Avoid Indep : OpenTerm → Prop} {u bn : List Name}
+    {x z : OpenTerm} {bs : List OpenBinderT} (hw : FieldWalkT rows₀ Avoid Indep u bn x bs z)
+    {hd : SessionHead} (hdef : ∀ n, hd = .name n → ∀ r ∈ rows₀, r.name = n → ∀ v h, r.kind ≠ .definition v h)
+    (hx : x.peeledHead = some hd) : z.peeledHead = some hd := by
+  induction hw with
+  | done => exact hx
+  | @expose x y _ _ hstep _ ih =>
+    exfalso
+    have hsh : x.spineHead = some hd := by
+      cases x with
+      | pi A B =>
+        rcases hstep with ⟨_, _, _, _, hsp, _⟩ | ⟨_, _, _, _, hsp, _⟩ | ⟨_, _, _, _, _, _, _, hsp, _⟩ <;>
+          simp [OpenTermH.spine] at hsp
+      | _ => exact hx
+    unfold OpenTermH.spineHead at hsh
+    rcases hstep with ⟨_, _, _, _, hsp, _⟩ | ⟨_, _, _, _, hsp, _⟩ |
+        ⟨n, _, _, r, v, h, _, hsp, hr, hnm, hk, _⟩
+    · rw [hsp] at hsh; cases hsh
+    · rw [hsp] at hsh; cases hsh
+    · rw [hsp] at hsh
+      simp only [Option.some.injEq] at hsh
+      exact hdef n hsh.symm r hr hnm v h hk
+  | peel _ _ _ _ ih =>
+    exact ih (by rw [OpenTermH.peeledHead_substOne_free]; exact hx)
+
+theorem OpenTermH.mentionsHd_of_peeledHead {Hd : Type} {hd : Hd} :
+    ∀ {e : OpenTermH Hd}, e.peeledHead = some hd → e.MentionsHd hd
+  | .pi _ b, h => Or.inr (OpenTermH.mentionsHd_of_peeledHead (e := b) h)
+  | .app f a, h => by
+    apply OpenTermH.mentionsHd_of_spine
+    left
+    change (OpenTermH.app f a).spineHead = some hd at h
+    unfold OpenTermH.spineHead at h
+    split at h
+    · rename_i hd' ls hsp
+      simp only [Option.some.injEq] at h
+      rw [hsp, h]; rfl
+    · cases h
+  | .const _ _, h => by simp only [OpenTermH.peeledHead, OpenTermH.spineHead, OpenTermH.spine,
+      Option.some.injEq] at h; exact h
+  | .bound _, h | .free _, h | .sort _, h | .lam _ _, h | .letE _ _ _, h | .proj _ _ _, h
+  | .natLit _, h | .strLit _, h => by cases h
 
 end Model
