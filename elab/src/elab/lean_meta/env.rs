@@ -1513,8 +1513,10 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
-    if let Some(o) = rt.host.exts.envs.get(&module.0) {
-        return Ok(o.clone());
+    if let Some(o) = rt.host.exts.envs.get(&module.0).cloned() {
+        let synced = sync_const_gen(rt, o);
+        rt.host.exts.envs.insert(module.0, synced.clone());
+        return Ok(synced);
     }
     if let Some(mut env) = realize::active_environment(rt, module) {
         if let Some(states) = rt.host.exts.forwarded_exts.clone() && !Env::of(env.ref_handle()).map(|e| e.exts())?.same(states.ref_handle()) {
@@ -1539,8 +1541,24 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let initial = at_import_level(rt, module, is_module, env)?;
     rt.host.exts.envs.insert(module.0, initial.clone());
     let env = State::from(realize::initialize(rt, module, initial.ref_handle())?);
+    let env = sync_const_gen(rt, env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
+}
+
+/// Ensure field 12 (`Environment.constGen`) reflects declarations added natively to the current module.
+fn sync_const_gen<C: Core>(rt: &mut Rt<H<C>>, env: State) -> State {
+    if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 {
+        return env;
+    }
+    let e = rt.elab().m.env();
+    let local_len = e.len().saturating_sub(e.imported_len());
+    let cur = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().ok()
+        .and_then(|n| n.to_machine::<usize>()).unwrap_or(0);
+    if local_len <= cur {
+        return env;
+    }
+    State::from(replace_field(env.ref_handle(), 12, Obj::<lean_rt::view::Nat>::small(local_len).erase()))
 }
 
 /// The module's changed extension roots and the two version overlays visible at a proof signature.
@@ -2855,6 +2873,7 @@ pub(super) fn bound<C: Core>(rt: &Rt<H<C>>, n: Name) -> bool {
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
 pub(super) fn hidden<C: Core>(rt: &Rt<H<C>>, env: Env<'_>, n: Name) -> bool {
     rt.host.exts.hidden_at(env.constants(), n)
+        || (env.scope() == 0 && rt.host.has_elab() && rt.host.elab_ref().hidden_by_realization(n))
 }
 
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
@@ -11670,7 +11689,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     let for_const = super::syntax::native_name_ref(&mut rt.host, call.for_const);
-    if let Err(error) = rt.elab().check_realization_owner(for_const) {
+    if let Err(error) = rt.elab().check_realization_owner(for_const, Some(n)) {
         return super::boundary::ex_error(rt, error);
     }
     let meta_ctx = lean_rt::calls::fresh_meta_context(rt, Obj::scalar(0))?;
@@ -11693,8 +11712,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), call.core_context.to_owned().erase(), core_state.to_owned().erase(), Obj::scalar(0)];
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
+    let start_env_len = rt.elab().m.env().len();
     rt.elab().realizing.push(for_const);
+    rt.elab().realizing_env_len.push(start_env_len);
     let r: R<Obj> = rt.apply_obj(realize, args);
+    rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
     let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
     let r = match ended {
@@ -11942,6 +11964,49 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: Ref
     Ok(Ok(env))
 }
 
+fn native_const_added_gen<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>) -> R<usize> {
+    if !rt.host.has_elab() {
+        return Ok(0);
+    }
+    let checked = Env::of(env)?;
+    if !checked.engine() {
+        return Ok(0);
+    }
+    realize::with_environment(rt, checked, |rt| {
+        let n = super::syntax::native_name_ref(&mut rt.host, name);
+        if hidden(rt, checked, n) {
+            return Ok(0);
+        }
+        let e = rt.elab().m.env();
+        let imported = e.imported_len();
+        Ok(e.index_of(n).filter(|&i| i >= imported).map_or(0, |i| i - imported + 1))
+    })
+}
+
+lean_rt::prim! {
+    /// `Lean.Environment.constAddedGen (env : @&) (n : @&) : Nat`.
+    fn const_added_gen[C: Core](rt: H<C>, env: Ref, name: Ref) -> Obj {
+        let cur: Obj = rt.fallback_fn((env, name))?;
+        let cur_n = cur.borrow().downcast::<lean_rt::view::Nat>().ok()
+            .and_then(|n| n.to_machine::<usize>()).unwrap_or(0);
+        if cur_n != 0 {
+            return Ok(cur);
+        }
+        let g = native_const_added_gen(rt, env, name)?;
+        Ok(Obj::<lean_rt::view::Nat>::small(g).erase())
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Environment.registerConstAdded (env : Environment) (n : Name) : Environment`.
+    fn register_const_added[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+        if native_const_added_gen(rt, env.borrow(), name.borrow())? != 0 {
+            return Ok(env);
+        }
+        rt.fallback_fn((env, name))
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     compiler::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
@@ -11963,6 +12028,9 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag::<C>()),
         ("Lean.Environment.areRealizationsEnabledForConst", realize::enabled::<C>()),
         ("Lean.Environment.enableRealizationsForConst", realize::enable::<C>()),
+        ("Lean.Environment.realizationEnvContains", realize::env_contains::<C>()),
+        ("Lean.Environment.constAddedGen", const_added_gen::<C>()),
+        ("Lean.Environment.registerConstAdded", register_const_added::<C>()),
         ("Lean.Environment.replayConsts", replay_consts::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe::<C>()),

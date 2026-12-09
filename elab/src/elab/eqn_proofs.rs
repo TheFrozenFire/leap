@@ -40,6 +40,34 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
         let next = self.realizations_enabled.len();
         self.realizations_enabled.entry(c).or_insert(next);
+        let env_len = self.m.env().len();
+        self.realization_env_len.entry(c).or_insert(env_len);
+    }
+
+    /// Whether `n` was declared after the active `realizeConst` owner's realization context was enabled, so it is
+    /// hidden from the realization environment.
+    pub(in crate::elab) fn hidden_by_realization(&self, n: Name) -> bool {
+        let Some(&for_const) = self.realizing.last() else { return false };
+        let Some(&start_len) = self.realizing_env_len.last() else { return false };
+        if self.is_imported_const(n)
+            || self.realized_consts.contains(&n)
+            || self.branch_realized.contains(&n)
+            || self.async_realized.contains(&n)
+        {
+            return false;
+        }
+        let Some(idx) = self.m.env().index_of(n) else { return false };
+        if idx >= start_len {
+            return false;
+        }
+        let snap_len = if self.is_imported_const(for_const) {
+            self.m.env().imported_len()
+        } else if let Some(&len) = self.realization_env_len.get(&for_const) {
+            len
+        } else {
+            return false;
+        };
+        idx >= snap_len
     }
 
     /// Whether `n` is a constant of an imported module: of another module of the build, or of the dependencies'
@@ -48,10 +76,16 @@ impl<C: Core> Elab<C> {
         self.m.module_of(n).is_some() || self.m.env().index_of(n).is_some_and(|i| i < self.m.env().imported_len())
     }
 
-    pub(super) fn check_realization_owner(&self, owner: Name) -> R<()> {
+    pub(super) fn check_realization_owner(&self, owner: Name, const_name: Option<Name>) -> R<()> {
         if self.can_realize_for(owner) { return Ok(()); }
-        let name = self.m.st_ref().names.display(owner);
-        err(format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{name}' first"))
+        let owner = self.m.st_ref().names.display(owner);
+        match const_name {
+            Some(c) => {
+                let c = self.m.st_ref().names.display(c);
+                err(format!("trying to realize `{c}` but `enableRealizationsForConst` must be called for `{owner}` first"))
+            }
+            None => err(format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for `{owner}` first")),
+        }
     }
 
     /// A constant realized on demand: in a file build a constant of the module (one an imported module realized too
@@ -65,7 +99,7 @@ impl<C: Core> Elab<C> {
 
     /// Add a realization whose name may also be reserved by a Lean predicate.
     pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
-        self.check_realization_owner(for_const)?;
+        self.check_realization_owner(for_const, Some(c.name))?;
         let name = c.name;
         self.note_realized(name);
         if !self.in_file {
