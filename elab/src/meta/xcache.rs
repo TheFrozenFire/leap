@@ -274,6 +274,10 @@ impl Meta {
         // Whether a let variable of the context unfolds.
         toks.push(self.zeta_delta as u32);
         toks.push(self.opts.synth_options_key() as u32);
+        // Stock keys its cache by the size limit and by whether `Meta.synthInstance` traces, so that a traced search
+        // is not answered by one that was not.
+        toks.extend([self.opts.synth_max_size as u32, (self.opts.synth_max_size >> 32) as u32]);
+        toks.push(self.opts.trace_meta.enabled(super::trace::Class::Synth) as u32);
         // Of the open namespaces only those with scoped instances change answers.
         let scoped = &self.xcache.scoped;
         let mut active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
@@ -333,7 +337,9 @@ impl Meta {
             return None;
         }
         let (a, found, _) = self.xcache.map.get(&k.toks)?;
-        if !self.shared_readable(found) {
+        // Only searches that read no auxiliary declaration store answers (`searched_hidden`), so one the declaration
+        // read before or after them does not matter.
+        if !self.shared_readable_without_aux(found) {
             self.xcache.refused += 1;
             return None;
         }

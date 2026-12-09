@@ -264,9 +264,10 @@ impl Meta {
                 }
             }
         }
-        // Lean's declaration-local cache alone determines whether the search appears in a trace. A scope on fresh
-        // caches (zeta tracking, a `zetaDeltaSet`) answers for itself alone.
-        let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler || self.cache_settings().is_none() {
+        // An answer stands for a search under the same trace classes (the key has them), as stock's persistent tier
+        // serves its entries while tracing. A scope on fresh caches (zeta tracking, a `zetaDeltaSet`) answers for itself
+        // alone.
+        let xk = if self.opts.trace_profiler || self.cache_settings().is_none() {
             None
         } else {
             self.xkey(key_ty, own_insts.as_deref().unwrap_or(&key.1))
