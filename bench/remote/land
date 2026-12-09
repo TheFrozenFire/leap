@@ -55,6 +55,10 @@ git show origin/main:bench/remote/land | cmp -s - "$(readlink -f "$0")" ||
 branch=${1#origin/}
 candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||
   { echo "land: origin has no branch $branch: push it from your VM first (git push origin $branch)" >&2; exit 2; }
+# The shared-data series the candidate reads (lib.sh's shared_series, by its Lean version): its working copy, whose
+# data land reads and regenerates, and in a subshell (series) its generations' functions.
+series() { source "$remote/lib.sh" && shared_series "$HOME/code/leap" "$candidate"; }
+shared=$(series && echo "$SHARED")
 # One landing of a branch at a time, named as files can be.
 name=$(printf '%s' "$branch" | tr -c 'A-Za-z0-9._-' '_')
 mkdir -p "$s/remote/land-branches"
@@ -135,7 +139,7 @@ guard() {
     echo "land: ${head:0:10} changes only documentation; no CI" >&2
     return
   fi
-  if [ "$deps" != "$HOME/code/leap-scratch/deps" ] ||
+  if [ "$deps" != "$shared/deps" ] ||
       [ "$(python3 -B "$remote/export-format.py" rev "$head")" != "$(python3 -B "$remote/export-format.py" rev "$checked")" ]; then
     REMOTE_COMMIT=$head "$HOME/code/leap/bench/file-build/guards.sh" "$checked" "$deps" ||
       { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
@@ -164,12 +168,12 @@ leap_set() {
   leap=$(python3 -B "$remote/leapmeta-key.py" dir "$rev")
   main=$(python3 -B "$remote/leapmeta-key.py" dir "$checked")
   [[ $leap =~ ^[0-9a-f]{64}$ && $main =~ ^[0-9a-f]{64}$ ]] || { echo "land: no artifact toolchain set name for ${rev:0:12} or main" >&2; exit 1; }
-  if [ ! -s "$s/deps/leap/$leap/format" ]; then
-    local from=$s/deps/leap/$main format f
+  if [ ! -s "$shared/deps/leap/$leap/format" ]; then
+    local from=$shared/deps/leap/$main format f
     if [ -n "$changed" ]; then
       format=$(python3 -B "$remote/artifact-format.py" key "$rev")
       from=
-      for f in $(ls -t "$s"/deps/leap/*/format); do
+      for f in $(ls -t "$shared"/deps/leap/*/format); do
         [[ $(cat "$f") != "$format"* ]] || { from=$(dirname "$f"); break; }
       done
       [ -n "$from" ] ||
@@ -205,7 +209,7 @@ enter() { local now; now=$(date +%s); timings+=("$step=$((now - step_since))"); 
 regenerated= published= late= pushed=
 # kill_tree PID: stop process PID and its descendants (a staging's remote-runs, which stop their jobs on the VMs).
 kill_tree() { local c; for c in $(ps -o pid= --ppid "$1"); do kill_tree "$c"; done; kill "$1" 2> /dev/null || true; }
-trap 'status=$?; rm -f "$err"; [ -z "${staging:-}" ] || kill_tree "$staging"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_commit \"land ${head:0:12}\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore && shared_discard); fi; fi
+trap 'status=$?; rm -f "$err"; [ -z "${staging:-}" ] || kill_tree "$staging"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_series ~/code/leap ${candidate:0:12} && shared_commit \"land ${head:0:12}\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (series && shared_restore && shared_discard); fi; fi
   jq -nc --argjson start "$started" --argjson end "$(date +%s)" --argjson status "$status" --arg candidate "$candidate" \
     --arg branch "$branch" --arg vm "$REMOTE_VM" --arg landed "$landed" --arg step "$step" --arg ci "$ci" --arg timings "${timings[*]}" \
     "{start: \$start, end: \$end, status: \$status, candidate: \$candidate, branch: \$branch, vm: \$vm, landed: \$landed, step: \$step, ci: \$ci, steps: (\$timings | split(\" \") | map(select(length > 0) | split(\"=\")) | reduce .[] as \$t ({}; .[\$t[0]] += (\$t[1] | tonumber)))}" \
@@ -228,7 +232,7 @@ esac
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
 # with the candidate, and the candidate's artifact toolchain set (leap_set), which making those sets reads too: it comes
 # first.
-staged= changed= deps=$HOME/code/leap-scratch/deps
+staged= changed= deps=$shared/deps
 ! python3 -B "$remote/artifact-format.py" changed "$checked" "$head" || changed=1
 enter toolchain
 leap_set "$head"
@@ -279,7 +283,7 @@ stage() {
 # land holds until it publishes, after the push (late).
 install() {
   local p
-  exec 6>> "$s/remote/shared-write.lock"
+  exec 6>> "$shared/remote/shared-write.lock"
   flock -n 6 || { echo "land: waiting for the regeneration of the shared data that runs" >&2; flock 6; }
   regenerated=1
   if [ -d "$stage/export" ]; then
@@ -289,10 +293,10 @@ install() {
   fi
   if [ -d "$stage/snap-rebuild/snap" ]; then
     late=1
-    rm -rf "$s/snap/comppoly.old"
-    mv "$s/snap/comppoly" "$s/snap/comppoly.old"
-    mv "$stage/snap-rebuild/snap/comppoly" "$s/snap/comppoly"
-    rm -rf "$s/snap/comppoly.old"
+    rm -rf "$shared/snap/comppoly.old"
+    mv "$shared/snap/comppoly" "$shared/snap/comppoly.old"
+    mv "$stage/snap-rebuild/snap/comppoly" "$shared/snap/comppoly"
+    rm -rf "$shared/snap/comppoly.old"
   fi
   if [ -n "$staged" ]; then
     late=1
@@ -322,7 +326,7 @@ fi
 # must be puts the working copy back to the published generation, lets go of both locks and stages again.
 # The candidate's own artifact toolchain set must be in the shared data before the push, even when main's selects the
 # same one (a landing before this check may have left main's unpublished).
-leap_missing() { [ ! -s "$s/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$head")/format" ]; }
+leap_missing() { [ ! -s "$shared/deps/leap/$(python3 -B "$remote/leapmeta-key.py" dir "$head")/format" ]; }
 while :; do
   leap_set "$head"
   want=$(fingerprint "$head")
@@ -340,7 +344,7 @@ while :; do
   enter push
   # The generation the push needs is made before it, so that after the push only its rename and pointer remain.
   if [ -n "$late" ]; then
-    (source "$remote/lib.sh" && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
+    (series && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
   fi
   lower_budget
   while ! git push -q origin "$head:main" 2> "$err"; do
@@ -366,7 +370,7 @@ while :; do
   [ -n "$again" ] || { pushed=1; break; }
   echo "land: the merge changed what the shared data must be; staging it again" >&2
   if [ -n "$regenerated" ]; then
-    (source "$remote/lib.sh" && shared_restore) || { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
+    (series && shared_restore) || { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
     regenerated= late=
     exec 6>&-
   fi
@@ -375,7 +379,7 @@ done
 landed=$head
 enter done
 if [ -n "$late" ]; then
-  (source "$remote/lib.sh" && shared_commit "land ${landed:0:12}" && say "published shared data generation $(shared_generation)") || exit 1
+  (series && shared_commit "land ${landed:0:12}" && say "published shared data generation $(shared_generation)") || exit 1
 fi
 published=1
 [ -z "$regenerated" ] || exec 6>&-

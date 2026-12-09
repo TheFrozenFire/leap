@@ -33,14 +33,14 @@ sem=$(mktemp -u /tmp/nightly-sem.XXXXXX)
 mkfifo "$sem"
 exec {semfd}<>"$sem"
 rm -f "$sem"
-trap '(source "$lib" 2> /dev/null && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
+trap '(source "$lib" 2> /dev/null && shared_series "$HOME/code/leap" "$sha" && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
 # One generation of the shared data for every shard, pinned for this process: the newest one the revision reads
 # (shared_newest_for: a landing that changed the formats after the candidate merged main publishes a generation it
 # cannot read).
 gen=$(source "$lib" && REMOTE_SHARED_GENERATION=$(shared_newest_for "$sha") && shared_pin > /dev/null && echo "$SHARED_PINNED")
 # Ensure pre-packed archives exist before shards launch.
-"$here/stateless-archives.sh" "$gen" > "$out/archives.log" 2>&1
+"$here/stateless-archives.sh" "$sha" "$gen" > "$out/archives.log" 2>&1
 # The nightly's lists, every module and test, in place of select.py's: each project's own
 # modules (those its stock export lists with a source in its checkout), Init, Std, Lean and Lake, and
 # every test stock passes.
