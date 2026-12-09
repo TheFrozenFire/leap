@@ -448,6 +448,12 @@ theorem copy_from_slice_eq {α : Type} {c : core.marker.Copy α} {s src out : Sl
   · exact (Result.ok_injective h).symm
   · simp at h
 
+/-- A slot read from a value vector in range holds handles in range. -/
+theorem slot_index_fact (t : term.Terms) {v : alloc.vec.Vec nbe.Slot} {i : Usize} {s : nbe.Slot}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot) v i = .ok s)
+    (hv : VecTermsIn v t.scope) : ValTermsIn (termLen t.scope) s.val :=
+  hv i.val s (Layered.Nbe.vec_index h)
+
 open Lean Elab Meta Command Tactic
 
 /-- A carrier type with an obligation of its own. -/
@@ -593,7 +599,7 @@ macro "phys_close_core" : tactic =>
        try phys_subst_fields
        try casesm* _ ∧ _, ∃ _, _
        repeat' first | assumption | rfl | apply And.intro
-       all_goals first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
+       all_goals first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn] | (split <;> simp only [implies_true, forall_const, true_and, and_true, KeepsPhys.keeps] <;> done)))
 
 /-- The parts of a carrier obligation `phys_close_core` leaves open, for error reports. -/
 def physResidue (g : MVarId) : TacticM MessageData := do
@@ -632,12 +638,12 @@ macro "phys_close" : tactic =>
 /-- The heads of the returned calls the fact lemmas apply to. -/
 def physFactHeads : Array Name :=
   #[``core.convert.Into.into, `Aeneas.Std.core.convert.IntoFrom.into, `core.convert.IntoFrom.into,
-    ``nbe.View.impl.packed]
+    ``nbe.View.impl.packed, ``alloc.vec.Vec.index]
 
 /-- Lemmas that conclude a carrier obligation from a returned call that has no frame. -/
 def physFactLemmas : Array Name := #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact,
   ``failure_same_fact, ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact,
-  ``error_string_fact, ``view_packed_fact]
+  ``error_string_fact, ``view_packed_fact, ``slot_index_fact]
 
 /-- The phys frame of a call: the induction hypothesis for the recursive call, or the proved frame
 of the callee. -/
@@ -673,7 +679,8 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
       saved.restore
       let shown ← withMainContext do ppExpr (← instantiateMVars (← ob.getType))
       let residue ← physResidue ob
-      throwError "phys obligation not discharged: {shown}{residue}"
+      let decl ← Term.getDeclName?
+      throwError "[{decl}] phys obligation not discharged: {shown}{residue}"
   setGoals [newGoal]
 
 /-- Record, for each returned call of the body, what its frame concludes, discharging the carrier
@@ -1174,3 +1181,53 @@ derive_phys_frame Kernel.nbe.Engine.sparse_key_loop1
 derive_phys_frame Kernel.nbe.Engine.sparse_key
 derive_phys_frame Kernel.nbe.Engine.fast_key_env_slow
 derive_phys_frame Kernel.nbe.Engine.fast_key_env_inline
+derive_phys_frame Kernel.native.Op.of
+derive_phys_frame Kernel.nbe.Engine.can_reclaim
+derive_phys_frame Kernel.nbe.Engine.positive_instance
+derive_phys_frame Kernel.nbe.reduction.Engine.scoped_whnf_loop
+derive_phys_frame Kernel.nbe.Store.live_size
+derive_phys_frame Kernel.nbe.Store.record_congruence
+derive_phys_frame Kernel.nbe.View.args
+derive_phys_frame Kernel.nbe.View.class
+derive_phys_frame Kernel.nbe.View.delta_rank
+derive_phys_frame Kernel.nbe.View.has_nat_predecessor
+derive_phys_frame Kernel.nbe.View.impl.extra
+derive_phys_frame Kernel.nbe.View.is_constructor
+derive_phys_frame Kernel.nbe.View.is_definition
+derive_phys_frame Kernel.nbe.View.is_eager_argument
+derive_phys_frame Kernel.nbe.View.is_eliminator
+derive_phys_frame Kernel.nbe.View.is_pi
+derive_phys_frame Kernel.nbe.View.is_type
+derive_phys_frame Kernel.nbe.View.is_type_or_literal
+derive_phys_frame Kernel.nbe.View.levels
+derive_phys_frame Kernel.nbe.View.mask
+derive_phys_frame Kernel.nbe.View.name
+derive_phys_frame Kernel.nbe.View.nat_value
+derive_phys_frame Kernel.nbe.View.nat_zero
+derive_phys_frame Kernel.nbe.View.nonrec_structure
+derive_phys_frame Kernel.nbe.View.peel_apps_from_loop0_loop0
+derive_phys_frame Kernel.nbe.View.peel_apps_from_loop0
+derive_phys_frame Kernel.nbe.View.peel_apps_from
+derive_phys_frame Kernel.nbe.View.quot_family
+derive_phys_frame Kernel.nbe.View.reduces_first
+derive_phys_frame Kernel.nbe.View.reducible
+derive_phys_frame Kernel.nbe.View.root_of
+derive_phys_frame Kernel.nbe.View.spine
+derive_phys_frame Kernel.nbe.View.spine_len
+derive_phys_frame Kernel.nbe.View.str_literal
+derive_phys_frame Kernel.nbe.View.val
+derive_phys_frame Kernel.scope_backend.PackedNode.binary
+derive_phys_frame Kernel.scope_backend.PackedNode.const_empty_levels
+derive_phys_frame Kernel.scope_backend.PackedNode.extra_index
+derive_phys_frame Kernel.scope_backend.PackedNode.impl.kind
+derive_phys_frame Kernel.scope_backend.PackedNode.inline_mask
+derive_phys_frame Kernel.scope_backend.PackedNode.is_all_short
+derive_phys_frame Kernel.scope_backend.PackedNode.meta
+derive_phys_frame Kernel.scope_backend.PackedNode.unary
+derive_phys_frame Kernel.scope_backend.Storage.mask_from_packed
+derive_phys_frame Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+derive_phys_frame Kernel.term.Terms.positive
+derive_phys_frame Kernel.term.Universes.imax
+derive_phys_frame Kernel.term.Universes.param_levels
+derive_phys_frame Kernel.term.Universes.succ
+derive_phys_frame Kernel.universe.Terms.level_eq
