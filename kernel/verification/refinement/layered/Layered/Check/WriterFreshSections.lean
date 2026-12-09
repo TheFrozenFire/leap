@@ -8,7 +8,7 @@ import LeapRefinement.Image.StreamRead
 Decomposes `FreshWriterDecodes` (`Layered.Check.WriterDecodes`) into mechanical per-section
 writer specs, a single linear-probing hash-table spec (`StorageTableSpec`), a fresh hints spec
 (`WriteHintsFreshSpec`), and a pure packed-node decoder round-trip spec (`PackedDecodeRoundTripSpec`),
-and proves the complete assembly (`fresh_writer_decodes_of_sections`, 0 sorry).
+and proves the complete assembly (`fresh_writer_decodes_of_sections`).
 
 Also proves the stream-level infrastructure reused by both the fresh and extending branches:
 - `loadDirectory_stream_eq` (Fable's O1: any successful `loadDirectory` on a written stream returns
@@ -810,7 +810,7 @@ def WriteHintsFreshSpec : Prop :=
           ∃ ids, hintIds b dir = some ids ∧
             ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome
 
-/-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs (0 sorry) -/
+/-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs -/
 
 theorem arena_cells_of_uncached {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}
     (hu : ArenaUncachedMatches a) {i : Nat} (hi : i < arenaLen a) :
