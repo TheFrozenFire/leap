@@ -322,7 +322,7 @@ theorem block_term_fields {block : parse.artifact.decls.BlockReader} {input : pa
     parse.artifact.arena.resolve ref block.rows block.imported .Terms = ok (.Ok key) ∧
     ∃ store metadata,
       term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t = ok store ∧
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index store.meta (UScalar.cast .Usize key) =
+      scope_backend.Storage.meta_at store key =
         ok metadata ∧ metadata.free = 0#u32 ∧ scope_backend.Meta.loose metadata = ok 0#u64 := by
   unfold parse.artifact.decls.BlockReader.term at call
   obtain ⟨r, resolved, call⟩ := bind_eq_ok call
@@ -358,7 +358,6 @@ theorem block_term_fields {block : parse.artifact.decls.BlockReader} {input : pa
         · cases Result.ok_injective guarded
     subst allowed
     dsimp! only at call
-    simp only [lift, bind_ok] at call
     obtain ⟨store, storeAt, call⟩ := bind_eq_ok call
     obtain ⟨metadata, metaAt, call⟩ := bind_eq_ok call
     split at call
