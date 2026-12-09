@@ -269,6 +269,47 @@ def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
 def QuotEqName (es : List Model.Entry) : Prop :=
   ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
 
+/-- Exact M6 quotient equality invariant (`quotient.rs:47-50, 59, 245-248`, `views.rs:745-748`):
+every quotient row resolves its equality to `Eq` or a copy of `Eq` in a root input, and to
+exact `` `Eq `` in a non-root input. Committing writers, `writeBootstrap`, and `freeze` all have
+`isRoot = false`, so `` `Eq `` transports across `φ : Model.Renaming` via `φ.fixed `Eq`. -/
+def QuotEqNameM6 (k : Model.KM) : Prop :=
+  ∀ e ∈ k.entries, ∀ r ∈ e.rows, ∀ qk fam eqName,
+    r.kind = .quotient qk fam eqName → if k.isRoot then IsEqName eqName else eqName = `Eq
+
+theorem QuotEqNameM6.init (isRoot : Bool) : QuotEqNameM6 (Model.KM.init isRoot) := by
+  intro e he
+  cases he
+
+theorem QuotEqNameM6.toQuotEqName {k : Model.KM} (h : QuotEqNameM6 k) :
+    QuotEqName (Model.checkedPrefix k.toK.entries) := by
+  intro e he r hr qk fam eqName hkind
+  have he' : e ∈ k.toK.entries := (List.takeWhile_prefix _).sublist.subset he
+  obtain ⟨em, hem, rfl⟩ := List.mem_map.mp he'
+  have hq := h em hem r hr qk fam eqName hkind
+  by_cases hroot : k.isRoot = true
+  · simpa [hroot] using hq
+  · simp [hroot] at hq
+    exact Or.inl hq
+
+theorem QuotEqNameM6.of_loadBootstrap {kW : Model.KM} (hq : kW.Quiescent)
+    (h : QuotEqNameM6 kW) (isRoot : Bool) :
+    QuotEqNameM6 (kW.loadBootstrap isRoot) := by
+  intro e he r hr qk fam eqName hkind
+  have hqW := h e he r hr qk fam eqName hkind
+  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqW
+  cases isRoot
+  · simpa [Model.KM.loadBootstrap] using hqW
+  · simp only [Model.KM.loadBootstrap, ↓reduceIte]; exact Or.inl hqW
+
+theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
+    (h : QuotEqNameM6 kF) :
+    QuotEqNameM6 kF.thaw := by
+  intro e he r hr qk fam eqName hkind
+  have hqF := h e he r hr qk fam eqName hkind
+  simp only [hq.2.1, Bool.false_eq_true, ↓reduceIte] at hqF
+  simpa [Model.KM.thaw] using hqF
+
 /-- M6 answer specification extending `InspectAnswerHolds` / `QueryAnswerHolds`. -/
 def AnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
     (ds : List Model.Decl) (m : Meaning) (ev : EventM6) : Prop :=
@@ -286,6 +327,7 @@ structure CertSection (emitted : List (List UInt8)) (bytes : List UInt8) (h : Mo
   hashEq : blake3M6 bytes = h
   witness : ∃ (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
     Model.KM.Inv kW ∧
+    QuotEqNameM6 kW ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW ∧
     (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) ∧
     (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) ∧
@@ -300,6 +342,7 @@ structure CertSnapshot (emitted : List (List UInt8)) (bytes : List UInt8)
     Model.NoUnowned kW ∧
     Model.SectionsMatch kW secs tc ∧
     Model.KM.Inv kW ∧
+    QuotEqNameM6 kW ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW ∧
     RepM sW kW gW ctrW
 
@@ -308,6 +351,7 @@ structure CertFrozen (emitted : List (List UInt8)) (fr : snapshot.thaw.Frozen) :
   witness : ∃ (kF : Model.FrozenK),
     kF.Quiescent ∧
     Model.KM.Inv kF ∧
+    QuotEqNameM6 kF ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF ∧
     RepFrozen fr kF
 
@@ -348,6 +392,7 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : HostStateM6)
     else RepM inp (k iid) (g iid) (ctr iid)
   allModelInv : ∀ iid,
     Model.KM.Inv (k iid) ∧
+    QuotEqNameM6 (k iid) ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) (k iid)
   frozenCert : ∀ fid fr, st.frozens fid = some fr → CertFrozen emitted fr
   ownerInj : ∀ oid₁ oid₂, oid₁ < st.nextTokenEvent → oid₂ < st.nextTokenEvent →
@@ -387,7 +432,7 @@ theorem dag_step_import {ord : DagOrder} {F : List TranscriptM6} {W : DagWiringP
     (hreg : CertReg ord F cur)
     (hlt : ord.lt src cur)
     (hsrc : W.importSrc cur = some src)
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
     (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
     (hmod : DenotesModuleArg s rawMod M)
     (hcertSec : CertSection (emittedSectionsM6 F) (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
@@ -395,6 +440,7 @@ theorem dag_step_import {ord : DagOrder} {F : List TranscriptM6} {W : DagWiringP
       .ok (.Ok prov, s')) :
     ∃ (φ : Model.Renaming) (k' : Model.KM) (g' : RepGhost),
       Model.KM.Inv k' ∧
+      QuotEqNameM6 k' ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
       ArenasExtend s s' ∧
       RepM s' k' g' ctr := by
@@ -411,6 +457,7 @@ theorem dag_step_loadBootstrap {ord : DagOrder} {F : List TranscriptM6} {cur src
     ∃ (kW : Model.KM) (s' : parse.Input) (g' : RepGhost),
       kW.Quiescent ∧
       Model.KM.Inv (kW.loadBootstrap isRoot) ∧
+      QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
         (kW.loadBootstrap isRoot) ∧
       RepM s' (kW.loadBootstrap isRoot) g' 0 := by
@@ -428,6 +475,7 @@ theorem dag_step_thaw {ord : DagOrder} {F : List TranscriptM6} {runIdx j i : Nat
     ∃ (kF : Model.FrozenK) (g' : RepGhost),
       kF.Quiescent ∧
       Model.KM.Inv kF.thaw ∧
+      QuotEqNameM6 kF.thaw ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kF.thaw ∧
       RepM s' kF.thaw g' 0 := by
   sorry
@@ -462,7 +510,7 @@ theorem dag_trace_sim {ord : DagOrder} {b : BuildIdentity}
       (∀ (k i : Nat) (tr : TranscriptM6) (iid : InputId),
         F[k]? = some tr → i ≤ tr.length →
         Model.KM.Inv (kAt k i iid) ∧
-        QuotEqName (kAt k i iid).toK.entries ∧
+        QuotEqNameM6 (kAt k i iid) ∧
         Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
         Model.Sound (kAt k i iid).toK) := by
   sorry
@@ -906,7 +954,7 @@ private theorem depClosedSublist_of_depClosed_m6 {es : List Model.Entry}
 /-- Clause 4 lifted to `DepClosedM6`: any `DepClosedM6` sublist `ds'` of `acceptedDagP` with
 `StandardAxioms ds'` admits a consistent well-formed `Metalean.Env` realizing `ds'`. -/
 theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
-    (hquotEq : QuotEqName (Model.checkedPrefix k.toK.entries))
+    (hquotEq : QuotEqNameM6 k)
     {ds' : List Model.Decl}
     (hsub : ds'.Sublist ((Model.checkedPrefix k.toK.entries).map (·.decl)))
     (hdep : DepClosedM6 ((Model.checkedPrefix k.toK.entries).map (·.decl)) ds')
@@ -931,7 +979,7 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
       entryEq := fun _ => rfl
       coneIn := fun _ _ hr => (Model.cone_sublist _ _ _ _).subset hr }
   obtain ⟨P_all, hP_all, hR_all⟩ := Leap.Statement.realizes_fold_depClosedSublist h hsubAll hck
-  obtain ⟨esSafe, ⟨hsub'⟩, hmap, hck'⟩ := depClosedSublist_of_depClosed_m6 h hquotEq hP_all hR_all hsub hdep
+  obtain ⟨esSafe, ⟨hsub'⟩, hmap, hck'⟩ := depClosedSublist_of_depClosed_m6 h hquotEq.toQuotEqName hP_all hR_all hsub hdep
   obtain ⟨P, hP, hR⟩ := Leap.Statement.realizes_fold_depClosedSublist h hsub' (hck' hck)
   have hinv' := Model.inv_of_depClosedSublist h hsub'
   refine ⟨P.ζ, P.E, Roles.ofModel P.ρ, P.wf, ?_, ?_⟩
