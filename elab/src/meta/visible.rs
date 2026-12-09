@@ -431,6 +431,7 @@ impl Meta {
         {
             self.synth.change_view(("extraModUses", dep, exported, meta));
         }
+        let red_before = self.info.red.version();
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             for index in first..self.info.instances.len() {
@@ -444,7 +445,15 @@ impl Meta {
             if scope.is_none() && crate::core::Core::module_of(self, *name).is_some() {
                 self.info.red.add_extra(None, *name, crate::info::Red::from_record(status));
             }
-            self.reducibility_view_changed();
+            // An answer found before the constant existed is still valid; others may have unfolded it, or not.
+            match self.env.index_of(*name) {
+                Some(i) if self.xcache.red_version == red_before => self.xcache.keep_older_than(i),
+                _ => self.xcache.clear_answers(),
+            }
+            self.xcache.red_version = self.info.red.version();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
+            self.synth.change_view(self.info.red.version());
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
