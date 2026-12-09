@@ -1189,6 +1189,9 @@ impl<C: Core> Elab<C> {
         self.omega_heads.clear();
         self.simp_param_deps.clear();
         let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;
+        if large_scratch {
+            self.m.st().ex.release_unused_pages();
+        }
         if large_scratch || released_objects {
             // Large native declarations also free reduction caches and expression indexes. Return their
             // allocator pages while the kernel checks the exported terms in its own process.
