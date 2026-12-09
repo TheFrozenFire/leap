@@ -1207,6 +1207,140 @@ theorem hint_merge_step (hs : SinkFollows wi si abs) {old : Slice U32} {new : Sl
     · cases Result.ok_injective hs0
   · cases Result.ok_injective hs0
 
+theorem hint_merge_step_err {old : Slice U32} {new : Slice (U32 × U64 × U32)}
+    {inp : parse.Input} {old_pairs oi nj : Usize} {written : U32} {out : flat.writer.Writer W}
+    {s : _root_.Sum Unit (_root_.Sum (flat.writer.Writer W × parse.Input × U32 × Usize × Usize × Usize)
+      ((core.result.Result U32 core.io.error.Error) × flat.writer.Writer W))}
+    (hs0 : (if oi < old_pairs then
+        if nj < Slice.len new then do
+          let i1 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+          let old_low ← Slice.index_usize old i1
+          let i2 ← lift (Std.Usize.wrapping_mul oi 2#usize)
+          let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
+          let old_id ← Slice.index_usize old i3
+          let (_, new_hash, _) ← Slice.index_usize new nj
+          let (_, _, new_id) ← Slice.index_usize new nj
+          let new_low ← lift (UScalar.cast .U32 new_hash)
+          let o ← lift (core.cmp.impls.OrdU32.cmp old_low new_low)
+          let take_old ←
+            match o with
+            | Ordering.lt => Result.ok true
+            | Ordering.eq =>
+              do
+              let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
+              let n ← scope_backend.Storage.unpack_uncached s1 old_id
+              let old_hash ← verified_node_eq.fingerprint n
+              Pair.Insts.CoreCmpPartialOrdPair.le core.cmp.PartialOrdU64
+                (core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse core.cmp.PartialOrdU32)
+                (old_hash, old_id) (new_hash, new_id)
+            | Ordering.gt => Result.ok false
+          let s1 : _root_.Sum _ ((core.result.Result U32 core.io.error.Error) × _) ←
+            if take_old then
+              do
+              let s2 ← lift (Array.to_slice (Array.make 2#usize ([old_low, old_id] : List U32)))
+              let (r, out1) ← flat.writer.Writer.u32s wi si out flat.HINTS s2
+              match r with
+              | core.result.Result.Ok _ =>
+                let oi1 ← lift (Std.Usize.wrapping_add oi 1#usize)
+                Result.ok (Sum.inl (out1, oi1, nj))
+              | core.result.Result.Err e => Result.ok (Sum.inr (core.result.Result.Err e, out1))
+            else
+              do
+              let s2 ← lift (Array.to_slice (Array.make 2#usize ([new_low, new_id] : List U32)))
+              let (r, out1) ← flat.writer.Writer.u32s wi si out flat.HINTS s2
+              match r with
+              | core.result.Result.Ok _ =>
+                let nj1 ← lift (Std.Usize.wrapping_add nj 1#usize)
+                Result.ok (Sum.inl (out1, oi, nj1))
+              | core.result.Result.Err e => Result.ok (Sum.inr (core.result.Result.Err e, out1))
+          let s2 ←
+            match s1 with
+            | Sum.inl t =>
+              do
+              let (out1, oi1, nj1) := t
+              let o1 ← lift (U32.checked_add written 1#u32)
+              let written1 ← core.option.Option.expect o1 (toStr "hint index exhausted")
+              Result.ok (Sum.inr (out1, inp, written1, old_pairs, oi1, nj1))
+            | Sum.inr p => Result.ok (Sum.inl p)
+          match s2 with
+          | Sum.inl p => Result.ok (Sum.inr (Sum.inr p))
+          | Sum.inr t => Result.ok (Sum.inr (Sum.inl t))
+        else Result.ok (Sum.inl ())
+      else Result.ok (Sum.inl ())) = Result.ok s)
+    {p : (core.result.Result U32 core.io.error.Error) × flat.writer.Writer W}
+    (hp : s = .inr (.inr p)) : ∃ e, p.1 = .Err e := by
+  subst hp
+  split at hs0
+  · split at hs0
+    · simp only [lift, Std.bind_ok, uncurry_apply_pair] at hs0
+      iterate 2 obtain ⟨_, -, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨⟨_, _, _⟩, -, hs0⟩ := bind_eq_ok hs0
+      simp only [uncurry_apply_pair] at hs0
+      obtain ⟨⟨_, _, _⟩, -, hs0⟩ := bind_eq_ok hs0
+      simp only [uncurry_apply_pair] at hs0
+      obtain ⟨take, -, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨s1, hs1, hs0⟩ := bind_eq_ok hs0
+      obtain ⟨s2, hs2, hs0⟩ := bind_eq_ok hs0
+      cases s2 with
+      | inr t => simp only at hs0; cases Result.ok_injective hs0
+      | inl q =>
+        simp only at hs0
+        cases Result.ok_injective hs0
+        cases s1 with
+        | inl t1 =>
+          simp only [uncurry_apply_pair, lift, Std.bind_ok] at hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2
+        | inr p1 =>
+          simp only at hs2
+          cases Result.ok_injective hs2
+          split at hs1 <;>
+          · obtain ⟨⟨r, o1⟩, -, hs1⟩ := bind_eq_ok hs1
+            simp only [uncurry_apply_pair] at hs1
+            cases r with
+            | Err e => simp only at hs1; cases Result.ok_injective hs1; exact ⟨e, rfl⟩
+            | Ok u => simp only at hs1; cases Result.ok_injective hs1
+    · cases Result.ok_injective hs0
+  · cases Result.ok_injective hs0
+
+theorem hint_loop1_loop0_inl {new : Slice (U32 × U64 × U32)} {inp : parse.Input} {old_pairs oi : Usize} :
+    ∀ (k : Nat) (out : flat.writer.Writer W) (written : U32) (nj : Usize)
+      (p : (core.result.Result U32 core.io.error.Error) × flat.writer.Writer W),
+      new.val.length - nj.val = k →
+      snapshot.encode.write_hint_bucket_loop1_loop0 wi si new out inp written old_pairs oi nj =
+        Result.ok (.inl p) → ∃ e, p.1 = .Err e
+  | 0, out, written, nj, p, hk, h => by
+    unfold snapshot.encode.write_hint_bucket_loop1_loop0 at h
+    have hn : ¬ nj < Slice.len new := by
+      intro hlt
+      have : nj.val < new.val.length := by simpa [Slice.len] using hlt
+      omega
+    simp only [hn, ↓reduceIte] at h
+    cases Result.ok_injective h
+  | k + 1, out, written, nj, p, hk, h => by
+    unfold snapshot.encode.write_hint_bucket_loop1_loop0 at h
+    have hlt : nj < Slice.len new := by
+      have : nj.val < new.val.length := by omega
+      simpa [Slice.len] using this
+    simp only [hlt, ↓reduceIte, lift, Std.bind_ok] at h
+    obtain ⟨⟨_, hash, _⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨⟨_, _, nid⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨⟨r, out1⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Err e => simp only at h; cases Result.ok_injective h; exact ⟨e, rfl⟩
+    | Ok u =>
+      simp only at h
+      obtain ⟨written1, -, h⟩ := bind_eq_ok h
+      have hnj : (Usize.wrapping_add nj 1#usize).val = nj.val + 1 :=
+        Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+          have hl : new.val.length ≤ Usize.max := new.property
+          have h1 : (1#usize : Usize).val = 1 := rfl
+          omega)
+      exact hint_loop1_loop0_inl k _ _ _ _ (by rw [hnj]; omega) h
+
 theorem usize_wmul2 {x : Usize} (h : 2 * x.val ≤ Usize.max) :
     (Usize.wrapping_mul x 2#usize).val = 2 * x.val := by
   rw [Usize.wrapping_mul_val_eq]
@@ -1340,5 +1474,157 @@ theorem hint_bucket_merge_count (hs : SinkFollows wi si abs) {old : Slice U32}
         refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, ho1 j hj], ?_, by omega⟩
         rw [hl2, hl1]
         omega
+
+/-- `write_hint_bucket`'s merge loop returns early only with an I/O error. -/
+theorem hint_bucket_merge_inl (hs : SinkFollows wi si abs) {old : Slice U32}
+    {new : Slice (U32 × U64 × U32)} {inp : parse.Input} {old_pairs : Usize} :
+    ∀ (out : flat.writer.Writer W) (written : U32) (oi nj : Usize) (done : List (List U8)) (cur : List U8)
+      (p : (core.result.Result U32 core.io.error.Error) × flat.writer.Writer W),
+      oi.val ≤ old_pairs.val → WriterAt abs out done cur →
+      snapshot.encode.write_hint_bucket_loop1 wi si old new out inp written old_pairs oi nj =
+        Result.ok (.inl p) → ∃ e, p.1 = .Err e := by
+  partial_induct snapshot.encode.write_hint_bucket_loop1
+  intro f ih out written oi nj done cur p hoi hx h
+  obtain ⟨s, hs0, h1⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h2⟩ := bind_eq_ok h1
+  cases s with
+  | inr s2 =>
+    cases s2 with
+    | inl t =>
+      simp only at hs1
+      cases Result.ok_injective hs1
+      obtain ⟨-, d1, c1, hx1, -, -, hi, -, hop1, hoi1⟩ := hint_merge_step hs hx hs0 rfl
+      obtain ⟨w, i, i1, i2, i3, i4⟩ := t
+      simp only at hi hop1 hoi1 hx1
+      subst hi hop1
+      simp only [uncurry_apply_pair] at h2
+      exact ih _ _ _ _ _ _ _ hoi1 hx1 h2
+    | inr q =>
+      have hq := hint_merge_step_err hs0 rfl
+      simp only at hs1
+      cases Result.ok_injective hs1
+      simp only at h2
+      cases Result.ok_injective h2
+      exact hq
+  | inl _ =>
+    simp only at hs1
+    obtain ⟨s2, hs2, hs3⟩ := bind_eq_ok hs1
+    cases s2 with
+    | inr q =>
+      have hq : ∃ e, q.1 = .Err e := by
+        split at hs2
+        · simp only [lift, Std.bind_ok] at hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨⟨r, o1⟩, -, hs2⟩ := bind_eq_ok hs2
+          simp only [uncurry_apply_pair] at hs2
+          cases r with
+          | Err e => simp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+          | Ok u =>
+            simp only [lift, Std.bind_ok] at hs2
+            obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+        · cases Result.ok_injective hs2
+      simp only at hs3
+      cases Result.ok_injective hs3
+      simp only at h2
+      cases Result.ok_injective h2
+      exact hq
+    | inl q =>
+      obtain ⟨out1, written1⟩ := q
+      simp only [uncurry_apply_pair] at hs3
+      obtain ⟨s4, hs4, hs5⟩ := bind_eq_ok hs3
+      cases s4 with
+      | inl p1 =>
+        have hq := hint_loop1_loop0_inl _ _ _ _ _ rfl hs4
+        simp only at hs5
+        cases Result.ok_injective hs5
+        simp only at h2
+        cases Result.ok_injective h2
+        exact hq
+      | inr p1 =>
+        obtain ⟨out2, written2⟩ := p1
+        simp only [uncurry_apply_pair] at hs5
+        cases Result.ok_injective hs5
+        simp only at h2
+        cases Result.ok_injective h2
+
+theorem usize_half {x z : Usize} (h : x / 2#usize = Result.ok z) : z.val = x.val / 2 := by
+  have hsp := Usize.div_spec x (y := 2#usize) (by decide)
+  rw [h, WP.spec_ok] at hsp
+  exact hsp
+
+/-- `write_hint_bucket`: eight bytes per counted hint to `HINTS`, whichever of the old pairs and new
+entries the bucket has. -/
+theorem hint_bucket_count (hs : SinkFollows wi si abs) {inp : parse.Input} {old : Slice U32}
+    {new : Slice (U32 × U64 × U32)} {written w' : U32} {out out' : flat.writer.Writer W}
+    {done : List (List U8)} {cur : List U8} (hx : WriterAt abs out done cur)
+    (hold : old.val.length % 2 = 0) (hop : old.val.length / 2 < 2 ^ 32)
+    (hnew : new.val.length < 2 ^ 32)
+    (h : snapshot.encode.write_hint_bucket wi si out inp old new written = Result.ok (.Ok w', out')) :
+    ∃ done' cur', WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.HINTS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.HINTS.val - 1)).length =
+        (secView done cur (flat.HINTS.val - 1)).length + 8 * (w'.val - written.val) ∧
+      written.val ≤ w'.val := by
+  have hol : old.length = old.val.length := rfl
+  unfold snapshot.encode.write_hint_bucket at h
+  simp only [core.slice.Slice.is_empty, Std.bind_ok] at h
+  by_cases hne : new.val.length = 0
+  · simp only [Slice.length, hne, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases hoe : old.val.length = 0
+    · simp only [Slice.length, hoe, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+      obtain ⟨rfl, rfl⟩ := hh
+      exact ⟨done, cur, hx, fun _ _ => rfl, by simp, le_refl _⟩
+    · simp only [Slice.length, hoe, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨r, o1⟩, hw, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      cases r with
+      | Err e => simp only at h; cases Result.ok_injective h
+      | Ok u =>
+        simp only [lift, Std.bind_ok] at h
+        obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+        obtain ⟨wr, hwr, h⟩ := bind_eq_ok h
+        have hh := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+        obtain ⟨rfl, rfl⟩ := hh
+        cases u
+        have hi1v := usize_half hi1
+        rw [Slice.len_val] at hi1v
+        have hwv := checked_add_expect_val hwr
+        rw [cast_u32_of_lt (by rw [hi1v]; exact hop), hi1v] at hwv
+        obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+        refine ⟨d1, c1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, by omega⟩
+        rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, hwv]
+        omega
+  · simp only [Slice.length, hne, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+    by_cases hoe : old.val.length = 0
+    · simp only [Slice.length, hoe, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨iter, hit, h⟩ := bind_eq_ok h
+      unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+      cases Result.ok_injective hit
+      obtain ⟨d1, c1, hx1, ho1, hl1, hw1⟩ := hint_bucket_loop0_count hs hnew _ _ _ _ _ _ hx h
+      refine ⟨d1, c1, hx1, ho1, ?_, by omega⟩
+      rw [hl1, hw1]
+      simp [sliceRest]
+    · simp only [Slice.length, hoe, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨op, hop', h⟩ := bind_eq_ok h
+      have hopv := usize_half hop'
+      rw [Slice.len_val] at hopv
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      cases s2 with
+      | inl p =>
+        obtain ⟨e, he⟩ := hint_bucket_merge_inl hs _ _ _ _ _ _ _ (by simp) hx hs2
+        simp only at h
+        cases Result.ok_injective h
+        simp at he
+      | inr p =>
+        obtain ⟨w2, out2⟩ := p
+        simp only [uncurry_apply_pair] at h
+        have hh := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+        obtain ⟨rfl, rfl⟩ := hh
+        exact hint_bucket_merge_count hs (by omega) (by omega) _ _ _ _ _ _ _ _ (by simp) hx hs2
 
 end Layered.Check
