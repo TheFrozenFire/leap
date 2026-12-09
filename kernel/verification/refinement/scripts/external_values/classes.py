@@ -195,7 +195,9 @@ import LeapRefinement.Host.Recorded
 import Kernel
 open Aeneas Aeneas.Std Result Kernel Leap.Host
 """
-# Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper.
+# Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper,
+# a helper running, branching on or passing on its function argument, a device in the type `Classical.choice` reads,
+# and a specification read back.
 REFUSAL_CONTROLS = {
     "Lift": "def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a\n",
     "Decide": "noncomputable def branch (a : alloc.sync.Arc U32) : Bool :=\n"
@@ -203,6 +205,24 @@ REFUSAL_CONTROLS = {
     "Opaque": "opaque hiddenGetMut : alloc.sync.Arc U32 → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
               "  fun a => alloc.sync.Arc.get_mut Unit a\n"
               "def viaOpaque (a : alloc.sync.Arc U32) := hiddenGetMut a\n",
+    "ReadCall": "def readCall {call : Unit → Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))} :=\n"
+                "  call () ()\n"
+                "def viaReadCall (a : alloc.sync.Arc U32) := @readCall (fun _ _ => alloc.sync.Arc.get_mut Unit a)\n",
+    "DecideCall": "noncomputable def decideCall {call : Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))}\n"
+                  "    (a : alloc.sync.Arc U32) : Bool :=\n"
+                  "  @ite _ (call () = ok (some a, fun o => o.getD a)) (Classical.propDecidable _) true false\n"
+                  "noncomputable def viaDecideCall (a : alloc.sync.Arc U32) :=\n"
+                  "  @decideCall (fun _ => alloc.sync.Arc.get_mut Unit a) a\n",
+    "ChoiceSubtype": "noncomputable def choiceSubtype (a : alloc.sync.Arc U32) :=\n"
+                     "  (Classical.choice (⟨⟨_, rfl⟩⟩ : Nonempty { x // x = alloc.sync.Arc.get_mut Unit a })).val\n",
+    "ChoiceVector": "noncomputable def choiceVector (a : alloc.sync.Arc U32) : Nat :=\n"
+                    "  (Classical.choice (⟨Vector.replicate _ ()⟩ :\n"
+                    "    Nonempty (Vector Unit (sizeOf (alloc.sync.Arc.get_mut Unit a))))).toArray.size\n",
+    "LocalCall": "def localCall {call : Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))}\n"
+                 "    (run : (Unit → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))) →\n"
+                 "      Result ((Option U32) × (Option U32 → alloc.sync.Arc U32))) := run call\n"
+                 "def viaLocalCall (a : alloc.sync.Arc U32) :=\n"
+                 "  @localCall (fun _ => alloc.sync.Arc.get_mut Unit a) (fun c => c ())\n",
     "ReadBack": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
                 "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
                 "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"

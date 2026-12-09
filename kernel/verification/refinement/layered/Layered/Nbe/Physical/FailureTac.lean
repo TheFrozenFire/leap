@@ -4,11 +4,12 @@ import Layered.Check.Unwind
 /-!
 # Closing refusal receipts
 
-`receipt` closes a goal `FailureIn W G Δ en f`: a plain error carries no payload; otherwise it finds a receipt for
-`f` in the context, at an earlier engine, and carries it along the engine posts in the context (`FailureIn.post`).
+`receipt` closes a goal `FailureIn W G Δ en u`: a plain error carries no payload; otherwise it finds a receipt for
+an engine in the context and carries it along engine posts (`FailureIn.post`), store/failure-preserving updates
+(`FailureIn.of_rd_failure`), and diagnostic transformers (`binder_failure_failureIn`, `source_binder_failureIn`).
 A receipt may also be the refusal clause of a callee, `∀ f', r = .Err f' → FailureIn …`, at the failure the callee
-returned. A refusal the engine builds from a message or a diagnostic is a plain error (`.Error`), which carries no
-payload.
+returned. A refusal the engine builds from a message, lookup error, or diagnostic error is a plain error (`.Error`),
+which carries no payload.
 -/
 
 namespace Layered.Nbe.Physical
@@ -45,142 +46,89 @@ theorem failure_of_diag {d : error_ast.Error error.Diagnostic} {f : nbe.Failure}
     nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from at h
   exact ⟨d, (Result.ok_injective h).symm⟩
 
-/-- `View::lookup_loop` refuses only with a plain error. -/
-theorem lookup_loop_err (self : nbe.View) :
-    ∀ (t : term.Terms) (s : nbe.Store) (ev : env.Environment) (c : synthetic.Context) (k : nbe.Known)
-      (i i1 : U32) (node : nbe.EnvNode) out,
-      nbe.View.lookup_loop self t s ev c k i i1 node = Result.ok out →
-      ∀ f, out = Sum.inl (.Err f) → ∃ e, f = .Error e := by
-  partial_induct nbe.View.lookup_loop
-  intro loop ih t s ev c k i i1 node out h f hf
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ h f hf
-    | (cases Result.ok_injective h; simp at hf; done)
-    | (cases Result.ok_injective h
-       simp only [Sum.inl.injEq, core.result.Result.Err.injEq] at hf
-       subst hf
-       exact failure_of_str ‹_›)
+theorem failure_of_lookupErr {err : nbe.LookupErr} {f : nbe.Failure}
+    (h : nbe.LookupErr.into_failure err = Result.ok f) :
+    ∃ e, f = .Error e := by
+  unfold nbe.LookupErr.into_failure at h
+  cases err with
+  | LooseBound => exact failure_of_str h
+  | OutsidePruned => exact failure_of_str h
 
-/-- `View::lookup` refuses only with a plain error. -/
-theorem view_lookup_err {vw : nbe.View} {env1 : nbe.EnvId} {i : U32} {f : nbe.Failure}
-    (h : nbe.View.lookup vw env1 i = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.View.lookup at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact failure_of_str ‹_›)
-    | (cases Result.ok_injective h; done)
-    | exact lookup_loop_err vw _ _ _ _ _ _ _ _ _ ‹_› f (by rw [Result.ok_injective h])
+theorem EngineFailurePlain.of_failure_eq {en en' : nbe.Engine}
+    (hf : en'.failure = en.failure) (h : EngineFailurePlain en) : EngineFailurePlain en' :=
+  fun f hsome => h f (hf ▸ hsome)
 
-/-- A refusal of the step budget is a plain error. -/
-theorem heartbeat_err {en en' : nbe.Engine} {f : nbe.Failure}
-    (h : nbe.Engine.heartbeat en = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
-  unfold nbe.Engine.heartbeat at h
-  obtain ⟨⟨r, b⟩, -, h⟩ := bind_eq_ok h
-  obtain ⟨r1, hm, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold core.result.Result.map_err at hm
-  cases r with
-  | Ok v => cases Result.ok_injective hm
-  | Err e =>
-    obtain ⟨f', hf', hm⟩ := bind_eq_ok hm
-    cases Result.ok_injective hm
-    exact failure_of_diag hf'
+theorem EngineFailurePlain.of_some {en : nbe.Engine} {f0 : nbe.Failure}
+    (hf : en.failure = some f0) (hp : ∃ e, f0 = .Error e) : EngineFailurePlain en := by
+  intro f hsome
+  rw [hf] at hsome
+  cases Option.some.inj hsome
+  exact hp
 
-/-- `charge_probe` refuses only with a plain error: an exhausted step budget or argument probe. -/
-theorem charge_probe_err {en en' : nbe.Engine} {f : nbe.Failure}
-    (h : nbe.Engine.charge_probe en = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
-  unfold nbe.Engine.charge_probe at h
-  obtain ⟨⟨r1, en1⟩, hhb, h⟩ := bind_eq_ok h
-  cases r1 with
-  | Err e1 =>
-    obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-    cases h1
-    exact heartbeat_err hhb
-  | Ok _ =>
-    change (match en1.probe with
-      | none => ok (core.result.Result.Ok (), en1)
-      | some left => _) = ok (.Err f, en') at h
-    cases hp : en1.probe with
-    | none => rw [hp] at h; cases Result.ok_injective h
-    | some left =>
-      rw [hp] at h
-      by_cases h0 : left = 0#u32
-      · simp only [h0, ↓reduceIte] at h
-        obtain ⟨d, -, h⟩ := bind_eq_ok h
-        obtain ⟨f1, hf1, h⟩ := bind_eq_ok h
-        obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-        cases h1
-        exact failure_of_diag hf1
-      · simp only [h0, ↓reduceIte] at h
-        obtain ⟨i, -, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
+theorem fail_str_plain {en en' : nbe.Engine} {msg : Str} {u : nbe.Fail}
+    (h : nbe.Engine.fail_str en msg = Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, hf, rfl⟩ := fail_str_engine_eq h
+  exact EngineFailurePlain.of_some rfl (failure_of_str hf)
 
-/-- `View::decl` refuses only with the environment's plain error. -/
-theorem view_decl_err {vw : nbe.View} {n : U32} {f : nbe.Failure}
-    (h : nbe.View.decl vw n = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.View.decl at h
-  obtain ⟨r, -, h⟩ := bind_eq_ok h
-  cases r with
-  | Ok _ => cases Result.ok_injective h
-  | Err e =>
-    obtain ⟨e1, he1, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    unfold nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from at he1
-    exact ⟨e, (Result.ok_injective he1).symm⟩
+theorem fail_lookup_plain {en en' : nbe.Engine} {err : nbe.LookupErr} {u : nbe.Fail}
+    (h : nbe.Engine.fail_lookup en err = Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, hf, rfl⟩ := fail_lookup_engine_eq h
+  exact EngineFailurePlain.of_some rfl (failure_of_lookupErr hf)
 
-/-- The dense-frame loop of `collect_values_slice` refuses only with a plain error. -/
-theorem collect_dense_err (self : nbe.Engine) (en : nbe.EnvNode) (start : Usize) :
-    ∀ (out : Array nbe.V 64#usize) (m : U64) (count : Usize) s,
-      nbe.Engine.collect_values_slice_loop0_loop0 self out m en count start = Result.ok s →
-      ∀ f o, s = Sum.inl (f, o) → ∃ e, f = .Error e := by
-  partial_induct nbe.Engine.collect_values_slice_loop0_loop0
-  intro loop ih out m count s h f o hs
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ h f o hs
-    | (cases Result.ok_injective h; cases hs; done)
-    | (cases Result.ok_injective h
-       simp only [Sum.inl.injEq, Prod.mk.injEq] at hs
-       obtain ⟨rfl, -⟩ := hs
-       exact failure_of_str ‹_›)
+theorem fail_depth_limit_plain {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : nbe.Engine.fail_depth_limit en = Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, rfl, hp⟩ := fail_depth_limit_engine_eq h
+  exact EngineFailurePlain.of_some rfl hp
 
-/-- The environment walk of `collect_values_slice` refuses only with a plain error. -/
-theorem collect_walk_err (self : nbe.Engine) :
-    ∀ (out : Array nbe.V 64#usize) (m : U64) (node : nbe.EnvNode) (count : Usize) r o,
-      nbe.Engine.collect_values_slice_loop0 self out m node count = Result.ok (r, o) →
-      ∀ f, r = .Err f → ∃ e, f = .Error e := by
-  partial_induct nbe.Engine.collect_values_slice_loop0
-  intro loop ih out m node count r o h f hf
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ _ _ h f hf
-    | (obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); cases hf; done)
-    | (obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); cases hf; exact failure_of_str ‹_›)
-    | (obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); cases hf; subst_vars
-       exact collect_dense_err _ _ _ _ _ _ _ ‹_› _ _ rfl)
+theorem unknown_decl_plain {en en' : nbe.Engine} {n : U32} {u : nbe.Fail}
+    (h : nbe.Engine.unknown_decl en n = Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, rfl, hp⟩ := unknown_decl_engine_eq h
+  exact EngineFailurePlain.of_some rfl hp
 
-/-- `collect_values_slice` refuses only with a plain error. -/
-theorem collect_values_slice_err {self : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
-    {out o : Array nbe.V 64#usize} {f : nbe.Failure}
-    (h : nbe.Engine.collect_values_slice self env1 m out = Result.ok (.Err f, o)) : ∃ e, f = .Error e := by
-  unfold nbe.Engine.collect_values_slice at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  exact collect_walk_err self _ _ _ _ _ _ h f rfl
+theorem fail_from_str_plain {en en' : nbe.Engine} {msg : Str} {u : nbe.Fail}
+    (h : nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromShared0Str) en msg =
+      Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, hf, rfl⟩ := fail_engine_eq h
+  exact EngineFailurePlain.of_some rfl (failure_of_str hf)
 
-/-- `View::known` refuses only with a plain error: a missing reserved name or the environment's error. -/
-theorem view_known_err {vw : nbe.View} {k : Option U32} {what : Str} {f : nbe.Failure}
-    (h : nbe.View.impl.known vw k what = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.View.impl.known at h
+theorem fail_from_string_plain {en en' : nbe.Engine} {msg : String} {u : nbe.Fail}
+    (h : nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromString) en msg =
+      Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, hf, rfl⟩ := fail_engine_eq h
+  exact EngineFailurePlain.of_some rfl (failure_of_string hf)
+
+theorem fail_from_diag_plain {en en' : nbe.Engine} {d : error_ast.Error error.Diagnostic} {u : nbe.Fail}
+    (h : nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) en d =
+      Result.ok (u, en')) : EngineFailurePlain en' := by
+  obtain ⟨f, hf, rfl⟩ := fail_engine_eq h
+  exact EngineFailurePlain.of_some rfl (failure_of_diag hf)
+
+/-- `Engine::decl` refuses only with a plain error. -/
+theorem engine_decl_err {en en' : nbe.Engine} {n : U32} {u : nbe.Fail}
+    (h : nbe.Engine.decl en n = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.decl at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some _ => cases Result.ok_injective h
+  | none =>
+    obtain ⟨⟨u1, en1⟩, hu, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact unknown_decl_plain hu
+
+/-- `Engine::known` refuses only with a plain error. -/
+theorem engine_known_err {en en' : nbe.Engine} {k : Option U32} {what : Str} {u : nbe.Fail}
+    (h : nbe.Engine.impl.known en k what = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.impl.known at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases s with
   | inl n1 =>
-    obtain ⟨r, hr, h⟩ := bind_eq_ok h
-    cases r with
+    obtain ⟨⟨r1, en1⟩, hd, h⟩ := bind_eq_ok h
+    cases r1 with
     | Ok _ => cases Result.ok_injective h
-    | Err e => cases Result.ok_injective h; exact view_decl_err hr
-  | inr r =>
+    | Err e1 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact engine_decl_err hd
+  | inr p =>
     cases Result.ok_injective h
     cases k with
     | some _ => cases Result.ok_injective hs
@@ -188,102 +136,149 @@ theorem view_known_err {vw : nbe.View} {k : Option U32} {what : Str} {f : nbe.Fa
       obtain ⟨r0, -, hs⟩ := bind_eq_ok hs
       cases r0 with
       | Ok _ => cases Result.ok_injective hs
-      | Err e =>
-        obtain ⟨e1, he1, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs
-        unfold nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from at he1
-        exact ⟨e, (Result.ok_injective he1).symm⟩
+      | Err err =>
+        obtain ⟨⟨u1, en1⟩, hf, hs⟩ := bind_eq_ok hs
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective hs))
+        exact fail_from_diag_plain hf
 
-/-- `native_count` refuses only with a plain error: a native count that does not fit in 32 bits. -/
-theorem native_count_err {n : num_bigint.biguint.BigUint} {op : Str} {f : nbe.Failure}
-    (h : nbe.native_count n op = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.native_count at h
+/-- `Engine::lookup` refuses only with a plain error. -/
+theorem engine_lookup_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {i : U32} {u : nbe.Fail}
+    (h : nbe.Engine.lookup en env1 i = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.lookup at h
+  obtain ⟨vw, -, h⟩ := bind_eq_ok h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok _ => cases Result.ok_injective h
+  | Err err =>
+    obtain ⟨⟨u1, en1⟩, hf, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact fail_lookup_plain hf
+
+/-- A refusal of the step budget is a plain error. -/
+theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : nbe.Engine.heartbeat en = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.heartbeat at h
+  obtain ⟨⟨r, b⟩, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok _ => cases Result.ok_injective h
+  | Err err =>
+    obtain ⟨⟨u1, en1⟩, hf, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact fail_from_diag_plain hf
+
+/-- `charge_probe` refuses only with a plain error: an exhausted step budget or argument probe. -/
+theorem charge_probe_err {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : nbe.Engine.charge_probe en = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, en1⟩, hhb, h⟩ := bind_eq_ok h
+  cases r1 with
+  | Err e1 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact heartbeat_err hhb
+  | Ok _ =>
+    change (match en1.probe with
+      | none => ok (core.result.Result.Ok (), en1)
+      | some left => _) = ok (.Err u, en') at h
+    cases hp : en1.probe with
+    | none => rw [hp] at h; cases Result.ok_injective h
+    | some left =>
+      rw [hp] at h
+      by_cases h0 : left = 0#u32
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨d, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨u1, en2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact fail_from_diag_plain hf
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨i, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+
+/-- `native_count` refuses only with a plain error. -/
+theorem native_count_err {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {op : Str} {u : nbe.Fail}
+    (h : nbe.Engine.native_count en n op = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.native_count at h
   obtain ⟨o, -, h⟩ := bind_eq_ok h
-  unfold core.option.Option.ok_or_else at h
   cases o with
   | some _ => cases Result.ok_injective h
   | none =>
-    obtain ⟨f1, hf1, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    unfold nbe.native_count.closure.Insts.CoreOpsFunctionFnOnceTupleFailure
-      nbe.native_count.closure.Insts.CoreOpsFunctionFnOnceTupleFailure.call_once at hf1
-    iterate 6 obtain ⟨_, -, hf1⟩ := bind_eq_ok hf1
-    exact failure_of_diag hf1
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨u1, en1⟩, hf, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact fail_from_diag_plain hf
 
-/-! ### Diagnostics over a value -/
-
-/-- `projection_error` records the structure value it was given; it returns the engine it was given. -/
-theorem projection_error_failureIn (W : World) {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {s : nbe.V}
-    {n i : U32} {msg : Str} {f : nbe.Failure} (hv : ValAt G Δ (EngineRd en) en.d s)
-    (h : nbe.Engine.projection_error en s n i msg = Result.ok (f, en')) : FailureIn W G Δ en f := by
+/-- `projection_error` records the projected value as a diagnostic payload. -/
+theorem projection_error_failureIn (W : World) {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
+    {n i : U32} {msg : Str} {u : nbe.Fail} (hv : ValAt G Δ (EngineRd en) en.d v)
+    (h : nbe.Engine.projection_error en v n i msg = Result.ok (u, en')) : FailureIn W G Δ en' u := by
   unfold nbe.Engine.projection_error at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨f1, hd, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact hv) hd
+  obtain ⟨e, -, hd⟩ := bind_eq_ok h
+  exact diagnostic_failureIn (by simp only [KindAt, ExprAt]; exact hv) hd
 
-/-- `value_type_expected` records the value it was given; it returns the engine it was given. -/
+/-- `value_type_expected` records the non-type value as a diagnostic payload. -/
 theorem value_type_expected_failureIn (W : World) {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
-    {f : nbe.Failure} (hv : ValAt G Δ (EngineRd en) en.d v)
-    (h : nbe.Engine.value_type_expected en v = Result.ok (f, en')) : FailureIn W G Δ en f := by
+    {u : nbe.Fail} (hv : ValAt G Δ (EngineRd en) en.d v)
+    (h : nbe.Engine.value_type_expected en v = Result.ok (u, en')) : FailureIn W G Δ en' u := by
   unfold nbe.Engine.value_type_expected at h
-  obtain ⟨f1, hd, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact hv) hd
+  exact diagnostic_failureIn (by simp only [KindAt, ExprAt]; exact hv) h
 
-/-- `never_zero` refuses only with `View::decl`'s plain error. -/
-theorem never_zero_err {en en' : nbe.Engine} {n : U32} {f : nbe.Failure}
-    (h : nbe.Engine.never_zero en n = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
+/-- `never_zero` refuses only with `Engine::decl`'s plain error. -/
+theorem never_zero_err {en en' : nbe.Engine} {n : U32} {u : nbe.Fail}
+    (h : nbe.Engine.never_zero en n = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.never_zero at h
-  obtain ⟨vw, -, h⟩ := bind_eq_ok h
-  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r, en1⟩, hr, h⟩ := bind_eq_ok h
   cases r with
   | Ok d =>
-    exfalso
-    simp only at h
-    split at h
-    · obtain ⟨b, -, h⟩ := bind_eq_ok h
-      simp at h
-    · simp at h
+    rcases d with ⟨_, _, _, k, _, _, _⟩
+    cases k with
+    | Inductive _ _ _ _ _ _ _ _ _ =>
+      change (do let b ← en1.t.positive _; ok (core.result.Result.Ok b, en1)) = ok (.Err u, en') at h
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    | _ =>
+      change ok (core.result.Result.Ok false, en1) = ok (.Err u, en') at h
+      cases Result.ok_injective h
   | Err e =>
-    obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-    cases h1
-    exact view_decl_err hr
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact engine_decl_err hr
 
 /-- The walk of `complete_env` refuses only with a plain error. -/
-theorem complete_env_walk_err :
+theorem complete_env_walk_err (self : nbe.Engine) :
     ∀ (t : term.Terms) (e : env.Environment) (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
       (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
       (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool)
       (n : nbe.Native) (o1 : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission)
       (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
-      (env1 : nbe.EnvId) (todo : alloc.vec.Vec nbe.EnvId) out,
-      nbe.Engine.complete_env_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 env1
-        todo = Result.ok out →
-      ∀ f s', out = Sum.inr (f, s') → ∃ x, f = .Error x := by
+      (o3 : Option nbe.Failure) (env1 : nbe.EnvId) (todo : alloc.vec.Vec nbe.EnvId) out,
+      nbe.Engine.complete_env_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3
+        env1 todo = Result.ok out →
+      ∀ u en', out = Sum.inr (u, en') → EngineFailurePlain en' := by
   partial_induct nbe.Engine.complete_env_loop0
-  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 env1 todo out h f s' hout
+  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 env1 todo out h u en' hout
   unwind h
   all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h f s' hout
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h u en' hout
     | (cases Result.ok_injective h; cases hout; done)
     | (cases Result.ok_injective h; simp at hout; done)
     | (cases Result.ok_injective h
        simp only [Sum.inr.injEq, Prod.mk.injEq] at hout
-       obtain ⟨rfl, -⟩ := hout
-       exact failure_of_str ‹_›)
+       obtain ⟨-, rfl⟩ := hout
+       exact fail_str_plain ‹_›)
 
 /-- `complete_env` refuses only with a plain error. -/
-theorem complete_env_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {f : nbe.Failure}
-    (h : nbe.Engine.complete_env en env1 = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
+theorem complete_env_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {u : nbe.Fail}
+    (h : nbe.Engine.complete_env en env1 = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.complete_env at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  rcases s with ⟨s1, x, todo⟩ | ⟨f1, s1⟩
+  rcases s with ⟨s1, x, todo⟩ | ⟨u1, en1⟩
   · obtain ⟨_, -, h⟩ := bind_eq_ok h
     simp at h
-  · obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-    cases h1
-    exact complete_env_walk_err _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ rfl
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact complete_env_walk_err en _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ rfl
 
 /-! ### The node of an inferred term -/
 
@@ -331,76 +326,56 @@ theorem FailureOK.of_rd {G : Ghost} {Δ : Ctx} {R R' : Rd} {Nd : U32 → Prop} {
     (pf : FailureOK G Δ R Nd f) : FailureOK G Δ R' Nd f := h ▸ pf
 
 /-- `check_constant` refuses only with a plain error: an environment error or a rejected constant. -/
-theorem check_constant_err {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {f : nbe.Failure}
-    (h : nbe.Engine.check_constant en n lvls = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
+theorem check_constant_err {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {u : nbe.Fail}
+    (h : nbe.Engine.check_constant en n lvls = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.check_constant at h
   unwind h
   all_goals first
     | (simp at h; done)
-    | (obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-       cases h1
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
        first
-         | exact failure_of_diag ‹_›
-         | exact failure_of_string ‹_›
-         | exact view_decl_err ‹_›)
-
-/-- The second loop of `View::env_agree` refuses only with a plain error. -/
-theorem env_agree_loop1_err (self : nbe.View) :
-    ∀ (t : term.Terms) (s : nbe.Store) (ev : env.Environment) (c : synthetic.Context) (k : nbe.Known)
-      (i i1 : U32) (bits : U64) (en n2 : nbe.EnvNode) (needed : U32) out,
-      nbe.View.env_agree_loop1 self t s ev c k i i1 bits en n2 needed = Result.ok out →
-      ∀ f, out = Sum.inl (.Err f) → ∃ e, f = .Error e := by
-  partial_induct nbe.View.env_agree_loop1
-  intro loop ih t s ev c k i i1 bits en n2 needed out h f hf
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ h f hf
-    | (cases Result.ok_injective h; simp at hf; done)
-    | (cases Result.ok_injective h
-       simp only [Sum.inl.injEq, core.result.Result.Err.injEq] at hf
-       subst hf
-       exact view_lookup_err ‹_›)
-
-/-- `View::env_agree` refuses only with a plain error. -/
-theorem view_env_agree_err {vw : nbe.View} {e1 e2 : nbe.EnvId} {bits : U64} {f : nbe.Failure}
-    (h : nbe.View.env_agree vw e1 e2 bits = Result.ok (.Err f)) : ∃ e, f = .Error e := by
-  unfold nbe.View.env_agree at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; done)
-    | exact env_agree_loop1_err vw _ _ _ _ _ _ _ _ _ _ _ _ ‹_› f (by rw [Result.ok_injective h])
+         | exact fail_from_diag_plain ‹_›
+         | exact fail_from_string_plain ‹_›
+         | exact engine_decl_err ‹_›)
 
 /-- `same_closure` refuses only with a plain error. -/
-theorem same_closure_err {en en' : nbe.Engine} {x y : nbe.V} {f : nbe.Failure}
-    (h : nbe.Engine.same_closure en x y = Result.ok (.Err f, en')) : ∃ e, f = .Error e := by
+theorem same_closure_err {en en' : nbe.Engine} {x y : nbe.V} {u : nbe.Fail}
+    (h : nbe.Engine.same_closure en x y = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.same_closure at h
   unwind h
   all_goals first
     | (cases Result.ok_injective h; done)
-    | (obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h); subst h1; exact view_env_agree_err ‹_›)
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact fail_lookup_plain ‹_›)
 
 open Lean Meta Elab Tactic
 
-/-- Lemmas that show a failure is a plain error from a hypothesis about how it was built. -/
+/-- Lemmas that show an engine's pending failure is a plain error from a hypothesis about how it was built. -/
 def plainErrorLemmas : Array Name :=
-  #[``failure_of_str, ``failure_of_string, ``failure_of_diag, ``view_lookup_err, ``heartbeat_err, ``charge_probe_err, ``view_decl_err,
-    ``collect_values_slice_err, ``view_known_err, ``native_count_err,
-    ``never_zero_err, ``complete_env_err, ``check_constant_err, ``view_env_agree_err, ``same_closure_err]
+  #[``fail_str_plain, ``fail_lookup_plain, ``fail_depth_limit_plain, ``unknown_decl_plain,
+    ``fail_from_str_plain, ``fail_from_string_plain, ``fail_from_diag_plain,
+    ``engine_decl_err, ``engine_known_err, ``engine_lookup_err,
+    ``heartbeat_err, ``charge_probe_err, ``native_count_err,
+    ``never_zero_err, ``complete_env_err, ``check_constant_err, ``same_closure_err]
 
-/-- The receipts for `f` a proof states: a receipt itself, a refusal clause instantiated at `f`, or either inside a
+/-- Lemmas that show a pure `nbe.Failure` value is a plain `.Error`. -/
+def plainFailureValueLemmas : Array Name :=
+  #[``failure_of_str, ``failure_of_string, ``failure_of_diag, ``failure_of_lookupErr]
+
+/-- The `FailureIn` receipts a proof states: directly, a refusal clause instantiated at `()`, or inside a
 conjunction. -/
-private partial def receiptsIn (f e : Expr) (fuel : Nat := 6) : MetaM (Array Expr) := do
+private partial def receiptsIn (e : Expr) (fuel : Nat := 6) : MetaM (Array Expr) := do
   if fuel == 0 then return #[]
   let ty ← whnfCore (← instantiateMVars (← inferType e))
-  if ty.isAppOf ``FailureIn || ty.isAppOf ``FailureOK then
+  if ty.isAppOf ``FailureIn then
     return #[e]
   if ty.isAppOfArity ``And 2 then
-    let l ← receiptsIn f (← mkAppM ``And.left #[e]) (fuel - 1)
-    let r ← receiptsIn f (← mkAppM ``And.right #[e]) (fuel - 1)
+    let l ← receiptsIn (← mkAppM ``And.left #[e]) (fuel - 1)
+    let r ← receiptsIn (← mkAppM ``And.right #[e]) (fuel - 1)
     return l ++ r
   if ty.isForall then
     try
-      let e' ← mkAppOptM' e #[some f]
+      let uExpr := mkConst ``Unit.unit
+      let e' ← mkAppOptM' e #[some uExpr]
       let ety ← whnfCore (← inferType e')
       if let .forallE _ eqTy _ _ := ety then
         if let some (_, lhs, rhs) := eqTy.eq? then
@@ -409,12 +384,12 @@ private partial def receiptsIn (f e : Expr) (fuel : Nat := 6) : MetaM (Array Exp
     catch _ => pure ()
   return #[]
 
-/-- The receipts for `f` the local context states. -/
-private def receiptsFor (f : Expr) : MetaM (Array Expr) := do
+/-- All `FailureIn` receipts in the local context. -/
+private def receiptsInContext : MetaM (Array Expr) := do
   let mut out := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
-    out := out ++ (← receiptsIn f d.toExpr)
+    out := out ++ (← receiptsIn d.toExpr)
   return out
 
 /-- The engine posts a proof states, directly or inside a conjunction. -/
@@ -438,6 +413,18 @@ private def rdEqsInContext : MetaM (Array Expr) := do
       out := out.push (← mkEqSymm d.toExpr)
   return out
 
+/-- The equations between engines' `failure` fields in the local context, both ways. -/
+private def failureEqsInContext : MetaM (Array Expr) := do
+  let mut out := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← whnfR (← instantiateMVars d.type)
+    let some (_, lhs, rhs) := ty.eq? | continue
+    if lhs.isAppOf ``nbe.Engine.failure && rhs.isAppOf ``nbe.Engine.failure then
+      out := out.push d.toExpr
+      out := out.push (← mkEqSymm d.toExpr)
+  return out
+
 /-- The engine posts the local context states. -/
 private def postsInContext : MetaM (Array Expr) := do
   let mut out := #[]
@@ -446,15 +433,63 @@ private def postsInContext : MetaM (Array Expr) := do
     out := out ++ (← postsIn d.toExpr)
   return out
 
-/-- A proof that `f` is a plain error, from a hypothesis about how it was built. -/
+/-- Try to prove `en'.failure = en.failure` by `rfl` or from `failureEqsInContext`. -/
+private def proveFailureEq (failEqs : Array Expr) (en' en : Expr) : MetaM (Option Expr) := do
+  let lhs ← mkAppM ``nbe.Engine.failure #[en']
+  let rhs ← mkAppM ``nbe.Engine.failure #[en]
+  if ← withNewMCtxDepth (isDefEq lhs rhs) then
+    return some (← mkEqRefl lhs)
+  let eqTy ← mkEq lhs rhs
+  for h in failEqs do
+    if ← withNewMCtxDepth (isDefEq (← inferType h) eqTy) then
+      return some h
+  return none
+
+/-- Try to prove `EngineRd en' = EngineRd en` by `rfl` or from `rdEqsInContext`. -/
+private def proveRdEq (rds : Array Expr) (en' en : Expr) : MetaM (Option Expr) := do
+  let lhs ← mkAppM ``EngineRd #[en']
+  let rhs ← mkAppM ``EngineRd #[en]
+  if ← withNewMCtxDepth (isDefEq lhs rhs) then
+    return some (← mkEqRefl lhs)
+  let eqTy ← mkEq lhs rhs
+  for h in rds do
+    if ← withNewMCtxDepth (isDefEq (← inferType h) eqTy) then
+      return some h
+  return none
+
+/-- A proof of `EngineFailurePlain en` (or `∃ e, f = .Error e`), from hypotheses in the context. -/
 private def plainProof (goalTy : Expr) : MetaM (Option Expr) := do
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
-    if ← isDefEq d.type goalTy then return some d.toExpr
+    if ← withNewMCtxDepth (isDefEq d.type goalTy) then return some d.toExpr
     for l in plainErrorLemmas do
       let pf? ← observing? (mkAppM l #[d.toExpr])
       if let some pf := pf? then
-        if ← isDefEq (← inferType pf) goalTy then return some pf
+        if ← withNewMCtxDepth (isDefEq (← inferType pf) goalTy) then return some pf
+        -- Also bridge struct updates `{ en0 with d := ... }` whose `.failure` is defeq to `en0.failure`
+        let pfTy ← whnfCore (← inferType pf)
+        let gt ← whnfCore goalTy
+        if pfTy.isAppOfArity ``EngineFailurePlain 1 && gt.isAppOfArity ``EngineFailurePlain 1 then
+          let en0 := pfTy.getAppArgs[0]!
+          let en1 := gt.getAppArgs[0]!
+          let f0 ← mkAppM ``nbe.Engine.failure #[en0]
+          let f1 ← mkAppM ``nbe.Engine.failure #[en1]
+          if ← withNewMCtxDepth (isDefEq f1 f0) then
+            if let some pf' ← observing? (mkAppM ``EngineFailurePlain.of_failure_eq #[← mkEqRefl f1, pf]) then
+              if ← withNewMCtxDepth (isDefEq (← inferType pf') goalTy) then return some pf'
+    for l in plainFailureValueLemmas do
+      let pf? ← observing? (mkAppM l #[d.toExpr])
+      if let some pf := pf? then
+        if ← withNewMCtxDepth (isDefEq (← inferType pf) goalTy) then return some pf
+        -- Bridge `en.failure = some f0` when goal is `EngineFailurePlain en`
+        let gt ← whnfCore goalTy
+        if gt.isAppOfArity ``EngineFailurePlain 1 then
+          let en1 := gt.getAppArgs[0]!
+          let f1 ← mkAppM ``nbe.Engine.failure #[en1]
+          -- Try `EngineFailurePlain.of_some rfl pf`
+          let rfl? ← observing? (mkAppM ``EngineFailurePlain.of_some #[← mkEqRefl f1, pf])
+          if let some pf' := rfl? then
+            if ← withNewMCtxDepth (isDefEq (← inferType pf') goalTy) then return some pf'
   return none
 
 /-- Producers whose refusal records one value: the lemma, the function, and the position of the value among the
@@ -487,8 +522,8 @@ private def valAtAt (posts : Array Expr) (en v : Expr) (ghost : Option Expr := n
     frontier := next
   return none
 
-/-- Receipts for `f` from a producer in the context whose recorded value reads. -/
-private def producerReceipts (W : Expr) (posts : Array Expr) (f : Expr) : MetaM (Array Expr) := do
+/-- Receipts from a value producer in the context whose recorded value reads. -/
+private def producerReceipts (W : Expr) (posts : Array Expr) : MetaM (Array Expr) := do
   let mut out := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
@@ -500,79 +535,95 @@ private def producerReceipts (W : Expr) (posts : Array Expr) (f : Expr) : MetaM 
         let some en := args[0]? | continue
         let some v := args[pos]? | continue
         let rhs ← whnfR rhs
-        -- `ok (f', en')`
         unless rhs.isAppOf ``Result.ok do continue
-        let pr := rhs.appArg!
-        unless pr.isAppOfArity ``Prod.mk 4 do continue
-        unless ← isDefEq pr.getAppArgs[2]! f do continue
         if let some vpf ← valAtAt posts en v none then
           if let some r ← observing? (mkAppM lem #[W, vpf, d.toExpr]) then out := out.push r
   return out
 
-/-- Close a receipt goal whose failure is a plain error. -/
+/-- Close a receipt goal whose engine carries a plain error. -/
 private def plainClose (g : MVarId) : MetaM Bool := do
   let saved ← saveState
-  let gs? ← observing? (g.apply (← mkConstWithFreshMVarLevels ``FailureOK.of_error))
+  let gs? ← observing? (g.apply (← mkConstWithFreshMVarLevels ``FailureIn.of_plain))
   if let some [g'] := gs? then
     if let some pf ← g'.withContext (do plainProof (← instantiateMVars (← g'.getType))) then
       g'.assign pf
       return true
   saved.restore
+  let saved2 ← saveState
+  let gs2? ← observing? (g.apply (← mkConstWithFreshMVarLevels ``FailureOK.of_error))
+  if let some [g'] := gs2? then
+    if let some pf ← g'.withContext (do plainProof (← instantiateMVars (← g'.getType))) then
+      g'.assign pf
+      return true
+  saved2.restore
   return false
 
 /-- The failure-transforming steps the context states: a binder named on a refusal (`source_binder`), and a
-binder recorded on a refusal (`binder_failure`), each with its input failure. -/
-private def transformers : MetaM (Array (Expr × Expr × Option (Expr × Expr))) := do
+binder recorded on a refusal (`binder_failure`), each with its input engine. -/
+private def transformers : MetaM (Array (Expr × Expr × Option Expr)) := do
   let mut out := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
     let ty ← whnfR (← instantiateMVars d.type)
     let some (_, lhs, _) := ty.eq? | continue
-    let lhs ← if lhs.isAppOfArity ``nbe.diagnostic.source_binder 2 ||
-        lhs.isAppOfArity ``nbe.diagnostic.Engine.binder_failure 3 then pure lhs else do
+    let lhs ← if lhs.isAppOfArity ``nbe.diagnostic.Engine.source_binder 2 ||
+        lhs.isAppOfArity ``nbe.diagnostic.Engine.binder_failure 2 then pure lhs else do
       let l ← whnfR lhs
-      if l.isAppOfArity ``nbe.diagnostic.source_binder 2 then pure l else
+      if l.isAppOfArity ``nbe.diagnostic.Engine.source_binder 2 ||
+          l.isAppOfArity ``nbe.diagnostic.Engine.binder_failure 2 then pure l else
         match ← unfoldDefinition? l with
         | some l' => pure l'
         | none => pure lhs
-    if lhs.isAppOfArity ``nbe.diagnostic.source_binder 2 then
+    if lhs.isAppOfArity ``nbe.diagnostic.Engine.source_binder 2 then
       out := out.push (d.toExpr, lhs.getAppArgs[0]!, none)
-    else if lhs.isAppOfArity ``nbe.diagnostic.Engine.binder_failure 3 then
+    else if lhs.isAppOfArity ``nbe.diagnostic.Engine.binder_failure 2 then
       let a := lhs.getAppArgs
-      out := out.push (d.toExpr, a[1]!, some (a[0]!, a[2]!))
+      out := out.push (d.toExpr, a[0]!, some a[1]!)
   return out
 
-/-- One transforming step from a receipt `pf`. -/
-private def transformStep (posts : Array Expr) (pf : Expr)
-    (ts : Array (Expr × Expr × Option (Expr × Expr))) : MetaM (Array Expr) := do
+/-- One transforming step from a receipt `pf : FailureIn W G Δ en _`. -/
+private def transformStep (posts rds failEqs : Array Expr) (pf : Expr)
+    (ts : Array (Expr × Expr × Option Expr)) : MetaM (Array Expr) := do
   let ty ← whnfCore (← inferType pf)
-  let some x := ty.getAppArgs.back? | return #[]
-  let ghost := if ty.isAppOf ``FailureIn then ty.getAppArgs[1]? else ty.getAppArgs[0]?
+  unless ty.isAppOfArity ``FailureIn 5 do return #[]
+  let args := ty.getAppArgs
+  let ghost := some args[1]!
+  let en := args[3]!
   let mut out := #[]
-  for (h, input, extra) in ts do
-    unless ← isDefEq input x do continue
-    match extra with
+  for (h, inputEn, dom?) in ts do
+    let pfAt? ← do
+      if ← withNewMCtxDepth (isDefEq inputEn en) then
+        pure (some pf)
+      else if let some hrd ← proveRdEq rds inputEn en then
+        if let some hfail ← proveFailureEq failEqs inputEn en then
+          observing? (mkAppM ``FailureIn.of_rd_failure #[hrd, hfail, pf])
+        else pure none
+      else pure none
+    let some pfAt := pfAt? | continue
+    match dom? with
     | none =>
-      if let some r ← observing? (mkAppM ``source_binder_failureOK #[pf, h]) then out := out.push r
-    | some (en, dom) =>
-      if let some vpf ← valAtAt posts en dom ghost then
-        if let some r ← observing? (mkAppM ``binder_failure_failureOK #[pf, vpf, h]) then out := out.push r
+      if let some r ← observing? (mkAppM ``source_binder_failureIn #[pfAt, h]) then out := out.push r
+    | some dom =>
+      if let some vpf ← valAtAt posts inputEn dom ghost then
+        if let some r ← observing? (mkAppM ``binder_failure_failureIn #[pfAt, vpf, h]) then out := out.push r
   return out
 
-/-- Close a receipt goal by a plain error, or by a receipt carried along at most `depth` engine posts. -/
+/-- Close a receipt goal by a plain error, or by a receipt carried along at most `depth` steps. -/
 def receiptClose (g : MVarId) (depth : Nat := 8) : MetaM Bool := g.withContext do
   let target ← instantiateMVars (← g.getType)
   if ← withNewMCtxDepth (isDefEq target (mkConst ``True)) then
     g.assign (mkConst ``True.intro)
     return true
-  let tgt ← whnfCore target
-  let some f := tgt.getAppArgs.back? | return false
   if ← plainClose g then return true
+  let tgt ← whnfCore target
+  unless tgt.isAppOfArity ``FailureIn 5 do return false
+  let W := tgt.getAppArgs[0]!
+  let tgtEn := tgt.getAppArgs[3]!
   let posts ← postsInContext
-  let some W := tgt.getAppArgs[0]? | return false
   let ts ← transformers
   let rds ← rdEqsInContext
-  let mut frontier := (← receiptsFor f) ++ (← producerReceipts W posts f)
+  let failEqs ← failureEqsInContext
+  let mut frontier := (← receiptsInContext) ++ (← producerReceipts W posts)
   let mut seen : Array Expr := #[]
   for _ in [0:depth + 1] do
     let mut next := #[]
@@ -583,13 +634,26 @@ def receiptClose (g : MVarId) (depth : Nat := 8) : MetaM Bool := g.withContext d
       if ← withNewMCtxDepth (isDefEq ty target) then
         g.assign pf
         return true
-      for p in posts do
-        try
-          next := next.push (← mkAppM ``FailureIn.post #[p, pf])
-        catch _ => pure ()
-      next := next ++ (← transformStep posts pf ts)
-      for q in rds do
-        if let some r ← observing? (mkAppM ``FailureOK.of_rd #[q, pf]) then next := next.push r
+      let tyC ← whnfCore ty
+      if tyC.isAppOfArity ``FailureIn 5 then
+        let en := tyC.getAppArgs[3]!
+        -- Direct bridge to target engine if `EngineRd` and `failure` match
+        if let some hrd ← proveRdEq rds tgtEn en then
+          if let some hfail ← proveFailureEq failEqs tgtEn en then
+            if let some pf' ← observing? (mkAppM ``FailureIn.of_rd_failure #[hrd, hfail, pf]) then
+              if ← withNewMCtxDepth (isDefEq (← inferType pf') target) then
+                g.assign pf'
+                return true
+        for p in posts do
+          let pty ← whnfCore (← inferType p)
+          if pty.isAppOfArity ``EnginePost 6 then
+            let en1 := pty.getAppArgs[3]!
+            let en2 := pty.getAppArgs[4]!
+            if ← withNewMCtxDepth (isDefEq en1 en) then
+              if let some hfail ← proveFailureEq failEqs en2 en1 then
+                if let some pf' ← observing? (mkAppM ``FailureIn.post #[p, hfail, pf]) then
+                  next := next.push pf'
+        next := next ++ (← transformStep posts rds failEqs pf ts)
     if next.isEmpty then return false
     frontier := next
   return false

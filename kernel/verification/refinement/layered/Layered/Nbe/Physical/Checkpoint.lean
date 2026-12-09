@@ -312,6 +312,37 @@ theorem table_match_capacity_spec {T : Type} {C : core.marker.Copy T} {D : core.
   · cases Result.ok_injective h
     exact ⟨hcl, fun _ _ hk => hk⟩
 
+private theorem pruned_cache_clear_spec {pc pc' : nbe.PrunedCache}
+    (h : nbe.PrunedCache.clear pc = ok pc') :
+    ∀ sl ∈ pc'.slots.val, sl.env = nbe.ROOT := by
+  unfold nbe.PrunedCache.clear at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold alloc.vec.Vec.is_empty at hb
+  cases Result.ok_injective hb
+  split at h
+  · rename_i h0
+    cases Result.ok_injective h
+    have hnil : pc.slots.val = [] := List.isEmpty_iff.mp h0
+    intro sl hmem
+    rw [hnil] at hmem
+    cases hmem
+  · simp only [lift, bind_ok] at h
+    obtain ⟨ps, hps, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hfill := core.slice.Slice.fill.spec nbe.PrunedSlot.Insts.CoreCloneClone pc.slots.slice
+      ps (by exact (WP.spec_ok _).mpr rfl)
+    rw [hs1, WP.spec_ok] at hfill
+    unfold nbe.PrunedSlot.Insts.CoreDefaultDefault.default
+      nbe.EnvId.Insts.CoreDefaultDefault.default at hps
+    simp only [bind_ok] at hps
+    cases Result.ok_injective hps
+    intro sl hmem
+    simp only [vec_mk_val] at hmem
+    have heq := (List.mem_replicate.mp (hfill.2 ▸ hmem)).2
+    subst heq
+    apply UScalar.eq_of_val_eq; unfold nbe.ROOT core.default.DefaultU32.default; rfl
+
 /-! ### 4. `ReductionCheckpoint.restore` Specification (`scoped_whnf` Rollback) -/
 
 /-- Rollback theorem for `scoped_whnf`: restoring a checkpoint `cp` taken at `en0` into
@@ -324,8 +355,9 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     (hinv0 : Inv W G Δ en0)
     (hcp : nbe.reduction.ReductionCheckpoint.new en0 = ok cp)
     (hpost1 : EnginePost W G Δ en0 en1 G1)
-    (hen1' : en1'.s = en1.s ∧ en1'.env = en1.env ∧ en1'.t = en1.t ∧ en1'.nodes = en1.nodes ∧
-             en1'.«meta» = en1.«meta» ∧ en1'.known = en1.known ∧ en1'.locals = en1.locals ∧
+    (hen1' : en1'.s = en1.s ∧ en1'.env = en1.env ∧ en1'.t = en1.t ∧ en1'.packed = en1.packed ∧
+             en1'.extra = en1.extra ∧ en1'.decl_meta = en1.decl_meta ∧
+             en1'.known = en1.known ∧ en1'.locals = en1.locals ∧
              en1'.params = en1.params ∧ en1'.scope = en1.scope ∧ en1'.unsafe_ = en1.unsafe_ ∧
              en1'.context = en1.context ∧ en1'.d = en1.d ∧
              en1'.string_expansion_supported = en1.string_expansion_supported ∧
@@ -347,7 +379,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     hcpSubIds, hcpLocIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
     hcpCt, hcpUnf, hcpRules, hcpInf, hcpTypes, hcpChecked, hcpProps, hcpClosed,
     hcpEq, hcpUneq, hcpIncong, hcpLocInf, hcpLocEval, hcpLocVals⟩ := checkpoint_new_spec hcp
-  obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, hstr1, htrial1⟩ := hen1'
+  obtain ⟨hs1, henv1, ht1, hpacked1, hextra1, hdm1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, hstr1, htrial1⟩ := hen1'
   unfold nbe.reduction.ReductionCheckpoint.restore at hrest
   obtain ⟨ni, hni, hrest⟩ := bind_eq_ok hrest
   obtain ⟨tEval, htEval, hrest⟩ := bind_eq_ok hrest
@@ -361,6 +393,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
   obtain ⟨vEnvsTrunc, hvEnvsTrunc, hrest⟩ := bind_eq_ok hrest
   obtain ⟨s5, hs5, hrest⟩ := bind_eq_ok hrest
   obtain ⟨vFv, hvFv, hrest⟩ := bind_eq_ok hrest
+  obtain ⟨pc, hpc, hrest⟩ := bind_eq_ok hrest
   obtain ⟨vNats, hvNats, hrest⟩ := bind_eq_ok hrest
   obtain ⟨vSubsts, hvSubsts, hrest⟩ := bind_eq_ok hrest
   obtain ⟨vLocals, hvLocals, hrest⟩ := bind_eq_ok hrest
@@ -426,7 +459,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         s := { en1'.s with
           vals := en0.s.vals.set (UScalar.cast .Usize input) { slot with whnf_or_domain := out },
           spines := vSpines, spine_args := vSpineArgs, envs := en0.s.envs,
-          frame_values := vFv, frame_ids := eiFids, exact_vars := cp.exact_vars,
+          frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
           sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
           complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
           nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
@@ -451,7 +484,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         s := { en1'.s with
           vals := en0.s.vals.set (UScalar.cast .Usize input) { slot with whnf_or_domain := out },
           spines := vSpines, spine_args := vSpineArgs, envs := en0.s.envs,
-          frame_values := vFv, frame_ids := eiFids, exact_vars := cp.exact_vars,
+          frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
           sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
           complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
           nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
@@ -485,7 +518,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       { en1'.s with
         vals := en0.s.vals.set (UScalar.cast .Usize input) { slot with whnf_or_domain := out },
         spines := vSpines, spine_args := vSpineArgs, envs := en0.s.envs,
-        frame_values := vFv, frame_ids := eiFids, exact_vars := cp.exact_vars,
+        frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
         sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
         complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
         nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
@@ -540,7 +573,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         s := { en1'.s with
           vals := en0.s.vals.set (UScalar.cast .Usize input) { slot with whnf_or_domain := out },
           spines := vSpines, spine_args := vSpineArgs, envs := en0.s.envs,
-          frame_values := vFv, frame_ids := eiFids, exact_vars := cp.exact_vars,
+          frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
           sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
           complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
           nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
@@ -563,7 +596,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           s := { en1'.s with
             vals := en0.s.vals.set (UScalar.cast .Usize input) { slot with whnf_or_domain := out },
             spines := vSpines, spine_args := vSpineArgs, envs := en0.s.envs,
-            frame_values := vFv, frame_ids := eiFids, exact_vars := cp.exact_vars,
+            frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
             sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
             complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
             nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
@@ -721,6 +754,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (fun _ _ h => hcpExVars ▸ h)
           (fun f hf => hcpFids ▸ heiFidsSub f hf)
           (fun _ _ h => .inl h)
+          (fun sl hmem hne => absurd (pruned_cache_clear_spec hpc sl hmem) hne)
           (fun _ _ _ h => hcpSpEnvs ▸ h)
           (fun _ _ h => hcpSpKeys ▸ h)
         levelEqs := fun a' b' r' hlk => by
@@ -731,8 +765,9 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         lists0 := by rw [hs1]; exact hpost1.inv.cache.lists0
         spines0 := by rw [hspEq]; exact hinv0.cache.spines0 }
   refine ⟨⟨?_, hx02, hpost1.ghost,
-    henv1.trans hpost1.sameEnv, ht1.trans hpost1.sameT, hnodes1.trans hpost1.sameNodes,
-    hmeta1.trans hpost1.sameMeta, hknown1.trans hpost1.sameKnown, hlocs1.trans hpost1.sameLocalsVec,
+    henv1.trans hpost1.sameEnv, ht1.trans hpost1.sameT, hpacked1.trans hpost1.samePacked,
+    hextra1.trans hpost1.sameExtra, hdm1.trans hpost1.sameDeclMeta,
+    hknown1.trans hpost1.sameKnown, hlocs1.trans hpost1.sameLocalsVec,
     by rw [hs1]; exact hpost1.sameContext, by rw [hs1]; exact hpost1.sameGeneration,
     hpar1.trans hpost1.sameParams,
     hsc1.trans hpost1.sameScope, huns1.trans hpost1.sameUnsafe,
@@ -740,8 +775,9 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     (congrArg nbe.Store.native hs1).trans hpost1.sameNative,
     (congrArg nbe.Store.verdict_known hs1).trans hpost1.sameVerdictKnown⟩, hbOut0.mono hx02⟩
   exact
-    { world := hinv0.world.of_same_static (ht1.trans hpost1.sameT) (hnodes1.trans hpost1.sameNodes)
-        (hmeta1.trans hpost1.sameMeta) (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
+    { world := hinv0.world.of_same_static (ht1.trans hpost1.sameT) (hpacked1.trans hpost1.samePacked)
+        (hextra1.trans hpost1.sameExtra) (hdm1.trans hpost1.sameDeclMeta)
+        (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
         (hlocs1.trans hpost1.sameLocalsVec) (hctx1.trans hpost1.sameSynContext)
       levels := by rw [hs1]; exact hpost1.inv.levels
       clearable := hcl2
