@@ -3,6 +3,7 @@ module
 public import Model.Inductive.BlockPred
 public import Model.Inductive.ZeroIh
 public import Model.Inductive.ZeroIhChild
+public import Model.Inductive.ZeroBacked
 public import Model.Inductive.ZeroRank
 public import Model.Inductive.FlatSupport
 
@@ -70,7 +71,87 @@ theorem backed_of_matched
         ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
           hSk.nctors_eq.symm)).ordChild fd his)
       a' htgt := by
-  sorry
+  let S := nestedStates P b syn bev
+  let st₀ := S k₀
+  let c_k := (c₁.cast ((P.E.get st₀.head).block.auxSorts a₁).nctors_eq.symm).cast hSk.nctors_eq.symm
+  -- The `(M8)` IH slot `f` at the child's position, read off the installing step:
+  have hslot : ∃ f : Fin (st₀.sig.auxCtors a₁ c₁).nIhs,
+      ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val = fd.val ∧
+      a' = famIdx ((st₀.sig.auxCtors a₁ c₁).ihTarget f) := by
+    let a₁' : Fin i.syn.registry.length := a₁.cast (installed_dims i).2
+    have hka : famIdx (.inr a₁) = F.famAux a₁' := hfam' a₁
+    have hocc : (syn.registry[famIdx (.inr a₁)]).key.containerOcc = (i.syn.registry[a₁']).key.containerOcc :=
+      (congrArg (fun x : Fin syn.registry.length => (syn.registry[x]).key.containerOcc) hka).trans (F.key a₁').1
+    obtain ⟨hJ_a, hs_a⟩ := entry_installed_sig P b syn bev i a₁' _ hocc
+    have hη_a : HEq (bev.entry (famIdx (.inr a₁))).η (((i.bev.entry a₁').η.map (.step .refl)).map i.ext.sigs) := by
+      have hc1 := ((blockRoles_extends i.P₀ i.b i.syn i.bev).trans i.roles).coord_mono _ _
+        (i.bev.reads.2.2.2.2.2.1 a₁').1
+      have hck := (bev.reads.2.2.2.2.2.1 (famIdx (.inr a₁))).1
+      rw [hocc] at hck
+      obtain ⟨_, hη, _⟩ := RoleCoord.ind.inj (Option.some.inj (hck.symm.trans hc1))
+      rw [head_map_comp_zi]
+      exact (heq_head_map_prefix _ _ _ _ hη).symm
+    have hcong : ∀ {J₁ J₂ : IndSig} (hJ : J₁ = J₂) {s₁ : Fin J₁.nsorts} {s₂ : Fin J₂.nsorts}
+        (hs : HEq s₁ s₂), J₁.nctors s₁ = J₂.nctors s₂ ∧ ∀ (cA : Fin (J₁.nctors s₁)) (cB : Fin (J₂.nctors s₂)),
+          cA.val = cB.val → (J₁.ctors s₁ cA).nfields = (J₂.ctors s₂ cB).nfields := by
+      intro _ _ hJ; subst hJ; intro _ _ hs; cases hs
+      exact ⟨rfl, fun cA cB hc => by rw [Fin.ext hc]⟩
+    obtain ⟨hnc, hnf⟩ := hcong hJ_a hs_a
+    let c₁' : Fin ((i.bev.entry a₁').J.nctors (i.bev.entry a₁').sort) := ⟨c_k.val, hnc ▸ c_k.isLt⟩
+    have hfamC : ∀ s' : Fin i.b.types.length,
+        famIdx (sortIdxCast i.sig_eq (Sum.inl s')) =
+          sibEntry P b syn bev hprov gp k₀ (s'.cast (congrArg IndSig.nsorts i.sig_eq)) := by
+      intro s'
+      exact (congrArg famIdx (sortIdx_inl_cast_zi i.sig_eq s')).trans (hfam _)
+    have hfamC' : ∀ a₂ : Fin i.syn.registry.length,
+        famIdx (sortIdxCast i.sig_eq (Sum.inr a₂)) = F.famAux a₂ := by
+      intro a₂
+      exact (congrArg famIdx (sortIdx_inr_cast_zi i.sig_eq a₂)).trans
+        ((hfam' _).trans (congrArg F.famAux (Fin.ext rfl)))
+    have hfdK : fd.val < ((bev.entry (famIdx (.inr a₁))).J.ctors (bev.entry (famIdx (.inr a₁))).sort c_k).nfields :=
+      fd.isLt
+    have hpK : fd.val <
+        (bev.entry (famIdx (.inr a₁))).J.allCtorArity (.inl (bev.entry (famIdx (.inr a₁))).sort) c_k := by
+      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]
+      omega
+    have hpI : fd.val < (i.bev.entry a₁').J.allCtorArity (.inl (i.bev.entry a₁').sort) c₁' := by
+      have := hnf c_k c₁' rfl
+      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields] at this ⊢
+      omega
+    have core := matchedHead_gives_ihSlot_core P b syn bev hprov hlay gp pos k₀ i F
+      (fun t => famIdx (sortIdxCast i.sig_eq t)) hfamC hfamC' a₁' c₁' (famIdx (.inr a₁)) hJ_a hη_a hs_a c_k rfl
+      ⟨_, hpK⟩ ⟨_, hpI⟩ rfl htC htD a' hm
+    have htr : ∀ {J₁ J₂ : IndSig} (h : J₁ = J₂) {X : Type} (fam : J₂.SortIdx → X)
+        {b₁ : Fin J₁.nnested} {b₂ : Fin J₂.nnested} (hb : b₁.val = b₂.val)
+        {d₁ : Fin (J₁.auxNctors b₁)} {d₂ : Fin (J₂.auxNctors b₂)} (hd : d₁.val = d₂.val) (m : Nat) (k : X)
+        (H : ∃ g : Fin (J₁.auxCtors b₁ d₁).nIhs,
+          ((J₁.auxCtors b₁ d₁).ihFieldPos g).val = m ∧ k = fam (sortIdxCast h ((J₁.auxCtors b₁ d₁).ihTarget g))),
+        ∃ g : Fin (J₂.auxCtors b₂ d₂).nIhs,
+          ((J₂.auxCtors b₂ d₂).ihFieldPos g).val = m ∧ k = fam ((J₂.auxCtors b₂ d₂).ihTarget g) := by
+      intro _ _ h; subst h
+      intro _ _ _ _ hb _ _ hd _ _ H
+      obtain rfl := Fin.ext hb
+      obtain rfl := Fin.ext hd
+      exact H
+    exact htr i.sig_eq famIdx rfl rfl fd.val a' core
+  obtain ⟨f, hf_pos, hk'⟩ := hslot
+  have hSk' : StateEqNoRec P.E (blockOf P b syn bev) (S a') (st₀.fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f)) := by
+    rw [hk']
+    cases ht : (st₀.sig.auxCtors a₁ c₁).ihTarget f with
+    | inl s' =>
+      rw [hfam s']
+      exact sibEntry_state P b syn bev hprov gp k₀ s'
+    | inr a₂ =>
+      rw [hfam' a₂]
+      exact famAux_state P b syn bev gp pos k₀ i F a₂
+  exact ordBacked_of_ihSlot P.wf (blockOf_wf P b syn bev hlay) S st₀ (nestedStates_paramsTyping P b syn bev k₀)
+    famIdx a₁ c₁ hSk _ a' htgt f hf_pos hk' hSk' (by
+      have h1 := (TeleWFR.map (K₂ := .noRec) (Env.Prefix.step (E₁ := P.E)
+        (entry := .inductive (blockOf P b syn bev)) .refl) (fun _ _ _ => trivial)
+        (blockOf_wf P b syn bev hlay).params).appendCtxWF .nil
+      have h2 : (P.E.snoc (.inductive (blockOf P b syn bev)))[Ctx.nil ++
+          (blockOf P b syn bev).params.map (Sigs.Prefix.step .refl)] ⊢[.noRec] ok := h1
+      rwa [Tele.nil_append] at h2)
 
 private theorem entry_installed_nonempty (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) (hprov : P.Provenance) (gp : GroupPartition P.rows syn.registry)
