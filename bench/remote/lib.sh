@@ -70,28 +70,6 @@ role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 # (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
 vm_slots() { role_slots "$(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv")"; }
 
-# The host's slots in the pool (ids host-*): each runs one job in place on the host, in leap.slice with a memory cap, so
-# that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
-# REMOTE_BUILD=check). A lease takes a free host slot before any VM. Jobs that read the shared data run on VMs: a job in
-# place reads the host's working copy of it, which a regeneration changes under it, not a published generation (shared_pin).
-is_host() { [[ $1 == host-* ]]; }
-host_slice() { echo leap.slice; }
-host_memory() { echo 14G; }
-host_jobs() { nproc; }
-
-# host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
-# systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
-host_run() {
-  local slot=$1
-  shift
-  # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
-  # scope outlives the process that started it.
-  REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
-    LEAN_NUM_THREADS="$(host_jobs "$slot")" CARGO_BUILD_JOBS="$(host_jobs "$slot")" \
-    /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
-    -p MemorySwapMax=0 "$@"
-}
-
 # shared_roots ID: what of the shared data (paths under ~/code/leap-scratch) VM ID gets: every top-level directory
 # shared.filter names, or the entries $R/shared-roots/ID lists under those (a worker's VM, whose land reads a few of
 # them, and whose disk has no room for the rest): a top-level directory, or a path below one, synced alone.
@@ -157,7 +135,7 @@ seeded_paths() {
 seed_paths() {
   echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
-    kernel-seed | commit) ;;
+    kernel-seed | commit | check) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
       /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
@@ -169,7 +147,7 @@ seed_paths() {
 # build in the term-elab checkout and in each of the three projects.
 ready_paths() {
   case $1 in
-    kernel | kernel-seed | commit) ;;
+    kernel | kernel-seed | commit | check) ;;
     *) local s=/home/agent/code/leap-scratch
       echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
         $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
@@ -336,7 +314,6 @@ vm_disk_has_room() {
 NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
 native_objects_get() {
   local id=$1 sig list
-  ! is_host "$id" || return 0
   mkdir -p "$NATIVE_OBJECTS"
   sig="$(ls "$NATIVE_OBJECTS" | wc -l) $(find "$NATIVE_OBJECTS" -maxdepth 1 -name '*.o' -printf '%T@\n' | sort -n | tail -1)"
   [ "$(cat "$R/shared/$id-native" 2>/dev/null)" != "$sig" ] || return 0
@@ -350,7 +327,6 @@ native_objects_get() {
 # native_objects_put ID MARKER: the objects VM ID made since its file MARKER (a path there), into the host's store.
 native_objects_put() {
   local id=$1 marker=$2 list
-  ! is_host "$id" || return 0
   list=$(mktemp)
   vm_ssh "$id" "cd /home/agent/.cache/leap/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
     { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/"; } ||
@@ -361,7 +337,6 @@ native_objects_put() {
 # vm_failed ID REASON: record that VM ID failed a job through no fault of the job (a dropped connection, a failed
 # preparation, a crash), in failures/ID, which the infra agent reads to repair or delete a broken VM.
 vm_failed() {
-  ! is_host "$1" || return 0
   mkdir -p "$R/failures"
   echo "$(date +%s) $2" >> "$R/failures/$1"
 }
@@ -378,7 +353,6 @@ lease_up() {
   done
   while :; do
     lease "$1" "$2" || return 1
-    ! is_host "$LEASED" || return 0
     local status=0
     vm_up "$LEASED" "$1" || status=$?
     [ "$status" != 0 ] || return 0
@@ -489,7 +463,6 @@ vm_rsync() {
 # vm_release ID: end the lease of VM ID (its lock goes with the lease's process). A job that left the disk below the
 # lease minimum leaves it trimmed (vm-setup.sh removes what can be made again).
 vm_release() {
-  ! is_host "$1" || return 0
   rm -f "$R/reading/$1.${LEASE_SLOT:-0}"
   lease_log release "$1" "${LEASE_SLOT:-0}"
   vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
@@ -816,8 +789,7 @@ lease_own() {
 lease() {
   local role=$1 key=$2 home id ids waited= mark= since=$SECONDS wait_said= wait_told=
   LEASE_KEY_FD=
-  # A compile check runs on a host slot whatever VM the job's other runs use.
-  [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
+  [ -z "${REMOTE_VM:-}" ] || { lease_own "$key"; return; }
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
   # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever. A regeneration's
@@ -904,19 +876,16 @@ lease() {
       fi
       # An ordinary lease leaves a VM of several roles to a priority lease waiting for any of them (the daily Lean tests'
       # shards over the daily dependency parts on the lanes' xlarge).
-      if [ -z "$mark" ] && [[ $id != host-* ]]; then
+      if [ -z "$mark" ]; then
         local other waiting=
         for other in $(awk -v id="$id" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
           [ "$other" = "$role" ] || ! priority_waiting "$other" || waiting=1
         done
         [ -z "$waiting" ] || continue
       fi
-      # A host slot runs in the caller's checkout itself.
-      if ! is_host "$id"; then
-        mkdir -p "$R/lock/checkout"
-        exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
-        flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
-      fi
+      mkdir -p "$R/lock/checkout"
+      exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
+      flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
       for slot in $(vm_slots "$id"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
@@ -933,7 +902,7 @@ lease() {
             ahead=
             LEASED=$id LEASE_SLOT=$slot
             rm -f ${mark:+"$mark"} ${writer:+"$writer"} ${waiter:+"$waiter"}
-            is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            lease_log lease "$id" "$slot" "$role" "$key"
             [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
             [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
