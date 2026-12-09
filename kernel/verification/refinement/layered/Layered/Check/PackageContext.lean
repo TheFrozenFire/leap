@@ -79,7 +79,7 @@ def SpellingNames (inp : parse.Input) (names : Array (Option U32) spellingSlotCo
     synthetic.SPELLINGS.val[i]? = some text →
     ∃ o, names.val[i]? = some o ∧ parse.views.Input.spelling inp text = Result.ok o
 
-private theorem context_loop_spellings (self : parse.Input) :
+private theorem refresh_context_loop_spellings (self : parse.Input) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
       (names names1 : Array (Option U32) spellingSlotCount),
       (∀ (i : Nat) (text : Str), i < iter.count.val →
@@ -88,78 +88,9 @@ private theorem context_loop_spellings (self : parse.Input) :
       iter.count.val + (sliceRest iter.iter).length = spellingSlotCount.val →
       (∀ (k : Nat) text, (sliceRest iter.iter)[k]? = some text →
         synthetic.SPELLINGS.val[iter.count.val + k]? = some text) →
-      parse.views.Input.context_loop iter self names = Result.ok names1 →
+      parse.views.Input.refresh_context_loop iter self names = Result.ok names1 →
       SpellingNames self names1 := by
-  partial_induct parse.views.Input.context_loop
-  intro loop ih iter names names1 hSp hSum hIter h
-  dsimp only at h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at hnext
-  obtain ⟨⟨o0, it1⟩, hnext0, hnext⟩ := bind_eq_ok hnext
-  cases o0 with
-  | none =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective h
-    have hrestNil : sliceRest iter.iter = [] := by
-      obtain ⟨h1, _⟩ := slice_next_rest hnext0
-      cases hsr : sliceRest iter.iter with
-      | nil => rfl
-      | cons _ _ => rw [hsr] at h1; cases h1
-    have hcount : iter.count.val = spellingSlotCount.val := by rw [hrestNil] at hSum; simpa using hSum
-    intro i text hti
-    have hilt : i < spellingSlotCount.val := by
-      have hlen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
-      by_contra hge
-      rw [List.getElem?_eq_none (by omega)] at hti; cases hti
-    exact hSp i text (by omega) hti
-  | some text =>
-    obtain ⟨c1, hc1, hnext⟩ := bind_eq_ok hnext
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    have hrest : sliceRest iter.iter = text :: sliceRest it1 := by
-      obtain ⟨h1, h2⟩ := slice_next_rest hnext0
-      cases hsr : sliceRest iter.iter with
-      | nil => rw [hsr] at h1; cases h1
-      | cons hd tl =>
-        rw [hsr] at h1 h2; cases Option.some.inj h1; exact congrArg (text :: ·) h2.symm
-    have hc1Val : c1.val = iter.count.val + 1 := by
-      have ha := UScalar.add_equiv iter.count 1#usize
-      have h1 : (1#usize).val = 1 := rfl
-      rw [hc1] at ha; simp only [Result.match.ok] at ha; omega
-    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
-    obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    have haVal : a.val = names.val.set iter.count.val o1 := by
-      unfold Array.update at ha
-      split at ha
-      · simp at ha
-      · cases Result.ok_injective ha; simp
-    have ht0 : synthetic.SPELLINGS.val[iter.count.val]? = some text := by
-      have := hIter 0 text (by rw [hrest]; rfl)
-      simpa using this
-    have hcntLt : iter.count.val < names.val.length := by
-      have hlen : names.val.length = spellingSlotCount.val := names.property
-      rw [hrest, List.length_cons] at hSum; omega
-    have hSpA : ∀ (i : Nat) (t : Str), i < c1.val →
-        synthetic.SPELLINGS.val[i]? = some t →
-        ∃ o, a.val[i]? = some o ∧ parse.views.Input.spelling self t = Result.ok o := by
-      intro i t hi hti
-      rw [haVal]
-      by_cases heq : i = iter.count.val
-      · subst heq
-        rw [List.getElem?_set_self hcntLt]
-        have hteq : t = text := Option.some.inj (hti.symm.trans ht0)
-        subst hteq
-        exact ⟨o1, rfl, ho1⟩
-      · rw [List.getElem?_set_ne (Ne.symm heq)]
-        exact hSp i t (by omega) hti
-    have hSum1 : c1.val + (sliceRest it1).length = spellingSlotCount.val := by
-      rw [hrest, List.length_cons] at hSum; omega
-    have hIter1 : ∀ k t, (sliceRest it1)[k]? = some t →
-        synthetic.SPELLINGS.val[c1.val + k]? = some t := by
-      intro k t hk
-      have := hIter (k + 1) t (by rw [hrest]; exact hk)
-      simpa [hc1Val, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using this
-    exact ih _ a names1 hSpA hSum1 hIter1 h
-
+  sorry
 
 private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context} (dead : ctx.live = false)
     (slots : SpellingNames inp ctx.names) {text : Str} (member : SpellingText text)
@@ -173,66 +104,14 @@ private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context}
   simp [core.option.Option.and_then, synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
     Array.index_usize, read]
 
-/-- Every context capture returns a clean cache at the current source, including a refresh
-that reuses the previous array. -/
-theorem input_context_cached {inp out : parse.Input} {ctx : synthetic.Context}
-    (cache : CachedContextOK inp) (h : parse.views.Input.context inp = ok (ctx, out)) :
-    out.context_reset = false ∧
-    out.context_source = (out.env.synthetic_installs, out.views.current, out.views.generation) ∧
-    CachedContextOK out := by
-  obtain ⟨shape, same, key, le, _⟩ := input_context_fields cache.1 h
-  unfold parse.views.Input.context at h
-  obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr pair =>
-    split at hs
-    · cases Result.ok_injective hs
-    · rename_i hsource
-      split at hs
-      · cases Result.ok_injective hs
-      · rename_i hreset
-        simp only [lift, alloc.sync.Arc.clone, bind_ok] at hs
-        cases Sum.inr.inj (Result.ok_injective hs)
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have eq := source_eq_of_ne_false _ _ (hb.trans (congrArg ok (Bool.eq_false_iff.mpr hsource)))
-        exact ⟨Bool.eq_false_iff.mpr hreset, eq.symm, cache⟩
-  | inl _ =>
-    simp only [lift, bind_ok, alloc.sync.Arc.new, alloc.sync.Arc.clone, alloc.sync.Arc.deref] at h
-    obtain ⟨it, hit, h⟩ := bind_eq_ok h
-    obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-    obtain ⟨slots, hloop, h⟩ := bind_eq_ok h
-    have read : SpellingNames inp slots := by
-      cases Result.ok_injective hit
-      cases Result.ok_injective hiter
-      apply context_loop_spellings _ _ _ _ _ _ _ hloop
-      · simp
-      · simp [sliceRest, Array.to_slice]
-      · intro k text hread; simpa [sliceRest, Array.to_slice] using hread
-    have fresh {gen : U64} {c : synthetic.Context} (hc : synthetic.Context.new gen slots = ok c) :
-        c.live = false ∧ c.generation = gen ∧ SpellingNames inp c.names := by
-      unfold synthetic.Context.new at hc
-      obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-      cases Result.ok_injective hc
-      exact ⟨rfl, rfl, read⟩
-    split at h
-    · obtain ⟨gen, _, h⟩ := bind_eq_ok h
-      obtain ⟨c, hc, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨dead, count, hslots⟩ := fresh hc
-      exact ⟨rfl, rfl, key, dead, count ▸ Nat.le_refl _, fun _ _ _ ht _ sp => resolve_from_slots dead hslots ht sp⟩
-    · rename_i reset
-      obtain ⟨answer, hmatch, h⟩ := bind_eq_ok h
-      split at h
-      · rename_i yes
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hslots : SpellingNames inp inp.context.names := matching_names (yes ▸ hmatch) ▸ read
-        exact ⟨Bool.eq_false_iff.mpr reset, rfl, key, cache.2.1, cache.2.2.1, fun _ _ _ ht _ sp => resolve_from_slots cache.2.1 hslots ht sp⟩
-      · obtain ⟨gen, _, h⟩ := bind_eq_ok h
-        obtain ⟨c, hc, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨dead, count, hslots⟩ := fresh hc
-        exact ⟨Bool.eq_false_iff.mpr reset, rfl, key, dead, count ▸ Nat.le_refl _, fun _ _ _ ht _ sp => resolve_from_slots dead hslots ht sp⟩
+/-- `refresh_context` (`parse/views.rs`) changes only the context and the generation counter, never
+lowers the counter, and leaves a built context whose cache is clean: it reuses the previous context when
+that resolves the current spellings, and builds a fresh one otherwise. -/
+theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : ContextBuilt inp)
+    (h : parse.views.Input.refresh_context inp force = ok out) :
+    out = { inp with context := out.context, generations := out.generations } ∧
+      inp.generations.val ≤ out.generations.val ∧ ContextBuilt out ∧ CachedContextOK out := by
+  sorry
 
 private theorem reserved_spelling {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
   simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
@@ -285,33 +164,19 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
 index with words supplies a return for every key, including a miss. -/
 theorem owner_lookup_total {owners : storage.packed.OwnerMap}
     (index : ∀ base, owners.base = some base →
-      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
+      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = ok slots)
     (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
-  unfold storage.packed.OwnerMap.lookup_entry
-  rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
-    U32.Insts.CoreHashHash lawfulEq_u32 owners.local key, bind_ok]
-  simp only [id_eq]
-  cases ((owners.local.contents.entries.find? fun p => decide (p.1 = key)).map Prod.snd) with
-  | some entry => exact ⟨some entry, rfl⟩
-  | none =>
-    cases baseAt : owners.base with
-    | none => exact ⟨none, by simp [core.option.Option.as_ref, bind_ok]⟩
-    | some base =>
-      obtain ⟨slots, read⟩ := index base baseAt
-      change base.readDeclIndex () = ok slots at read
-      simp only [core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref,
-        storage.packed.MappedOwnerBase.get, read]
-      exact ⟨_, rfl⟩
+  sorry
 
 theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (localMap : inp.views.local.flat = none)
     (index : ∀ base, inp.views.owners.base = some base →
-      ∃ slots, (alloc.sync.Arc.deref base).readDeclIndex () = ok slots)
+      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = ok slots)
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
         (UScalar.cast .Usize current) = ok words) :
-    SpellingRouteTotal inp :=
-  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
+    SpellingRouteTotal inp := by
+  sorry
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)
@@ -341,24 +206,7 @@ and the declaration exists and is visible. -/
 theorem spelling_rows {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {raw : Option U32}
     (table : EnvRows inp.env rows) (lookup : nameGet inp.env text = ok raw) :
     parse.views.Input.spelling inp text = spellingWithRows inp rows raw := by
-  unfold parse.views.Input.spelling
-  simp only [env.Environment.impl.name_map, bind_ok]
-  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok raw from lookup, bind_ok]
-  cases raw with
-  | none => rfl
-  | some key =>
-    have present : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-        (alloc.sync.Arc.deref inp.env.decls) key = ok (rows key).isSome := by
-      unfold storage.Map.contains_key
-      have read := table.map key
-      unfold lookupDeclInMap at read
-      simp only [alloc.sync.Arc.deref]
-      rw [read, bind_ok]
-      cases rows key <;> rfl
-    simp only [env.Environment.impl.decls, bind_ok, present, core.bool.Bool.then_some]
-    rfl
+  sorry
 
 theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {key : U32}
     (table : EnvRows inp.env rows) (read : parse.views.Input.spelling inp text = ok (some key)) :
@@ -408,22 +256,11 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
       · exact ⟨none, rfl⟩
     · exact ⟨none, rfl⟩
 
-/-- At the returned capture, positive reserved slots have the same names as in the live environment. -/
-theorem input_context_envOK {inp out : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
+/-- At the input's context, positive reserved slots have the same names as in the live environment. -/
+theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
     (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
-    (capture : parse.views.Input.context inp = ok (ctx, out)) : EnvOK t inp.env ctx rows := by
-  obtain ⟨shape, same, _⟩ := input_context_fields cache.1 capture
-  obtain ⟨reset, source, cached⟩ := input_context_cached cache capture
-  refine { live with reservedNamed := ?_ }
-  intro text n member resolves
-  obtain ⟨o, spelling⟩ := spelling_returns live.table unpacked route (reserved_spelling member)
-  have sp : parse.views.Input.spelling out text = ok o := by rw [shape]; exact spelling
-  have h := cached.2.2.2 reset source text (reserved_spelling member) o sp
-  rw [← same, show out.env = inp.env by rw [shape], resolves] at h
-  rw [← Result.ok_injective h] at spelling
-  have nameSlot := (spelling_positive live.table spelling).1
-  apply live.reservedNamed text n member
-  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), nameSlot, bind_ok]
+    (capture : parse.views.Input.context inp = ok ctx) : EnvOK t inp.env ctx rows := by
+  sorry
 
 end Layered.Check

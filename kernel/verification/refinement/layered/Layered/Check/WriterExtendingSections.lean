@@ -326,6 +326,7 @@ def WriteDeclsExtendingSpec : Prop :=
         secView d1 c1 (DECLS - 1) = secView d0 c0 (DECLS - 1) ++ leBytes32 recs.flatten ∧
         es.Pairwise (fun a b => a.1.val < b.1.val) ∧
         (∀ k d, (k, d) ∈ es ↔ lookupDeclInMap input.env.decls k = Result.ok (some d)) ∧
+        (∀ k, (∀ d, (k, d) ∉ es) → lookupDeclInMap input.env.decls k = Result.ok none) ∧
         recs.length = es.length ∧ (∀ r ∈ recs, r.length = 8) ∧
         wordsN idx.val = idxAfter (List.replicate tn.val 0) 0 es ∧
         ∀ (b : ByteArray) (dir : Directory) (Wd : List Nat) (Bd : List UInt8),

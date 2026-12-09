@@ -20,7 +20,7 @@ namespace Probe.Witnesses
 
 /-- Minimal reduction laws for the two opaque external Rust axioms (`Arc::get_mut` and
 `CancelToken::never`) executed by `Universes::default`, `Terms::new`, `Store::default`, and
-`Engine::new` (consistent with `EndStatement.arcCowLaw`). -/
+`Engine::new` (consistent with `Layered.Check.arcGetMutLaw`). -/
 structure WitnessExtLaws : Prop where
   arcGetMut : ∀ {T : Type} (x : T),
     alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (some x, fun o => o.getD x)

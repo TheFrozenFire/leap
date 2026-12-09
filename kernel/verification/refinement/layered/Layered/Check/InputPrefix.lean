@@ -54,6 +54,12 @@ def CachedContextOK (inp : parse.Input) : Prop :=
   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
     synthetic.resolve inp.env inp.context text = ok o
 
+/-- The input's context is the one `Context::new` builds from its generation and names, at a generation the
+input has issued. -/
+def ContextBuilt (inp : parse.Input) : Prop :=
+  synthetic.Context.new inp.context.generation inp.context.names = ok inp.context ∧
+    inp.context.generation.val ≤ inp.generations.val
+
 /-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing
 (`flat = none`), i.e., in-memory storage (where `trim_decoded_pages` is a literal no-op needing
 zero `PagesTrimLaw`). -/
