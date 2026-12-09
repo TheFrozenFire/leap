@@ -20,7 +20,7 @@ This file proves, with zero sorries and zero assumptions on the host cells:
   assumption on `decoded_bytes`).
 - `pages_get_of_decode`: conversely, when `CacheLayoutOK` holds, `i < len`, `page_start + 64` is
   representable, every entry of `i`'s page decodes, and `PageRecord.decoded_bytes` returns on
-  slices, `Pages.get` returns `ok (f i.val)`.
+  slices of decoded elements, `Pages.get` returns `ok (f i.val)`.
 - `arenaCell_packed_eq_of_some` and `arenaCell_packed_eq_decode`: the corresponding soundness and
   pinning equalities for `arenaCell` on a packed `verified_arena.Arena`.
 -/
@@ -513,7 +513,8 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
     (hdec : ∀ idx : Usize, page.val * 64 ≤ idx.val →
       idx.val < min (page.val * 64 + 64) c.len.val →
       inst.decode c.image idx = ok (f idx.val))
-    (hbytes : ∀ s : Slice T, ∃ b, inst.decoded_bytes s = ok b) :
+    (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode c.image idx = ok x) →
+      ∃ b, inst.decoded_bytes s = ok b) :
     ∃ values, storage.page_cache.Cache.decode_page inst c page = ok values ∧
       values.val = (List.range (min (page.val * 64 + 64) c.len.val - page.val * 64)).map
         (fun j => f (page.val * 64 + j)) := by
@@ -545,7 +546,20 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
       change (alloc.vec.Vec.with_capacity T capArg).val.length + (_ - _) ≤ Usize.max
       rw [hlen0, hstart, hend]; omega)
     (fun idx hlo hhi => hdec idx (by rw [← hstart]; exact hlo) (by rw [← hend]; exact hhi))
-  obtain ⟨bytes, hbytes_eq⟩ := hbytes values1.slice
+  have hvals : values1.val = (List.range (min (page.val * 64 + 64) c.len.val - page.val * 64)).map
+      (fun j => f (page.val * 64 + j)) := by
+    rw [hval, hcap0, List.nil_append, hstart, hend]
+  obtain ⟨bytes, hbytes_eq⟩ := hbytes values1.slice (by
+    intro x hx
+    have hx' : x ∈ values1.val := hx
+    rw [hvals, List.mem_map] at hx'
+    obtain ⟨j, hj, rfl⟩ := hx'
+    rw [List.mem_range] at hj
+    have hb : page.val * 64 + j ≤ Usize.max := by omega
+    refine ⟨Usize.ofNatCore (page.val * 64 + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow), ?_⟩
+    have := hdec (Usize.ofNatCore (page.val * 64 + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow))
+      (by simp) (by simp; omega)
+    simpa using this)
   refine ⟨values1.slice, ?_, ?_⟩
   · unfold storage.page_cache.Cache.decode_page
     have hrem := hashmap_remove_empty core.cmp.EqUsize Usize.Insts.CoreHashHash
@@ -559,8 +573,7 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
       hrem]
     dsimp only [capArg] at hloop
     rw [hloop, bind_ok, hbytes_eq, bind_ok]
-  · change values1.val = _
-    rw [hval, hcap0, List.nil_append, hstart, hend]
+  · exact hvals
 
 /-- Unconditional soundness of `Pages.get` under an empty initial `parked` map: any value
 returned by `Pages.get` at index `i` is the exact value of `PageRecord.decode` on the backing
@@ -605,7 +618,8 @@ theorem pages_get_eq_decode {T : Type} (inst : storage.PageRecord T)
 
 /-- Completeness of `Pages.get` matching `PagesHostReads`: when `CacheLayoutOK` holds, `i < len`,
 `page_start + 64` is representable, every index on `i`'s page decodes via `f`, and
-`PageRecord.decoded_bytes` returns on slices, `Pages.get` returns `ok (f i.val)`. -/
+`PageRecord.decoded_bytes` returns on slices of decoded elements (`decodedBytes_of_decoded`), `Pages.get` returns
+`ok (f i.val)`. -/
 theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
     {p : storage.page_cache.Pages T} {i : Usize} {f : Nat → T}
     (hlay : CacheLayoutOK p.cache)
@@ -614,7 +628,8 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
     (hdec : ∀ idx : Usize, (i.val / 64) * 64 ≤ idx.val →
       idx.val < min ((i.val / 64) * 64 + 64) p.cache.len.val →
       inst.decode p.cache.image idx = ok (f idx.val))
-    (hbytes : ∀ s : Slice T, ∃ b, inst.decoded_bytes s = ok b) :
+    (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode p.cache.image idx = ok x) →
+      ∃ b, inst.decoded_bytes s = ok b) :
     storage.page_cache.Pages.get inst p i = ok (f i.val) := by
   have hpage_c : storage.page_cache.PAGE.val = 64 := page_val
   have hsuper_c : storage.page_cache.SUPER_PAGES.val = 64 := super_pages_val
@@ -789,7 +804,7 @@ theorem arenaCell_packed_eq_of_some {α : Type} [ArenaRecord α]
 /-- Pinning lemma for `arenaCell` on a packed `verified_arena.Arena` prefix (`host-interface.md`):
 when `p.cache` satisfies `CacheLayoutOK` (in particular, empty initial `parked` map as produced by
 `Cache.new`), `i` lies in the packed prefix with `page_start + 64 ≤ Usize.max`, every entry on
-`i`'s page decodes via `f`, and `ArenaRecord.record.decoded_bytes` returns on slices, `arenaCell a i`
+`i`'s page decodes via `f`, and `ArenaRecord.record.decoded_bytes` returns on slices of decoded elements, `arenaCell a i`
 is pinned to `some (f i)`. -/
 theorem arenaCell_packed_eq_decode {α : Type} [ArenaRecord α]
     {a : verified_arena.Arena α} {fl : storage.Flat α} {p : storage.page_cache.Pages α}
@@ -807,7 +822,8 @@ theorem arenaCell_packed_eq_decode {α : Type} [ArenaRecord α]
     (hdec : ∀ idx : Usize, (i / 64) * 64 ≤ idx.val →
       idx.val < min ((i / 64) * 64 + 64) p.cache.len.val →
       ArenaRecord.record.decode p.cache.image idx = ok (f idx.val))
-    (hbytes : ∀ s : Slice α, ∃ b, ArenaRecord.record.decoded_bytes s = ok b) :
+    (hbytes : ∀ s : Slice α, (∀ x ∈ s.val, ∃ idx, ArenaRecord.record.decode p.cache.image idx = ok x) →
+      ∃ b, ArenaRecord.record.decoded_bytes s = ok b) :
     arenaCell a i = some (f i) := by
   have hi_le : i ≤ Usize.max := by have := usize_val_le_max a.base.len; omega
   let idx : Usize := Usize.ofNatCore i (Nat.lt_of_le_of_lt hi_le usize_max_lt_pow)
