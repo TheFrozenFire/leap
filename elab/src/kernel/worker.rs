@@ -1948,9 +1948,7 @@ fn new_slot(host: &mut Host, queue: Option<std::sync::mpsc::Sender<Session>>) ->
 /// Make the calling thread `slot`'s: its checks run on checking threads of the slot's own, which carry its name.
 fn endpoint_thread(slot: &'static Slot) {
     SLOT.set(Some(slot));
-    let name = std::ffi::CString::new(endpoint_name(slot.index)).expect("a thread name");
-    // SAFETY: `PR_SET_NAME` reads the NUL-terminated name, which outlives the call.
-    leap_kernel::parse::bind_checkers(leap_kernel::parse::checker_pool(move || leap_sys::process::set_thread_name(&name)));
+    leap_kernel::parse::bind_checkers(leap_kernel::parse::checker_pool(endpoint_name(slot.index)));
 }
 
 /// The flag that cancels the calling endpoint thread's running check.
