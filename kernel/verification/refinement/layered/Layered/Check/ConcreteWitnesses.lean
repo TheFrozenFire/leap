@@ -250,7 +250,7 @@ theorem treeBlock_nestedSupported :
   · intro ⟨s, hs⟩ ⟨c, hc⟩ ⟨r, hr⟩ ⟨a, ha⟩ _ ⟨q, hq⟩
     match s, hs, c, hc, r, hr, a, ha, q, hq with
     | 0, _, 0, _, 0, _, 0, _, 0, _ =>
-      exact ⟨⟨funext fun x => Fin.elim0 x, fun p => Fin.elim0 p⟩, fun i => Fin.elim0 i⟩
+      exact .of_selfUniform ⟨⟨funext fun x => Fin.elim0 x, fun p => Fin.elim0 p⟩, fun i => Fin.elim0 i⟩
   · let st0 : NestedState E₀ I := NestedState.ofAux I ⟨0, by decide⟩
     let S : Fin 1 → NestedState E₀ I := fun _ => st0
     let hpt0 : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl)) (st0.params q) (st0.params q)
@@ -275,7 +275,8 @@ theorem treeBlock_nestedSupported :
                   targetNoHere := fun i => Fin.elim0 i
                   recTeleNoHere := fun r => Fin.elim0 r
                   recIdxNoHere := fun r => Fin.elim0 r
-                  recTarget := fun r => Fin.elim0 r }
+                  recTargetIdx := fun r => Fin.elim0 r
+                  recTargetMatch := fun r => Fin.elim0 r }
               | 1, _ =>
                 { isChild := fun _ => true
                   ordNonChild := fun ⟨f, hf⟩ h => by cases h
@@ -308,8 +309,9 @@ theorem treeBlock_nestedSupported :
                   targetNoHere := fun i => Fin.elim0 i
                   recTeleNoHere := fun ⟨r, hr⟩ j => match r, hr with | 0, _ => Fin.elim0 j
                   recIdxNoHere := fun ⟨r, hr⟩ i => match r, hr with | 0, _ => Fin.elim0 i
-                  recTarget := fun ⟨r, hr⟩ => match r, hr with
-                    | 0, _ => ⟨⟨0, by decide⟩, StateEqNoRec.of_eq rfl hpt0⟩ } }
+                  recTargetIdx := fun ⟨r, hr⟩ => match r, hr with | 0, _ => ⟨0, by decide⟩
+                  recTargetMatch := fun ⟨r, hr⟩ => match r, hr with
+                    | 0, _ => StateEqNoRec.of_eq rfl hpt0 } }
     · match a, ha with | 0, _ => exact StateEqNoRec.of_eq rfl hpt0
 
 /-- Concrete nested `Tree : Type | node : List Tree → Tree` admission, `SetSupported`,

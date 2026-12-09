@@ -261,8 +261,8 @@ theorem generate_nested_flags : GenerateNestedFlags := by
   · -- with nesting: the original block is declared over the pass's declarations
     obtain ⟨nst2, auxrecnames, recmap, input3, inp0, inpA, inpB, inpC, input4, input5, input6, input7, input8,
       input9, input10, input11, generated, ilsA, s1, v', i0, depCtx, known, inputD, -, -, -, hrn, -, -, -, -, -, -, -,
-      -, -, -, -, hlen, -, hd4, hc4, -, -, -, -, -, -, -, -, hdi, hoc, hocc, hdc, hctx, -, -, hwr, hdcl, hcar, hcr,
-      hir⟩ := generate_nested_split h hnew hrc hm
+      -, -, -, -, -, -, -, -, -, -, -, hlen, -, hd4, hc4, -, -, -, -, -, -, -, -, hdi, hoc, hocc, hdc, hctx, -, -, hwr,
+      hdcl, hcar, hcr, hir⟩ := generate_nested_split h hnew hrc hm
     have hR3 : EnvRows input3.env rows := hR2.kept (nested_recursor_names_decls hrn)
     have hR4 : EnvRows input4.env rows := hR3.kept ⟨hd4, .inr hc4⟩
     obtain ⟨R5, hR5, hk5, hp5⟩ := declare_inductives_rows (R := rows) hdi hR4

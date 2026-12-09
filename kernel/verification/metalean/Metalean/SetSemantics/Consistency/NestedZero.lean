@@ -1102,10 +1102,10 @@ def AuxStepPred (ls : Fin ι.nlevels → Level 0) (vps : Slots.{u} ι.nparams)
           γ_fd)) ∧
     -- (2) Native recursive fields
     (∀ (r : Fin ((S k).sig.ctors (S k).sort c).nrecFields),
-      let k' : Fin nStates := Classical.choose (hc.recTarget r)
+      let k' : Fin nStates := hc.recTargetIdx r
       let hidxEq : (S k').sig.nindices (S k').sort =
           (S k).sig.allNindices (((S k).sig.ctors (S k).sort c).recursiveTarget r) :=
-        (Classical.choose_spec (hc.recTarget r)).nindices_eq.trans ((S k).fam_nindices _)
+        (hc.recTargetMatch r).nindices_eq.trans ((S k).fam_nindices _)
       vrecFds r ∈ (Ctx.denote m.atoms ![] (recTele₀ S hvalid k c r){ls}).pi
         (fun δ =>
           auxFiber S U k' (fun i =>
@@ -1299,9 +1299,9 @@ theorem auxStepPred_mem_BOf {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} �
           (fun p => .var (p.castAdd _)) Subst.id⟧ := by
     intro r
     have hrm := hrec r
-    let k' := Classical.choose (((hvalid k).ctors c).recTarget r)
+    let k' := ((hvalid k).ctors c).recTargetIdx r
     have hmatch : NestedRecTargetMatches S st c r k' :=
-      Classical.choose_spec (((hvalid k).ctors c).recTarget r)
+      ((hvalid k).ctors c).recTargetMatch r
     have hidxEq : (S k').sig.nindices (S k').sort =
         st.sig.allNindices ((st.sig.ctors st.sort c).recursiveTarget r) :=
       hmatch.nindices_eq.trans (st.fam_nindices _)
@@ -2496,6 +2496,15 @@ private theorem BOf_child_rank
     rw [ctx_proj_map, Expr.denote_map (.step .refl) hρ.atomsMap]
   exact ih (rank k') hlt k' rfl _ _ hreach_m happ
 
+private theorem auxTag_eq_of_state_eq {k₁ k₂ : Fin nStates} (hk : k₁ = k₂)
+    {vis₁ : Slots.{u} ((S k₁).sig.nindices (S k₁).sort)}
+    {vis₂ : Slots.{u} ((S k₂).sig.nindices (S k₂).sort)}
+    (hvis : ∀ i : Fin ((S k₁).sig.nindices (S k₁).sort), vis₁ i = vis₂ (i.cast (by rw [hk])))
+    (v : ZFSet.{u}) :
+    auxTag S k₁ vis₁ v = auxTag S k₂ vis₂ v := by
+  subst hk
+  exact congrArg (fun x => auxTag S k₁ x v) (funext fun i => hvis i)
+
 include hE₀ in
 /-- Primary-sort case of `propInd_primary` in `BOf_subset_YCand`. -/
 private theorem BOf_prim_case
@@ -2505,13 +2514,20 @@ private theorem BOf_prim_case
     {vps : Slots.{u} ι.nparams} {X : ZFSet.{u}}
     {ρ : Atom (ζ₀.snoc (.inductive ι)) 0 → ZFSet.{u}}
     (hρ : LevelSortedAt m I ls vps X ρ) (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
-    (rank : Fin nStates → Nat) (n : Nat) (k₀ : Fin nStates) (hrank_eq : rank k₀ = n)
-    (hrank_prim : ∀ (s₁ : Fin (S k₀).sig.nsorts) (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inl s₁)))
-      (c : Fin ((S k₀).sig.nctors s₁)),
+    (famIdx : (k₀ : Fin nStates) → (S k₀).sig.SortIdx → Fin nStates)
+    (rank : Fin nStates → Nat)
+    (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t))
+    (n : Nat) (k₀ : Fin nStates) (hrank_eq : rank k₀ = n)
+    (hrank_prim : ∀ (s₁ : Fin (S k₀).sig.nsorts) (c : Fin ((S k₀).sig.nctors s₁)),
+      let k := famIdx k₀ (.inl s₁)
+      let hSk := hstate k₀ (.inl s₁)
       let c_k : Fin ((S k).sig.nctors (S k).sort) := c.cast hSk.nctors_eq.symm
       let hc := (hvalid k).ctors c_k
-      ∀ (fd : Fin ((S k).sig.ctors (S k).sort c_k).nfields) (his : hc.isChild fd = true)
-        (k' : Fin nStates), (hc.ordChild fd his).target = .inr k' → rank k' < rank k₀)
+      (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+        hc.recTargetIdx r_k =
+          famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget (r_k.cast (hSk.nrecFields_eq c_k)))) ∧
+      (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates),
+        (hc.ordChild fd his).target = .inr k' → rank k' < rank k₀))
     (ih : ∀ m' < n, ∀ (k₁ : Fin nStates), rank k₁ = m' →
       ∀ (vis : Slots.{u} ((S k₁).sig.nindices (S k₁).sort)) (v : ZFSet.{u}),
         Reachable (· = stateParams S ρ ls vps k₁)
@@ -2532,18 +2548,18 @@ private theorem BOf_prim_case
       m.atoms[![]] ⊨ Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds) vd :
         ((E₀.get (S k₀).head).block.params ++ ((E₀.get (S k₀).head).block.ctors s₁ c).ordinaryTele ++
           (((E₀.get (S k₀).head).block.ctors s₁ c).recursive r).tele){(S k₀).levels{ls}} →
-      ∀ (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (((S k₀).sig.ctors s₁ c).recursiveTarget r))),
-        auxTag S k
-          (fun i => m.atoms[Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds) vd]⟦(((((E₀.get (S k₀).head).block.ctors s₁ c).recursive r).indices
-              (i.cast (hSk.nindices_eq.trans ((S k₀).fam_nindices _)))).instSelf (S k₀).head){(S k₀).levels{ls}}⟧)
-          (Aczel.apps (vrecFds r) vd) ∈ YCand m S hvalid ls vps X)
-    (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inl s₁))) :
-    auxTag S k
+      auxTag S (famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget r))
+        (fun i => m.atoms[Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds) vd]⟦(((((E₀.get (S k₀).head).block.ctors s₁ c).recursive r).indices
+            (i.cast ((hstate k₀ _).nindices_eq.trans ((S k₀).fam_nindices _)))).instSelf (S k₀).head){(S k₀).levels{ls}}⟧)
+        (Aczel.apps (vrecFds r) vd) ∈ YCand m S hvalid ls vps X) :
+    auxTag S (famIdx k₀ (.inl s₁))
       (fun i => m.atoms[Fin.append (stateParams S ρ ls vps k₀) vfds]⟦
         (((E₀.get (S k₀).head).block.ctors s₁ c).targetIndices
-          (i.cast (hSk.nindices_eq.trans ((S k₀).fam_nindices (.inl s₁))))){(S k₀).levels{ls}}⟧)
+          (i.cast ((hstate k₀ (.inl s₁)).nindices_eq.trans ((S k₀).fam_nindices (.inl s₁))))){(S k₀).levels{ls}}⟧)
       (m.atoms (.ctor (S k₀).head s₁ c ((S k₀).levels{ls}) (stateParams S ρ ls vps k₀) vfds vrecFds)) ∈
       YCand m S hvalid ls vps X := by
+  let k := famIdx k₀ (.inl s₁)
+  let hSk := hstate k₀ (.inl s₁)
   let st₀ := S k₀
   let I₀ := (E₀.get st₀.head).block
   let ls₀ := st₀.levels{ls}
@@ -2570,12 +2586,12 @@ private theorem BOf_prim_case
     exact ctor_eq_auxCtorVal m hE₀ (S k) hsp_k c_k vfds_k vrecFds_k hctx_k hrec_k
   refine mem_YCand_of_auxStepPred m hE₀ S hvalid hzero hvps ⟨c_k, vfds_k, vrecFds_k, ?_, ?_, hvis, hval⟩
   · refine BOf_ord_step m S hvalid hρ hvps k c_k vfds_k hsp_k hctx_k (fun fd ht k' htgt vd hreach happ => ?_)
-    have hlt : rank k' < n := hrank_eq ▸ hrank_prim s₁ k hSk c fd ht k' htgt
+    have hlt : rank k' < n := hrank_eq ▸ (hrank_prim s₁ c).2 fd ht k' htgt
     exact BOf_child_rank m S hvalid hzeroG hρ hvps rank n ih k c_k vfds_k hctx_k fd ht k' htgt hlt vd hreach happ
   · intro r_k
-    let k' := Classical.choose (((hvalid k).ctors c_k).recTarget r_k)
+    let k' := ((hvalid k).ctors c_k).recTargetIdx r_k
     have hmatch_k : NestedRecTargetMatches S (S k) c_k r_k k' :=
-      Classical.choose_spec (((hvalid k).ctors c_k).recTarget r_k)
+      ((hvalid k).ctors c_k).recTargetMatch r_k
     have hidxEq : (S k').sig.nindices (S k').sort =
         (S k).sig.allNindices (((S k).sig.ctors (S k).sort c_k).recursiveTarget r_k) :=
       hmatch_k.nindices_eq.trans ((S k).fam_nindices _)
@@ -2602,36 +2618,29 @@ private theorem BOf_prim_case
     have hsem_d : m.atoms[![]] ⊨ Fin.append (Fin.append vps₀ vfds) δ_st :
         (I₀.params ++ (I₀.ctors s₁ c).ordinaryTele ++ ((I₀.ctors s₁ c).recursive r).tele){ls₀} := by
       rw [Ctx.instL_append]; exact SemCtx.of_reachable_denote hctx_s hreach_st
-    have hfam : StateEqNoRec E₀ I (S k') (st₀.fam ((st₀.sig.ctors s₁ c).recursiveTarget r)) := by
-      have hm := nestedRecTargetMatches_of_stateEqNoRec S hE₀ hSk hmatch_k
-      have hc_eq : c_k.cast hSk.nctors_eq = c := by ext; rfl
-      have hgen : ∀ (c₂ : Fin (st.sig.nctors st.sort)) (hc₂ : c₂ = c)
-          (r₂ : Fin (st.sig.ctors st.sort c₂).nrecFields) (hr₂ : r₂.val = r.val),
-          NestedRecTargetMatches S st c₂ r₂ k' →
-          StateEqNoRec E₀ I (S k') (st₀.fam ((st₀.sig.ctors s₁ c).recursiveTarget r)) := by
-        rintro c₂ rfl r₂ hr₂ h2
-        have : r₂ = r := Fin.ext hr₂
-        subst this
-        have hfam_eq : ∀ t : st₀.sig.SortIdx, st.fam t = st₀.fam t := fun t => by cases t <;> rfl
-        exact (hfam_eq _).symm ▸ h2
-      exact hgen (c_k.cast hSk.nctors_eq) hc_eq (r_k.cast (hSk.nrecFields_eq c_k)) rfl hm
-    have hR_r := hih_s r δ_st hsem_d k' hfam
+    have hk'_eq : k' = famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget r) :=
+      (hrank_prim s₁ c).1 r_k
+    have hR_r := hih_s r δ_st hsem_d
     have happs_eq : Aczel.apps (vrecFds r) δ_st = Aczel.apps (vrecFds_k r_k) δ := by
       dsimp only [vrecFds_k, δ_st, r]
       exact apps_cast har (vrecFds (r_k.cast hnrf)) δ
-    have hidx_eq : (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-        m.atoms[Fin.append (Fin.append vps₀ vfds) δ_st]⟦
-          ((((I₀.ctors s₁ c).recursive r).indices
-            (i.cast (hfam.nindices_eq.trans (st₀.fam_nindices _)))).instSelf st₀.head){ls₀}⟧) =
-        (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-          m.atoms[Fin.append (Fin.append vps vfds_k) δ]⟦
-            (Classical.choose (((hvalid k).ctors c_k).recIdxNoHere r_k (i.cast hidxEq))){ls}⟧) := by
-      funext i
+    have htag_eq : auxTag S k'
+        (fun i => m.atoms[Fin.append (Fin.append vps vfds_k) δ]⟦
+          (Classical.choose (((hvalid k).ctors c_k).recIdxNoHere r_k (i.cast hidxEq))){ls}⟧)
+        (Aczel.apps (vrecFds_k r_k) δ) =
+        auxTag S (famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget r))
+          (fun i => m.atoms[Fin.append (Fin.append vps₀ vfds) δ_st]⟦
+            ((((I₀.ctors s₁ c).recursive r).indices
+              (i.cast ((hstate k₀ _).nindices_eq.trans ((S k₀).fam_nindices _)))).instSelf st₀.head){ls₀}⟧)
+          (Aczel.apps (vrecFds r) δ_st) := by
+      rw [happs_eq]
+      refine auxTag_eq_of_state_eq S hk'_eq (fun i => ?_) _
       have h1 := (hidx_tr (i.cast hidxEq)).symm
       have h2 := (recIdxNoHere_denote_eq m S hvalid hρ hvps k c_k r_k vfds_k hctx_k δ hreach_k (i.cast hidxEq)).symm
-      exact (congrArg (fun j => m.atoms[Fin.append (Fin.append vps₀ vfds) δ_st]⟦
-        ((((I₀.ctors s₁ c).recursive r).indices j).instSelf st₀.head){ls₀}⟧) (Fin.ext rfl)).trans (h1.trans h2)
-    exact mem_auxFiber.mpr ((congrArg₂ (fun vis v => auxTag S k' vis v ∈ YCand m S hvalid ls vps X) hidx_eq happs_eq).mp hR_r)
+      exact (h2.symm.trans h1.symm).trans
+        (congrArg (fun j => m.atoms[Fin.append (Fin.append vps₀ vfds) δ_st]⟦
+          ((((I₀.ctors s₁ c).recursive r).indices j).instSelf st₀.head){ls₀}⟧) (Fin.ext rfl))
+    exact mem_auxFiber.mpr (htag_eq ▸ hR_r)
 
 include hE₀ in
 /-- Auxiliary-sort case of `propInd_primary` in `BOf_subset_YCand`. -/
@@ -2642,21 +2651,25 @@ private theorem BOf_aux_case
     {vps : Slots.{u} ι.nparams} {X : ZFSet.{u}}
     {ρ : Atom (ζ₀.snoc (.inductive ι)) 0 → ZFSet.{u}}
     (hρ : LevelSortedAt m I ls vps X ρ) (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
-    (rank : Fin nStates → Nat) (n : Nat) (k₀ : Fin nStates) (hrank_eq : rank k₀ = n)
-    (hrank_aux : ∀ (a₁ : Fin (S k₀).sig.nnested) (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inr a₁)))
-      (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
+    (famIdx : (k₀ : Fin nStates) → (S k₀).sig.SortIdx → Fin nStates)
+    (rank : Fin nStates → Nat)
+    (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t))
+    (n : Nat) (k₀ : Fin nStates) (hrank_eq : rank k₀ = n)
+    (hrank_aux : ∀ (a₁ : Fin (S k₀).sig.nnested) (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
+      let k := famIdx k₀ (.inr a₁)
+      let hSk := hstate k₀ (.inr a₁)
       let aux₁ := (E₀.get (S k₀).head).block.auxSorts a₁
       let c' := c₁.cast aux₁.nctors_eq.symm
       let c_k : Fin ((S k).sig.nctors (S k).sort) := c'.cast hSk.nctors_eq.symm
       let hc := (hvalid k).ctors c_k
-      (∀ (fd : Fin ((S k).sig.ctors (S k).sort c_k).nfields)
-         (his : hc.isChild fd = true) (k' : Fin nStates)
+      (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates)
          (htgt : (hc.ordChild fd his).target = .inr k'),
-         NestedOrdEdgeBacked S (S k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨ rank k' < rank k₀) ∧
-      (∀ (r : Fin ((S k₀).fam (.inr a₁) |>.sig.ctors ((S k₀).fam (.inr a₁)).sort c').nrecFields)
-         (k' : Fin nStates),
-         NestedRecTargetMatches S ((S k₀).fam (.inr a₁)) c' r k' →
-         NestedRecEdgeBacked S (S k₀) a₁ c₁ r k' ∨ rank k' < rank k₀))
+         NestedOrdEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨
+         rank k' < rank k₀) ∧
+      (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+         NestedRecEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k))
+             (hc.recTargetIdx r_k) ∨
+         rank (hc.recTargetIdx r_k) < rank k₀))
     (ih : ∀ m' < n, ∀ (k₁ : Fin nStates), rank k₁ = m' →
       ∀ (vis : Slots.{u} ((S k₁).sig.nindices (S k₁).sort)) (v : ZFSet.{u}),
         Reachable (· = stateParams S ρ ls vps k₁)
@@ -2694,14 +2707,12 @@ private theorem BOf_aux_case
       Reachable (· = Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds₀) vrecFds₀)
         (Ctx.denote m.atoms ![] (((((E₀.get (S k₀).head).block.auxSorts a₁).ctors c₁).ihTele f).instSelf (S k₀).head){(S k₀).levels{ls}})
         (Fin.append (Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds₀) vrecFds₀) vd) →
-      ∀ (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (((S k₀).sig.auxCtors a₁ c₁).ihTarget f))),
-        auxTag S k
-          (fun i => m.atoms[Fin.append (Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds₀) vrecFds₀) vd]⟦
-            (((((E₀.get (S k₀).head).block.auxSorts a₁).ctors c₁).ihIndices f
-              (i.cast (hSk.nindices_eq.trans ((S k₀).fam_nindices _)))).instSelf (S k₀).head){(S k₀).levels{ls}}⟧)
-          (Aczel.apps (Fin.append vfds₀ vrecFds₀ (((S k₀).sig.auxCtors a₁ c₁).ihFieldPos f)) vd) ∈
-          YCand m S hvalid ls vps X)
-    (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inr a₁))) :
+      auxTag S (famIdx k₀ (((S k₀).sig.auxCtors a₁ c₁).ihTarget f))
+        (fun i => m.atoms[Fin.append (Fin.append (Fin.append (stateParams S ρ ls vps k₀) vfds₀) vrecFds₀) vd]⟦
+          (((((E₀.get (S k₀).head).block.auxSorts a₁).ctors c₁).ihIndices f
+            (i.cast ((hstate k₀ _).nindices_eq.trans ((S k₀).fam_nindices _)))).instSelf (S k₀).head){(S k₀).levels{ls}}⟧)
+        (Aczel.apps (Fin.append vfds₀ vrecFds₀ (((S k₀).sig.auxCtors a₁ c₁).ihFieldPos f)) vd) ∈
+        YCand m S hvalid ls vps X) :
     let I₀ := (E₀.get (S k₀).head).block
     let aux₁ := I₀.auxSorts a₁
     let I_a := (E₀.get aux₁.head).block
@@ -2709,14 +2720,16 @@ private theorem BOf_aux_case
     let ls_a := I₀.auxLevels a₁ ((S k₀).levels{ls})
     let vps_a : Slots.{u} aux₁.containerSig.nparams :=
       fun q => m.atoms[stateParams S ρ ls vps k₀]⟦((aux₁.params q).instSelf (S k₀).head){(S k₀).levels{ls}}⟧
-    auxTag S k
+    auxTag S (famIdx k₀ (.inr a₁))
       (fun i => m.atoms[Fin.append vps_a (fun f => vfds₀ (f.cast (aux₁.ctorArity_eq c₁).1))]⟦
         ((I_a.ctors aux₁.sort c').targetIndices
-          ((i.cast (hSk.nindices_eq.trans ((S k₀).fam_nindices (.inr a₁)))).cast aux₁.nindices_eq.symm)){ls_a}⟧)
+          ((i.cast ((hstate k₀ (.inr a₁)).nindices_eq.trans ((S k₀).fam_nindices (.inr a₁)))).cast aux₁.nindices_eq.symm)){ls_a}⟧)
       (m.atoms (.ctor aux₁.head aux₁.sort c' ls_a vps_a
         (fun f => vfds₀ (f.cast (aux₁.ctorArity_eq c₁).1))
         (fun r => vrecFds₀ (r.cast (aux₁.ctorArity_eq c₁).2)))) ∈
       YCand m S hvalid ls vps X := by
+  let k := famIdx k₀ (.inr a₁)
+  let hSk := hstate k₀ (.inr a₁)
   let st₀ := S k₀
   let I₀ := (E₀.get st₀.head).block
   let ls₀ := st₀.levels{ls}
@@ -2807,9 +2820,9 @@ private theorem BOf_aux_case
   refine mem_YCand_of_auxStepPred m hE₀ S hvalid hzero hvps ⟨c_k, vfds_k, vrecFds_k, ?_, ?_, hvis, hval⟩
   · -- Ordinary fields of `S k` (`StateEqNoRec` to `st₀.fam (.inr a₁)`)
     refine BOf_ord_step m S hvalid hρ hvps k c_k vfds_k hsp_k hctx_k (fun fd ht k' htgt vd hreach happ => ?_)
-    rcases (hrank_aux a₁ k hSk c₁).1 fd ht k' htgt with hbacked | hlt
+    rcases (hrank_aux a₁ c₁).1 fd ht k' htgt with hbacked | hlt
     · -- Backed by `(M8)` slot `f` of `st₀` at `(a₁, c₁)`
-      obtain ⟨f, hpos_eq, hk'_fam, harity, htele_eq, hidxEq, hidx_eq⟩ := hbacked
+      obtain ⟨f, hpos_eq, hk'_eq, harity, htele_eq, hidxEq, hidx_eq⟩ := hbacked
       let pf := ((hvalid k).ctors c_k).ordChild fd ht
       let γ_fd : Slots.{u} (ι.nparams + fd.val) :=
         Fin.append vps (fun prev => vfds_k (prev.castLE (Nat.le_of_lt fd.isLt)))
@@ -2860,7 +2873,7 @@ private theorem BOf_aux_case
           (Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => vd (j.cast harity.symm))) :=
         (substTele₃_reachable_iff m hρ st₀ (((aux₁.ctors c₁).ihTele f).instSelf st₀.head)
           vfds₀ vrecFds₀ (fun j => vd (j.cast harity.symm))).mp hreach_ih_ρ
-      have hR_ih := hih_a f (fun j => vd (j.cast harity.symm)) hreach_ih k' hk'_fam
+      have hR_ih := hih_a f (fun j => vd (j.cast harity.symm)) hreach_ih
       have hfield_eq : Fin.append vfds₀ vrecFds₀ ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f) = vfds_k fd := by
         have hpos' : (st₀.sig.auxCtors a₁ c₁).ihFieldPos f =
             Fin.castAdd (st₀.sig.auxCtors a₁ c₁).ctorNrecFields ((fd.cast hnf).cast (aux₁.ctorArity_eq c₁).1) := by
@@ -2871,14 +2884,16 @@ private theorem BOf_aux_case
           (st₀.auxFieldCtx a₁ c₁ ++
             (Ctx.renameN (Fin.castLE hbase) (pf.tele.map (Sigs.Prefix.step (sig := .inductive ι) .refl))).castEnd hlen_pf){ls} := by
         rw [Ctx.instL_append]; exact SemCtx.of_reachable_denote hγ_F hreach_pf
-      have hidx_den : (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-          m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => vd (j.cast harity.symm))]⟦
-            (((aux₁.ctors c₁).ihIndices f
-              (i.cast (hk'_fam.nindices_eq.trans (st₀.fam_nindices _)))).instSelf st₀.head){ls₀}⟧) =
-          (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-            m.atoms[Fin.append γ_fd vd]⟦
-              (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))){ls}⟧) := by
-        funext i
+      have htag_eq : auxTag S k'
+          (fun i => m.atoms[Fin.append γ_fd vd]⟦
+            (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))){ls}⟧)
+          (Aczel.apps (vfds_k fd) vd) =
+          auxTag S (famIdx k₀ ((st₀.sig.auxCtors a₁ c₁).ihTarget f))
+            (fun i => m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => vd (j.cast harity.symm))]⟦
+              (((aux₁.ctors c₁).ihIndices f
+                (i.cast ((hstate k₀ _).nindices_eq.trans (st₀.fam_nindices _)))).instSelf st₀.head){ls₀}⟧)
+            (Aczel.apps (vfds_k fd) vd) := by
+        refine auxTag_eq_of_state_eq S hk'_eq (fun i => ?_) _
         have heq_i := teleIdxEqNoRec_denote_eq m hρ.atomsMap hρ.selfMem ls hidx_eq hγ_pf i
         have hlhs : ρ[Fin.append γ_F (fun j => vd (j.cast harity.symm))]⟦
             (((pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl)).rename
@@ -2897,16 +2912,16 @@ private theorem BOf_aux_case
           denote_substParams₃_of m hρ st₀ (((aux₁.ctors c₁).ihIndices f (i.cast hidxEq)).instSelf st₀.head)
             vfds₀ vrecFds₀ (fun j => vd (j.cast harity.symm))
         rw [hlhs, hrhs] at heq_i
-        exact heq_i.symm
-      rw [hidx_den] at hR_ih
-      exact hR_ih
+        exact heq_i.trans (congrArg (fun j => m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => vd (j.cast harity.symm))]⟦
+          (((aux₁.ctors c₁).ihIndices f j).instSelf st₀.head){ls₀}⟧) (Fin.ext rfl))
+      exact htag_eq.symm ▸ hR_ih
     · exact BOf_child_rank m S hvalid hzeroG hρ hvps rank n ih k c_k vfds_k hctx_k fd ht k' htgt
         (hrank_eq ▸ hlt) vd hreach happ
   · -- Native recursive fields of `S k` (`StateEqNoRec` to `st₀.fam (.inr a₁)`)
     intro r_k
-    let k' := Classical.choose (((hvalid k).ctors c_k).recTarget r_k)
+    let k' := ((hvalid k).ctors c_k).recTargetIdx r_k
     have hmatch_k : NestedRecTargetMatches S (S k) c_k r_k k' :=
-      Classical.choose_spec (((hvalid k).ctors c_k).recTarget r_k)
+      ((hvalid k).ctors c_k).recTargetMatch r_k
     have hidxEq : (S k').sig.nindices (S k').sort =
         (S k).sig.allNindices (((S k).sig.ctors (S k).sort c_k).recursiveTarget r_k) :=
       hmatch_k.nindices_eq.trans ((S k).fam_nindices _)
@@ -2929,20 +2944,10 @@ private theorem BOf_aux_case
           (((((E₀.get (S k).head).block.ctors (S k).sort c_k).recursive r_k).indices i).instSelf (S k).head){(S k).levels{ls}}⟧ :=
       fun i => recIdxNoHere_denote_eq m S hvalid hρ hvps k c_k r_k vfds_k hctx_k δ hreach_k i
     let r : Fin (st.sig.ctors st.sort c').nrecFields := r_k.cast hnrf
-    have hmatch_st : NestedRecTargetMatches S st c' r k' := by
-      have hm := nestedRecTargetMatches_of_stateEqNoRec S hE₀ hSk hmatch_k
-      have hc_eq : c_k.cast hSk.nctors_eq = c' := by ext; rfl
-      have hgen : ∀ (c₂ : Fin (st.sig.nctors st.sort)) (hc₂ : c₂ = c')
-          (r₂ : Fin (st.sig.ctors st.sort c₂).nrecFields) (hr₂ : r₂.val = r.val),
-          NestedRecTargetMatches S st c₂ r₂ k' → NestedRecTargetMatches S st c' r k' := by
-        rintro _ rfl r₂ hr₂ h2
-        have : r₂ = r := Fin.ext hr₂
-        subst this
-        exact h2
-      exact hgen (c_k.cast hSk.nctors_eq) hc_eq (r_k.cast (hSk.nrecFields_eq c_k)) rfl hm
-    rcases (hrank_aux a₁ k hSk c₁).2 r k' hmatch_st with hbacked | hlt
+    rcases (hrank_aux a₁ c₁).2 r_k with hbacked | hlt
     · -- Backed by `(M8)` slot `f` of `st₀` at `(a₁, c₁)`
-      obtain ⟨f, hpos_eq, hk'_fam, harity, htele_eq, hidxEqR, hidxEqI, hidx_eq⟩ := hbacked
+      obtain ⟨f, hpos_eq, hk'_eq, harity₀, htele_eq, hidxEqR, hidxEqI, hidx_eq⟩ := hbacked
+      have harity : (st.sig.ctors st.sort c').recursiveArity r = (st₀.sig.auxCtors a₁ c₁).ihArity f := harity₀
       have har : ((S k).sig.ctors (S k).sort c_k).recursiveArity r_k = (st.sig.ctors st.sort c').recursiveArity r :=
         stateEqNoRec_recArity_symm hSk c' r_k
       let δ_st : Slots.{u} ((st.sig.ctors st.sort c').recursiveArity r) := fun j => δ (j.cast har.symm)
@@ -2994,7 +2999,7 @@ private theorem BOf_aux_case
           (Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => δ_st (j.cast harity.symm))) :=
         (substTele₃_reachable_iff m hρ st₀ (((aux₁.ctors c₁).ihTele f).instSelf st₀.head)
           vfds₀ vrecFds₀ (fun j => δ_st (j.cast harity.symm))).mp hreach_ih_ρ
-      have hR_ih := hih_a f (fun j => δ_st (j.cast harity.symm)) hreach_ih k' hk'_fam
+      have hR_ih := hih_a f (fun j => δ_st (j.cast harity.symm)) hreach_ih
       have hfield_eq : Fin.append vfds₀ vrecFds₀ ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f) = vrecFds r := by
         have hpos' : (st₀.sig.auxCtors a₁ c₁).ihFieldPos f =
             Fin.natAdd (st₀.sig.auxCtors a₁ c₁).ctorNfields (r.cast (aux₁.ctorArity_eq c₁).2) := by
@@ -3009,14 +3014,16 @@ private theorem BOf_aux_case
             (Ctx.renameN (Fin.castLE hbase)
               (st.substTele₂ (((E₀.get st.head).block.ctors st.sort c').recursive r).tele)).castEnd hlen_r){ls} := by
         rw [Ctx.instL_append]; exact SemCtx.of_reachable_denote hγ_F hreach_r
-      have hidx_den : (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-          m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => δ_st (j.cast harity.symm))]⟦
-            (((aux₁.ctors c₁).ihIndices f
-              (i.cast (hk'_fam.nindices_eq.trans (st₀.fam_nindices _)))).instSelf st₀.head){ls₀}⟧) =
-          (fun i : Fin ((S k').sig.nindices (S k').sort) =>
-            m.atoms[Fin.append (Fin.append vps vfds_k) δ]⟦
-              (Classical.choose (((hvalid k).ctors c_k).recIdxNoHere r_k (i.cast hidxEq))){ls}⟧) := by
-        funext i
+      have htag_eq : auxTag S k'
+          (fun i => m.atoms[Fin.append (Fin.append vps vfds_k) δ]⟦
+            (Classical.choose (((hvalid k).ctors c_k).recIdxNoHere r_k (i.cast hidxEq))){ls}⟧)
+          (Aczel.apps (vrecFds_k r_k) δ) =
+          auxTag S (famIdx k₀ ((st₀.sig.auxCtors a₁ c₁).ihTarget f))
+            (fun i => m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => δ_st (j.cast harity.symm))]⟦
+              (((aux₁.ctors c₁).ihIndices f
+                (i.cast ((hstate k₀ _).nindices_eq.trans (st₀.fam_nindices _)))).instSelf st₀.head){ls₀}⟧)
+            (Aczel.apps (vrecFds_k r_k) δ) := by
+        refine auxTag_eq_of_state_eq S hk'_eq (fun i => ?_) _
         have heq_i := teleIdxEqNoRec_denote_eq m hρ.atomsMap hρ.selfMem ls hidx_eq hγ_r i
         have hlhs : ρ[Fin.append γ_F (fun j => δ_st (j.cast harity.symm))]⟦
             ((st.substParams₂ (((((E₀.get st.head).block.ctors st.sort c').recursive r).indices
@@ -3039,10 +3046,10 @@ private theorem BOf_aux_case
               (((aux₁.ctors c₁).ihIndices f (i.cast hidxEqI)).instSelf st₀.head){ls₀}⟧ :=
           denote_substParams₃_of m hρ st₀ (((aux₁.ctors c₁).ihIndices f (i.cast hidxEqI)).instSelf st₀.head)
             vfds₀ vrecFds₀ (fun j => δ_st (j.cast harity.symm))
-        rw [hlhs, hrhs] at heq_i
-        exact heq_i.symm
-      rw [hidx_den] at hR_ih
-      exact mem_auxFiber.mpr hR_ih
+        exact (hlhs.symm.trans (heq_i.trans hrhs)).trans
+          (congrArg (fun j => m.atoms[Fin.append (Fin.append (Fin.append vps₀ vfds₀) vrecFds₀) (fun j => δ_st (j.cast harity.symm))]⟦
+            (((aux₁.ctors c₁).ihIndices f j).instSelf st₀.head){ls₀}⟧) (Fin.ext rfl))
+      exact mem_auxFiber.mpr (htag_eq.symm ▸ hR_ih)
     · -- Rank strictly decreases
       have hreach' := recField_indices_reachable m hE₀ S hρ hvps (S k) c_k vfds_k hctx_k r_k δ hreach_k k' hmatch_k hidxEq
       have hvis_eq : (fun i : Fin ((S k').sig.nindices (S k').sort) =>
@@ -3145,7 +3152,7 @@ theorem BOf_subset_YCand
     {ρ : Atom (ζ₀.snoc (.inductive ι)) 0 → ZFSet.{u}}
     (hρ : LevelSortedAt m I ls vps X ρ) (hvps : m.atoms[![]] ⊨ vps : I.params{ls}) :
     BOf m S ρ ls vps ⊆ YCand m S hvalid ls vps X := by
-  obtain ⟨rank, hrank⟩ := hzeroG.rank
+  obtain ⟨famIdx, rank, hstate, hself, hrank⟩ := hzeroG.rank
   have hmain : ∀ (n : Nat) (k₀ : Fin nStates), rank k₀ = n →
       ∀ (vis : Slots.{u} ((S k₀).sig.nindices (S k₀).sort)) (v : ZFSet.{u}),
         Reachable (· = stateParams S ρ ls vps k₀)
@@ -3162,18 +3169,21 @@ theorem BOf_subset_YCand
         stateParamsOf_semCtx m S hvalid hρ hvps k₀
       let R : (t : (S k₀).sig.SortIdx) → Slots.{u} ((S k₀).sig.allNindices t) → ZFSet.{u} → Prop :=
         fun t vis v =>
-          ∀ (k : Fin nStates) (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam t)),
-            auxTag S k
-              (fun i => vis (i.cast (hSk.nindices_eq.trans ((S k₀).fam_nindices t))))
-              v ∈ YCand m S hvalid ls vps X
+          auxTag S (famIdx k₀ t)
+            (fun i => vis (i.cast ((hstate k₀ t).nindices_eq.trans ((S k₀).fam_nindices t))))
+            v ∈ YCand m S hvalid ls vps X
       have hR_main := Inductive.PublicSound.propInd_primary m hE₀ (S k₀).head ((S k₀).levels{ls})
         (stateParams S ρ ls vps k₀) hsp₀ R
-        (BOf_prim_case m hE₀ S hvalid hzeroG hzero hρ hvps rank n k₀ hrank_eq (hrank k₀).1 ih)
-        (BOf_aux_case m hE₀ S hvalid hzeroG hzero hρ hvps rank n k₀ hrank_eq (hrank k₀).2 ih)
+        (BOf_prim_case m hE₀ S hvalid hzeroG hzero hρ hvps famIdx rank hstate n k₀ hrank_eq (hrank k₀).1 ih)
+        (BOf_aux_case m hE₀ S hvalid hzeroG hzero hρ hvps famIdx rank hstate n k₀ hrank_eq (hrank k₀).2 ih)
         (S k₀).sort vis₀ v₀
         (by rw [Ctx.instL_append]; exact SemCtx.of_reachable_denote hsp₀ hreach₀)
         hv₀
-      exact hR_main k₀ (StateEqNoRec.of_eq rfl (hvalid k₀).paramsTyping)
+      have htag_eq : auxTag S (famIdx k₀ (.inl (S k₀).sort))
+          (fun i => vis₀ (i.cast ((hstate k₀ (.inl (S k₀).sort)).nindices_eq.trans ((S k₀).fam_nindices (.inl (S k₀).sort)))))
+          v₀ = auxTag S k₀ vis₀ v₀ :=
+        auxTag_eq_of_state_eq S (hself k₀) (fun i => congrArg vis₀ (Fin.ext rfl)) v₀
+      exact htag_eq ▸ hR_main
   intro e he
   obtain ⟨k₀, vis, v, hreach, hv, rfl⟩ := (mem_BOf m S).mp he
   exact hmain (rank k₀) k₀ rfl vis v hreach hv
@@ -4509,10 +4519,10 @@ private theorem auxStepPred_to_ctor_raw
     (hrec :
       let hv := hvalid k
       ∀ (r : Fin ((S k).sig.ctors (S k).sort c).nrecFields),
-        let k' := Classical.choose ((hv.ctors c).recTarget r)
+        let k' := (hv.ctors c).recTargetIdx r
         have hidxEq : (S k').sig.nindices (S k').sort =
             (S k).sig.allNindices (((S k).sig.ctors (S k).sort c).recursiveTarget r) :=
-          (Classical.choose_spec ((hv.ctors c).recTarget r)).nindices_eq.trans ((S k).fam_nindices _)
+          ((hv.ctors c).recTargetMatch r).nindices_eq.trans ((S k).fam_nindices _)
         vrecFds r ∈ SemTele.pi
           (fun δ => auxFiber S U k'
             (fun i => m.atoms[δ]⟦(Classical.choose ((hv.ctors c).recIdxNoHere r (i.cast hidxEq))){ls}⟧))
@@ -4652,8 +4662,8 @@ private theorem auxStepPred_to_ctor_raw
         ((I_st.ctors st.sort c).recursive r).instantiatedType I_st st.head ls_st
           (fun p => .var (p.castAdd _)) Subst.id⟧ := by
     intro r
-    let k' := Classical.choose (hc.recTarget r)
-    have hmatch : NestedRecTargetMatches S st c r k' := Classical.choose_spec (hc.recTarget r)
+    let k' := hc.recTargetIdx r
+    have hmatch : NestedRecTargetMatches S st c r k' := hc.recTargetMatch r
     have hidxEq : (S k').sig.nindices (S k').sort =
         st.sig.allNindices ((st.sig.ctors st.sort c).recursiveTarget r) :=
       hmatch.nindices_eq.trans (st.fam_nindices _)
@@ -5228,10 +5238,10 @@ private theorem zero_recr_tag1_step
                  (Ctx.denote m.atoms ![] pf.tele{ls}) γ_fd)) →
           (let hv := hvalid (auxIdx a)
            ∀ (r : Fin ((S (auxIdx a)).sig.ctors (S (auxIdx a)).sort c₁).nrecFields),
-             let k' := Classical.choose ((hv.ctors c₁).recTarget r)
+             let k' := (hv.ctors c₁).recTargetIdx r
              have hidxEq : (S k').sig.nindices (S k').sort =
                  (S (auxIdx a)).sig.allNindices (((S (auxIdx a)).sig.ctors (S (auxIdx a)).sort c₁).recursiveTarget r) :=
-               (Classical.choose_spec ((hv.ctors c₁).recTarget r)).nindices_eq.trans ((S (auxIdx a)).fam_nindices _)
+               ((hv.ctors c₁).recTargetMatch r).nindices_eq.trans ((S (auxIdx a)).fam_nindices _)
              vr₁ r ∈ SemTele.pi
                (fun δ' => auxFiber S (projY W_P) k'
                  (fun i => m.atoms[δ']⟦(Classical.choose ((hv.ctors c₁).recIdxNoHere r (i.cast hidxEq))){ls}⟧))
@@ -5381,7 +5391,7 @@ private theorem zero_recr_tag1_step
             have hlt := ((ι.auxCtors a c).ihFieldPos f).isLt
             have heq := (aux.ctorArity_eq c).2
             dsimp only [st, aux, NestedState.ofAux] at heq ⊢; omega⟩
-        obtain ⟨⟨a', htarget, hmatch_a'⟩, harity, htele, hidxR, hidxIh, hidx⟩ := hih
+        obtain ⟨⟨a', htarget, hk'_a'⟩, harity, htele, hidxR, hidxIh, hidx⟩ := hih
         have hnrf_tgt : ((S (auxIdx a)).sig.ctors (S (auxIdx a)).sort c_k_tgt).nrecFields =
             (st.sig.ctors st.sort (c.cast aux.nctors_eq.symm)).nrecFields :=
           stateEqNoRec_nrecFields_symm (haux a) (c.cast aux.nctors_eq.symm)
@@ -5398,24 +5408,10 @@ private theorem zero_recr_tag1_step
           dsimp only [st, aux, nF, NestedState.ofAux] at heq ⊢; omega
         let Δ_r : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels nF (nF + (ι.auxCtors a c).ihArity f) :=
           (Ctx.renameN (Fin.castLE hbase) (st.substTele₂ rfd.tele)).castEnd (congrArg (nF + ·) harity)
-        -- Identify `Classical.choose (hc.recTarget r_k)` with `auxIdx a'` via `StateEqNoRec.trans` + `hzeroG.injective`!
-        let k' := Classical.choose (hc.recTarget r_k)
+        let k' := hc.recTargetIdx r_k
         have hmatch_k' : NestedRecTargetMatches S (S (auxIdx a)) c_k_tgt r_k k' :=
-          Classical.choose_spec (hc.recTarget r_k)
-        have hmatch_k'_st : StateEqNoRec E₀ I (S k') (st.fam ((st.sig.ctors st.sort (c.cast aux.nctors_eq.symm)).recursiveTarget r)) := by
-          have hm := nestedRecTargetMatches_of_stateEqNoRec S hE₀ (haux a) hmatch_k'
-          have hc_eq : c_k_tgt.cast (haux a).nctors_eq = c.cast aux.nctors_eq.symm := by ext; rfl
-          have hgen : ∀ (c₂ : Fin (st.sig.nctors st.sort)) (hc₂ : c₂ = c.cast aux.nctors_eq.symm)
-              (r₂ : Fin (st.sig.ctors st.sort c₂).nrecFields) (hr₂ : r₂.val = r.val),
-              NestedRecTargetMatches S st c₂ r₂ k' →
-              StateEqNoRec E₀ I (S k') (st.fam ((st.sig.ctors st.sort (c.cast aux.nctors_eq.symm)).recursiveTarget r)) := by
-            rintro _ rfl r₂ hr₂ h2
-            have : r₂ = r := Fin.ext hr₂
-            subst this; exact h2
-          exact hgen (c_k_tgt.cast (haux a).nctors_eq) hc_eq (r_k.cast ((haux a).nrecFields_eq c_k_tgt)) rfl hm
-        have hSk'_eq : StateEqNoRec E₀ I (S k') (S (auxIdx a')) :=
-          StateEqNoRec.trans hE₀ hmatch_k'_st (StateEqNoRec.symm hE₀ hmatch_a')
-        have hk'_eq : k' = auxIdx a' := hzeroG.injective k' (auxIdx a') hSk'_eq
+          hc.recTargetMatch r_k
+        have hk'_eq : k' = auxIdx a' := hk'_a'
         -- Transfer reachability across `htele`, `castEnd`, `renameN`, `substTele₂`, `StateEqNoRec`
         have hreach_Δr : Reachable (· = γ_F) (Ctx.denote ρ ![] Δ_r{ls}) (Fin.append γ_F vd) :=
           (teleEqNoRec_reachable_iff m hρ.atomsMap hρ.selfMem ls hctx_F htele (Fin.append γ_F vd)).mpr hreach_ih
@@ -5639,10 +5635,10 @@ private theorem zero_recr_tag1_step
             (∀ r, vr₁ r = vrecFds_k (r.cast (by rw [hc₁]))) →
             ∀ (r : Fin ((S (auxIdx a)).sig.ctors (S (auxIdx a)).sort c₁).nrecFields),
               let hv := hvalid (auxIdx a)
-              let k' := Classical.choose ((hv.ctors c₁).recTarget r)
+              let k' := (hv.ctors c₁).recTargetIdx r
               have hidxEq : (S k').sig.nindices (S k').sort =
                   (S (auxIdx a)).sig.allNindices (((S (auxIdx a)).sig.ctors (S (auxIdx a)).sort c₁).recursiveTarget r) :=
-                (Classical.choose_spec ((hv.ctors c₁).recTarget r)).nindices_eq.trans ((S (auxIdx a)).fam_nindices _)
+                ((hv.ctors c₁).recTargetMatch r).nindices_eq.trans ((S (auxIdx a)).fam_nindices _)
               vr₁ r ∈ SemTele.pi
                 (fun δ' => auxFiber S (projY W_P) k'
                   (fun i => m.atoms[δ']⟦(Classical.choose ((hv.ctors c₁).recIdxNoHere r (i.cast hidxEq))){ls}⟧))
