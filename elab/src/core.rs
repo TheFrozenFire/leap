@@ -1797,14 +1797,7 @@ impl Core for Meta {
         self.transparency = t;
     }
     fn meta_config_key(&self) -> u64 {
-        let t = match self.transparency {
-            Transparency::All => 0,
-            Transparency::Default => 1,
-            Transparency::Reducible => 2,
-            Transparency::Instances => 3,
-            Transparency::None => 4,
-            Transparency::Implicit => 5,
-        };
+        let t = self.transparency.lean_code() as u64;
         let c = &self.cfg;
         let b = |x: bool, i: u32| (x as u64) << i;
         let eta = if !self.eta_struct { 2 } else if c.eta_not_classes { 1 } else { 0 };

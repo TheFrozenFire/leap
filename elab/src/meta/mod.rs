@@ -63,6 +63,17 @@ pub enum Transparency {
 }
 
 impl Transparency {
+    /// The `TransparencyMode` constructor index Lean stores in `Meta.Config`.
+    pub fn lean_code(self) -> u8 {
+        match self {
+            Transparency::All => 0,
+            Transparency::Default => 1,
+            Transparency::Reducible => 2,
+            Transparency::Instances => 3,
+            Transparency::None => 4,
+            Transparency::Implicit => 5,
+        }
+    }
     /// Lean's `toString` of the `TransparencyMode`.
     pub fn lean_name(self) -> &'static str {
         match self {

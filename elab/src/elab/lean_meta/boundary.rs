@@ -451,7 +451,15 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
                 el.module_file = module_file;
                 el
             });
+            // Lean passes the predicate the configuration in force, whose transparency the engine changes as Lean's
+            // `withTransparency` does (an instance projection reduced at `.instances` under `.reducible`).
+            let transparency = crate::core::Core::transparency(&*engine).lean_code();
             std::mem::swap(el.m.engine(), engine);
+            let cfg = if cfg.borrow().transparency() == transparency { cfg.clone() } else {
+                let mut c = cfg.clone().into_mut();
+                c.set_transparency(transparency);
+                c.into_obj()
+            };
             let r = {
                 let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
                 let rt = &mut meta.rt;
