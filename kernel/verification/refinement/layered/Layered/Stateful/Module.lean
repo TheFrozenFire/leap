@@ -487,9 +487,9 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
         (∀ imp ∈ s.views.direct_imports.val, (k.artifactOf (UInt32.ofNat imp.val)).isSome) ∧
         (v.root = false →
           (s.views.installed_blocks.val.map fun blk => blk.val.length) =
-            (k.entries.filter (·.owner == some v.module)).map (·.rows.length) ∧
+            (k.entries.filter (·.owner == some v.module)).map (·.wireRows.length) ∧
           List.Forall₂
-            (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.rows)
+            (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
             s.views.installed_blocks.val
             (k.entries.filter (·.owner == some v.module)))) ∧
     (∀ h nm, (rows h).isSome → DenotesName s h nm →
@@ -1797,7 +1797,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     {dir dir' pay pay' : parse.artifact.wire.Writer}
     (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinput : enc.input = s)
     (he : e ∈ k.entries ∧ e.owner = some M.index ∧
-      List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.rows)
+      List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
     (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
       NotBootstrapInductiveDecl d)
     (hcall : parse.artifact.decls.write_block s names addr enc dir pay =
@@ -1840,7 +1840,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
     (hblks : List.Forall₂
-      (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.rows)
+      (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
       blocks.val (k.entries.filter (·.owner == some M.index)))
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
