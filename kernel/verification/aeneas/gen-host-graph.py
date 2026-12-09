@@ -764,6 +764,11 @@ def emit_instructions(bodies, sites):
          f".onceLockGetMut k => Option (OnceLockLevel.super.Value k) × "
          f"(Option (OnceLockLevel.super.Value k) → {once} (OnceLockLevel.super.Value k))",
          f".onceLockGetMut _, c => {once}.get_mut c"),
+        ("onceLockGetMutBack (k : PageRecordKind)",
+         f".onceLockGetMutBack k => (Option (OnceLockLevel.super.Value k) → {once} (OnceLockLevel.super.Value k)) × "
+         "Option (OnceLockLevel.super.Value k)",
+         f".onceLockGetMutBack k => {once} (OnceLockLevel.super.Value k)",
+         ".onceLockGetMutBack _, (back, v) => ok (back v)"),
         ("onceLockTake (k : PageRecordKind)", f".onceLockTake k => {once} (OnceLockLevel.page.Value k)",
          f".onceLockTake k => Option (OnceLockLevel.page.Value k) × {once} (OnceLockLevel.page.Value k)",
          f".onceLockTake _, c => {once}.take c"),
@@ -1241,9 +1246,9 @@ theorem checkpointCore_factors (i : parse.Input) :
 
 
 def emit_rules():
-    """One read rule per site constructor, at its kind binders, from the generated `sourceCall` table; and the
-    `Base::append` rule, whose two capacity reads have one type. A rule is indexed by the source call it implements,
-    so this is a specification module: the cores built from its rules name only their bodies."""
+    """One read rule per site constructor, at its kind binders, from the generated `sourceCall` table. A rule is indexed
+    by the source call it implements, so this is a specification module: the cores built from its rules name only
+    their bodies."""
     text = (ROOT / "src/LeapRefinement/Host/Instructions.lean").read_text()
     site = text.split("inductive Site where\n", 1)[1].split("\n\n", 1)[0]
     binders = {m[1]: m[2].strip() for m in re.finditer(r"^  \| (\w+)(.*)$", site, re.M)}
@@ -1252,7 +1257,6 @@ def emit_rules():
 module
 
 public import LeapRefinement.Host.BodyComposition
-public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
@@ -1260,15 +1264,26 @@ open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule""")
     for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*), (\(\)|\([\w, ]+\)|\w+) => (.+)$", calls, re.M):
         ctor, _, pattern, rhs = m.groups()
-        if ctor in ("tailCapacity", "baseCapacity") or rhs.startswith("ok "):
+        if ctor == "pass_check_check_declaration_loop":
             continue
+        # `Base::append` reads both capacities at one type: each rule's binder names the receiver it reads.
+        receiver = {"tailCapacity": "tail", "baseCapacity": "values"}.get(ctor)
+        if receiver:
+            rhs = re.sub(rf"\b{pattern}\b", receiver, rhs)
+            pattern = receiver
         params = binders[ctor]
         kinds = " ".join(re.findall(r"\((\w+) :", params))
         site_expr = f"(.{ctor} {kinds})" if kinds else f".{ctor}"
         if pattern in kinds.split():
             rhs = re.sub(rf"\b{pattern}\b", "x", rhs)
             pattern = "x"
-        if pattern == "()":
+        if ctor == "onceLockGetMutBack":
+            # The write-back applies the back function the `onceLockGetMut` reply handed out.
+            value = "Option (OnceLockLevel.super.Value k)"
+            print(f"\ndef {ctor} {params} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
+                  f" (v : {value}) :\n    BodyImplementation ({rhs}) :=\n"
+                  f"  BodyImplementation.read {site_expr} (back, v)")
+        elif pattern == "()":
             print(f"\ndef {ctor} {params} : BodyImplementation ({rhs}) :=\n  BodyImplementation.read {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
@@ -1277,12 +1292,6 @@ namespace Leap.Host.Generated.Rule""")
         else:
             print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation ({rhs}) :=\n"
                   f"  BodyImplementation.read {site_expr} {pattern}")
-    print("""
-def baseAppend (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.vec.Vec k.Element) :
-    BodyImplementation (storage.Base.append base tail) := by
-  unfold storage.Base.append
-  derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
-    alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]""")
     print("\nend Leap.Host.Generated.Rule")
 
 
@@ -1331,8 +1340,9 @@ def computes(body):
 
 
 def emit_bodies(out):
-    """`derive_host_bodies` over the monomorphic site-reaching functions, one module per chunk of a topological
-    layer, importing the modules of the monomorphic functions its functions reach through generic ones."""
+    """`derive_host_bodies` over the monomorphic site-reaching functions, one core module per chunk of a topological
+    layer, importing the modules of the monomorphic functions its functions reach through generic ones; and beside
+    each, a recovery module with `derive_host_recovers` over the same functions."""
     check_inputs()
     bodies = declarations()
     reaching, graph = site_reaching(bodies)
@@ -1395,26 +1405,37 @@ def emit_bodies(out):
             modules.append((name, level[i:i + chunk]))
             for g in level[i:i + chunk]:
                 module_of[g] = name
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("L*.lean"):
-        old.unlink()
+    recovers = out.parent / "Recovers"
+    for d in (out, recovers):
+        d.mkdir(parents=True, exist_ok=True)
+        for old in d.glob("L*.lean"):
+            old.unlink()
+    refused = "[" + ", ".join(sorted(REFUSED)) + "]"
+    header = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""]
+    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
+               "-- Deriving a body unfolds its whole source and every instance it reaches.",
+               "set_option maxHeartbeats 0 in", "set_option maxRecDepth 100000 in"]
     for name, gs in modules:
         imports = sorted({module_of[d] for g in gs for d in deps_of[g]} - {name})
-        functions = sorted(v for g in gs for v in groups[g])
-        lines = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", "",
-                 "public import LeapRefinement.Host.Generated.Rules"]
-        lines += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
-        lines += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.Refused",
-                  "", "@[expose] public section", "noncomputable section",
-                  "open Aeneas Aeneas.Std Result Kernel", "",
-                  "-- Deriving a body unfolds its whole source and every instance it reaches.",
-                  "set_option maxHeartbeats 0 in", "set_option maxRecDepth 100000 in",
-                  "derive_host_bodies [" + ", ".join(sorted(REFUSED)) + "]",
-                  "  " + " ".join(f"Kernel.{f}" for f in functions)]
-        (out / f"{name}.lean").write_text("\n".join(lines) + "\n" + refusal([]) + "\n")
-    (out.parent / "Bodies.lean").write_text("\n".join(
-        ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""] +
-        [f"public import LeapRefinement.Host.Generated.Bodies.{name}" for name, _ in modules]) + "\n")
+        functions = "  " + " ".join(f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g]))
+        core = header + ["public import LeapRefinement.Host.Generated.Rules",
+                         "public import LeapRefinement.Host.Generated.Equations"]
+        core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
+        core += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.Refused"]
+        core += options + [f"derive_host_bodies {refused}", functions]
+        (out / f"{name}.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
+        spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
+        spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
+        spec += ["public meta import LeapRefinement.Host.DeriveBodies"]
+        spec += options + [f"derive_host_recovers {refused}", functions]
+        (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
+    (out.parent / "Equations.lean").write_text("\n".join(header + [
+        "public import Kernel", "public meta import LeapRefinement.Host.DeriveBodies", "",
+        "/-! The unfolding equations of the kernel's `partial_fixpoint`s, realized once for every core module. -/", "",
+        "realize_unfold_equations"]) + "\n")
+    for d, what in ((out, "Bodies"), (recovers, "Recovers")):
+        (d.parent / f"{what}.lean").write_text("\n".join(header +
+            [f"public import LeapRefinement.Host.Generated.{what}.{name}" for name, _ in modules]) + "\n")
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
           f"{max(layer.values()) + 1} layers", file=sys.stderr)
 

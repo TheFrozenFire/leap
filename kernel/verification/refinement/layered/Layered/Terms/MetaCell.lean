@@ -1,5 +1,5 @@
 import Layered.Terms.Poly
-import Layered.Terms.Build
+import Layered.Terms.Builders
 
 /-!
 # Packed Term Metadata (`scope_backend.rs`: `PackedNode`, `Storage::meta_at`)
@@ -144,21 +144,31 @@ theorem tryGet_of_arenaCell {α : Type} [ArenaRecord α] {a : verified_arena.Are
 
 /-! ### Exact packed metadata -/
 
+/-- The mask field `u` of a cell with a short loose bound: `U_ALL`, an exact inline mask below
+`WIDE_BIT`, or a reference to a wide-mask slot holding an exact mask other than
+`ALL_VARIABLES`. -/
+def MaskEnc (s : scope_backend.Storage) (u : U32) (raw : RawTerm) : Prop :=
+  u = scope_backend.U_ALL ∨
+    ((u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from u) raw.Occurs) ∨
+    ((u &&& 2147483648#u32) ≠ 0#u32 ∧ u ≠ scope_backend.U_ALL ∧
+      ∃ w : U64, arenaCell s.wide_masks (u &&& 2147483647#u32).val = some w ∧
+        w ≠ scope_backend.ALL_VARIABLES ∧ MaskP w raw.Occurs)
+
+theorem MaskEnc.mono {s s' : scope_backend.Storage} {u : U32} {raw : RawTerm} (h : MaskEnc s u raw)
+    (hw : ArenaExtends s.wide_masks s'.wide_masks) : MaskEnc s' u raw :=
+  h.imp id (Or.imp id fun ⟨a, b, w, c, d, e⟩ => ⟨a, b, w, hw _ _ c, d, e⟩)
+
 /-- The metadata fields of cell `e`, holding `p`, encode exact metadata for `raw`, and a cell not
 marked polymorphic mentions only levels closed in `L`. -/
 structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) (e : U32)
     (p : scope_backend.PackedNode) (raw : RawTerm) : Prop where
   freeInline : inlineFree p < scope_backend.FREE_SAT → (inlineFree p).val = raw.freeBound
   freeSat : ¬ inlineFree p < scope_backend.FREE_SAT →
-    ∃ f : U32, scope_backend.Storage.free_slow s e = ok f ∧ f.val = raw.freeBound
+    ∃ f : U32, scope_backend.Storage.free_slow s e = ok f ∧ f.val = raw.freeBound ∧ 127 ≤ f.val
   short : p.rng ≠ core.num.U16.MAX → p.rng.val = raw.looseBound
   wideBound : p.rng = core.num.U16.MAX → (p.u &&& 2147483648#u32) ≠ 0#u32 ∧
     ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ w.val = raw.looseBound
-  mask : p.rng ≠ core.num.U16.MAX →
-    p.u = scope_backend.U_ALL ∨
-    ((p.u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from p.u) raw.Occurs) ∨
-    ((p.u &&& 2147483648#u32) ≠ 0#u32 ∧ p.u ≠ scope_backend.U_ALL ∧
-      ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ MaskP w raw.Occurs)
+  mask : p.rng ≠ core.num.U16.MAX → MaskEnc s p.u raw
   poly : (p.flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
@@ -203,7 +213,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
       exact hm.freeInline hlt
     · rename_i hsat
       rw [free_bound_lookup_expect hw hc hsat] at hf
-      obtain ⟨f', hf', hv⟩ := hm.freeSat hsat
+      obtain ⟨f', hf', hv, -⟩ := hm.freeSat hsat
       rw [hf'] at hf
       cases Result.ok_injective hf
       exact hv
@@ -252,7 +262,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
         rw [cast_usize_val] at hcw
         refine ⟨meta_new_exact h ?_ ?_ hfv, hpoly true m (meta_new_poly h)⟩
         · rw [u16_to_u64_val]; exact hm.short hmax
-        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, hmk⟩
+        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, hmk⟩
           · exact absurd hu hall
           · exact absurd hz' hz
           · rw [hw0] at hcw; cases hcw; exact hmk
@@ -574,5 +584,341 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
           · unfold tailBound
             simp only [hle, ↓reduceIte, hset, ← hoff, List.getElem?_set_self hoffl]
             simp [hnz]
+
+
+/-! ### Keeping and writing cell metadata -/
+
+/-- A cell's encoding stays exact while the wide masks only grow and its saturated free bound
+reads the same. -/
+theorem CellMetaOK.mono {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} (h : CellMetaOK L s e p raw)
+    (hw : ArenaExtends s.wide_masks s'.wide_masks)
+    (hf : ∀ f, scope_backend.Storage.free_slow s e = ok f → scope_backend.Storage.free_slow s' e = ok f) :
+    CellMetaOK L s' e p raw where
+  freeInline := h.freeInline
+  freeSat hs := let ⟨f, hf1, hf2, hf3⟩ := h.freeSat hs; ⟨f, hf _ hf1, hf2, hf3⟩
+  short := h.short
+  wideBound hm := let ⟨hz, w, hw1, hw2⟩ := h.wideBound hm; ⟨hz, w, hw _ _ hw1, hw2⟩
+  mask hm := (h.mask hm).mono hw
+  poly := h.poly
+
+private theorem u8_ext {x y : U8} (h : x.bv = y.bv) : x = y := by
+  cases x; cases y; cases h; rfl
+
+/-- A flags byte packs a free bound below 128 above a one-bit flag. -/
+theorem pack_toNat (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).toNat = 2 * x.toNat + c.toNat := by
+  change ((x <<< 1) ||| c).toNat = _
+  rw [BitVec.toNat_or, BitVec.toNat_shiftLeft,
+    Nat.mod_eq_of_lt (show x.toNat <<< 1 < 2 ^ 8 by rw [Nat.shiftLeft_eq]; omega),
+    ← Nat.shiftLeft_add_eq_or_of_lt (i := 1) (show c.toNat < 2 ^ 1 by omega), Nat.shiftLeft_eq]
+  omega
+
+theorem pack_shr (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).ushiftRight 1 = x := by
+  apply BitVec.eq_of_toNat_eq
+  change (((x.shiftLeft 1) ||| c) >>> 1).toNat = _
+  rw [BitVec.toNat_ushiftRight, pack_toNat x c hx hc, Nat.shiftRight_eq_div_pow]
+  omega
+
+theorem pack_low (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    (((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8 := by
+  have h1 : (1#8 : BitVec 8).toNat = 1 := rfl
+  have h0 : (0#8 : BitVec 8).toNat = 0 := rfl
+  constructor
+  · intro h
+    have := congrArg BitVec.toNat h
+    rw [BitVec.toNat_and, pack_toNat x c hx hc, h1, h0, Nat.and_one_is_mod] at this
+    exact BitVec.eq_of_toNat_eq (by rw [h0]; omega)
+  · intro h
+    subst h
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_and, pack_toNat x 0#8 hx (by rw [h0]; omega), h1, h0, Nat.and_one_is_mod]
+    omega
+
+private theorem flag_bits (x c : BitVec 8) (hx : x < 127) (hc : c = 0#8 ∨ c = 1#8) :
+    ((x.shiftLeft 1) ||| c).ushiftRight 1 = x ∧ ((((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8) := by
+  have hx' : x.toNat < 128 := by rw [BitVec.lt_def] at hx; simp at hx; omega
+  have hc' : c.toNat < 2 := by rcases hc with rfl | rfl <;> decide
+  exact ⟨pack_shr x c hx' hc', pack_low x c hx' hc'⟩
+
+/-- `PackedNode::pack_flags`: the inline free bound is the free bound below `FREE_SAT` and
+saturates at or above it; the low bit is the polymorphism flag. -/
+theorem pack_flags_spec {poly : Bool} {free : U32} {fl : U8}
+    (h : scope_backend.PackedNode.pack_flags poly free = ok fl) :
+    (free.val < 127 → UScalar.wrapping_shr_UScalar fl scope_backend.FREE_SHIFT < scope_backend.FREE_SAT ∧
+      (UScalar.wrapping_shr_UScalar fl scope_backend.FREE_SHIFT).val = free.val) ∧
+    (127 ≤ free.val → ¬ UScalar.wrapping_shr_UScalar fl scope_backend.FREE_SHIFT < scope_backend.FREE_SAT) ∧
+    ((fl &&& 1#u8) = 0#u8 ↔ poly = false) := by
+  unfold scope_backend.PackedNode.pack_flags at h
+  simp only [lift, bind_ok, free_sat_val, free_shift_val] at h
+  simp only [free_sat_val, free_shift_val]
+  have h127 : (core.convert.num.FromU32U8.from 127#u8).val = 127 := by
+    rw [core.convert.num.FromU32U8.from_val_eq]; rfl
+  split at h
+  · rename_i hge
+    have hge' : 127 ≤ free.val := by
+      have := (UScalar.le_equiv _ _).mp hge
+      omega
+    cases Result.ok_injective h
+    refine ⟨fun hlt => absurd hge' (by omega), fun _ => ?_, ?_⟩
+    · cases poly <;> decide
+    · cases poly <;> decide
+  · rename_i hlt
+    have hlt' : free.val < 127 := by
+      have : ¬ (core.convert.num.FromU32U8.from 127#u8).val ≤ free.val := fun hle =>
+        hlt ((UScalar.le_equiv _ _).mpr hle)
+      omega
+    cases Result.ok_injective h
+    have h1 : (1#u8 : U8).bv.toNat % UScalarTy.U8.numBits = 1 := by decide
+    have hxv : (UScalar.cast .U8 free).val = free.val := by
+      change (BitVec.setWidth 8 free.bv).toNat = free.bv.toNat
+      rw [BitVec.toNat_setWidth]
+      exact Nat.mod_eq_of_lt (by change free.val < _; omega)
+    have hx : (UScalar.cast .U8 free).bv < 127#8 := by
+      rw [BitVec.lt_def]
+      change (UScalar.cast .U8 free).val < 127
+      omega
+    have hc : (core.convert.num.FromU8Bool.from poly).bv = 0#8 ∨
+        (core.convert.num.FromU8Bool.from poly).bv = 1#8 := by
+      cases poly
+      · exact .inl rfl
+      · exact .inr rfl
+    obtain ⟨hshr, hlow⟩ := flag_bits _ _ hx hc
+    have hfree : UScalar.wrapping_shr_UScalar
+        (UScalar.wrapping_shl_UScalar (UScalar.cast .U8 free) 1#u8 ||| core.convert.num.FromU8Bool.from poly)
+        1#u8 = UScalar.cast .U8 free := by
+      apply u8_ext
+      simp only [UScalar.wrapping_shr_UScalar_bv_eq, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, h1]
+      exact hshr
+    refine ⟨fun _ => ⟨?_, by rw [hfree, hxv]⟩, fun hge => absurd hge (by omega), ?_⟩
+    · rw [hfree, UScalar.lt_equiv, hxv]; exact hlt'
+    · have hand : ∀ y : U8, (y &&& 1#u8 = 0#u8 ↔ (y &&& 1#u8).bv = 0#8) := fun y =>
+        ⟨fun h => by rw [h]; rfl, fun h => u8_ext (h.trans rfl)⟩
+      rw [hand]
+      simp only [UScalar.bv_and, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, h1]
+      rw [show (1#u8 : U8).bv = 1#8 from rfl, hlow]
+      cases poly <;> decide
+
+/-- A mask below `WIDE_BIT` is stored inline: the `u32` cast keeps it and clears the wide bit. -/
+theorem mask_inline {m : U64} (h : m.val < 2 ^ 31) :
+    core.convert.num.FromU64U32.from (UScalar.cast .U32 m) = m ∧
+      (UScalar.cast .U32 m &&& 2147483648#u32) = 0#u32 := by
+  have hv : (UScalar.cast .U32 m).val = m.val := by
+    change (BitVec.setWidth 32 m.bv).toNat = m.bv.toNat
+    rw [BitVec.toNat_setWidth]
+    exact Nat.mod_eq_of_lt (by change m.val < _; omega)
+  refine ⟨UScalar.eq_of_val_eq (by rw [core.convert.num.FromU64U32.from_val_eq, hv]), ?_⟩
+  exact and_wide_zero (by rw [hv]; exact h)
+
+/-- A wide slot reference `WIDE_BIT | idx` with `idx` below `WIDE_BIT - 1` is not `U_ALL`. -/
+theorem wide_ref_spec {v : U32} (h : v.val < 2 ^ 31 - 1) :
+    ((2147483648#u32 ||| v) &&& 2147483648#u32) ≠ 0#u32 ∧
+      ((2147483648#u32 ||| v) &&& 2147483647#u32) = v ∧ (2147483648#u32 ||| v) ≠ scope_backend.U_ALL := by
+  obtain ⟨hw, hl⟩ := wide_or_low (l := v) (by omega)
+  refine ⟨hw, hl, fun he => ?_⟩
+  have h2 : ((2147483648#u32 ||| v) &&& 2147483647#u32).val =
+      (scope_backend.U_ALL &&& 2147483647#u32).val := by rw [he]
+  rw [hl, UScalar.val_and, u_all_val] at h2
+  simp at h2
+  omega
+
+/-! ### The term store invariant -/
+
+/-- The term store over the level arena `L`: every handle below `termLen` decodes, every cell's
+packed fields encode exact metadata for its decoding (`CellMetaOK`), every node mentions only levels
+of `L`, and the free-bound tail starts at a handle of the store. -/
+structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
+  levelsWF : InMemoryArenaWF L
+  store : TermStoreWF s
+  decodes : ∀ e : U32, e.val < termLen s → ∃ raw, RawTermDenotes (termCell s) e raw
+  cells : ∀ (e : U32) (p : scope_backend.PackedNode) (raw : RawTerm), arenaCell s.packed e.val = some p →
+    RawTermDenotes (termCell s) e raw → CellMetaOK L s e p raw
+  levelsIn : ∀ (e : Nat) (n : expr_ast.Node), termCell s e = some n →
+    NodeLevelsOK (fun l => l.val < arenaLen L) n
+  tailBase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s
+
+theorem termCell_packed {s : scope_backend.Storage} {e : Nat} {x : expr_ast.Node}
+    (h : termCell s e = some x) : ∃ p, arenaCell s.packed e = some p := by
+  rw [termCell_eq] at h
+  cases hp : arenaCell s.packed e with
+  | none => rw [hp] at h; cases h
+  | some p => exact ⟨p, rfl⟩
+
+/-- `Storage::meta_at` reads exact metadata, and a cell it reads as not polymorphic mentions only
+closed levels. -/
+theorem TermStoreOK.meta {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}
+    (hm : scope_backend.Storage.meta_at s e = ok m) (hr : RawTermDenotes (termCell s) e raw) :
+    MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
+  obtain ⟨x, hx⟩ := rawTermDenotes_cell hr
+  obtain ⟨p, hp⟩ := termCell_packed hx
+  exact (h.cells e p raw hp hr).meta_at h.store.packed hp hm
+
+theorem TermStoreOK.exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}
+    (hm : scope_backend.Storage.meta_at s e = ok m) (hr : RawTermDenotes (termCell s) e raw) :
+    MetaExact m raw :=
+  (h.meta hm hr).1
+
+theorem TermStoreOK.poly {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}
+    (hm : scope_backend.Storage.meta_at s e = ok m) (hr : RawTermDenotes (termCell s) e raw) :
+    m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L)) :=
+  (h.meta hm hr).2
+
+theorem TermStoreOK.free {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}
+    (hm : scope_backend.Storage.meta_at s e = ok m) (hr : RawTermDenotes (termCell s) e raw) :
+    m.free.val = raw.freeBound :=
+  (h.exact hm hr).free
+
+theorem RawOfNode.of_nodeSame {f : Nat → Option expr_ast.Node} {old node : expr_ast.Node}
+    {raw : RawTerm} (hs : NodeSame old node) (h : RawOfNode f old raw) : RawOfNode f node raw := by
+  cases old <;> cases node <;> simp only [NodeSame] at hs <;> simp only [RawOfNode] at h ⊢
+  all_goals first
+    | (subst hs; exact h)
+    | (obtain ⟨rfl, rfl⟩ := hs; exact h)
+    | (obtain ⟨rfl, rfl, rfl⟩ := hs; exact h)
+    | (obtain ⟨rfl, hus⟩ := hs; rw [← hus]; exact h)
+    | (rw [← hs]; exact h)
+
+theorem NodeLevelsOK.of_nodeSame {P : U32 → Prop} {old node : expr_ast.Node} (hs : NodeSame old node)
+    (h : NodeLevelsOK P node) : NodeLevelsOK P old := by
+  cases old <;> cases node <;> simp only [NodeSame] at hs <;> simp only [NodeLevelsOK] at h ⊢
+  all_goals first
+    | trivial
+    | (subst hs; exact h)
+    | (obtain ⟨rfl, hus⟩ := hs; rw [hus]; exact h)
+
+theorem rawOfNode_exists {nodes : Nat → Option expr_ast.Node} {node : expr_ast.Node} {len : Nat}
+    (hcb : NodeChildrenBefore node len)
+    (hdec : ∀ e : U32, e.val < len → ∃ raw, RawTermDenotes nodes e raw) :
+    ∃ raw, RawOfNode nodes node raw := by
+  cases node <;> simp only [NodeChildrenBefore] at hcb <;> simp only [RawOfNode]
+  all_goals first
+    | exact ⟨_, rfl⟩
+    | (obtain ⟨ra, ha⟩ := hdec _ hcb.1
+       obtain ⟨rb, hb⟩ := hdec _ hcb.2
+       exact ⟨_, ra, rb, rfl, ha, hb⟩)
+    | (obtain ⟨ra, ha⟩ := hdec _ hcb.1
+       obtain ⟨rv, hv⟩ := hdec _ hcb.2.1
+       obtain ⟨rb, hb⟩ := hdec _ hcb.2.2
+       exact ⟨_, ra, rv, rb, rfl, ha, hv, hb⟩)
+    | (obtain ⟨ra, ha⟩ := hdec _ hcb
+       exact ⟨_, ra, rfl, ha⟩)
+
+theorem rawOfNode_back {f g : Nat → Option expr_ast.Node} {node : expr_ast.Node} {len : Nat}
+    {raw : RawTerm} (hx : ∀ i x, f i = some x → g i = some x) (hcb : NodeChildrenBefore node len)
+    (hdec : ∀ e : U32, e.val < len → ∃ raw, RawTermDenotes f e raw)
+    (h : RawOfNode g node raw) : RawOfNode f node raw := by
+  have back : ∀ (e : U32) (r : RawTerm), e.val < len → RawTermDenotes g e r →
+      RawTermDenotes f e r := fun e r he hr => by
+    obtain ⟨r0, h0⟩ := hdec e he
+    rw [hr.functional (h0.mono hx)]; exact h0
+  cases node <;> simp only [NodeChildrenBefore] at hcb <;> simp only [RawOfNode] at h ⊢
+  all_goals first
+    | exact h
+    | (obtain ⟨ra, rb, rfl, ha, hb⟩ := h
+       exact ⟨ra, rb, rfl, back _ _ hcb.1 ha, back _ _ hcb.2 hb⟩)
+    | (obtain ⟨ra, rv, rb, rfl, ha, hv, hb⟩ := h
+       exact ⟨ra, rv, rb, rfl, back _ _ hcb.1 ha, back _ _ hcb.2.1 hv, back _ _ hcb.2.2 hb⟩)
+    | (obtain ⟨ra, rfl, ha⟩ := h
+       exact ⟨ra, rfl, back _ _ hcb ha⟩)
+
+/-- Writing one fresh cell for `node`, whose children precede it, keeps `TermStoreOK` once the new
+cell's fields encode exact metadata for the term the node decodes to. -/
+theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {node : expr_ast.Node} {i : U32} (hok : TermStoreOK L s) (hwf' : TermStoreWF s')
+    (hx : TermArenasExtend s s') (hlen : termLen s' = termLen s + 1) (hi : i.val = termLen s)
+    (hf : Found s' node i) (hcb : NodeChildrenBefore node (termLen s))
+    (hin : NodeLevelsOK (fun l => l.val < arenaLen L) node)
+    (hfb : s'.free_bounds = s.free_bounds)
+    (htail : ∀ e, e < termLen s → tailBound s' e = tailBound s e)
+    (hbase : s'.free_tail.val ≠ [] → s'.free_tail_base.val ≤ termLen s')
+    (hnew : ∀ p raw, arenaCell s'.packed i.val = some p → RawOfNode (termCell s) node raw →
+      CellMetaOK L s' i p raw) :
+    TermStoreOK L s' := by
+  have hcx := hx.cells
+  obtain ⟨old, hold, hsame⟩ := hf
+  have hdec0 := hok.decodes
+  have hi_eq : ∀ e : U32, e.val = termLen s → e = i := fun e he =>
+    UScalar.eq_of_val_eq (by rw [he, hi])
+  refine ⟨hok.levelsWF, hwf', fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_, hbase⟩
+  · by_cases heq : e.val = termLen s
+    · obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
+      have := hi_eq e heq
+      subst this
+      exact ⟨raw, found_raw ⟨old, hold, hsame⟩ (hraw.mono hcx)⟩
+    · obtain ⟨raw, hraw⟩ := hdec0 e (by omega)
+      exact ⟨raw, hraw.mono hcx⟩
+  · by_cases heq : e.val = termLen s
+    · have := hi_eq e heq
+      subst this
+      have hr := raw_inv hold hraw
+      exact hnew p raw hc (rawOfNode_back hcx hcb hdec0 (RawOfNode.of_nodeSame hsame hr))
+    · have hlt : e.val < termLen s := by
+        have := arenaCell_some_lt hwf'.packed hc
+        simp only [termLen] at hlen heq ⊢
+        omega
+      obtain ⟨r0, h0⟩ := hdec0 e hlt
+      rw [hraw.functional (h0.mono hcx)]
+      obtain ⟨x, hx0⟩ := rawTermDenotes_cell h0
+      obtain ⟨p0, hp0⟩ := termCell_packed hx0
+      have := hx.packed _ _ hp0
+      rw [hc] at this
+      cases this
+      exact (hok.cells e p r0 hp0 h0).mono hx.wide_masks
+        (fun f hf => free_slow_mono hfb (htail e.val hlt) hf)
+  · by_cases heq : e = termLen s
+    · rw [heq, ← hi, hold] at hn
+      cases hn
+      exact NodeLevelsOK.of_nodeSame hsame hin
+    · have hlt : e < termLen s := by
+        have := termCell_some_lt hwf'.packed hn
+        omega
+      have hlt32 : e ≤ UScalar.cMax UScalarTy.U32 := by
+        have := hok.store.packedBound
+        have hU : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+        have hcm : UScalar.cMax UScalarTy.U32 = 4294967295 := by rfl
+        simp only [termLen] at hlt this; omega
+      have hv : (U32.ofNat e hlt32).val = e := by simp
+      obtain ⟨r0, h0⟩ := hdec0 (U32.ofNat e hlt32) (by rw [hv]; exact hlt)
+      obtain ⟨x, hx0⟩ := rawTermDenotes_cell h0
+      rw [hv] at hx0
+      have := hcx _ _ hx0
+      rw [hn] at this
+      cases this
+      exact hok.levelsIn e _ hx0
+
+/-- The term store invariant reads only the term arenas and the free-bound tail. -/
+theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    (hok : TermStoreOK L s) (hp : s'.packed = s.packed) (he : s'.extra = s.extra)
+    (hl : s'.level_args = s.level_args) (hw : s'.wide_masks = s.wide_masks) (hn : s'.nats = s.nats)
+    (hs : s'.strs = s.strs) (hfb : s'.free_bounds = s.free_bounds) (ht : s'.free_tail = s.free_tail)
+    (hb : s'.free_tail_base = s.free_tail_base) : TermStoreOK L s' := by
+  have hpt : packedTerm s' = packedTerm s := by
+    funext q
+    unfold packedTerm constLevels
+    rw [he, hl, hn, hs]
+  have hcell : termCell s' = termCell s := by
+    funext i
+    rw [termCell_eq, termCell_eq, hp, hpt]
+  have hlen : termLen s' = termLen s := by simp only [termLen, hp]
+  have hwf : TermStoreWF s' := by
+    obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13⟩ := hok.store
+    exact ⟨hp ▸ a1, he ▸ a2, hl ▸ a3, hw ▸ a4, hn ▸ a5, hs ▸ a6, hfb ▸ a7, hp ▸ a8,
+      he ▸ hp ▸ a9, hn ▸ hp ▸ a10, hs ▸ hp ▸ a11, hl ▸ a12, hw ▸ a13⟩
+  have htail : ∀ e, tailBound s' e = tailBound s e := fun e => by
+    simp only [tailBound, ht, hb]
+  refine ⟨hok.levelsWF, hwf, fun e he' => ?_, fun e p raw hc hraw => ?_, fun e n hn' => ?_,
+    fun hne => ?_⟩
+  · rw [hcell]; exact hok.decodes e (hlen ▸ he')
+  · rw [hcell] at hraw
+    rw [hp] at hc
+    exact (hok.cells e p raw hc hraw).mono (hw ▸ ArenaExtends.refl _)
+      (fun f hf => free_slow_mono hfb (htail _) hf)
+  · rw [hcell] at hn'; exact hok.levelsIn e n hn'
+  · rw [hb, hlen]; exact hok.tailBase (ht ▸ hne)
 
 end Layered.Terms

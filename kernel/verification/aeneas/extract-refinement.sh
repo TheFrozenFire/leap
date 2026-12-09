@@ -38,7 +38,8 @@ done
 # 1. Setup patched Aeneas Lean backend (4.36.0-rc2) inside refinement/.lake/aeneas.
 aeneas_dst="$refinement/.lake/aeneas"
 setup_aeneas_backend() {
-  if [[ -f "$aeneas_dst/.patched-436" ]] && grep -q "^${aeneas_pp_rev} " "$aeneas_dst/.patched-436"; then
+  local sentinel="$aeneas_pp_rev + 03-aeneas-pp-lean436.patch + 08-aeneas-pp-chars-next.patch"
+  if [[ -f "$aeneas_dst/.patched-436" ]] && [[ "$(cat "$aeneas_dst/.patched-436")" == "$sentinel" ]]; then
     echo "Aeneas 4.36 backend ($aeneas_pp_rev) already present at $aeneas_dst"
     return
   fi
@@ -64,6 +65,12 @@ setup_aeneas_backend() {
   if grep -q 'enumToBitVecSuffix' "$aeneas_dst/AeneasMeta/BvEnumToBitVec.lean"; then
     (cd "$aeneas_dst" && git apply -p3 "$here/patches/03-aeneas-pp-lean436.patch")
   fi
+  if grep -q 'opaque core.str.iter.IteratorChars.next' "$aeneas_dst/Aeneas/Std/StringIter.lean"; then
+    (cd "$aeneas_dst" && git apply -p3 "$here/patches/08-aeneas-pp-chars-next.patch")
+  elif ! grep -q 'def core.str.iter.IteratorChars.next' "$aeneas_dst/Aeneas/Std/StringIter.lean"; then
+    echo "extract-refinement.sh: neither the opaque nor the patched Chars::next is in the Aeneas backend" >&2
+    exit 1
+  fi
   # Align Aeneas's Mathlib/toolchain requirement with Metalean (v4.36.0-rc2).
   sed -i 's|"https://github.com/leanprover-community/mathlib4.git" @ "v4.35.0"|"https://github.com/leanprover-community/mathlib4" @ "v4.36.0-rc2"|' "$aeneas_dst/lakefile.lean"
   printf 'leanprover/lean4:v4.36.0-rc2\n' > "$aeneas_dst/lean-toolchain"
@@ -77,7 +84,7 @@ setup_aeneas_backend() {
     mkdir -p "$aeneas_dst/.lake"
     cp -a "/home/agent/aeneas-probe/lean436-q3/.lake/packages/aeneas/.lake/build" "$aeneas_dst/.lake/build"
   fi
-  echo "$aeneas_pp_rev + 03-aeneas-pp-lean436.patch" > "$aeneas_dst/.patched-436"
+  echo "$sentinel" > "$aeneas_dst/.patched-436"
   echo "Prepared Aeneas 4.36 backend at $aeneas_dst"
 }
 

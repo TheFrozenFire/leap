@@ -367,9 +367,9 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
       ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
     (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
       id.val < nP.val ∧
-      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd) ∧
+      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd)) ∧
     (∀ id : U32, id.val < nP.val →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd) →
       bnd.val ≥ scope_backend.FREE_SAT.val →
       ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
   hintsOK : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
@@ -2185,9 +2185,9 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap :
       ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
     (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
       id.val < arenaLen s₀.t.scope.packed ∧
-      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd) ∧
+      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd)) ∧
     (∀ id : U32, id.val < arenaLen s₀.t.scope.packed →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd) →
       bnd.val ≥ scope_backend.FREE_SAT.val →
       ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
   freeNamesEq : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn

@@ -59,6 +59,7 @@ inductive Site where
   | onceLockNew (k : PageRecordKind) (l : OnceLockLevel)
   | onceLockGetOrInit (k : PageRecordKind) (l : OnceLockLevel)
   | onceLockGetMut (k : PageRecordKind)
+  | onceLockGetMutBack (k : PageRecordKind)
   | onceLockTake (k : PageRecordKind)
   | mutexNew (m : MutexKind)
   | mutexLock (m : MutexKind)
@@ -86,6 +87,7 @@ def Arg : Site → Type
   | .onceLockNew k l => Unit
   | .onceLockGetOrInit k l => std.sync.once_lock.OnceLock (l.Value k) × l.Closure k
   | .onceLockGetMut k => std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)
+  | .onceLockGetMutBack k => (Option (OnceLockLevel.super.Value k) → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) × Option (OnceLockLevel.super.Value k)
   | .onceLockTake k => std.sync.once_lock.OnceLock (OnceLockLevel.page.Value k)
   | .mutexNew m => m.Value
   | .mutexLock m => std.sync.poison.mutex.Mutex m.Value
@@ -113,6 +115,7 @@ def Reply : Site → Type
   | .onceLockNew k l => std.sync.once_lock.OnceLock (l.Value k)
   | .onceLockGetOrInit k l => l.Value k
   | .onceLockGetMut k => Option (OnceLockLevel.super.Value k) × (Option (OnceLockLevel.super.Value k) → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))
+  | .onceLockGetMutBack k => std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)
   | .onceLockTake k => Option (OnceLockLevel.page.Value k) × std.sync.once_lock.OnceLock (OnceLockLevel.page.Value k)
   | .mutexNew m => std.sync.poison.mutex.Mutex m.Value
   | .mutexLock m => core.result.Result (std.sync.poison.mutex.MutexGuard m.Value) (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard m.Value))
@@ -142,6 +145,7 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .onceLockNew k l, () => std.sync.once_lock.OnceLock.new (l.Value k)
   | .onceLockGetOrInit k l, (c, f) => std.sync.once_lock.OnceLock.get_or_init (l.init k) c f
   | .onceLockGetMut _, c => std.sync.once_lock.OnceLock.get_mut c
+  | .onceLockGetMutBack _, (back, v) => ok (back v)
   | .onceLockTake _, c => std.sync.once_lock.OnceLock.take c
   | .mutexNew _, v => std.sync.poison.mutex.Mutex.new v
   | .mutexLock _, m => std.sync.poison.mutex.Mutex.lock m
