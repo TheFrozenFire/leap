@@ -90,12 +90,33 @@ theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
     (arc : alloc.sync.Arc k.Value) :
     HasTransfer (exclusiveBody k arc).implementation.core
       (verified_exclusive.arc_exclusive_mut arc) := by
-  sorry
+  intro q out rest h hq
+  obtain ⟨⟨r, mid⟩, h1, h2⟩ := bind_eq_ok h
+  obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 h1
+  have hc : ArcReplyOK arc r := hq _ List.mem_cons_self
+  obtain ⟨v, hv, heq⟩ := bind_eq_ok h2
+  cases Result.ok_injective heq
+  obtain ⟨o, back⟩ := r
+  unfold verified_exclusive.arc_exclusive_mut
+  rw [harc]
+  cases o with
+  | none => simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hv
+  | some x =>
+    obtain ⟨rfl, hback⟩ := hc.1 x rfl
+    simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hv
+    simp [arcGetMutModel, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0]
+    rw [← hv]
+    congr 1
+    funext y
+    exact (hback y).symm
 
 /-- Pure lifts transfer immediately. -/
 theorem hasTransfer_lift {α : Type} (source : Result α) :
     HasTransfer (BodyImplementation.lift source).implementation.core source := by
-  sorry
+  intro q out rest h _
+  obtain ⟨v, hv, heq⟩ := bind_eq_ok h
+  cases Result.ok_injective heq
+  exact hv
 
 /-- Sequential composition of transfers (backs the generator's bind induction). -/
 theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Result β}
@@ -103,7 +124,11 @@ theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Resul
     (hf : HasTransfer f.implementation.core first)
     (hg : ∀ a, HasTransfer (g a).implementation.core (next a)) :
     HasTransfer (f.bind g).implementation.core (first >>= next) := by
-  sorry
+  intro q out rest h hq
+  obtain ⟨⟨a, mid⟩, h1, h2⟩ := bind_eq_ok h
+  obtain ⟨used, rfl, -⟩ := f.implementation.factors.recover _ a mid h1
+  rw [hf _ a mid h1 hq, bind_tc_ok]
+  exact hg a mid out rest h2 hq.of_suffix
 
 /-- Loop induction for transfers (`BodyImplementation.iterate`). -/
 theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
@@ -111,7 +136,23 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
     (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out)
     (hround : ∀ s, HasTransfer (round s).implementation.core (step s)) :
     HasTransfer (BodyImplementation.iterate round start returns).implementation.core original := by
-  sorry
+  have key : ∀ s q out rest,
+      repeatCore (fun s => (round s).implementation.core) s q = ok (out, rest) →
+      CursorContractsOK q → repeatSource step s = ok out := by
+    partial_induct repeatCore
+    intro loop ih s q out rest h hq
+    obtain ⟨⟨action, mid⟩, taken, h⟩ := bind_eq_ok h
+    obtain ⟨used, rfl, -⟩ := (round s).implementation.factors.recover _ action mid taken
+    have hs := hround s _ action mid taken hq
+    cases action with
+    | inl v =>
+      cases Result.ok_injective h
+      rw [repeatSource, hs, bind_ok]
+    | inr next =>
+      rw [repeatSource, hs, bind_ok]
+      exact ih next mid out rest h hq.of_suffix
+  intro q out rest h hq
+  exact (returns out).2 (key start q out rest h hq)
 
 /-- Pure `.exclusive`-only callers already wired in `Host/Generated.lean`
 (`verified_exclusive.arc_exclusive_mut` via `exclusiveBody .levelInterner`). -/
