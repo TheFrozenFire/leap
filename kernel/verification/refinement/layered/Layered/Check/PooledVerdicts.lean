@@ -126,7 +126,83 @@ theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
       (HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
        VerdictsOK ready.t ready.env synthetic.Context.LIVE store.native) := by
-  sorry
+  unfold parse.query.Input.query at run
+  obtain ⟨⟨r, flushed⟩, hf, run⟩ := bind_eq_ok run
+  cases r with
+  | Err err => cases Result.ok_injective run
+  | Ok u =>
+    cases u
+    obtain ⟨s, hs, run⟩ := bind_eq_ok run
+    have hs' : s = .inl flushed := by
+      split at hs
+      · obtain ⟨b, -, hs⟩ := bind_eq_ok hs
+        split at hs
+        · obtain ⟨e, -, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs
+          cases Result.ok_injective run
+        · cases Result.ok_injective hs; rfl
+      · cases Result.ok_injective hs; rfl
+    subst hs'
+    obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+    obtain ⟨s2, hs2, run⟩ := bind_eq_ok run
+    cases q with
+    | Whnf e | Infer e =>
+      cases Result.ok_injective hs1
+      obtain ⟨st, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨b, -, hs2⟩ := bind_eq_ok hs2
+      split at hs2
+      · obtain ⟨err, -, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective run
+      · obtain ⟨⟨r1, ready⟩, hguard, hs2⟩ := bind_eq_ok hs2
+        cases r1 with
+        | Err err => cases Result.ok_injective hs2; cases Result.ok_injective run
+        | Ok u =>
+          cases u
+          cases Result.ok_injective hs2
+          obtain ⟨known, hk, run⟩ := bind_eq_ok run
+          obtain ⟨hm, hp, run⟩ := bind_eq_ok run
+          obtain ⟨store, hst, run⟩ := bind_eq_ok run
+          exact ⟨flushed, ready, known, hm, store, hf, hguard, hk, hp, hst, run,
+            fun base pool => (query_store_verdicts base pool hk hp hst).2.1⟩
+    | DefEq a b =>
+      obtain ⟨st, -, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨b1, -, hs1⟩ := bind_eq_ok hs1
+      split at hs1
+      · obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs2
+        cases Result.ok_injective run
+      · obtain ⟨st', -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨b2, -, hs1⟩ := bind_eq_ok hs1
+        split at hs1
+        · obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1
+          cases Result.ok_injective hs2
+          cases Result.ok_injective run
+        · obtain ⟨⟨ra, mid⟩, ha, hs1⟩ := bind_eq_ok hs1
+          cases ra with
+          | Err err =>
+            cases Result.ok_injective hs1
+            cases Result.ok_injective hs2
+            cases Result.ok_injective run
+          | Ok u =>
+            cases u
+            obtain ⟨⟨rb, ready⟩, hb, hs1⟩ := bind_eq_ok hs1
+            cases rb with
+            | Err err =>
+              cases Result.ok_injective hs1
+              cases Result.ok_injective hs2
+              cases Result.ok_injective run
+            | Ok u =>
+              cases u
+              cases Result.ok_injective hs1
+              cases Result.ok_injective hs2
+              obtain ⟨known, hk, run⟩ := bind_eq_ok run
+              obtain ⟨hm, hp, run⟩ := bind_eq_ok run
+              obtain ⟨store, hst, run⟩ := bind_eq_ok run
+              exact ⟨flushed, ready, known, hm, store, hf, ⟨mid, ha, hb⟩, hk, hp, hst, run,
+                fun base pool => (query_store_verdicts base pool hk hp hst).2.1⟩
 
 /-- The selected map is valid in a captured context whose physical key agrees with its resolutions. -/
 theorem for_context_verdicts {t ev ctx} {s out : nbe.Store}
