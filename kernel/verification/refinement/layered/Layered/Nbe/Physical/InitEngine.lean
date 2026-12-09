@@ -41,7 +41,7 @@ def Ghost.init : Ghost where
       env := fun _ => .independent
       spine := fun _ => .independent }
 
-private theorem arena_default_wf {α : Type} {a : verified_arena.Arena α}
+private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = ok a) :
     InMemoryArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
@@ -137,10 +137,11 @@ theorem store_default_levels {s : nbe.Store}
     LevelArenaWF s.u.levels := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  iterate 50 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 51 obtain ⟨_, _, h⟩ := bind_eq_ok h
   unfold nbe.Store.init at h
   simp only [nbe.Slot.new, lift, bind_ok] at h
-  iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact universes_default_wf hu
 
@@ -220,7 +221,8 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
     (hslv : s'.subst_levels = s.subst_levels := by rfl)
     (hsli : s'.subst_lists = s.subst_lists := by rfl)
     (hextT : s'.extended = s.extended := by rfl) (hexv : s'.exact_vars = s.exact_vars := by rfl)
-    (hfids : s'.frame_ids = s.frame_ids := by rfl) (hspe : s'.sparse_envs = s.sparse_envs := by rfl)
+    (hfids : s'.frame_ids = s.frame_ids := by rfl) (hpc : s'.pruned_cache = s.pruned_cache := by rfl)
+    (hspe : s'.sparse_envs = s.sparse_envs := by rfl)
     (hspk : s'.sparse_keys = s.sparse_keys := by rfl) (hleq : s'.level_eqs = s.level_eqs := by rfl)
     (hsids : s'.subst_ids = s.subst_ids := by rfl) (hlocids : s'.local_ids = s.local_ids := by rfl)
     (hnat : NativeOK W ⟨s', env'⟩ := by exact hinv.native) (hrules : s'.rules = s.rules := by rfl)
@@ -359,7 +361,7 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
     substRootsOrigin := ⟨by rw [hGhan]; exact hinv.cache.substRootsOrigin.1,
       fun idx sb hsb => by rw [hGhan]; exact hinv.cache.substRootsOrigin.2 idx sb (hsubsts ▸ hsb)⟩
     scopes := hscopes'
-    keyEnv := hinv.cache.keyEnv.mono_same hx hg hexv hfids henvs hspe hspk
+    keyEnv := hinv.cache.keyEnv.mono_same hx hg hexv hfids henvs hpc hspe hspk
     levelEqs := hinv.cache.levelEqs.mono hx (fun _ _ _ h => hleq ▸ h)
     substIds := hinv.cache.substIds.mono hx (fun _ _ h => hsids ▸ h)
     lists0 := hlists.symm ▸ hinv.cache.lists0
@@ -445,13 +447,16 @@ private theorem unused_val_zero : nbe.UNUSED.val = 0 := by
 private theorem root_val_zero : nbe.ROOT.val = 0 := by
   unfold nbe.ROOT; rfl
 
+private theorem root_frame_start : (Rd.EnvCore.ofNode rootEnvNode).frame_start = nbe.NONE := by
+  simp [Rd.EnvCore.ofNode, frameWord, rootEnvNode, root_val_zero]
+
 private theorem none_val_max : nbe.NONE.val = 4294967295 := by
   unfold nbe.NONE; decide
 
 /-- Any `StorePostInit` store with `LevelArenaWF`, `NativeOK`, and `SignaturesOK`
 satisfies `StoreInv W Ghost.init s env`. -/
 theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment}
-    (hpost : StorePostInit s)
+    (hpost : StorePostInit s) (hpc : s.pruned_cache.slots.val = [])
     (hlvl : LevelArenaWF s.u.levels)
     (hnat : NativeOK W ⟨s, env⟩)
     (hsig : SignaturesOK W Ghost.init ⟨s, env⟩) :
@@ -548,21 +553,22 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
       obtain ⟨_, rfl⟩ := henvAtOnly e nd he
       exact absurd rfl hlen
     substRoots := ⟨⟨Rd.EnvCore.ofNode rootEnvNode, by
-        simp [R, Rd.envAt, hpost.envs, root_val_zero], rfl, rfl, rfl⟩,
+        simp [R, Rd.envAt, hpost.envs, root_val_zero], root_frame_start, rfl, rfl⟩,
       fun idx sb hsb => by rw [hpost.substs] at hsb; simp at hsb⟩
     substRootsOrigin := ⟨rfl, fun _ _ _ => rfl⟩
     scopes := fun key sc hm => by rw [hpost.empty.scopes] at hm; cases hm
     keyEnv := {
       exactVars := fun e vars hm => by rw [hpost.empty.exact_vars] at hm; cases hm
       frameIds := fun f hf => absurd hf (hpost.empty.frame_ids f)
-      pruned := fun env1 nd p hget hp hne => by
-        obtain ⟨_, rfl⟩ := henvOnly env1 nd hget
-        rcases hp with rfl | rfl <;> exact absurd rfl hne
+      pruned := ⟨fun env1 nd hget hne => by
+          obtain ⟨_, rfl⟩ := henvOnly env1 nd hget
+          exact absurd rfl hne,
+        fun sl hsl => by rw [hpc] at hsl; cases hsl⟩
       sparseEnvs := fun sub vs c hm => by rw [hpost.empty.sparse_envs] at hm; cases hm
       sparseKeys := fun k e ht => absurd ht (hpost.empty.sparse_keys k e)
       sparseFrameParent := fun e nd he hfs => by
         obtain ⟨_, rfl⟩ := henvAtOnly e nd he
-        exact absurd rfl hfs
+        exact absurd root_frame_start hfs
     }
     levelEqs := fun a b r hm => by rw [hpost.empty.level_eqs] at hm; cases hm
     substIds := fun k s1 ht => absurd ht (hpost.empty.subst_ids k s1)
@@ -581,7 +587,7 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
         obtain ⟨he0, rfl⟩ := henvAtOnly e nd he
         have hnd : R.envAt e = some (Rd.EnvCore.ofNode rootEnvNode) := by
           simp [R, Rd.envAt, hpost.envs, he0]
-        exact ⟨⟨none, []⟩, .root hnd rfl rfl (.inl ⟨rfl, rfl⟩)⟩,
+        exact ⟨⟨none, []⟩, .root hnd root_frame_start rfl (.inl ⟨rfl, rfl⟩)⟩,
       by rw [hpost.envs, none_val_max]; rfl⟩
     envOrigin := fun _ _ _ _ _ _ => fun _ _ => trivial
     valsClass := fun v h sp n ls c hv _ => by
@@ -618,13 +624,30 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
     localsContextBound := fun _ _ _ => rfl
   }
 
+private theorem store_default_pruned_cache {s : nbe.Store}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) : s.pruned_cache.slots.val = [] := by
+  unfold nbe.Store.Insts.CoreDefaultDefault.default at h
+  iterate 9 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨pc, hpc, h⟩ := bind_eq_ok h
+  iterate 42 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  unfold nbe.Store.init at h
+  simp only [nbe.Slot.new, lift, bind_ok] at h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold nbe.PrunedCache.Insts.CoreDefaultDefault.default at hpc
+  obtain ⟨v, hv, hpc⟩ := bind_eq_ok hpc
+  cases Result.ok_injective hpc
+  simp [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new] at hv ⊢
+  cases hv; rfl
+
 /-- `nbe.Store.default` establishes `StoreInv W Ghost.init s env`. -/
 theorem store_default_inv {W : World} {s : nbe.Store} {env : env.Environment}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
     StoreInv W Ghost.init s env ∧ s.context = 0#u32 ∧
       s.signatures.contents.entries = [] ∧ s.native.contents.entries = [] := by
   obtain ⟨hpost, hsig, hnat, _⟩ := store_default_spec h
-  refine ⟨storeInv_of_post_init hpost (store_default_levels h)
+  refine ⟨storeInv_of_post_init hpost (store_default_pruned_cache h) (store_default_levels h)
     (fun n yes hm => by rw [hnat] at hm; cases hm)
     (fun n sig hm => by rw [hsig] at hm; cases hm),
     hpost.empty.context, hsig, hnat⟩
@@ -873,13 +896,12 @@ private theorem storeInv_insert_scope {W : World} {G : Ghost} {s : nbe.Store} {e
 given the static `WorldMatches` of that engine and that the store's context has no materialized
 locals (and preserves `StoreInv W G' en.s env`). -/
 theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hinv : StoreInv W G s env)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en) :
+    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en) :
     ∃ G',
       let Δ : Ctx :=
         { depth := 0
@@ -905,13 +927,15 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
   rw [hls] at hnew
   dsimp only at hnew
   obtain ⟨s1, hs1, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨⟨nodes1, meta1, env2, context1, s2, scope1⟩, hs2, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨⟨frozen1, env2, context1, s2, scope1⟩, hs2, hnew⟩ := bind_eq_ok hnew
   obtain ⟨known, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s3, hk, hnew⟩ := bind_eq_ok hnew
   obtain ⟨vs, rfl, hvs⟩ := keep_verdicts_fields s2 known hk
   simp only [lift, bind_ok] at hnew
-  obtain ⟨s4, _, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨s6, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨s5, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨s7, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨o, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨o1, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨adm, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨t1, ht1, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, evalTable, hnew⟩ := bind_eq_ok hnew
@@ -919,7 +943,7 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
   cases Result.ok_injective hnew
   -- Analyze the `s1` fast-path check on `last_scope`
   have hs1Spec : ∀ r, s1 = .inr r →
-      r = (nodes, meta_, env, context, s, scope) ∧
+      r = (frozen, env, context, s, scope) ∧
       scope ≠ 0#u32 ∧ b = unsafe_ ∧ b1 = partial_ ∧ v = params := by
     intro r hr
     by_cases hsc0 : scope ≠ 0#u32
@@ -980,7 +1004,7 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
     | inr r =>
       rw [hs1C] at hs2
       obtain ⟨rfl, hsc0, hb, hb1, hv⟩ := hs1Spec r hs1C
-      obtain ⟨_, _, rfl, _, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
+      obtain ⟨_, rfl, _, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
       have hlv : s.last_scope.2.2.2 ≠ 0#u32 := by rw [hls]; exact hsc0
       obtain ⟨hneAny, hgs⟩ := hinv.lastScopeValid hlv
       rw [hls] at hneAny hgs
@@ -997,7 +1021,7 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
       obtain ⟨⟨scope2, or_ins_back⟩, hor, hs2⟩ := bind_eq_ok hs2
       obtain ⟨v2, hv2, hs2⟩ := bind_eq_ok hs2
       obtain ⟨v3, hv3, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨_, _, rfl, _, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
+      obtain ⟨_, rfl, _, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs2)
       have hv1Eq : v1 = params := vec_clone_u32_eq hv1
       subst v1
       have hv2Empty : v2.val = [] := by
@@ -1200,23 +1224,22 @@ theorem Inv.toStoreInv {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h :
 
 /-- `nbe.Engine.new` preserves the underlying store's `generation` tag verbatim. -/
 theorem engine_new_same_generation
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en) :
+    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en) :
     en.s.generation = s.generation := by
   unfold nbe.Engine.new at hnew
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
   rw [hls] at hnew; dsimp only at hnew
   obtain ⟨s1', hs1', hnew⟩ := bind_eq_ok hnew
-  obtain ⟨⟨_, _, _, _, s2', _⟩, hs2', hnew⟩ := bind_eq_ok hnew
+  obtain ⟨⟨_, _, _, s2', _⟩, hs2', hnew⟩ := bind_eq_ok hnew
   obtain ⟨known, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, hk, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, rfl, _⟩ := keep_verdicts_fields s2' known hk
   simp only [lift, bind_ok] at hnew
-  iterate 6 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  iterate 8 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   cases hs1C : s1' with
   | inr r =>
@@ -1249,13 +1272,12 @@ theorem engine_new_same_generation
 
 /-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
 theorem engine_new_of_store_inv {W : World} {G : Ghost}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hinv : StoreInv W G s env) (hfresh : ∀ lid, G.locals s.context.val lid = none)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G',
       let Δ : Ctx :=
@@ -1281,13 +1303,12 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
 /-- Fresh `Engine::new` over `Store::default` inhabits `Inv W G Δ en` with `Δ.context = 0`,
 empty `Δ.locals`, `FrameCurrent Δ G.locals`, and `en.d = 0`. -/
 theorem engine_new_default_inv {W : World}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = ok s)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G Δ,
       Inv W G Δ en ∧
@@ -1311,8 +1332,7 @@ theorem engine_new_default_inv {W : World}
 `FrameCurrent Δ G'.locals`, preserving `StoreInv W G' en.s env` on retention and resetting
 cleanly on generation mismatch without requiring `StoreInv W G s0 env`. -/
 theorem engine_new_for_context_inv {W : World} {G : Ghost}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
@@ -1322,7 +1342,7 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
     (hnat : synthetic.Context.impl.known context = ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = ok s1)
     (hnlc : nbe.Store.new_local_context s1 = ok s2)
-    (hnew : nbe.Engine.new t nodes meta_ env context s2 params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new t frozen env context s2 params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G' Δ,
       Inv W G' Δ en ∧
