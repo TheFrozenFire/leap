@@ -581,7 +581,7 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
     (hnc : NoHashCollision blake3 emitted)
     (hinv : KM.Inv k) (hcert : ArtifactsCertified (secOfHashFrom blake3 emitted) k)
     (hstep : KM.Step blake3 k c o k')
-    (hnoImp : ∀ M bytes h, c ≠ .importModule M bytes h)
+    (hnoImp : ∀ M bytes h, c = .importModule M bytes h → o ≠ .ok)
     (hemit : ∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) :
     ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
   cases hstep with
@@ -612,7 +612,7 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
     exact hcert.of_commitModule hinv hsec hreg
   | commitModuleRefused _ _ _ => exact hcert.of_truncate hinv
   | commitModuleUnowned => exact hcert
-  | @importModule M bytes h _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd rfl (hnoImp M bytes h)
+  | @importModule M bytes h _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd rfl (hnoImp M bytes h rfl)
   | importModuleRefusedBefore => exact hcert
   | importModuleRefusedInFlush => exact hcert
   | importModuleRefusedAfter _ _ => exact hcert.of_flushed
@@ -659,7 +659,7 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
     (cur : DagSite) : KM → KM → Prop where
   | localStep {k k' : KM} {c : MCall} {o : MOutcome} :
       KM.Step blake3 k c o k' →
-      (∀ M bytes h, c ≠ .importModule M bytes h) →
+      (∀ M bytes h, c = .importModule M bytes h → o ≠ .ok) →
       (∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) →
       DagTransition blake3 emitted lt stateAt cur k k'
   | importFrom {src : DagSite} {k k' : KM}
@@ -667,9 +667,9 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
       {σ : ASection} {ν_R : Nat → Name} {new_R : List MEntry} :
       lt src cur →
       bytes ∈ emitted →
-      (∀ e ∈ (stateAt src).entries, e.owner = some M_W.index → e.checked = true) →
+      (stateAt src).toK.FlushOK →
       (∀ o, o ∈ closureOfAt (stateAt src) M_W.index ↔ o ∈ closureOf (stateAt src) M_W) →
-      SectionOf (stateAt src) M_W σ →
+      SectionOf (stateAt src).flushed M_W σ →
       Encodes σ bytes →
       blake3 bytes = hhash →
       k.view = none →
@@ -679,8 +679,8 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
       Realized k.flushed M_R σ ν_R new_R →
       (∀ e ∈ new_R, ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) →
       (∃ φ : Renaming,
-        (∀ p ∈ correspPairs (stateAt src) k.flushed M_W σ ν_R, φ.f p.1 = p.2) ∧
-        let new := ((stateAt src).entries.filter (·.owner == some M_W.index)).map
+        (∀ p ∈ correspPairs (stateAt src).flushed k.flushed M_W σ ν_R, φ.f p.1 = p.2) ∧
+        let new := ((stateAt src).flushed.entries.filter (·.owner == some M_W.index)).map
           (MEntry.renameForImport φ M_R.index)
         k' = { k.flushed with
           entries := k.flushed.entries ++ new
@@ -717,12 +717,21 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
   cases htr with
   | localStep hs hnoImp hemit =>
     exact ⟨KM.inv_step hk.1 hs, ArtifactsCertified.of_localStep hnc hk.1 hk.2 hs hnoImp hemit⟩
-  | @importFrom src _ _ M_W M_R bytes hhash σ ν_R new_R hlt hbytes hWMod hclosW hsec henc hblake
+  | @importFrom src _ _ M_W M_R bytes hhash σ ν_R new_R hlt hbytes hfW hclosW hsec henc hblake
       hview hno hf hrefs hreal hnoncopy hex =>
     obtain ⟨φ, hφ, rfl⟩ := hex
-    obtain ⟨hW, hCW⟩ := hprev src hlt
+    obtain ⟨hW₀, hCW₀⟩ := hprev src hlt
+    have hW := KM.inv_flushed hW₀ hfW
+    have hCW := hCW₀.of_flushed
+    have hWMod : ∀ e ∈ (stateAt src).flushed.entries, e.owner = some M_W.index →
+        e.checked = true := by
+      intro e he _
+      obtain ⟨e₀, -, rfl⟩ := List.mem_map.mp he
+      rfl
+    have hclosW' : ∀ o, o ∈ closureOfAt (stateAt src).flushed M_W.index ↔
+        o ∈ closureOf (stateAt src).flushed M_W := hclosW
     have hRefsK : RefsInstalled k M_R σ := hrefs
-    have hφK : ∀ p ∈ correspPairs (stateAt src) k M_W σ ν_R, φ.f p.1 = p.2 := hφ
+    have hφK : ∀ p ∈ correspPairs (stateAt src).flushed k M_W σ ν_R, φ.f p.1 = p.2 := hφ
     have hflat := (deps_rename hW hk.1 hCW hk.2 hsec hRefsK (Realized.of_flushed hreal) φ hφK).2
     have hreg : secOfHashFrom blake3 emitted hhash = some σ := by
       rw [← hblake]
@@ -730,7 +739,7 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
     have hrealNew := import_realized_transfer hsec hreal hflat
     exact ⟨KM.inv_importModule hk.1 hview hno hf hrefs hrealNew
         (import_noncopy_transfer hflat hnoncopy)
-        (import_entries_valid hW hk.1 hCW hk.2 hWMod hclosW hsec hrefs hreal hφ),
+        (import_entries_valid hW hk.1 hCW hk.2 hWMod hclosW' hsec hrefs hreal hφ),
       ArtifactsCertified.of_importModule hk.1 hview hk.2 hrefs hrealNew hreg⟩
   | loadBootstrapFrom isRoot hlt hq hno =>
     exact ⟨KM.inv_loadBootstrap (hprev _ hlt).1 hq hno isRoot,
