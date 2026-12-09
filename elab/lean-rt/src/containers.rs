@@ -446,6 +446,14 @@ impl<T: ExternalKind> Obj<External<T>> {
     }
 }
 
+impl<T: ExternalKind + Send + Sync> Obj<External<T>> {
+    /// A new persistent object owning a `Send + Sync` `value`, marked safe to share across threads.
+    pub fn new_persistent_sync(value: T) -> Ref<'static, External<T>> {
+        // SAFETY: an external object of `T`'s kind owning `value`, marked `EXTERNAL_SYNC`.
+        unsafe { Obj::external_owned_sync(T::KIND, value).cast::<External<T>>() }.persist()
+    }
+}
+
 impl<'a, U> Ref<'a, U> {
     /// The value as an external object of `T`'s kind, if it is one.
     #[inline(always)]
@@ -480,20 +488,31 @@ plain_container! {
     [] crate::view::Opt<Any>, "an option", |o| if o.is_scalar() { o.unbox() == 0 } else { o.tag() == 1 && o.num_objs() == 1 };
 }
 
+mod hosted_sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::views::Level {}
+    impl Sealed for crate::views::Expr {}
+    impl<T> Sealed for crate::views::DiscrTrie<T> {}
+}
+
+/// A generated view type whose accessors check [`Ref::is_external`] and dispatch through `Host::ext_*` (and whose
+/// mutators check `is_ctor`), so a persistent external object may safely stand in for it.
+pub trait Hosted: hosted_sealed::Sealed {}
+impl Hosted for crate::views::Level {}
+impl Hosted for crate::views::Expr {}
+impl<T> Hosted for crate::views::DiscrTrie<T> {}
+
 /// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's
 /// projection protocol (`Host::ext_tag`, `Host::ext_proj`).
 pub trait StandIn: ExternalKind {
-    type For;
+    type For: Hosted;
 }
 
 impl<T: StandIn> Ref<'static, External<T>> {
-    /// The object as the `T::For` it stands in for.
-    ///
-    /// # Safety
-    /// What reads a `T::For` that may be this object checks it with [`Ref::external`] first: the generated views read a
-    /// constructor's layout, which an external object does not have.
-    pub unsafe fn stand_in(self) -> Ref<'static, T::For> {
-        // SAFETY: the caller's.
+    /// The object as the hosted `T::For` it stands in for.
+    pub fn stand_in(self) -> Ref<'static, T::For> {
+        // SAFETY: `T::For: Hosted` guarantees every view accessor checks `is_external()` and dispatches through
+        // `Host::ext_tag`/`ext_proj`/`ext_sproj`, and `into_mut` checks `is_ctor()`.
         unsafe { self.cast() }
     }
 }
@@ -504,6 +523,99 @@ impl<'a, T> Ref<'a, crate::views::DiscrTrie<T>> {
         // SAFETY: `DiscrTrie`'s values are boxed objects for every value type, so reading them as `Any` reads what
         // they are.
         unsafe { self.cast() }
+    }
+
+    /// The concrete constructor and fields of a non-external `DiscrTrie`, or `None` if `self` is an unresolved
+    /// stand-in external object.
+    #[inline(always)]
+    pub fn try_concrete(self) -> Option<ConcreteDiscrTrie<'a, T>> {
+        if self.is_external() {
+            return None;
+        }
+        // SAFETY: `self` is a non-external `DiscrTrie` (`chain` = tag 0, `node` = tag 1, both with 2 object fields).
+        unsafe {
+            match self.obj_tag() {
+                0 => Some(ConcreteDiscrTrie::Chain {
+                    key: self.obj_field(0, 2, 0),
+                    child: self.obj_field(0, 2, 1),
+                }),
+                1 => Some(ConcreteDiscrTrie::Node {
+                    vs: self.obj_field(1, 2, 0),
+                    children: self.obj_field(1, 2, 1),
+                }),
+                t => unreachable!("a Lean.Meta.DiscrTree.Trie of constructor index {t}"),
+            }
+        }
+    }
+}
+
+/// A concrete (non-external) `Lean.Meta.DiscrTree.Trie` node, inspected without a runtime.
+pub enum ConcreteDiscrTrie<'a, T> {
+    Chain {
+        key: Ref<'a, crate::views::DiscrKey>,
+        child: Ref<'a, crate::views::DiscrTrie<T>>,
+    },
+    Node {
+        vs: Ref<'a, Array<T>>,
+        children: Ref<'a, Array<crate::view::Prod<crate::views::DiscrKey, crate::views::DiscrTrie<T>>>>,
+    },
+}
+
+/// Owned Lean object roots verified free of mutable cells, tasks, and non-`Send` externals, with atomic refcounts.
+pub struct SendObjs(Vec<Obj>);
+
+// SAFETY: `SendObjs::try_new` verifies every reachable object outside immutable mapped images is either a scalar,
+// an immutable value (`Ctor`/`Array`/`Closure`/`String`/`ScalarArray`/`StructArray`/`BigNum`), or a sendable external
+// (`Ref::is_sendable_external`), refusing `Ref`/`Thunk`/`Task`/`Promise` and non-sync externals, and marks every root
+// multi-threaded (`mark_mt`) so shared reference counts are atomic.
+unsafe impl Send for SendObjs {}
+
+impl SendObjs {
+    /// Verify `roots` are safe to move to another thread, mark every reachable object multi-threaded, and wrap them.
+    pub fn try_new(roots: Vec<Obj>, images: &crate::images::Images) -> Result<Self, &'static str> {
+        let mut ranges = Vec::new();
+        images.mapped_ranges(&mut ranges);
+        ranges.sort_unstable();
+        let in_image = |addr: usize| {
+            let i = ranges.partition_point(|r| r.0 <= addr);
+            i > 0 && addr < ranges[i - 1].1
+        };
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Ref<'_>> = roots.iter().map(Obj::borrow).collect();
+        while let Some(o) = pending.pop() {
+            if o.is_scalar() {
+                continue;
+            }
+            let addr = o.addr();
+            if o.is_persistent() && in_image(addr) {
+                continue;
+            }
+            if !seen.insert(addr) {
+                continue;
+            }
+            match o.object_kind() {
+                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                    pending.extend(o.children());
+                }
+                ObjKind::External => {
+                    if !o.is_sendable_external() {
+                        return Err("non-Send external object");
+                    }
+                }
+                ObjKind::Ref | ObjKind::Thunk | ObjKind::Task | ObjKind::Promise => {
+                    return Err("mutable cell or task");
+                }
+                _ => {}
+            }
+        }
+        for root in &roots {
+            root.mark_mt();
+        }
+        Ok(Self(roots))
+    }
+
+    pub fn as_slice(&self) -> &[Obj] {
+        &self.0
     }
 }
 
@@ -557,7 +669,7 @@ mod tests {
         const KIND: usize = 250;
     }
     impl StandIn for Pending {
-        type For = crate::view::Array<Any>;
+        type For = crate::views::DiscrTrie<Any>;
     }
 
     #[test]
@@ -565,8 +677,12 @@ mod tests {
         let r = Obj::<External<Pending>>::new_persistent(Pending(std::cell::RefCell::new(vec![1])));
         assert!(r.is_persistent());
         r.get().0.borrow_mut().push(2);
-        // SAFETY: nothing reads the stand-in as an array.
-        let seen = unsafe { r.stand_in() };
+        let seen = r.stand_in();
+        assert!(seen.try_concrete().is_none());
+        let leaf = Obj::<crate::views::DiscrTrie<Any>>::node(Obj::empty(), Obj::empty());
+        assert!(matches!(leaf.borrow().try_concrete(), Some(ConcreteDiscrTrie::Node { .. })));
+        let chain = Obj::<crate::views::DiscrTrie<Any>>::chain(Obj::<crate::views::DiscrKey>::star(), leaf);
+        assert!(matches!(chain.borrow().try_concrete(), Some(ConcreteDiscrTrie::Chain { .. })));
         let back = seen.external::<Pending>().expect("an external of the kind");
         assert_eq!(*back.get().0.borrow(), vec![1, 2]);
         assert!(back.same(r));

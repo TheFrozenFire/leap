@@ -1636,7 +1636,30 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
 /// depth to go back to when it ends (`run_callback_left`).
 pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
     let m = run_continued(rt, env);
-    let r = hand_over(rt, m, roots)?;
+    let n0 = rt.host.sync.versions.len();
+    let r = write_back(rt, m, roots)?;
+    if rt.host.sync.versions.len() == n0 {
+        // When write_back added nothing and the engine is still at the top version's exact save point,
+        // the top version already captures this state — no need to clone its IdSets via `record_now`.
+        let reuse = {
+            let (el, sync) = rt.host.elab_and_sync();
+            sync.versions.last().and_then(|top| {
+                let same_obj = top.obj.as_ref().is_some_and(|o| o.borrow().addr() == r.borrow().addr());
+                let same_pt = top.point.as_ref().is_some_and(|p| el.m.at_point(p));
+                (same_obj && same_pt && top.depth == el.m.mctx_depth() as usize).then_some((top.seq, sync.depth))
+            })
+        };
+        if let Some((seq, prev_depth)) = reuse {
+            rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
+            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
+        }
+        let c = r.borrow().copy_ctor();
+        drop(r);
+        record_now(rt, c.borrow())?;
+        let (c, depth) = at_engine_depth(rt, c)?;
+        let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
+        return Ok((c, CallbackCheckpoint { depth, seq }));
+    }
     let (r, depth) = at_engine_depth(rt, r)?;
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
@@ -2477,6 +2500,29 @@ pub(super) fn with_counters(m: Obj<lean::MetavarContext>, exprs: usize, levels: 
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let t = rt.profile.is_some().then(crate::instr::count);
+    // Fast path: when the engine made no metavariable/level/assignment/depth changes since the synchronized
+    // version `m`, and `roots` cannot introduce an undeclared metavariable, `write_back_go` is a no-op.
+    {
+        let llog = rt.host.hs.named_levels.log.len();
+        let (el, sync) = rt.host.elab_and_sync();
+        let nm = el.m.num_mvars();
+        let nlm = el.m.num_lmvars();
+        if nm <= sync.expr_indices.reserved
+            && nlm <= sync.level_indices.reserved
+            && let Some(last) = sync.versions.last()
+            && last.addr() == m.borrow().addr()
+            && last.mvars == nm
+            && last.depth == el.m.mctx_depth() as usize
+            && last.llog == llog
+            && last.point.as_ref().is_some_and(|p| el.m.at_point(p))
+            && (roots.is_empty()
+                || roots.iter().all(|&e| !el.m.st_ref().ex.has_any_mvar(e))
+                || (last.declared.len() == nm && last.lmvars.len() == nlm))
+        {
+            if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
+            return Ok(m);
+        }
+    }
     // The native metavariables the step made take their indices after those of the context it ran in and of the last
     // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
     let (exprs, levels) = { let m = &rt.elab().m; (m.num_mvars(), m.num_lmvars()) };
@@ -2661,39 +2707,38 @@ mod prefix_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let empty = lean_lctx(rt, Ctx(0)).unwrap();
-            assert!(local_decls(empty.borrow()).is_empty());
-            let mut xs = Vec::new();
-            let mut contexts = Vec::new();
-            for i in 0..64 {
-                let ty = rt.elab().m.st.sort(crate::level::Level(0));
-                let name = rt.elab().m.n(&format!("x{i}"));
-                let v = rt.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
-                xs.push(rt.elab().m.fvar_id(v));
-                let c = rt.elab().m.lctx;
-                contexts.push(c);
-                let l = lean_lctx(rt, c).unwrap();
-                let decls = local_decls(l.borrow());
-                assert_eq!(decls.len(), xs.len());
-                for (&d, &x) in decls.iter().zip(&xs) {
-                    assert!(decl_parts(d).id.eq(fvar_name(&mut rt.host, x).borrow()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let empty = lean_lctx(rt, Ctx(0)).unwrap();
+                assert!(local_decls(empty.borrow()).is_empty());
+                let mut xs = Vec::new();
+                let mut contexts = Vec::new();
+                for i in 0..64 {
+                    let ty = rt.elab().m.st.sort(crate::level::Level(0));
+                    let name = rt.elab().m.n(&format!("x{i}"));
+                    let v = rt.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
+                    xs.push(rt.elab().m.fvar_id(v));
+                    let c = rt.elab().m.lctx;
+                    contexts.push(c);
+                    let l = lean_lctx(rt, c).unwrap();
+                    let decls = local_decls(l.borrow());
+                    assert_eq!(decls.len(), xs.len());
+                    for (&d, &x) in decls.iter().zip(&xs) {
+                        assert!(decl_parts(d).id.eq(fvar_name(&mut rt.host, x).borrow()));
+                    }
+                    assert_eq!(to_ctx(rt, l.borrow().erase()).unwrap(), c);
+                    assert_eq!(rt.host.sync.converted.len(), xs.len());
                 }
-                assert_eq!(to_ctx(rt, l.borrow().erase()).unwrap(), c);
+                let mut c = Ctx(0);
+                for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
+                assert!(lean_lctx(rt, c).unwrap().borrow().same(lean_lctx(rt, *contexts.last().unwrap()).unwrap().borrow()));
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
-            }
-            let mut c = Ctx(0);
-            for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
-            assert!(lean_lctx(rt, c).unwrap().borrow().same(lean_lctx(rt, *contexts.last().unwrap()).unwrap().borrow()));
-            assert_eq!(rt.host.sync.converted.len(), xs.len());
-            let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
-            let l = lean_lctx(rt, c).unwrap();
-            let ds = local_decls(l.borrow());
-            assert_eq!(ds.len(), 63);
-            let removed = fvar_name(&mut rt.host, xs[20]);
-            assert!(!ds.iter().any(|&d| decl_parts(d).id.eq(removed.borrow())));
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
+                let l = lean_lctx(rt, c).unwrap();
+                let ds = local_decls(l.borrow());
+                assert_eq!(ds.len(), 63);
+                let removed = fvar_name(&mut rt.host, xs[20]);
+                assert!(!ds.iter().any(|&d| decl_parts(d).id.eq(removed.borrow())));
+            });
         }).unwrap().join().unwrap();
     }
     #[test]
@@ -2704,70 +2749,69 @@ mod prefix_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let sort = rt.elab().m.st.sort(crate::level::Level(0));
-            for i in 0..40 {
-                let name = rt.elab().m.n(&format!("x{i}"));
-                rt.elab().m.push_local_raw(name, sort, None, crate::expr::BI::Default);
-            }
-            let c0 = rt.elab().m.lctx;
-            let persistent = |s: &str| {
-                let n = Obj::<lean::Name>::of_str(s);
-                n.mark_persistent();
-                n
-            };
-            // Lean code declares new variables in the converted context, past the persistent array's first tail.
-            let mut l = lean_lctx(rt, c0).unwrap();
-            let mut ids = Vec::new();
-            for i in 0..30 {
-                let id = persistent(&format!("prefixTest.y{i}"));
-                let user = persistent(&format!("y{i}"));
-                ids.push(id.clone());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let sort = rt.elab().m.st.sort(crate::level::Level(0));
+                for i in 0..40 {
+                    let name = rt.elab().m.n(&format!("x{i}"));
+                    rt.elab().m.push_local_raw(name, sort, None, crate::expr::BI::Default);
+                }
+                let c0 = rt.elab().m.lctx;
+                let persistent = |s: &str| {
+                    let n = Obj::<lean::Name>::of_str(s);
+                    n.mark_persistent();
+                    n
+                };
+                // Lean code declares new variables in the converted context, past the persistent array's first tail.
+                let mut l = lean_lctx(rt, c0).unwrap();
+                let mut ids = Vec::new();
+                for i in 0..30 {
+                    let id = persistent(&format!("prefixTest.y{i}"));
+                    let user = persistent(&format!("y{i}"));
+                    ids.push(id.clone());
+                    let ty = super::super::handles::term(&mut rt.host, sort);
+                    l = lean_rt::calls::lctx_mk_local_decl(rt, l, id, user, ty, 0, 0).unwrap();
+                }
+                assert_eq!(rt.host.sync.converted_prefix(&slots(l.borrow())), Some((40, c0)));
+                let c1 = to_ctx(rt, l.borrow().erase()).unwrap();
+                let ys: Vec<u32> = ids.iter().map(|id| rt.host.hs.fvar_of[&NameRef(id.borrow())]).collect();
+                let mut c = c1;
+                for &y in ys.iter().rev() {
+                    let (prev, x) = rt.elab().m.ctx_tail(c).unwrap();
+                    assert_eq!(x, y);
+                    c = prev;
+                }
+                assert_eq!(c, c0);
+                // One more declaration extends the converted context, not the declarations from none.
+                let id = persistent("prefixTest.z");
+                let user = persistent("z");
                 let ty = super::super::handles::term(&mut rt.host, sort);
-                l = lean_rt::calls::lctx_mk_local_decl(rt, l, id, user, ty, 0, 0).unwrap();
-            }
-            assert_eq!(rt.host.sync.converted_prefix(&slots(l.borrow())), Some((40, c0)));
-            let c1 = to_ctx(rt, l.borrow().erase()).unwrap();
-            let ys: Vec<u32> = ids.iter().map(|id| rt.host.hs.fvar_of[&NameRef(id.borrow())]).collect();
-            let mut c = c1;
-            for &y in ys.iter().rev() {
-                let (prev, x) = rt.elab().m.ctx_tail(c).unwrap();
-                assert_eq!(x, y);
-                c = prev;
-            }
-            assert_eq!(c, c0);
-            // One more declaration extends the converted context, not the declarations from none.
-            let id = persistent("prefixTest.z");
-            let user = persistent("z");
-            let ty = super::super::handles::term(&mut rt.host, sort);
-            let l2 = lean_rt::calls::lctx_mk_local_decl(rt, l.clone(), id.clone(), user, ty, 0, 0).unwrap();
-            assert_eq!(rt.host.sync.converted_prefix(&slots(l2.borrow())), Some((70, c1)));
-            let c2 = to_ctx(rt, l2.borrow().erase()).unwrap();
-            assert_eq!(rt.elab().m.ctx_tail(c2), Some((c1, rt.host.hs.fvar_of[&NameRef(id.borrow())])));
-            // The same declarations in slots of their own are the same variables, converted from none.
-            let mut copy = lean_rt::calls::lctx_empty(rt).unwrap();
-            let parts: Vec<_> = local_decls(l2.borrow()).into_iter()
-                .map(|d| { let p = decl_parts(d); (p.id.to_owned(), p.user_name.to_owned(), p.ty.to_owned()) }).collect();
-            for (id, user, ty) in parts {
-                copy = lean_rt::calls::lctx_mk_local_decl(rt, copy, id, user, ty, 0, 0).unwrap();
-            }
-            assert_eq!(rt.host.sync.converted_prefix(&slots(copy.borrow())), None);
-            let c3 = to_ctx(rt, copy.borrow().erase()).unwrap();
-            assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
-            assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
-            // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
-            let w = persistent("w");
-            let renamed = lean_rt::calls::lctx_set_user_name(rt, l2.clone(), ids[0].clone(), w).unwrap();
-            assert_eq!(rt.host.sync.converted_prefix(&slots(renamed.borrow())), Some((40, c0)));
-            let c4 = to_ctx(rt, renamed.borrow().erase()).unwrap();
-            let named = rt.elab().m.ctx_named(c4);
-            assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
-            assert_eq!(rt.elab().m.ctx_fvars(c4), rt.elab().m.ctx_fvars(c2));
-            drop((l, l2, copy, renamed));
-            rt.host.sync.end_declaration();
-            rt.host.hs.end_declaration();
-            rt.host.set_test_elab(std::ptr::null_mut());
+                let l2 = lean_rt::calls::lctx_mk_local_decl(rt, l.clone(), id.clone(), user, ty, 0, 0).unwrap();
+                assert_eq!(rt.host.sync.converted_prefix(&slots(l2.borrow())), Some((70, c1)));
+                let c2 = to_ctx(rt, l2.borrow().erase()).unwrap();
+                assert_eq!(rt.elab().m.ctx_tail(c2), Some((c1, rt.host.hs.fvar_of[&NameRef(id.borrow())])));
+                // The same declarations in slots of their own are the same variables, converted from none.
+                let mut copy = lean_rt::calls::lctx_empty(rt).unwrap();
+                let parts: Vec<_> = local_decls(l2.borrow()).into_iter()
+                    .map(|d| { let p = decl_parts(d); (p.id.to_owned(), p.user_name.to_owned(), p.ty.to_owned()) }).collect();
+                for (id, user, ty) in parts {
+                    copy = lean_rt::calls::lctx_mk_local_decl(rt, copy, id, user, ty, 0, 0).unwrap();
+                }
+                assert_eq!(rt.host.sync.converted_prefix(&slots(copy.borrow())), None);
+                let c3 = to_ctx(rt, copy.borrow().erase()).unwrap();
+                assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
+                assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
+                // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
+                let w = persistent("w");
+                let renamed = lean_rt::calls::lctx_set_user_name(rt, l2.clone(), ids[0].clone(), w).unwrap();
+                assert_eq!(rt.host.sync.converted_prefix(&slots(renamed.borrow())), Some((40, c0)));
+                let c4 = to_ctx(rt, renamed.borrow().erase()).unwrap();
+                let named = rt.elab().m.ctx_named(c4);
+                assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
+                assert_eq!(rt.elab().m.ctx_fvars(c4), rt.elab().m.ctx_fvars(c2));
+                drop((l, l2, copy, renamed));
+                rt.host.sync.end_declaration();
+                rt.host.hs.end_declaration();
+            });
         }).unwrap().join().unwrap();
     }
 }

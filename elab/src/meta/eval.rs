@@ -391,7 +391,7 @@ impl Meta {
     }
 
     /// Check if `c` is a primitive projection function `fun p.. self => self.i` with `nparams` params.
-    fn eval_direct_proj(&self, c: Name, nparams: usize, us_len: usize) -> Option<u32> {
+    pub(super) fn eval_direct_proj_struct(&self, c: Name, nparams: usize, us_len: usize) -> Option<(Name, u32)> {
         let ci = self.find(c)?;
         if ci.lparams.len() != us_len {
             return None;
@@ -404,8 +404,12 @@ impl Meta {
             let E::Lam(_, _, _, b) = self.st.get(body) else { return None };
             body = b;
         }
-        let E::Proj(_, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
-        matches!(self.st.get(x), E::BVar(0)).then_some(i)
+        let E::Proj(sn, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
+        matches!(self.st.get(x), E::BVar(0)).then_some((sn, i))
+    }
+
+    fn eval_direct_proj(&self, c: Name, nparams: usize, us_len: usize) -> Option<u32> {
+        self.eval_direct_proj_struct(c, nparams, us_len).map(|(_, i)| i)
     }
 
     /// Extract field `i` from a closure outcome if its head is a constructor.
@@ -883,6 +887,7 @@ impl Meta {
         self.eval_arena.truncate(mark);
         r
     }
+
 
     /// Closure-based `packed_instance_of`: follows class projections without materializing
     /// intermediate unfolded terms unless `target` is actually reached.

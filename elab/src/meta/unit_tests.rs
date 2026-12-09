@@ -526,3 +526,19 @@ fn r1_cases() {
         }
     }
 }
+
+/// The declaration's and the public view share one synthesis state: through the exported view and back, the declaration's
+/// view takes up that state again, not the placeholder it kept while the public view held it.
+#[test]
+fn a_view_shared_synthesis_state_comes_back_through_the_exported_view() {
+    let mut m = meta();
+    m.xcands.hits = 7;
+    m.switch_view(View::Public);
+    m.switch_view(View::Exported);
+    assert_eq!(m.xcands.hits, 0, "the exported view has its own");
+    m.switch_view(View::Declaration);
+    assert_eq!(m.xcands.hits, 7);
+    m.switch_view(View::Exported);
+    m.switch_view(View::Public);
+    assert_eq!(m.xcands.hits, 7);
+}

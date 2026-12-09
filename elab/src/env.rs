@@ -320,7 +320,7 @@ impl MapPool {
 /// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
 /// memory afterwards.
 const TCACHE_KEEP_BITS: u32 = 14;
-/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
+/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows twofold.
 const TCACHE_MIN_BITS: u32 = 10;
 
 /// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
@@ -336,8 +336,12 @@ pub struct TCache {
     pub lists: Vec<(u32, u32)>,
 }
 
-/// The slots a key's probe may take before the cache grows.
-const TCACHE_PROBE: usize = 8;
+/// The slots a key's probe may take before a small (< 1 MiB) cache grows.
+const TCACHE_PROBE_SMALL: usize = 8;
+/// The slots a key's probe may take once the cache reaches 1 MiB (`bits >= 16`), so large traversal caches
+/// fill to high load instead of ballooning on collision clusters.
+const TCACHE_PROBE_LARGE: usize = 32;
+const TCACHE_LARGE_SHIFT: u32 = 64 - 16;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -370,10 +374,14 @@ impl TCache {
         self.get_after(i, key)
     }
     /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
+    #[inline]
+    fn probe_limit(&self) -> usize {
+        if self.shift <= TCACHE_LARGE_SHIFT { TCACHE_PROBE_LARGE } else { TCACHE_PROBE_SMALL }
+    }
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        for _ in 1..TCACHE_PROBE {
+        for _ in 1..self.probe_limit() {
             i = (i + 1) & mask;
             let (k, v, g) = self.slots[i];
             if g != self.generation {
@@ -401,7 +409,7 @@ impl TCache {
     #[inline(never)]
     fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
         let mask = self.slots.len() - 1;
-        for _ in 1..TCACHE_PROBE {
+        for _ in 1..self.probe_limit() {
             i = (i + 1) & mask;
             let (k, _, g) = self.slots[i];
             if g != self.generation || k == key {
@@ -420,7 +428,7 @@ impl TCache {
     }
     #[inline(never)]
     fn grow(&mut self) {
-        let bits = 64 - self.shift + 2;
+        let bits = 64 - self.shift + 1;
         let old = std::mem::replace(&mut self.slots, vec![(0, 0, 0); 1 << bits].into_boxed_slice());
         self.shift = 64 - bits;
         let generation = self.generation;
@@ -2719,6 +2727,24 @@ mod structural_source_tests {
         assert_eq!(wf3.non_rec, wf_name);
         assert!(env3.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tcache_grows_twofold_and_preserves_entries() {
+        let mut cache = TCache::new();
+        cache.begin();
+        assert_eq!(cache.slots.len(), 1 << TCACHE_MIN_BITS);
+        let n = 1 << (TCACHE_MIN_BITS + 1);
+        for i in 0..n {
+            cache.put(Expr(i as u32), i as u32, Expr((i + 1) as u32));
+        }
+        // Twofold growth (not fourfold) keeps capacity proportional to entries inserted.
+        assert!(cache.slots.len() <= (1 << (TCACHE_MIN_BITS + 3)), "unexpectedly large TCache: {}", cache.slots.len());
+        for i in 0..n {
+            assert_eq!(cache.get(Expr(i as u32), i as u32), Some(Expr((i + 1) as u32)));
+        }
+        cache.begin();
+        assert_eq!(cache.get(Expr(0), 0), None);
     }
 
     #[test]

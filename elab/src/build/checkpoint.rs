@@ -975,14 +975,6 @@ impl<'a> Zygote<'a> {
             self.lane.claimed[k] = true;
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
-                let m = &self.layout.names[k];
-                if let Some(layer) = self.cx.e.lean_meta_claim_warm_build_layer(m) {
-                    super::driver::enter_module_restore(self.cx, m);
-                    super::driver::enter_module_lean_meta(self.cx);
-                    self.cx.e.lean_meta_warm_build_scoped_layer(layer);
-                    self.cx.e.m.root_kernels.close();
-                    crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
-                }
                 return true;
             }
         }
@@ -1202,17 +1194,8 @@ struct Watch(fs::File);
 
 impl Watch {
     fn new(dir: &Path) -> Self {
-        use std::os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt};
-        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("checkpoint directory path");
-        // SAFETY: `inotify_init1` returns a fresh owned fd when >= 0; `inotify_add_watch` borrows `path`.
-        let file = unsafe {
-            let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
-            assert!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
-            let file = fs::File::from_raw_fd(fd);
-            let wd = libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO);
-            assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());
-            file
-        };
+        let file = leap_sys::fs::watch_dir_created(dir)
+            .unwrap_or_else(|e| panic!("watch {}: {e}", dir.display()));
         Watch(file)
     }
 

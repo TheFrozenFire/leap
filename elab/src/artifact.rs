@@ -345,18 +345,13 @@ impl<'a> R<'a> {
 /// Map an immutable file read-only: callers only pass files that are written atomically by rename and never mutated
 /// in place.
 pub fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
-    // SAFETY: leap's artifacts, snapshots, exports, and caches are replaced only by atomic rename, never written in place.
-    unsafe { memmap2::Mmap::map(file) }
+    leap_sys::mmap::map_immutable(file)
 }
 
 /// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
 /// where `&mmap[prefix..prefix + len]` is the requested slice.
 pub fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
-    let aligned = (offset / PAGE) * PAGE;
-    let prefix = offset - aligned;
-    // SAFETY: callers only pass immutable files replaced atomically by rename, never mutated in place.
-    let mmap = unsafe { memmap2::MmapOptions::new().offset(aligned as u64).len(prefix + len).map(file)? };
-    Ok((mmap, prefix))
+    leap_sys::mmap::map_immutable_range(file, offset, len, PAGE)
 }
 
 /// An artifact's mapping reads only the pages its readers touch: a build maps a dependency's artifact to read a few of

@@ -11,7 +11,7 @@
 #                          Init and Std set (bench/file-build/dependencies.py); without ITEMs the CI's whole slice
 #   mathlib-K ITEM...      a Mathlib shard's modules so named with their closures, cold, compared with stock
 #                          (shard-mathlib.sh); without ITEMs the shard's whole selection
-#   stock-olean, checkpoints, lsp, core-tests, checks: the part as the CI runs it
+#   unit, stock-olean, checkpoints, lsp, core-tests, checks: the part as the CI runs it
 # into gate-rerun/PART in the checkout, judged as the gate judges it (verdict.py --rerun); exit status 0 when it passes.
 set -uo pipefail
 part=$1
@@ -48,6 +48,7 @@ case $part in
     list=bench/gate/mathlib-$k.txt
     [ $# = 0 ] || { list=$out/modules.txt; printf '%s\n' "$@" > "$list"; }
     bash bench/gate/shard-mathlib.sh "$out/$part" "$list" $(cat "bench/gate/workspace-$k.txt") ;;
+  unit) bash bench/gate/unit-tests.sh "$out/unit" ;;
   stock-olean) bash bench/gate/stock-olean.sh "$out/stock-olean" ;;
   checkpoints) bash bench/gate/checkpoints.sh "$out/checkpoints" ;;
   lsp)

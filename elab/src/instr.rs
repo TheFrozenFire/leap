@@ -78,28 +78,16 @@ enum Event { Instructions, Cycles }
 fn open(scope: Scope) -> Option<OwnedFd> { open_event(scope, Event::Instructions) }
 
 fn open_event(scope: Scope, event: Event) -> Option<OwnedFd> {
-    // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config, read_format (the time enabled and the time
-    // running), and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
-    let mut attr = [0u8; 128];
-    attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
-    attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
-    let (config, exclude) = match event {
-        Event::Instructions => (1u64, (1u64 << 5) | (1u64 << 6)), // PERF_COUNT_HW_INSTRUCTIONS, in user mode
-        Event::Cycles => (0, 1 << 6),                              // PERF_COUNT_HW_CPU_CYCLES, in user and kernel mode
+    let scope = match scope {
+        Scope::Thread => leap_sys::perf::EventScope::Thread,
+        Scope::Threads => leap_sys::perf::EventScope::Threads,
+        Scope::ProcessTree => leap_sys::perf::EventScope::ProcessTree,
     };
-    attr[8..16].copy_from_slice(&config.to_ne_bytes());
-    attr[32..40].copy_from_slice(&3u64.to_ne_bytes()); // PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING
-    let inherit = match scope {
-        Scope::Thread => 0,
-        Scope::Threads => (1u64 << 1) | (1u64 << 35),
-        Scope::ProcessTree => 1u64 << 1,
+    let event = match event {
+        Event::Instructions => leap_sys::perf::EventKind::Instructions,
+        Event::Cycles => leap_sys::perf::EventKind::Cycles,
     };
-    attr[40..48].copy_from_slice(&(exclude | inherit).to_ne_bytes());
-    // SAFETY: perf_event_open reads `attr`, which outlives the call, and returns a fresh owned fd when >= 0.
-    unsafe {
-        let fd = libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32; // PERF_FLAG_FD_CLOEXEC
-        (fd >= 0).then(|| OwnedFd::from_raw_fd(fd))
-    }
+    leap_sys::perf::open_event(scope, event)
 }
 
 /// Instructions retired in user mode by this thread since the first call (0 if unavailable), without those of
@@ -166,23 +154,10 @@ impl ProcessTree {
 /// instruction counts, which `trace.jsonl` records per unit and the speed number does not use. They take no hardware
 /// counter: the build's instruction counters already use most of the processor's, and an event more makes the kernel
 /// time-share them, which undercounts the instructions.
-pub fn cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::RUSAGE_SELF) }
+pub fn cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } leap_sys::perf::rusage_nanos(false) }
 
 /// The user and kernel CPU time of this process's children that ended and were waited for, in nanoseconds.
-fn children_cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::RUSAGE_CHILDREN) }
-
-fn rusage(who: libc::c_int) -> [u64; 2] {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // SAFETY: getrusage writes the struct it is given; when it returns 0, `usage` is initialized.
-    let usage = unsafe {
-        if libc::getrusage(who, usage.as_mut_ptr()) != 0 {
-            return [0; 2];
-        }
-        usage.assume_init()
-    };
-    let nanos = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1_000;
-    [nanos(usage.ru_utime), nanos(usage.ru_stime)]
-}
+fn children_cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } leap_sys::perf::rusage_nanos(true) }
 
 /// [`cpu_times`] reported by the build's checker process.
 pub fn background_cpu_times() -> [u64; 2] { BACKGROUND_CPU.get() }
@@ -245,28 +220,11 @@ pub fn raw() -> u64 {
 }
 
 fn read_fd(fd: i32) -> u64 {
-    if fd < 0 {
-        return 0;
+    let Some((count, multiplexed)) = leap_sys::perf::read_event_fd(fd) else { return 0 };
+    if multiplexed {
+        MULTIPLEXED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // The count, the time enabled and the time running.
-    let mut v = [0u64; 3];
-    // Perf reads need no pthread cancellation point. The libc read wrapper otherwise enables and
-    // disables cancellation on every counter read once the process has created a thread.
-    // SAFETY: SYS_read writes at most 24 bytes into `v`. The x86-64 instruction clobbers rcx/r11;
-    // memory remains observable to the compiler because the kernel writes through the buffer pointer.
-    #[cfg(target_arch = "x86_64")]
-    let n: i64 = unsafe {
-        let n;
-        std::arch::asm!("syscall", inlateout("rax") libc::SYS_read => n,
-            in("rdi") fd as i64, in("rsi") v.as_mut_ptr(), in("rdx") 24usize,
-            lateout("rcx") _, lateout("r11") _, options(nostack));
-        n
-    };
-    #[cfg(not(target_arch = "x86_64"))]
-    let n = unsafe { libc::syscall(libc::SYS_read, fd, v.as_mut_ptr(), 24usize) };
-    if n != 24 { return 0; }
-    if v[2] < v[1] { MULTIPLEXED.store(true, std::sync::atomic::Ordering::Relaxed); }
-    v[0]
+    count
 }
 
 #[cfg(test)]

@@ -202,7 +202,7 @@ from pathlib import Path
 log, d = Path(sys.argv[1]).read_text(errors='replace').splitlines(), Path(sys.argv[2])
 results, output, current = {}, {}, None
 for line in log:
-    if m := re.fullmatch(r'test (\S+) \.\.\. (ok|FAILED)', line):
+    if m := re.fullmatch(r'test (\S+)(?: - should panic)? \.\.\. (ok|FAILED)', line):
         results[m.group(1)] = m.group(2) == 'ok'
     elif m := re.fullmatch(r'---- (\S+) stdout ----', line):
         current = output.setdefault(m.group(1), [])

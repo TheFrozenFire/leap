@@ -199,11 +199,7 @@ pub(super) fn defer<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, child: Option<Obj<
     if !open && check {
         compare::<C, V>(rt, made)?;
     }
-    // SAFETY (the orchestrator-approved stand-in site): every reader of a simp theorem or instance trie's root value
-    // either checks it with `Ref::external` first (`resolved`, `resolved_any`, `insert` through `Value::resolve`,
-    // `defers`) or reads it through the host's projection protocol (`handles::case_tag` and `proj`, `ext_value`), which
-    // builds it.
-    Ok(unsafe { made.stand_in() }.to_owned())
+    Ok(made.stand_in().to_owned())
 }
 
 /// Fast-path append into an already-open `LazyTrie` during an import fold (`!checking`),
@@ -277,17 +273,15 @@ fn compare<C: Core, V: LazyValue>(rt: &mut Rt<H<C>>, l: Lazy<'static, V>) -> R<(
 
 /// Where two trie subtrees differ: constructor, values by identity and in order, children by key and in order.
 fn differ<T>(a: Ref<DiscrTrie<T>>, b: Ref<DiscrTrie<T>>) -> Option<String> {
-    match (a.view(), b.view()) {
-        (lean::DiscrTrieView::Chain(ca), lean::DiscrTrieView::Chain(cb)) => {
-            if !super::map::same_key(ca.key(), cb.key()) { return Some("chain key".into()); }
-            differ(ca.child(), cb.child()).map(|d| format!("chain: {d}"))
+    match (a.try_concrete().expect("a concrete trie node"), b.try_concrete().expect("a concrete trie node")) {
+        (lean_rt::containers::ConcreteDiscrTrie::Chain { key: ka, child: ca }, lean_rt::containers::ConcreteDiscrTrie::Chain { key: kb, child: cb }) => {
+            if !super::map::same_key(ka, kb) { return Some("chain key".into()); }
+            differ(ca, cb).map(|d| format!("chain: {d}"))
         }
-        (lean::DiscrTrieView::Node(na), lean::DiscrTrieView::Node(nb)) => {
-            let (va, vb) = (na.vs(), nb.vs());
+        (lean_rt::containers::ConcreteDiscrTrie::Node { vs: va, children: ca }, lean_rt::containers::ConcreteDiscrTrie::Node { vs: vb, children: cb }) => {
             if va.len() != vb.len() || va.iter().zip(vb.iter()).any(|(x, y)| !x.same(y)) {
                 return Some(format!("values {} against {}", va.len(), vb.len()));
             }
-            let (ca, cb) = (na.children(), nb.children());
             if ca.len() != cb.len() { return Some(format!("children {} against {}", ca.len(), cb.len())); }
             for (j, (x, y)) in ca.iter().zip(cb.iter()).enumerate() {
                 if !super::map::same_key(x.fst(), y.fst()) { return Some(format!("child {j}'s key")); }
@@ -379,11 +373,11 @@ pub(in crate::elab::lean_meta) fn tag<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) ->
 /// Field `i` of the `DiscrTree.Trie` lazy subtree `o` stands for, borrowed from it.
 pub(in crate::elab::lean_meta) fn field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     fn field_of<'a, T>(built: Ref<'a, DiscrTrie<T>>, i: usize) -> R<Ref<'a>> {
-        match (built.view(), i) {
-            (lean::DiscrTrieView::Chain(c), 0) => Ok(c.key().erase()),
-            (lean::DiscrTrieView::Chain(c), 1) => Ok(c.child().erase()),
-            (lean::DiscrTrieView::Node(n), 0) => Ok(n.vs().erase()),
-            (lean::DiscrTrieView::Node(n), 1) => Ok(n.children().erase()),
+        match (built.try_concrete().expect("a forced trie node"), i) {
+            (lean_rt::containers::ConcreteDiscrTrie::Chain { key, .. }, 0) => Ok(key.erase()),
+            (lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. }, 1) => Ok(child.erase()),
+            (lean_rt::containers::ConcreteDiscrTrie::Node { vs, .. }, 0) => Ok(vs.erase()),
+            (lean_rt::containers::ConcreteDiscrTrie::Node { children, .. }, 1) => Ok(children.erase()),
             _ => lean_rt::interp::trap(format!("Trie field {i}")),
         }
     }
@@ -454,12 +448,12 @@ fn path_order(a: &[Ref<DiscrKey>], b: &[Ref<DiscrKey>]) -> std::cmp::Ordering {
 /// The node at `path` below `t`, if it has one.
 fn descend(mut t: Ref<'static, SimpTrie>, path: &[Ref<DiscrKey>]) -> Option<Ref<'static, SimpTrie>> {
     for k in path {
-        t = match t.view() {
-            lean::DiscrTrieView::Chain(c) => {
-                if super::map::same_key(c.key(), *k) { c.child() } else { return None; }
+        t = match t.try_concrete()? {
+            lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => {
+                if super::map::same_key(key, *k) { child } else { return None; }
             }
-            lean::DiscrTrieView::Node(n) => {
-                n.children().iter().find(|c| super::map::same_key(c.fst(), *k))?.snd()
+            lean_rt::containers::ConcreteDiscrTrie::Node { children, .. } => {
+                children.iter().find(|c| super::map::same_key(c.fst(), *k))?.snd()
             }
         };
     }
@@ -469,9 +463,9 @@ fn descend(mut t: Ref<'static, SimpTrie>, path: &[Ref<DiscrKey>]) -> Option<Ref<
 /// The values of the node at `path` of the subtree `entries` make over `base`, as insertion leaves them: each entry
 /// whose keys below the root are `path` replaces the first equal value or is appended.
 fn node_values<C: Core>(rt: &mut Rt<H<C>>, base: Option<Ref<'static, SimpTrie>>, entries: &[Entry<lean::MetaSimpTheorem>], at: &[Ref<DiscrKey>]) -> R<Vec<Ref<'static, lean::MetaSimpTheorem>>> {
-    let mut vs: Vec<Ref<'static, lean::MetaSimpTheorem>> = base.and_then(|b| descend(b, at)).map(|n| match n.view() {
-        lean::DiscrTrieView::Node(n) => n.vs().iter().collect(),
-        lean::DiscrTrieView::Chain(_) => Vec::new(),
+    let mut vs: Vec<Ref<'static, lean::MetaSimpTheorem>> = base.and_then(|b| descend(b, at)).and_then(|n| n.try_concrete()).map(|n| match n {
+        lean_rt::containers::ConcreteDiscrTrie::Node { vs, .. } => vs.iter().collect(),
+        lean_rt::containers::ConcreteDiscrTrie::Chain { .. } => Vec::new(),
     }).unwrap_or_default();
     for &(keys, value) in entries {
         if !same_path(&path(keys), at) { continue; }

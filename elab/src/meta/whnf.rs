@@ -154,6 +154,18 @@ impl Meta {
         if let Some(&r) = self.syntactic.delta.get(&(n, app)) {
             return Some(r);
         }
+        if let Some(pi) = self.info.projections.get(&n).copied() {
+            let nparams = pi.nparams as usize;
+            let us_len = self.st.lv.list_get(us).len();
+            if args.len() > nparams
+                && let Some((sn, proj_i)) = self.eval_direct_proj_struct(n, nparams, us_len)
+            {
+                let proj = self.st.mk(E::Proj(sn, ProjIndex::Small(proj_i), args[nparams]));
+                let r = self.st.apps(proj, &args[nparams + 1..]);
+                self.syntactic.delta.insert((n, app), r);
+                return Some(r);
+            }
+        }
         let ci = self.find(n)?;
         let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
             // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
