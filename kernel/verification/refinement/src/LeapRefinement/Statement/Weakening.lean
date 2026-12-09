@@ -740,6 +740,60 @@ theorem RowMatchesE.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E
     (hwf : EnvWF E₁) {row : Row} {rc : RoleCoord (ζ := ζ₀)}
     (h : RowMatchesE E₀ ρ₀ row rc) :
     RowMatchesE E₁ ρ₁ row (rc.map ext.sigs) := by
-  sorry
+  obtain ⟨hu, hp, hnd, A, hh, u, hty, hhead, htyp, hkind⟩ := h
+  refine ⟨hu, hp, hnd, A.map ext.sigs, hh.map ext.sigs, u, ?_, ?_, ?_, ?_⟩
+  · convert TypedReads.map_nil hext hwf hnd hty using 1
+    simp [Expr.map]
+  · rw [roles_head_eq_toModel] at hhead ⊢
+    exact Model.Roles.head_map hext hhead
+  · simpa using Defeq.map ext htyp
+  · revert hkind
+    generalize row.kind = k
+    intro hkind
+    cases k with
+    | «axiom» => obtain ⟨η, rfl⟩ := hkind; exact ⟨η.map _, rfl⟩
+    | definition val hints =>
+      obtain ⟨η, v, rfl, hv, hdq⟩ := hkind
+      exact ⟨η.map _, v.map ext.sigs, rfl, TypedReads.map_nil hext hwf hnd hv,
+        by simpa using Defeq.map ext hdq⟩
+    | «opaque» => obtain ⟨η, rfl⟩ := hkind; exact ⟨η.map _, rfl⟩
+    | former np ni ctors rec refl nst all res idx =>
+      obtain ⟨ι, η, s, rfl, h1, h2, h3, h4, hc, hctors, ha, hall⟩ := hkind
+      exact ⟨ι, η.map _, s, rfl, h1, h2, h3, h4, hc, fun c => hext.coord_mono _ _ (hctors c), ha,
+        fun s' => hext.coord_mono _ _ (hall s')⟩
+    | ctor ind np nf =>
+      obtain ⟨ι, η, s, c, rfl, hind, h1, h2, h3⟩ := hkind
+      exact ⟨ι, η.map _, s, c, rfl, hext.coord_mono _ _ hind, h1, h2, h3⟩
+    | recursor np ni nMot nMin rules kf ind =>
+      obtain ⟨ι, η, idx, decor, hps, rfl, hdec, h1, h2, h3, h4, hA, hr, hrules⟩ := hkind
+      have hblk : (E₁.get (η.map ext.sigs)).block = (E₀.get η).block.map ext.sigs := by
+        rw [Env.get_map ext]; cases E₀.get η; rfl
+      refine ⟨ι, η.map ext.sigs, idx, decor.map ext, hps, rfl, hext.indDecor_mono η decor hdec,
+        h1, h2, h3, h4, ?_, hr, fun c => ?_⟩
+      · have hA' := Defeq.map ext hA
+        rw [← Layered.Check.recrHeadSpecWithPerm_map ext, HeadSpec.type_map]
+        exact hA'
+      · obtain ⟨hnf, hctor, hor, rhsExpr, hrhs, hred⟩ := hrules c
+        refine ⟨hnf, ?_, OrientedRuleRhs.map hext hor, rhsExpr.map ext.sigs, ?_, ?_⟩
+        · cases idx with
+          | inl s => exact hext.coord_mono _ _ hctor
+          | inr a =>
+            have hco' := hext.coord_mono _ _ hctor
+            have key : ∀ B₁ : Inductive ζ₁ ι, (E₀.get η).block.map ext.sigs = B₁ →
+                ρ₁.coord rules[c].ctor = some (.ctor (B₁.auxSorts a).head (B₁.auxSorts a).sort
+                  (((Fin.cast hr c).cast rfl).cast (B₁.auxSorts a).nctors_eq.symm)) := by
+              rintro B₁ rfl
+              exact hco'
+            exact key _ hblk.symm
+        · have h := TypedReads.map_nil hext hwf hnd hrhs
+          rw [Layered.Check.publicRuleRedexPiType_map_env ext] at h
+          exact h
+        · have hb' := Defeq.map ext hred
+          rw [Layered.Check.publicRuleRedexCtx_map_env ext, Layered.Check.publicRuleRedexRet_map_env ext,
+            Layered.Check.publicRuleSaturatedRedex_map_env ext, Expr.map_apps, Expr.map_wkClosed] at hb'
+          exact hb'
+    | quotient qk fam eqName =>
+      obtain ⟨η, rfl⟩ := hkind
+      exact ⟨η.map ext.sigs, by cases qk <;> rfl⟩
 
 end Leap.Statement
