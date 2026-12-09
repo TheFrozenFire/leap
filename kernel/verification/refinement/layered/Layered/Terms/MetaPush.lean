@@ -281,4 +281,130 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
     · exact .inr (.inl ⟨h1, h2⟩)
     · exact .inr (.inr ⟨v1, hlt, hu1, by rw [hw5, hv1]; exact hwide5.2 _ hpw⟩)
 
+
+/-- A cell with an empty mask (`u = 0`) and zero loose bound encodes exact metadata for a closed
+term without loose indices. -/
+theorem cellMeta_closed {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage} {e : U32}
+    {a b : U32} {kind : scope_backend.PackedKind} {flags : U8} {raw : RawTerm}
+    (hl : raw.looseBound = 0) (ho : ∀ i, ¬ raw.Occurs i)
+    (hfree : inlineFree ⟨a, b, 0#u32, kind, flags, 0#u16⟩ < scope_backend.FREE_SAT →
+      (inlineFree ⟨a, b, 0#u32, kind, flags, 0#u16⟩).val = raw.freeBound)
+    (hsat : ¬ inlineFree ⟨a, b, 0#u32, kind, flags, 0#u16⟩ < scope_backend.FREE_SAT →
+      ∃ f : U32, scope_backend.Storage.free_slow s e = ok f ∧ f.val = raw.freeBound ∧ 127 ≤ f.val)
+    (hpoly : (flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))) :
+    CellMetaOK L s e ⟨a, b, 0#u32, kind, flags, 0#u16⟩ raw := by
+  have hz : (0#u16 : U16) ≠ core.num.U16.MAX := fun he => by
+    have := congrArg UScalar.val he
+    rw [u16max_val] at this
+    cases this
+  refine ⟨hfree, hsat, fun _ => by rw [hl]; rfl, fun hm => absurd hm hz, fun _ => ?_, hpoly⟩
+  refine .inr (.inl ⟨and_wide_zero (by simp), fun _ i => ?_⟩)
+  have h0 : (core.convert.num.FromU64U32.from (0#u32 : U32)).val = 0 := by
+    rw [core.convert.num.FromU64U32.from_val_eq]; rfl
+  rw [h0, Nat.zero_testBit]
+  exact ⟨fun h => (by cases h.2), fun h => absurd h (ho i)⟩
+
+/-- `Storage::free_variable` (`scope_backend.rs`): a cache hit leaves the store alone; a fresh
+`Free` cell encodes the free bound `var + 1`. -/
+theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {var i : U32} (hwf : TermStoreWF s) (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
+    (h : scope_backend.Storage.free_variable s var = ok (some i, s')) :
+    s' = s ∨ (TailKept s s' ∧ termLen s' = termLen s + 1 ∧ i.val = termLen s ∧
+      s'.wide_masks = s.wide_masks ∧
+      ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p (.free var)) := by
+  unfold scope_backend.Storage.free_variable at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inr q =>
+    have hq : q.2 = s := by
+      cases o <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
+        first | (cases Result.ok_injective hst <;> rfl) | skip
+    cases Result.ok_injective h
+    exact .inl hq
+  | inl _ =>
+    right
+    simp only [lift, bind_ok] at h
+    have hadd := U32.checked_add_bv_spec var 1#u32
+    split at h
+    · rename_i val hval
+      rw [hval] at hadd
+      obtain ⟨-, hv, -⟩ := hadd
+      have hv' : val.val = var.val + 1 := by rw [hv]; rfl
+      obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+      have hlenv := arena_len_spec hwf.packed hlen
+      obtain ⟨o2, ho2, h⟩ := bind_eq_ok h
+      cases o2 with
+      | none => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | some val1 =>
+      obtain ⟨hval1, -, hroom⟩ := next_index_some ho2
+      rw [hlenv] at hval1 hroom
+      dsimp only at h
+      obtain ⟨flags, hfl, h⟩ := bind_eq_ok h
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      have hu := u32_max_le_usize_max
+      obtain ⟨-, -, hla, hca, -⟩ := arena_push_spec hwf.packed (by omega) ha
+      obtain ⟨fin, fsat, fpoly⟩ := pack_flags_spec hfl
+      have hraw : (RawTerm.free var).freeBound = val.val := by
+        simp only [RawTerm.freeBound]; omega
+      have hcell : ∀ S : scope_backend.Storage, S.packed = a → ∀ p, arenaCell S.packed i.val = some p →
+          i = val1 → (127 ≤ val.val → ∃ f : U32, scope_backend.Storage.free_slow S i = ok f ∧
+            f.val = val.val ∧ 127 ≤ f.val) → CellMetaOK L S i p (.free var) := by
+        intro S hS p hp hii hsat
+        subst hii
+        rw [hS, hval1, show arenaLen s.packed = arenaLen s.packed from rfl, hca] at hp
+        cases hp
+        refine cellMeta_closed rfl (fun _ h => h) (fun hlt => ?_) (fun hns => ?_) (fun _ => trivial)
+        · by_cases hf : val.val < 127
+          · exact (fin hf).2.trans hraw.symm
+          · exact absurd hlt (fsat (by omega))
+        · have hf : 127 ≤ val.val := by
+            by_contra hf; exact hns (fin (by omega)).1
+          obtain ⟨f, hf1, hf2, hf3⟩ := hsat hf
+          exact ⟨f, hf1, hf2.trans hraw.symm, hf3⟩
+      split at h
+      · rename_i hge
+        have hge' : 127 ≤ val.val := by
+          have := (UScalar.le_equiv _ _).mp hge
+          rw [core.convert.num.FromU32U8.from_val_eq, free_sat_val] at this
+          simpa using this
+        obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
+        obtain ⟨c, -, h⟩ := bind_eq_ok h
+        have hpair := Prod.mk.inj (Result.ok_injective h)
+        have hii : val1 = i := Option.some.inj hpair.1
+        have hs' := hpair.2
+        subst hs'
+        have hidx : val1.val = termLen s := hval1
+        have hnz : val ≠ 0#u32 := fun hz => by rw [hz] at hge'; simp at hge'
+        obtain ⟨⟨t, b', heq⟩, hold, hnew, hle⟩ := record_free_bound_spec hrec
+          (fun hne => by rw [hidx]; exact hbase hne) hnz (by rw [hidx]; simp only [termLen]; omega)
+        have hp1 : self1.packed = a := by rw [heq]
+        refine ⟨⟨by show self1.free_bounds = _; rw [heq], fun e he => (hold e (by omega)).trans rfl,
+            fun _ => by change self1.free_tail_base.val ≤ termLen s + 1; omega⟩,
+          by change arenaLen self1.packed = _; rw [hp1, hla]; rfl, by rw [← hii, hidx],
+          by show self1.wide_masks = _; rw [heq], ?_⟩
+        intro p hp
+        exact hcell _ (by exact hp1) p hp hii.symm (fun _ => ⟨val, free_slow_of_tail (by rw [← hii]; exact hnew),
+          rfl, hge'⟩)
+      · rename_i hlt
+        have hlt' : val.val < 127 := by
+          by_contra hle
+          apply hlt
+          apply (UScalar.le_equiv _ _).mpr
+          rw [core.convert.num.FromU32U8.from_val_eq, free_sat_val]
+          simp; omega
+        obtain ⟨c, -, h⟩ := bind_eq_ok h
+        have hpair := Prod.mk.inj (Result.ok_injective h)
+        have hii : val1 = i := Option.some.inj hpair.1
+        have hs' := hpair.2
+        subst hs'
+        refine ⟨⟨rfl, fun e _ => rfl, fun hne => ?_⟩, by simp only [termLen]; omega,
+          by rw [← hii]; exact hval1, rfl, ?_⟩
+        · have := hbase hne
+          change s.free_tail_base.val ≤ termLen s + 1
+          omega
+        · intro p hp
+          exact hcell _ rfl p hp hii.symm (fun hle => absurd hle (by omega))
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+
 end Layered.Terms
