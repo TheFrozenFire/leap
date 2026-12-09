@@ -28,9 +28,11 @@ returns the unique coherent `baseImg`.
   quiescence at the caller (`Layered.Stateful.Module`: `RepPacked`'s flat-aware arena/map clauses
   and `BaseImageOK`, `RepViews.artifactsMatch` and `ownersMatch` together with `Model.NoUnowned`
   and `Model.SectionsMatch`, and `Layered.Terms.TermStoreOK` supplying `CellMetaOK`).
-- `ExtendingBaseOK` is discharged by the inductive postcondition (`Image.decode = some _`,
-  `BaseHashTableOK`, `BaseHintTableOK`) of the earlier certified writer site that produced the
-  loaded base image, together with loader acceptance (`Loaded`).
+- `ExtendingBaseOK`: its `decoded`, `derived` and `tables` fields come from the inductive
+  postcondition (`Image.decode = some _`, `BaseHashTableOK`, `BaseHintTableOK`) of the earlier
+  certified writer site that produced the loaded base image, together with loader acceptance
+  (`Loaded`); its `prefix*` fields relate the input's arenas to that image and come from the arenas
+  being backed by it (`RepPacked`'s base clauses and `BaseImageOK`).
 - `DirChecks` on the written stream is discharged either by loader acceptance
   (`dirChecks_of_loadDirectory`, C1) or directly from `EncodeDirChecksAny` when
   `arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1` (`flat.rs:222`).
@@ -910,6 +912,7 @@ under `BootstrapViewsOK`, a returning call encodes a byte buffer that `decodeReg
 `R` satisfying `BootstrapRegistryOf`, and for any `ImageProjection` `V` matching `input`'s levels
 and ascending declaration table, `RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
 def EncodeBootstrapRegistrySpec : Prop :=
+  SortUnstableByKeyLaw →
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
     BootstrapViewsOK input sections →
@@ -923,6 +926,7 @@ def EncodeBootstrapRegistrySpec : Prop :=
         ∀ V : ImageProjection,
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
 
 /-! ### 5. Single-base-image coherence & extending-branch invariants -/
@@ -1105,6 +1109,19 @@ structure ExtendingBaseWitness (input : parse.Input) (baseImg : alloc.sync.Arc f
     (arenaCell input.t.u.levels i).map levelView = some (baseV.levels[i]'hi)
   prefixNodes : ∀ (i : Nat) (hi : i < baseV.nodes.size),
     (termCell input.t.scope i).bind nodeView = some (baseV.nodes[i]'hi)
+  prefixPacked : ∀ i < baseDir.countOf PACKED_NODES, ∀ (p : scope_backend.PackedNode) (rw : Array U32 4#usize),
+    arenaCell input.t.scope.packed i = some p → scope_backend.PackedNode.to_raw_words p = Result.ok rw →
+    record (bytesOf all) baseDir PACKED_NODES 4 i = some (wordsN rw.val)
+  prefixExtra : ∀ i < baseDir.countOf EXTRA, ∀ pair : Array U32 2#usize,
+    arenaCell input.t.scope.extra i = some pair → record (bytesOf all) baseDir EXTRA 2 i = some (wordsN pair.val)
+  prefixLevelArgs : ∀ i < baseDir.countOf LEVEL_ARGS, ∀ w : U32,
+    arenaCell input.t.scope.level_args i = some w → u32At (bytesOf all) baseDir LEVEL_ARGS i = some w.val
+  prefixWideMasks : ∀ i < baseDir.countOf WIDE_MASKS, ∀ w : U64,
+    arenaCell input.t.scope.wide_masks i = some w → u64At (bytesOf all) baseDir WIDE_MASKS i = some w.val
+  prefixNats : ∀ i < baseDir.countOf NATS, ∀ n : alloc.sync.Arc _root_.num_bigint.biguint.BigUint,
+    arenaCell input.t.scope.nats i = some n → decodeNat (bytesOf all) baseDir i = some n.val
+  prefixStrs : ∀ i < baseDir.countOf STRS, ∀ s : alloc.sync.Arc String,
+    arenaCell input.t.scope.strs i = some s → decodeStr (bytesOf all) baseDir i = some s
   declsFlat : ∃ fa, input.env.decls.flat = some fa ∧
     fa.entries.len.val = baseDir.countOf DECLS ∧
     ∀ (bi : Usize) (hbi : bi.val < baseV.decls.size),
@@ -1121,6 +1138,7 @@ def ExtendingBaseOK (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) 
 /-- Directory checks for `encodeReply` on ANY `bootstrap` slice and EITHER the fresh or extending
 branch (when the explicit `wide_masks < 2 ^ 31 - 1` bound holds). -/
 def EncodeDirChecksAny : Prop :=
+  SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) {fp : U64},
@@ -1137,6 +1155,7 @@ def EncodeDirChecksAny : Prop :=
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
+  SortUnstableByKeyLaw → SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1155,6 +1174,8 @@ def FreshWriterDecodes : Prop :=
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1168,6 +1189,7 @@ def FreshWriterDecodes : Prop :=
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
 any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
+  SortUnstableByKeyLaw → SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (bootstrap : Slice U8)
     (source : U64 × U64) (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1187,6 +1209,8 @@ def ExtendingWriterDecodes : Prop :=
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1200,6 +1224,7 @@ def ExtendingWriterDecodes : Prop :=
 /-- Top-level empty-registry encoder theorem covering BOTH fresh and extending branches, universally
 quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively for repeated restaging. -/
 def WriterDecodesAny : Prop :=
+  SortUnstableByKeyLaw → SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
     SinkFollows wi si abs →
@@ -1220,6 +1245,7 @@ def WriterDecodesAny : Prop :=
 `encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
 universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/
 def WriteBootstrapDecodes : Prop :=
+  SortUnstableByKeyLaw → SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)
@@ -1245,7 +1271,7 @@ def WriteBootstrapDecodes : Prop :=
 `ExtendingWriterDecodes`, and `shared_base_image_reply_coherent`. -/
 theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWriterDecodes) :
     WriterDecodesAny := by
-  intro W r wi si abs input source w0 w fp hs hfp hst ⟨baseOpt, hcoh, hbase⟩ henc hchk
+  intro hk hb W r wi si abs input source w0 w fp hs hfp hst ⟨baseOpt, hcoh, hbase⟩ henc hchk
   unfold encodeReply at henc
   obtain ⟨rw, hrw, henc⟩ := bind_eq_ok henc
   cases rw with
@@ -1255,19 +1281,20 @@ theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWr
     cases bimg with
     | none =>
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        hf wi si abs input (Slice.from [] (by simp)) source w0 w val false none
+        hf hk hb wi si abs input (Slice.from [] (by simp)) source w0 w val false none
           hs hfp hst hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
     | some img =>
       have hbi : baseOpt = some img := shared_base_image_reply_coherent hcoh hbimg
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        he wi si abs input img (Slice.from [] (by simp)) source w0 w val false none
+        he hk hb wi si abs input img (Slice.from [] (by simp)) source w0 w val false none
           hs hfp hst (hbase img hbi) hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
 
 /-- Source-level empty-registry `WriterDecodes` (dispatched through `encode_eq_some_reply` +
 `WriterDecodesAny`). -/
 def WriterDecodes : Prop :=
+  SortUnstableByKeyLaw → SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (source : U64 × U64) (w0 w : W) {fp : U64},
     SinkFollows wi si abs →
@@ -1282,9 +1309,9 @@ def WriterDecodes : Prop :=
       WriterRows input r
 
 theorem writerDecodes_of_any (hany : WriterDecodesAny) : WriterDecodes := by
-  intro W wi si abs input source w0 w fp hs hfp hst hbase henc hchk
+  intro hk hb W wi si abs input source w0 w fp hs hfp hst hbase henc hchk
   obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from [] (by simp)) source w0 (.Ok w) henc
-  obtain ⟨_, V, _, hdec, _, hrows⟩ := hany r wi si abs input source w0 w hs hfp hst hbase hr hchk
+  obtain ⟨_, V, _, hdec, _, hrows⟩ := hany hk hb r wi si abs input source w0 w hs hfp hst hbase hr hchk
   exact ⟨V.rows, hdec, hrows⟩
 
 end Layered.Check

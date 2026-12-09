@@ -781,6 +781,7 @@ def WriteHintsFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (x0 x1 : flat.writer.Writer W)
     (nodeCount nameCount totalKeys : U32),
+    SortUnstableByKeyLaw →
     SinkFollows wi si abs →
     WriterStoreOK input →
     nodeCount.val = arenaLen input.t.scope.packed →

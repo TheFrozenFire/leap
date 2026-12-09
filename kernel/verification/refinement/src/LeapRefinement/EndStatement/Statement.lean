@@ -945,22 +945,6 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
         match v.val.reverse with
         | [] => o = none ∧ v'.val = []
         | last :: initRev => o = some last ∧ v'.val = initRev.reverse)
-  /-- Assumes `num_bigint::BigUint` external arithmetic and predicate operations compute the exact
-  mathematical operations on `BigUint.val`. -/
-  bigUintArithLaws :
-    ∀ (a b : BigUint),
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add a b = Result.ok ⟨a.val + b.val⟩ ∧
-      (b.val ≤ a.val →
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub a b = Result.ok ⟨a.val - b.val⟩) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul a b = Result.ok ⟨a.val * b.val⟩ ∧
-      (b.val > 0 →
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div a b = Result.ok ⟨a.val / b.val⟩ ∧
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem a b = Result.ok ⟨a.val % b.val⟩) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand a b = Result.ok ⟨a.val &&& b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor a b = Result.ok ⟨a.val ||| b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
   /-- Assumes `Arc::get_mut` preserves content-equivalent copy-on-write writeback (non-pruning:
   both `some` and `none` branches remain possible). -/
   arcCowLaw :
