@@ -9,7 +9,7 @@ public import Metalean.Level.Quot.Order
 Single authoritative home for the reviewed low-level decoding definitions shared by both
 `LeapRefinement.EndStatement.*` and the proof libraries (`LeapRefinement.Terms.*`,
 `LeapRefinement.Levels.*`):
-- `ArenaRecord`, `arenaLen`, `arenaCell`
+- `ArenaRecord`, `MapRecord`, `arenaLen`, `arenaCell`, `termCell`
 - `strToUTF8?`, `NameKeyDenotes`
 - `UniverseArgs.toList`
 - `RawUnivDenotes`, `UnivDenotes`
@@ -42,6 +42,17 @@ noncomputable instance : ArenaRecord (alloc.vec.Vec U32) := ⟨Kernel.alloc.vec.
 noncomputable instance : ArenaRecord (alloc.vec.Vec U64) := ⟨Kernel.alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord⟩
 noncomputable instance : ArenaRecord (Option (alloc.sync.Arc Str)) := ⟨Kernel.core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord⟩
 
+/-- The `PageRecord` dictionary Rust selects for the entry pair type of a `storage::Map`: map reads
+through `Map::get` decode a packed base through it. -/
+class MapRecord (α : Type) where
+  record : Kernel.storage.PageRecord α
+
+noncomputable instance : MapRecord (U32 × U32) := ⟨Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : MapRecord (U32 × alloc.vec.Vec U32) :=
+  ⟨Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : MapRecord (U32 × alloc.sync.Arc Kernel.parse.artifact.Installed) :=
+  ⟨Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord⟩
+
 /-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
 def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
   a.base.len.val + a.tail.val.length
@@ -66,6 +77,57 @@ noncomputable def arenaCell {α : Type} [ArenaRecord α] (a : Kernel.verified_ar
       none
   else
     none
+
+/-! ### Packed term cells -/
+
+/-- The universe-level handles of a packed `Const` node, as `Storage::const_universe_args_from_packed`
+reads them: none (`b = 0`), one inline level (wide bit set), or the length-prefixed run that starts
+at `level_args[b - 1]`. -/
+noncomputable def constLevels (sc : Kernel.scope_backend.Storage) (p : Kernel.scope_backend.PackedNode) : Option (List U32) :=
+  if p.b = 0#u32 then some []
+  else if (p.b &&& 0x80000000#u32) ≠ 0#u32 then some [p.b &&& 0x7fffffff#u32]
+  else do
+    let off := p.b.val - 1
+    let len ← arenaCell sc.level_args off
+    (List.range len.val).mapM fun j => arenaCell sc.level_args (off + 1 + j)
+
+/-- The `UniverseArgs` that `UniverseArgs::new` builds from a level list. -/
+def universeArgsOfList (ls : List U32) : Option Kernel.expr_ast.universe_args.UniverseArgs :=
+  if ls = [] then some none
+  else if h : ls.length ≤ Usize.max then
+    some (some (⟨Slice.from ls h⟩ : alloc.vec.Vec U32))
+  else none
+
+/-- The node at handle `i` of the packed term storage, decoded as `Storage::unpack` decodes it. -/
+noncomputable def termCell (sc : Kernel.scope_backend.Storage) (i : Nat) : Option Kernel.expr_ast.Node := do
+  let p ← arenaCell sc.packed i
+  match p.kind with
+  | .Bound => some (.Bound p.a)
+  | .Free => some (.Free p.a)
+  | .«Sort» => some (.«Sort» p.a)
+  | .Const => do
+    let ls ← constLevels sc p
+    let us ← universeArgsOfList ls
+    some (.Const p.a us)
+  | .App => some (.App p.a p.b)
+  | .Lam => some (.Lam p.a p.b)
+  | .Pi => some (.Pi p.a p.b)
+  | .Let => do
+    let x ← arenaCell sc.extra p.b.val
+    let v ← x.val[0]?
+    let b ← x.val[1]?
+    some (.Let p.a v b)
+  | .Proj => do
+    let x ← arenaCell sc.extra p.b.val
+    let n ← x.val[0]?
+    let k ← x.val[1]?
+    some (.Proj n k p.a)
+  | .Nat => do
+    let n ← arenaCell sc.nats p.a.val
+    some (.Nat n)
+  | .Str => do
+    let str ← arenaCell sc.strs p.a.val
+    some (.Str str)
 
 /-- Exact lossless UTF-8 decoding of an Aeneas `Str` (`Slice U8`): returns `none` on invalid
 UTF-8 byte sequences rather than lossily substituting U+FFFD. -/

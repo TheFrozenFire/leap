@@ -8,7 +8,7 @@ Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/SlotReading.lean` (197 old
 updated for extraction pin `9f5a5d8b4d` and zero `ConLeche` dependency:
 - Flat spines (`nbe.Spine` + `s.spine_args`) replace linked `nbe.SpineNode` / `nbe.Elim` / `CElim`;
 - `nbe.Head.Proj` / `CHead.proj` replaces `nbe.Head.Str` / `CHead.str` and `CElim.proj`;
-- `EnvCore` adds `base` and `Reads` adds `dense` for dense-collapsed frames (`nbe.is_dense_frame`);
+- `EnvCore` decodes each node’s tagged `link` into the frame word `frameWord` (`NONE` for cons/root, `DENSE_FRAME_MASK ||| start` for dense, `start` for sparse) and its `base`, and `Reads` adds `dense` for dense-collapsed frames (`nbe.is_dense_frame`);
 - `LvlReads`, `SubstReads`, and `NatAt` read directly from `arenaCell s.u.levels`, `Std.U32`
   parameter IDs, and `BigUint.val` without `ConLeche`.
 -/
@@ -55,7 +55,15 @@ structure FrameRegion where
   mask : U64
   start : U32
 
-def FrameRegion.ofNode (node : nbe.EnvNode) : FrameRegion := ⟨node.presence, node.frame_start⟩
+/-- The frame word an environment node's tagged `link` denotes (`nbe.rs` `EnvNode`): `NONE` for a
+cons or root node (`link < ENV_PRUNED`), `DENSE_FRAME_MASK ||| start` for a dense frame
+(`ENV_DENSE` set), and `start` for a sparse frame, where `start = link &&& ENV_LINK_MASK`. -/
+def frameWord (link : U32) : U32 :=
+  if link.val < 2 ^ 30 then nbe.NONE
+  else if (link &&& DENSE_FRAME_MASK) ≠ 0#u32 then DENSE_FRAME_MASK ||| (link &&& 0x3fffffff#u32)
+  else link &&& 0x3fffffff#u32
+
+def FrameRegion.ofNode (node : nbe.EnvNode) : FrameRegion := ⟨node.presence, frameWord node.link⟩
 
 /-- Direct semantic evaluation of a `level_ast.Univ` arena cell to `Lvl` (no `ConLeche`). -/
 inductive LvlEval (levels : Nat → Option level_ast.Univ) : Std.U32 → Lvl → Prop where
@@ -85,7 +93,7 @@ structure EnvCore where
 def EnvCore.region (node : EnvCore) : FrameRegion := ⟨node.presence, node.frame_start⟩
 
 def EnvCore.ofNode (node : nbe.EnvNode) : EnvCore :=
-  ⟨node.parent, node.value, node.len, node.subst, node.frame_start, node.base, node.presence⟩
+  ⟨node.parent, node.value, node.len, node.subst, frameWord node.link, node.link, node.presence⟩
 
 def envAt (R : Rd) (e : nbe.EnvId) : Option EnvCore :=
   (R.s.envs.val[e.val]?).map EnvCore.ofNode

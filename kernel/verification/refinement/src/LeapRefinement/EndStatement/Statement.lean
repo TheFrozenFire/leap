@@ -250,7 +250,7 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
 /-! ### Physical equations of the M4 inspections and view naming (§1.3) -/
 
 /-- Physical lookup of key `n` in a `U32`-keyed storage map through the extracted lookup. -/
-noncomputable def lookupU32Key {V : Type} (m : Kernel.storage.Map U32 V) (n : U32) :
+noncomputable def lookupU32Key {V : Type} [MapRecord (U32 × V)] (m : Kernel.storage.Map U32 V) (n : U32) :
     Result (Option V) :=
   Kernel.storage.Map.get
     Kernel.U32.Insts.CoreHashHash
@@ -260,6 +260,7 @@ noncomputable def lookupU32Key {V : Type} (m : Kernel.storage.Map U32 V) (n : U3
     core.cmp.EqU32
     Kernel.U32.Insts.Leap_kernelStorageStableHash
     (Kernel.core.borrow.Borrow.Blanket U32)
+    MapRecord.record
     m n
 
 /-- The current view routes display name `n` to `c`: its view-local copy, else `n` itself. -/
@@ -297,8 +298,8 @@ def InspectSpec (inp : Kernel.parse.Input) : (op : InspectOp) → op.Ret → Pro
   | .nameText n, t => arenaCell inp.env.names n.val = some t
   | .nameCount, c => c.val = arenaLen inp.env.names
   | .getLevel l, u => arenaCell inp.t.u.levels l.val = some u
-  | .getNode e, x => arenaCell inp.t.scope.nodes e.val = some x
-  | .termCounts, c => c.1.val = arenaLen inp.t.scope.nodes ∧ c.2.val = arenaLen inp.t.u.levels
+  | .getNode e, x => termCell inp.t.scope e.val = some x
+  | .termCounts, c => c.1.val = arenaLen inp.t.scope.packed ∧ c.2.val = arenaLen inp.t.u.levels
   | .visibleConstant n, c => RoutesTo inp n c
   | .declared n, r => r = true ↔ ∃ c d, RoutesTo inp n c ∧
       lookupDeclInMap inp.env.decls c = Result.ok (some d) ∧
@@ -438,17 +439,17 @@ Stated directly as the specified structural fold rather than re-invoking the ext
 `Fingerprints.expr` implementation. -/
 inductive SpecFpExpr (preInp : Kernel.parse.Input) : U32 → Nat → Prop where
   | bound {e i} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Bound i) →
+      termCell preInp.t.scope e.val = some (.Bound i) →
       SpecFpExpr preInp e (specFpAbsorb (specFpAbsorb specFpSeed 10) (UInt64.ofNat i.val))
   | free {e i} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Free i) →
+      termCell preInp.t.scope e.val = some (.Free i) →
       SpecFpExpr preInp e (specFpAbsorb (specFpAbsorb specFpSeed 11) (UInt64.ofNat i.val))
   | sort {e l hl} :
-      arenaCell preInp.t.scope.nodes e.val = some (.«Sort» l) →
+      termCell preInp.t.scope e.val = some (.«Sort» l) →
       SpecFpLevel (arenaCell preInp.env.name_keys) (arenaCell preInp.t.u.levels) l hl →
       SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorb specFpSeed 12) hl)
   | const {e n us hid hls} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Const n us) →
+      termCell preInp.t.scope e.val = some (.Const n us) →
       SpecFpConstId preInp n hid →
       List.Forall₂ (SpecFpLevel (arenaCell preInp.env.name_keys) (arenaCell preInp.t.u.levels))
         (UniverseArgs.toList us) hls →
@@ -457,39 +458,39 @@ inductive SpecFpExpr (preInp : Kernel.parse.Input) : U32 → Nat → Prop where
           (specFpAbsorb (specFpAbsorbWide (specFpAbsorb specFpSeed 13) hid)
             (UInt64.ofNat (UniverseArgs.toList us).length)))
   | app {e a b ha hb} :
-      arenaCell preInp.t.scope.nodes e.val = some (.App a b) →
+      termCell preInp.t.scope e.val = some (.App a b) →
       SpecFpExpr preInp a ha →
       SpecFpExpr preInp b hb →
       SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 14) ha) hb)
   | lam {e a b ha hb} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Lam a b) →
+      termCell preInp.t.scope e.val = some (.Lam a b) →
       SpecFpExpr preInp a ha →
       SpecFpExpr preInp b hb →
       SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 15) ha) hb)
   | pi {e a b ha hb} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Pi a b) →
+      termCell preInp.t.scope e.val = some (.Pi a b) →
       SpecFpExpr preInp a ha →
       SpecFpExpr preInp b hb →
       SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 16) ha) hb)
   | letE {e a b c ha hb hc} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Let a b c) →
+      termCell preInp.t.scope e.val = some (.Let a b c) →
       SpecFpExpr preInp a ha →
       SpecFpExpr preInp b hb →
       SpecFpExpr preInp c hc →
       SpecFpExpr preInp e
         (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 17) ha) hb) hc)
   | proj {e n i a hid ha} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Proj n i a) →
+      termCell preInp.t.scope e.val = some (.Proj n i a) →
       SpecFpConstId preInp n hid →
       SpecFpExpr preInp a ha →
       SpecFpExpr preInp e
         (specFpAbsorbWide (specFpAbsorb (specFpAbsorbWide (specFpAbsorb specFpSeed 18) hid)
           (UInt64.ofNat i.val)) ha)
   | natLit {e n} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Nat n) →
+      termCell preInp.t.scope e.val = some (.Nat n) →
       SpecFpExpr preInp e (specFpAbsorbNat (specFpAbsorb specFpSeed 19) n.val)
   | strLit {e s} :
-      arenaCell preInp.t.scope.nodes e.val = some (.Str s) →
+      termCell preInp.t.scope e.val = some (.Str s) →
       SpecFpExpr preInp e (specFpAbsorbBytes (specFpAbsorb specFpSeed 20) s.toUTF8.toList)
 
 /-- Independent 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`
@@ -525,7 +526,7 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
         arenaCell inp.t.u.levels ret.val = some u
     | ⟨.node iid e, _, ret, post, _⟩ =>
       ∃ inp, post.inputs iid = some inp ∧
-        arenaCell inp.t.scope.nodes ret.val = some e
+        termCell inp.t.scope ret.val = some e
     | ⟨.declare iid _, _, .Ok (), post, obs⟩ =>
       ∃ inp, post.inputs iid = some inp ∧
         obs.removedKeys = [] ∧
@@ -931,155 +932,8 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
-/-- Monotone extension of frozen term/level arenas (a worker's forked `Terms` agrees with the
-batch base `tBase` on every existing node and level cell). -/
-def TermsExtend (tBase tWork : Kernel.term.Terms) : Prop :=
-  (∀ i n, arenaCell tBase.scope.nodes i = some n → arenaCell tWork.scope.nodes i = some n) ∧
-  (∀ i u, arenaCell tBase.u.levels i = some u → arenaCell tWork.u.levels i = some u)
-
-/-- Operational execution chain of one worker checking an ordered list of original job indices
-`idxs` in `batch.jobs` sequentially via the extracted `Kernel.check.check_declaration`,
-starting from store `stInit` (allowing store budget resets via `Store.release_values` /
-`Store.default` and stopping at the first error `stopErr`). Contains NO typing or `EnvWF`. -/
-inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environment)
-    (jobs : List Kernel.parse.Job) :
-    Kernel.nbe.Store → List (Fin jobs.length) → Kernel.nbe.Store →
-    Option (Fin jobs.length × KernelError) → Prop where
-  | nil {st : Kernel.nbe.Store} :
-      WorkerRunChain tBase env jobs st List.nil st none
-  | okStep {st₀ stMid stNext stEnd : Kernel.nbe.Store} {idx : Fin jobs.length}
-      {rest : List (Fin jobs.length)} {stopErr : Option (Fin jobs.length × KernelError)}
-      {tPre tPost : Kernel.term.Terms} :
-      TermsExtend tBase tPre →
-      TermsExtend tPre tPost →
-      Kernel.check.check_declaration tPre env (jobs[idx]).context st₀
-        (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
-        Result.ok (tPost, stMid, .Ok ()) →
-      (stNext = stMid ∨
-       Kernel.nbe.Store.release_values stMid = Result.ok stNext ∨
-       Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok stNext) →
-      WorkerRunChain tBase env jobs stNext rest stEnd stopErr →
-      WorkerRunChain tBase env jobs st₀ (idx :: rest) stEnd stopErr
-  | errStop {st₀ stMid : Kernel.nbe.Store} {idx : Fin jobs.length}
-      {tPre tPost : Kernel.term.Terms} {err : KernelError} :
-      TermsExtend tBase tPre →
-      TermsExtend tPre tPost →
-      Kernel.check.check_declaration tPre env (jobs[idx]).context st₀
-        (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
-        Result.ok (tPost, stMid, .Err err) →
-      WorkerRunChain tBase env jobs st₀ List.nil stMid (some (idx, err))
-
-/-- Logical environment content preserved across `snapshot_for_checking` and `retire_snapshot`
-(`env.rs` leased-arena freeze/fork/retire): exact declaration map, name maps, checking cache,
-and cell-for-cell agreement on `names` and `name_keys` arenas (`O1`). -/
-def EnvCellsEq (e₁ e₂ : Kernel.env.Environment) : Prop :=
-  e₂.decls = e₁.decls ∧
-  e₂.name_map = e₁.name_map ∧
-  e₂.name_intern = e₁.name_intern ∧
-  e₂.checking_cache = e₁.checking_cache ∧
-  (∀ k, arenaCell e₂.names k = arenaCell e₁.names k) ∧
-  (∀ k, arenaCell e₂.name_keys k = arenaCell e₁.name_keys k)
-
-/-- Snapshot-child environment content produced by `snapshot_for_checking` (which populates
-`checking_tables` and forks leased `names`/`name_keys` arenas while preserving `decls`,
-`name_map`, and all `names`/`name_keys` cells, `O1`). -/
-def EnvSnapshotCellsEq (e₁ e₂ : Kernel.env.Environment) : Prop :=
-  e₂.decls = e₁.decls ∧
-  e₂.name_map = e₁.name_map ∧
-  (∀ k, arenaCell e₂.names k = arenaCell e₁.names k) ∧
-  (∀ k, arenaCell e₂.name_keys k = arenaCell e₁.name_keys k)
-
-/-- Operational postcondition of `Kernel.parse.Input.finish inp = Result.ok (res, inp')`
-matching `parse.rs:1983-2035`:
-- Always clears `pending` and `pending_batch` while **preserving** queued `inp.jobs`,
-  `inp.transaction_failed` (poison is set by outer `transaction_result`, never `finish`),
-  logical `inp.env` content (`EnvCellsEq`, accounting for `retire_snapshot` leased-arena
-  retirement), monotone `inp.t` (`TermsExtend`, with `err.import` possibly extending arenas on
-  `.Err`), `inp.views`, and `inp.transaction`.
-- On `.Ok ()`: when `inp.pending_batch = none` (e.g. `submit`'s opening `finish` with queued
-  jobs untouched), imposes no batch check obligation; when `inp.pending_batch = some batch`,
-  every original index `idx : Fin batch.jobs.val.length` is covered by an actual `WorkerRunChain`
-  using `batch.env`, `TermsExtend inp.t`, and stores starting from `inp.stores` or `Store.default`.
-- On `.Err err`: attributes the error to a panic, disconnect, failing `WorkerRunChain`, or cold
-  sequential re-check of earlier unverified indices when `batch.reordered = true`, while still
-  preserving `inp.jobs`, `inp.transaction_failed`, and `EnvCellsEq inp.env inp'.env`. -/
-def FinishBatchPost (inp inp' : Kernel.parse.Input)
-    (res : core.result.Result Unit KernelError) : Prop :=
-  inp'.pending.val = [] ∧
-  inp'.pending_batch = none ∧
-  inp'.jobs = inp.jobs ∧
-  inp'.transaction_failed = inp.transaction_failed ∧
-  EnvCellsEq inp.env inp'.env ∧
-  TermsExtend inp.t inp'.t ∧
-  inp'.views = inp.views ∧
-  inp'.transaction = inp.transaction ∧
-  match res with
-  | .Ok () =>
-    match inp.pending_batch with
-    | none => True
-    | some batch =>
-      ∃ runs : List (Kernel.nbe.Store × List (Fin batch.jobs.val.length) × Kernel.nbe.Store),
-        (∀ r ∈ runs,
-          (r.1 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok r.1) ∧
-          WorkerRunChain inp.t batch.env batch.jobs.val r.1 r.2.1 r.2.2 none) ∧
-        (∀ idx : Fin batch.jobs.val.length, ∃ r ∈ runs, idx ∈ r.2.1)
-  | .Err err =>
-    match inp.pending_batch with
-    | none => False
-    | some batch =>
-      -- Worker disconnect/panic OR failing worker run (with optional cold re-check on reordered batch):
-      ∃ (runs : List (Kernel.nbe.Store × List (Fin batch.jobs.val.length) × Kernel.nbe.Store ×
-          Option (Fin batch.jobs.val.length × KernelError))),
-        (∀ r ∈ runs,
-          (r.1 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok r.1) ∧
-          WorkerRunChain inp.t batch.env batch.jobs.val r.1 r.2.1 r.2.2.1 r.2.2.2) ∧
-        ((∃ r ∈ runs, ∃ errIdx, r.2.2.2 = some (errIdx, err)) ∨
-         (batch.reordered = true ∧
-          ∃ (st0 st1 : Kernel.nbe.Store) (earlierIdx : Fin batch.jobs.val.length) (passed : List (Fin batch.jobs.val.length)),
-            (st0 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok st0) ∧
-            WorkerRunChain inp.t batch.env batch.jobs.val st0 passed st1 (some (earlierIdx, err))) ∨
-         -- Worker thread panic or channel disconnect (`parse.rs:2003-2016`):
-         True)
-
-/-- Operational postcondition of `Kernel.parse.Input.submit inp budget = Result.ok (res, inp')`
-matching `parse.rs:2098-2184`:
-never sets `transaction_failed` (outer `transaction_result` sets poison); preserves logical
-`env` (`EnvCellsEq`), monotone `t` (`TermsExtend`), `views`, and `transaction`; distinguishes
-opening `finish`, dispatching `inp.jobs` into `pending_batch` (with `EnvSnapshotCellsEq`), and
-spawn failure (where `release_batch` retires the snapshot and leaves `pending = []`,
-`pending_batch = none`). -/
-def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
-    (res : core.result.Result Unit KernelError) : Prop :=
-  inp'.transaction_failed = inp.transaction_failed ∧
-  EnvCellsEq inp.env inp'.env ∧
-  TermsExtend inp.t inp'.t ∧
-  inp'.views = inp.views ∧
-  inp'.transaction = inp.transaction ∧
-  match res with
-  | .Ok () =>
-    ∃ inpMid,
-      FinishBatchPost inp inpMid (.Ok ()) ∧
-      if inp.jobs.val.isEmpty then
-        inp'.jobs.val = [] ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none
-      else
-        inp'.jobs.val = [] ∧
-        ∃ batch,
-          inp'.pending_batch = some batch ∧
-          batch.jobs.val = inp.jobs.val ∧
-          EnvSnapshotCellsEq inp.env batch.env ∧
-          batch.store_budget = budget
-  | .Err err =>
-    -- Either opening `finish` returned `.Err err` (preserving `inp.jobs`), or worker spawn
-    -- failed inside `dispatch` after taking `inp.jobs` and calling `release_batch(batch)`.
-    FinishBatchPost inp inp' (.Err err) ∨
-    (∃ inpMid,
-      FinishBatchPost inp inpMid (.Ok ()) ∧
-      inp'.jobs.val = [] ∧
-      inp'.pending.val = [] ∧
-      inp'.pending_batch = none)
-
-/-- Separate interim operational contract for the in-house concurrent shell and (only when
-`UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5).
+/-- Separate interim operational contract for the in-house concurrent shell
+(`ideas/kernel-end-statement.md` §5): the pool and catch interfaces only.
 Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
@@ -1096,36 +950,6 @@ structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
       (s : S) (o o' : O) (f : F) (r : R),
       _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o')
-  /-- Exact operational batch attribution and framing for `Input::finish` (`parse.rs:1859-1945`). -/
-  finishBatchLaws :
-    ∀ (inp inp' : Kernel.parse.Input) (res : core.result.Result Unit KernelError),
-      Kernel.parse.Input.finish inp = Result.ok (res, inp') →
-      FinishBatchPost inp inp' res
-  /-- Exact operational dispatch and error framing for `Input::submit` (`parse.rs:1982-2110`). -/
-  submitBatchLaws :
-    ∀ (inp inp' : Kernel.parse.Input) (budget : Usize) (res : core.result.Result Unit KernelError),
-      Kernel.parse.Input.submit inp budget = Result.ok (res, inp') →
-      SubmitBatchPost inp inp' budget res
-  /-- Operational laws for `checkpoint`, `commit_checkpoint`, and `rollback`, triggered **only**
-  when `UsesTransactions A` (never on query-only alphabets), covering both `.Ok` and `.Err`
-  returns (`parse/transaction.rs:460-557`). -/
-  transactionShellLaws :
-    UsesTransactions A →
-    (∀ inp inp' res,
-      Kernel.parse.transaction.Input.checkpoint inp = Result.ok (res, inp') →
-      match res with
-      | .Ok _ => drained inp' ∧ ∀ k, lookupDeclInMap inp'.env.decls k = lookupDeclInMap inp.env.decls k
-      | .Err _ => drained inp' ∨ inp'.transaction_failed = true) ∧
-    (∀ inp cp inp' res,
-      Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (res, inp') →
-      match res with
-      | .Ok () => drained inp'
-      | .Err _ => inp'.transaction = inp.transaction) ∧
-    (∀ inp cp inp' res,
-      Kernel.parse.transaction.Input.rollback inp cp = Result.ok (res, inp') →
-      match res with
-      | .Ok () => drained inp' ∧ inp'.transaction_failed = false
-      | .Err _ => inp' = inp)
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
