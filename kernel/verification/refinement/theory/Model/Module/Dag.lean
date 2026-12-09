@@ -644,22 +644,28 @@ theorem DagSite.lt_wf : WellFounded DagSite.lt := by
   intro a b hab
   exact Prod.lex_def.mpr hab
 
-/-- One transition in a multi-process `KM` DAG: either a local `KM.Step` (non-import), a certified
-module import referencing an earlier site's emitted bytes, a bootstrap load referencing an earlier
-site's quiescent snapshot, or a thaw referencing an earlier site's frozen state. -/
+/-- Each run's steps increase in `DagSite.lt`. -/
+theorem DagSite.lt_step (r s : Nat) : DagSite.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
+  Or.inr ⟨rfl, Nat.lt_succ_self s⟩
+
+/-- One transition in a multi-process `KM` DAG, with sites ordered by `lt`: either a local `KM.Step`
+(non-import), a certified module import referencing an earlier site's emitted bytes, a bootstrap
+load referencing an earlier site's quiescent snapshot, or a thaw referencing an earlier site's
+frozen state. -/
 inductive DagTransition (blake3 : List UInt8 → Digest)
     (emitted : List (List UInt8))
+    (lt : DagSite → DagSite → Prop)
     (stateAt : DagSite → KM)
     (cur : DagSite) : KM → KM → Prop where
   | localStep {k k' : KM} {c : MCall} {o : MOutcome} :
       KM.Step blake3 k c o k' →
       (∀ M bytes h, c ≠ .importModule M bytes h) →
       (∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) →
-      DagTransition blake3 emitted stateAt cur k k'
+      DagTransition blake3 emitted lt stateAt cur k k'
   | importFrom {src : DagSite} {k k' : KM}
       {M_W M_R : ModuleArg} {bytes : List UInt8} {hhash : Digest}
       {σ : ASection} {ν_R : Nat → Name} {new_R : List MEntry} :
-      src.lt cur →
+      lt src cur →
       bytes ∈ emitted →
       (∀ e ∈ (stateAt src).entries, e.owner = some M_W.index → e.checked = true) →
       (∀ o, o ∈ closureOfAt (stateAt src) M_W.index ↔ o ∈ closureOf (stateAt src) M_W) →
@@ -681,16 +687,16 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
           artifacts := (M_R.index, k.flushed.entries.length + new.length,
             ⟨M_R.name, hhash, M_R.toolchain, σ.provenance, M_R.imports.map Prod.fst,
               rowNamesOf new⟩) :: k.artifacts }) →
-      DagTransition blake3 emitted stateAt cur k k'
+      DagTransition blake3 emitted lt stateAt cur k k'
   | loadBootstrapFrom {src : DagSite} {k : KM} (isRoot : Bool) :
-      src.lt cur →
+      lt src cur →
       (stateAt src).Quiescent →
       NoUnowned (stateAt src) →
-      DagTransition blake3 emitted stateAt cur k ((stateAt src).loadBootstrap isRoot)
+      DagTransition blake3 emitted lt stateAt cur k ((stateAt src).loadBootstrap isRoot)
   | thawFrom {src : DagSite} {k : KM} :
-      src.lt cur →
+      lt src cur →
       (stateAt src).Quiescent →
-      DagTransition blake3 emitted stateAt cur k (stateAt src).thaw
+      DagTransition blake3 emitted lt stateAt cur k (stateAt src).thaw
 
 /-- Single-step preservation of `KM.Inv` and `ArtifactsCertified` across any `DagTransition`
 under `NoHashCollision`, assuming the invariant holds at all strictly earlier sites `s < cur`.
@@ -701,12 +707,12 @@ Proof idea: case split on `htr`:
 - `loadBootstrapFrom`: `KM.inv_loadBootstrap` + `ArtifactsCertified.of_loadBootstrap`.
 - `thawFrom`: `KM.inv_thaw` + `ArtifactsCertified.of_thaw`. -/
 theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
-    {stateAt : DagSite → KM} {cur : DagSite} {k k' : KM}
+    {lt : DagSite → DagSite → Prop} {stateAt : DagSite → KM} {cur : DagSite} {k k' : KM}
     (hnc : NoHashCollision blake3 emitted)
-    (hprev : ∀ s : DagSite, s.lt cur →
+    (hprev : ∀ s : DagSite, lt s cur →
       KM.Inv (stateAt s) ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt s))
     (hk : KM.Inv k ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k)
-    (htr : DagTransition blake3 emitted stateAt cur k k') :
+    (htr : DagTransition blake3 emitted lt stateAt cur k k') :
     KM.Inv k' ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k' := by
   cases htr with
   | localStep hs hnoImp hemit =>
@@ -733,16 +739,18 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
     exact ⟨KM.inv_thaw (hprev _ hlt).1 hq, (hprev _ hlt).2.of_thaw⟩
 
 /-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
-for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition`, either
+for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition` along a
+well-founded site order `lt` in which each run's steps increase (`DagSite.lt` is one), either
 `emitted` contains an explicit BLAKE3 collision, or every state at every site satisfies `KM.Inv`
 (and hence `Model.Sound (stateAt s).toK`) and `ArtifactsCertified (secOfHashFrom blake3 emitted)`.
 Proof idea: excluded middle on `NoHashCollision blake3 emitted`; in the collision-free branch,
-well-founded induction on `DagSite.lt_wf` calling `KM.inv_init` / `ArtifactsCertified.of_init` at
+well-founded induction on `hwf` calling `KM.inv_init` / `ArtifactsCertified.of_init` at
 `step = 0` and `dag_transition_preserves` at `step + 1`, then `sound_of_inv h.base`. -/
 theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
-    {stateAt : DagSite → KM}
+    {stateAt : DagSite → KM} (lt : DagSite → DagSite → Prop) (hwf : WellFounded lt)
+    (hrunLt : ∀ r s, lt ⟨r, s⟩ ⟨r, s + 1⟩)
     (hinit : ∀ r, ∃ isRoot, stateAt ⟨r, 0⟩ = KM.init isRoot)
-    (hstep : ∀ r s, DagTransition blake3 emitted stateAt ⟨r, s + 1⟩
+    (hstep : ∀ r s, DagTransition blake3 emitted lt stateAt ⟨r, s + 1⟩
       (stateAt ⟨r, s⟩) (stateAt ⟨r, s + 1⟩)) :
     (∃ s₁ ∈ emitted, ∃ s₂ ∈ emitted, s₁ ≠ s₂ ∧ blake3 s₁ = blake3 s₂) ∨
     (∀ site : DagSite,
@@ -754,7 +762,7 @@ theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List U
     have key : ∀ site, KM.Inv (stateAt site) ∧
         ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site) := by
       intro site
-      refine DagSite.lt_wf.induction (C := fun site => KM.Inv (stateAt site) ∧
+      refine hwf.induction (C := fun site => KM.Inv (stateAt site) ∧
         ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site)) site ?_
       intro site ih
       obtain ⟨r, st⟩ := site
@@ -765,7 +773,7 @@ theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List U
         exact ⟨KM.inv_init isRoot, ArtifactsCertified.of_init _ isRoot⟩
       | succ st =>
         exact dag_transition_preserves hnc (fun s hs => ih s hs)
-          (ih ⟨r, st⟩ (Or.inr ⟨rfl, Nat.lt_succ_self st⟩)) (hstep r st)
+          (ih ⟨r, st⟩ (hrunLt r st)) (hstep r st)
     intro site
     obtain ⟨h1, h2⟩ := key site
     exact ⟨h1, h2, KM.sound_of_inv h1⟩
