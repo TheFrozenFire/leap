@@ -1,5 +1,6 @@
 import Layered.Stateful.Module
 import LeapRefinement.Statement.Theorem
+import LeapRefinement.Statement.ConsistencyBridge
 
 /-!
 # Milestone 6d multi-process DAG simulation outline (`Layered.Stateful.DagSim`)
@@ -263,6 +264,11 @@ def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
     ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
       d₀ ∈ ds')
 
+/-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
+(`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
+def QuotEqName (es : List Model.Entry) : Prop :=
+  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
+
 /-- M6 answer specification extending `InspectAnswerHolds` / `QueryAnswerHolds`. -/
 def AnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
     (ds : List Model.Decl) (m : Meaning) (ev : EventM6) : Prop :=
@@ -456,22 +462,504 @@ theorem dag_trace_sim {ord : DagOrder} {b : BuildIdentity}
       (∀ (k i : Nat) (tr : TranscriptM6) (iid : InputId),
         F[k]? = some tr → i ≤ tr.length →
         Model.KM.Inv (kAt k i iid) ∧
+        QuotEqName (kAt k i iid).toK.entries ∧
         Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
         Model.Sound (kAt k i iid).toK) := by
   sorry
 
 /-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` (lex & rank instances) -/
 
+private theorem canonicalQuotTypeAt_fam_mem {qk : Model.QuotKind} {fam mkName eqName : Model.Name}
+    {ps : List Model.Name} (hne : qk ≠ .type) (hlen : ps.length = Model.quotArity qk) :
+    fam ∈ (Model.canonicalQuotTypeAt qk fam mkName eqName ps).mentions := by
+  cases qk with
+  | type => exact absurd rfl hne
+  | ctor =>
+    match ps, hlen with
+    | [u], _ => simp [Model.canonicalQuotTypeAt, Model.Term.mentions]
+  | lift =>
+    match ps, hlen with
+    | [u, v], _ => simp [Model.canonicalQuotTypeAt, Model.Term.mentions]
+  | ind =>
+    match ps, hlen with
+    | [u], _ => simp [Model.canonicalQuotTypeAt, Model.Term.mentions]
+
+private theorem decl_is_quot_type_of_row {before : List Model.Entry} {d : Model.Decl}
+    {rs : List Model.Row} {r : Model.Row} {fam eqName : Model.Name}
+    (hrows : Model.RowsOf before d rs) (hr : r ∈ rs)
+    (hk : r.kind = .quotient .type fam eqName) :
+    ∃ s, d = .quotient s .type := by
+  cases d with
+  | quotient s qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hr; simp only [List.mem_singleton] at hr; subst hr
+    simp only [Model.Kind.quotient.injEq] at hk
+    exact ⟨s, by rw [hk.1]⟩
+  | «inductive» np types =>
+    dsimp only [Model.RowsOf] at hrows
+    exact absurd hk (Model.BlockRows.not_quotient hrows r hr .type fam eqName)
+  | «axiom» s u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+  | definition s v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+  | «theorem» s v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+  | «opaque» s v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hr; simp at hr; subst hr; cases hk
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hr
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr
+    cases hk
+
+private theorem decl_is_ind_type_of_former {es : List Model.Entry}
+    (h : Model.Inv ⟨es, List.nil, false⟩)
+    {P : Model.Pred} (hP : P.rows = Model.logical es)
+    (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
+    {k : Nat} (hk_lt : k < es.length) {r : Model.Row}
+    (hrE : r ∈ (es[k]).rows) (hrL : r ∈ Model.logical es)
+    {np ni nst : Nat} {ctors all : List Model.Name} {rec refl : Bool} {res idx : Model.ULevel}
+    (hkind : r.kind = .former np ni ctors rec refl nst all res idx) :
+    ∃ ps types t, (es[k]).decl = .inductive ps types ∧ t ∈ types ∧ t.sig.name = r.name := by
+  have hrows := h.rows k _ (List.getElem?_eq_getElem hk_lt)
+  have hsafe_r : r.unsafeFlag = false ∧ r.partialFlag = false := by
+    have hf := (List.mem_filter.mp hrL).2
+    revert hf; cases r.unsafeFlag <;> cases r.partialFlag <;> simp
+  have hsafe_e : Decl.safe (es[k]).decl = true :=
+    Leap.Statement.entry_safe_of_safe_row hrows hrE hsafe_r
+  have hmem_d : (es[k]).decl ∈ es.map (·.decl) := List.mem_map_of_mem (List.getElem_mem hk_lt)
+  have hkindOK := hR.kinds _ hmem_d hsafe_e
+  generalize hd : (es[k]).decl = d at hrows hsafe_e hkindOK
+  cases d with
+  | «inductive» ps types =>
+    dsimp only [Model.RowsOf] at hrows
+    have hnonrec : ∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T := by
+      intro _ _ _ _ _ _ _ heq; rw [hkind] at heq; cases heq
+    obtain ⟨t, ht, hname⟩ := Model.BlockRows.nonRec_primary hrows r hrE hnonrec
+    rcases hname with hname | ⟨c, hc, hname⟩
+    · exact ⟨ps, types, t, rfl, ht, hname.symm⟩
+    · exfalso
+      obtain ⟨ι, η, hs, _, _, htypes, _⟩ := hkindOK
+      obtain ⟨ti, hti, rfl⟩ := List.getElem_of_mem ht
+      obtain ⟨_, _, _, hclen, hctors⟩ := htypes ⟨ti, hti⟩
+      obtain ⟨ci, hci, rfl⟩ := List.getElem_of_mem hc
+      have hcoord := (hctors ⟨ci, hci⟩).1
+      change P.ρ.coord (types[ti].ctors[ci]).sig.name = some (.ctor η _ _) at hcoord
+      rw [← hname] at hcoord
+      obtain ⟨_, _, _, hctor⟩ := P.denotes.ctorKind r (hP ▸ hrL) η _ _ hcoord
+      rw [hkind] at hctor; cases hctor
+  | «axiom» s u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+  | definition s v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+  | «theorem» s v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+  | «opaque» s v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+    · obtain ⟨_, _, _, _, hrs⟩ := hrows; rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+  | quotient s qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hrE; simp at hrE; subst hrE; cases hkind
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, hrs⟩ := hrows
+    rw [hrs] at hrE
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hrE
+    cases hkind
+
+private theorem owner_mem_of_nonInd_ref_m6 {es : List Model.Entry} {ds' : List Model.Decl}
+    (h : Model.Inv ⟨es, List.nil, false⟩) (hquotEq : QuotEqName es)
+    (hdep : DepClosedM6 (es.map (·.decl)) ds')
+    (hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl))
+    {P : Model.Pred} (hP : P.rows = Model.logical es)
+    (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
+    {j k : Nat} (hj : j < es.length) (hk : k < es.length)
+    (hds₀ : (es[j]).decl ∈ ds') (hsafe₀ : Decl.safe (es[j]).decl = true)
+    (hnotInd : ∀ np types, (es[j]).decl ≠ .inductive np types)
+    {x row : Model.Row} (hxE : x ∈ (es[j]).rows) (hrowE : row ∈ (es[k]).rows)
+    (hrowL : row ∈ Model.logical es) (hn : row.name ∈ x.refs) :
+    (es[k]).decl ∈ ds' := by
+  have hrows := h.rows j _ (List.getElem?_eq_getElem hj)
+  have hment : row.name ∈ (es[j]).decl.mentions → (es[k]).decl ∈ ds' :=
+    fun hm => Leap.Statement.owner_mem_of_mention h hdep.1 hsubm hds₀ hsafe₀ hk hrowE hm
+  have hkind_eq : ∀ qk fam eqName, x.kind = .quotient qk fam eqName → IsEqName eqName :=
+    fun qk fam eqName hqk => hquotEq _ (List.getElem_mem hj) x hxE qk fam eqName hqk
+  generalize hd : (es[j]).decl = d at hrows hsafe₀ hnotInd hds₀ hment
+  simp only [Model.Row.refs, List.mem_append] at hn
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hxE; simp only [List.mem_singleton] at hxE; subst hxE
+      exact hment (by simpa [Model.Decl.mentions, Model.Kind.refs] using hn)
+    · simp [Decl.safe] at hsafe₀
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hxE; simp only [List.mem_singleton] at hxE; subst hxE
+      exact hment (by simpa [Model.Decl.mentions, Model.Kind.refs] using hn)
+    · simp [Decl.safe] at hsafe₀
+    · simp [Decl.safe] at hsafe₀
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, hrs⟩ := hrows
+    rw [hrs] at hxE; simp only [List.mem_singleton] at hxE; subst hxE
+    simp only [Model.Kind.refs, List.not_mem_nil, or_false] at hn
+    exact hment (by simp [Model.Decl.mentions, hn])
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, hrs⟩ := hrows
+      rw [hrs] at hxE; simp only [List.mem_singleton] at hxE; subst hxE
+      simp only [Model.Kind.refs, List.not_mem_nil, or_false] at hn
+      exact hment (by simp [Model.Decl.mentions, hn])
+    · simp [Decl.safe] at hsafe₀
+  | quotient sig qk =>
+    obtain ⟨fam, mkName, eqName, hlen, _, _, _, hcanEq, _, htypeFam, hnonType, _, hsigTy, hrs⟩ := hrows
+    rw [hrs] at hxE; simp only [List.mem_singleton] at hxE; subst hxE
+    rcases hn with hty | href
+    · exact hment (by simpa [Model.Decl.mentions] using hty)
+    · simp only [Model.Kind.refs, List.mem_cons, List.not_mem_nil, or_false] at href
+      rcases href with hfam | heqName
+      · by_cases hqt : qk = .type
+        · have hfameq : fam = sig.name := htypeFam hqt
+          have heqkj : k = j := Leap.Statement.entry_eq_of_shared_name h hk hj
+            (List.mem_map_of_mem hrowE)
+            (List.mem_map.mpr ⟨_, by rw [hrs]; exact List.mem_singleton_self _, by simp [hfam, hfameq]⟩)
+          subst heqkj; rw [hd]; exact hds₀
+        · have hfamMem : fam ∈ sig.type.mentions := by
+            rw [hsigTy]; exact canonicalQuotTypeAt_fam_mem hqt hlen
+          exact hment (by simpa [Model.Decl.mentions, hfam] using hfamMem)
+      · have hexQT : ∃ s, Model.Decl.quotient s .type ∈ ds' := by
+          by_cases hqt : qk = .type
+          · subst hqt; exact ⟨sig, hds₀⟩
+          · obtain ⟨⟨rQ, hrQ, hrQn, hrQk⟩, _⟩ := hnonType hqt
+            obtain ⟨hrQa, _⟩ := List.mem_filter.mp hrQ
+            obtain ⟨EQ, hEQ, hrQE⟩ := List.mem_flatMap.mp hrQa
+            obtain ⟨kQ, hkQ, rfl⟩ := List.getElem_of_mem hEQ
+            have hkQ' : kQ < j ∧ kQ < es.length := by simp only [List.length_take] at hkQ; omega
+            rw [List.getElem_take] at hrQE
+            have hfamMem : fam ∈ sig.type.mentions := by
+              rw [hsigTy]; exact canonicalQuotTypeAt_fam_mem hqt hlen
+            have hdsQ : (es[kQ]).decl ∈ ds' :=
+              Leap.Statement.owner_mem_of_mention h hdep.1 hsubm (hd ▸ hds₀) (hd ▸ hsafe₀) hkQ'.2 hrQE
+                (by rw [hd, hrQn]; simpa [Model.Decl.mentions] using hfamMem)
+            obtain ⟨sQ, hsQ⟩ := decl_is_quot_type_of_row (h.rows kQ _ (List.getElem?_eq_getElem hkQ'.2)) hrQE hrQk
+            exact ⟨sQ, hsQ ▸ hdsQ⟩
+        obtain ⟨rEq, rRefl, hrEqL, _, hrEqName, _, ⟨rec_, refl_, res_, idx_, hrEqKind⟩, _, _, _, _⟩ := hcanEq
+        have hrEqAll : rEq ∈ Model.allRows es := by
+          obtain ⟨ha, _⟩ := List.mem_filter.mp hrEqL
+          obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp ha
+          exact List.mem_flatMap.mpr ⟨E', List.mem_of_mem_take hE', hx'⟩
+        have hrowAll : row ∈ Model.allRows es :=
+          List.mem_flatMap.mpr ⟨_, List.getElem_mem hk, hrowE⟩
+        have hrowEq : rEq = row :=
+          List.inj_on_of_nodup_map (Leap.Statement.allRows_names_nodup h) hrEqAll hrowAll
+            (hrEqName.trans heqName.symm)
+        subst hrowEq
+        obtain ⟨ps, types, t, hind_k, ht_mem, ht_name⟩ :=
+          decl_is_ind_type_of_former h hP hR hk hrowE hrowL hrEqKind
+        have hisEq : IsEqName t.sig.name := by
+          rw [ht_name, hrEqName]
+          exact hkind_eq qk fam eqName rfl
+        exact hdep.2 hexQT (es[k]).decl (List.mem_map_of_mem (List.getElem_mem hk))
+          ⟨ps, types, t, hind_k, ht_mem, hisEq⟩
+  | «inductive» np types => exact absurd rfl (hnotInd np types)
+  | mutualDefs defs sf => simp [Decl.safe] at hsafe₀
+
+private theorem coneStep_closed_in_safe_m6 {es esSafe : List Model.Entry} {ds' : List Model.Decl}
+    (h : Model.Inv ⟨es, List.nil, false⟩) (hquotEq : QuotEqName es)
+    (hdep : DepClosedM6 (es.map (·.decl)) ds') (hsub : ds'.Sublist (es.map (·.decl)))
+    {P : Model.Pred} (hP : P.rows = Model.logical es)
+    (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
+    (idx : Fin esSafe.length → Fin es.length) (hmono : StrictMono idx)
+    (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
+    (hmap : esSafe.map (·.decl) = ds'.filter Decl.safe)
+    (r : Fin esSafe.length)
+    (hprev : ∀ r₀ : Fin esSafe.length, r₀ < r →
+      let e₀ := esSafe[r₀]
+      ∀ row ∈ Model.cone e₀.spelled (es.take (idx r₀).val) e₀.decl e₀.rows,
+        row ∈ Model.logical (esSafe.take r₀.val))
+    {cur : List Model.Name}
+    (hcur : ∀ row ∈ Model.logical (es.take (idx r).val),
+      row.name ∈ cur → row ∈ Model.logical (esSafe.take r.val)) :
+    ∀ row ∈ Model.logical (es.take (idx r).val),
+      row.name ∈ Model.coneStep (es.take (idx r).val) (Model.logical (es.take (idx r).val)) cur →
+      row ∈ Model.logical (esSafe.take r.val) := by
+  intro row hrow hstep
+  have hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl) := fun d hd => hsub.subset hd
+  obtain ⟨hra, hrs⟩ := List.mem_filter.mp hrow
+  obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
+  have hk' : k < (idx r).val ∧ k < es.length := by simp only [List.length_take] at hk; omega
+  rw [List.getElem_take] at hrowE
+  have hrsafe : row.unsafeFlag = false ∧ row.partialFlag = false := by
+    revert hrs; cases row.unsafeFlag <;> cases row.partialFlag <;> simp
+  have hrowL : row ∈ Model.logical es :=
+    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.getElem_mem hk'.2, hrowE⟩, hrs⟩
+  have finish : (es[k]).decl ∈ ds' → row ∈ Model.logical (esSafe.take r.val) :=
+    Leap.Statement.mem_logical_safe_of_owner h idx hmono heq hmap hk'.2 hk'.1 hrowE hrsafe
+  simp only [Model.coneStep, List.mem_append, List.mem_flatMap] at hstep
+  rcases hstep with hc | ⟨x, hx, hxn⟩
+  · exact hcur row hrow hc
+  split at hxn
+  swap
+  · cases hxn
+  rename_i hxc
+  have hxS := hcur x hx (List.contains_iff_mem.mp hxc)
+  obtain ⟨hxa, _⟩ := List.mem_filter.mp hxS
+  obtain ⟨E₀, hE₀, hxE₀⟩ := List.mem_flatMap.mp hxa
+  obtain ⟨r₀, hr₀, rfl⟩ := List.getElem_of_mem hE₀
+  have hr₀' : r₀ < r.val ∧ r₀ < esSafe.length := by simp only [List.length_take] at hr₀; omega
+  rw [List.getElem_take] at hxE₀
+  let R₀ : Fin esSafe.length := ⟨r₀, hr₀'.2⟩
+  have hR₀ : R₀ < r := hr₀'.1
+  have he₀ : esSafe[r₀] = es[(idx R₀).val] := heq R₀
+  have hi₀ : (idx R₀).val < es.length := (idx R₀).isLt
+  have hxE : x ∈ (es[(idx R₀).val]).rows := he₀ ▸ hxE₀
+  have hdecl₀ : (es[(idx R₀).val]).decl ∈ ds'.filter Decl.safe := by
+    rw [← hmap, ← he₀]; exact List.mem_map_of_mem (List.getElem_mem _)
+  have hds₀ := (List.mem_filter.mp hdecl₀).1
+  have hsafe₀ := (List.mem_filter.mp hdecl₀).2
+  have hown_of_shared : row.name ∈ (es[(idx R₀).val]).rows.map (·.name) → (es[k]).decl ∈ ds' := by
+    intro hsh
+    have := Leap.Statement.entry_eq_of_shared_name h hk'.2 hi₀ (List.mem_map_of_mem hrowE) hsh
+    subst this; exact hds₀
+  rcases List.mem_append.mp hxn with hn | hn
+  · by_cases hind : ∃ np types, (es[(idx R₀).val]).decl = .inductive np types
+    · obtain ⟨np, types, hd⟩ := hind
+      rcases Leap.Statement.blockRows_refs_closed (b := ⟨np, types⟩) h (List.getElem?_eq_getElem hi₀) hd hsafe₀
+          x hxE row.name hn with h1 | h2 | h3 | ⟨row', hrow', hrn'⟩
+      · exact finish (hown_of_shared h1)
+      · exact finish (Leap.Statement.owner_mem_of_mention h hdep.1 hsubm hds₀ hsafe₀ hk'.2 hrowE h2)
+      · exact finish (Leap.Statement.owner_mem_of_spelled h hdep.1 hk'.2 hrowE
+          (h.spelled _ _ (List.getElem?_eq_getElem hi₀) h3))
+      · have hcone := hprev R₀ hR₀ row' (by rw [heq R₀]; exact Leap.Statement.cone_nil_subset row' hrow')
+        have hrow'a : row' ∈ Model.allRows es := by
+          have := (Model.cone_sublist _ _ _ _).subset hrow'
+          obtain ⟨hh, -⟩ := List.mem_filter.mp this
+          obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp hh
+          exact List.mem_flatMap.mpr ⟨E', List.mem_of_mem_take hE', hx'⟩
+        have hrowa : row ∈ Model.allRows es := List.mem_flatMap.mpr ⟨_, List.getElem_mem hk'.2, hrowE⟩
+        have := List.inj_on_of_nodup_map (Leap.Statement.allRows_names_nodup h) hrow'a hrowa hrn'
+        subst this
+        obtain ⟨hh, hsafe'⟩ := List.mem_filter.mp hcone
+        obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp hh
+        exact List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨E', List.take_subset_take_left _ (by omega) hE', hx'⟩, hsafe'⟩
+    · have hnot : ∀ np types, (es[(idx R₀).val]).decl ≠ .inductive np types :=
+        fun np types hd => hind ⟨np, types, hd⟩
+      exact finish (owner_mem_of_nonInd_ref_m6 h hquotEq hdep hsubm hP hR hi₀ hk'.2 hds₀ hsafe₀ hnot hxE hrowE hrowL hn)
+  · simp only [Model.indBlockSiblings, List.mem_flatMap] at hn
+    obtain ⟨E', hE', hnE'⟩ := hn
+    obtain ⟨p, hp, rfl⟩ := List.getElem_of_mem hE'
+    have hp' : p < es.length := by simp only [List.length_take] at hp; omega
+    rw [List.getElem_take] at hnE'
+    split at hnE'
+    · split at hnE'
+      · rename_i hany
+        obtain ⟨y, hy, hyn⟩ := List.any_eq_true.mp hany
+        have hpx : p = (idx R₀).val := Leap.Statement.entry_eq_of_shared_name h hp' hi₀
+          (List.mem_map.mpr ⟨y, hy, beq_iff_eq.mp hyn⟩) (List.mem_map_of_mem hxE)
+        subst hpx
+        exact finish (hown_of_shared hnE')
+      · cases hnE'
+    · cases hnE'
+
+private theorem depClosedSublist_of_depClosed_m6 {es : List Model.Entry}
+    (h : Model.Inv ⟨es, List.nil, false⟩) (hquotEq : QuotEqName es)
+    {P : Model.Pred} (hP : P.rows = Model.logical es)
+    (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
+    {ds' : List Model.Decl} (hsub : ds'.Sublist (es.map (·.decl)))
+    (hdep : DepClosedM6 (es.map (·.decl)) ds') :
+    ∃ (esSafe : List Model.Entry),
+      Nonempty (Model.DepClosedSublist es esSafe) ∧
+      esSafe.map (·.decl) = ds'.filter Decl.safe ∧
+      ((∀ e ∈ es, e.checked = true) → ∀ e' ∈ esSafe, e'.checked = true) := by
+  have hsub0 := hsub
+  obtain ⟨es', hsub', rfl⟩ := List.sublist_map_iff.mp hsub
+  have hsubm : ∀ d ∈ es'.map (·.decl), d ∈ es.map (·.decl) := fun d hd => hsub0.subset hd
+  let esSafe := es'.filter (fun e => Decl.safe e.decl)
+  have hsubS : esSafe.Sublist es := (List.filter_sublist).trans hsub'
+  obtain ⟨f, hf⟩ := List.sublist_iff_exists_fin_orderEmbedding_get_eq.mp hsubS
+  have heq : ∀ r : Fin esSafe.length, esSafe[r] = es[f r] := fun r => by simpa using hf r
+  have hmap : esSafe.map (·.decl) = (es'.map (·.decl)).filter Decl.safe := by
+    simp [esSafe, List.filter_map, Function.comp_def]
+  have hmono : StrictMono f := f.strictMono
+  have main : ∀ n (hn : n < esSafe.length), ∀ row ∈ Model.cone (esSafe[n]).spelled
+      (es.take (f ⟨n, hn⟩).val) (esSafe[n]).decl (esSafe[n]).rows,
+      row ∈ Model.logical (esSafe.take n) := by
+    intro n
+    induction n using Nat.strong_induction_on with
+    | _ n ih =>
+      intro hn
+      let r : Fin esSafe.length := ⟨n, hn⟩
+      let e := esSafe[n]
+      let before := es.take (f r).val
+      have hprev : ∀ r₀ : Fin esSafe.length, r₀ < r →
+          let e₀ := esSafe[r₀]
+          ∀ row ∈ Model.cone e₀.spelled (es.take (f r₀).val) e₀.decl e₀.rows,
+            row ∈ Model.logical (esSafe.take r₀.val) :=
+        fun r₀ hr₀ => ih r₀.val hr₀ r₀.isLt
+      have iter : ∀ m (cur : List Model.Name), (∀ row ∈ Model.logical before, row.name ∈ cur →
+          row ∈ Model.logical (esSafe.take n)) → ∀ row ∈ Model.logical before,
+          row.name ∈ Model.coneIter before (Model.logical before) m cur → row ∈ Model.logical (esSafe.take n) := by
+        intro m
+        induction m with
+        | zero => intro cur hcur; exact hcur
+        | succ m ihm =>
+          intro cur hcur
+          exact ihm _ (coneStep_closed_in_safe_m6 h hquotEq hdep hsub0 hP hR f hmono heq hmap r hprev hcur)
+      have he : e = es[(f r).val] := heq r
+      have hfi : (f r).val < es.length := (f r).isLt
+      have hdeclE : e.decl ∈ (es'.map (·.decl)).filter Decl.safe := by
+        rw [← hmap]; exact List.mem_map_of_mem (List.getElem_mem hn)
+      have hds : e.decl ∈ es'.map (·.decl) := (List.mem_filter.mp hdeclE).1
+      have hsafeE : Decl.safe e.decl = true := (List.mem_filter.mp hdeclE).2
+      have ownerOK : ∀ row ∈ Model.logical before,
+          (∀ k (hk : k < es.length), row ∈ (es[k]).rows → k < (f r).val → (es[k]).decl ∈ es'.map (·.decl)) →
+          row ∈ Model.logical (esSafe.take n) := by
+        intro row hrow hown
+        obtain ⟨hra, hrs⟩ := List.mem_filter.mp hrow
+        obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
+        obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
+        have hk' : k < (f r).val ∧ k < es.length := by simp only [before, List.length_take] at hk; omega
+        rw [List.getElem_take] at hrowE
+        have hrsafe : row.unsafeFlag = false ∧ row.partialFlag = false := by
+          revert hrs; cases row.unsafeFlag <;> cases row.partialFlag <;> simp
+        exact Leap.Statement.mem_logical_safe_of_owner h f hmono heq hmap hk'.2 hk'.1 hrowE hrsafe
+          (hown k hk'.2 hrowE hk'.1)
+      have seed0 : ∀ row ∈ Model.logical before, row.name ∈ e.decl.mentions ++ e.spelled →
+          row ∈ Model.logical (esSafe.take n) := by
+        intro row hrow hn'
+        refine ownerOK row hrow fun k hk hrowE _ => ?_
+        rcases List.mem_append.mp hn' with h1 | h2
+        · exact Leap.Statement.owner_mem_of_mention h hdep.1 hsubm hds hsafeE hk hrowE h1
+        · exact Leap.Statement.owner_mem_of_spelled h hdep.1 hk hrowE
+            (h.spelled _ _ (List.getElem?_eq_getElem hfi) (by rw [← he]; exact h2))
+      have hcone0 : ∀ row' ∈ Model.cone e.spelled before e.decl List.nil,
+          row' ∈ Model.logical (esSafe.take n) := by
+        intro row' h'
+        obtain ⟨hL, hC⟩ := Model.mem_cone_iff.mp h'
+        rw [← Model.coneIter_eq] at hC
+        exact iter _ _ (fun row hrow hn' => seed0 row hrow (by simpa using hn')) row' hL hC
+      have seed : ∀ row ∈ Model.logical before,
+          row.name ∈ e.decl.mentions ++ e.spelled ++ e.rows.flatMap Model.Row.refs →
+          row ∈ Model.logical (esSafe.take n) := by
+        intro row hrow hn'
+        rcases List.mem_append.mp hn' with h1 | h2
+        · exact seed0 row hrow h1
+        obtain ⟨x, hx, hxn⟩ := List.mem_flatMap.mp h2
+        have hxE : x ∈ (es[(f r).val]).rows := he ▸ hx
+        have hdE : Decl.safe (es[(f r).val]).decl = true := he ▸ hsafeE
+        by_cases hind : ∃ np types, (es[(f r).val]).decl = .inductive np types
+        · obtain ⟨np, types, hd⟩ := hind
+          rcases Leap.Statement.blockRows_refs_closed (b := ⟨np, types⟩) h (List.getElem?_eq_getElem hfi) hd hdE
+              x hxE row.name hxn with h1 | h2 | h3 | ⟨row', hrow', hrn'⟩
+          · exfalso
+            obtain ⟨hra, -⟩ := List.mem_filter.mp hrow
+            obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
+            obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
+            have hk' : k < (f r).val ∧ k < es.length := by simp only [before, List.length_take] at hk; omega
+            rw [List.getElem_take] at hrowE
+            have := Leap.Statement.entry_eq_of_shared_name h hk'.2 hfi (List.mem_map_of_mem hrowE) h1
+            omega
+          · exact seed0 row hrow (List.mem_append_left _ (by rw [he]; exact h2))
+          · exact seed0 row hrow (List.mem_append_right _ (by rw [he]; exact h3))
+          · have h0 := hcone0 row' (by rw [he]; exact hrow')
+            have hrow'a : row' ∈ Model.allRows es := by
+              have := (Model.cone_sublist _ _ _ _).subset hrow'
+              obtain ⟨hh, -⟩ := List.mem_filter.mp this
+              obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp hh
+              exact List.mem_flatMap.mpr ⟨E', List.mem_of_mem_take hE', hx'⟩
+            have hrowa : row ∈ Model.allRows es := by
+              obtain ⟨hh, -⟩ := List.mem_filter.mp hrow
+              obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp hh
+              exact List.mem_flatMap.mpr ⟨E', List.mem_of_mem_take hE', hx'⟩
+            have := List.inj_on_of_nodup_map (Leap.Statement.allRows_names_nodup h) hrow'a hrowa hrn'
+            subst this
+            exact h0
+        · have hnot : ∀ np types, (es[(f r).val]).decl ≠ .inductive np types :=
+            fun np types hd => hind ⟨np, types, hd⟩
+          have hrowL : row ∈ Model.logical es := by
+            obtain ⟨hh, hrs⟩ := List.mem_filter.mp hrow
+            obtain ⟨E', hE', hx'⟩ := List.mem_flatMap.mp hh
+            exact List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨E', List.mem_of_mem_take hE', hx'⟩, hrs⟩
+          refine ownerOK row hrow fun k hk hrowE _ => ?_
+          exact owner_mem_of_nonInd_ref_m6 h hquotEq hdep hsubm hP hR hfi hk (he ▸ hds) hdE hnot hxE hrowE hrowL hxn
+      intro row hrow
+      obtain ⟨hL, hC⟩ := Model.mem_cone_iff.mp hrow
+      rw [← Model.coneIter_eq] at hC
+      exact iter _ _ seed row hL hC
+  refine ⟨esSafe, ⟨⟨f, hmono, heq, fun r => main r.val r.isLt⟩⟩, hmap,
+    fun hck e he => hck e (hsubS.subset he)⟩
+
 /-- Clause 4 lifted to `DepClosedM6`: any `DepClosedM6` sublist `ds'` of `acceptedDagP` with
 `StandardAxioms ds'` admits a consistent well-formed `Metalean.Env` realizing `ds'`. -/
 theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
+    (hquotEq : QuotEqName (Model.checkedPrefix k.toK.entries))
     {ds' : List Model.Decl}
     (hsub : ds'.Sublist ((Model.checkedPrefix k.toK.entries).map (·.decl)))
     (hdep : DepClosedM6 ((Model.checkedPrefix k.toK.entries).map (·.decl)) ds')
     (hstd : StandardAxioms ds') :
     ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
       Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E' := by
-  sorry
+  let es := Model.checkedPrefix k.toK.entries
+  have hinv_full : Model.Inv ⟨k.toK.entries, List.nil, false⟩ :=
+    ⟨hinv.base.rows, hinv.base.checks, hinv.base.spelled, hinv.base.refsInCone,
+      ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+  have htake : es = k.toK.entries.take es.length := by
+    have hpre : es <+: k.toK.entries := List.takeWhile_prefix _
+    obtain ⟨t, ht⟩ := hpre
+    rw [← ht, List.take_left]
+  have h : Model.Inv ⟨es, List.nil, false⟩ := by
+    rw [htake]; exact Leap.Statement.inv_take hinv_full es.length
+  have hck : ∀ e ∈ es, e.checked = true :=
+    fun e he => Leap.Statement.pred_of_mem_takeWhile he
+  have hsubAll : Model.DepClosedSublist es es :=
+    { idx := id
+      strictMono := strictMono_id
+      entryEq := fun _ => rfl
+      coneIn := fun _ _ hr => (Model.cone_sublist _ _ _ _).subset hr }
+  obtain ⟨P_all, hP_all, hR_all⟩ := Leap.Statement.realizes_fold_depClosedSublist h hsubAll hck
+  obtain ⟨esSafe, ⟨hsub'⟩, hmap, hck'⟩ := depClosedSublist_of_depClosed_m6 h hquotEq hP_all hR_all hsub hdep
+  obtain ⟨P, hP, hR⟩ := Leap.Statement.realizes_fold_depClosedSublist h hsub' (hck' hck)
+  have hinv' := Model.inv_of_depClosedSublist h hsub'
+  refine ⟨P.ζ, P.E, Roles.ofModel P.ρ, P.wf, ?_, ?_⟩
+  · rw [hmap] at hR
+    refine Realizes.of_filter_safe hR fun d hd hflag s hs => ?_
+    cases hc : P.ρ.coord s.name with
+    | none => exact hc
+    | some rc =>
+      have hmem := (P.denotes.dom s.name).mp ⟨rc, hc⟩
+      rw [hP] at hmem
+      obtain ⟨r, hr, hrn⟩ := List.mem_map.mp hmem
+      obtain ⟨hra, hrs⟩ := List.mem_filter.mp hr
+      obtain ⟨E, hE, hrE⟩ := List.mem_flatMap.mp hra
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hE
+      have hrE' : r ∈ (es[(hsub'.idx ⟨j, hj⟩).val]).rows := by
+        have h0 : esSafe[j] = es[(hsub'.idx ⟨j, hj⟩).val] := hsub'.entryEq ⟨j, hj⟩
+        rw [← h0]; exact hrE
+      have hr' : r ∈ Model.logical es :=
+        List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.getElem_mem _, hrE'⟩, hrs⟩
+      exact absurd hrn (Leap.Statement.flagged_disjoint_logical h (hsub.subset hd) hflag s hs r hr')
+  · have hcp : Model.checkedPrefix esSafe = esSafe := by
+      unfold Model.checkedPrefix
+      exact Leap.Statement.takeWhile_eq_self_of_all fun e he => hck' hck e he
+    have hstd' : Model.StandardAxioms P := by
+      refine Leap.Statement.standardAxioms_to_pred hinv' hP fun s hs => hstd s ?_
+      rw [hmap] at hs
+      exact (List.mem_filter.mp hs).1
+    exact Model.K_consistent hinv' P (by rw [hcp]; exact hP) hstd'
 
 /-- Conclusion of the unconditional multi-process DAG soundness theorem parameterized by
 `ord : DagOrder` (`stateful-layer-m6.md` §4.1). -/
