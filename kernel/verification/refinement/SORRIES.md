@@ -483,10 +483,13 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/HostBridge.lean` | `rowReadsT_to_rowReadsAsC` | M4 | shared host bridge | M |
 | `layered/Layered/Stateful/HostBridge.lean` | `constCheckEv_of_derives` | M4 | port of `Check.WorkerJobSound` (`DeclDerivesCert.metalean_sound`) | M |
 | `layered/Layered/Stateful/HostBridge.lean` | `Model.Term.{avoids,piBodyAt,piDomainAt}_rename`, `nodesAvoids_iff`, `piBodyAt_tree`, `tree_piBodyAt`, `piDomainAt_tree`, `tree_piDomainAt`, `rawUses_iff`, `rawSupport_iff`, `supportConv_iff`, `physLevelTree_rawUnivEval`, `lvlDenotes_of_model`, `predBindingTable_ref`, `writtenCtorTele_of_tree` | M4 | none (row-clause bridges for `rowReadsT_to_rowReadsAsC`) | M |
-| `layered/Layered/Sim/RepModel.lean` | `RepMarksModel.of_flushed`, `RepMarksModel.rollback_marks` | M2 | none (`List.take` lemma names) | S |
-| `layered/Layered/Check/WorldMeta.lean` | `view_packed_cell`, `world_packed{ShortBoundZero,Mask,ShortBoundLe,HasFreeFalse,HasFreeTrue,Polymorphic}`, `world_viewMask` | M2 | none (`TermStoreOK.cells`, `CellMetaOK`) | M |
-| `layered/Layered/Check/KnownResolutions.lean` | `refresh_context_progress` | M2 | none | S |
-| `layered/Layered/Check/PooledVerdicts.lean` | `query_loop_entry_verdicts` | M3 | none (query front guards) | S |
+| `layered/Layered/Check/Bind.lean` | `RangeVarsOK.mono`, `VarOK.mono`, `bind_loop0_ok`, `bind_loop1_ok`, `checker_bind_ok`, `consecutive_loop_ok`, `free_index_lt` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/EngineWorld.lean` | `engineWorld_packed`, `engineWorld_universeArgs` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/Instantiate.lean` | `CacheInst.mono`, `InstGrow.refl`, `InstOK.level_grow`, `_root_.Layered.Terms.StoreOK.mono_levels`, `abstract_free_scope`, `abstract_range_go_scope`, `arenaLen_le_of_extends`, `inst_go_ok`, `instantiate_levels_identity`, `instantiate_levels_ok` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/Local.lean` | `checker_free_ok`, `checker_local_ok` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/NativeVerdicts.lean` | `NativeMatch.of_equal_cells`, `authorization_cells`, `authorized_verdicts`, `cells_of_values`, `record_frame_verdicts`, `record_verdicts`, `returned_of_le`, `verifier_receipts` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/TermsPrivExt.lean` | `ArenaGrowth.cells`, `LevelSteps.arena_growth`, `TermArenaGrowth.refl`, `TermArenaGrowth.trans`, `TermsPrivExt.levelsExt`, `TermsPrivExt.nodesExt`, `TermsPrivExt.of_base`, `TermsPrivExt.trans`, `abstract_range_go_growth`, `close_atom_growth`, `instantiate_go_growth`, `rawTermDenotes_lt`, `storage_free_variable_growth`, `storage_intern_growth`, `storage_node_growth`, `subst_level_growth`, `subst_levels_loop_growth`, `term_level_arena_growth`, `term_node_arena_growth`, `terms_abstract_free_growth`, `terms_abstract_free_priv_ext`, `terms_abstract_range_priv_ext`, `terms_app_priv_ext`, `terms_apps_loop_priv_ext`, `terms_instantiate_levels_growth`, `terms_level_priv_ext`, `terms_node_growth`, `terms_node_priv_ext` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Sim/RepModel.lean` | `RepMarksModel.of_flushed`, `RepMarksModel.rollback_marks` | M2 | none (proof port to the packed store) | M |
 
 ## Wave 2a Handover (`repin-c34cd01426`, pausing before M2 proofs close)
 
