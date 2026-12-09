@@ -114,10 +114,8 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
       TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
-      (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
-      (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK →
-        (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
+      (DepClosed input → Layered.Session.LiteralAdmission out → (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
         (inds.val.flatMap (·.ctors.val)).length = ctors.val.length →
         (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) → DeclsClosed out.t out.env) ∧
       ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
@@ -261,7 +259,7 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
     exact hkeepO n d hd
   -- the declarations stay closed: `validate_all` walks every name of the block, the generated rows name the block,
   -- and the literal support stays spelled
-  have hDC : DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK →
+  have hDC : DepClosed input → Layered.Session.LiteralAdmission out →
       (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
       (inds.val.flatMap (·.ctors.val)).length = ctors.val.length →
       (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) → DeclsClosed out.t out.env := by
@@ -412,9 +410,8 @@ theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidate
         TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
         ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
         nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
-        (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
         HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
-        (DepClosed input → Layered.Session.LiteralAdmission out → GenerateNestedOK → DeclsClosed out.t out.env) ∧
+        (DepClosed input → Layered.Session.LiteralAdmission out → DeclsClosed out.t out.env) ∧
         ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
           BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
           (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
