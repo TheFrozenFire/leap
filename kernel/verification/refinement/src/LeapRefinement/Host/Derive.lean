@@ -34,7 +34,8 @@ elab "body_impl% " "for " src:term:max : term => do
 
 private def implementationType (type : Expr) : Option Name := do
   let head ← type.getAppFn.constName?
-  if head == ``Implementation || head.toString == "Leap.Host.Occurrence.BodyImplementation" then some head
+  if head == ``Implementation || head.toString == "Leap.Host.Occurrence.BodyImplementation" ||
+      head.toString == "Leap.Host.Occurrence.MBodyImpl" then some head
   else none
 
 private partial def deriveBody (rules : Array (Name × Expr)) (goal : MVarId) : TacticM Unit :=
