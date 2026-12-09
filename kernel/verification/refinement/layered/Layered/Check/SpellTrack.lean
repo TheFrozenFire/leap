@@ -6,7 +6,7 @@ import Layered.Check.InternName
 /-!
 # The spelling cache across row writes
 
-`SpellTrack` follows the rows with spelling names written since a capture: every spelling text keeps its name, and the row of every other spelling slot is present exactly when it was. A captured (non-live) context resolves without reading the environment, so it still resolves every spelling as the input does (`SpellTrack.cached`).
+`SpellTrack` follows an environment since a capture through writes of rows whose names are not spellings: every spelling text keeps its name, and the row of every spelling slot is present exactly when it was; a write of a spelling row refreshes the context instead. A captured (non-live) context resolves without reading the environment, so it still resolves every spelling as the input does (`SpellTrack.cached`).
 -/
 
 set_option autoImplicit false
@@ -35,50 +35,41 @@ theorem spelling_idle_rows {inp : parse.Input} {rows : U32 → Option env.Decl} 
     parse.views.Input.spelling inp text = Result.ok (o.bind fun n => if (rows n).isSome then some n else none) := by
   sorry
 
-theorem nodup_u32_length {N : List U32} (h : N.Nodup) : N.length ≤ 2 ^ 32 := by
-  have hm : (N.map (·.val)).Nodup := h.map (fun a b hab => UScalar.eq_of_val_eq hab)
-  have hs : N.map (·.val) ⊆ List.range (2 ^ 32) := fun x hx => by
-    obtain ⟨a, -, rfl⟩ := List.mem_map.mp hx
-    exact List.mem_range.mpr (by have := a.hBounds; simpa using this)
-  simpa using (List.subperm_of_subset hm hs).length_le
-
-/-- Since a capture at `e0` with rows `rows0`, the environment `e` with rows `rows` wrote the rows `N` with
-spelling names: the spelling texts name the same slots, and the row of every other spelling slot is present
-exactly when it was. -/
-structure SpellTrack (e0 e : env.Environment) (rows0 rows : U32 → Option env.Decl) (N : List U32) : Prop where
-  nodup : N.Nodup
-  present : ∀ n ∈ N, (rows n).isSome
+/-- Since a capture at `e0` with rows `rows0`, the environment `e` with rows `rows` keeps every spelling: the
+spelling texts name the same slots, and the row of every spelling slot is present exactly when it was. -/
+structure SpellTrack (e0 e : env.Environment) (rows0 rows : U32 → Option env.Decl) : Prop where
   names : ∀ text, SpellingText text → nameGet e text = nameGet e0 text
-  rows : ∀ text n, SpellingText text → nameGet e0 text = Result.ok (some n) → n ∉ N →
+  rows : ∀ text n, SpellingText text → nameGet e0 text = Result.ok (some n) →
     (rows n).isSome = (rows0 n).isSome
 
-theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows ([] : List _) := by
-  sorry
+theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows :=
+  ⟨fun _ _ => rfl, fun _ _ _ _ => rfl⟩
 
-/-- Writing a row keeps the track, adding the row when its name has a spelling. -/
-theorem SpellTrack.insert {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl} {N : List U32}
-    {d : env.Decl} (T : SpellTrack e0 e rows0 rows N) (hr : EnvRows e rows) (hnt : NameTablesOK e)
+/-- Writing a row whose name is not a spelling keeps the track. -/
+theorem SpellTrack.insert {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl}
+    {d : env.Decl} (T : SpellTrack e0 e rows0 rows) (hr : EnvRows e rows) (hnt : NameTablesOK e)
+    (hns : synthetic.is_spelling e d.name = Result.ok false)
     (hi : env.Environment.insert e d = Result.ok (.Ok (), e')) :
-    ∃ N', SpellTrack e0 e' rows0 (Function.update rows d.name (some d)) N' := by
+    SpellTrack e0 e' rows0 (Function.update rows d.name (some d)) := by
   sorry
 
 /-- A step that writes no row and keeps the spelling texts' slots keeps the track. -/
-theorem SpellTrack.keep {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl} {N : List U32}
-    (T : SpellTrack e0 e rows0 rows N)
+theorem SpellTrack.keep {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl}
+    (T : SpellTrack e0 e rows0 rows)
     (hnames : ∀ text, SpellingText text → nameGet e' text = nameGet e text) :
-    SpellTrack e0 e' rows0 rows N :=
-  ⟨T.nodup, T.present, fun text h => (hnames text h).trans (T.names text h), T.rows⟩
+    SpellTrack e0 e' rows0 rows :=
+  ⟨fun text h => (hnames text h).trans (T.names text h), T.rows⟩
 
 /-- A step that keeps which rows are present keeps the track. -/
-theorem SpellTrack.rowsPresent {e0 e : env.Environment} {rows0 rows rows' : U32 → Option env.Decl} {N : List U32}
-    (T : SpellTrack e0 e rows0 rows N) (hp : ∀ n, (rows' n).isSome = (rows n).isSome) :
-    SpellTrack e0 e rows0 rows' N := by
-  sorry
+theorem SpellTrack.rowsPresent {e0 e : env.Environment} {rows0 rows rows' : U32 → Option env.Decl}
+    (T : SpellTrack e0 e rows0 rows) (hp : ∀ n, (rows' n).isSome = (rows n).isSome) :
+    SpellTrack e0 e rows0 rows' :=
+  ⟨T.names, fun text n h hn => (hp n).trans (T.rows text n h hn)⟩
 
-/-- At an input whose context, views, source and generations are those of a fresh capture, a tracked
-environment keeps the cache clean. -/
-theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option env.Decl} {N : List U32}
-    (T : SpellTrack cap.env inp.env rows0 rows N) (hr0 : EnvRows cap.env rows0) (hr : EnvRows inp.env rows)
+/-- At an input whose context, views and generations are those of a fresh capture, a tracked environment keeps the
+cache clean. -/
+theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option env.Decl}
+    (T : SpellTrack cap.env inp.env rows0 rows) (hr0 : EnvRows cap.env rows0) (hr : EnvRows inp.env rows)
     (cache : CachedContextOK cap) (unpacked : cap.env.name_map.flat = none)
     (hctx : inp.context = cap.context) (hv : inp.views = cap.views) (hgen : inp.generations = cap.generations) :
     CachedContextOK inp := by
@@ -90,7 +81,7 @@ structure CacheTrack (cap inp : parse.Input) : Prop where
   cache : CachedContextOK cap
   route : SpellingRouteTotal cap
   unpacked : cap.env.name_map.flat = none
-  track : ∃ rows0 rows N, EnvRows cap.env rows0 ∧ EnvRows inp.env rows ∧ SpellTrack cap.env inp.env rows0 rows N
+  track : ∃ rows0 rows, EnvRows cap.env rows0 ∧ EnvRows inp.env rows ∧ SpellTrack cap.env inp.env rows0 rows
   tables : NameTablesOK inp.env
   flat : inp.env.name_map.flat = none
   context : inp.context = cap.context
@@ -98,7 +89,7 @@ structure CacheTrack (cap inp : parse.Input) : Prop where
   generations : inp.generations = cap.generations
 
 theorem CacheTrack.cached {cap inp : parse.Input} (T : CacheTrack cap inp) : CachedContextOK inp := by
-  obtain ⟨rows0, rows, N, hr0, hr, S⟩ := T.track
+  obtain ⟨rows0, rows, hr0, hr, S⟩ := T.track
   exact S.cached hr0 hr T.cache T.unpacked T.context T.views T.generations
 
 /-- A fresh capture starts a track at itself. -/
@@ -106,7 +97,7 @@ theorem CacheTrack.start {inp : parse.Input} {rows : U32 → Option env.Decl} (c
     (route : SpellingRouteTotal inp)
     (unpacked : inp.env.name_map.flat = none) (hr : EnvRows inp.env rows) (hnt : NameTablesOK inp.env) :
     CacheTrack inp inp :=
-  ⟨cache, route, unpacked, ⟨rows, rows, [], hr, hr, SpellTrack.refl _ _⟩, hnt, unpacked, rfl, rfl, rfl⟩
+  ⟨cache, route, unpacked, ⟨rows, rows, hr, hr, SpellTrack.refl _ _⟩, hnt, unpacked, rfl, rfl, rfl⟩
 
 /-- Refreshing the context of a tracked input starts a track at its output. -/
 theorem CacheTrack.refresh {cap inp out : parse.Input} {force : Bool} (T : CacheTrack cap inp)
@@ -120,17 +111,19 @@ theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (
     CacheTrack cap inp' := by
   sorry
 
-/-- Writing a row keeps the track. -/
+/-- Writing a row whose name is not a spelling keeps the track; a spelling row goes through `CacheTrack.refresh`. -/
 theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Environment} (T : CacheTrack cap inp)
+    (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) : CacheTrack cap { inp with env := e } := by
   sorry
 
-/-- A row write, refused or not, keeps the track. -/
+/-- A write of a row whose name is not a spelling, refused or not, keeps the track. -/
 theorem CacheTrack.insertAny {cap inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)
+    (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : CacheTrack cap { inp with env := e } := by
   cases r with
-  | Ok u => cases u; exact T.insert hi
+  | Ok u => cases u; exact T.insert hns hi
   | Err x => rw [env_insert_err hi]; exact T
 
 end Layered.Check
