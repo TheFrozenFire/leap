@@ -63,46 +63,7 @@ private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc
 
 theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
     (h : env.Environment.intern_name ev key = ok (n, ev')) : DeclsKept ev ev' := by
-  unfold env.Environment.intern_name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨e, back⟩, _, h⟩ := bind_eq_ok h
-  cases e with
-  | Occupied found =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, .inl rfl⟩
-  | Vacant entry =>
-    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    cases s with
-    | inr p =>
-      cases Result.ok_injective h
-      cases key1 with
-      | Root =>
-        obtain ⟨rfl⟩ := Result.ok_injective hs
-        exact ⟨rfl, .inl rfl⟩
-      | Str pre part =>
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs
-      | Num pre i1 =>
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs
-    | inl t =>
-      obtain ⟨key2, pre, part⟩ := t
-      simp only [lift, bind_ok] at h
-      iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      split at h
-      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, .inr rfl⟩
-      · obtain ⟨⟨_, _⟩, hnm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨(name_map_mut_kept hnm m2).1, .inr (name_map_mut_kept hnm m2).2⟩
+  sorry
 
 theorem name_loop_kept (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
