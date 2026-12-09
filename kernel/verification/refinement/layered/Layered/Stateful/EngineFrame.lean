@@ -769,18 +769,43 @@ theorem storePhysOK_default {st : nbe.Store}
     StorePhysOK st sc names := by
   exact storePhysOK_fresh (store_default_spec hcall).1.vals (store_default_levels_spec hcall).2
 
+private theorem arenaLen_le_of_prefix_ef {α : Type} {a b : verified_arena.Arena α}
+    (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
+    (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
+    arenaLen a ≤ arenaLen b := by
+  have := hp.length_le
+  simp only [List.length_append] at this
+  simp only [arenaLen, hwa.baseLen, hwb.baseLen]
+  omega
+
 /-- `StoreStrIn` is preserved when the term store grows (name-blind monotonicity). -/
 theorem storeStrIn_mono {st : nbe.Store} {t₀ t : term.Terms}
+    (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
     (hs : StoreStrIn st t₀.scope) (ht : TermsPrefix t₀ t) :
     StoreStrIn st t.scope := by
-  sorry
+  have hle : termLen t₀.scope ≤ termLen t.scope := arenaLen_le_of_prefix_ef hw₀.packed hw.packed ht.packed
+  intro i slot e hi hv
+  have := hs i slot e hi hv
+  omega
 
 /-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
+    (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
+    (hnw₀ : InMemoryArenaWF e₀.names) (hnw : InMemoryArenaWF e.names)
     (hs : StorePhysOK st t₀.scope e₀.names)
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
     StorePhysOK st t.scope e.names := by
-  sorry
+  have hle := arenaLen_le_of_prefix_ef hnw₀ hnw hn.1
+  refine ⟨storeStrIn_mono hw₀ hw hs.strIn ht, ⟨fun i u hu => ?_, fun i slot hi => ?_⟩⟩
+  · have h := hs.names.lvlNames i u hu
+    cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
+  · have h := hs.names.valNames i slot hi
+    generalize slot.val = v at h ⊢
+    cases v
+    all_goals first
+      | trivial
+      | (rename_i hd _
+         cases hd <;> (try dsimp only at h ⊢) <;> first | trivial | omega)
 
 /-- `Store::clear` resets all value and level arenas to empty/sentinel slots, establishing `StorePhysOK`. -/
 theorem storePhysOK_clear {st st' : nbe.Store}
