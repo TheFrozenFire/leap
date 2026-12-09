@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Image.StreamRead
 public import LeapRefinement.Image.FreshSpine
+public import LeapRefinement.Image.SortedSources
 
 /-!
 # The declaration visit of the fresh encoder
@@ -197,6 +198,139 @@ theorem decls_loop0_writes {W : Type} {wi : Kernel.core.io.write.Write W} {si : 
       split
       · simp [hsv, leBytes32_append, List.append_assoc]
       · rfl
+
+/-- A successful run of `write_decls`'s loop indexes every source's key within the declaration
+index. -/
+theorem decls_loop0_keys {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
+    {decls : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)} :
+    ∀ (iter : alloc.vec.into_iter.IntoIter (U32 × Kernel.storage.producer.SortedSource))
+      (out : Kernel.flat.writer.Writer W) (pool : Kernel.snapshot.encode.Pools) (w : Usize)
+      (idx : alloc.vec.Vec U32) s,
+      Kernel.snapshot.encode.write_decls_loop0 wi si iter out pool w idx decls = Result.ok s →
+      match s with
+      | .inl _ => ∀ p ∈ iter.val, p.1.val < idx.val.length
+      | .inr _ => True := by
+  partial_induct Kernel.snapshot.encode.write_decls_loop0
+  intro f ih iter out pool w idx s h
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  have hnx := into_iter_next hn
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    split at hnx
+    · rename_i hv
+      rw [hv]
+      simp
+    · cases hnx.1
+  | some p =>
+    obtain ⟨nm, source⟩ := p
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨rec, pool1⟩, -, h⟩ := bind_eq_ok h
+    iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    simp only [lift] at hi1
+    cases Result.ok_injective hi1
+    obtain ⟨⟨y0, back⟩, hix, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err e =>
+      cases Result.ok_injective h
+      trivial
+    | Ok u =>
+    have ih' := ih _ _ _ _ _ _ h
+    split at ih'
+    swap
+    · trivial
+    split at hnx
+    · cases hnx
+    rename_i x tl hv
+    obtain ⟨hxe, htl⟩ := hnx
+    cases hxe
+    have hkv : (UScalar.cast UScalarTy.Usize nm).val = nm.val := by
+      rw [UScalar.cast_val_eq]
+      exact Nat.mod_eq_of_lt (lt_of_lt_of_le nm.bv.isLt (Nat.pow_le_pow_right (by decide) (by
+        rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
+    obtain ⟨hkl, hback⟩ := vec_index_mut_spec hix
+    rw [hkv] at hkl hback
+    rw [hv]
+    intro q hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact hkl
+    · have := ih' q (by rw [htl]; exact hq)
+      rw [hback] at this
+      simpa using this
+
+/-- `write_decls`'s loop stops early only on a write error. -/
+theorem decls_loop0_err {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
+    {decls : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)} :
+    ∀ (iter : alloc.vec.into_iter.IntoIter (U32 × Kernel.storage.producer.SortedSource))
+      (out : Kernel.flat.writer.Writer W) (pool : Kernel.snapshot.encode.Pools) (w : Usize)
+      (idx : alloc.vec.Vec U32) s,
+      Kernel.snapshot.encode.write_decls_loop0 wi si iter out pool w idx decls = Result.ok s →
+      match s with
+      | .inl _ => True
+      | .inr (r, _, _) => ∃ e, r = .Err e := by
+  partial_induct Kernel.snapshot.encode.write_decls_loop0
+  intro f ih iter out pool w idx s h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    trivial
+  | some p =>
+    obtain ⟨nm, source⟩ := p
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨rec, pool1⟩, -, h⟩ := bind_eq_ok h
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨e, rfl⟩
+    | Ok u => exact ih _ _ _ _ _ _ h
+
+/-- `write_decls` over a fresh image: its loop over the sorted sources of the input's declarations,
+from a declaration index of `tn` zeros and the pool and writer it is handed. -/
+theorem decls_fresh {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
+    {inp : Kernel.parse.Input} {out out' : Kernel.flat.writer.Writer W}
+    {pool pool' : Kernel.snapshot.encode.Pools} {tn : Usize} {idx : alloc.vec.Vec U32}
+    (h : Kernel.snapshot.encode.write_decls wi si out inp none pool tn = Result.ok (.Ok idx, out', pool')) :
+    ∃ (v : alloc.vec.Vec (U32 × Kernel.storage.producer.SortedSource)) (idx0 : alloc.vec.Vec U32),
+      Kernel.storage.producer.Map.sorted_sources_uncached Kernel.U32.Insts.CoreHashHash core.cmp.EqU32
+        Kernel.U32.Insts.Leap_kernelStorageStableHash core.cmp.OrdU32 core.clone.CloneU32 DeclInst
+        inp.env.decls = Result.ok v ∧
+      idx0.val = List.replicate tn.val 0#u32 ∧
+      Kernel.snapshot.encode.write_decls_loop0 wi si v out pool 0#usize idx0 inp.env.decls =
+        Result.ok (.inl (out', pool', idx)) := by
+  unfold Kernel.snapshot.encode.write_decls at h
+  obtain ⟨idx0, hidx0, h⟩ := bind_eq_ok h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  simp only [Kernel.env.Environment.impl.decls, alloc.sync.Arc.deref] at hm
+  cases Result.ok_injective hm
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  simp only [alloc.vec.IntoIteratorVec.into_iter] at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  have hidx : idx0.val = List.replicate tn.val 0#u32 := by
+    unfold alloc.vec.from_elem at hidx0
+    obtain ⟨l, hl, hidx0⟩ := bind_eq_ok hidx0
+    obtain ⟨l2, hl2, pl⟩ := spec_eq_ok (List.clone_spec (l := List.replicate tn.val 0#u32)
+      (clone := core.clone.CloneU32.clone) (fun _ _ => rfl))
+    rw [hl] at hl2
+    cases Result.ok_injective hl2
+    cases Result.ok_injective hidx0
+    simp [pl.1]
+  have herr := decls_loop0_err _ _ _ _ _ s hs
+  rcases s with ⟨o1, p1, i1⟩ | ⟨r, o1, p1⟩
+  · cases Result.ok_injective h
+    exact ⟨v, idx0, hv, hidx, hs⟩
+  · cases Result.ok_injective h
+    obtain ⟨e, he⟩ := herr
+    cases he
 
 /-- A strictly ascending list of naturals below `n` has at most `n` entries. -/
 theorem ascending_length_le : ∀ (l : List Nat) (n : Nat), l.Pairwise (· < ·) → (∀ x ∈ l, x < n) → l.length ≤ n
