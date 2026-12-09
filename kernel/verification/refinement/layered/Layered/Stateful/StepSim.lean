@@ -588,6 +588,8 @@ structure ConcurrentDrawTracking (σ : ConcurrentRuntime) (idx : Nat) (st : Host
     drawPos oid₁ = drawPos oid₂ → oid₁ = oid₂
   ctrBound : ∀ oid, oid < st.nextTokenEvent →
     (ownerOf oid).val ≤ ctr (drawInput oid)
+  ctrWitness : ∀ iid, ctr iid = 0 ∨
+    ∃ oid, oid < st.nextTokenEvent ∧ drawInput oid = iid ∧ ctr iid = (ownerOf oid).val
   sameInputLeaveOrder : ∀ oid iid, oid < st.nextTokenEvent → drawInput oid = iid →
     ∀ (ePos : Nat) (owner' : Leap.Host.Occurrence.Activation σ.p)
       (c' : Call) (args' : SessionArgs c'),
@@ -601,28 +603,31 @@ theorem concurrentDrawTracking_empty (σ : ConcurrentRuntime) :
   ⟨fun _ h => absurd h (Nat.not_lt_zero _),
    fun _ _ h => absurd h (Nat.not_lt_zero _),
    fun _ h => absurd h (Nat.not_lt_zero _),
+   fun _ => Or.inl rfl,
    fun _ _ h => absurd h (Nat.not_lt_zero _)⟩
 
-/-- Monotonicity of `ConcurrentDrawTracking` across any step that keeps `nextTokenEvent`, agrees
-with `ownerOf` below `nextTokenEvent`, raises `ctr`, and advances `idx`. -/
+/-- Monotonicity of `ConcurrentDrawTracking` across any non-checkpoint-Ok step that keeps
+`nextTokenEvent`, agrees with `ownerOf` below `nextTokenEvent`, keeps `ctr`, and advances `idx`. -/
 theorem concurrentDrawTracking_mono {σ : ConcurrentRuntime} {idx idx' : Nat}
-    {st st' : HostState} {ownerOf ownerOf' : Nat → U64} {ctr ctr' : InputId → Nat}
+    {st st' : HostState} {ownerOf ownerOf' : Nat → U64} {ctr : InputId → Nat}
     {drawPos leavePos : Nat → Nat} {drawInput : Nat → InputId}
     (htrack : ConcurrentDrawTracking σ idx st ownerOf ctr drawPos leavePos drawInput)
     (hidx : idx ≤ idx')
     (hnte : st'.nextTokenEvent = st.nextTokenEvent)
-    (hown : ∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid)
-    (hctr : ∀ iid, ctr iid ≤ ctr' iid) :
-    ConcurrentDrawTracking σ idx' st' ownerOf' ctr' drawPos leavePos drawInput := by
+    (hown : ∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid) :
+    ConcurrentDrawTracking σ idx' st' ownerOf' ctr drawPos leavePos drawInput := by
   refine ⟨fun oid h => ?_, fun o₁ o₂ h₁ h₂ => htrack.drawPosInj o₁ o₂ (hnte ▸ h₁) (hnte ▸ h₂),
-    fun oid h => ?_, fun oid iid h => htrack.sameInputLeaveOrder oid iid (hnte ▸ h)⟩
+    fun oid h => ?_, fun iid => ?_, fun oid iid h => htrack.sameInputLeaveOrder oid iid (hnte ▸ h)⟩
   · have h₀ : oid < st.nextTokenEvent := hnte ▸ h
     obtain ⟨owner, r, c, args, ret, out, h1, h2, h3, h4, h5, h6, h7⟩ := htrack.drawRecord oid h₀
     exact ⟨owner, r, c, args, ret, out, h1, h2, by rw [hown oid h₀]; exact h3, h4, h5,
       Nat.lt_of_lt_of_le h6 hidx, h7⟩
   · have h₀ : oid < st.nextTokenEvent := hnte ▸ h
     rw [hown oid h₀]
-    exact (htrack.ctrBound oid h₀).trans (hctr _)
+    exact htrack.ctrBound oid h₀
+  · rcases htrack.ctrWitness iid with hz | ⟨oid, hoid, hdi, hcw⟩
+    · exact Or.inl hz
+    · exact Or.inr ⟨oid, hnte.symm ▸ hoid, hdi, by rw [hown oid hoid]; exact hcw⟩
 
 /-- Seam A1: a returned `Ok` `checkpoint` event at index `idx` of `ExecToConcurrent b pref σ`
 contains a `.returned` `DrawRecord` inside its `[enterABI, leaveABI]` span whose `parent` is its
@@ -677,13 +682,13 @@ theorem same_input_owner_strict {b : BuildIdentity} {pref : RustPrefix} {σ : Co
 
 /-! #### Seam B: Polled `Budget` / `DeclarationChecks` soundness (`Host.BudgetPoll`, `Host.AttemptFinish`) -/
 
-/-- Seam B0 (`limits.Budget.beat`): `reached` is monotone (once `some`, never cleared) and a
-`reached = none` post-state implies the beat returned `.Ok ()`. -/
+/-- Seam B0 (`limits.Budget.beat`): a `reached = none` post-state implies `b.reached = none` and
+the beat returned `.Ok ()` (hence `b.reached.isSome → b'.reached.isSome`, though a later beat may
+replace one reached limit with the other). -/
 theorem budget_beat_ok_no_abort {b b' : limits.Budget}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : limits.Budget.beat b = .ok (r, b')) :
-    (b'.reached = none → b.reached = none ∧ r = .Ok ()) ∧
-    (∀ l, b.reached = some l → b'.reached = some l) := by
+    b'.reached = none → b.reached = none ∧ r = .Ok () := by
   sorry
 
 /-- Seam B1 (`limits.Budget.finish`): accepting verdict `.Ok ()` forces `b.reached = none` and
@@ -740,9 +745,25 @@ theorem declarationChecks_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
 
 /-! #### Seam C: Worker-pool delivery & `flushCore` settlement (`Host.WorkerProgram`) -/
 
+/-- Cursor contract for `.catchWorker_parse_worker_entry_{0,1}` replies: every `.Ok` catch reply
+in `q` comes from an actual execution of `sharedWorkerCallback` / `cursorWorkerCallback` on an
+inner cursor satisfying `CursorContractsOK`. -/
+def WorkerCatchRepliesOK (q : Leap.Host.Cursor Leap.Host.Generated.signature) : Prop :=
+  ∀ r ∈ q,
+    match r with
+    | ⟨.catchWorker_parse_worker_entry_0, arg, (.Ok out, p'), _⟩ =>
+        ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
+          (Leap.Host.Generated.sharedWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+            .ok ((out, p'), [])
+    | ⟨.catchWorker_parse_worker_entry_1, arg, (.Ok out, p'), _⟩ =>
+        ∃ qInner, Leap.Host.Transfer.CursorContractsOK qInner ∧
+          (Leap.Host.Generated.cursorWorkerCallback (arg.2.1, arg.2.2.1) ()).implementation.core qInner =
+            .ok ((out, p'), [])
+    | _ => True
+
 /-- Seam C0a (`Host/WorkerProgram.lean` + Seam B): any completed `workerEntryCode` closure
 (`runClosureProgram_0` or `runClosureProgram_1`) dispatched for `batch` under `CursorContractsOK`
-delivers a `WorkerOutcomeOK s₀ g.rows batch` outcome. -/
+and `WorkerCatchRepliesOK` delivers a `WorkerOutcomeOK s₀ g.rows batch` outcome. -/
 theorem workerClosure_body_outcome {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {batch : parse.Batch} {capture : Leap.Host.WorkerClosure}
     {outcome : Leap.Host.WorkerValue} {clean : Bool}
@@ -767,6 +788,7 @@ theorem workerClosure_body_outcome {s₀ : parse.Input} {k : Model.K} {g : RepGh
           StorePhysOK c.2.2.1 c.1.scope batch.env.names ∧ StorePoolEntryOK s₀ g.rows c.2.2.1 ∧
           c.2.2.2.1 = batch.jobs ∧ c.2.2.2.2.1 = batch.order)
     (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hcatch : WorkerCatchRepliesOK q)
     (hrun : (match capture with
       | .cursor c => (Leap.Host.Generated.runClosureProgram_0 c ()).implementation.core q
       | .shared c => (Leap.Host.Generated.runClosureProgram_1 c ()).implementation.core q) =
@@ -845,12 +867,14 @@ theorem installCore_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhos
   sorry
 
 /-- Layered-side bridge from `Host.Generated.declareCore` on `.Inductive block` to the 11-function
-`save_decls` reply chain (`Inductive.declareReply`): witnesses `reply` at the single environment
+`save_decls` reply chain (`Inductive.declareReply`): under `InputUnpacked inp` (so mapped-page
+`Pages.get` / `OnceLock` / `Mutex` paths are dead), witnesses `reply` at the single environment
 where `save_decls` runs (and `deviceReply` elsewhere), avoiding any `ArcGetMutIsModel` premise. -/
 theorem declareCore_inductive_to_declareReply {inp inp' : parse.Input}
     {block : declaration.InductiveBlock}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hunpacked : InputUnpacked inp)
     (hcore : (Leap.Host.Generated.declareCore inp (.Inductive block)).core q = .ok ((r, inp'), rest))
     (hq : Leap.Host.Transfer.CursorContractsOK q) :
     ∃ reply : env.Environment → DeclMapReply,
