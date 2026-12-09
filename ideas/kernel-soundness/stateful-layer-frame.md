@@ -312,9 +312,14 @@ Notice that **every single term-store operation above already has its `StoreOK`/
 /-- Purely syntactic bounds on `nbe::Store`: every `Val::Str(e)` holds an in-range node handle,
 and every `Name` handle inside `s.u.levels`, `s.vals`, and `s.neus` is interned in `names`.
 No semantic `StoreInv` and no `EnvOK`. -/
-structure StorePhysOK (s : nbe.Store) (scope : scope_backend.Storage)
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
-  strIn    : ∀ i slot e, s.vals.val[i]? = some slot → slot.val = .Str e → e.val < arenaLen scope.packed
+/-- Name-blind string-handle bound on `nbe::Store` (Finding F2): every `Val::Str(e)` pushed into
+`s.vals` is a valid handle into `scope.packed`. -/
+def StoreStrIn (s : nbe.Store) (scope : scope_backend.Storage) : Prop :=
+  ∀ i slot e, s.vals.val[i]? = some slot → slot.val = .Str e → e.val < arenaLen scope.packed
+
+/-- Name-boundedness half of `StorePhysOK` (Finding F3): every `Name` handle inside `s.u.levels`
+or `s.vals`'s `Head::{Const, Proj}` is interned in `names`. -/
+structure StoreNamesOK (s : nbe.Store) (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
   lvlNames : ∀ i u, arenaCell s.u.levels i = some u → UnivNamesIn (arenaLen names) u
   valNames : ∀ i slot, s.vals.val[i]? = some slot → match slot.val with
     | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ => n.val < arenaLen names
@@ -322,6 +327,13 @@ structure StorePhysOK (s : nbe.Store) (scope : scope_backend.Storage)
   -- (`neus` stores only indices into `vals` and `Head`s already pushed via `vals`, so `valNames`
   -- covers neutral heads; `substs.params` are only read for parameter matching in `instantiate_levels`
   -- and never written into `Univ::Param`.)
+
+/-- Pure physical invariant of an `nbe::Store` relative to `(scope, names)`. Factors into the
+name-blind handle bound `StoreStrIn` and the name bound `StoreNamesOK`. -/
+structure StorePhysOK (s : nbe.Store) (scope : scope_backend.Storage)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
+  strIn : StoreStrIn s scope
+  names : StoreNamesOK s names
 
 /-- Every resolved `Option Name` inside a `nbe::Known` (`nbe.rs:1210-1225`) is below `arenaLen names`. -/
 def KnownNamesIn (k : nbe.Known)
@@ -343,24 +355,6 @@ def LocalsIn (locals : alloc.vec.Vec (U32 × Option U32))
     (scope : scope_backend.Storage) : Prop :=
   ∀ p ∈ locals.val, p.1.val < arenaLen scope.packed ∧ ∀ v, p.2 = some v → v.val < arenaLen scope.packed
 
-/-- Pure physical invariant of an `nbe::Engine` over row table `rows` (`nbe.rs:1312-1368`).
-Takes NO premise on `EnvOK`, `StoreInv`, `CachedContextOK`, or `World`. Works uniformly at both
-captured contexts and `Context::LIVE`, and on both live inputs and cached worker snapshots. -/
-structure EnginePhysOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
-  terms    : TermsPhysOK en.t
-  tNames   : TermNamesIn en.t en.env.names
-  store    : StorePhysOK en.s en.t.scope en.env.names
-  envRows  : EnvRows en.env rows                         -- Check/EnvInvariant.lean:65
-  envNames : EnvNamesIn rows (arenaLen en.env.names)
-  keys     : NameKeysOK en.env                           -- Session/Core.lean:21 (bounds `name_map` at LIVE)
-  known    : KnownNamesIn en.known en.env.names          -- set by `Known::new` in `Engine::new` (`nbe.rs:1913`)
-  ctxNames : ContextNamesIn en.context en.env.names
-  params   : ∀ p ∈ en.params.val, p.val < arenaLen en.env.names
-  locals   : LocalsIn en.locals en.t.scope
-  frozen   : en.packed.val <+: arenaVals en.t.scope.packed ∧
-             en.extra.val <+: arenaVals en.t.scope.extra
-  failure  : ∀ f, en.failure = some f → FailurePhysOK f en.t.scope en.env.names
-
 /-- Every error whose `Diagnostic.storage` was attached carries well-formed, name-bounded terms. -/
 def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
@@ -371,47 +365,102 @@ def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
 def ErrorNoStorage (err : error_ast.Error error.Diagnostic) : Prop :=
   (match err with | .Invalid d | .Unsupported d => d.0.storage) = none
 
-/-- The handles of a diagnostic expression are in range. -/
-def DiagExprIn (de : nbe.diagnostic.DiagnosticExpr) (scope : scope_backend.Storage)
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+/-- Name-blind expression handle bound on a diagnostic expression. -/
+def DiagExprSourceIn (de : nbe.diagnostic.DiagnosticExpr) (scope : scope_backend.Storage) : Prop :=
   match de with
   | .Source _ e => e.val < arenaLen scope.packed
+  | _ => True
+
+/-- Name-boundedness half of a diagnostic expression. -/
+def DiagExprProjIn (de : nbe.diagnostic.DiagnosticExpr)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  match de with
   | .Projection _ n _ => n.val < arenaLen names
   | _ => True
 
-/-- Every `Name` inside a `PendingDiagnostic` is interned in `names`, every `Source`/`Mismatch`
-expression handle is `< arenaLen scope.packed`, and every error the failure carries has no storage yet. -/
-def FailurePhysOK (f : nbe.Failure) (scope : scope_backend.Storage)
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+/-- Name-blind half of `FailurePhysOK`: every `Source`/`Mismatch`/`LetTypeMismatch` expression
+handle is `< arenaLen scope.packed`, and every carried error has no storage yet. -/
+def FailureExprPhysOK (f : nbe.Failure) (scope : scope_backend.Storage) : Prop :=
   match f with
   | .Error err => ErrorNoStorage err
   | .Diagnostic pd =>
       match pd.kind with
       | .Mismatch m => m.e.val < arenaLen scope.packed ∧ m.a.val < arenaLen scope.packed
-      | .FunExpected de err | .InvalidProj de err => DiagExprIn de scope names ∧ ErrorNoStorage err
-      | .TypeExpected de | .AppTypeMismatch de _ _ => DiagExprIn de scope names
+      | .FunExpected de err | .InvalidProj de err => DiagExprSourceIn de scope ∧ ErrorNoStorage err
+      | .TypeExpected de | .AppTypeMismatch de _ _ => DiagExprSourceIn de scope
       | .LetTypeMismatch binder _ _ => binder.val < arenaLen scope.packed
       | .ExprTypeMismatch _ _ => True
+
+/-- Name-bounded half of `FailurePhysOK`: every `Projection` name inside `pd` is interned in `names`. -/
+def FailureNamesOK (f : nbe.Failure)
+    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
+  match f with
+  | .Error _ => True
+  | .Diagnostic pd =>
+      match pd.kind with
+      | .FunExpected de _ | .InvalidProj de _ | .TypeExpected de | .AppTypeMismatch de _ _ =>
+          DiagExprProjIn de names
+      | _ => True
+
+/-- Name-blind physical invariant of an `nbe::Engine` (`nbe.rs:1312-1368`). Takes NO premise on
+`TermNamesIn`, `EnvNamesIn`, `EnvOK`, `StoreInv`, `CachedContextOK`, or `World`. -/
+structure EngineTermsPhysOK (en : nbe.Engine) : Prop where
+  terms       : TermsPhysOK en.t
+  storeStr    : StoreStrIn en.s en.t.scope
+  locals      : LocalsIn en.locals en.t.scope
+  frozen      : en.packed.val <+: arenaVals en.t.scope.packed ∧
+                en.extra.val <+: arenaVals en.t.scope.extra
+  failureExpr : ∀ f, en.failure = some f → FailureExprPhysOK f en.t.scope
+
+/-- Name-boundedness companion to `EngineTermsPhysOK` over row table `rows`. Works uniformly at
+both captured contexts and `Context::LIVE`, and on both live inputs and cached worker snapshots. -/
+structure EngineNamesOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
+  tNames       : TermNamesIn en.t en.env.names
+  storeNames   : StoreNamesOK en.s en.env.names
+  envRows      : EnvRows en.env rows                         -- Check/EnvInvariant.lean:65
+  envNames     : EnvNamesIn rows (arenaLen en.env.names)
+  keys         : NameKeysOK en.env                           -- Session/Core.lean:21 (bounds `name_map` at LIVE)
+  known        : KnownNamesIn en.known en.env.names          -- set by `Known::new` in `Engine::new` (`nbe.rs:1913`)
+  ctxNames     : ContextNamesIn en.context en.env.names
+  params       : ∀ p ∈ en.params.val, p.val < arenaLen en.env.names
+  failureNames : ∀ f, en.failure = some f → FailureNamesOK f en.env.names
+
+/-- Full pure physical invariant of an `nbe::Engine`: the name-blind half `EngineTermsPhysOK`
+paired with the name-bounded companion `EngineNamesOK`. -/
+structure EnginePhysOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
+  terms : EngineTermsPhysOK en
+  names : EngineNamesOK rows en
 ```
 
-**Main theorem (`engine_phys_frame`, stated for every `Engine` constructor/entry point and every outcome `r`):**
+**Why `EngineTermsPhysOK` and `EngineNamesOK` are kept separate (do not merge them):** inside `Nested::check_zero_rank_inner` (`inductive.rs:2519-2799`), `Nested::new_template` mints synthetic auxiliary name ids counted down from `u32::MAX` (`fresh_local_name`, `inductive.rs:2432-2442`) and `tmpl.replace_ctors` stores `Node::Const` nodes with those out-of-table ids in `input.t`. Between the first `replace_ctors` and the single `input.t.rewind(t_cp)` after the group loop (`:2513`), global `TermNamesIn` — and therefore `EngineNamesOK` — is false, while `tmpl.bind` (`:2998-3012`) and subsequent groups' `Nested::new_template` (`:2613`, calling `param_locals` which runs `Checker`) still execute. None of the structural term-store invariants (`TermsPhysOK`, `StoreStrIn`, `LocalsIn`, `frozen`, `FailureExprPhysOK`) depends on `env.names`: the builders take no `Environment`, and any panic on an out-of-table name lookup (`env.names()[n]`) produces `Result.fail` in Aeneas, where `= ok` is vacuous. So `check_zero_rank_inner` runs entirely under the name-blind half `EngineTermsPhysOK`, and `input.t.rewind(t_cp)` restores exact `arenaVals` of `t₀` and recovers global `TermNamesIn` in one line on both `Ok` and `Err`.
+
+**Main theorems (`engine_terms_phys_frame` and `engine_phys_frame`, stated for every `Engine` constructor/entry point and every outcome `r`):**
 
 ```lean
 /-- Constructors `Engine::new` (`nbe.rs:1884`) and `Engine::without_native` (`:1959`) establish
-`EnginePhysOK rows en` (with `en.failure = none`) from `TermsPhysOK`, `TermNamesIn`, `StorePhysOK`
-(trivial for `without_native`), `EnvRows`, `EnvNamesIn`, `NameKeysOK`, `ContextNamesIn`, `params`
-in range, and frozen prefix (`packed`, `extra`).
-(`Known::new` at `nbe.rs:1913` gives `KnownNamesIn en.known` from `ContextNamesIn` when dead and
-from `NameKeysOK.tables` on `env.name_map` when `Context::LIVE`!) -/
+`EngineTermsPhysOK en` (with `en.failure = none`) from `TermsPhysOK`, `StoreStrIn` (trivial for
+`Store::default()`), and frozen prefix (`packed`, `extra`); adding `TermNamesIn`, `StoreNamesOK`,
+`EnvRows`, `EnvNamesIn`, `NameKeysOK`, `ContextNamesIn`, and `params` in range establishes
+`EngineNamesOK rows en` (`Known::new` at `nbe.rs:1913` gives `KnownNamesIn en.known` from
+`ContextNamesIn` when dead and from `NameKeysOK.tables` on `env.name_map` when `Context::LIVE`). -/
 
-/-- `push_local` / `initialize_locals` (`nbe.rs:1992-2003`) preserve `EnginePhysOK rows` (with `t`
-unchanged) when the pushed `(ty, value)` handles satisfy `< arenaLen en.t.scope.packed`;
-`into_parts` (`:2005`) projects out `TermsPhysOK en.t ∧ TermNamesIn en.t en.env.names ∧ StorePhysOK`. -/
+/-- `push_local` / `initialize_locals` (`nbe.rs:1992-2003`) preserve `EngineTermsPhysOK` (and
+`EngineNamesOK rows`, with `t` unchanged) when the pushed `(ty, value)` handles satisfy
+`< arenaLen en.t.scope.packed`; `into_parts` (`:2005`) projects out `TermsPhysOK en.t ∧ StoreStrIn`
+(and `TermNamesIn en.t en.env.names ∧ StoreNamesOK` when `EngineNamesOK` holds). -/
 
-/-- For every `op` among `check_decl_type` (`:6653`), `check_decl_value` (`:6737`), `is_level_zero`
-(`:6801`, pure `bool`), `eval_term` (`:6806`), `infer_term` (`:6812`), `level_of_sort` (`:6832`),
-`is_sort_zero` (`:6838`), `weak_head` (`:6845`), `types_agree` (`:6851`), `read_back` (`:6857`),
-and for EVERY panic-free outcome `r` (`Ok _` OR `Err err`): -/
+/-- Name-blind half: for every `op` among `check_decl_type` (`:6653`), `check_decl_value` (`:6737`),
+`is_level_zero` (`:6801`, pure `bool`), `eval_term` (`:6806`), `infer_term` (`:6812`),
+`level_of_sort` (`:6832`), `is_sort_zero` (`:6838`), `weak_head` (`:6845`), `types_agree` (`:6851`),
+`read_back` (`:6857`), and for EVERY panic-free outcome `r` (`Ok _` OR `Err err`): -/
+theorem engine_terms_phys_frame {en en' : nbe.Engine}
+    {r : core.result.Result α (error_ast.Error error.Diagnostic)}
+    (h : op en args = ok (r, en')) (hok : EngineTermsPhysOK en) (hargs : ArgsIn en args) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ e, r = .Ok e → OutHandleIn en' e)
+
+/-- Full frame (adding the name-bounded companion for normal callers: `query`, `declare`, worker
+`check_one` / `err.import`, `native::authorized`): -/
 theorem engine_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {r : core.result.Result α (error_ast.Error error.Diagnostic)}
     (h : op en args = ok (r, en')) (hok : EnginePhysOK rows en) (hargs : ArgsIn en args) :
@@ -421,64 +470,66 @@ theorem engine_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
 ```
 where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) has `e.val < arenaLen en.t.scope.packed` (and for `push_local`/`initialize_locals`, every pushed local's `ty` and optional `value` is `< arenaLen en.t.scope.packed`; nothing about `V` handles, `EnvOK`, or `StoreInv`), and `OutHandleIn` says that `read_back` returning `Ok e` gives `e.val < arenaLen en'.t.scope.packed` and `export_level` returning `l` gives `l.val < arenaLen en'.t.u.levels`.
 
-**Corollary for `Checker` (`checker_phys_frame`):** for every method of `check::Checker` (`new`, `with_safety`, `continuing`, `local`, `bind`, `telescope`, `infer_sort`, `ensure_sort`, `pi`, `is_prop`, `infer`, `whnf`, `reduce`, `certify`, `defeq`, `named_const`, `into_parts`) and every outcome (`Ok` or `Err`), `EnginePhysOK rows ck.en` is preserved together with `TermsPrefix ck.en.t ck'.en.t` (plus `OutHandleIn` on `Ok` and `ErrorPhysOK` on `Err`).
+**Corollaries for `Checker` (`checker_terms_phys_frame` and `checker_phys_frame`):** for every method of `check::Checker` (`new`, `with_safety`, `continuing`, `local`, `bind`, `telescope`, `infer_sort`, `ensure_sort`, `pi`, `is_prop`, `infer`, `whnf`, `reduce`, `certify`, `defeq`, `named_const`, `into_parts`) and every outcome (`Ok` or `Err`), `EngineTermsPhysOK ck.en` is preserved together with `TermsPrefix ck.en.t ck'.en.t` and `OutHandleIn` on `Ok` (with zero `TermNamesIn` premise; `Checker::bind` in particular uses only `abstract_range`/`abstract_free`/`Terms::node`), and when `EngineNamesOK rows ck.en` holds at entry, `EngineNamesOK rows ck'.en` and `ErrorPhysOK` on `Err` are preserved as well.
 
 ### 3.2 Proof structure (six sequential steps, down to named lemmas)
 
-#### Step 1 — Core evaluator (`Proof.Core.functions`): `t` unchanged, `StorePhysOK` & `FailurePhysOK` preserved
+In Steps 1–5 below, every lemma factors cleanly into its name-blind half (preserving `EngineTermsPhysOK` and `TermsPrefix` with zero `TermNamesIn`/`EnvNamesIn`/`StoreNamesOK` premises) and its `EngineNamesOK` companion (preserving `TermNamesIn`, `StoreNamesOK`, `FailureNamesOK`, and `ErrorPhysOK` whenever `EngineNamesOK` holds at entry).
+
+#### Step 1 — Core evaluator (`Proof.Core.functions`): `t` unchanged, `StoreStrIn`/`StoreNamesOK` & `FailureExprPhysOK`/`FailureNamesOK` preserved
 - **`evaluator_keeps_terms`** (`Layered/Nbe/Physical/EngineTermsFrame.lean:672`, *already proved on trunk `4a07cef17c`*): for every function in `Proof.Core.functions`, `out.t = en.t` unconditionally on both `Ok` and `Err` (exposing one 3-line public projection via `terms_from_core` per core function used, as in `:692-703`). Hence `TermsPhysOK`, `TermNamesIn`, `TermsPrefix`, `LocalsIn`, and `frozen` are preserved trivially with zero premises.
-- **`storePhysOK_of_default`, `storePhysOK_of_resets`, `knownNamesIn_of_new`:** `Store::default()` has `vals = [Unused]` and `u.levels = [Zero]`, so `StorePhysOK` holds trivially; `clear` (`nbe.rs:692`), `release_values` (`:818`), `reset_keeping_verdicts`, `with_verdicts`, and `for_context` (`:878-885`) either keep `vals`/`u.levels` or reset them to default, preserving `StorePhysOK`. `Known::new(env, context)` (`nbe.rs:1234, 1913`, `synthetic.rs:99-114`) yields `KnownNamesIn` from `ContextNamesIn` when `context.live = false` and from `NameKeysOK.tables` (`nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q`, `Check/InternName.lean:91`) when `Context::LIVE`.
-- **`evaluator_storePhysOK`:** by `Proof.Core.induct` (same mutual fixpoint induction as `EngineTermsFrame.lean:673`, now with `Err(Fail)` populating `en.failure` via `fail`/`fail_str`/`fail_depth_limit`/`fail_lookup` at `nbe.rs:2026-2059` and `diagnostic::{replace_invalid_proj, binder_failure, source_binder}` at `nbe/diagnostic.rs:104-137`), every `Proof.Core` step preserves `StorePhysOK en.s en.t.scope en.env.names` and `EnginePhysOK.failure`:
+- **`storePhysOK_of_default`, `storePhysOK_of_resets`, `knownNamesIn_of_new`:** `Store::default()` has `vals = [Unused]` and `u.levels = [Zero]`, so `StoreStrIn` and `StoreNamesOK` hold trivially; `clear` (`nbe.rs:692`), `release_values` (`:818`), `reset_keeping_verdicts`, `with_verdicts`, and `for_context` (`:878-885`) either keep `vals`/`u.levels` or reset them to default, preserving both. `Known::new(env, context)` (`nbe.rs:1234, 1913`, `synthetic.rs:99-114`) yields `KnownNamesIn` from `ContextNamesIn` when `context.live = false` and from `NameKeysOK.tables` (`nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q`, `Check/InternName.lean:91`) when `Context::LIVE`.
+- **`evaluator_storePhysOK`:** by `Proof.Core.induct` (same mutual fixpoint induction as `EngineTermsFrame.lean:673`, now with `Err(Fail)` populating `en.failure` via `fail`/`fail_str`/`fail_depth_limit`/`fail_lookup` at `nbe.rs:2026-2059` and `diagnostic::{replace_invalid_proj, binder_failure, source_binder}` at `nbe/diagnostic.rs:104-137`), every `Proof.Core` step preserves `StoreStrIn` + `FailureExprPhysOK` (name-blind half), and when `EngineNamesOK` holds, also preserves `StoreNamesOK` + `FailureNamesOK`:
   - `Val::Str(e)` is pushed only at `nbe.rs:3380` when evaluating `Node::Str(_)` at `e`, where `e` was just indexed via `en.view().view_node(e)`, so `e.val < arenaLen en.t.scope.packed`.
-  - `s.u.levels` is written only by `import_level` (`nbe.rs:3075`, copying `Univ::Param(p)` from `en.t.u.levels`, in range by `TermNamesIn.levels`) and by `s.u.succ`/`max`/`imax`/`subst_level` (which copy `Univ::Param` from `s.u.levels`, in range by `StorePhysOK.lvlNames`).
+  - `s.u.levels` is written only by `import_level` (`nbe.rs:3075`, copying `Univ::Param(p)` from `en.t.u.levels`, in range by `TermNamesIn.levels`) and by `s.u.succ`/`max`/`imax`/`subst_level` (which copy `Univ::Param` from `s.u.levels`, in range by `StoreNamesOK.lvlNames`).
   - `Head::Const(n, ..)` is pushed only via `en.constant(n, ..)` (`nbe.rs:2233`), where `n` comes from `Node::Const(n, _)` in `en.t.scope` (`TermNamesIn.nodes`), a row returned by `en.view().decl(m)` (`EnvRows.{map, dense}` + `EnvNamesIn`), `en.known` (`KnownNamesIn`), or `synthetic::require` → `en.view().decl(n)` (`NameKeysOK` / `ContextNamesIn` + `EnvRows.names` + `EnvNamesIn`).
-  - `Head::Proj(n, ..)` is pushed only via `en.neutral_proj`, where `n` comes from `Node::Proj(n, ..)` in `en.t.scope` (`TermNamesIn.nodes`) or an existing `Head::Proj` (`StorePhysOK.valNames`).
-  - `Failure::Diagnostic` payloads (`DiagnosticExpr::Source(_, e)`, `DiagnosticExpr::Projection(_, n, _)`, `Mismatch`, `LetTypeMismatch`) store only `Expr` handles read from `en.t.scope` / input args (in range) and `Name` handles read from `Node::Proj` in `en.t.scope` (`TermNamesIn.nodes`), giving `FailurePhysOK` in `en.failure`.
+  - `Head::Proj(n, ..)` is pushed only via `en.neutral_proj`, where `n` comes from `Node::Proj(n, ..)` in `en.t.scope` (`TermNamesIn.nodes`) or an existing `Head::Proj` (`StoreNamesOK.valNames`).
+  - `Failure::Diagnostic` payloads (`DiagnosticExpr::Source(_, e)`, `DiagnosticExpr::Projection(_, n, _)`, `Mismatch`, `LetTypeMismatch`) store only `Expr` handles read from `en.t.scope` / input args (giving `FailureExprPhysOK`) and `Name` handles read from `Node::Proj` in `en.t.scope` (giving `FailureNamesOK` under `TermNamesIn.nodes`).
   - Every error the core constructs has no storage: storage is set only by `Diagnostic::attach` (`error.rs:291`), which is called at `nbe/diagnostic.rs:363`, at `check.rs:59` and inside `error.rs` (`:314, 320, 348`), never by a function of `Proof.Core`. So a `Failure::Error` payload and the error a `FunExpected` or `InvalidProj` kind carries satisfy `ErrorNoStorage`.
 
 #### Step 2 — `Engine::export_level` (`nbe.rs:3096-3105`)
 - **`export_level_phys_frame`** (extends `export_level_frame`, `Layered/Check/Checker.lean:65`): by `partial_induct nbe.Engine.export_level`:
   - Each case reads `u = self.s.u.levels[l]`:
     - `Zero`: calls `terms_level_phys_frame` with `UnivNamesIn _ .Zero = True`.
-    - `Param p`: `StorePhysOK.lvlNames` gives `p.val < arenaLen self.env.names`; `terms_level_phys_frame` preserves `TermsPhysOK`, `TermNamesIn`, `TermsPrefix` and returns `l' < arenaLen out.t.u.levels`.
-    - `Succ a`, `Max a b`, `IMax a b`: recursive calls preserve `EnginePhysOK` and `TermsPrefix` (note: `StorePhysOK`, `LocalsIn`, and `frozen` are monotone under `TermsPrefix` because `en.t.scope` is untouched and `en.t.u.levels` only grows!); then `terms_level_phys_frame` interns the compound level.
+    - `Param p`: `terms_level_phys_frame` preserves `TermsPhysOK` and `TermsPrefix` and returns `l' < arenaLen out.t.u.levels` (name-blind half); under `StoreNamesOK.lvlNames`, `p.val < arenaLen self.env.names` gives `TermNamesIn`.
+    - `Succ a`, `Max a b`, `IMax a b`: recursive calls preserve `EngineTermsPhysOK` (and `EngineNamesOK`) and `TermsPrefix` (note: `StoreStrIn`, `StoreNamesOK`, `LocalsIn`, and `frozen` are monotone under `TermsPrefix` because `en.t.scope` is untouched and `en.t.u.levels` only grows!); then `terms_level_phys_frame` interns the compound level.
 
 #### Step 3 — `Engine::quote` and `Engine::quote_body` (`nbe.rs:6580-6648`)
 - **`quote_phys_frame`** (by `partial_induct` on the `Proof.Quote` mutual block `{quote, quote.closure, quote_body, quote_loop}`):
   - `Val::Unused`: returns `Err(Fail)` with `en.failure = some (.Error _)` (`ErrorNoStorage`).
   - `Val::Sort(l)`: `export_level_phys_frame` + `terms_node_phys_frame` (`NodeNamesIn _ (.Sort _) = True`).
   - `Val::Nat(i)`: `terms_node_phys_frame` (`NodeNamesIn _ (.Nat _) = True`).
-  - `Val::Str(e)`: returns `Ok e` with `en` unchanged; **`StorePhysOK.strIn` gives `e.val < arenaLen en.t.scope.packed`** (Finding F2!).
-  - `Val::Lam` / `Pi` / `LamType`: `lam_domain` (`Proof.Core`, Step 1: `t` unchanged, `StorePhysOK` kept) → `quote(dom)` (IH) → `fresh` (`Proof.Core`, Step 1) → `quote_body` (calls `apply`/`instantiate` in `Proof.Core` + `quote`, IH) → on `Err(Fail)`, `binder_failure` only pushes to `PendingDiagnostic.binders` inside `en.failure` (never mutates `t`, preserves `EnginePhysOK.failure`); on `Ok`, `terms_node_phys_frame` for `Lam`/`Pi` (no new names).
+  - `Val::Str(e)`: returns `Ok e` with `en` unchanged; **`StoreStrIn` gives `e.val < arenaLen en.t.scope.packed`** (Finding F2!).
+  - `Val::Lam` / `Pi` / `LamType`: `lam_domain` (`Proof.Core`, Step 1: `t` unchanged, `StoreStrIn`/`StoreNamesOK` kept) → `quote(dom)` (IH) → `fresh` (`Proof.Core`, Step 1) → `quote_body` (calls `apply`/`instantiate` in `Proof.Core` + `quote`, IH) → on `Err(Fail)`, `binder_failure` only pushes to `PendingDiagnostic.binders` inside `en.failure` (never mutates `t`, preserves `failureExpr`/`failureNames`); on `Ok`, `terms_node_phys_frame` for `Lam`/`Pi` (no new names).
   - `Val::Neutral(h, sp)`:
     - `Head::Var`: `terms_node_phys_frame` for `Bound`.
     - `Head::Local`: `terms_node_phys_frame` for `Free`.
-    - `Head::Proj(n, i, s)`: IH on `s` + `terms_node_phys_frame` for `Proj(n, i, se)`, using **`StorePhysOK.valNames`** for `n.val < arenaLen en.env.names` (Finding F3!).
-    - `Head::Const(n, l, _)`: loop of `export_level_phys_frame` + `terms_constant_phys_frame`, using **`StorePhysOK.valNames`** for `n.val < arenaLen en.env.names` (Finding F3!).
-    - Spine loop (`nbe.rs:6630-6636`): each iteration runs IH on `a` (preserving `EnginePhysOK` and returning `a' < arenaLen t.scope.packed`) then `terms_app_phys_frame` (no new names).
-  - Concludes: on **both** `Ok e` and `Err(Fail)`, `EnginePhysOK en' ∧ TermsPrefix en.t en'.t`; on `Ok e`, `e.val < arenaLen en'.t.scope.packed`; on `Err(Fail)`, `en'.failure = some f` with `FailurePhysOK f en'.t.scope en'.env.names`.
+    - `Head::Proj(n, i, s)`: IH on `s` + `terms_node_phys_frame` for `Proj(n, i, se)` (name-blind for `TermsPhysOK`; **`StoreNamesOK.valNames`** gives `n.val < arenaLen en.env.names` for `TermNamesIn`, Finding F3!).
+    - `Head::Const(n, l, _)`: loop of `export_level_phys_frame` + `terms_constant_phys_frame` (name-blind for `TermsPhysOK`; **`StoreNamesOK.valNames`** gives `n.val < arenaLen en.env.names` for `TermNamesIn`, Finding F3!).
+    - Spine loop (`nbe.rs:6630-6636`): each iteration runs IH on `a` (preserving `EngineTermsPhysOK` / `EngineNamesOK` and returning `a' < arenaLen t.scope.packed`) then `terms_app_phys_frame` (no new names).
+  - Concludes: on **both** `Ok e` and `Err(Fail)`, `EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t` (plus `EngineNamesOK rows en'` when `EngineNamesOK` held at entry); on `Ok e`, `e.val < arenaLen en'.t.scope.packed`; on `Err(Fail)`, `en'.failure = some f` with `FailureExprPhysOK f en'.t.scope` (and `FailureNamesOK f en'.env.names` under `EngineNamesOK`).
 
 #### Step 4 — `nbe::diagnostic` (`nbe/diagnostic.rs:143-367`)
-- **`diagnostic_expr_phys_frame`** (`nbe/diagnostic.rs:143-179`, assuming `EnginePhysOK en` and `e.val < arenaLen en.t.scope.packed`):
+- **`diagnostic_expr_phys_frame`** (`nbe/diagnostic.rs:143-179`, assuming `EngineTermsPhysOK en` — and optionally `EngineNamesOK rows en` — and `e.val < arenaLen en.t.scope.packed`):
   1. `exact_vars(e)` (`:145`): reads `en.t`, mutates only `en.s.exact_vars`, leaves `en.t`, `s.vals`, `s.u.levels` unchanged.
-  2. Loop (`:152-163`): each iteration calls either `quote(value)` (Step 3: preserves `EnginePhysOK ∧ TermsPrefix`, returns `term < arenaLen t.scope.packed`) or `t.node(Sort 0)` (`terms_node_phys_frame`, returns `< arenaLen t.scope.packed`). Thus every `v ∈ values` satisfies `v.val < arenaLen t.scope.packed`!
-  3. Optional universe substitution (`:165-177`): exports each level via `export_level_phys_frame` (each resulting `l < arenaLen t.u.levels`), then calls `terms_instantiate_levels_phys_frame` (Step 2 + §2: preserves `TermsPhysOK`, `TermNamesIn`, `TermsPrefix`, returns `e' < arenaLen t.scope.packed`).
-  4. `engine.t.subst_many(e', &values)` (`:178`): all elements of `values` are `< arenaLen t.scope.packed`, so `terms_subst_many_phys_frame` (§2) preserves `StoreOK` (including `ValuesOK` and `BlockOK`!), `LevelArenaWF`, `InstOK`, `TermNamesIn`, and `TermsPrefix`.
-- **`diagnostic_term_phys_frame`** (`:181-195`): dispatches to `quote_phys_frame`, `diagnostic_expr_phys_frame`, `terms_app_phys_frame`, and `terms_node_phys_frame` (on `Projection(_, name, _)`, `FailurePhysOK` gives `name.val < arenaLen en.env.names`).
+  2. Loop (`:152-163`): each iteration calls either `quote(value)` (Step 3: preserves `EngineTermsPhysOK` / `EngineNamesOK` and `TermsPrefix`, returns `term < arenaLen t.scope.packed`) or `t.node(Sort 0)` (`terms_node_phys_frame`, returns `< arenaLen t.scope.packed`). Thus every `v ∈ values` satisfies `v.val < arenaLen t.scope.packed`!
+  3. Optional universe substitution (`:165-177`): exports each level via `export_level_phys_frame` (each resulting `l < arenaLen t.u.levels`), then calls `terms_instantiate_levels_phys_frame` (Step 2 + §2: preserves `TermsPhysOK`, `TermsPrefix`, and under `EngineNamesOK` also `TermNamesIn`, returning `e' < arenaLen t.scope.packed`).
+  4. `engine.t.subst_many(e', &values)` (`:178`): all elements of `values` are `< arenaLen t.scope.packed`, so `terms_subst_many_phys_frame` (§2) preserves `StoreOK` (including `ValuesOK` and `BlockOK`!), `LevelArenaWF`, `InstOK`, `TermsPrefix`, and under `EngineNamesOK` also `TermNamesIn`.
+- **`diagnostic_term_phys_frame`** (`:181-195`): dispatches to `quote_phys_frame`, `diagnostic_expr_phys_frame`, `terms_app_phys_frame`, and `terms_node_phys_frame` (on `Projection(_, name, _)`, `FailureNamesOK` gives `name.val < arenaLen en.env.names` for the `EngineNamesOK` half).
 - **`build_diagnostic_phys_frame`** (`:197-295`): every arm calls only `quote_phys_frame`, `diagnostic_term_phys_frame`, `diagnostic_expr_phys_frame`, `ty_value` (Step 1), and `NodeView::App` projection (`:207`, reading `en.view().view_node(prefix)` — children of an in-range node are in range by `StoreOK.terms.decodes`).
 - **`exception_phys_frame`** (`:298-347`): by `partial_induct` on the outer `loop`:
   - `Failure::Error`: returns immediately (`en` unchanged).
-  - `Failure::Diagnostic`: `restore_diagnostic_state` (`:83, 305, 308, 341`) writes only `d`, `depth`, `eager`, `probe`, `aborted` (never `t`, `s`, `env`, `locals`); `build_diagnostic_phys_frame` + inner `pending.binders` loop calling `quote_phys_frame` on each `domain` preserves `EnginePhysOK ∧ TermsPrefix` on every iteration and exit (taking `engine.take_failure()` on `Err(Fail)` at `:344`).
-- **`error_attach_phys_ok`** (`error.rs:240-298, 347`): `Diagnostic::attach` returns at once when the error already has storage (`error.rs:241-243`), so the lemma takes `ErrorNoStorage err`. `exception` supplies it: it returns a `Failure::Error` payload (`FailurePhysOK`), or what `build_diagnostic` built, which is a fresh `Error::structured` or `Error::with_presentation`, or `replace_exception` of a carried error, which clears its storage (`error.rs:353-357`). Otherwise `Diagnostic::attach` takes `&Terms` immutably (reading through `terms.unpack(e)` at `error.rs:274`, leaving `engine.t` unchanged) and runs `Importer` from `engine.t` into a fresh `Terms::new()` (`TermsPhysOK.of_new`), calling `target.u.level` (`error.rs:486`), `target.constant` (`:523`), and `target.node` (`:534`). Given `TermsPhysOK terms ∧ TermNamesIn terms env.names`, post-order traversal guarantees every imported child is in range, establishing `ErrorPhysOK err env.names` (`TermsPhysOK st.terms ∧ TermNamesIn st.terms env.names`).
+  - `Failure::Diagnostic`: `restore_diagnostic_state` (`:83, 305, 308, 341`) writes only `d`, `depth`, `eager`, `probe`, `aborted` (never `t`, `s`, `env`, `locals`); `build_diagnostic_phys_frame` + inner `pending.binders` loop calling `quote_phys_frame` on each `domain` preserves `EngineTermsPhysOK` (and `EngineNamesOK`) ∧ `TermsPrefix` on every iteration and exit (taking `engine.take_failure()` on `Err(Fail)` at `:344`).
+- **`error_attach_phys_ok`** (`error.rs:240-298, 347`): `Diagnostic::attach` takes `&Terms` immutably, so `engine.t` is untouched in the name-blind half. For the `EngineNamesOK` half (`ErrorPhysOK`), `Diagnostic::attach` returns at once when the error already has storage (`error.rs:241-243`), so the lemma takes `ErrorNoStorage err` (supplied by `exception`: a `Failure::Error` payload by `FailureExprPhysOK`, a fresh `Error::structured`/`Error::with_presentation` from `build_diagnostic`, or `replace_exception` which clears storage at `error.rs:353-357`), and runs `Importer` from `engine.t` into a fresh `Terms::new()` (`TermsPhysOK.of_new`), calling `target.u.level` (`error.rs:486`), `target.constant` (`:523`), and `target.node` (`:534`). Given `TermsPhysOK terms ∧ TermNamesIn terms env.names`, post-order traversal guarantees every imported child is in range, establishing `ErrorPhysOK err env.names` (`TermsPhysOK st.terms ∧ TermNamesIn st.terms env.names`).
 - **`verdict_phys_frame`** (`:349-367`):
   - `Ok value` → `en` unchanged.
   - `Err(Fail)` with `engine.wanted().is_some()` (`:356`) → `en.failure` cleared (`take_failure`), `en.t` unchanged (`storage = none`, so `ErrorPhysOK` holds vacuously).
   - Otherwise → `exception_phys_frame` followed by `error_attach_phys_ok` (`:363`).
-  - Concludes `EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t` (and `ErrorPhysOK err en'.env.names` on `Err`) on **every** outcome.
+  - Concludes `EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t` (and `EngineNamesOK rows en' ∧ ErrorPhysOK err en'.env.names` when `EngineNamesOK` held at entry) on **every** outcome.
 
 #### Step 5 — Top-level `Engine`, `Checker`, and `Error::import` corollaries
-- **`engine_phys_frame`:** every entry point (`check_decl_type`, `check_decl_value`, `is_level_zero`, `eval_term`, `infer_term`, `level_of_sort`, `is_sort_zero`, `weak_head`, `types_agree`, `read_back`) composes Step 1 (or Step 3 for `read_back`) with Step 4 (`verdict_phys_frame`).
-- **`checker_phys_frame`:** every `Checker` method composes `engine_phys_frame`, `export_level_phys_frame` (`infer_sort`, `check.rs:341`), and the §2 lemmas for `local` (`t.node(Free)`, updating `LocalsIn`), `bind` (`abstract_range`, `abstract_free`, `t.node(Lam/Pi)`), `telescope` (`subst_many` with `values` all `< arenaLen packed`), and `named_const` (`synthetic::require` → `env.get(n)?` gives `n.val < arenaLen env.names` by `EnvRows.{map, dense, names}` + `EnvNamesIn`, then `terms_constant_phys_frame`).
+- **`engine_terms_phys_frame` and `engine_phys_frame`:** every entry point (`check_decl_type`, `check_decl_value`, `is_level_zero`, `eval_term`, `infer_term`, `level_of_sort`, `is_sort_zero`, `weak_head`, `types_agree`, `read_back`) composes Step 1 (or Step 3 for `read_back`) with Step 4 (`verdict_phys_frame`).
+- **`checker_terms_phys_frame` and `checker_phys_frame`:** every `Checker` method composes `engine_terms_phys_frame` / `engine_phys_frame`, `export_level_phys_frame` (`infer_sort`, `check.rs:341`), and the §2 lemmas for `local` (`t.node(Free)`, updating `LocalsIn`), `bind` (`abstract_range`, `abstract_free`, `t.node(Lam/Pi)`, name-blind), `telescope` (`subst_many` with `values` all `< arenaLen packed`), and `named_const` (`synthetic::require` → `env.get(n)?` gives `n.val < arenaLen env.names` by `EnvRows.{map, dense, names}` + `EnvNamesIn`, then `terms_constant_phys_frame`).
 - **`error_import_phys_frame`** (`error.rs:366-386`, called at `parse.rs:2588` on a failing batch): `Importer::level` (`error.rs:461-490`) calls `target.u.level(node)` (`:486`), and `Importer::expr` (`:491-535`) calls `target.constant(n, &us)` on `Node::Const` (`:523`) and `target.node(node)` on all other nodes (`:534`). Given `ErrorPhysOK err s.env.names` (guaranteed for every worker-returned error by `engine_phys_frame` / `error_attach_phys_ok` — see §4), post-order traversal feeds in-range handles to `terms_level_phys_frame`, `terms_constant_phys_frame`, and `terms_node_phys_frame`, preserving `TermsPhysOK s.t ∧ TermNamesIn s.t s.env.names ∧ TermsPrefix`.
 
 #### Step 6 — `native::authorized` (`native.rs:165-207`) and `StorePhysOK.strIn` across every rewind
@@ -504,7 +555,7 @@ where `ArgsIn en args` says only that any `Expr` argument (`ty`, `value`, `e`) h
 - **Why `StorePhysOK.strIn` survives every `Terms::rewind` in the kernel** (even though `strIn` is not monotone under arena truncation):
   1. `native::verify` (`native.rs:198-205`): `checkpoint = t.checkpoint()` is taken *after* the caller's store was filled (and `verify`'s private `Engine::without_native` store is dropped at `:204`), so rewinding restores `arenaLen t'.scope.packed = arenaLen t.scope.packed` — no handle held by the caller's store is removed.
   2. `validate_signature` (`parse.rs:3632-3639`, called at `declare` `parse.rs:1810`): `base = t.checkpoint()` is taken before `builtins::validate` (with no live `Store` active), so `t.rewind(base)` (`:3636`) restores the exact `arenaLen` before the call.
-  3. `Nested::check_zero_rank` (`inductive.rs:2488-2515`): `t_cp = input.t.checkpoint()` is taken at `:2511`; `check_zero_rank_inner` (`:2519`) does not take the block's package store (`&self, input`) and creates only a local `tmpl_checks = Store::default()` (`inductive.rs:2612-2613`, passed to `Nested::new_template`, then `replace_ctors`, `copy_levels`, `bind`), which is dropped when `check_zero_rank_inner` returns before `input.t.rewind(t_cp)` at `:2513` restores the exact pre-call `arenaLen` on both `Ok` and `Err` (so its frame lemma includes engine frames on a default store, and no store that outlives the call can hold a handle above `t_cp`).
+  3. `Nested::check_zero_rank` (`inductive.rs:2488-2515`): `t_cp = input.t.checkpoint()` is taken at `:2511`; `check_zero_rank_inner` (`:2519`) does not take the block's package store (`&self, input`) and creates only a local `tmpl_checks = Store::default()` (`inductive.rs:2612-2613`, passed to `Nested::new_template`, then `replace_ctors`, `copy_levels`, `bind`), which is dropped when `check_zero_rank_inner` returns before `input.t.rewind(t_cp)` at `:2513` restores the exact pre-call `arenaLen` (and `TermNamesIn`) on both `Ok` and `Err`. Because `Nested::new_template` mints synthetic out-of-table template ids (`fresh_local_name`, `:2432-2442`), the body of `check_zero_rank_inner` runs under the name-blind half `EngineTermsPhysOK` (`checker_terms_phys_frame` on a default store), and no store that outlives the call can hold a handle above `t_cp`.
   4. Worker `check_one` (`parse.rs:3527-3561`): dispatches on `StoreAction` from `CheckingBudget::decide`: `StoreAction::Release` (`:3545-3548`) calls `store.release_values()` before `t.rewind(base)`, `StoreAction::Clear` (`:3549-3552`) calls `store.clear()` before `t.rewind(base)`, and `StoreAction::Keep` (`:3553-3558`) checks `if t.checkpoint() != base { store.clear(); t.rewind(base); }`; on `Err` (`:3540-3543`) it returns `Store::default()`. Every `t.rewind(base)` runs after resetting `s.vals = [Unused]` (vacuously `StorePhysOK.strIn`).
   5. `Input::rollback` (`parse/transaction.rs:579-586`): calls `clear_checking_stores()` (`:582`, emptying `self.stores` and resetting `self.package_verdicts`) *before* `self.t.freeze(); self.t.rewind(checkpoint.terms)` (`:585-586`).
   6. *(Off leap's typed path)* `Input::read_inner` (`parse.rs:1044`): `self.t.rewind_nodes(cp.storage)` runs only on the one-shot export reader, with no checking store live.
