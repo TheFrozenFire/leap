@@ -771,11 +771,8 @@ container block's members as containers), every template auxiliary instantiates 
 decreases on every mention of `.priv a'` in any family member's expanded constructor field other
 than the single R3-matched peeled head (including no self-edge `g' = g`, R4). -/
 def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
-  (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧
-    ∃ a : Fin syn.registry.length, ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
-      ∃ np ni cs rec refl nst all res idx,
-        r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0) →
   ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),
+    (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧ ∃ g, gp.groupNested g > 0) →
     ∀ g : Fin gp.ngroups,
       -- R1: container block's template run (stored ctors if `groupNested g = 0`, else `ReplaceQueueAt`
       -- on its stored ctors with its own sibling names excluded from the container map)
@@ -828,6 +825,8 @@ def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : 
                   bDom.MentionsOutsidePeeledHead matchedHead (.priv a'.val) →
                   pos (gp.groupOf a') < pos g
 ```
+
+The trigger reads the containers' nested counts from `gp`, whose `entriesOK` finds each registry entry's former row in `rows₀`, and not from a lookup of its own: `rows₀` then occurs only positively, which the transport to a host needs (`blockLayoutPos_rows_rename` has no hypothesis that the host's row names are distinct, and a second row of a container's name with `nst > 0` would otherwise fire the trigger there). Where the names of `rows₀` are distinct the count `gp` reads is the row's, so the clause is the kernel's test (`check_zero_rank`, `inductive.rs:2488-2507`, which looks each group's container up in the declarations); `block_supported` has that from `P.denotes` and milestone 3's witness from `Inv`. The equivalence with the form that looks the row up directly, under `(rows₀.map (·.name)).Nodup`, is a lemma next to the definition.
 
 (In the transcription, `DExpr.MentionsOutsidePeeledHead` peels the leading Πs, checks all Π domains and all spine arguments of the peeled target, and checks the peeled head itself unless it equals `matchedHead` — matching R3's "the domains of the peeled products and the arguments of the head are still searched for other auxiliaries".)
 

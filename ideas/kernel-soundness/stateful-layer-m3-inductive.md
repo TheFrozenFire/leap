@@ -245,6 +245,8 @@ def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
 
 It is kept by a block's own declare because S2 infers every former type (`inductive.rs:1400`, including the primaries in `nested.inds` inside `generate_auxiliary`) and S4 (N5 `check_original_ctors` on the nested route) every submitted constructor type (`inductive.rs:1542`) in a safe checker, which refuses an unsafe or partial constant (`nbe.rs:5012-5025`), an unsafe or partial projection owner (`nbe.rs:5212-5226`), and an undeclared one; the block's own formers are safe rows at exit. It is kept by rollback because a row mentions only rows installed before it or in its own block (and `RepMarksModel` / `MarkOK` holds `RepRows` at each saved mark). Every other call installs no former or constructor. Sibling formers and constructor rows of each earlier safe former (matching `params`, `nparams`, `all`, `unsafeFlag = false`, `partialFlag = false`, `rc.kind`, and closed `rc.type`) come from `Inv.rows` (`declare_inductive_sim` and `add_typed_ok` carry `Inv k` alongside `Rep`, maintained by `inv_step`).
 
+The witness builds the group partition `gp` first: `GroupOrderOK` and `ZeroCheckNestedOK` both take it, and `ZeroCheckNestedOK`'s trigger reads the containers' nested counts from it.
+
 ### 2.2 Stage by stage
 
 Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses of `BlockLayoutPos` hold of `syn`, and at every host the listed fields of `BlockEv` exist. "Quarry" names the trunk file whose statement is closest (`L/Check/…` on `origin/kernel-metatheory`); those are stated at the trunk's pin and for the session line, and are reused for their bodies.
