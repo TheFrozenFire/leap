@@ -168,6 +168,15 @@ private theorem array16_update_zero_take {a : U32} {buf1 : Array U32 16#usize}
   · cases Result.ok_injective h
     simp [Array.repeat, Slice.from_val, Array.from_val]
 
+private theorem array_index_usize_get_inf {α : Type} {n : Usize} {a : Std.Array α n} {i : Usize} {x : α}
+    (h : Std.Array.index_usize a i = ok x) : a.val[i.val]? = some x := by
+  unfold Std.Array.index_usize at h
+  split at h
+  · exact (vis_not_ok h).elim
+  · rename_i y hy
+    cases Result.ok_injective h
+    simpa using hy
+
 private theorem map_err_spec {T E F O : Type}
     {inst : core.ops.function.FnOnce O E F}
     {r : core.result.Result T E} {op : O} {r' : core.result.Result T F}
@@ -666,7 +675,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
           PackedAt en' head' hp' ∧
           (∀ k, σ.Below k → σ_h'.Below k) ∧
           UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
-          args_len'.val ≤ args1.val.length ∧
+          args_len'.val = args1.val.length ∧
           AppChain W eHead' (args1.val.take args_len'.val).reverse e ∧
           (HasFree W head' → HasFree W e) ∧
           (∀ a ∈ args1.val.take args_len'.val, HasFree W a → HasFree W e) ∧
@@ -1896,6 +1905,8 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
                   (fun h => (nomatch h)) (fun _ => hcF) havoids hinst
           exact himp1 Δ' hcur hp hsc hu hpa hΔ' hnextDer
 
+set_option maxHeartbeats 1600000 in
+-- the application arm threads the single-argument check path and both loops
 /-- Batch D step theorem for `nbe.Engine.infer_compound` on `Proof.Core`. -/
 theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -1948,7 +1959,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
             PackedAt e1 head1 hpn1 ∧
             (∀ k, σ.Below k → σ_h.Below k) ∧
             UsableBy (evalOrigin W Δ G.handles env1 e) (G1.handles.env head_env) ∧
-            args_len1.val ≤ args1.val.length ∧
+            args_len1.val = args1.val.length ∧
             AppChain W eHead (args1.val.take args_len1.val).reverse e ∧
             (HasFree W head1 → HasFree W e) ∧
             (∀ a ∈ args1.val.take args_len1.val, HasFree W a → HasFree W e) ∧
@@ -2190,7 +2201,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                           | Ok atV2 =>
                             obtain ⟨ta2, hta2R, hscTa2, huTa2, -⟩ := hinfA2Out
                             obtain ⟨⟨v2, self8⟩, hpush, hs⟩ := bind_eq_ok hs
-                            obtain ⟨f8, hdiag, hs⟩ := bind_eq_ok hs
+                            obtain ⟨⟨f8, self9⟩, hdiag, hs⟩ := bind_eq_ok hs
                             cases Result.ok_injective hs
                             have hDR7 := hDR.mono ((hp34.ext.trans hp46.ext).trans hp7.ext)
                             have huD7 : UsableBy (evalOrigin W Δ G.handles env1 e) (G7.handles.val val1) := by
@@ -2202,7 +2213,8 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                               (hp7.inv.world.binder_avoids (.inl hn1W)).2
                             have hp18 := hp17.trans hp8
                             have hDB : D.Below en.d.val := hscD en.d.val hσBel
-                            refine .inr ⟨G8, .Err f8, self8, rfl, hp18, diagnostic_failureOK ?_ hdiag⟩
+                            refine .inr ⟨G8, .Err f8, self9, rfl, hp18.trans (EnginePost.of_diagnostic hp18.inv hdiag),
+                              diagnostic_failureOK ?_ hdiag⟩
                             simp only [KindAt, TyAt]
                             refine ⟨ValAt.post hp8 ⟨D, hDR7, by rw [hp17.sameD]; exact hDB, huD7 Δ hoA⟩,
                               ValAt.post hp8 ⟨ta2, hta2R, by rw [hp17.sameD]; exact hscTa2 en.d.val hσBel,
@@ -2239,12 +2251,12 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                             subst h12; subst h23
                             refine .inr ⟨G6, .Ok val2, self7, rfl, hp17, bt, hbtR7,
                               fun k _ => hbtCl k, huBt7,
-                              info1, hsc1, fun Δ' hcur hp hsc hu hpa hΔ' => ?_⟩
-                            have hdtD := hdtDer Δ' hcur hp hsc hu hpa hΔ'
+                              info1, hsc1, fun Δ' hcur hpar hsc hu hpa hΔ' => ?_⟩
+                            have hdtD := hdtDer Δ' hcur hpar hsc hu hpa hΔ'
                             have hwhDt := Evidence.mono_locals hg26 (evidence_mono_origin huDtO hevWhDt) Δ' hcur hΔ'
                             have hDD := Evidence.mono_locals hg36 (evidence_mono_origin huDOrig hevD) Δ' hcur hΔ'
-                            have hbtD := hbtDer Δ' hcur hp hsc hu hpa hΔ'
-                            have htaD := htaDer Δ' hcur hp hsc hu hpa hΔ'
+                            have hbtD := hbtDer Δ' hcur hpar hsc hu hpa hΔ'
+                            have htaD := htaDer Δ' hcur hpar hsc hu hpa hΔ'
                             have hcv := hconvEv Δ' hcur hΔ'
                             rcases hcv with hcT | hcF
                             · exact .appFullLamClosed (dir := true) hndApp hn1W hdtD hwhDt hDD
@@ -2310,15 +2322,15 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                                 have h23 : info2 = info3 := Option.some.inj (hsc2.symm.trans hsc3)
                                 subst h12; subst h23
                                 refine ⟨τ, houtR, fun k hk => hscτ k (CEnv.Below.push hk .unused),
-                                  huτ.trans huBOrig, info1, hsc1, fun Δ' hcur hp hsc hu hpa hΔ' => ?_⟩
-                                have hdtD := hdtDer Δ' hcur hp hsc hu hpa hΔ'
+                                  huτ.trans huBOrig, info1, hsc1, fun Δ' hcur hpar hsc hu hpa hΔ' => ?_⟩
+                                have hdtD := hdtDer Δ' hcur hpar hsc hu hpa hΔ'
                                 have hwhDt := Evidence.mono_locals hg29 (evidence_mono_origin huDtO hevWhDt) Δ' hcur hΔ'
                                 have hDD := Evidence.mono_locals hg39 (evidence_mono_origin huDOrig hevD) Δ' hcur hΔ'
-                                have hbtD := hbtDer Δ' hcur hp hsc hu hpa hΔ'
+                                have hbtD := hbtDer Δ' hcur hpar hsc hu hpa hΔ'
                                 have hlam : Derives W Δ' (.infer .full σ head (.lamType D σ hp.b)) :=
                                   .lamFull hn1W hdtD hwhDt hDD (hp13.sameD ▸ hσBel)
                                     (hp13.sameD ▸ hscD en.d.val hσBel) hbtD ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl _)
-                                have htaD := htaDer Δ' hcur hp hsc hu hpa hΔ'
+                                have htaD := htaDer Δ' hcur hpar hsc hu hpa hΔ'
                                 have hcv := ConversionEvidence.mono_locals hg69.locals hconvEv Δ' hcur hΔ'
                                 have hinst : Derives W Δ' (.inst (.lamType D σ hp.b) .unused τ) :=
                                   .instLamType (hevτ Δ' hcur (huBOrig Δ' hΔ'))
@@ -2397,15 +2409,15 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                                   have h23 : info2 = info3 := Option.some.inj (hsc2.symm.trans hsc3)
                                   subst h12; subst h23
                                   refine ⟨τ, houtR, fun k hk => hscτ k (CEnv.Below.push hk (hscA k hk)),
-                                    huτ.trans huBOrig, info1, hsc1, fun Δ' hcur hp hsc hu hpa hΔ' => ?_⟩
-                                  have hdtD := hdtDer Δ' hcur hp hsc hu hpa hΔ'
+                                    huτ.trans huBOrig, info1, hsc1, fun Δ' hcur hpar hsc hu hpa hΔ' => ?_⟩
+                                  have hdtD := hdtDer Δ' hcur hpar hsc hu hpa hΔ'
                                   have hwhDt := Evidence.mono_locals hg210 (evidence_mono_origin huDtO hevWhDt) Δ' hcur hΔ'
                                   have hDD := Evidence.mono_locals hg310 (evidence_mono_origin huDOrig hevD) Δ' hcur hΔ'
-                                  have hbtD := hbtDer Δ' hcur hp hsc hu hpa hΔ'
+                                  have hbtD := hbtDer Δ' hcur hpar hsc hu hpa hΔ'
                                   have hlam : Derives W Δ' (.infer .full σ head (.lamType D σ hp.b)) :=
                                     .lamFull hn1W hdtD hwhDt hDD (hp13.sameD ▸ hσBel)
                                       (hp13.sameD ▸ hscD en.d.val hσBel) hbtD ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl _)
-                                  have htaD := htaDer Δ' hcur hp hsc hu hpa hΔ'
+                                  have htaD := htaDer Δ' hcur hpar hsc hu hpa hΔ'
                                   have hcv := ConversionEvidence.mono_locals hg610.locals hconvEv Δ' hcur hΔ'
                                   have hAE := Evidence.mono_locals hg810 (evidence_mono_origin huAOrig8 hevAEv) Δ' hcur hΔ'
                                   have hinst : Derives W Δ' (.inst (.lamType D σ hp.b) A τ) :=
@@ -2432,11 +2444,8 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨G2, hp12, (by receipt)⟩
         | Ok headTyV =>
           obtain ⟨T0, hT0R, hscT0, huT0, hevT0⟩ := hinfHOut
-          obtain ⟨it1, hit1, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨it2, hit2, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨it3, hit3, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨hi0, hsliceEq⟩ := iter_rev_enumerate_init hit1 hit2 hit3
           obtain ⟨s1, hloop1, hcall⟩ := bind_eq_ok hcall
+          have hsl : (Slice.len args1).val = args_len1.val := by simp [Slice.len, hlenH1]
           have hEnv2Eq : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e :=
             evalOrigin_mono_post hp12 hrep
           have hEnv2Allow : (G2.handles.env env1).Allows Δ := by
@@ -2448,7 +2457,8 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           have huT0O : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.val headTyV) :=
             huT0.trans huHOrig
           have hrec1 := hc.infer_compound_loop1 hp2.inv (hrep.mono hp12.ext)
-            (hp12.sameD ▸ hσBel) hEnv2Allow hi0 (hsliceEq.symm ▸ hch1) (hsliceEq.symm ▸ hhfA1)
+            (hp12.sameD ▸ hσBel) hEnv2Allow (by rw [hndE]; rfl) (by rw [hsl, hlenH1])
+            (by rw [hsl]; exact hch1) (by rw [hsl]; exact hhfA1)
             (.val hT0R) (fun k hk => hscT0 k (hσHBel k hk))
             (by rw [tyOrigin, hEnv2Eq]; exact huT0O) (by rw [tyAllows]; exact huT0O Δ hoA) hloop1
           cases s1 with
@@ -2487,7 +2497,13 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                   himp1 Δ' hcur hp hsc hu hpa hΔ' (hhdDer Δ' hcur hp hsc hu hpa hΔ')⟩
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
         exact ⟨G1, hp1, hOut⟩
-  | Lam dom body =>
+  | Lam =>
+    simp only [hk] at hcall
+    obtain ⟨⟨dom, body⟩, hbin, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.binary at hbin
+    obtain ⟨hda, hdb⟩ := Prod.mk.inj (Result.ok_injective hbin)
+    have hndW : W.node e = some (.Lam dom body) := by rw [← hda, ← hdb]; exact hL hk ▸ hndW
+    simp only [Aeneas.Std.uncurry_apply_pair] at hcall
     have hhfDom : HasFree W dom → HasFree W e := fun hf => .lamD hndW hf
     have hhfBody : HasFree W body → HasFree W e := fun hf => .lamB hndW hf
     have huDomOrig : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G.handles env1 dom) :=
@@ -2565,7 +2581,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
         | true =>
           simp only [↓reduceIte] at hcall ⊢
           obtain ⟨⟨r3, self3⟩, hund, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨r4, hmap, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨bErr, hbErr, hcall⟩ := bind_eq_ok hcall
           have hdomV : ValAt G2 Δ (EngineRd self2) self2.d _ :=
             ⟨D, hDR, by rw [hp12.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
           obtain ⟨Gu1, enu1, x, d1, ru0, enu2, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
@@ -2580,22 +2596,32 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
             .neutral (.rigid (by rw [hd1Val]; omega)
               (CVal.Below.mono (by rw [hd1Val, hp12.sameD]; omega) (hscD en.d.val hσBel)))
               (fun _ hm => nomatch hm)
-          obtain ⟨Gu2, hpu2, hcuOut⟩ := hc.infer_compound_c2 hinvu1 (hrep.mono hp1u1.ext) hxR
+          obtain ⟨Gu2, hpu2, hcuOut⟩ := hc.infer_compound_c1 hinvu1 (hrep.mono hp1u1.ext) hxR
             hσBelu1 hxBelu1 hoA hEnvUsu1 hxUsu1 (evalOrigin_hasFree_dep hhfBody) hcallu
           obtain ⟨hp23, _, hr3Eq⟩ := hcloseu Gu2 hpu2
           have hp13 := hp12.trans hp23
           cases ru0 with
           | Err _ =>
             obtain ⟨_, hr3Eq', hbf⟩ := hr3Eq
-            rw [hr3Eq'] at hmap
-            obtain ⟨_, hr4Eq, hsb⟩ := map_err_err hmap
-            rw [hr4Eq] at hcall
+            rw [hr3Eq'] at hbErr
+            unfold core.result.Result.is_err at hbErr
+            cases Result.ok_injective hbErr
+            simp only [↓reduceIte] at hcall
+            obtain ⟨⟨f5, self5⟩, hsb, hcall⟩ := bind_eq_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨Gu2, hp13, (by receipt)⟩
+            have hdomVu := by
+              have h4 := ValAt.post hpu1 hdomV
+              rw [hpu1.sameD] at h4
+              exact ValAt.mono hpu2.ext hpu2.ghost h4
+            have hf4 : FailureIn W Gu2 Δ self3 () :=
+              binder_failure_failureIn (en := { enu2 with d := self2.d }) (u0 := ())
+                (FailureIn.of_rd_failure (en := enu2) (u := ()) (u' := ()) rfl rfl hcuOut) hdomVu hbf
+            exact ⟨Gu2, hp13.trans (EnginePost.of_source_binder hp13.inv hsb), source_binder_failureIn hf4 hsb⟩
           | Ok _ =>
-            rw [hr3Eq] at hmap
-            have hr4Eq := map_err_spec hmap
-            rw [hr4Eq] at hcall
+            rw [hr3Eq] at hbErr
+            unfold core.result.Result.is_err at hbErr
+            cases Result.ok_injective hbErr
+            simp only [Bool.false_eq_true, ↓reduceIte] at hcall
             obtain ⟨bt, _, _, _, hevBt⟩ := hcuOut
             obtain ⟨⟨v1, self4⟩, hpush, hcall⟩ := bind_eq_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -2626,7 +2652,13 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
               (hbtDer Δ' hcur hp hsc hu hpa hΔ') ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl _)
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨G1, hp1, (by receipt)⟩
-  | Pi dom body =>
+  | Pi =>
+    simp only [hk] at hcall
+    obtain ⟨⟨dom, body⟩, hbin, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.binary at hbin
+    obtain ⟨hda, hdb⟩ := Prod.mk.inj (Result.ok_injective hbin)
+    have hndW : W.node e = some (.Pi dom body) := by rw [← hda, ← hdb]; exact hP hk ▸ hndW
+    simp only [Aeneas.Std.uncurry_apply_pair] at hcall
     have hhfDom : HasFree W dom → HasFree W e := fun hf => .piD hndW hf
     have hhfBody : HasFree W body → HasFree W e := fun hf => .piB hndW hf
     have huDomOrig : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G.handles env1 dom) :=
@@ -2669,7 +2701,6 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           have huDO : UsableBy (evalOrigin W Δ G.handles env1 e) (G3.handles.val val2) :=
             huD.trans huDOrig
           obtain ⟨⟨r3, self4⟩, hund, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨r4, hmap, hcall⟩ := bind_eq_ok hcall
           have hdomV : ValAt G3 Δ (EngineRd self3) self3.d _ :=
             ⟨D, hDR, by rw [hp13.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
           obtain ⟨Gu1, enu1, x, d1, ru0, enu2, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
@@ -2684,22 +2715,26 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
             .neutral (.rigid (by rw [hd1Val]; omega)
               (CVal.Below.mono (by rw [hd1Val, hp13.sameD]; omega) (hscD en.d.val hσBel)))
               (fun _ hm => nomatch hm)
-          obtain ⟨Gu2, hpu2, hcuOut⟩ := hc.infer_compound_c4 hinvu1 (hrep.mono hp1u1.ext) hxR
+          obtain ⟨Gu2, hpu2, hcuOut⟩ := hc.infer_compound_c2 hinvu1 (hrep.mono hp1u1.ext) hxR
             hσBelu1 hxBelu1 hoA hEnvUsu1 hxUsu1 (evalOrigin_hasFree_dep hhfBody) hcallu
           obtain ⟨hp34, hRd4, hr3Eq⟩ := hcloseu Gu2 hpu2
           have hp14 := hp13.trans hp34
           cases ru0 with
           | Err _ =>
             obtain ⟨_, hr3Eq', hbf⟩ := hr3Eq
-            rw [hr3Eq'] at hmap
-            obtain ⟨_, hr4Eq, hsb⟩ := map_err_err hmap
-            rw [hr4Eq] at hcall
+            rw [hr3Eq'] at hcall
+            obtain ⟨⟨f5, self5⟩, hsb, hcall⟩ := bind_eq_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨Gu2, hp14, (by receipt)⟩
+            have hdomVu := by
+              have h4 := ValAt.post hpu1 hdomV
+              rw [hpu1.sameD] at h4
+              exact ValAt.mono hpu2.ext hpu2.ghost h4
+            have hf4 : FailureIn W Gu2 Δ self4 () :=
+              binder_failure_failureIn (en := { enu2 with d := self3.d }) (u0 := ())
+                (FailureIn.of_rd_failure (en := enu2) (u := ()) (u' := ()) rfl rfl hcuOut) hdomVu hbf
+            exact ⟨Gu2, hp14.trans (EnginePost.of_source_binder hp14.inv hsb), source_binder_failureIn hf4 hsb⟩
           | Ok l2 =>
-            rw [hr3Eq] at hmap
-            have hr4Eq := map_err_spec hmap
-            rw [hr4Eq] at hcall
+            rw [hr3Eq] at hcall
             obtain ⟨u2, bt, hl2R, hevBt, hevWhBt⟩ := hcuOut
             have hl2R4 : (EngineRd self4).LvlReads l2 u2 := hRd4.symm ▸ hl2R
             have hl1R4 : (EngineRd self4).LvlReads l1 u1 := (hp3.ext.trans hp34.ext).lvl hl1R
@@ -2744,7 +2779,27 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                   (hp13.sameD ▸ hσBel) (hp13.sameD ▸ hscD en.d.val hσBel)
                   (hbtDer Δ' hcur hp hsc hu hpa hΔ')
                   (Evidence.mono_locals hp46.ghost.locals hevWhBt Δ' hcur hΔ')⟩
-  | Let ty value body =>
+  | Let =>
+    simp only [hk] at hcall
+    obtain ⟨v0, b0, hn0, hextra0⟩ := hLet hk
+    obtain ⟨ty, hty, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.unary at hty
+    obtain ⟨vwL, hvwL, hcall⟩ := bind_eq_ok hcall
+    have hvwEq : vwL = vw := Result.ok_injective (hvwL.symm.trans hvw)
+    subst vwL
+    obtain ⟨ix, hix, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.extra_index at hix
+    obtain ⟨arr, harr, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨value, hval, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨body, hbody, hcall⟩ := bind_eq_ok hcall
+    have harr' : nbe.View.impl.extra vw p.b = ok arr := by
+      rw [Result.ok_injective hix]; exact harr
+    obtain ⟨hv0, hb0⟩ := hextra0 arr harr'
+    have hvalEq : value = v0 := Option.some.inj ((array_index_usize_get_inf hval).symm.trans hv0)
+    have hbodyEq : body = b0 := Option.some.inj ((array_index_usize_get_inf hbody).symm.trans hb0)
+    subst hvalEq; subst hbodyEq
+    have hndW : W.node e = some (.Let ty value body) := by
+      rw [← Result.ok_injective hty]; rw [hndW, hn0]
     have hhfTy : HasFree W ty → HasFree W e := fun hf => .letT hndW hf
     have hhfVal : HasFree W value → HasFree W e := fun hf => .letV hndW hf
     have hhfBody : HasFree W body → HasFree W e := fun hf => .letB hndW hf
@@ -2837,9 +2892,10 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                 | Ok eqB =>
                   cases eqB with
                   | false =>
-                    obtain ⟨f5, hdiag, hs⟩ := bind_eq_ok hs
+                    obtain ⟨⟨f5, self6⟩, hdiag, hs⟩ := bind_eq_ok hs
                     cases Result.ok_injective hs
-                    refine .inr ⟨G5, .Err f5, self5, rfl, hp15, f5, rfl, diagnostic_failureOK ?_ hdiag⟩
+                    refine .inr ⟨G5, .Err f5, self6, rfl, hp15.trans (EnginePost.of_diagnostic hp15.inv hdiag),
+                      f5, rfl, diagnostic_failureOK ?_ hdiag⟩
                     simp only [KindAt]
                     exact ⟨ValAt.post hp5 ⟨_, hvtR.mono hp4.ext, hp14.sameD ▸ hscVt en.d.val hσBel, huVt4 Δ hoA⟩,
                       ValAt.post hp5 ⟨_, htvR, hp14.sameD ▸ hscTv en.d.val hσBel, huTvO Δ hoA⟩⟩
@@ -2942,7 +2998,27 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                 (hbdDer Δ' hcur hp hsc hu hpa hΔ')
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨G1, hp1, (by receipt)⟩
-  | Proj n1 idx sTerm =>
+  | Proj =>
+    simp only [hk] at hcall
+    obtain ⟨tn0, idx0, hn0, hextra0⟩ := hPr hk
+    obtain ⟨sTerm, hsT, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.unary at hsT
+    obtain ⟨vwL, hvwL, hcall⟩ := bind_eq_ok hcall
+    have hvwEq : vwL = vw := Result.ok_injective (hvwL.symm.trans hvw)
+    subst vwL
+    obtain ⟨ix, hix, hcall⟩ := bind_eq_ok hcall
+    unfold scope_backend.PackedNode.extra_index at hix
+    obtain ⟨arr, harr, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨n1, hn1i, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨idx, hidxi, hcall⟩ := bind_eq_ok hcall
+    have harr' : nbe.View.impl.extra vw p.b = ok arr := by
+      rw [Result.ok_injective hix]; exact harr
+    obtain ⟨htn0, hidx0⟩ := hextra0 arr harr'
+    have hn1Eq : n1 = tn0 := Option.some.inj ((array_index_usize_get_inf hn1i).symm.trans htn0)
+    have hidxEq : idx = idx0 := Option.some.inj ((array_index_usize_get_inf hidxi).symm.trans hidx0)
+    subst hn1Eq; subst hidxEq
+    have hndW : W.node e = some (.Proj n1 idx sTerm) := by
+      rw [← Result.ok_injective hsT]; rw [hndW, hn0]
     have hhfS : HasFree W sTerm → HasFree W e := fun hf => .proj hndW hf
     have huSOrig : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G.handles env1 sTerm) :=
       evalOrigin_subterm_usable hallow hhfS
@@ -3010,30 +3086,14 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                 (Evidence.mono_locals hp3.ghost.locals (evidence_mono_origin huSOrig2 hevSv) Δ' hcur hΔ')
                 (hptDer Δ' hcur hp hsc hu hpa (hjoinRef Δ' hΔ'))⟩
         | Err f =>
-          cases f with
-          | Error _ =>
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G3, hp13, trivial⟩
-          | Diagnostic diag =>
-            obtain ⟨⟨dk, b⟩, hdk, hcall⟩ := bind_eq_ok hcall
-            have hdkEq : dk = diag.kind := by
-              split at hdk <;> (obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hdk); rfl)
-            subst hdkEq
-            cases b with
-            | false =>
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G3, hp13, (by receipt)⟩
-            | true =>
-              cases hk : diag.kind with
-              | InvalidProj _ _ =>
-                rw [hk] at hcall
-                obtain ⟨_, hdiag, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                refine ⟨G3, hp13, diagnostic_failureOK ?_ hdiag⟩
-                simp only [KindAt, ExprAt]
-                exact ⟨EnvAt.post hp13 ⟨σ, hrep, hσBel, hallow⟩, by rw [hndW]; rfl⟩
-              | _ => rw [hk] at hcall; exact (fail_panic_ne_ok hcall).elim
-  | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat _ | Str _ => exact (fail_panic_ne_ok hcall).elim
+          obtain ⟨self4, hrip, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G3, hp13.trans (EnginePost.of_replace_invalid_proj hp13.inv hrip),
+            replace_invalid_proj_failureIn hprojOut (EnvAt.post hp13 ⟨σ, hrep, hσBel, hallow⟩)
+              (by rw [hndW]; rfl) hrip⟩
+  | Bound | Free | «Sort» | Const | Nat | Str =>
+    simp only [hk] at hcall
+    exact (fail_panic_ne_ok hcall).elim
 
 /-! ### 4. `infer` Closures and `infer` -/
 
