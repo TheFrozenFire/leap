@@ -412,9 +412,22 @@ impl<C: Core> Elab<C> {
             self.enter_goal(g);
         }
         let k = stx.kind();
-        if k != self.k.null && self.check_deprecated && !stx.is_missing() {
-            self.check_deprecated_syntax(stx)?;
+        let deprecated_tactic = if k != self.k.null && !stx.is_missing() {
+            let dep = self.deprecated_syntax_of(k)?.is_some();
+            if dep && self.check_deprecated {
+                self.check_deprecated_syntax(stx)?;
+            }
+            dep
+        } else {
+            false
+        };
+        if deprecated_tactic {
+            return self.with_deprecation_context(true, |me| me.eval_tactic_body(stx, k, goals));
         }
+        self.eval_tactic_body(stx, k, goals)
+    }
+
+    fn eval_tactic_body(&mut self, stx: &Syntax, k: Name, goals: &mut Goals) -> R<()> {
         let kk = &self.k;
         if k == kk.null {
             // Lean's `evalTactic` runs the tactic sequences built by macros with `mkNullNode`.

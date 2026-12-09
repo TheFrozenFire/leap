@@ -209,7 +209,7 @@ pub struct MetaHost<C: Core> {
     reducibility: boundary::Reducibility,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
-    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, Obj<lean_rt::views::MetaConfigWithKey>)>,
+    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
     simp_method_const_cache: FxHashMap<u32, lean_rt::interp::SimpMethodConst>,
     postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,

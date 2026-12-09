@@ -1127,21 +1127,33 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     let cfg = SimpCfg { max_discharge_depth: context.max_discharge_depth(), ..read_config(context.config()) };
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
     let sref = rt.new_ref(args.s.clone());
-    // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
+    // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency with `ctx.config.etaStruct`.
     let meta_ctx = {
         let kc = meta_ctx.keyed_config();
-        let cfg = if let Some((orig, red)) = &rt.host.simp_reducible_cfg_cache && orig.borrow().addr() == kc.addr() {
-            red.clone()
-        } else {
-            let built = lean_rt::calls::config_set_transparency(rt, 2, kc.to_owned())?;
-            rt.host.simp_reducible_cfg_cache = Some((kc.to_owned(), built.clone()));
-            built
-        };
-        if cfg.borrow().addr() == kc.addr() {
+        let cur = kc.config();
+        if cur.transparency() == 2 && cur.eta_struct() == cfg.eta_struct {
             meta_ctx.to_owned()
         } else {
+            let keyed = if let Some((orig, eta, red)) = &rt.host.simp_reducible_cfg_cache
+                && orig.borrow().addr() == kc.addr()
+                && *eta == cfg.eta_struct
+            {
+                red.clone()
+            } else {
+                let mut c = cur.to_owned().into_mut();
+                c.set_transparency(2);
+                c.set_eta_struct(cfg.eta_struct);
+                let c = c.into_obj();
+                let key = super::config::key_in(c.borrow());
+                let mut built = kc.to_owned().into_mut();
+                built.set_config(c);
+                built.set_key(key);
+                let built = built.into_obj();
+                rt.host.simp_reducible_cfg_cache = Some((kc.to_owned(), cfg.eta_struct, built.clone()));
+                built
+            };
             let mut m = meta_ctx.to_owned().into_mut();
-            m.set_keyed_config(cfg);
+            m.set_keyed_config(keyed);
             m.into_obj()
         }
     };

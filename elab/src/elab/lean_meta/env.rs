@@ -2981,7 +2981,7 @@ pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: Cor
     if !replays.is_empty() {
         let layer = super::layers::enter(rt);
         for n in replays {
-            rt.elab().replay_realization_records(n);
+            rt.elab().copy_realization_records(n);
         }
         super::layers::leave_into(rt, layer, state)?;
     }
