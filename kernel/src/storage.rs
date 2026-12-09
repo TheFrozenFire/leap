@@ -7,10 +7,8 @@
 //! Maps compare complete keys after probing and overlays shadow base entries,
 //! including deletions. Hashes affect lookup speed, never key equality.
 //!
-//! The page cache forms the opaque checking-path boundary for Aeneas:
 //! `page_cache::Pages<T>` denotes a fixed sequence and `get(i)` returns its ith
-//! value, record `i` as `T::decode` (`PageRecord`) decodes it. Base
-//! selection, overlay reads and table probing are translated. Whole-map enumeration is an opaque trusted-producer operation.
+//! value, record `i` as `T::decode` (`PageRecord`) decodes it.
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     borrow::Borrow,

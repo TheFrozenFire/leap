@@ -1,4 +1,4 @@
-//! Trusted packed-page implementation. A Pages<T> denotes one immutable
+//! Packed pages decoded on demand. A Pages<T> denotes one immutable
 //! sequence; get(i) returns its ith value, independently of page-cache state.
 //! Decoding dispatches directly through the `PageRecord` trait on `T`, keeping
 //! OnceLock initialization behind this API.
