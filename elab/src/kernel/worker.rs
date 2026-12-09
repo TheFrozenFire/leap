@@ -2154,7 +2154,10 @@ impl Endpoint {
     /// An endpoint on the calling thread with a slot of its own, outside any process's host.
     #[cfg(test)]
     fn local() -> Self {
-        let slot: &'static Slot = Box::leak(Box::new(Slot { index: u32::MAX, cancel: Default::default(), session: Default::default(), queue: None }));
+        let slot: &'static Slot = Box::leak(Box::new(Slot {
+            index: u32::MAX, cancel: Default::default(), session: Default::default(), queue: None,
+            checkers: leap_kernel::parse::checker_pool(endpoint_name(u32::MAX)),
+        }));
         SLOT.set(Some(slot));
         Self::begin(EndpointId { pid: std::process::id(), slot: slot.index, serial: 0 })
     }
