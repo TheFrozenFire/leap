@@ -169,11 +169,6 @@ impl<T> Cache<T> {
     fn trim(&mut self, limit: usize) {
         let Self { residents, cache, .. } = self;
         let residents = residents.get_mut().unwrap();
-        let take_slot = |cache: &mut Box<[OnceLock<Box<[OnceLock<Box<[T]>>]>>]>, page: usize| {
-            cache[page / SUPER_PAGES]
-                .get_mut()
-                .and_then(|sub| sub[page % SUPER_PAGES].take())
-        };
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
                 residents.probation_bytes -= bytes;
@@ -204,6 +199,16 @@ impl<T> Cache<T> {
     fn decoded_pages(&self) -> usize {
         let residents = self.residents.lock().unwrap();
         residents.active.len() + residents.probation.len()
+    }
+}
+
+fn take_slot<T>(
+    cache: &mut [OnceLock<Box<[OnceLock<Box<[T]>>]>>],
+    page: usize,
+) -> Option<Box<[T]>> {
+    match cache[page / SUPER_PAGES].get_mut() {
+        Some(sub) => sub[page % SUPER_PAGES].take(),
+        None => None,
     }
 }
 

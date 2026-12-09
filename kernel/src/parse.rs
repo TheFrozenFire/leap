@@ -3050,35 +3050,45 @@ fn bytes_start_with(bytes: &[u8], prefix: &[u8]) -> bool {
     true
 }
 
+/// Strip a leading `_private.<module>.0.` wrapper from `bytes`, returning the starting byte offset.
+#[inline]
+fn ns_key_start(bytes: &[u8]) -> usize {
+    const PRIVATE: &[u8] = b"_private.";
+    if !bytes_start_with(bytes, PRIVATE) {
+        return 0;
+    }
+    let mut i = PRIVATE.len();
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'.' && bytes[i + 1] == b'0' && bytes[i + 2] == b'.' {
+            return i + 3;
+        }
+        i += 1;
+    }
+    PRIVATE.len()
+}
+
+/// Byte offset of the last `.` at or after `start`, or `bytes.len()` if none.
+#[inline]
+fn ns_key_end(bytes: &[u8], start: usize) -> usize {
+    let mut j = bytes.len();
+    while j > start {
+        j -= 1;
+        if bytes[j] == b'.' {
+            return j;
+        }
+    }
+    bytes.len()
+}
+
 /// Extract the namespace prefix of `s` (everything before its last `.`), stripping any
 /// `_private.<module>.0.` wrapper so private helper lemmas sort beside the public
 /// declarations in the same namespace. A root-level name without a `.` (e.g. `Nat`,
 /// `String`) uses itself as its key so it sorts beside its `Nat.*` / `String.*` methods.
 #[inline]
 fn ns_key(s: &str) -> &str {
-    const PRIVATE: &[u8] = b"_private.";
     let bytes = s.as_bytes();
-    let mut start = 0;
-    if bytes_start_with(bytes, PRIVATE) {
-        start = PRIVATE.len();
-        let mut i = start;
-        while i + 2 < bytes.len() {
-            if bytes[i] == b'.' && bytes[i + 1] == b'0' && bytes[i + 2] == b'.' {
-                start = i + 3;
-                break;
-            }
-            i += 1;
-        }
-    }
-    let mut end = bytes.len();
-    let mut j = bytes.len();
-    while j > start {
-        j -= 1;
-        if bytes[j] == b'.' {
-            end = j;
-            break;
-        }
-    }
+    let start = ns_key_start(bytes);
+    let end = ns_key_end(bytes, start);
     &s[start..end]
 }
 
