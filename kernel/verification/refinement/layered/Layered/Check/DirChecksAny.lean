@@ -1628,6 +1628,840 @@ theorem hint_bucket_count (hs : SinkFollows wi si abs) {inp : parse.Input} {old 
         obtain ⟨rfl, rfl⟩ := hh
         exact hint_bucket_merge_count hs (by omega) (by omega) _ _ _ _ _ _ _ _ (by simp) hx hs2
 
+/-! ### The extending hint writer -/
+
+theorem hint_table_ext_loop_count (hs : SinkFollows wi si abs) {wi1 : Kernel.core.io.write.Write W}
+    {si1 : Kernel.core.io.seek.Seek W} :
+    ∀ (back : Kernel.snapshot.encode.write_hints_extending.closure_1 W → Usize) (out : Kernel.flat.writer.Writer W)
+      (bl : Kernel.snapshot.encode.write_hints_extending.closure_1 W) (buf : alloc.vec.Vec U32) (offset : U32)
+      (iter : core.ops.range.Range U32) (val : U32) out' x (done : List (List U8)) (cur : List U8),
+      WriterAt abs out done cur →
+      Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop wi si wi1 si1 back out bl buf
+        offset iter = Result.ok (.Ok val, out', x) →
+      ∃ done' cur' ws, WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ Kernel.flat.HINT_TABLE.val - 1 → secView done' cur' j = secView done cur j) ∧
+        secView done' cur' (Kernel.flat.HINT_TABLE.val - 1) =
+          secView done cur (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 (buf.val ++ ws ++ [val]) ∧
+        ws.length = iter.end.val - iter.start.val := by
+  partial_induct Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop
+  intro f ih back out bl buf offset iter val out' x done cur hx h
+  simp only at h
+  obtain ⟨⟨o, iter1⟩, hnx, h⟩ := bind_eq_ok h
+  obtain ⟨hlt, hge⟩ := Leap.Refinement.Models.range_next_u32_spec hnx
+  simp only [uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have hle : iter.end.val ≤ iter.start.val := by
+      by_contra hc; exact absurd (hlt (by omega)).1 (by simp)
+    obtain ⟨buf1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Ok u =>
+      simp only at h
+      have hh := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+      obtain ⟨rfl, rfl, -⟩ := hh
+      cases u
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+      refine ⟨d1, c1, [], hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, by simp; omega⟩
+      rw [hv1, ite_eq_left rfl]
+      simp [alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.vec_push_val hb1]
+    | Err e =>
+      simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+  | some nk =>
+    have hlt' : iter.start.val < iter.end.val := by
+      by_contra hc; exact absurd (hge (by omega)).1 (by simp)
+    obtain ⟨-, hst, hen⟩ := hlt hlt'
+    obtain ⟨buf1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have h1 : (∃ out1 buf2 d1 c1, s1 = Sum.inl (out1, buf2, iter1) ∧ WriterAt abs out1 d1 c1 ∧
+        (∀ j, j ≠ Kernel.flat.HINT_TABLE.val - 1 → secView d1 c1 j = secView done cur j) ∧
+        secView d1 c1 (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf2.val =
+          secView done cur (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf1.val) ∨
+        (∃ e rest, s1 = Sum.inr (.Err e, rest)) := by
+      split at hs1
+      · obtain ⟨⟨r, out1⟩, hw, hs1⟩ := bind_eq_ok hs1
+        simp only [uncurry_apply_pair] at hs1
+        cases r with
+        | Ok u =>
+          simp only at hs1
+          obtain ⟨buf2, hb2, hs1⟩ := bind_eq_ok hs1
+          cases u
+          obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+          simp only [alloc.vec.Vec.clear] at hb2
+          cases Result.ok_injective hb2
+          refine Or.inl ⟨out1, _, d1, c1, (Result.ok_injective hs1).symm, hx1,
+            fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+          rw [hv1, ite_eq_left rfl]
+          simp [alloc.vec.Vec.deref, Slice.from_val, leBytes32]
+        | Err e =>
+          simp only at hs1
+          exact Or.inr ⟨_, _, (Result.ok_injective hs1).symm⟩
+      · exact Or.inl ⟨out, _, done, cur, (Result.ok_injective hs1).symm, hx, fun _ _ => rfl, rfl⟩
+    rcases h1 with ⟨out1, buf2, d1, c1, rfl, hx1, ho1, hv1⟩ | ⟨e, rest, rfl⟩
+    · simp only [uncurry_apply_pair] at h
+      obtain ⟨⟨_, _, _⟩, -, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨offset1, -, h⟩ := bind_eq_ok h
+      obtain ⟨d2, c2, ws, hx2, ho2, hv2, hl2⟩ := ih _ _ _ _ _ _ _ _ _ _ _ hx1 h
+      refine ⟨d2, c2, offset :: ws, hx2, fun j hj => by rw [ho2 j hj, ho1 j hj], ?_, ?_⟩
+      · have key := hv1
+        rw [Leap.Refinement.Models.vec_push_val hb1] at key
+        rw [hv2]
+        calc _ = (secView d1 c1 (Kernel.flat.HINT_TABLE.val - 1) ++ leBytes32 buf2.val) ++ leBytes32 (ws ++ [val]) := by
+              simp [leBytes32_append, List.append_assoc]
+          _ = _ := by rw [key]; simp [leBytes32]
+      · rw [List.length_cons, hl2, hst, hen]; omega
+    · simp only at h
+      exact absurd (Result.ok_injective h) (by simp)
+
+private theorem slice_index_range_val' {α : Type} {order s : Slice α} {start end_ : Usize}
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice α)
+      order { start := start, «end» := end_ } = Result.ok s) :
+    start.val ≤ end_.val ∧ end_.val ≤ order.val.length ∧
+      s.val = (order.val.drop start.val).take (end_.val - start.val) := by
+  unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeUsizeSlice
+    core.slice.index.SliceIndexRangeUsizeSlice.index at h
+  dsimp only at h
+  split at h
+  · rename_i hle
+    cases Result.ok_injective h
+    refine ⟨hle.1, hle.2, ?_⟩
+    simp [List.slice, List.take_drop]
+  · simp at h
+
+theorem cast_usize_of_u32 (a : U32) : (UScalar.cast .Usize a).val = a.val := by
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (lt_of_lt_of_le a.hBounds (Nat.pow_le_pow_right (by decide) (by
+    rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
+
+/-- The extending hint writer's loop over keys: eight bytes per counted hint to `HINTS`, and at the
+end the hint table of one offset per key and the final count. -/
+theorem hints_ext_loop1_count (hs : SinkFollows wi si abs) {img : flat.Image} {nc nn tk on onm : U32}
+    {odir ohints : Slice U32} {entries : alloc.vec.Vec (U32 × U64 × U32)} {i1 i2 i3 i4 : Usize}
+    (hent : entries.val.length < 2 ^ 32) :
+    ∀ (iter : core.ops.range.Range U32) (out : flat.writer.Writer W) (inp : parse.Input) (written : U32)
+      (ni : Usize) out' (done : List (List U8)) (cur : List U8), WriterAt abs out done cur →
+      snapshot.encode.write_hints_extending_loop1 wi si iter out inp img nc nn tk on onm odir ohints
+        entries written ni i1 i2 i3 i4 = Result.ok (.Ok (), out') →
+      ∃ done' cur' ws val, WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ flat.HINTS.val - 1 → j ≠ flat.HINT_TABLE.val - 1 → secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (flat.HINTS.val - 1)).length =
+          (secView done cur (flat.HINTS.val - 1)).length + 8 * (val.val - written.val) ∧
+        secView done' cur' (flat.HINT_TABLE.val - 1) =
+          secView done cur (flat.HINT_TABLE.val - 1) ++ leBytes32 (ws ++ [val]) ∧
+        ws.length = tk.val ∧ written.val ≤ val.val := by
+  partial_induct snapshot.encode.write_hints_extending_loop1
+  intro f ih iter out inp written ni out' done cur hx h
+  obtain ⟨⟨o, iter1⟩, hnx, h⟩ := bind_eq_ok h
+  simp only [uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    simp only at h
+    split at h
+    · obtain ⟨⟨r, out2, c⟩, hst, h⟩ := bind_eq_ok h
+      simp only [uncurry_apply_pair] at h
+      cases r with
+      | Ok v =>
+        obtain ⟨c0, c1, c2, c3, c4, dni, c6⟩ := c
+        change (if dni = entries.len then (if v = written then Result.ok (core.result.Result.Ok (), out2)
+          else _) else _) = _ at h
+        have key : v = written ∧ out' = out2 := by
+          by_cases hd : dni = entries.len
+          · by_cases hv : v = written
+            · simp only [hd, hv, ↓reduceIte] at h
+              exact ⟨hv, (congrArg Prod.snd (Result.ok_injective h)).symm⟩
+            · simp only [hd, hv, ↓reduceIte] at h
+              obtain ⟨_, -, h⟩ := bind_eq_ok h; exact absurd h (by simp)
+          · simp only [hd, ↓reduceIte] at h
+            obtain ⟨_, -, h⟩ := bind_eq_ok h; exact absurd h (by simp)
+        obtain ⟨rfl, rfl⟩ := key
+        unfold snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1 at hst
+        simp only at hst
+        obtain ⟨⟨r', o', back'⟩, hl, hst⟩ := bind_eq_ok hst
+        have hh2 := Result.ok_injective hst
+        simp only [Prod.mk.injEq] at hh2
+        obtain ⟨rfl, rfl, -⟩ := hh2
+        obtain ⟨d2, c2', ws, hx2, ho2, hv2, hlw⟩ := hint_table_ext_loop_count hs _ _ _ _ _ _ _ _ _ _ _ hx hl
+        refine ⟨d2, c2', ws, v, hx2, fun j _ h2 => ho2 j h2, ?_, ?_, ?_, le_refl _⟩
+        · rw [ho2 _ (by simp [sec_HINTS_val, sec_HINT_TABLE_val])]; simp
+        · rw [hv2]; simp [alloc.vec.Vec.with_capacity]
+        · rw [hlw]; simp
+      | Err e => simp only at h; exact absurd (Result.ok_injective h) (by simp)
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h; exact absurd h (by simp)
+  | some nk =>
+    simp only at h
+    obtain ⟨o1, -, h⟩ := bind_eq_ok h
+    obtain ⟨ob, hob, h⟩ := bind_eq_ok h
+    have hobB : ob.val.length % 2 = 0 ∧ ob.val.length / 2 < 2 ^ 32 := by
+      cases o1 with
+      | none =>
+        cases Result.ok_injective hob
+        simp [Array.to_slice, Std.Array.empty]
+      | some ok1 =>
+        simp only [lift, Std.bind_ok] at hob
+        obtain ⟨x6, -, hob⟩ := bind_eq_ok hob
+        obtain ⟨x9, -, hob⟩ := bind_eq_ok hob
+        obtain ⟨hle, hlen2, hsv⟩ := slice_index_range_val' hob
+        rw [hsv]
+        have hlo := cast_usize_of_u32 x6
+        have hhi := cast_usize_of_u32 x9
+        have hx9 := x9.hBounds
+        have hm1 := Usize.wrapping_mul_val_eq (UScalar.cast .Usize x6) 2#usize
+        have hm2 := Usize.wrapping_mul_val_eq (UScalar.cast .Usize x9) 2#usize
+        simp only [List.length_take, List.length_drop]
+        rw [Nat.min_eq_left (by omega)]
+        have h2v : (2#usize : Usize).val = 2 := rfl
+        rw [h2v, hlo] at hm1
+        rw [h2v, hhi] at hm2
+        have hS : UScalar.size .Usize = 2 * 2 ^ (UScalarTy.Usize.numBits - 1) := by
+          rw [UScalar.size_def, ← Nat.pow_succ']
+          congr 1
+          rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h]
+        have hev : ∀ x, (x * 2 % UScalar.size .Usize) % 2 = 0 := by
+          intro x; rw [hS, Nat.mod_mul_right_mod]; omega
+        have e1 := hev x6.val
+        have e2 := hev x9.val
+        have hb2 : x9.val * 2 % UScalar.size .Usize ≤ x9.val * 2 := Nat.mod_le _ _
+        rw [← hm1] at e1; rw [← hm2] at e2 hb2
+        have hx9' : x9.val < 2 ^ 32 := by simpa using hx9
+        constructor <;> omega
+    obtain ⟨⟨i5, niE⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨s, hsl, h⟩ := bind_eq_ok h
+    have hsB : s.val.length < 2 ^ 32 := by
+      simp only [alloc.vec.Vec.index] at hsl
+      obtain ⟨-, -, hsv⟩ := slice_index_range_val' hsl
+      rw [hsv]; simp only [List.length_take, List.length_drop]
+      have : (alloc.vec.Vec.slice entries).val.length = entries.val.length := by
+        first | rfl | simp [alloc.vec.Vec.slice]
+      omega
+    obtain ⟨⟨r, out1⟩, hb, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    cases r with
+    | Ok val =>
+      simp only at h
+      obtain ⟨d1, c1, hx1, ho1, hn1, hle1⟩ := hint_bucket_count hs hx hobB.1 hobB.2 hsB hb
+      obtain ⟨d2, c2, ws, valF, hx2, ho2, hn2, hv2, hlw, hle2⟩ := ih _ _ _ _ _ _ _ _ hx1 h
+      refine ⟨d2, c2, ws, valF, hx2, fun j h1 h2 => by rw [ho2 j h1 h2, ho1 j h1], ?_, ?_, hlw, by omega⟩
+      · rw [hn2, hn1]; omega
+      · rw [hv2, ho1 _ (by simp [sec_HINTS_val, sec_HINT_TABLE_val])]
+    | Err e => simp only at h; exact absurd (Result.ok_injective h) (by simp)
+
+/-! ### The extending declaration writer -/
+
+theorem decodeProjection_decls {f : ImageFormat} {b : ByteArray} {V : ImageProjection}
+    (h : decodeProjection f b = some V) :
+    ∃ d decls, loadDirectory f b = .ok d ∧
+      decodeAll (decodeDecl b d) (d.countOf DECLS) = some decls ∧ V.decls = decls.map (·.2) := by
+  unfold decodeProjection at h
+  simp only [Option.bind_eq_bind] at h
+  obtain ⟨d, hd, h⟩ := Option.bind_eq_some_iff.mp h
+  have hld : loadDirectory f b = .ok d := by
+    unfold Except.toOption at hd
+    split at hd
+    · rename_i d' hl; cases hd; exact hl
+    · cases hd
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · simp at h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨decls, hdecls, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  have hV : V.decls = decls.map (·.2) := by
+    split at h
+    · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+      cases Option.some.inj h; rfl
+    · split at h
+      · obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+        cases Option.some.inj h; rfl
+      · simp at h
+  exact ⟨d, decls, hld, hdecls, hV⟩
+
+theorem decodeDecl_name {b : ByteArray} {d : Directory} {i n : Nat} {row : Leap.SessionTheory.RowView Nat}
+    (h : decodeDecl b d i = some (n, row)) :
+    row.name = n ∧ ∃ r, record b d DECLS 8 i = some r ∧ r[0]? = some n := by
+  unfold decodeDecl at h
+  simp only [Option.bind_eq_bind] at h
+  obtain ⟨r, hr, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨p, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨tag, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  by_cases hc : identityPrefix tag > p.length
+  · simp only [hc, ↓reduceIte, Option.bind_none] at h; cases h
+  simp only [hc, ↓reduceIte] at h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨fl, -, h⟩ := Option.bind_eq_some_iff.mp h
+  by_cases hf : fl / 4 ≠ 0
+  · exact absurd h (by simp [hf])
+  simp only [hf, ↓reduceIte] at h
+  obtain ⟨nm, hnm, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+  cases Option.some.inj h
+  exact ⟨rfl, r, hr, hnm⟩
+
+theorem record_head {b : ByteArray} {d : Directory} {id w i : Nat} {r : List Nat}
+    (h : record b d id w i = some r) (hw : 0 < w) : r[0]? = u32At b d id (i * w) := by
+  unfold record u32Slice at h
+  split at h
+  · obtain ⟨w', rfl⟩ : ∃ w', w = w' + 1 := ⟨w - 1, by omega⟩
+    rw [List.range_succ_eq_map, List.mapM_cons] at h
+    simp only [Option.bind_eq_bind] at h
+    obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨rest, -, h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    simpa using ha.symm
+  · cases h
+
+/-- The base image's declaration records carry strictly ascending names below the base's name
+count, read off the first word of each record. -/
+theorem base_decl_names {input : parse.Input} {baseImg : alloc.sync.Arc flat.Image}
+    (Wt : ExtendingBaseWitness input baseImg) {ws : Slice U32}
+    (hws : flat.Image.u32s (alloc.sync.Arc.deref baseImg) flat.DECLS = Result.ok ws) :
+    ∃ names : List Nat, names.length = Wt.baseDir.countOf DECLS ∧ names.Pairwise (· < ·) ∧
+      (∀ n ∈ names, n < Wt.baseDir.countOf NAMES) ∧
+      ∀ i (hi : i < names.length) (h8 : 8 * i < ws.val.length), (ws.val[8 * i]'h8).val = names[i] := by
+  have hL := Wt.loaded
+  obtain ⟨mapped, f, hobs, hdB, himg⟩ := hL
+  obtain ⟨dV, decls, hdV, hdecls, hVd⟩ := decodeProjection_decls Wt.decoded
+  cases loadDirectory_det hdV hdB
+  obtain ⟨hsize, hget⟩ := decodeAll_at hdecls
+  obtain ⟨dI, hdI, -, -, -, -, hasc, hbnd, -⟩ := Wt.derived.1
+  cases loadDirectory_det hdI hdB
+  have hcounts := (dirChecks_of_loadDirectory hdB).1
+  simp only [countsOK, decide_eq_true_eq, Bool.and_eq_true] at hcounts
+  obtain ⟨-, -, -, -, -, -, hdi, -⟩ := hcounts
+  obtain ⟨-, -, -, hW4, -⟩ := base_image_reads Wt.loaded (sec := flat.DECLS)
+    (by rw [sec_DECLS_val] <;> decide) (by rw [sec_DECLS_val] <;> decide)
+  have hwr := hW4 ws hws
+  rw [sec_DECLS_val] at hwr
+  refine ⟨Wt.baseV.decls.toList.map (·.name), by simp [hVd, hsize], List.pairwise_map.mpr hasc,
+    fun n hn => ?_, fun i hi h8 => ?_⟩
+  · obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hn
+    have := hbnd row (Array.mem_toList_iff.mp hrow)
+    simp only [DECL_INDEX, NAMES] at this hdi ⊢
+    omega
+  · have hi' : i < decls.size := by simp [hVd] at hi; exact hi
+    have hd := hget i hi'
+    rw [show decls[i] = (decls[i].1, decls[i].2) from rfl] at hd
+    obtain ⟨hrn, r, hr, hr0⟩ := decodeDecl_name hd
+    have e1 := record_head hr (by decide)
+    have e2 : u32At (bytesOf Wt.all) Wt.baseDir DECLS (8 * i) = some (ws.val[8 * i]'h8).val := hwr (8 * i) h8
+    rw [hr0, Nat.mul_comm, e2] at e1
+    have hni : (Wt.baseV.decls.toList.map (·.name))[i] = decls[i].2.name := by
+      simp [hVd]
+    rw [hni, hrn]
+    exact (Option.some.inj e1).symm
+
+private theorem slice_index_usize_some {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = Result.ok x) : s.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  split at h
+  · simp at h
+  · rename_i x' hx
+    cases Result.ok_injective h
+    simpa using hx
+
+private theorem usize_mul8 {x : Usize} (h : 8 * x.val ≤ Usize.max) :
+    (Usize.wrapping_mul x 8#usize).val = 8 * x.val := by
+  have h8 : (8#usize : Usize).val = 8 := rfl
+  have hsz : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  rw [Usize.wrapping_mul_val_eq, h8, Nat.mod_eq_of_lt (by rw [hsz]; omega), Nat.mul_comm]
+
+/-- The skip loop over overridden or removed base records stops at a base record whose name is not
+a local key, or past the base. -/
+theorem decls_skip_spec {out : flat.writer.Writer W} {i : parse.Input} {img : alloc.sync.Arc flat.Image}
+    {pool : snapshot.encode.Pools} {tn written : Usize} {di : alloc.vec.Vec U32} {bd : Slice U32}
+    {bc : Usize} {decls : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {loc : alloc.vec.Vec (U32 × alloc.sync.Arc env.Decl)} {li i1 i2 : Usize} {i3 : flat.Image}
+    (hioor : IsOverriddenOrRemovedSpec) (hbd : 8 * bc.val ≤ bd.val.length) :
+    ∀ (bi : Usize) (r : parse.Input × Usize),
+      snapshot.encode.write_decls_loop1_loop0 out i img pool tn written di bd bc decls loc bi li i1 i2 i3 =
+        Result.ok r →
+      r.1 = i ∧ bi.val ≤ r.2.val ∧
+        (r.2.val < bc.val → ∃ x : U32, bd.val[8 * r.2.val]? = some x ∧
+          ¬ ∃ v, decls.«local».contents.lookup x = some v) := by
+  partial_induct snapshot.encode.write_decls_loop1_loop0
+  intro f ih bi r h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · rename_i hlt
+    have hlt' : bi.val < bc.val := by simpa using hlt
+    simp only [lift, Std.bind_ok] at hs
+    obtain ⟨x, hx, hs⟩ := bind_eq_ok hs
+    obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+    have hm := usize_mul8 (x := bi) (by have := bd.property; omega)
+    have hxv := slice_index_usize_some hx
+    rw [hm] at hxv
+    split at hs
+    · cases Result.ok_injective hs
+      simp only at h
+      obtain ⟨h1, h2, h3⟩ := ih _ _ h
+      have hadd : (Usize.wrapping_add bi 1#usize).val = bi.val + 1 :=
+        Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+          have := bd.property; have h1v : (1#usize : Usize).val = 1 := rfl; omega)
+      exact ⟨h1, by omega, h3⟩
+    · rename_i hbf
+      cases Result.ok_injective hs
+      simp only at h
+      cases Result.ok_injective h
+      refine ⟨rfl, le_refl _, fun _ => ⟨x, hxv, fun hv => hbf ?_⟩⟩
+      exact (hioor _ _ _ hb).mpr (Or.inl hv)
+  · rename_i hge
+    cases Result.ok_injective hs
+    simp only at h
+    cases Result.ok_injective h
+    refine ⟨rfl, le_refl _, fun hlt => absurd (by simpa using hlt) hge⟩
+
+/-- The merge of kept base records and local entries writes 32 bytes per record to `DECLS`, at most
+`tn` records in all: the written names strictly ascend below `tn`. -/
+theorem decls_merge_count (hs : SinkFollows wi si abs) {img : alloc.sync.Arc flat.Image} {tn : Usize}
+    {bd : Slice U32} {bc : Usize} {decls : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {loc : alloc.vec.Vec (U32 × alloc.sync.Arc env.Decl)} {i1 i2 : Usize} {i3 : flat.Image}
+    (hioor : IsOverriddenOrRemovedSpec) {B : List Nat} (hBl : B.length = bc.val)
+    (hBa : B.Pairwise (· < ·)) (hbd : 8 * bc.val ≤ bd.val.length)
+    (hBw : ∀ j (hj : j < B.length) (h8 : 8 * j < bd.val.length), (bd.val[8 * j]'h8).val = B[j])
+    (hLa : loc.val.Pairwise (fun a b => a.1.val < b.1.val))
+    (hLm : ∀ k d, (k, d) ∈ loc.val ↔ decls.«local».contents.lookup k = some d) :
+    ∀ (out : flat.writer.Writer W) (i : parse.Input) (pool : snapshot.encode.Pools) (written : Usize)
+      (di : alloc.vec.Vec U32) (bi li : Usize) out' pool' di' (done : List (List U8)) (cur : List U8),
+      WriterAt abs out done cur → di.val.length = tn.val →
+      (written.val = 0 ∨ ∃ last, written.val ≤ last + 1 ∧ last < tn.val ∧
+        (∀ j (hj : j < B.length), bi.val ≤ j → last < B[j]) ∧
+        (∀ k (hk : k < loc.val.length), li.val ≤ k → last < (loc.val[k]).1.val)) →
+      snapshot.encode.write_decls_loop1 wi si out i img pool tn written di bd bc decls loc bi li i1 i2 i3 =
+        Result.ok (.inr (out', pool', di')) →
+      ∃ done' cur' R, WriterAt abs out' done' cur' ∧
+        (∀ j, j ≠ flat.DECLS.val - 1 → secView done' cur' j = secView done cur j) ∧
+        (secView done' cur' (flat.DECLS.val - 1)).length =
+          (secView done cur (flat.DECLS.val - 1)).length + 32 * R ∧
+        written.val + R ≤ tn.val ∧ di'.val.length = tn.val := by
+  partial_induct snapshot.encode.write_decls_loop1
+  intro f ih out i pool written di bi li out' pool' di' done cur hx hdi hinv h
+  simp only at h
+  have hfin : written.val ≤ tn.val := by
+    rcases hinv with h0 | ⟨last, h1, h2, -, -⟩ <;> omega
+  obtain ⟨s, hs0, h⟩ := bind_eq_ok h
+  cases s with
+  | inr t =>
+    have ht : t = (out, pool, di) := by
+      split at hs0
+      · cases Result.ok_injective hs0
+      · split at hs0
+        · cases Result.ok_injective hs0
+        · exact (Sum.inr.inj (Result.ok_injective hs0)).symm
+    subst ht
+    simp only at h
+    have hh := Sum.inr.inj (Result.ok_injective h)
+    simp only [Prod.mk.injEq] at hh
+    obtain ⟨rfl, -, rfl⟩ := hh
+    exact ⟨done, cur, 0, hx, fun _ _ => rfl, by simp, by omega, hdi⟩
+  | inl u =>
+    simp only at h
+    obtain ⟨⟨i4, bi1⟩, hskip, h⟩ := bind_eq_ok h
+    obtain ⟨-, hbi, hnot⟩ := decls_skip_spec hioor hbd _ _ hskip
+    simp only at hbi hnot
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    obtain ⟨s3, hs3, hrec⟩ := bind_eq_ok h
+    cases s3 with
+    | inr t => simp only at hrec; cases Result.ok_injective hrec
+    | inl t =>
+    obtain ⟨o1, p1, w1, dd1, b2, l1⟩ := t
+    simp only at hrec
+    have hs2' : s2 = Sum.inr (o1, p1, w1, dd1, b2, l1) := by
+      cases s2 with
+      | inl t => simp only at hs3; cases Result.ok_injective hs3
+      | inr t => simp only at hs3; exact congrArg Sum.inr (Sum.inl.inj (Result.ok_injective hs3))
+    subst hs2'
+    have hlast : ∀ (n : Nat), (written.val = 0 ∨ ∃ last, written.val ≤ last + 1 ∧ last < n) →
+        ∀ last', (written.val = 0 ∨ ∃ last, written.val ≤ last + 1 ∧ last < last') → written.val ≤ last' := by
+      intro n _ last' hl'; rcases hl' with h0 | ⟨l, h1, h2⟩ <;> omega
+    have step : ∃ d1 c1 R1, WriterAt abs o1 d1 c1 ∧
+        (∀ j, j ≠ flat.DECLS.val - 1 → secView d1 c1 j = secView done cur j) ∧
+        (secView d1 c1 (flat.DECLS.val - 1)).length = (secView done cur (flat.DECLS.val - 1)).length + 32 * R1 ∧
+        w1.val = written.val + R1 ∧ dd1.val.length = tn.val ∧
+        (w1.val = 0 ∨ ∃ last, w1.val ≤ last + 1 ∧ last < tn.val ∧
+          (∀ j (hj : j < B.length), b2.val ≤ j → last < B[j]) ∧
+          (∀ k (hk : k < loc.val.length), l1.val ≤ k → last < (loc.val[k]).1.val)) := by
+      have hlen8 : ∀ (x : Usize), x.val < bc.val → 8 * x.val + 8 ≤ bd.val.length := fun x hx => by omega
+      have hwalk : (s1 = Sum.inl () → bc.val ≤ bi1.val ∨ (li.val < loc.val.length ∧
+            ∃ x : U32, bd.val[8 * bi1.val]? = some x ∧ ∃ p, loc.val[li.val]? = some p ∧ ¬ x < p.1)) ∧
+          (∀ out1 pool1 written1 di1 bi2 li2, s1 = Sum.inr (Sum.inr (out1, pool1, written1, di1, bi2, li2)) →
+            bi1.val < bc.val ∧ pool1 = pool ∧ li2 = li ∧ written1 = Usize.wrapping_add written 1#usize ∧
+            bi2 = Usize.wrapping_add bi1 1#usize ∧ di1.val.length = di.val.length ∧
+            (∃ x : U32, bd.val[8 * bi1.val]? = some x ∧ x.val < di.val.length ∧
+              (loc.val.length ≤ li.val ∨ ∃ p, loc.val[li.val]? = some p ∧ x < p.1)) ∧
+            ∀ d0 c0, WriterAt abs out d0 c0 → ∃ d1 c1, WriterAt abs out1 d1 c1 ∧
+              (∀ j, j ≠ flat.DECLS.val - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+              (secView d1 c1 (flat.DECLS.val - 1)).length = (secView d0 c0 (flat.DECLS.val - 1)).length + 32) := by
+        split at hs1
+        · rename_i hbc
+          have hbc' : bi1.val < bc.val := by simpa using hbc
+          have hm8 := usize_mul8 (x := bi1) (by have := bd.property; omega)
+          obtain ⟨c, hc, hs1⟩ := bind_eq_ok hs1
+          cases c with
+          | inr u =>
+            simp only at hs1
+            cases Result.ok_injective hs1
+            refine ⟨fun _ => Or.inr ?_, fun _ _ _ _ _ _ hh => (by cases hh)⟩
+            split at hc
+            · cases Result.ok_injective hc
+            · rename_i hne
+              simp only [lift, Std.bind_ok] at hc
+              obtain ⟨x, hx, hc⟩ := bind_eq_ok hc
+              obtain ⟨⟨p0, p1'⟩, hp, hc⟩ := bind_eq_ok hc
+              simp only [uncurry_apply_pair] at hc
+              split at hc
+              · cases Result.ok_injective hc
+              · rename_i hnlt
+                have hxv := slice_index_usize_some hx
+                rw [hm8] at hxv
+                have hpv : loc.val[li.val]? = some (p0, p1') := by
+                  simp only [alloc.vec.Vec.index] at hp
+                  exact slice_index_usize_some hp
+                have hli : li.val < loc.val.length := by
+                  by_contra hc'; rw [List.getElem?_eq_none (by omega)] at hpv; cases hpv
+                exact ⟨hli, x, hxv, (p0, p1'), hpv, hnlt⟩
+          | inl u =>
+            simp only [lift, Std.bind_ok] at hs1
+            obtain ⟨rec, hrec, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨i9, -, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨i10, hi10, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨_, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
+            simp only [uncurry_apply_pair] at hs1
+            obtain ⟨⟨r, outw⟩, hw, hs1⟩ := bind_eq_ok hs1
+            simp only [uncurry_apply_pair] at hs1
+            cases r with
+            | Err e =>
+              simp only at hs1
+              cases Result.ok_injective hs1
+              exact ⟨fun hh => (by cases hh), fun _ _ _ _ _ _ hh => (by cases hh)⟩
+            | Ok uu =>
+              cases Result.ok_injective hs1
+              refine ⟨fun hh => (by cases hh), fun out1 pool1 written1 di1 bi2 li2 hh => ?_⟩
+              simp only [Sum.inr.injEq, Prod.mk.injEq] at hh
+              obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hh
+              have hadd8 : (Usize.wrapping_add (Usize.wrapping_mul bi1 8#usize) 8#usize).val = 8 * bi1.val + 8 := by
+                have hbp := bd.property
+                have h8 : (8#usize : Usize).val = 8 := rfl
+                have hbl : 8 * bi1.val + 8 ≤ bd.val.length := hlen8 bi1 hbc'
+                rw [Leap.Refinement.Models.usize_wrapping_add_val (Usize.wrapping_mul bi1 8#usize) 8#usize
+                  (by rw [hm8, h8]; omega), hm8, h8]
+              obtain ⟨hle, hlen, hrv⟩ := slice_index_range_val' hrec
+              simp only [hadd8, hm8] at hle hlen hrv
+              have hrl : rec.val.length = 8 := by rw [hrv]; simp; omega
+              have hi10v := slice_index_usize_some hi10
+              have hx0 : bd.val[8 * bi1.val]? = some i10 := by
+                rw [hrv] at hi10v; simpa using hi10v
+              obtain ⟨hlt, hback⟩ := vec_index_mut_spec hmut
+              rw [cast_usize_of_u32] at hlt
+              refine ⟨hbc', rfl, rfl, rfl, rfl, by simp [hback], ⟨i10, hx0, hlt, ?_⟩, ?_⟩
+              · split at hc
+                · rename_i heq
+                  left
+                  have h' := congrArg (fun x : Usize => x.val) heq
+                  simp [alloc.vec.Vec.len] at h'
+                  omega
+                · rename_i hne
+                  simp only [lift, Std.bind_ok] at hc
+                  obtain ⟨x, hx, hc⟩ := bind_eq_ok hc
+                  obtain ⟨⟨p0, p1'⟩, hp, hc⟩ := bind_eq_ok hc
+                  simp only [uncurry_apply_pair] at hc
+                  split at hc
+                  · rename_i hlt'
+                    have hxv := slice_index_usize_some hx
+                    rw [hm8, hx0] at hxv
+                    cases Option.some.inj hxv
+                    have hpv : loc.val[li.val]? = some (p0, p1') := by
+                      simp only [alloc.vec.Vec.index] at hp
+                      exact slice_index_usize_some hp
+                    exact Or.inr ⟨(p0, p1'), hpv, hlt'⟩
+                  · cases Result.ok_injective hc
+              · intro d0 c0 hx0'
+                obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx0' hw
+                refine ⟨d1, c1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_⟩
+                rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length, hrl]
+        · rename_i hge
+          cases Result.ok_injective hs1
+          exact ⟨fun _ => Or.inl (by simp at hge; omega), fun _ _ _ _ _ _ hh => (by cases hh)⟩
+      have hBget : ∀ (x : U32), bd.val[8 * bi1.val]? = some x → bi1.val < bc.val →
+          ∃ hj : bi1.val < B.length, x.val = B[bi1.val] := by
+        intro x hx hlt
+        have h8 : 8 * bi1.val < bd.val.length := by omega
+        refine ⟨by omega, ?_⟩
+        rw [List.getElem?_eq_getElem h8] at hx
+        rw [← Option.some.inj hx]
+        exact hBw _ _ h8
+      have hBasc : ∀ j₁ j₂ (h₁ : j₁ < B.length) (h₂ : j₂ < B.length), j₁ < j₂ → B[j₁] < B[j₂] :=
+        fun j₁ j₂ h₁ h₂ hlt => List.pairwise_iff_getElem.mp hBa j₁ j₂ h₁ h₂ hlt
+      have hLasc : ∀ k₁ k₂ (h₁ : k₁ < loc.val.length) (h₂ : k₂ < loc.val.length), k₁ < k₂ →
+          (loc.val[k₁]).1.val < (loc.val[k₂]).1.val :=
+        fun k₁ k₂ h₁ h₂ hlt => List.pairwise_iff_getElem.mp hLa k₁ k₂ h₁ h₂ hlt
+      have hwb : ∀ last, (written.val = 0 ∨ ∃ l, written.val ≤ l + 1 ∧ l < tn.val ∧
+          (∀ j (hj : j < B.length), bi.val ≤ j → l < B[j]) ∧
+          (∀ k (hk : k < loc.val.length), li.val ≤ k → l < (loc.val[k]).1.val)) →
+          ((∀ l, (∀ j (hj : j < B.length), bi.val ≤ j → l < B[j]) →
+            (∀ k (hk : k < loc.val.length), li.val ≤ k → l < (loc.val[k]).1.val) → l < last)) →
+          written.val ≤ last := by
+        intro last hi hl
+        rcases hi with h0 | ⟨l, h1, -, h3, h4⟩
+        · omega
+        · have := hl l h3 h4; omega
+      rcases s1 with u1 | (⟨e, o, pp⟩ | ⟨out1, pool1, written1, di1, bi2, li2⟩)
+      · have hcond := hwalk.1 rfl
+        simp only at hs2
+        split at hs2
+        · rename_i hltl
+          have hli : li.val < loc.val.length := by simpa [alloc.vec.Vec.len] using hltl
+          simp only [lift, Std.bind_ok, uncurry_apply_pair] at hs2
+          obtain ⟨⟨nm, dcl⟩, hidx, hs2⟩ := bind_eq_ok hs2
+          simp only [uncurry_apply_pair] at hs2
+          obtain ⟨⟨rec, pool1'⟩, -, hs2⟩ := bind_eq_ok hs2
+          simp only [uncurry_apply_pair] at hs2
+          obtain ⟨i6, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨⟨_, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
+          simp only [uncurry_apply_pair] at hs2
+          obtain ⟨⟨r, outw⟩, hw, hs2⟩ := bind_eq_ok hs2
+          simp only [uncurry_apply_pair] at hs2
+          cases r with
+          | Err e => simp only at hs2; cases Result.ok_injective hs2
+          | Ok uu =>
+            simp only [lift, Std.bind_ok] at hs2
+            have hh := Sum.inr.inj (Result.ok_injective hs2)
+            simp only [Prod.mk.injEq] at hh
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hh
+            have hpv : loc.val[li.val]? = some (nm, dcl) := by
+              simp only [alloc.vec.Vec.index] at hidx
+              exact slice_index_usize_some hidx
+            have hnm : nm = (loc.val[li.val]'hli).1 := by
+              rw [List.getElem?_eq_getElem hli] at hpv; rw [Option.some.inj hpv]
+            obtain ⟨hlt7, hback⟩ := vec_index_mut_spec hmut
+            rw [cast_usize_of_u32] at hlt7
+            have hwle : written.val ≤ nm.val := hwb nm.val hinv (fun l _ h4 => by rw [hnm]; exact h4 _ hli (le_refl _))
+            have hw1 : (Usize.wrapping_add written 1#usize).val = written.val + 1 :=
+              Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+                have h1 : (1#usize : Usize).val = 1 := rfl
+                have := hwle; have := hlt7; have := hdi; scalar_tac)
+            have hl1 : (Usize.wrapping_add li 1#usize).val = li.val + 1 :=
+              Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+                have := loc.property; have h1 : (1#usize : Usize).val = 1 := rfl; omega)
+            obtain ⟨d1, c1, hx1, -, -, hv1⟩ := u32s_view hs hx hw
+            refine ⟨d1, c1, 1, hx1, fun j hj => by rw [hv1 j, ite_eq_right hj], ?_, hw1, ?_, Or.inr ⟨nm.val, ?_, ?_, ?_, ?_⟩⟩
+            · rw [hv1, ite_eq_left rfl, List.length_append, leBytes32_length]
+              simp [Array.to_slice]
+            · simp [hback, hdi]
+            · omega
+            · omega
+            · intro j hj hle
+              rcases hcond with hge | ⟨-, x, hx, p, hp, hnlt⟩
+              · omega
+              · obtain ⟨hjb, hxB⟩ := hBget x hx (by omega)
+                rw [hpv] at hp
+                cases Option.some.inj hp
+                have hne : x ≠ nm := by
+                  intro hxe
+                  obtain ⟨y, hy, hny⟩ := hnot (by omega)
+                  rw [hx] at hy; cases Option.some.inj hy
+                  exact hny ⟨dcl, (hLm _ _).mp (by rw [hxe]; exact List.mem_of_getElem? hpv)⟩
+                have hne' : x.val ≠ nm.val := fun h => hne (UScalar.eq_of_val_eq h)
+                have hxle : nm.val ≤ x.val := by
+                  have := hnlt; simp only at this; exact Nat.le_of_not_lt this
+                rcases Nat.lt_or_eq_of_le hle with hlt | heq
+                · have := hBasc _ _ hjb hj hlt; omega
+                · subst heq; omega
+            · intro k hk hle
+              rw [hnm]
+              exact hLasc _ _ hli hk (by omega)
+        · have hh := Sum.inr.inj (Result.ok_injective hs2)
+          simp only [Prod.mk.injEq] at hh
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hh
+          refine ⟨done, cur, 0, hx, fun _ _ => rfl, by simp, by simp, hdi, ?_⟩
+          rcases hinv with h0 | ⟨l, h1, h2, h3, h4⟩
+          · exact Or.inl h0
+          · exact Or.inr ⟨l, h1, h2, fun j hj hle => h3 j hj (by omega), h4⟩
+      · simp only at hs2; cases Result.ok_injective hs2
+      · obtain ⟨hbc, hpe, hle2, hwe, hbe, hdl, ⟨x, hxb, hxlt, hxl⟩, hwr⟩ := hwalk.2 _ _ _ _ _ _ rfl
+        simp only at hs2
+        have hh := Sum.inr.inj (Result.ok_injective hs2)
+        simp only [Prod.mk.injEq] at hh
+        obtain ⟨e1, e2, e3, e4, e5, e6⟩ := hh
+        subst o1 p1 w1 dd1 b2 l1
+        subst pool1 li2 written1 bi2
+        obtain ⟨hjb, hxB⟩ := hBget x hxb hbc
+        have hwle : written.val ≤ x.val := hwb x.val hinv (fun l h3 _ => by rw [hxB]; exact h3 _ hjb hbi)
+        have hw1 : (Usize.wrapping_add written 1#usize).val = written.val + 1 :=
+          Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+            have h1 : (1#usize : Usize).val = 1 := rfl
+            have := hwle; have := hxlt; have := hdi; scalar_tac)
+        have hb1 : (Usize.wrapping_add bi1 1#usize).val = bi1.val + 1 :=
+          Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+            have := bd.property; have h1 : (1#usize : Usize).val = 1 := rfl; omega)
+        obtain ⟨d1, c1, hx1, ho1, hl1⟩ := hwr done cur hx
+        refine ⟨d1, c1, 1, hx1, ho1, by rw [hl1], hw1, by rw [hdl, hdi], Or.inr ⟨x.val, ?_, ?_, ?_, ?_⟩⟩
+        · omega
+        · omega
+        · intro j hj hle
+          rw [hxB]; exact hBasc _ _ hjb hj (by omega)
+        · intro k hk hle
+          rcases hxl with hge | ⟨p, hp, hxp⟩
+          · omega
+          · have hli : li.val < loc.val.length := by
+              by_contra hc; rw [List.getElem?_eq_none (by omega)] at hp; cases hp
+            rw [List.getElem?_eq_getElem hli] at hp
+            cases Option.some.inj hp
+            have hxp' : x.val < (loc.val[li.val]'hli).1.val := hxp
+            rcases Nat.lt_or_eq_of_le hle with hlt | heq
+            · have := hLasc _ _ hli hk hlt; omega
+            · subst heq; exact hxp'
+    obtain ⟨d1, c1, R1, hx1, ho1, hl1, hw1, hdd1, hinv1⟩ := step
+    obtain ⟨d2, c2, R2, hx2, ho2, hl2, hw2, hdd2⟩ :=
+      ih _ _ _ _ _ _ _ _ _ _ _ _ hx1 hdd1 hinv1 hrec
+    refine ⟨d2, c2, R1 + R2, hx2, fun j hj => (ho2 j hj).trans (ho1 j hj), ?_, by omega, hdd2⟩
+    rw [hl2, hl1]; ring
+
+/-- The merge loop's early results are I/O errors. -/
+theorem decls_loop1_inl {img : alloc.sync.Arc flat.Image} {tn : Usize} {bd : Slice U32} {bc : Usize}
+    {decls : storage.Map U32 (alloc.sync.Arc env.Decl)} {loc : alloc.vec.Vec (U32 × alloc.sync.Arc env.Decl)}
+    {i1 i2 : Usize} {i3 : flat.Image} :
+    ∀ (out : flat.writer.Writer W) (i : parse.Input) (pool : snapshot.encode.Pools) (written : Usize)
+      (di : alloc.vec.Vec U32) (bi li : Usize) t,
+      snapshot.encode.write_decls_loop1 wi si out i img pool tn written di bd bc decls loc bi li i1 i2 i3 =
+        Result.ok (.inl t) → ∃ e, t.1 = .Err e := by
+  partial_induct snapshot.encode.write_decls_loop1
+  intro f ih out i pool written di bi li t h
+  simp only at h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  cases s with
+  | inr t' => simp only at h; cases Result.ok_injective h
+  | inl _ =>
+    simp only at h
+    obtain ⟨⟨i4, bi1⟩, -, h⟩ := bind_eq_ok h
+    simp only [uncurry_apply_pair] at h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    obtain ⟨s3, hs3, hrec⟩ := bind_eq_ok h
+    cases s3 with
+    | inl t' =>
+      obtain ⟨o1, p1, w1, dd1, b2, l1⟩ := t'
+      simp only at hrec
+      exact ih _ _ _ _ _ _ _ _ hrec
+    | inr t' =>
+      simp only at hrec
+      cases Result.ok_injective hrec
+      cases s2 with
+      | inr _ => simp only at hs3; cases Result.ok_injective hs3
+      | inl t'' =>
+        simp only at hs3
+        cases Result.ok_injective hs3
+        rcases s1 with u1 | (e1 | e2)
+        · simp only at hs2
+          split at hs2
+          · simp only [lift, Std.bind_ok] at hs2
+            obtain ⟨⟨nm, dcl⟩, -, hs2⟩ := bind_eq_ok hs2
+            simp only [uncurry_apply_pair] at hs2
+            obtain ⟨⟨rec, pool1'⟩, -, hs2⟩ := bind_eq_ok hs2
+            simp only [uncurry_apply_pair] at hs2
+            obtain ⟨i6, -, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨⟨_, back⟩, -, hs2⟩ := bind_eq_ok hs2
+            simp only [uncurry_apply_pair] at hs2
+            obtain ⟨⟨r, outw⟩, -, hs2⟩ := bind_eq_ok hs2
+            simp only [uncurry_apply_pair] at hs2
+            cases r with
+            | Err e => simp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+            | Ok _ => simp only [lift, Std.bind_ok] at hs2; cases Result.ok_injective hs2
+          · cases Result.ok_injective hs2
+        · simp only at hs2
+          cases Result.ok_injective hs2
+          split at hs1
+          · obtain ⟨c, -, hs1⟩ := bind_eq_ok hs1
+            cases c with
+            | inr _ => simp only at hs1; cases Result.ok_injective hs1
+            | inl _ =>
+              simp only [lift, Std.bind_ok] at hs1
+              obtain ⟨rec, -, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨i9, -, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨i10, -, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨⟨_, back⟩, -, hs1⟩ := bind_eq_ok hs1
+              simp only [uncurry_apply_pair] at hs1
+              obtain ⟨⟨r, outw⟩, -, hs1⟩ := bind_eq_ok hs1
+              simp only [uncurry_apply_pair] at hs1
+              cases r with
+              | Err e => simp only at hs1; cases Result.ok_injective hs1; exact ⟨e, rfl⟩
+              | Ok _ => cases Result.ok_injective hs1
+          · cases Result.ok_injective hs1
+        · simp only at hs2
+          cases Result.ok_injective hs2
+
+/-- The extending `write_decls`: 32 bytes per record to `DECLS`, at most `tn` records, and a
+declaration index of `tn` slots. -/
+theorem write_decls_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} (Wt : ExtendingBaseWitness inp img) (hsort : SortUnstableByLaw)
+    (hsle : SortedLocalEntriesSpec) (hioor : IsOverriddenOrRemovedSpec)
+    {pool pool' : snapshot.encode.Pools} {tn : Usize} {idx : alloc.vec.Vec U32}
+    {out out' : flat.writer.Writer W} {done : List (List U8)} {cur : List U8} (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_decls wi si out inp (some img) pool tn = Result.ok (.Ok idx, out', pool')) :
+    ∃ done' cur' R, WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.DECLS.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.DECLS.val - 1)).length = (secView done cur (flat.DECLS.val - 1)).length + 32 * R ∧
+      R ≤ tn.val ∧ idx.val.length = tn.val := by
+  unfold snapshot.encode.write_decls at h
+  obtain ⟨di, hdi, h⟩ := bind_eq_ok h
+  have hdil : di.val.length = tn.val := by
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 tn rfl
+    rw [hdi, WP.spec_ok] at hsp
+    rw [hsp.1]; simp
+  simp only [lift, Std.bind_ok] at h
+  obtain ⟨bd, hbd, h⟩ := bind_eq_ok h
+  obtain ⟨bc, hbc, h⟩ := bind_eq_ok h
+  obtain ⟨decls, hdecls, h⟩ := bind_eq_ok h
+  obtain ⟨loc, hloc, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs', h⟩ := bind_eq_ok h
+  obtain ⟨⟨sb, hsb, -⟩, -, -, -, -⟩ := base_image_reads Wt.loaded (sec := flat.DECLS)
+    (by rw [sec_DECLS_val] <;> decide) (by rw [sec_DECLS_val] <;> decide)
+  obtain ⟨-, hbcv, hsbl⟩ := base_section_of Wt.loaded (sec := flat.DECLS)
+    (by rw [sec_DECLS_val] <;> decide) (by rw [sec_DECLS_val] <;> decide) hsb hbc
+  have hbdl := base_u32s_length hsb hbd
+  rw [sec_DECLS_val] at hbcv hsbl
+  have hbd8 : 8 * bc.val ≤ bd.val.length := by
+    simp [widths] at hsbl; omega
+  obtain ⟨B, hBl, hBa, -, hBw⟩ := base_decl_names Wt hbd
+  have hBl' : B.length = bc.val := by rw [hBl, hbcv]; rfl
+  obtain ⟨hLa, hLm⟩ := hsle _ _ hsort hloc
+  cases s with
+  | inl t =>
+    obtain ⟨e, he⟩ := decls_loop1_inl _ _ _ _ _ _ _ _ hs'
+    simp only at h
+    have := congrArg Prod.fst (Result.ok_injective h)
+    rw [he] at this; cases this
+  | inr t =>
+    obtain ⟨out1, pool1, di1⟩ := t
+    simp only at h
+    have hh := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hh
+    obtain ⟨rfl, rfl, rfl⟩ := hh
+    obtain ⟨d', c', R, hx', ho', hl', hR, hdl'⟩ :=
+      decls_merge_count hs hioor hBl' hBa hbd8 (fun j hj h8 => hBw j hj h8) hLa hLm
+        _ _ _ _ _ _ _ _ _ _ _ _ hx hdil (Or.inl rfl) hs'
+    exact ⟨d', c', R, hx', ho', hl', by simpa using hR, hdl'⟩
+
 /-- The extending branch of `encodeBody`, over any bootstrap slice, writes a stream passing the
 directory checks. The hint counts fit in `u32` because `write_hints_extending` refuses to return
 past them (`checked_add … expect("hint index exhausted")`). -/
