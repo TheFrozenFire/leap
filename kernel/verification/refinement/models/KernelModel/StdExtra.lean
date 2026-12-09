@@ -824,7 +824,7 @@ def core.result.Result.unwrap_or_else
 @[rust_fun "core::iter::range::{core::iter::traits::exact_size::ExactSizeIterator<core::ops::range::Range<usize>, usize>}::len"]
 def core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize.len
     (r : core.ops.range.Range Std.Usize) : Result Std.Usize :=
-  if r.start.val < r.end.val then r.end - r.start else ok 0#usize
+  ok (UScalar.ofNatCore (r.end.val - r.start.val) (Nat.lt_of_le_of_lt (Nat.sub_le _ _) r.end.hBounds))
 
 @[rust_fun "core::slice::{core::slice::SlicePattern<[@T], @T>}::as_slice"]
 def Slice.Insts.CoreSliceSlicePattern.as_slice {T : Type _} (s : Slice T) : Result (Slice T) :=

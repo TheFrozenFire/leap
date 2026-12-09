@@ -67,22 +67,6 @@ def thaw_refusal_messages(source):
     return {json.loads(literal) for literal in literals}
 
 
-def compare_owner(fields):
-    _, operation, data, argument, observed = fields
-    key = int(argument)
-    fixture = {"words": "wordsData", "ragged": "raggedData"}[data]
-    stop = key if operation == "construct" else 8
-    target, observe = {
-        "construct": ("storage.packed.MappedOwnerBase.ofByteRange", "fun _ => ok ()"),
-        "get": ("storage.packed.MappedOwnerBase.get", f"fun b => storage.packed.MappedOwnerBase.get b {key}#u32"),
-        "lookup": ("Kernel.storage.packed.OwnerMap.lookup_entry",
-                   f"fun b => Kernel.storage.packed.OwnerMap.lookup_entry (seededOwners b) {key}#u32"),
-    }[operation]
-    call = f"(ownerBase {fixture} {stop}#usize >>= {observe})"
-    command = f"example : {call} = {observed} := by\n  owner_case"
-    return target, command
-
-
 def compare_dense_range(fields):
     _, start, end, raw, alignment, observed = fields
     start, end = int(start), int(end)
@@ -124,15 +108,8 @@ def write_coverage(counts, contract_cases):
             elif name == "core.ops.range.Range.Insts.CoreCloneClone.clone":
                 scope = "primitive u32 clone"
             kind = "direct on listed cases"
-            if name == "storage.packed.MappedOwnerBase.ofByteRange":
-                kind = "comparison fixture"
-                scope = "validated owner range and deferred index reader, observed through construction and get"
-            if name in {"Kernel.storage.packed.DenseIndex.as_slice", "Kernel.storage.packed.OwnerMap.lookup_entry"}:
+            if name.startswith("Kernel."):
                 kind = "generated definition on listed cases"
-            if name == "Kernel.storage.packed.OwnerMap.lookup_entry":
-                scope = "seeded local overlay, one hit and one miss on the ragged base"
-            if name == "storage.packed.MappedOwnerBase.get":
-                scope = "one-based slots, out-of-range key and deferred failure on an aligned ragged index"
             if name == "Kernel.storage.packed.DenseIndex.as_slice":
                 scope = "loaded backing observed eight-aligned; ranges 0..0, 0..16, 4..12, 0..3"
             if kind == "direct on listed cases":
@@ -144,7 +121,7 @@ def write_coverage(counts, contract_cases):
             if kind == "def":
                 writer.writerow((name, "cast model helper", "", "bytemuck.cast_slice",
                                  "separate coverage requires comparison through every caller"))
-        for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Image.load"):
+        for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Mapped.new"):
             writer.writerow((name, "conditional on backing interpretation", "", name, ""))
         for name, count in sorted(contract_cases.items()):
             writer.writerow((name, "host error constructor cases", count, name, "Rust kind and display"))
@@ -158,7 +135,7 @@ def main():
     stamp = dict(line.split(" ", 1) for line in (GEN / "Generated.stamp").read_text().splitlines())
     if stamp["patches"] != "none" or stamp["mode"] != "whole":
         raise ValueError("the loader contract requires an unpatched whole extraction")
-    subprocess.run(["lake", "build", "Kernel.Loader"], cwd=ROOT, check=True)
+    subprocess.run(["lake", "build", "Kernel"], cwd=ROOT, check=True)
     for check in ("CastUses.lean", "UnusedExternals.lean"):
         subprocess.run(["lake", "env", "lean", str(LOADER / check)], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as workspace:
@@ -179,7 +156,7 @@ def main():
         with (example / "flat.rs").open("a") as source:
             source.write("\n" + (LOADER / "rejections.rs").read_text())
         with (example / "storage/packed.rs").open("a") as source:
-            source.write("\n" + (LOADER / "owner.rs").read_text())
+            source.write("\n" + (LOADER / "dense.rs").read_text())
         with (example / "snapshot.rs").open("a") as source:
             source.write("\npub(crate) use thaw::compare_refusals;\n")
         with (example / "snapshot/thaw.rs").open("a") as source:
@@ -204,16 +181,15 @@ def main():
             raise ValueError(f"{len(inputs)} ABI inputs give {fingerprint:016x}, but Cargo supplied {match[1]}")
         references = (LOADER.parent / "external_values/CaseReferences.lean").read_text()
         counts = {}
-        equations = ["import Kernel.Loader", "import Lean", references,
+        equations = ["import Kernel", "import Lean", references,
                      "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast"]
         add_checked_case(equations, counts, "flat.fingerprint",
                          f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
         equations.append((LOADER / "DecoderPrelude.lean").read_text())
-        equations.append((LOADER / "OwnerPrelude.lean").read_text())
+        equations.append((LOADER / "DensePrelude.lean").read_text())
         equations.append((LOADER / "WriterPrelude.lean").read_text())
         equations.append((LOADER / "HostRows.lean").read_text())
         contract_cases = {}
-        owner_rows = set()
         dense_ranges = []
         seen = []
         rejections = set()
@@ -248,14 +224,6 @@ def main():
                 dense_ranges.append((int(fields[1]), int(fields[2]), fields[4]))
                 if command := compare_dense_range(fields):
                     add_checked_case(equations, counts, "Kernel.storage.packed.DenseIndex.as_slice", command)
-                continue
-            if fields[0] == "owner":
-                key = tuple(fields[1:4])
-                if key in owner_rows:
-                    raise ValueError(f"duplicate owner observation: {key}")
-                owner_rows.add(key)
-                target, command = compare_owner(fields)
-                add_checked_case(equations, counts, target, command)
                 continue
             if fields[0] in {"decoder", "writer"}:
                 _, symbol, command = fields
@@ -301,11 +269,6 @@ def main():
         required_ranges = [(0, 0), (0, 16), (4, 12), (0, 3), (1, 5), (2, 6), (3, 7), (1, 1)]
         if sorted(dense_ranges) != sorted((a, b, "misaligned" if a % 4 else "aligned") for a, b in required_ranges):
             raise ValueError(f"unexpected dense index ranges: {dense_ranges}")
-        required_owners = {("get", "words", str(i)) for i in range(4)} | {
-            ("construct", "ragged", "8"), ("construct", "ragged", "7"), ("get", "ragged", str(2**32-1)),
-            ("lookup", "ragged", "42"), ("lookup", "ragged", "43")}
-        if owner_rows != required_owners:
-            raise ValueError(f"unexpected owner cases: {owner_rows ^ required_owners}")
         if not all(library_cases.values()):
             raise ValueError(f"missing library cases: {library_cases}")
         if "Eof" not in rejections or len(rejections) != 14:
@@ -338,7 +301,7 @@ def main():
             status = "rust-only" if columns[0] == "dense-range" and columns[4] == "misaligned" else "checked"
             print(f"{status}\t{row}")
         print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(refusals)} thaw refusals, "
-              f"{len(owner_rows)} owner observations, {len(dense_ranges)} dense ranges, {len(seen)} casts, "
+              f"{len(dense_ranges)} dense ranges, {len(seen)} casts, "
               f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
               f"range clones at {stamp['commit']}.")
 

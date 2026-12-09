@@ -9,6 +9,10 @@ theorem mappedBytes (backing : flat.Mapped) (bytes : Slice U8) (aligned : Bool)
     flat.mapped_bytes backing = ok bytes := by simp [flat.mapped_bytes, observed]
 #check_case_reference LoaderHostRows.mappedBytes flat.mapped_bytes
 
+theorem mappedNew (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8)))) :
+    flat.Mapped.new backing = ok (flat.packBacking backing) := rfl
+#check_case_reference LoaderHostRows.mappedNew flat.Mapped.new
+
 theorem bad (message : Str) :
     flat.bad message = ok (flat.invalidDataError message) := rfl
 #check_case_reference LoaderHostRows.bad flat.bad
