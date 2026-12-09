@@ -571,7 +571,7 @@ theorem reserved_nat_typed (P : Pred)
 
 ### 6.6 Queries
 
-Queries (`parse/query.rs:14-170`, *read*; `T/Query.lean:20-213`, *read*) flush first, then answer a reduction, type inference, or definitional equality question under the first `n` leading `lam`/`letE` binders of the input term(s). As in stock Lean, the kernel does not type-check the caller's local context (`parse/query.rs:3`); the judgment holds for every well-formed reading of that local telescope.
+Queries (`parse/query.rs:13-170`, *read*; `T/Query.lean:20-213`, *read*) flush first, then answer a reduction, type inference, or definitional equality question under the first `n` leading `lam`/`letE` binders of the input term(s). As in stock Lean, the kernel does not type-check the caller's local context (`parse/query.rs:3`); the judgment holds for every well-formed reading of that local telescope.
 
 ```lean
 inductive Query
