@@ -3964,28 +3964,33 @@ impl<'a> Engine<'a> {
     /// `v` as a numeral after reduction: a literal, `Nat.zero` or `Nat.succ` of one.
     fn as_nat(&mut self, v: V) -> Result<Option<BigUint>> {
         let w = self.whnf(v)?;
-        self.nat_from_whnf(w)
+        Ok(self.nat_from_whnf(w))
     }
 
-    fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
+    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. A predecessor is read
+    /// as it is or as its known weak head normal form, never reduced: an open term under the successors is no numeral,
+    /// and reducing it to find that out can take as many steps as the numeral it is added to (`x + k` reduces to
+    /// `Nat.succ (x + (k - 1))`).
+    fn nat_from_whnf(&self, mut v: V) -> Option<BigUint> {
         let mut succs = 0u64;
         loop {
             if let Some(n) = self.view().nat_value(v) {
-                return Ok(Some(n + succs));
+                return Some(n + succs);
             }
             let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(v) else {
-                return Ok(None);
+                return None;
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
-                return Ok(Some(BigUint::from(succs)));
+                return Some(BigUint::from(succs));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
-                v = self.whnf(pred)?;
+                let known = self.s.vals[pred.0 as usize].whnf_or_domain;
+                v = if matches!(self.view().val(pred), Val::Neutral(..)) && known != NONE { V(known) } else { pred };
                 continue;
             }
-            return Ok(None);
+            return None;
         }
     }
 
@@ -4394,7 +4399,7 @@ impl<'a> Engine<'a> {
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(number) = self.nat_from_whnf(cur)? {
+            if let Some(number) = self.nat_from_whnf(cur) {
                 return Ok(Some(self.finish_increment_pending(number, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
@@ -6972,6 +6977,34 @@ mod tests {
             let Val::Nat(index) = engine.view().val(result) else { unreachable!() };
             assert_eq!(engine.s.nats[index as usize].as_ref(), &BigUint::from(expected));
         }
+    }
+
+    /// `(x + (2^64 - 1)) % 2^64` with `x` a variable is no numeral: native arithmetic declines it at once, without
+    /// reducing `x + (2^64 - 1)` one successor at a time.
+    #[test]
+    fn an_open_sum_with_a_large_numeral_is_no_numeral() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(), None).unwrap();
+        let mut engine = Engine::new(
+            std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+        );
+        let (add, modulo) = (input.env.name_map()["Nat.add"], input.env.name_map()["Nat.mod"]);
+        for name in [add, modulo] {
+            assert!(crate::native::authorized(&mut engine.t, &input.env, &crate::synthetic::Context::LIVE, &mut engine.s.native, name));
+        }
+        let nat = engine.named(input.env.name_map()["Nat"], &[]);
+        let x = engine.fresh(0, nat);
+        let large = engine.nat(BigUint::from(u64::MAX));
+        let add = engine.named(add, &[]);
+        let add = engine.neutral_apply(add, x);
+        let sum = engine.neutral_apply(add, large);
+        let modulus = engine.nat(BigUint::from(u64::MAX) + 1u32);
+        let modulo_f = engine.named(modulo, &[]);
+        let left = engine.neutral_apply(modulo_f, sum);
+        let application = engine.neutral_apply(left, modulus);
+        let Val::Neutral(_, spine) = engine.view().val(application) else { unreachable!() };
+        engine.budget = crate::limits::Budget::from(crate::limits::Limits { heartbeats: 1_000_000, ..crate::limits::Limits::spent() });
+        assert!(matches!(engine.native_arithmetic(modulo, spine, true), Ok(None)));
     }
 
     fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
