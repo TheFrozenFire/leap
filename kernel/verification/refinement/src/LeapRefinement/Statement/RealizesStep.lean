@@ -326,7 +326,7 @@ theorem declared_snocConst (P : Pred) {ck : ConstKind} {sig : Signature}
     (hwf : EnvWF (P.E.snoc entry))
     (hty : constEntryType entry = ev.A)
     (hdef : ∀ vTree, valTree = some vTree → unfolds = true →
-      ∃ hck : ck = .def, ∃ v,
+      ∃ _ : ck = .def, ∃ v,
         TypedReads P.E (Roles.ofModel P.ρ) sig.params .nil vTree v ev.A ∧
         ((P.E.snoc entry)[.nil] ⊢
           (.const (Head.here : Head (P.ζ.snoc (.const ck sig.params.length)) (.const ck sig.params.length))
@@ -342,7 +342,7 @@ theorem declared_snocConst (P : Pred) {ck : ConstKind} {sig : Signature}
   refine ⟨ev.hnd, ev.A.map (.step .refl), .const .here Level.param, ev.u, ?_,
     ev.prop, snocConst_head_here _ _ _ _, ?_, ?_⟩
   · convert tyR' using 1
-    all_goals first | rfl | simp
+    all_goals rfl
   · have h := snocConst_hasType_here entry hwf
     rw [hty] at h
     exact h
