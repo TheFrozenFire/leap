@@ -1658,7 +1658,7 @@ fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: O
     let modules = Obj::<lean_rt::containers::External<realize::Root>>::new(realize::Root::current(rt.host.exts.retired_objects.clone())).erase();
     let num_tracked = if let Some(f) = rt.find_str("_private.Lean.Environment.0.Lean.EnvExtension.numTrackedExtsRef") {
         let r = rt.call_objs(f, Vec::new())?;
-        let r = r.borrow().downcast::<lean_rt::view::StRef<lean_rt::view::Nat>>().map_err(Trap)?;
+        let r = r.borrow().as_st_ref::<lean_rt::view::Nat>().map_err(Trap)?;
         r.get_owned().borrow().to_machine::<usize>().unwrap_or(0)
     } else {
         0
@@ -5036,8 +5036,8 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     let module = rt.elab().module;
     import_work(rt, |rt| -> R<State> {
         let header = header(rt, module)?;
-        // `EnvironmentHeader.moduleData`, its seventh field.
-        let data = header.ref_handle().field(6).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
+        // `EnvironmentHeader.moduleData`, its eighth field.
+        let data = header.ref_handle().field(7).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
         // Each module's `extraConstNames`, at its position.
         let srcs: Vec<Src> = imported(rt, module)?.srcs.iter().map(|s| s.0).collect();
         let extra: Vec<Obj> = srcs.into_iter().map(|src| {
