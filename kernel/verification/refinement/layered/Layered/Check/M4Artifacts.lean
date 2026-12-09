@@ -649,7 +649,7 @@ def MapErrTermsExtendsLaw : Prop :=
     (t : parse.Input.settle_batch.closure)
     (r' : core.result.Result Unit (error_ast.Error error.Diagnostic))
     (t' : parse.Input.settle_batch.closure),
-    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (r', t') →
     (r' = .Ok () → r = .Ok () ∧ t' = t) ∧
     (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
@@ -661,7 +661,7 @@ theorem MapErrTermsExtendsLaw.toMapErrOk (h : MapErrTermsExtendsLaw) : MapErrOkL
   h.1
 
 theorem MapErrTermsExtendsLaw.toOkPair (h : MapErrTermsExtendsLaw) :
-    ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t :=
   fun r t t' hm => (h.2 r t (.Ok ()) t' hm).1 rfl
 
@@ -2428,7 +2428,7 @@ theorem m4_flush_nonempty_coupled
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {T : M4Target} {T₁_base : M1Target}
     {hE₀ : EnvWF T.base.E}
@@ -2486,7 +2486,7 @@ theorem m4_flush_nonempty_coupled
   obtain ⟨_, htf', hjb', hp', hpb', hvw', htx', hctx', hgen', hchk',
     hok', hlw', hinst', hcN', hcM', hcL', hd', hnm', hni', hcc', hcNm', hcK', hntF', hE', hStores', hSound⟩ := hFlush
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   -- Extract `root`, `context_reset`, `fingerprints` unchanged across `flush`:
   have hExtra : inp'.root = inp.root ∧ inp'.context_reset = inp.context_reset ∧
@@ -2987,7 +2987,7 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
 works BOTH inside and outside an active module view (`inp.views` is untouched!), preserving
 `M4InputCoupled`, `WorldAgreesC`, `EnvJournaled`, and `ViewsJournaled`. -/
 theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {T : M4Target}
     (hj : inp.jobs.val = []) (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
@@ -3820,7 +3820,7 @@ Supports BOTH the queued-job path (`defer_submit = true ∨ jobs.len + 1 < BATCH
 in-flight batch path (`defer_submit = false ∧ jobs.len + 1 ≥ BATCH ∧ pending_batch = none`,
 inhabiting `PendingBatchOK inp' rows'`!). -/
 theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (_hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (_hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fpFlag : Bool}
     {T : M4Target}
@@ -4729,7 +4729,7 @@ specializes `m4_install_safe_in_view_step` to any unminted name (always true out
 view and for non-copy declarations inside a view), yielding `M4InputCoupled inp' T` directly across
 both queued-job and in-flight `PendingBatchOK` paths! -/
 theorem m4_install_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm : Bool}
     {T : M4Target}
@@ -5044,7 +5044,7 @@ an active module view (`inp.views.current = some cur`), handling identical redec
 queued jobs, in-flight `PendingBatchOK` batches, AND `register_installed` (`owner[n] = cur`) while
 preserving `M4InputCoupled inp' T`, `EnvJournaled`, `ViewsJournaled`, and `WorldAgreesC`! -/
 theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {decl : declaration.Declaration} {T : M4Target}
     (hSafeDecl :
@@ -5394,7 +5394,7 @@ works BOTH inside and outside an active module view! On an idle input, pushes `[
 repeated, base}`, `cp.names.val = arenaLen inp.env.names`, `term.Terms.checkpoint inp'.t = Result.ok cp.terms`,
 and preserves `M4InputCoupled` and `WorldAgreesC`! -/
 theorem m4_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint} {T : M4Target}
     (hj : inp.jobs.val = []) (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
@@ -6059,7 +6059,7 @@ Exposes `ViewsAgrees` (in particular preserving `mapGetInstalled inp'.views.arti
 `ViewsJournaled`, and requires `inp.context_reset = false` for `WorldAgreesC` ONLY when `closes = true`
 (so closing `cp.publication` after `cp.module` requires zero `context_reset = false` assumption!). -/
 theorem m4_commit_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint} {T : M4Target}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -6141,7 +6141,7 @@ theorem m4_commit_checkpoint_nonempty_coupled
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
     {T : M4Target} {T₁_base : M1Target} {hE₀ : EnvWF T.base.E}
@@ -6236,7 +6236,7 @@ lifts `commit_artifact_checkpoint_frame` to full `M4InputCoupled`, `WorldAgreesC
 `ViewsJournaled`, and `mapGetInstalled` preservation on `.Ok ()`, and exact `commit_checkpoint` +
 `rollback` delegation on `.Err e`. -/
 theorem commit_artifact_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint} {T : M4Target}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -6298,7 +6298,7 @@ theorem commit_artifact_checkpoint_nonempty_coupled
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
     {T : M4Target} {T₁_base : M1Target} {hE₀ : EnvWF T.base.E}
@@ -7133,7 +7133,7 @@ to prove:
 - reflexivity `includes inp'.views cur cur = Result.ok true` and empty `minted` preservation, and
 - `WorldAgreesC` preserved (when unpoisoned, non-reset, `checking_cache = none`). -/
 theorem open_module_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {module : parse.artifact.Module}
     {imports : parse.artifact.ResolvedImports} {T : M4Target}
@@ -7281,7 +7281,7 @@ theorem begin_module_artifact_frame
 /-- **Coupled `parse.artifact.Input.begin_module_artifact` Soundness:**
 combines root refusal (`inp.root = true → Err ∧ inp' = inp`) with `open_module_artifact_coupled`. -/
 theorem begin_module_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {module : parse.artifact.Module} {T : M4Target}
     {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
@@ -7602,7 +7602,7 @@ committing `cp.module` clears `self1.views.current = none`), two-frame `EnvJourn
 `ViewsJournaled` pops, and **`mapGetInstalled inp'.views.artifacts module.index = Result.ok (some installed)`
 directly on `inp'`**! -/
 theorem commit_hashed_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {H : Type} (inst : parse.artifact.SectionHasher H)
     {inp inp' : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
@@ -7675,7 +7675,7 @@ theorem commit_hashed_artifact_nonempty_coupled
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {H : Type} (inst : parse.artifact.SectionHasher H)
     {inp inp' : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
@@ -7768,7 +7768,7 @@ theorem m4_nonempty_in_view_declare_flush_commit_chain
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {H : Type} (inst : parse.artifact.SectionHasher H)
     {inp0 inp1 inp2 inp3 inp4 : parse.Input}
@@ -7830,7 +7830,7 @@ theorem m4_nonempty_in_view_declare_flush_commit_chain
       mapGetInstalled inp4.views.artifacts module.index = Result.ok (some installed) := by
   dsimp only
   have hMapErrOk1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' hm => (hMapErrOk r t t' hm).1
   obtain ⟨_, _, selfA, selfB, _, hC1, hp1, hpb1, hjb1, _, _, hcur1, _, _, hpv, hmv, hpp, _, _, _,
     hMint1, hInc1, hJ1, hVJ1, _⟩ :=
@@ -7860,7 +7860,7 @@ directly), and `m4_input_rollback_coupled` (which **recovers** clean `M4InputCou
 theorem m4_nonempty_flush_err_poisoned_and_rollback_recovery
     (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) (hMapErrExt : MapErrTermsExtendsLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp0 inp1 inp2 inp3 inp4 : parse.Input}
     {cp : parse.transaction.Checkpoint} {decl : declaration.Declaration}
@@ -8574,7 +8574,7 @@ theorem commit_hashed_artifact_writer_slice_sound
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArc : ArcGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {H : Type} (inst : parse.artifact.SectionHasher H)
     {inp inp' : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
@@ -9698,7 +9698,7 @@ and `views_insert_artifact_coupled` — **CONSTRUCTING `T_after := replayTarget 
   6. exact 7-stage wire consumption (`reader5.remaining.val = []`), `inp'.views.current = none`,
      `inp'.transaction = cp.publication.parent`, and `inp'.transaction_failed = false`. -/
 theorem import_hashed_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {H : Type} (inst : parse.artifact.SectionHasher H)
     {inp inp' : parse.Input} {module : parse.artifact.Module}

@@ -972,7 +972,7 @@ into `Ok`), whenever `settle_batch` returns `.Ok ()` on a pending batch `pb`:
    and `env.checking_cache`). -/
 theorem settle_batch_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     (hpb : inp.pending_batch = some pb)
     (h : parse.Input.settle_batch inp = Result.ok (.Ok (), inp')) :
@@ -1105,7 +1105,7 @@ preserves `inp.env` identically (no snapshot retirement occurs), clears `pending
 `jobs`, `transaction_failed`, `views`, and `transaction`. -/
 theorem settle_batch_none_ok {inp inp' : parse.Input}
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     (hpb : inp.pending_batch = none)
     (h : parse.Input.settle_batch inp = Result.ok (.Ok (), inp')) :
@@ -1176,7 +1176,7 @@ theorem settle_batch_none_ok {inp inp' : parse.Input}
 zero-panic, zero-error, 100%-coverage guarantee plus full `inp'` state framing. -/
 theorem finish_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     (hpb : inp.pending_batch = some pb)
     (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
@@ -1212,7 +1212,7 @@ theorem finish_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
 /-- Idle-batch framing for `parse::Input::finish` when `inp.pending_batch = none`. -/
 theorem finish_none_ok {inp inp' : parse.Input}
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     (hpb : inp.pending_batch = none)
     (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :

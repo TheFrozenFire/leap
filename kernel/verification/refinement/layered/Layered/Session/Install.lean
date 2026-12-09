@@ -57,9 +57,9 @@ theorem InputCore.install_partial {inp out : parse.Input} {d : env.Decl} {value 
 structure SubmitLaws : Prop where
   arc : ArcGetMutLaw
   onOk : ∀ (x : Unit) (t : term.Terms),
-    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t)
+    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (.Ok x) t = Result.ok (.Ok x, t)
   onErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+    core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
       let (e', t') ← error.ErrorDiagnostic.import e t
       Result.ok (.Err e', t'))
 

@@ -498,7 +498,7 @@ import, using a single payload trace for the rows and their directory. -/
 theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p) (epoch : Nat)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (reachable : ∀ before, a.before = some before →
       (∃ prior, EnvRows before.env prior) ∧ before.views.partial_definitions.val = []) :

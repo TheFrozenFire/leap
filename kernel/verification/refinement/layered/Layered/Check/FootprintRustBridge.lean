@@ -539,7 +539,7 @@ private theorem declare_flush_step_sound
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₁ S₂ : RustRawState} {inpMid : parse.Input} {rows : U32 → Option env.Decl}
     {sig : declaration.Signature} {k : env.Kind} {value : Option U32} {thm fp : Bool}
@@ -1095,7 +1095,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₀ : RustRawState} {rows₀ : U32 → Option env.Decl}
     (hInv₀ : RustRawStateInv S₀ rows₀) :
@@ -1315,7 +1315,7 @@ theorem rust_input_footprint_sound_and_consistent
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ : parse.Input} {S₁ : RustRawState}
@@ -1469,7 +1469,7 @@ private theorem declare_flush_known_empty
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₁ : RustRawState} {inpMid inp₂ : parse.Input} {rows : U32 → Option env.Decl}
     {sig : declaration.Signature} {k : env.Kind} {value : Option U32}
@@ -1551,7 +1551,7 @@ theorem rust_sorryAx_def_footprint_witness
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ inp₁ inp₂ inp₃ inp₄ inp₅ inp₆ inp₇ inp₈ inp₉ inp₁₀ inp₁₁ inp₁₂ : parse.Input}
@@ -1614,7 +1614,7 @@ theorem rust_sorryAx_def_footprint_witness
         R.E'.Con ∧ ¬ ∃ e : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e : Expr.falseTy) := by
   intro occSorry occDef Keep dDef
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   have hInv0 := input_new_rustRawStateInv hnew
   obtain ⟨_, _, _, _, _, _, _, hok0, hlw0, hinst0, hnt0, _, hE0, _, hKm0, _⟩ := input_new_rustRawStateInv hnew

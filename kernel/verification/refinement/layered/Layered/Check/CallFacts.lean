@@ -191,7 +191,7 @@ theorem num_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : num_bi
 
 theorem flush_nameMapFlat
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.env.name_map.flat = inp.env.name_map.flat := by

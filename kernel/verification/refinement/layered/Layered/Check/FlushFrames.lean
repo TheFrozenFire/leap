@@ -955,7 +955,7 @@ frames `t` (`StoreOK`, `LevelArenaWF`, `InstOK`, `arenaLen`, all `arenaCell`s vi
 tracks every store returned to `inp'.stores`. -/
 theorem finish_framing
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -1461,7 +1461,7 @@ theorem submit_jobs_ok
 first drains any prior pending batch via `finish`, then if `jobs` is non-empty calls `submit_jobs`. -/
 theorem submit_ok
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {store_budget : Usize}
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
@@ -1692,7 +1692,7 @@ ingest index maps and the open mutual block, every node/level/name/name-key aren
 `InstOK`/`FlushNameTablesOK`, and `env.decls`/`name_map`/`name_intern`/`checking_cache`. -/
 theorem finish_dep_frame
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input}
     (hokA : StoreOK a.t.u.levels a.t.scope) (hlwA : LevelArenaWF a.t.u.levels) (hinstA : InstOK a.t)
@@ -1792,7 +1792,7 @@ took `dep_graph`), preserves every node/level/name/name-key arena cell, `StoreOK
 dependency visible via `parse.views.Input.get_dependency`. -/
 theorem submit_dep_frame
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
@@ -1958,7 +1958,7 @@ drained (`jobs = []`, `pending = []`, `pending_batch = none`, `transaction_faile
 `decls`, `name_map`, and `checking_cache` preserved. -/
 theorem flush_ok
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input}
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :

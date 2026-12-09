@@ -168,7 +168,7 @@ theorem external_source_tree_refs_placed {LaterOp : Type → Type} {b : BuildIde
     {srcCap tgtCap : Capture Nat}
     (l : ReceiverLocalAt I a epoch) (placed : PhysicalSectionPlacement l)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)
@@ -273,7 +273,7 @@ theorem external_source_row_refs_placed {LaterOp : Type → Type} {b : BuildIden
     {srcCap tgtCap : Capture Nat}
     (l : ReceiverLocalAt I a epoch) (placed : PhysicalSectionPlacement l)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)
@@ -334,7 +334,7 @@ theorem external_source_block_itemPlaced {LaterOp : Type → Type} {b : BuildIde
     {srcItem : ModuleItem Nat} {blk : ReplayBlock Nat}
     (l : ReceiverLocalAt I a epoch)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)
@@ -492,7 +492,7 @@ theorem import_section_replay_bridge {LaterOp : Type → Type} {b : BuildIdentit
     {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (recv : ReceiverAt I a)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -571,7 +571,7 @@ noncomputable def transportReady_of_receiver {LaterOp : Type → Type} {b : Buil
     {D : TDiagramM} {t₀ : ModuleCut Nat} {blk : ReplayBlock Nat} (ht₀ : D.inDom t₀)
     (recv : ReceiverAt I a)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -708,7 +708,7 @@ together with `WriterAt.manifest_dependencies_at_return`. -/
 theorem ReceiverLocalAt.manifest_dependencies_of_input {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch) (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : l.before.views.partial_definitions.val = [])
     (own : RegistryOwnership l.before) :
@@ -797,7 +797,7 @@ theorem import_section_placed_chain {LaterOp : Type → Type} {b : BuildIdentity
     {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
     (recv : ReceiverAt I a)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])

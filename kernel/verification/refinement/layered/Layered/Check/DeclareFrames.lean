@@ -376,7 +376,7 @@ private theorem views_context_views_frame {s s' : parse.Input} {c : alloc.sync.A
 auto-submitted), `parse.Input.install` preserves `views`, `transaction`, and `transaction_failed`. -/
 theorem input_install_views_frame
     (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
@@ -2578,7 +2578,7 @@ theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Decla
 `transaction`, and `transaction_failed` with ZERO external `hNoMod'` assumption. -/
 theorem declare_inner_views_frame
     (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp1 : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1)) :
@@ -2659,7 +2659,7 @@ takes ONLY `(hNoMod : inp.views.current = none)` (plus `hMapErr1` for the auto-s
 and the exact Rust declaration arm. -/
 theorem declare_ok_dispatch
     (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : declaration.Declaration}
     (hNoMod : inp.views.current = none)

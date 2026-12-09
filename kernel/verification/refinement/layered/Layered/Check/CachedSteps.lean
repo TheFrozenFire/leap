@@ -478,7 +478,7 @@ theorem cached_flush
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {ctx : synthetic.Context} (h : CachedContextOK inp)
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
@@ -494,7 +494,7 @@ theorem cached_flush
 /-- An identical redeclaration returns the input unchanged and so keeps the cache. -/
 theorem cached_declare_identical
     (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : declaration.Declaration} (h : CachedContextOK inp)
     (hidle : inp.views.current = none)
@@ -509,7 +509,7 @@ theorem cached_declare_identical
 /-- A safe constant that does not submit keeps the cache. -/
 theorem cached_declare_const
     (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : declaration.Declaration} {rows : U32 → Option env.Decl}
     (h : CachedContextOK inp) (hok : StoreOK inp.t.u.levels inp.t.scope) (hnt : NameTablesOK inp.env)

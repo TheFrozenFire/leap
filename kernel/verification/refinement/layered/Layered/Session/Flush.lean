@@ -254,7 +254,7 @@ theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.settle_batch a = Result.ok (r, out)) :
     ∃ (mid : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       SettleFrame a mid ∧ FlushNameTablesOK mid.env ∧
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure verdict mid.t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 verdict mid.t =
         Result.ok (r, out.t) ∧
       out = { mid with t := out.t } := by
   unfold parse.Input.settle_batch at h
@@ -468,7 +468,7 @@ theorem finish_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.finish a = Result.ok (r, out)) :
     ∃ (mid : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       SettleFrame a mid ∧ FlushNameTablesOK mid.env ∧
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure verdict mid.t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 verdict mid.t =
         Result.ok (r, out.t) ∧
       out.env = mid.env ∧ out.views = mid.views ∧ out.root = mid.root ∧ out.fingerprints = mid.fingerprints := by
   unfold parse.Input.finish at h
@@ -485,9 +485,9 @@ theorem finish_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
 /-- The core after every returned `finish`, given the two equations of the settlement's `map_err` specialization: an `Ok` verdict keeps the terms, an `Err` verdict imports its diagnostic. -/
 theorem InputCore.finish (hArc : ArcGetMutLaw)
     (hOk : ∀ (x : Unit) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (.Ok x) t = Result.ok (.Ok x, t))
     (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -573,9 +573,9 @@ theorem input_flush_preserves (P : parse.Input → Prop)
 /-- The core after every returned `submit`. -/
 theorem InputCore.submit (hArc : ArcGetMutLaw)
     (hOk : ∀ (x : Unit) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (.Ok x) t = Result.ok (.Ok x, t))
     (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     {a out : parse.Input} {sb : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -593,9 +593,9 @@ theorem InputCore.submit (hArc : ArcGetMutLaw)
 /-- The core after every returned flush. -/
 theorem InputCore.flush (hArc : ArcGetMutLaw)
     (hOk : ∀ (x : Unit) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok x) t = Result.ok (.Ok x, t))
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (.Ok x) t = Result.ok (.Ok x, t))
     (hErr : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     {a out : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

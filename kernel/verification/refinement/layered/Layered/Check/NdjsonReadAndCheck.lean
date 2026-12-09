@@ -34,7 +34,7 @@ inductive M1FlushStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (hEmpty : inp.jobs.val = [])
       (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
@@ -54,7 +54,7 @@ inductive M1FlushStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
       (hJobsWorld : ∀ job ∈ inp.jobs.val,

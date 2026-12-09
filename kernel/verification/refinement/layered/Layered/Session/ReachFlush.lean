@@ -42,7 +42,7 @@ theorem arenaVals_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b :
   List.ext_getElem? fun i => by rw [← arenaCell_eq_vals wb, ← arenaCell_eq_vals wa, h]
 
 theorem flush_map_err {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {t t' : term.Terms}
-    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
   cases r with
   | Ok u =>
@@ -71,7 +71,7 @@ theorem InputReach.flushIdle (arc : ArcGetMutLaw)
         installedKeys := settleInstalledKeys ij.installedKeys } out
       ⟨d.rows, d.frames, [], [], [], none⟩ := by
   have hr := h.ready hok
-  have mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+  have mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t := fun _ _ _ e => flush_map_err e
   obtain ⟨-, htf', hjobs, hpend, hpb, F⟩ :=
     flush_owner_frame pool arc.base mapErr h.core.store h.core.levels h.core.inst h.core.keys.tables.flush hr.live run

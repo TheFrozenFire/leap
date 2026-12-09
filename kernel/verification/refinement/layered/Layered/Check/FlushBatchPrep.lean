@@ -32,7 +32,7 @@ theorem flush_batch_prep {inp inp' : parse.Input} {T₀ T₁ : M1Target}
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArcGetMut : ArcBaseGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (gOf : synthetic.Context → GenContextC)
     (hJobsWorld : ∀ job ∈ inp.jobs.val,
