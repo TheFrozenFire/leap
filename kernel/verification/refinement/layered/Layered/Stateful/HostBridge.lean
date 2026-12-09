@@ -409,6 +409,10 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
   strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
 
+private theorem node_eq_of {nodes : Nat → Option expr_ast.Node} {e : U32} {a b : expr_ast.Node}
+    (h : nodes e.val = some a) (h' : (fun x : U32 => nodes x.val) e = some b) : a = b :=
+  Option.some.inj (h.symm.trans h')
+
 /-- Any `CTermNames` of a physical term matching `t : Model.Term` decodes to a name in `t.mentions`. -/
 theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
     {srcLevels : Nat → Option level_ast.Univ} {decodeName : U32 → Option Model.Name}
@@ -417,7 +421,55 @@ theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
     (ht : PhysTermTree nodes srcLevels decodeName e t)
     (hc : CTermNames (fun x => nodes x.val) e c) :
     ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions := by
-  sorry
+  induction ht generalizing c with
+  | bound h | free h | natLit h | strLit h =>
+    cases hc <;> exact absurd (node_eq_of h ‹_›) (by simp)
+  | sort h _ =>
+    cases hc <;> exact absurd (node_eq_of h ‹_›) (by simp)
+  | const h hdec _ =>
+    cases hc with
+    | const h' =>
+      cases node_eq_of h h'
+      exact ⟨_, hdec, by simp [Model.Term.mentions]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
+  | app h _ _ ihf iha =>
+    cases hc with
+    | appL h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihf hs
+                    exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | appR h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := iha hs
+                    exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
+  | lam h _ _ ihd ihb =>
+    cases hc with
+    | lamDom h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihd hs
+                      exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | lamBody h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihb hs
+                       exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
+  | pi h _ _ ihd ihb =>
+    cases hc with
+    | piDom h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihd hs
+                     exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | piBody h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihb hs
+                      exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
+  | letE h _ _ _ iht ihv ihb =>
+    cases hc with
+    | letTy h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := iht hs
+                     exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | letVal h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihv hs
+                      exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | letBody h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihb hs
+                       exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
+  | proj h hdec _ ihs =>
+    cases hc with
+    | projOwner h' =>
+      cases node_eq_of h h'
+      exact ⟨_, hdec, by simp [Model.Term.mentions]⟩
+    | projRecv h' hs => cases node_eq_of h h'; obtain ⟨nm, hd, hm⟩ := ihs hs
+                        exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
+    | _ => exact absurd (node_eq_of h ‹_›) (by simp)
 
 /-- `KnownKept W (keepOfCone C decodeName)` follows directly from `PhysWorldCoupled` (0 sorry!). -/
 theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
@@ -437,6 +489,15 @@ theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
   · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (hc.knownReservedSafe.2.2.2.1 n hn)
   · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (hc.knownReservedSafe.2.2.2.2 n hn)
 
+private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a}, a ∈ l1 → ∃ b ∈ l2, R a b
+  | _, _, .nil, _, h => absurd h List.not_mem_nil
+  | _, _, .cons hab hrest, a, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self .., hab⟩
+    · obtain ⟨b, hb, hr⟩ := forall₂_mem_left hrest h
+      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
+
 /-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
 are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
 theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
@@ -449,7 +510,103 @@ theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
          rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
       StringKnownKept W (keepOfCone C decodeName)) :
     KeepClosed W (keepOfCone C decodeName) := by
-  sorry
+  have hnodes : (fun x : U32 => nodesOfWorld W x.val) = W.node := funext (nodesOfWorld_u32 W)
+  have names : ∀ {e c : U32} {t : Model.Term},
+      PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t → CTermNames W.node e c →
+      ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions :=
+    fun ht hc' => ctermNames_in_mentions (fun x => by scalar_tac)
+      ht (hnodes ▸ hc')
+  have row : ∀ n d, keepOfCone C decodeName n = true → W.decl n = some d →
+      ∃ r ∈ C, decodeName n = some r.name ∧
+        PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r := by
+    intro n d hk hd
+    obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+    obtain ⟨d', hd', hcp⟩ := hc.coneRow n r hrC hdec
+    rw [hd] at hd'
+    cases hd'
+    exact ⟨r, hrC, hdec, hcp⟩
+  have keepOf : ∀ r ∈ C, ∀ m nm, decodeName m = some nm → nm ∈ r.refs →
+      keepOfCone C decodeName m = true := by
+    intro r hrC m nm hm hnm
+    obtain ⟨r', hr'C, hr'n⟩ := hclosed r hrC nm hnm
+    exact keepOfCone_eq_true_iff.mpr ⟨r', hr'C, hr'n ▸ hm⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro n d m hk hd he
+    obtain ⟨r, hrC, -, hcp⟩ := row n d hk hd
+    cases he with
+    | ty hd' hc' =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨nm, hm, hmem⟩ := names hcp.ty hc'
+      exact keepOf r hrC m nm hm (List.mem_append_left _ hmem)
+    | defVal hd' _ hk' hc' =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨vT, hT, hrk, hvt⟩ := hcp.kindDef _ _ hk'
+      obtain ⟨nm, hm, hmem⟩ := names hvt hc'
+      refine keepOf r hrC m nm hm (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact hmem
+    | recRuleCtor hd' hk' hr =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨rulesM, indN, hrk, -, hrules⟩ := hcp.kindRec _ _ _ _ _ _ _ hk'
+      obtain ⟨rm, hrm, hctor, -, -⟩ := forall₂_mem_left hrules hr
+      refine keepOf r hrC _ _ hctor (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨rm, hrm, List.mem_cons_self ..⟩)
+    | recRuleRhs hd' hk' hr hc' =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨rulesM, indN, hrk, -, hrules⟩ := hcp.kindRec _ _ _ _ _ _ _ hk'
+      obtain ⟨rm, hrm, -, -, hrhs⟩ := forall₂_mem_left hrules hr
+      obtain ⟨nm, hm, hmem⟩ := names hrhs hc'
+      refine keepOf r hrC _ _ hm (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨rm, hrm, List.mem_cons_of_mem _ hmem⟩)
+    | ctorInduct hd' hk' =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨indN, hrk, hind⟩ := hcp.kindCtor _ _ _ hk'
+      refine keepOf r hrC _ _ hind (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_singleton_self _
+    | recInduct hd' hk' =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨rulesM, indN, hrk, hind, -⟩ := hcp.kindRec _ _ _ _ _ _ _ hk'
+      refine keepOf r hrC _ _ hind (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_cons_self ..
+    | indCtor hd' hk' hcm =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨ctorsN, allN, resU, idxU, hrk, hctors, -, -, -⟩ := hcp.kindFormer _ _ _ _ _ _ _ _ _ hk'
+      obtain ⟨nm, hnm, hdecc⟩ := forall₂_mem_left hctors hcm
+      refine keepOf r hrC _ _ hdecc (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_append_left _ hnm
+    | indAll hd' hk' hcm =>
+      rw [hd] at hd'
+      cases hd'
+      obtain ⟨ctorsN, allN, resU, idxU, hrk, -, hall, -, -⟩ := hcp.kindFormer _ _ _ _ _ _ _ _ _ hk'
+      obtain ⟨nm, hnm, hdecc⟩ := forall₂_mem_left hall hcm
+      refine keepOf r hrC _ _ hdecc (List.mem_append_right _ ?_)
+      rw [hrk]
+      exact List.mem_append_right _ hnm
+  · intro n d hk hd
+    obtain ⟨r, hrC, -, hcp⟩ := row n d hk hd
+    obtain ⟨hu, hp⟩ := hc.coneSafe r hrC
+    exact ⟨hcp.unsafeEq.trans hu, hcp.partialEq.trans hp⟩
+  · intro n d hk hd
+    obtain ⟨r, hrC, hdec, -⟩ := row n d hk hd
+    exact hc.coneNoFree n r d hrC hdec hd
+  · intro n d hk hd
+    obtain ⟨r, hrC, hdec, -⟩ := row n d hk hd
+    have hs := hstrC n r d hrC hdec hd
+    exact ⟨fun h => hs (.inl h), fun val hints hk' h => hs (.inr (.inl ⟨val, hints, hk', h⟩)),
+      fun np ni nm nmin rules k ind rl hk' hr h =>
+        hs (.inr (.inr ⟨np, ni, nm, nmin, rules, k, ind, rl, hk', hr, h⟩))⟩
 
 /-! ### 3. `predBindingTable` and `predLogicalWorld` (0-sorry constructions!) -/
 
