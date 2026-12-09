@@ -6,22 +6,30 @@ public meta import Lean
 /-!
 # Deriving the body of every site-reaching function instance
 
-`derive_host_bodies f₁ … fₙ` declares `Leap.Host.Generated.Body.fᵢ : ∀ args, BodyImplementation (fᵢ args)` for each
-monomorphic source function `fᵢ`, and a body for every instance it reaches: a generic function applied to its type
-and dictionary arguments (the binders that are types, or whose names end in `Inst`) gets one body per instance,
-`Body.g.i<hash>.<module>`, which later commands reuse.
+`derive_host_bodies [refused] f₁ … fₙ` declares, for each monomorphic source function `fᵢ` and every instance it
+reaches, a core `Leap.Host.Generated.Body.fᵢ : ∀ args, Body α` that names no source function. A generic function
+applied to its type and dictionary arguments (the binders that are types, or whose names end in `Inst`) gets one core
+per instance, `Body.g.i<hash>.<module>`, which later commands reuse. `derive_host_recovers [refused] f₁ … fₙ`, in a
+module of its own, declares `Body.fᵢ.recovers : ∀ args, Recovers sourceCall (fᵢ args) ((Body.fᵢ args).eval …)` for
+the same cores. A mutual block also gets its argument and result families `In`, `Out` and its members' family as cores,
+each member's local body `Body.fⱼ.member`, and, beside the recoveries, its `target` family.
 
-A body follows the unfolded source: binds, tuple continuations, `let`s, matches and conditionals keep their shape,
-and a subterm that reaches no host site is lifted. A call is implemented by, in order:
+Both commands derive a `BodyImplementation` of the instance from its unfolded source: binds, tuple continuations,
+`let`s, matches and conditionals keep their shape, and a subterm that reaches no host site and no listed refused
+symbol is lifted. A conditional is `BodyImplementation.dite`, and a match the `casesOn` of its first discriminant,
+so that the derivation's body is a term of `Body` operations alone. The core is that term; the recovery is the
+derivation's, whose body is the core by definition. A call is implemented by, in order:
 * a rule, a definition in `Leap.Host.Generated.Rule` whose type is `∀ args, BodyImplementation (callee args)`. Its
   leading binders of finite enumeration types (the site kinds) range over every value. Exactly one instantiation must
-  apply;
+  apply, or exactly one named for the function being derived, or exactly one whose binders are named as the call's
+  arguments;
 * the projection of a concrete dictionary, reduced to the method it names;
-* the body of the callee's instance. A single `partial_fixpoint` callee is compiled by `BodyImplementation.fix`:
-  its local member unfolds the callee's equation, and its recursive calls are `MBodyImpl.call`.
+* the core of the callee's instance. A single `partial_fixpoint` callee is compiled by `BodyImplementation.fix`, a
+  mutual block by `BodyImplementation.mutual`: a member's local body unfolds its equation, and its recursive calls are
+  `MBodyImpl.call`.
 
-A site-reaching subterm in an argument, a match discriminant or a condition, a rule with no or more than one
-applying instantiation, and a mutually recursive callee are errors.
+A site-reaching subterm in an argument, a match discriminant or a condition, and a rule with no or several applying
+instantiations are errors.
 -/
 
 public meta section
@@ -33,19 +41,26 @@ namespace Leap.Host.DeriveBodies
 def bodyNs : Name := `Leap.Host.Generated.Body
 def ruleNs : Name := `Leap.Host.Generated.Rule
 
+/-- The core of each instance, by instance. A core module cannot name its instances' source functions, so the map is
+kept beside the constants. -/
+initialize coreExt : SimplePersistentEnvExtension (Expr × Name) (Std.HashMap Expr Name) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m (k, n) => m.insert k n
+    addImportedFn := fun arrs => arrs.foldl (fun m a => a.foldl (fun m (k, n) => m.insert k n) m) {} }
+
 structure Context where
   /-- Rule constants by the source function they implement. -/
   rules : NameMap (Array Name)
-  /-- Constants whose value reaches a rule's source function. -/
+  /-- Constants whose value reaches a rule's source function or a listed refused symbol. -/
   reaching : NameSet
-  /-- Instance bodies by instance. -/
-  bodies : IO.Ref (Std.HashMap Expr Name)
-  /-- The instances whose bodies are being derived. -/
+  /-- Whether the command declares recoveries rather than cores. -/
+  recovers : Bool
+  /-- The instances whose cores or recoveries are being derived. -/
   pending : IO.Ref (Std.HashSet Expr)
   /-- The source function whose body is being derived: a site rule named for it wins over the others. -/
   owner : IO.Ref Name
 
-/-- The source function a `∀ args, BodyImplementation (f …)` or `MBodyImpl` type implements. -/
+/-- The source function a `∀ args, BodyImplementation (f …)` type implements. -/
 def implementedHead (type : Expr) : MetaM (Option Name) :=
   forallTelescopeReducing type fun _ ty => do
     let ty ← whnfR ty
@@ -54,38 +69,29 @@ def implementedHead (type : Expr) : MetaM (Option Name) :=
 
 def kernelName (n : Name) : Bool := n.getRoot == `Kernel
 
-/-- The rules, every constant's reach, and the instance bodies imported or declared so far. -/
-def context : MetaM Context := do
+def context (refused : Array Name) (recovers : Bool) : MetaM Context := do
   let env ← getEnv
   let mut rules : NameMap (Array Name) := {}
-  let mut bodies : Std.HashMap Expr Name := {}
   let mut uses : Std.HashMap Name (Array Name) := {}
   for (n, info) in env.constants.toList do
     if ruleNs.isPrefixOf n && !n.isInternal then
       if let some head ← implementedHead info.type then
         rules := rules.insert head ((rules.getD head #[]).push n)
-    if bodyNs.isPrefixOf n && !(info matches .thmInfo _) then
-      let key ← forallTelescopeReducing info.type fun xs ty => do
-        let ty ← whnfR ty
-        unless ty.isAppOf ``Leap.Host.Occurrence.BodyImplementation do return none
-        let some n := ty.appArg!.getAppFn.constName? | return none
-        let args := ty.appArg!.getAppArgs
-        let static := args.extract 0 (args.size - xs.size)
-        return some (mkAppN (.const n ty.appArg!.getAppFn.constLevels!) static)
-      if let some key := key then bodies := bodies.insert key n
     if kernelName n then
       if let some value := info.value? (allowOpaque := true) then
         for c in value.getUsedConstants do
           uses := uses.insert c ((uses.getD c #[]).push n)
   let mut reaching : NameSet := {}
-  let mut stack : Array Name := rules.toList.map (·.1) |>.toArray
+  -- A rule for `ok (back v)` names a local function the host handed out, not a source function: it marks nothing.
+  let heads := rules.toList.map (·.1) |>.filter (· != ``Aeneas.Std.Result.ok)
+  let mut stack : Array Name := heads.toArray ++ refused
   while h : stack.size > 0 do
     let n := stack.back!
     stack := stack.pop
     if reaching.contains n then continue
     reaching := reaching.insert n
     stack := stack ++ uses.getD n #[]
-  return { rules, reaching, bodies := ← IO.mkRef bodies, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
+  return { rules, reaching, recovers, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
 
 /-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into, is a `Lean.Order.fix`. -/
 def isFixpoint (f : Name) : MetaM Bool := do
@@ -152,8 +158,45 @@ def applyBody (goal : MVarId) (term : Expr) : MetaM Bool := do
     s.restore
     return false
 
-/-- The type and dictionary arguments that select a generic function's instance: a prefix of its binders. -/
+/-- How a rule instantiation's remaining binders name the call's arguments: `none` when one names a local variable
+other than the argument passed there, else how many name the argument passed. -/
+def nameScore (inst : Expr) (args : Array Expr) : MetaM (Option Nat) := do
+  let lctx ← getLCtx
+  let localName (e : Expr) : Option Name := match e with
+    | .fvar id => (lctx.find? id).map (·.userName.eraseMacroScopes)
+    | _ => none
+  forallTelescopeReducing (← inferType inst) fun xs _ => do
+    if xs.size > args.size then return none
+    let passed := args.extract (args.size - xs.size) args.size
+    let binderLctx ← getLCtx
+    let mut score := 0
+    for x in xs, a in passed do
+      let some binder := match x with
+          | .fvar id => (binderLctx.find? id).map (·.userName.eraseMacroScopes)
+          | _ => none
+        | continue
+      if localName a == some binder then
+        score := score + 1
+      else if lctx.any fun d => d.userName.eraseMacroScopes == binder then
+        return none
+    return some score
+
+/-- A dictionary type: a structure whose fields are all functions or dictionaries. -/
+partial def isDictionary (type : Expr) : MetaM Bool := do
+  let type ← whnf type
+  let some n := type.getAppFn.constName? | return false
+  let some info := getStructureInfo? (← getEnv) n | return false
+  let some ctor := (← getEnv).find? (n ++ `mk) | return false
+  forallTelescope (← instantiateForall ctor.type type.getAppArgs) fun fields _ => do
+    if fields.size != info.fieldNames.size then return false
+    fields.allM fun x => do
+      let t ← inferType x
+      pure (← whnf t).isForall <||> isDictionary t
+
+/-- The type and dictionary arguments that select a generic function's instance: a prefix of its binders, which are
+types, or dictionaries (named `…Inst` in generated code; in a library function, dictionaries and functions). -/
 def staticArity (f : Expr) : MetaM Nat := do
+  let generated := f.getAppFn.constName?.any kernelName
   forallTelescope (← inferType f) fun xs _ => do
     let mut n := 0
     for x in xs do
@@ -161,9 +204,36 @@ def staticArity (f : Expr) : MetaM Nat := do
       let nm := d.userName.eraseMacroScopes.toString
       let isSort := (← whnf d.type).isSort
       let base := (nm.toList.reverse.dropWhile Char.isDigit).reverse.asString
-      if !(isSort || base.endsWith "Inst") then break
+      let dictionary ← if generated then pure (base.endsWith "Inst")
+        else pure (← whnf d.type).isForall <||> isDictionary d.type
+      if !(isSort || dictionary) then break
       n := n + 1
     return n
+
+/-- A concrete dictionary's field, for a projection applied to one. -/
+def reduceProjection (e : Expr) : MetaM (Option Expr) := do
+  let some c := e.getAppFn.constName? | return none
+  let some info ← getProjectionFnInfo? c | return none
+  let args := e.getAppArgs
+  if h : info.numParams < args.size then
+    let s ← whnf args[info.numParams]
+    if s.isAppOf info.ctorName then
+      let field := s.getArg! ((← getConstInfoCtor info.ctorName).numParams + info.i)
+      return some (mkAppN field (args.extract (info.numParams + 1) args.size)).headBeta
+  return none
+
+/-- `e` with every dictionary that reaches a site only as data specialized away: a concrete dictionary's projection
+is reduced, and a function that reaches no site itself but is applied to such a dictionary is unfolded. Definitionally
+`e`; site calls are kept. -/
+def specialize (cx : Context) (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    let some c := e.getAppFn.constName? | return .continue
+    unless marked cx e do return .continue
+    if cx.reaching.contains c then return .continue
+    if let some field ← reduceProjection e then return .visit field
+    if (← getConstInfo c).isDefinition && !(← isMatcher c) then
+      if let some next ← unfoldDefinition? e then return .visit next.headBeta
+    return .continue)
 
 /-- The recursive calls a local member resolves: the instances of its group, and how to build a call to one. -/
 structure Local where
@@ -215,16 +285,135 @@ partial def finFamily (m : Nat) (motive : Expr) (cases : Array Expr) : MetaM Exp
 def finLit (n j : Nat) : MetaM Expr := do
   mkAppOptM ``Fin.mk #[mkNatLit n, mkNatLit j, ← mkDecideProof (← mkLt (mkNatLit j) (mkNatLit n))]
 
-/-- Declare a noncomputable definition. -/
+/-- Declare a noncomputable definition whose value importing modules see: a recovery reduces the core it states. -/
 def declare (nm : Name) (type value : Expr) : MetaM Unit := do
   let value ← instantiateMVars value
   if value.hasMVar then throwError "{nm} has metavariables"
-  addDecl (.defnDecl (DefinitionVal.mk ⟨nm, [], type⟩ value .opaque .safe [nm]))
+  withExporting (addDecl (.defnDecl (DefinitionVal.mk ⟨nm, [], type⟩ value .abbrev .safe [nm])))
   modifyEnv (addNoncomputable · nm)
+
+/-- Declare a theorem. -/
+def declareTheorem (nm : Name) (type value : Expr) : MetaM Unit := do
+  let value ← instantiateMVars value
+  if value.hasMVar then throwError "{nm} has metavariables"
+  addDecl (.thmDecl (TheoremVal.mk ⟨nm, [], type⟩ value [nm]))
+
+/-! ### Bodies of derivations -/
+
+section bodies
+open Leap.Host.Occurrence
+
+/-- `fun x => body (t x)`, eta-expanding `t`. -/
+def mapFun (t : Expr) (body : Expr → MetaM Expr) : MetaM Expr := do
+  match t.headBeta with
+  | .lam n d b bi => withLocalDecl n bi d fun x => do mkLambdaFVars #[x] (← body (b.instantiate1 x))
+  | t =>
+    let .forallE n d _ bi ← whnf (← inferType t) | throwError "not a function: {t}"
+    withLocalDecl n bi d fun x => do mkLambdaFVars #[x] (← body (mkApp t x))
 
 mutual
 
-partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM Unit :=
+/-- The body of a derivation of a `BodyImplementation`: the term of `Body` operations its `body` field reduces to. -/
+partial def bodyOf (e : Expr) : MetaM Expr := do
+  let e := (← instantiateMVars e).headBeta
+  let args := e.getAppArgs
+  let some c := e.getAppFn.constName? | throwError "no body for {e}"
+  if c == ``BodyImplementation.lift then return mkAppN (mkConst ``Body.lift) args
+  if c == ``BodyImplementation.read then return mkAppN (mkConst ``Body.read) args
+  if c == ``BodyImplementation.bind then
+    return mkAppN (mkConst ``Body.bind) #[args[0]!, args[1]!, ← bodyOf args[4]!, ← mapFun args[5]! bodyOf]
+  if c == ``BodyImplementation.of_eq then return ← bodyOf args[4]!
+  if c == ``BodyImplementation.dite then
+    let α ← mkAppM ``Body #[args[0]!]
+    return mkAppN (mkConst ``dite [← getLevel α])
+      #[α, args[2]!, args[3]!, ← mapFun args[4]! bodyOf, ← mapFun args[5]! bodyOf]
+  if c == ``BodyImplementation.mk then return ← unproject args[2]!
+  if c == ``BodyImplementation.fix then
+    let unit := mkConst ``Unit
+    let members ← withLocalDeclD `i unit fun i => do mkLambdaFVars #[i] (← mapFun args[3]! bodyOfM)
+    return mkAppN (mkConst ``Body.mutual)
+      #[unit, mkLambda `_ .default unit args[0]!, mkLambda `_ .default unit args[1]!, members,
+        mkConst ``Unit.unit, args[4]!]
+  if c == ``BodyImplementation.mutual then
+    let members ← mapFun args[4]! fun i => do mapFun (mkApp args[4]! i) bodyOfM
+    return mkAppN (mkConst ``Body.mutual) #[args[0]!, args[1]!, args[2]!, members, args[5]!, args[6]!]
+  let some next ← unfoldDefinition? e | throwError "no body for {e}"
+  bodyOf next
+
+/-- The body of a derivation of a local member `MBodyImpl`. -/
+partial def bodyOfM (e : Expr) : MetaM Expr := do
+  let e := (← instantiateMVars e).headBeta
+  let args := e.getAppArgs
+  let some c := e.getAppFn.constName? | throwError "no local body for {e}"
+  let group := args.extract 0 3
+  if c == ``MBodyImpl.lift then return mkAppN (mkConst ``MBody.lift) (group ++ #[args[4]!, args[5]!])
+  if c == ``MBodyImpl.read then return mkAppN (mkConst ``MBody.read) (group ++ #[args[4]!, args[5]!])
+  if c == ``MBodyImpl.call then return mkAppN (mkConst ``MBody.call) (group ++ #[args[4]!, args[5]!])
+  if c == ``MBodyImpl.bind then
+    return mkAppN (mkConst ``MBody.bind)
+      (group ++ #[args[4]!, args[5]!, ← bodyOfM args[8]!, ← mapFun args[9]! bodyOfM])
+  if c == ``MBodyImpl.ofBody then return mkAppN (mkConst ``MBody.ofBody) (group ++ #[args[4]!, ← bodyOf args[6]!])
+  if c == ``MBodyImpl.of_eq then return ← bodyOfM args[8]!
+  if c == ``MBodyImpl.dite then
+    let α := mkAppN (mkConst ``MBody) (group ++ #[args[4]!])
+    return mkAppN (mkConst ``dite [← getLevel α])
+      #[α, args[6]!, args[7]!, ← mapFun args[8]! bodyOfM, ← mapFun args[9]! bodyOfM]
+  if c == ``MBodyImpl.mk then return ← unproject args[6]!
+  let some next ← unfoldDefinition? e | throwError "no local body for {e}"
+  bodyOfM next
+
+/-- A `Body` term in which the `body` field of each derivation it names is replaced by that derivation's body. -/
+partial def unproject (e : Expr) : MetaM Expr :=
+  Meta.transform e (post := fun e => do
+    let args := e.getAppArgs
+    if e.isAppOfArity ``BodyImplementation.body 3 then return .done (← bodyOf args[2]!)
+    if e.isAppOfArity ``MBodyImpl.body 7 then return .done (← bodyOfM args[6]!)
+    return .continue)
+
+end
+
+/-- `fun x₁ … xₙ => k (e x₁ … xₙ)`. -/
+partial def underFields (e : Expr) (n : Nat) (k : Expr → MetaM Expr) : MetaM Expr :=
+  if n == 0 then k e else mapFun e fun x => underFields x (n - 1) k
+
+/-- The type of an instance's core: `∀ args, Body α`. -/
+def coreType (key : Expr) : MetaM Expr := do
+  forallTelescope (← inferType key) fun xs res => do
+    let res ← whnfR res
+    mkForallFVars xs (← mkAppM ``Body #[res.appArg!])
+
+/-- The type of an instance's recovery: `∀ args, Recovers sourceCall (f args) ((core args).eval …)`. -/
+def recoversType (key core : Expr) : MetaM Expr := do
+  forallTelescope (← inferType key) fun xs _ => do
+    let b := mkAppN core xs
+    let run ← mkAppM ``Body.eval #[b, ← mkAppM ``Body.entry #[b]]
+    mkForallFVars xs (← mkAppOptM ``Leap.Host.Recovers #[mkConst ``Leap.Host.Generated.signature, none,
+      mkConst ``Leap.Host.Generated.sourceCall, mkAppN key xs, run])
+
+/-- An instance's implementation from its core and its recovery; while cores are derived, the recovery is not
+needed and is left as a placeholder that is never declared. -/
+def instanceImpl (key core : Name) (cx : Context) (keyE : Expr) : MetaM Expr := do
+  let _ := key
+  forallTelescope (← inferType keyE) fun xs _ => do
+    let b := mkAppN (mkConst core) xs
+    let proof ← if cx.recovers then pure (mkAppN (mkConst (core ++ `recovers)) xs) else do
+      let ty ← instantiateForall (← recoversType keyE (mkConst core)) xs
+      mkSorry ty false
+    mkLambdaFVars xs (← mkAppM ``BodyImplementation.mk #[b, proof])
+
+end bodies
+
+mutual
+
+partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM Unit := do
+  try deriveStep cx loc goal
+  catch e =>
+    let msg ← e.toMessageData.toString
+    if msg.startsWith "unknown free variable" then
+      throwError "{msg} while deriving {← goal.withContext do ppGoal goal}"
+    throw e
+
+partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM Unit :=
   goal.withContext do
     let ty ← whnf (← instantiateMVars (← goal.getType))
     if ty.isForall then
@@ -239,6 +428,13 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
     let isMarked := marked cx body ||
       (loc.any fun l => l.keys.any fun k => (body.find? (·.isConstOf k.getAppFn.constName!)).isSome)
     if !isMarked then return ← lift
+    -- A pure subterm naming a dictionary that reaches a site only as data is lifted once specialized.
+    if loc.isNone || !(loc.any fun l => l.keys.any fun k => (body.find? (·.isConstOf k.getAppFn.constName!)).isSome) then
+      let special ← specialize cx body
+      if !marked cx special then
+        let g ← goal.change (mkApp ty.appFn! special)
+        let [] ← g.apply (← mkConstWithFreshMVarLevels (impl ++ `lift)) | throwError "failed to lift {special}"
+        return
     let head := body.getAppFn
     let args := body.getAppArgs
     if let .const c us := head then
@@ -265,26 +461,31 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
           let owner := (← cx.owner.get).replacePrefix `Kernel .anonymous |>.toString.replace "." "_"
           let named := applying.filter fun (r, _) => r.getString!.endsWith owner
           if named.size == 1 then applying := named
+        -- Sites of one source function within one caller take the arguments their binders name.
+        if applying.size > 1 then
+          let scored ← applying.filterMapM fun (r, inst) => do
+            try return (← nameScore inst args).map ((r, inst), ·)
+            catch e => throwError "naming {r}: {e.toMessageData}"
+          let best := scored.foldl (fun m (_, n) => max m n) 0
+          let named := scored.filter (·.2 == best) |>.map (·.1)
+          if named.size == 1 then applying := named
         match applying with
         | #[(_, inst)] => let _ ← applyBody goal inst; return
-        | #[] => throwError "no rule for {c} applies to {body}"
-        | _ => throwError "{applying.size} rules for {c} apply to {body}: {applying.map (·.1)}"
+        | #[] => throwError "no rule for {c} applies to {body} : {← inferType body}, with arguments {← args.mapM fun a => inferType a}"
+        | _ =>
+          let names ← args.filterMapM fun a => if a.isFVar then some <$> a.fvarId!.getUserName else pure none
+          throwError "{applying.size} rules for {c} apply to {body} (local arguments {names}): {applying.map (·.1)}"
       -- A concrete dictionary's method.
-      if let some info ← getProjectionFnInfo? c then
-        if h : info.numParams < args.size then
-          let s ← whnf args[info.numParams]
-          if s.isAppOf info.ctorName then
-            let field := s.getArg! ((← getConstInfoCtor info.ctorName).numParams + info.i)
-            let next := (mkAppN field (args.extract (info.numParams + 1) args.size)).headBeta
-            return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
+      if let some next ← reduceProjection body then
+        return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
       -- A library function (`core.mem.take` and the like) reaching a site through its arguments is unfolded in place.
       let structural := [``Bind.bind, ``Aeneas.Std.bind, ``Aeneas.Std.uncurry, ``ite, ``dite]
       if !kernelName c && !structural.contains c && (← getConstInfo c).isDefinition && !(← isMatcher c) &&
           !(← isFixpoint c) then
         if let some next ← unfoldDefinition? body then
           return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
-      -- The callee instance's body; a callee whose dictionary names this group's members is unfolded in place.
-      if kernelName c && (← getConstInfo c).isDefinition && !(← isMatcher c) then
+      -- The callee instance's core; a callee whose dictionary names this group's members is unfolded in place.
+      if !structural.contains c && (← getConstInfo c).isDefinition && !(← isMatcher c) then
         let n ← staticArity head
         if args.size < n then throwError "partial application {body}"
         let static := args.extract 0 n
@@ -296,9 +497,10 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
           if ← isFixpoint c then throwError "recursive {c} at a dictionary of its caller's group: {body}"
           let some next ← unfoldDefinition? body | throwError "cannot unfold {c}"
           return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
-        let nm ← ensureBody cx c us static
-        unless (← applyBody goal (← mkConstWithFreshMVarLevels nm)) do
-          throwError "the body {nm} does not implement {body}"
+        let key ← instantiateMVars (mkAppN head static)
+        let core ← ensureCore cx c us static
+        unless (← applyBody goal (← instanceImpl c core cx key)) do
+          throwError "the core {core} does not implement {body}"
         return
     if head.isConstOf ``Bind.bind || head.isConstOf ``Aeneas.Std.bind then
       let subs ← goal.apply (← mkConstWithFreshMVarLevels (impl ++ `bind))
@@ -307,6 +509,33 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
     if head.isConstOf ``Aeneas.Std.uncurry then
       let some next ← unfoldDefinition? body | throwError "failed to open tuple continuation"
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
+    -- A local function the host handed out, applied in a `let` (the back function of `OnceLock::get_mut`), is the
+    -- site a rule for `ok (back v)` names: the source is `ok (back v) >>= rest`.
+    if body.isLet && body.letValue!.getAppFn.isFVar then
+      if let some rules := cx.rules.get? ``Aeneas.Std.Result.ok then
+        let v := body.letValue!
+        let okv ← mkAppM ``Aeneas.Std.Result.ok #[v]
+        let readType ← if impl == ``Leap.Host.Occurrence.MBodyImpl then
+            pure (mkAppN ty.getAppFn (ty.getAppArgs.extract 0 4 ++ #[← inferType v, okv]))
+          else mkAppM ``Leap.Host.Occurrence.BodyImplementation #[okv]
+        let mut found := #[]
+        for r in rules do
+          for inst in ← instantiations r do
+            let m ← mkFreshExprMVar readType
+            let s ← saveState
+            if (← applyBody m.mvarId! inst) then found := found.push (← instantiateMVars m)
+            else s.restore
+        if found.size == 1 then
+          let k := Expr.lam body.letName! body.letType! body.letBody! .default
+          let bound ← mkAppM ``Aeneas.Std.bind #[okv, k]
+          let eq ← mkAppM ``Eq.symm #[← mkAppM ``Aeneas.Std.bind_ok #[v, k]]
+          let m ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! bound)
+          goal.assign (← mkAppM (impl ++ `of_eq) #[eq, m])
+          let subs ← m.mvarId!.apply (← mkConstWithFreshMVarLevels (impl ++ `bind))
+          let [first, rest] := subs | throwError "bind of {bound}"
+          first.assign found[0]!
+          return ← derive cx loc rest
+        if found.size > 1 then throwError "{found.size} rules apply to {v}"
     if body.isLet then
       return ← derive cx loc (← goal.change (mkApp ty.appFn! (body.letBody!.instantiate1 body.letValue!)))
     if let some m ← matchMatcherApp? body (alsoCasesOn := true) then
@@ -322,11 +551,7 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
     if let some m ← matchMatcherApp? body (alsoCasesOn := true) then
       if let some d := m.discrs[0]? then
-        let stx ← Term.exprToSyntax d
-        setGoals [goal]
-        evalTactic (← `(tactic| cases ($stx)))
-        for sub in ← getGoals do derive cx loc sub
-        return
+        return ← deriveCases cx loc goal ty body d
     unless head.isConstOf ``ite || head.isConstOf ``dite do
       throwError "unsupported host call in {body}"
     if marked cx args[1]! then throwError "host instruction in branch condition: {body}"
@@ -344,65 +569,115 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
         return (← mkLambdaFVars #[h] (← mkAppM (impl ++ `of_eq) #[eq, m]), m.mvarId!)
       subs := subs.push m
       branches := branches.push branch
-    goal.assign (← mkAppOptM ``dite #[ty, c, inst, branches[0]!, branches[1]!])
+    let implicits := if impl == ``Leap.Host.Occurrence.MBodyImpl then 6 else 2
+    goal.assign (← mkAppOptM (impl ++ `dite)
+      ((Array.replicate implicits none) ++ #[some c, some inst, some branches[0]!, some branches[1]!]))
     for sub in subs do derive cx loc sub
 
-/-- The body of `f` at its static arguments, declared on first use. -/
-partial def ensureBody (cx : Context) (f : Name) (us : List Level) (static : Array Expr) : TacticM Name := do
+/-- A match on `d`: the `casesOn` of `d`'s type, whose body is the `casesOn` of the cases' bodies and whose recovery
+is the `casesOn` of theirs. -/
+partial def deriveCases (cx : Context) (loc : Option Local) (goal : MVarId) (ty body d : Expr) : TacticM Unit := do
+  let dType ← whnf (← inferType d)
+  let .const ind us := dType.getAppFn | throwError "match on {d} : {dType}"
+  let .inductInfo info ← getConstInfo ind | throwError "match on {d} : {dType}"
+  unless info.numIndices == 0 do throwError "match on an indexed family {dType}"
+  let params := dType.getAppArgs
+  let implArgs := ty.getAppArgs
+  let prefixArgs := implArgs.pop
+  let impl := ty.getAppFn
+  let mk := mkConst ((impl.constName! ++ `mk)) impl.constLevels!
+  let bodyField := mkConst ((impl.constName! ++ `body)) impl.constLevels!
+  let recoversField := mkConst ((impl.constName! ++ `recovers)) impl.constLevels!
+  let srcFun := mkLambda `x .default dType (← kabstract body d)
+  -- The cases, each derived at its constructor.
+  let mut alts := #[]
+  for ctor in info.ctors do
+    let alt ← forallTelescope (← instantiateForall (← inferType (mkConst ctor us)) params) fun fields _ => do
+      let value := mkAppN (mkConst ctor us) (params ++ fields)
+      let sub ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! (mkApp srcFun value).headBeta)
+      derive cx loc sub.mvarId!
+      mkLambdaFVars fields (← instantiateMVars sub)
+    alts := alts.push alt
+  let bodyType := (← whnf (← inferType (mkAppN mk (prefixArgs.push body)))).bindingDomain!
+  let casesOn := mkCasesOnName ind
+  let elim (motive : Expr) (major : Expr) (minors : Array Expr) : MetaM Expr := do
+    let level ← getLevel (← withLocalDeclD `x dType fun x => do pure (mkApp motive x).headBeta)
+    let levels := if (← getConstInfo casesOn).levelParams.length > us.length then level :: us else us
+    return mkAppN (mkConst casesOn levels) (params ++ #[motive, major] ++ minors)
+  let arities ← info.ctors.toArray.mapM fun ctor => do
+    forallTelescope (← instantiateForall (← inferType (mkConst ctor us)) params) fun fields _ => pure fields.size
+  let field (proj : Expr) (alt : Expr) (arity : Nat) : MetaM Expr :=
+    underFields alt arity fun a => do
+      let aTy ← whnf (← inferType a)
+      pure (mkAppN proj (prefixArgs ++ #[aTy.appArg!, a]))
+  let bodyAlts ← (alts.zip arities).mapM fun (alt, arity) => field bodyField alt arity
+  let bodyMotive := mkLambda `x .default dType bodyType
+  let bodyMatch (x : Expr) : MetaM Expr := elim bodyMotive x bodyAlts
+  let proofMotive ← withLocalDeclD `x dType fun x => do
+    let src := (mkApp srcFun x).headBeta
+    let b ← bodyMatch x
+    mkLambdaFVars #[x] (← whnf (← inferType (mkAppN mk (prefixArgs ++ #[src, b])))).bindingDomain!
+  let proofAlts ← (alts.zip arities).mapM fun (alt, arity) => field recoversField alt arity
+  let proof ← elim proofMotive d proofAlts
+  goal.assign (mkAppN mk (prefixArgs ++ #[body, ← bodyMatch d, proof]))
+
+/-- The core of `f` at its static arguments, declared on first use; or, in a recovery module, its recovery. -/
+partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Array Expr) : TacticM Name := do
   let key ← instantiateMVars (mkAppN (.const f us) static)
   if key.hasMVar || key.hasFVar || key.hasLevelParam then throwError "open instance {key}"
-  if let some n := (← cx.bodies.get)[key]? then return n
+  let known := (coreExt.getState (← getEnv))[key]?
+  if let some n := known then
+    if !cx.recovers || (← getEnv).contains (n ++ `recovers) then return n
+  else if cx.recovers then throwError "no core for {key}"
   if (← cx.pending.get).contains key then throwError "{f} is mutually recursive with an instance in progress"
   cx.pending.modify (·.insert key)
-  let module ← getMainModule
   let outer ← cx.owner.get
   cx.owner.set f
-  let nm := if static.isEmpty then bodyNs ++ f
-    else bodyNs ++ f ++ .mkSimple s!"i{hash key}" ++ module
+  let module ← getMainModule
+  let nm := known.getD (if static.isEmpty then bodyNs ++ f
+    else bodyNs ++ f ++ .mkSimple s!"i{hash key}" ++ module)
   let info ← getConstInfo f
   if info.all.length > 1 then
     unless static.isEmpty do throwError "generic mutual block {info.all}"
     mutualBodies cx info.all.toArray
-    let some n := (← cx.bodies.get)[key]? | throwError "mutual block {info.all} misses {f}"
     cx.owner.set outer
+    let some n := (coreExt.getState (← getEnv))[key]? | throwError "mutual block {info.all} misses {f}"
     return n
-  let value ← withLCtx {} {} do
+  let implementation ← withLCtx {} {} do
     let type ← forallTelescope (← inferType key) fun xs _ => do
       mkForallFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation #[mkAppN key xs])
     let mvar ← mkFreshExprMVar type
-    if info.value?.isSome then
-      if ← isFixpoint f then
-        fixBody cx f key mvar.mvarId!
-      else
-        let remaining ← Tactic.run mvar.mvarId! do
-          let goal ← getMainGoal
-          let (_, goal) ← goal.intros
-          goal.withContext do
-            let ty ← whnf (← goal.getType)
-            let some next ← unfoldDefinition? ty.appArg! | throwError "cannot unfold {f}"
-            derive cx none (← goal.change (mkApp ty.appFn! next))
-        unless remaining.isEmpty do throwError "unsolved body goals for {f}"
-    else throwError "{f} has no definition"
-    let value ← instantiateMVars mvar
-    if value.hasMVar then throwError "body of {key} has metavariables"
-    pure (type, value)
-  declare nm value.1 value.2
-  cx.bodies.modify (·.insert key nm)
+    unless info.value?.isSome do throwError "{f} has no definition"
+    if ← isFixpoint f then
+      fixBody cx f key mvar.mvarId!
+    else
+      let remaining ← Tactic.run mvar.mvarId! do
+        let goal ← getMainGoal
+        let (_, goal) ← goal.intros
+        goal.withContext do
+          let ty ← whnf (← goal.getType)
+          let some next ← unfoldDefinition? ty.appArg! | throwError "cannot unfold {f}"
+          derive cx none (← goal.change (mkApp ty.appFn! next))
+      unless remaining.isEmpty do throwError "unsolved body goals for {f}"
+    instantiateMVars mvar
+  withLCtx {} {} do
+    if cx.recovers then
+      let value ← forallTelescope (← inferType key) fun xs _ => do
+        mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation.recovers #[mkAppN implementation xs])
+      declareTheorem (nm ++ `recovers) (← recoversType key (mkConst nm)) value
+    else
+      let value ← forallTelescope (← inferType key) fun xs _ => do
+        mkLambdaFVars xs (← bodyOf (mkAppN implementation xs))
+      declare nm (← coreType key) value
+      modifyEnv (coreExt.addEntry · (key, nm))
   cx.owner.set outer
   return nm
 
 /-- A single `partial_fixpoint` instance, through `BodyImplementation.fix` over its tupled arguments. -/
 partial def fixBody (cx : Context) (f : Name) (key : Expr) (goal : MVarId) : TacticM Unit := do
   let some eqn ← getUnfoldEqnFor? f (nonRec := true) | throwError "no unfolding equation for {f}"
-  forallTelescope (← inferType key) fun xs res => do
-    let res ← whnfR res
-    unless res.isApp do throwError "{f} does not return a Result"
-    let out := res.appArg!
-    let tys ← xs.mapM fun x => inferType x
-    if tys.any (fun t => t.hasAnyFVar fun fv => xs.contains (.fvar fv)) then throwError "dependent arguments of {f}"
-    let A ← tupleType tys
-    let proj := untuple tys.size
-    let F ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (mkAppN key (← proj p))
+  let (arity, A, out, F) ← tupled key
+  forallTelescope (← inferType key) fun xs _ => do
     let I := mkConst ``Unit
     let In := mkLambda `_ .default I A
     let Out := mkLambda `_ .default I out
@@ -416,7 +691,7 @@ partial def fixBody (cx : Context) (f : Name) (key : Expr) (goal : MVarId) : Tac
     let remaining ← Tactic.run member.mvarId! do
       let (p, g) ← (← getMainGoal).intro1P
       g.withContext do
-        let eq := mkAppN (← mkConstWithFreshMVarLevels eqn) (key.getAppArgs ++ (← proj (.fvar p)))
+        let eq := mkAppN (← mkConstWithFreshMVarLevels eqn) (key.getAppArgs ++ (← untuple arity (.fvar p)))
         let some (_, lhs, rhs) := (← instantiateMVars (← inferType eq)).eq? | throwError "equation of {f}"
         let m ← mkFreshExprMVar (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl #[I, In, Out, target, out, rhs])
         g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq #[I, In, Out, target, out, lhs, rhs, eq, m])
@@ -426,9 +701,10 @@ partial def fixBody (cx : Context) (f : Name) (key : Expr) (goal : MVarId) : Tac
       #[A, out, F, ← instantiateMVars member, ← tuple xs]
     goal.assign (← mkLambdaFVars xs body)
 
-/-- A mutual block of monomorphic `partial_fixpoint`s, through `BodyImplementation.mutual` indexed by `Fin n`. Each
-member's local body, the block's argument, result and target families, and the members' family are definitions
-`Body.f₀.{In, Out, target, members}` and `Body.fⱼ.member`; each member's body applies the block at its index. -/
+/-- A mutual block of monomorphic `partial_fixpoint`s, through `BodyImplementation.mutual` indexed by `Fin n`. Cores:
+the block's argument and result families `Body.f₀.{In, Out}`, each member's local body `Body.fⱼ.member`, their family
+`Body.f₀.members`, and each member's `Body.fⱼ`, the block at its index. Recoveries: the block's `Body.f₀.target`, each
+local body's `Body.fⱼ.member.recovers`, and each member's `Body.fⱼ.recovers`. -/
 partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
   let keys := fs.map (Expr.const · [])
   for key in keys do cx.pending.modify (·.insert key)
@@ -438,18 +714,22 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let typeFamily ← mkArrow I (mkSort Level.one)
   let constMotive := mkLambda `_ .default I (mkSort Level.one)
-  declare (base ++ `In) typeFamily (← finFamily n constMotive (shapes.map (·.2.1)))
-  declare (base ++ `Out) typeFamily (← finFamily n constMotive (shapes.map (·.2.2.1)))
+  unless cx.recovers do
+    declare (base ++ `In) typeFamily (← finFamily n constMotive (shapes.map (·.2.1)))
+    declare (base ++ `Out) typeFamily (← finFamily n constMotive (shapes.map (·.2.2.1)))
   let In := mkConst (base ++ `In)
   let Out := mkConst (base ++ `Out)
   let targetMotive ← withLocalDeclD `i I fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp In i) (← mkAppM ``Aeneas.Std.Result #[mkApp Out i]))
   let targetType ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp targetMotive i).headBeta
-  declare (base ++ `target) targetType (← finFamily n targetMotive (shapes.map (·.2.2.2)))
-  let target := mkConst (base ++ `target)
+  let targetFamily ← finFamily n targetMotive (shapes.map (·.2.2.2))
+  let target ← if cx.recovers then do
+      declare (base ++ `target) targetType targetFamily
+      pure (mkConst (base ++ `target))
+    else pure targetFamily
   let loc : Local := { keys, call := fun j vs => do
     mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.call #[I, In, Out, target, ← finLit n j, ← tuple vs] }
-  let mut members := #[]
+  let mut memberRecovers := #[]
   for j in [0:n] do
     let f := fs[j]!
     let (arity, A, out, F) := shapes[j]!
@@ -469,38 +749,96 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
           g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq #[I, In, Out, target, out, lhs, rhs, eq, m])
           derive cx loc m.mvarId!
       unless remaining.isEmpty do throwError "unsolved member goals for {f}"
-      pure member
+      instantiateMVars member
     cx.owner.set outer
-    declare (bodyNs ++ f ++ `member) memberType member
-    members := members.push (mkConst (bodyNs ++ f ++ `member))
+    let localName := bodyNs ++ f ++ `member
+    if cx.recovers then
+      withLCtx {} {} do
+        let (type, value) ← withLocalDeclD `p A fun p => do
+          let recovers ← mkAppM ``Leap.Host.Occurrence.MBodyImpl.recovers #[mkApp member p]
+          let ty ← inferType recovers
+          let stated := mkAppN ty.getAppFn (ty.getAppArgs.set! (ty.getAppNumArgs - 1) (mkApp (mkConst localName) p))
+          pure (← mkForallFVars #[p] stated, ← mkLambdaFVars #[p] recovers)
+        declareTheorem (localName ++ `recovers) type value
+      memberRecovers := memberRecovers.push (mkConst (localName ++ `recovers))
+    else withLCtx {} {} do
+        let type ← withLocalDeclD `p A fun p => do
+          mkForallFVars #[p] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[I, In, Out, out])
+        let value ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (← bodyOfM (mkApp member p))
+        declare localName type value
   let membersMotive ← withLocalDeclD `i I fun i => do
     mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
-      mkForallFVars #[x] (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl
-        #[I, In, Out, target, mkApp Out i, mkApp (mkApp target i) x]))
+      mkForallFVars #[x] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[I, In, Out, mkApp Out i]))
   let membersType ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp membersMotive i).headBeta
-  declare (base ++ `members) membersType (← finFamily n membersMotive members)
+  let members := mkConst (base ++ `members)
+  unless cx.recovers do
+    declare (base ++ `members) membersType (← finFamily n membersMotive (fs.map (mkConst <| bodyNs ++ · ++ `member)))
+  -- The members' recoveries as one family over the block's indices.
+  let hrec ← if cx.recovers then do
+      let first ← inferType (mkConst (bodyNs ++ fs[0]! ++ `member ++ `recovers))
+      let P ← forallTelescope first fun _ ty => pure ty.getAppArgs[3]!
+      let motive ← withLocalDeclD `i I fun i => do
+        mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
+          mkForallFVars #[x] (mkAppN (mkConst ``Leap.Host.Occurrence.MBodyRecovers)
+            #[I, In, Out, P, target, mkApp Out i, mkApp (mkApp target i) x, mkApp (mkApp members i) x]))
+      some <$> finFamily n motive memberRecovers
+    else pure none
   for j in [0:n] do
     let key := keys[j]!
-    let type ← forallTelescope (← inferType key) fun xs _ => do
-      mkForallFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation #[mkAppN key xs])
-    let value ← forallTelescope (← inferType key) fun xs _ => do
-      mkLambdaFVars xs (← mkAppOptM ``Leap.Host.Occurrence.BodyImplementation.mutual
-        #[I, In, Out, target, mkConst (base ++ `members), ← finLit n j, ← tuple xs])
-    declare (bodyNs ++ fs[j]!) type value
-    cx.bodies.modify (·.insert key (bodyNs ++ fs[j]!))
+    let core := bodyNs ++ fs[j]!
+    withLCtx {} {} do
+      if cx.recovers then
+        let value ← forallTelescope (← inferType key) fun xs _ => do
+          mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.Body.mutual_recovers
+            #[members, hrec.get!, ← finLit n j, ← tuple xs])
+        declareTheorem (core ++ `recovers) (← recoversType key (mkConst core)) value
+      else
+        let value ← forallTelescope (← inferType key) fun xs _ => do
+          mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.Body.mutual #[members, ← finLit n j, ← tuple xs])
+        declare core (← coreType key) value
+        modifyEnv (coreExt.addEntry · (key, core))
 
 end
 
 end Leap.Host.DeriveBodies
 
 open Leap.Host.DeriveBodies in
-/-- Declare the bodies of the named monomorphic source functions and of every instance they reach. -/
-elab "derive_host_bodies" fs:(ppSpace ident)* : command => liftTermElabM do
-  let cx ← context
+/-- Declare the cores of the named monomorphic source functions and of every instance they reach. A subterm that
+reaches a listed refused symbol is never lifted. -/
+elab "derive_host_bodies " "[" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
+  let refused ← refused.getElems.filterMapM fun id => do
+    try some <$> realizeGlobalConstNoOverload id catch _ => pure none
+  let cx ← context refused false
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm
     let mvar ← mkFreshExprMVar (mkConst ``Unit)
     let _ ← Tactic.run mvar.mvarId! do
-      let _ ← ensureBody cx nm (info.levelParams.map fun _ => Level.zero) #[]
+      let _ ← ensureCore cx nm (info.levelParams.map fun _ => Level.zero) #[]
       (← getMainGoal).assign (mkConst ``Unit.unit)
+
+open Leap.Host.DeriveBodies in
+/-- Declare the recoveries of the cores `derive_host_bodies` declared for the named functions and their instances. -/
+elab "derive_host_recovers " "[" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
+  let refused ← refused.getElems.filterMapM fun id => do
+    try some <$> realizeGlobalConstNoOverload id catch _ => pure none
+  let cx ← context refused true
+  for f in fs do
+    let nm ← realizeGlobalConstNoOverloadWithInfo f
+    let info ← getConstInfo nm
+    let mvar ← mkFreshExprMVar (mkConst ``Unit)
+    let _ ← Tactic.run mvar.mvarId! do
+      let _ ← ensureCore cx nm (info.levelParams.map fun _ => Level.zero) #[]
+      (← getMainGoal).assign (mkConst ``Unit.unit)
+
+open Leap.Host.DeriveBodies in
+/-- Realize the unfolding equation of every `partial_fixpoint` of the generated kernel and its models, so that the
+core modules, which may declare nothing that names a source function, find them imported. -/
+elab "realize_unfold_equations" : command => liftTermElabM do
+  let env ← getEnv
+  for (n, info) in env.constants.map₁.toList do
+    unless info.isDefinition && !n.isInternal do continue
+    let some idx := env.getModuleIdxFor? n | continue
+    unless (env.allImportedModuleNames[idx.toNat]!).getRoot ∈ [`Kernel, `KernelModel] do continue
+    if ← isFixpoint n then
+      let _ ← getUnfoldEqnFor? n (nonRec := true)

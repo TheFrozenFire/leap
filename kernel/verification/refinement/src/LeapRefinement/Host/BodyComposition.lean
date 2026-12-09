@@ -469,6 +469,22 @@ noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (
   obtain ⟨used, consumed, recover⟩ := hrec q out rest h
   exact ⟨used, consumed, fun m => (returns out).2 (recover m)⟩
 
+/-- A conditional's body recovers the source when each branch's body does. -/
+theorem Body.dite_recovers {P : ReplyAt Generated.signature → Prop} {c : Prop} (inst : Decidable c) {α : Type}
+    {original : Result α} {b₁ : c → Body α} {b₂ : ¬c → Body α}
+    (r₁ : ∀ h, RecoversOn P original ((b₁ h).eval (b₁ h).entry))
+    (r₂ : ∀ h, RecoversOn P original ((b₂ h).eval (b₂ h).entry)) :
+    RecoversOn P original ((@dite _ c inst b₁ b₂).eval (@dite _ c inst b₁ b₂).entry) := by
+  cases inst with
+  | isTrue h => exact r₁ h
+  | isFalse h => exact r₂ h
+
+/-- A conditional whose branches implement the same source: its body is the conditional of their bodies. -/
+noncomputable def BodyImplementation.dite {α : Type} {original : Result α} (c : Prop) (inst : Decidable c)
+    (t : c → BodyImplementation original) (e : ¬c → BodyImplementation original) : BodyImplementation original :=
+  ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
+    Body.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
+
 /-! ### Mutual and general recursion via an explicit `Type 0` call stack -/
 
 /-- One local step inside a recursive group indexed by `I`: all `Next` transitions plus a
@@ -1228,6 +1244,22 @@ def MBodyImpl.bind {I : Type} {In Out : I → Type}
     (f : MBodyImpl target first) (g : ∀ a, MBodyImpl target (next a)) :
     MBodyImpl target (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body), MBodyRecovers.bind f.recovers (fun a => (g a).recovers)⟩
+
+theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt Generated.signature → Prop}
+    {target : ∀ i, In i → Result (Out i)} {c : Prop} (inst : Decidable c) {α : Type} {original : Result α}
+    {b₁ : c → MBody I In Out α} {b₂ : ¬c → MBody I In Out α}
+    (r₁ : ∀ h, MBodyRecovers P target original (b₁ h)) (r₂ : ∀ h, MBodyRecovers P target original (b₂ h)) :
+    MBodyRecovers P target original (@dite _ c inst b₁ b₂) := by
+  cases inst with
+  | isTrue h => exact r₁ h
+  | isFalse h => exact r₂ h
+
+/-- A conditional of local members implementing the same source. -/
+noncomputable def MBodyImpl.dite {I : Type} {In Out : I → Type} {target : ∀ i, In i → Result (Out i)} {α : Type}
+    {original : Result α} (c : Prop) (inst : Decidable c) (t : c → MBodyImpl target original)
+    (e : ¬c → MBodyImpl target original) : MBodyImpl target original :=
+  ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
+    MBody.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
 
 /-- Compile a recursive or mutually recursive group of local `MBodyImpl`s into a
 `BodyImplementation (target i₀ x₀)`. Needs only each member's unfolding equation (via

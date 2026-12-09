@@ -15,6 +15,7 @@ inductive OpeningArc where
   | levelInterner | levelBase | nameBase | nameKeyBase | declMap | nameMap
   | packedBase | pairBase | levelArgsBase | wideMasksBase | natsBase | strsBase | hintMap
   | pageCache (k : Generated.PageRecordKind)
+  | flatLevel | flatDecl | flatName | flatU32 | flatNameKey | flatNativeModule | flatArtifact | flatCopies
 
 abbrev OpeningArc.Value : OpeningArc → Type
   | .levelInterner => storage.Map level_ast.Univ U32
@@ -31,6 +32,14 @@ abbrev OpeningArc.Value : OpeningArc → Type
   | .strsBase => storage.Base (alloc.sync.Arc String)
   | .hintMap => storage.Map U32 U32
   | .pageCache k => storage.page_cache.Cache k.Elem
+  | .flatLevel => storage.FlatMap level_ast.Univ U32
+  | .flatDecl => storage.FlatMap U32 (alloc.sync.Arc env.Decl)
+  | .flatName => storage.FlatMap (alloc.sync.Arc Str) U32
+  | .flatU32 => storage.FlatMap U32 U32
+  | .flatNameKey => storage.FlatMap env.NameKey U32
+  | .flatNativeModule => storage.FlatMap U32 (alloc.sync.Arc Str)
+  | .flatArtifact => storage.FlatMap U32 (alloc.sync.Arc parse.artifact.Installed)
+  | .flatCopies => storage.FlatMap U32 (alloc.vec.Vec U32)
 
 inductive ArcRole where
   | strong | weak
