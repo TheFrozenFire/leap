@@ -57,7 +57,7 @@ noncomputable def registryEntry (views : ViewData) (index : U32) : Option parse.
   classical
   exact if h : ∃ e, storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      (core.borrow.Borrow.Blanket U32) views.artifacts index = .ok (some e) then some (Classical.choose h) else none
+      (core.borrow.Borrow.Blanket U32) MapRecord.record views.artifacts index = .ok (some e) then some (Classical.choose h) else none
 
 /-- The declaration key at position `i` of an installed module's registered declaration table. -/
 noncomputable def registeredKey (e : parse.artifact.Installed) (i : Nat) : Option U32 := by

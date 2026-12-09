@@ -26,7 +26,8 @@ theorem exclusiveFromRead_extracted {T : Type} (arc : alloc.sync.Arc T) :
 
 noncomputable def levelMapInsert (m : LevelMap) (key : level_ast.Univ) (value : U32) :=
   storage.Map.insert level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone m key value
+    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
+    PairUnivU32.Insts.Leap_kernelStoragePageRecord m key value
 
 noncomputable def levelInsertFromRead (self : LevelInterner) (key : level_ast.Univ) (value : U32)
     (read : Result (Option LevelMap × (Option LevelMap → alloc.sync.Arc LevelMap))) : Result LevelInterner := do
@@ -38,7 +39,8 @@ theorem levelInsertFromRead_extracted (self : LevelInterner) (key : level_ast.Un
     (publicBase : self.private = false) (empty : std.collections.hash.map.HashMap.is_empty self.tail = ok true)
     (unleased : self.leases = 0#usize) :
     verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone self key value =
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord self key value =
     levelInsertFromRead self key value (alloc.sync.Arc.get_mut alloc.alloc.Global self.base) := by
   unfold verified_interner.Interner.insert
   rw [ite_eq_right (by simp [publicBase]), empty, bind_ok]

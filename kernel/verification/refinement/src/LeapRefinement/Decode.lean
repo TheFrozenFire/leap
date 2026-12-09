@@ -50,6 +50,8 @@ class MapRecord (α : Type) where
 noncomputable instance : MapRecord (U32 × U32) := ⟨Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord⟩
 noncomputable instance : MapRecord (U32 × alloc.vec.Vec U32) :=
   ⟨Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : MapRecord (U32 × alloc.sync.Arc Kernel.parse.artifact.Installed) :=
+  ⟨Kernel.PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord⟩
 
 /-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
 def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=

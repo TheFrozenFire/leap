@@ -101,7 +101,12 @@ private def frameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
         foundInput := some found
         break
     let some en := foundInput | throwError "engine input not found for {fn}"
-    let t ← mkAppM ``nbe.Engine.t #[en]
+    -- A helper that receives the engine fields as separate arguments rebuilds
+    -- its returned engine from the explicit term store.
+    let explicitTerms ← xs.findM? fun x => return (← whnf (← inferType x)).isConstOf ``term.Terms
+    let t ← match explicitTerms with
+      | some t => pure t
+      | none => mkAppM ``nbe.Engine.t #[en]
     unless result.isAppOfArity ``Result 1 do
       throwError "expected evaluator result for {fn}, got {result}"
     discard <| checkTermCarriers result.appArg!
@@ -246,7 +251,7 @@ private def helperFrames (loopName ihName : Ident) (recursive : Bool) (frames : 
           let frameName := n ++ `terms_kept
           if env.contains frameName then
             args := frameArgs args (← frameParameters n)
-            pure (some (mkConst frameName))
+            pure (some (mkConst frameName fn.constLevels!))
           else pure none
     let some frame := frame | continue
     let proof := mkApp2 (mkAppN frame args) rhs.appArg! (.fvar h)
@@ -476,10 +481,11 @@ elab "finish_loop_frame " call:ident loop:ident ih:ident : tactic =>
 
 elab "helper_frame_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n
-  let pred ← frameType (mkConst getter) (← frameParameters getter)
+  let levels := (← getConstInfo getter).levelParams
+  let pred ← frameType (mkConst getter (levels.map mkLevelParam)) (← frameParameters getter)
   addDecl (.defnDecl {
     «name» := getter ++ `TermsFrame
-    levelParams := []
+    levelParams := levels
     type := mkSort .zero
     value := pred
     hints := .regular 0
@@ -531,91 +537,116 @@ elab "derive_terms_frame " fn:ident : command => do
         unwind call
         all_goals finish_external_frame call))
 
-derive_terms_frame Kernel.nbe.Engine.absent_arguments
-derive_terms_frame Kernel.nbe.Engine.binds_unused
+derive_terms_frame Kernel.nbe.reduction.ReductionCheckpoint.restore
+derive_terms_frame Kernel.nbe.Engine.whnf_walk_loop1
+derive_terms_frame Kernel.nbe.Engine.fail
 derive_terms_frame Kernel.nbe.Engine.heartbeat
 derive_terms_frame Kernel.nbe.Engine.charge_probe
-derive_terms_frame Kernel.nbe.Engine.check_constant
-derive_terms_frame Kernel.nbe.Engine.closed_loop
-derive_terms_frame Kernel.nbe.Engine.closed
-derive_terms_frame Kernel.nbe.Engine.import_level
-derive_terms_frame Kernel.nbe.Engine.const_levels_loop
-derive_terms_frame Kernel.nbe.Engine.list
-derive_terms_frame Kernel.nbe.Engine.const_levels
+derive_terms_frame Kernel.nbe.Engine.fail_depth_limit
+derive_terms_frame Kernel.nbe.Engine.level_eq
+derive_terms_frame Kernel.nbe.Engine.fail_str
 derive_terms_frame Kernel.nbe.Engine.push
-derive_terms_frame Kernel.nbe.Engine.constant
-derive_terms_frame Kernel.nbe.Engine.conv_loop1
-derive_terms_frame Kernel.nbe.Engine.extend
-derive_terms_frame Kernel.nbe.Engine.enter_lams_loop
-derive_terms_frame Kernel.nbe.Engine.enter_lams
+derive_terms_frame Kernel.nbe.Engine.nat
+derive_terms_frame Kernel.nbe.Engine.neutral_apply_head
+derive_terms_frame Kernel.nbe.Engine.neutral_apply_slice
+derive_terms_frame Kernel.nbe.Engine.apply_many_loop0_loop0
+derive_terms_frame Kernel.nbe.diagnostic.Engine.diagnostic
+derive_terms_frame Kernel.nbe.Engine.fail_lookup
+derive_terms_frame Kernel.nbe.Engine.lookup
+derive_terms_frame Kernel.nbe.Engine.intern_frame_one
 derive_terms_frame Kernel.nbe.Engine.intern_frame
+derive_terms_frame Kernel.nbe.Engine.prune_pushed
+derive_terms_frame Kernel.nbe.Engine.extend
+derive_terms_frame Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_terms_frame Kernel.nbe.Engine.prune
 derive_terms_frame Kernel.nbe.Engine.masked_key
-derive_terms_frame Kernel.nbe.Engine.complete_env
 derive_terms_frame Kernel.nbe.Engine.exact_vars
+derive_terms_frame Kernel.nbe.Engine.complete_env_loop0
+derive_terms_frame Kernel.nbe.Engine.complete_env
+derive_terms_frame Kernel.nbe.Engine.sparse_key_loop1_loop0
+derive_terms_frame Kernel.nbe.Engine.sparse_key_loop1
 derive_terms_frame Kernel.nbe.Engine.prune_sparse_loop0_loop0
 derive_terms_frame Kernel.nbe.Engine.prune_sparse_loop0_loop1
 derive_terms_frame Kernel.nbe.Engine.sparse_frame
 derive_terms_frame Kernel.nbe.Engine.prune_sparse_loop0
 derive_terms_frame Kernel.nbe.Engine.prune_sparse
-derive_terms_frame Kernel.nbe.Engine.sparse_key_loop1
 derive_terms_frame Kernel.nbe.Engine.sparse_key
-derive_terms_frame Kernel.nbe.Engine.fast_key_env_with_meta
-derive_terms_frame Kernel.nbe.Engine.nat
-derive_terms_frame Kernel.nbe.Engine.finish_increment_pending_loop
-derive_terms_frame Kernel.nbe.Engine.finish_increment_pending
-derive_terms_frame Kernel.nbe.Engine.fresh
-derive_terms_frame Kernel.nbe.Engine.impl.string_expansion_supported
-derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop0
-derive_terms_frame Kernel.nbe.Engine.level_eq
-derive_terms_frame Kernel.nbe.Engine.levels_eq_loop
-derive_terms_frame Kernel.nbe.Engine.levels_eq
-derive_terms_frame Kernel.nbe.Engine.literal
-derive_terms_frame Kernel.nbe.Engine.neutral_apply_slice
-derive_terms_frame Kernel.nbe.Engine.major_function_expected
-derive_terms_frame Kernel.nbe.Engine.named
-derive_terms_frame Kernel.nbe.Engine.neutral_apply
-derive_terms_frame Kernel.nbe.Engine.nat_constructor
-derive_terms_frame Kernel.nbe.Engine.nat_predecessor
+derive_terms_frame Kernel.nbe.Engine.fast_key_env_slow
+derive_terms_frame Kernel.nbe.Engine.fast_key_env_inline
 derive_terms_frame Kernel.nbe.Engine.neutral_proj
+derive_terms_frame Kernel.nbe.Engine.unknown_decl
+derive_terms_frame Kernel.nbe.Engine.decl
 derive_terms_frame Kernel.nbe.Engine.never_zero
-derive_terms_frame Kernel.nbe.Engine.pi_uses_binder
 derive_terms_frame Kernel.nbe.Engine.projection_error
-derive_terms_frame Kernel.nbe.Engine.same_closure
-derive_terms_frame Kernel.nbe.Engine.same_head
-derive_terms_frame Kernel.nbe.Engine.sort
-derive_terms_frame Kernel.nbe.Engine.string_parts
-derive_terms_frame Kernel.nbe.Engine.string_type
+derive_terms_frame Kernel.nbe.Engine.import_level
 derive_terms_frame Kernel.nbe.Engine.subst_level
+derive_terms_frame Kernel.nbe.Engine.sort
+derive_terms_frame Kernel.nbe.Engine.const_levels_loop
+derive_terms_frame Kernel.nbe.Engine.list
+derive_terms_frame Kernel.nbe.Engine.const_levels
 derive_terms_frame Kernel.nbe.Engine.subst_list_loop
 derive_terms_frame Kernel.nbe.Engine.subst_list
-derive_terms_frame Kernel.nbe.Engine.subst_root
+derive_terms_frame Kernel.nbe.Engine.check_constant
+derive_terms_frame Kernel.nbe.Engine.impl.known
+derive_terms_frame Kernel.nbe.Engine.constant
+derive_terms_frame Kernel.nbe.Engine.named
+derive_terms_frame Kernel.nbe.Engine.impl.string_expansion_supported
+derive_terms_frame Kernel.nbe.Engine.string_type
+derive_terms_frame Kernel.nbe.Engine.fresh
+derive_terms_frame Kernel.nbe.diagnostic.Engine.binder_failure
+derive_terms_frame Kernel.nbe.Engine.closed_loop
+derive_terms_frame Kernel.nbe.Engine.closed
+derive_terms_frame Kernel.nbe.diagnostic.Engine.source_binder
+derive_terms_frame Kernel.nbe.diagnostic.Engine.replace_invalid_proj
+derive_terms_frame Kernel.nbe.Engine.take_error_if_msg
+derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop0
+derive_terms_frame Kernel.nbe.Engine.binds_unused
+derive_terms_frame Kernel.nbe.Engine.literal
+derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
+derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
+derive_terms_frame Kernel.nbe.Engine.conv_loop1
+derive_terms_frame Kernel.nbe.Engine.same_closure
+derive_terms_frame Kernel.nbe.Engine.nat_predecessor
+derive_terms_frame Kernel.nbe.Engine.levels_eq_loop
+derive_terms_frame Kernel.nbe.Engine.levels_eq
+derive_terms_frame Kernel.nbe.Engine.same_head
+derive_terms_frame Kernel.nbe.Engine.neutral_apply
+derive_terms_frame Kernel.nbe.Engine.nat_constructor
 derive_terms_frame Kernel.nbe.Engine.value_type_expected
-derive_terms_frame Kernel.nbe.Engine.whnf_walk_loop1
-derive_terms_frame Kernel.nbe.reduction.ReductionCheckpoint.restore
+derive_terms_frame Kernel.nbe.Engine.subst_root
+derive_terms_frame Kernel.nbe.Engine.string_parts
+derive_terms_frame Kernel.nbe.Engine.absent_arguments
+derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
+derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
+derive_terms_frame Kernel.nbe.Engine.pi_uses_binder
+derive_terms_frame Kernel.nbe.Engine.eval_const_head
+derive_terms_frame Kernel.nbe.Engine.eval_lam_args_loop0_loop0
+derive_terms_frame Kernel.nbe.Engine.major_function_expected
+derive_terms_frame Kernel.nbe.Engine.native_count
+derive_terms_frame Kernel.nbe.Engine.finish_increment_pending_loop
+derive_terms_frame Kernel.nbe.Engine.finish_increment_pending
 
 namespace Layered.Check
 private theorem guarded_keeps_terms {α β : Type}
-    {f : core.ops.function.FnOnce β nbe.Engine (core.result.Result α nbe.Failure × nbe.Engine)}
-    {en out : nbe.Engine} {action : β} {r : core.result.Result α nbe.Failure}
+    {f : core.ops.function.FnOnce β nbe.Engine (core.result.Result α nbe.Fail × nbe.Engine)}
+    {en out : nbe.Engine} {action : β} {r : core.result.Result α nbe.Fail}
     (keep : ∀ (input output : nbe.Engine) result,
       f.call_once action input = ok (result, output) → output.t = input.t)
     (call : nbe.Engine.guarded f en action = ok (r, out)) : out.t = en.t := by
   unfold nbe.Engine.guarded at call
   simp only [lift, bind_ok] at call
   split at call
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
+  · obtain ⟨⟨_, _⟩, failed, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    rfl
+    simpa only [KeepsTerms.keeps, true_and] using nbe.Engine.fail_depth_limit.terms_kept _ _ failed
   · obtain ⟨⟨_, _⟩, ran, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
     simpa only [] using keep _ _ _ ran
 
 
 private theorem under_keeps_terms {α β : Type}
-    {f : core.ops.function.FnOnce β (nbe.Engine × nbe.V) (core.result.Result α nbe.Failure × nbe.Engine)}
-    {en out : nbe.Engine} {action : β} {r : core.result.Result α nbe.Failure} {dom : nbe.V}
+    {f : core.ops.function.FnOnce β (nbe.Engine × nbe.V) (core.result.Result α nbe.Fail × nbe.Engine)}
+    {en out : nbe.Engine} {action : β} {r : core.result.Result α nbe.Fail} {dom : nbe.V}
     (keep : ∀ (input output : nbe.Engine) arg result,
       f.call_once action (input, arg) = ok (result, output) → output.t = input.t)
     (call : nbe.Engine.under f en dom action = ok (r, out)) : out.t = en.t := by
@@ -625,7 +656,14 @@ private theorem under_keeps_terms {α β : Type}
   obtain ⟨⟨r, ran⟩, evaluated, call⟩ := bind_eq_ok call
   have kept : ran.t = en.t := (keep _ _ _ _ evaluated).trans ((nbe.Engine.fresh.terms_kept _ _ _ _ made).2)
   unwind call
-  all_goals cases Result.ok_injective call; exact kept
+  all_goals first
+    | (cases Result.ok_injective call; exact kept)
+    | (cases Result.ok_injective call
+       refine Eq.trans ?_ kept
+       have failed := nbe.diagnostic.Engine.binder_failure.terms_kept _ _ _
+         ‹nbe.diagnostic.Engine.binder_failure _ _ = ok _›
+       simp only [KeepsTerms.keeps, true_and] at failed
+       exact failed)
 
 end Layered.Check
 
@@ -690,13 +728,13 @@ elab "terms_from_core " call:ident : tactic => withMainContext do
   replaceMainGoal []
 
 theorem engine_infer_terms_frame {input output : nbe.Engine} {checked : Bool}
-    {envId : nbe.EnvId} {term : U32} {result : core.result.Result nbe.V nbe.Failure}
+    {envId : nbe.EnvId} {term : U32} {result : core.result.Result nbe.V nbe.Fail}
     (call : nbe.Engine.infer input checked envId term = ok (result, output)) : output.t = input.t := by
   rw [← Proof.Core.infer.eq_functions] at call
   terms_from_core call
 
 theorem engine_whnf_terms_frame {input output : nbe.Engine} {value : nbe.V}
-    {result : core.result.Result nbe.V nbe.Failure}
+    {result : core.result.Result nbe.V nbe.Fail}
     (call : nbe.Engine.whnf input value = ok (result, output)) : output.t = input.t := by
   rw [← Proof.Core.whnf.eq_functions] at call
   terms_from_core call
