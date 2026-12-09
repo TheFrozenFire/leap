@@ -1,4 +1,5 @@
 import Layered.Stateful.Rep
+import Layered.Stateful.Reframe
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -22,6 +23,11 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Sim Layered.Session
 
 namespace Layered.Stateful
+
+/-- `reframe` with the `Denotes*`, `ExprFp`, and `List.Forall₂` transfer lemmas. -/
+macro "reframe_rep " h:term " with " "[" fs:term,* "]" : tactic =>
+  `(tactic| reframe $h using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+    @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp] with [$fs,*])
 
 /-! ### `IndexIdle` across `IndexMap.{begin, commit, rollback}` -/
 
@@ -400,7 +406,26 @@ theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : 
     {ctr : Nat} {b : Bool}
     (hcall : parse.Input.take_large_checking_release s = .ok (b, s')) :
     (Rep s k g ctr → Rep s' k g ctr) ∧ (RepFailed s k g ctr → RepFailed s' k g ctr) := by
-  sorry
+  unfold parse.Input.take_large_checking_release core.mem.take Bool.Insts.CoreDefaultDefault at hcall
+  simp only [core.default.DefaultBool.default, bind_ok] at hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hFpa : FingerprintsAgree s { s with large_checking_release := false } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  constructor
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h7 with [ArenasExtend.refl s, hFpa]
+  · rintro ⟨h1, h2, h3, h4, h5, h6⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
 
 /-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
 updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
