@@ -2715,6 +2715,10 @@ fn write_bootstrap_image_bounded(
 
 /// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
 fn replay_bootstrap_sections(kernel: &mut Kernel, partial_axioms: &[(u32, WireName)], tail: &[(NativeModule<u32>, SectionAt)]) -> Result<(), String> {
+    // An endpoint's image writer replays on the slot's own checking threads, as its requests check.
+    if let Some(slot) = SLOT.get() {
+        kernel.input.bind_checkers(slot.checkers.clone());
+    }
     let mut names = AxiomNames::new(partial_axioms);
     let mut import = |kernel: &mut Kernel, m: &NativeModule<u32>, bytes: &[u8], hash| {
         let seen = names.seen(&mut kernel.input, m);
