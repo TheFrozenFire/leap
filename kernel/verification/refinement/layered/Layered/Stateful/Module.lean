@@ -284,8 +284,10 @@ structure PackedNameKeysOK (ev : env.Environment) : Prop where
       arenaCell ev.names i = some nm ∧
       arenaCell ev.name_keys i = some nk ∧
       (strToUTF8? nm).isSome ∧
-      lookupStrU32 ev.name_map nm = .ok (some idx) ∧
       lookupNameKeyMap ev.name_intern nk = .ok (some idx)
+  nameMapOK : ∀ (nm : alloc.sync.Arc Str) (idx : U32),
+    lookupStrU32 ev.name_map nm = .ok (some idx) →
+    idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
 
 /-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `InMemoryArenaWF` /
 `base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
@@ -357,15 +359,54 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
       PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img j = .ok (k₂, d₂) →
       k₁.val < k₂.val
   freeNamesOK : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
-  freeBoundsOK : ∃ fb, flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧ fb.val.length % 2 = 0
+  freeBoundsOK : ∃ nP fb,
+    flat.Image.records img flat.PACKED_NODES = .ok nP ∧
+    flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧
+    fb.val.length % 2 = 0 ∧
+    (∀ p q, 2 * p + 1 < fb.val.length → 2 * q + 1 < fb.val.length → p < q →
+      ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
+    (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
+      id.val < nP.val ∧
+      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd) ∧
+    (∀ id : U32, id.val < nP.val →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd →
+      bnd.val ≥ scope_backend.FREE_SAT.val →
+      ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
   hintsOK : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
     hi.nodes.val ≤ termLen s.t.scope ∧ hi.names.val ≤ arenaLen s.env.names ∧
     (∃ hs, flat.Image.u32s img flat.HINTS = .ok hs) ∧
     (∃ ht, flat.Image.u32s img flat.HINT_TABLE = .ok ht)
   tablesOK :
-    (∃ hs, storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs) ∧
-    (∃ hs, storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs) ∧
-    (∃ hs, storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs) ∧
+    (∃ hs tbl nL,
+      flat.Image.records img flat.LEVELS = .ok nL ∧
+      storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs ∧
+      flat.Image.u64s img flat.LEVEL_TABLE = .ok tbl ∧
+      ∀ total : Usize, nL.val ≤ total.val →
+        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nL total = .ok hashes ∧
+          ∀ i : Nat, i < nL.val → ∀ u h,
+            arenaCell s.t.u.levels i = some u →
+            level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash u = .ok h →
+            hashes.val[i]? = some h) ∧
+    (∃ hs tbl nN,
+      flat.Image.records img flat.NAMES = .ok nN ∧
+      storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs ∧
+      flat.Image.u64s img flat.NAME_TABLE = .ok tbl ∧
+      ∀ total : Usize, nN.val ≤ total.val →
+        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nN total = .ok hashes ∧
+          ∀ i : Nat, i < nN.val → ∀ nk h,
+            arenaCell s.env.name_keys i = some nk →
+            env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash nk = .ok h →
+            hashes.val[i]? = some h) ∧
+    (∃ hs tbl nN,
+      flat.Image.records img flat.NAMES = .ok nN ∧
+      storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs ∧
+      flat.Image.u64s img flat.DISPLAY_TABLE = .ok tbl ∧
+      ∀ total : Usize, nN.val ≤ total.val →
+        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nN total = .ok hashes ∧
+          ∀ i : Nat, i < nN.val → ∀ nm h,
+            arenaCell s.env.names i = some nm →
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash nm = .ok h →
+            hashes.val[i]? = some h) ∧
     (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
 
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
@@ -934,7 +975,7 @@ theorem check_quotient_member_sim {s : parse.Input} {k : Model.KM} {g : RepGhost
 /-- View helper V6b (`Input.check_quotient_members`): read-only verification of `Model.QuotUnique`
 across all `Quot.mk`, `Quot.lift`, and `Quot.ind` buckets (called on `load_bootstrap_mapped`). -/
 theorem check_quotient_members_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr)
+    (hrep : RepM s k g ctr) (hnou : Model.NoUnowned k)
     (hcall : parse.views.Input.check_quotient_members s = .ok (.Ok ())) :
     Model.QuotUnique k := by
   sorry
@@ -1609,8 +1650,10 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
         enc.rows.terms.val decTerms.toList ∧
       (∀ h idx, KernelModel.FiniteMap.lookup enc.term_ids.contents h = some idx →
         ∃ st, decTerms[idx.val]? = some st ∧ DenotesTerm enc.input h (st.inst ownFn deps)) ∧
-      (∀ node idx, KernelModel.FiniteMap.lookup enc.term_keys.contents node = some idx →
-        ∃ h', enc.rows.terms.val[idx.val]? = some h' ∧ termCell enc.input.t.scope h'.val = some node)
+      (∀ key idx, KernelModel.FiniteMap.lookup enc.term_keys.contents key = some idx →
+        ∃ h' view, enc.rows.terms.val[idx.val]? = some h' ∧
+          scope_backend.Storage.view_node enc.input.t.scope h' = .ok view ∧
+          parse.artifact.arena.Encoder.term_key enc h' view = .ok key)
 
 /-- Writer helper W1 (`writer_decl_ref_exact`, `Encoder.declaration`): preserves `EncoderStateOK`
 and maps every in-module declaration to `SELF_SLOT` (`ownNames[index] = n`) and every imported
@@ -1795,7 +1838,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     {e : Model.MEntry} {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
     {dir dir' pay pay' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinput : enc.input = s)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : Model.KM.Inv k) (hinput : enc.input = s)
     (he : e ∈ k.entries ∧ e.owner = some M.index ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
     (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
