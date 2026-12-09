@@ -947,6 +947,17 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `realizationEnvContains (env) (forConst : @&) (c)`.
+    pub(super) fn env_contains[C: Core](rt: H<C>, env: Obj, for_const: Ref, c: Obj) -> u8 {
+        let env = match with_declared_context(rt, env.borrow(), for_const)? {
+            Some(copy) => copy,
+            None => env,
+        };
+        rt.fallback_fn((env, for_const, c))
+    }
+}
+
+lean_rt::prim! {
     /// `enableRealizationsForConst (env) (opts) (c) (world)`.
     pub(super) fn enable[C: Core](rt: H<C>, env_arg: Obj, opts: Obj, name_arg: Obj, _w: Erased) -> Obj {
         // Lean checks the declaration and async branch, and constructs the context and its map reference.

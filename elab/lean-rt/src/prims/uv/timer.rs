@@ -55,7 +55,7 @@ extern "C" fn on_timer<H: Host>(h: *mut uv_handle_t) {
         let t = obj.state();
         if t.repeating {
             if let Some(p) = t.promise.take() {
-                drop(t.running.take());
+                let _running = t.running.take();
                 if !p.borrow().is_resolved() {
                     resolve(rt, p.borrow(), Obj::scalar(0))?;
                 }
@@ -65,7 +65,7 @@ extern "C" fn on_timer<H: Host>(h: *mut uv_handle_t) {
             t.state.set(State::Finished);
             let promise = t.promise();
             // The loop no longer keeps the timer alive.
-            drop(t.running.take());
+            let _running = t.running.take();
             if let Some(p) = &promise && !p.borrow().is_resolved() {
                 resolve(rt, p.borrow(), Obj::scalar(0))?;
             }

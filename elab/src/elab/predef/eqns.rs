@@ -662,7 +662,7 @@ impl<C: Core> Elab<C> {
         let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
             // `mkSimpleEqThm`'s `realizeConst`.
-            self.check_realization_owner(c)?;
+            self.check_realization_owner(c, None)?;
             self.with_equation_options(c, |me| me.simple_equation(c, eq1))?;
             return Ok(Some(vec![eq1]));
         }
@@ -673,7 +673,7 @@ impl<C: Core> Elab<C> {
         let types = self.realize_eqn_types(c)?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
-            self.check_realization_owner(c)?;
+            self.check_realization_owner(c, None)?;
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
             let exporting = self.realization_exporting(c, n);
             self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {

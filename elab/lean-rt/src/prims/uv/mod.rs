@@ -99,6 +99,9 @@ crate::prim! {
 crate::prim! {
     /// `Std.Internal.UV.Loop.alive`.
     pub(crate) fn loop_alive(rt, _w: crate::typed::Erased) -> bool {
+        if !inside_run() {
+            poll_nowait(rt)?;
+        }
         Ok(ffi::loop_alive())
     }
 }

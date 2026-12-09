@@ -812,7 +812,7 @@ fn whnf_head<'a, C: Core>(rt: &mut Rt<H<C>>, term: Ref<'a, lean::Expr>) -> R<(bo
 /// Fast path for `whnf` when the head is guaranteed not to reduce at transparency `mode`, avoiding
 /// `m.enter` / `sync_context` / `to_expr` / `leave` while still enforcing recursion depth and heartbeats.
 fn whnf_unchanged<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>, mode: u8) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if super::options::core_diag(m.cctx) || m.ctx.custom_can_unfold_predicate().get().is_some() {
+    if super::options::core_diag(m.cctx) || m.ctx.custom_can_unfold_predicate().get().is_some() || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0 {
         return Ok(None);
     }
     let (is_app, head) = whnf_head(rt, term)?;
@@ -1134,7 +1134,7 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
     match e.view(rt)? {
         ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => Ok(true),
         ExprView::Const(_) | ExprView::App(_) if !super::options::core_diag(m.core_ctx) => {
-            if m.ctx.custom_can_unfold_predicate().get().is_some() {
+            if m.ctx.custom_can_unfold_predicate().get().is_some() || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0 {
                 return Ok(false);
             }
             let mode = m.ctx.keyed_config().config().transparency();

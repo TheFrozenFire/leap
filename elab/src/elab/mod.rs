@@ -721,6 +721,8 @@ pub struct Elab<C: Core> {
     /// and Lean code give them one, each with its place in the order they got one: only these, and imported constants,
     /// have constants realized for them.
     pub(in crate::elab) realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
+    pub(in crate::elab) realization_env_len: rustc_hash::FxHashMap<Name, usize>,
+    pub(in crate::elab) realizing_env_len: Vec<usize>,
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
     pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
@@ -1013,6 +1015,8 @@ impl<C: Core> Elab<C> {
             proof_branches: Default::default(),
             realized_consts: Default::default(),
             realizations_enabled: Default::default(),
+            realization_env_len: Default::default(),
+            realizing_env_len: Default::default(),
             held_realizations: Default::default(),
             realized_for: Default::default(),
             realization_owners_generation: 0,

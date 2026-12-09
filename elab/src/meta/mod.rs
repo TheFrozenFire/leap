@@ -3871,6 +3871,7 @@ impl Meta {
             self.caches.binding.clear();
             self.caches.infer.clear();
             self.caches.infer_fvar.clear();
+            self.caches.dt_key.clear();
             crate::shared::clear_map(&mut self.closed_let_to_have);
             self.whnf_memo.clear();
             self.infer_memo.clear();
@@ -3881,6 +3882,7 @@ impl Meta {
                 self.xcache.red_version = v;
             }
             self.xcands.clear();
+            self.synth.clear_answers();
             self.synth.clear_scope_caches();
         }
     }
