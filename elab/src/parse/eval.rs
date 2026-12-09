@@ -1215,14 +1215,20 @@ impl<'a, 'b> Eval<'a, 'b> {
                 {
                     kinds.push(k);
                 }
+                kinds.push(verso_name);
                 let info = PInfo { first: First::Unknown, tokens: Vec::new(), kinds };
                 let fn_id = if self.src.runs_lean() {
-                    self.lean_parser(verso_name, Vec::new()).unwrap_or_else(|_| self.g.add(P::Unsupported(verso_name)))
+                    self.lean_parser(verso_name, Vec::new()).unwrap_or_else(|_| {
+                        let u = self.g.add(P::Unsupported(verso_name));
+                        self.g.decl_node_insert(u, verso_name);
+                        u
+                    })
                 } else {
-                    self.g.add(P::Unsupported(verso_name))
+                    let u = self.g.add(P::Unsupported(verso_name));
+                    self.g.decl_node_insert(u, verso_name);
+                    u
                 };
-                let inner = self.g.add(P::Mk(fn_id, Rc::new(info)));
-                return self.add(P::Node(verso_name, inner));
+                return self.add(P::Mk(fn_id, Rc::new(info)));
             }
             Identity => return self.force(a.last().unwrap()),
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
