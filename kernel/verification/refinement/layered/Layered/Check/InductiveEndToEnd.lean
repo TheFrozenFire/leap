@@ -712,7 +712,7 @@ theorem formers_of_generate_inner
       (∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) →
       ∀ {m : Nat} (Γk : Metalean.Ctx L₁.ζ L₁.ps.length 0 m) (ρk : VarMap L₁.ζ L₁.ps.length m)
         (φk : U32 → Option (Var m)) (Ak : Expr L₁.ζ L₁.ps.length m) (uk : Level L₁.ps.length),
-        L₁.E[Γk] ⊢ Result.ok →
+        L₁.E[Γk] ⊢ ok →
         RigidDomBelow ρk.rigid 0 →
         LocalsPartialOK (engineWorld ck1.en) L₁ Γk ρk (G1.locals Δ1.context) →
         FreeMapAgrees ρk.loc φk Subst.id →
@@ -1009,7 +1009,7 @@ theorem formers_of_generate_inner
       teleWF_ctxEquiv_transport hCtxEq hWFi_s
     have hAppEq : CtxEquiv L₁.E (Δ_params_s ++ Δ_idx_s) (Δ_params₀ ++ Δ_idx_s) :=
       ctxEquiv_append_right hCtxEq hWFi_s
-    have hAppOK : L₁.E[Δ_params_s ++ Δ_idx_s] ⊢ Result.ok :=
+    have hAppOK : L₁.E[Δ_params_s ++ Δ_idx_s] ⊢ ok :=
       teleWF_ctxOK (teleWF_ctxOK_nil hWFp_s) hWFi_s
     have hlvEq : lv_s = lv₀ := Level.ext (lvlDenotes_eval_eq L₁.hnodup hLvD_s hLvD₀)
     have hSortEq : L₁.E[Δ_params_s ++ Δ_idx_s] ⊢ .sort lv_s ≡ .sort lv₀ typ := by
@@ -1560,7 +1560,7 @@ theorem rowReadsAsC_new_recursor_primary_iota {ζ₀ : Sigs} {E₀ : Env ζ₀} 
       let l : Level ℓ :=
         if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
       let H := Leap.EndStatement.recrHeadSpecWithPerm E₁ .here (.inl s) lsI l dec
-      (E₁[H.tele] ⊢ Result.ok) ∧ (E₁[H.tele] ⊢ H.body : H.ret) ∧ (E₁[.nil] ⊢ H.type ≡ ty₀{lsFun} typ)) :
+      (E₁[H.tele] ⊢ ok) ∧ (E₁[H.tele] ⊢ H.body : H.ret) ∧ (E₁[.nil] ⊢ H.type ≡ ty₀{lsFun} typ)) :
     RowReadsAsC (LogicalWorld.mk (ζ₀.snoc (.inductive ι))
       (E₀.snoc (.inductive I)) hE₁ pre₁ B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ := by
   refine rowReadsAsC_new_recursor (sSort := .inl s) (dec := dec)
@@ -2784,7 +2784,7 @@ theorem inductive_generate_inner_to_metalean_rows
     intro t
     obtain ⟨Δ_idx, ty', hWFi, hTyD, hTyP, hTyEq⟩ := hFormers ⟨t.val, hnsorts ▸ t.isLt⟩
     have hAppEq := (hIdxMatch t Δ_idx ty' hWFi hTyD hTyEq).1
-    have hAppOK : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ Result.ok :=
+    have hAppOK : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ ok :=
       teleWF_ctxOK (teleWF_ctxOK_nil hWFp₀) hWFi
     have hlvEqS : lv₀ = hnlevels ▸ I.level := Level.ext (fun ν => (hLvlEq ν).symm)
     have hSortEq : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ .sort lv₀ ≡ .sort (hnlevels ▸ I.level) typ := by
@@ -2877,7 +2877,7 @@ theorem inductive_generate_inner_to_metalean_rows
     have hs : s.val < inds.val.length := hnsorts ▸ s.isLt
     obtain ⟨Δ_idx, ty', hWFi, hTyD, hTyP, hTyEq⟩ := hFormers ⟨s.val, hs⟩
     obtain ⟨hEqI, _⟩ := hIdxMatch s Δ_idx ty' hWFi hTyD hTyEq
-    have hok : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ Result.ok := teleWF_ctxOK (teleWF_ctxOK_nil hWFp₀) hWFi
+    have hok : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ ok := teleWF_ctxOK (teleWF_ctxOK_nil hWFp₀) hWFi
     have hpi := ctxEquiv_pi_typeEq L₀.hE hok hEqI (B₁ := .sort lv₀) (B₂ := .sort lv₀) (TypeEq.ofDefEq .sortDF)
     refine ⟨hs, ty', lv₀, exprDenotes_mono_arenas hxN13 hxL13 hTyD, exprProjTeleOK_mono_arenas hxN13 hTyP, ?_⟩
     refine ⟨?_, hLvD₀⟩

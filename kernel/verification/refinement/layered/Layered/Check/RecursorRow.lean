@@ -38,7 +38,7 @@ theorem params_build {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
       (hn : np = 0 + ((pqs.map (·.1)).reverse).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil pqs
         ((pqs.map (·.1)).reverse) Δ1 (varTele Δ1) ∧
-      L.E[Δ1] ⊢ Result.ok ∧ CtxEquiv L.E Δ1 (ctxRecast rfl hn Pc) ∧ ∀ q ∈ pqs, q.2.maxBound = 0 := by
+      L.E[Δ1] ⊢ ok ∧ CtxEquiv L.E Δ1 (ctxRecast rfl hn Pc) ∧ ∀ q ∈ pqs, q.2.maxBound = 0 := by
   obtain ⟨u, hu⟩ := hEq.left
   obtain ⟨clos', Δ, t', hclos', hbind, hok, hpi, hmbq⟩ :=
     piPeel_read (k := 0) (φ₀ := fun _ => none) hG hpeel List.nil List.nil .nil ty R ty' rfl
@@ -59,12 +59,12 @@ theorem motives_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
     (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {ls : Fin ι.nlevels → Level L.ps.length} {l : Level L.ps.length}
     {pqs : List (U32 × RawTerm)} (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length)
-    {Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)} (hok1 : L.E[Δ1] ⊢ Result.ok)
+    {Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)} (hok1 : L.E[Δ1] ⊢ ok)
     (hΓP : CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{ls})))
-    (hcanonM : L.E[(L.E.get η).block.params{ls} ++ L.E.primaryMotiveBinders η ls l] ⊢ Result.ok)
+    (hcanonM : L.E[(L.E.get η).block.params{ls} ++ L.E.primaryMotiveBinders η ls l] ⊢ ok)
     (hcanonT : ∀ t : Fin ι.nsorts, L.E[(L.E.get η).block.params{ls} ++
       (((L.E.get η).block.indices t){ls}).snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
-        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ Result.ok)
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok)
     (Mv : List (U32 × RawTerm)) (hMlen : Mv.length = ι.nsorts) {us : List U32} {lsL : List (Level L.ps.length)}
     (hus : List.Forall₂ (UnivDenotes L.srcLevels L.ps L.hnodup) us lsL) (hlsF : listToFinFun lsL ι.nlevels = some ls)
     {elim : U32} (hu : UnivDenotes L.srcLevels L.ps L.hnodup elim l)
@@ -89,7 +89,7 @@ theorem motives_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
       c2 = (Mv.map (·.1)).reverse ++ (pqs.map (·.1)).reverse ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
         ((pqs.map (·.1)).reverse) (varTele Δ1) Mv c2 ΔM (varTele (Δ1 ++ ΔM)) ∧
-      L.E[Δ1 ++ ΔM] ⊢ Result.ok ∧
+      L.E[Δ1 ++ ΔM] ⊢ ok ∧
       CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm ((L.E.get η).block.params{ls} ++ L.E.primaryMotiveBinders η ls l)) := by
   have hBs : ∀ t : Fin ι.nsorts, L.E.allMotiveType η ls Expr.var l (.inl t) =
       ((((L.E.get η).block.indices t){ls}).snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
@@ -139,11 +139,11 @@ theorem recrRow_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
     (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} (h0 : ι.nnested = 0) (s : Fin ι.nsorts)
     {ls : Fin ι.nlevels → Level L.ps.length} {l : Level L.ps.length} {dec : IndBlockDecor L.E η}
-    (hcanonM : L.E[(L.E.get η).block.params{ls} ++ L.E.primaryMotiveBinders η ls l] ⊢ Result.ok)
+    (hcanonM : L.E[(L.E.get η).block.params{ls} ++ L.E.primaryMotiveBinders η ls l] ⊢ ok)
     (hcanonT : ∀ t : Fin ι.nsorts, L.E[(L.E.get η).block.params{ls} ++
       (((L.E.get η).block.indices t){ls}).snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
-        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ Result.ok)
-    (hTele : L.E[publicRecrTele L.E η (.inl s) ls l dec] ⊢ Result.ok)
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok)
+    (hTele : L.E[publicRecrTele L.E η (.inl s) ls l dec] ⊢ ok)
     (hret : L.E[publicRecrTele L.E η (.inl s) ls l dec] ⊢ ι.recrBody (.inl s) typ)
     (pqs : List (U32 × RawTerm)) (hlenP : pqs.length = ι.nparams)
     (hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L.nodes a q.2)
@@ -162,7 +162,7 @@ theorem recrRow_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
       (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
       (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
       CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{ls})) →
-      L.E[Δ1 ++ ΔM] ⊢ Result.ok →
+      L.E[Δ1 ++ ΔM] ⊢ ok →
       CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{ls} ++
         L.E.primaryMotiveBinders η ls l ++ L.E.auxMotiveBinders η ls l)) →
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil pqs
@@ -174,7 +174,7 @@ theorem recrRow_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
         c3 = (Miv.map (·.1)).reverse ++ c2 ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
           (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
-        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ Result.ok ∧
+        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
         CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{ls} ++
           L.E.primaryMotiveBinders η ls l ++ L.E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders L.E η ls dec)))
     {e : U32} (he : RawTermDenotes L.nodes e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
@@ -243,7 +243,7 @@ theorem recrRow_build {L : LogicalWorld} {gs : Option inductive.Gadgets}
     rw [hc3r, List.mem_reverse] at hm
     rw [List.map_append] at hndPre
     exact (List.nodup_append.mp hndPre).2.2 _ hm _ (List.mem_map_of_mem hq) rfl
-  have hΓX : L.E[Δ1 ++ (ΔM ++ ΔMi)] ⊢ Result.ok := by rw [← Tele.append_assoc]; exact hok3
+  have hΓX : L.E[Δ1 ++ (ΔM ++ ΔMi)] ⊢ ok := by rw [← Tele.append_assoc]; exact hok3
   have hΓQ : CtxEquiv L.E (Δ1 ++ (ΔM ++ ΔMi)) (ctxRecast rfl hce ((L.E.get η).block.params{ls} ++
       L.E.primaryMotiveBinders η ls l ++ L.E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders L.E η ls dec ++
       publicAuxCaseBinders L.E η ls dec)) := by rw [← Tele.append_assoc]; exact hctx3'

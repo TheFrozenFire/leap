@@ -490,7 +490,7 @@ theorem freeMapAgrees_of_opened {L : LogicalWorld} {k m : Nat} {ρ : VarMap L.ζ
 captured arenas with the logical world's nodes and levels. -/
 theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {k m : Nat}
     {Ξ : LocalTele L.ζ L.ps.length k m} (hD : DomainsRead L ds Ξ) (hwf : LocalTeleWF L.E Ξ) :
-    (L.E[Ξ.toCtx] ⊢ Result.ok) ∧ ∀ A : CapturedArenas, A.nodes = L.nodes → A.levels = L.srcLevels →
+    (L.E[Ξ.toCtx] ⊢ ok) ∧ ∀ A : CapturedArenas, A.nodes = L.nodes → A.levels = L.srcLevels →
       ReturnedDomainsMatch L.E L.B A L.ps L.hnodup Ξ ds := by
   induction hD with
   | nil => exact ⟨.nil, fun _ _ _ => .nil⟩

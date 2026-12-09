@@ -160,7 +160,7 @@ theorem fieldCert_sound {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (φ : U32 → Option (Var n))
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hβ : RigidDomBelow ρ.rigid d)
+    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow ρ.rigid d)
     (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
     (hFree : FreeMapAgrees ρ.loc φ Subst.id)
     (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
@@ -200,7 +200,7 @@ theorem fieldCert_sound {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx
 theorem frame_extend {W : World} {T : LocalTable} {Δ : Ctx} (S : U32 → Bool) (L : LogicalWorld)
     {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (φ : U32 → Option (Var n)) {A : Expr L.ζ L.ps.length n} {lv : Level L.ps.length}
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hβ : RigidDomBelow ρ.rigid 0) (hTy : L.E[Γ] ⊢ A : .sort lv)
+    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow ρ.rigid 0) (hTy : L.E[Γ] ⊢ A : .sort lv)
     (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
     (hFree : FreeMapAgrees ρ.loc φ Subst.id)
     (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
@@ -210,7 +210,7 @@ theorem frame_extend {W : World} {T : LocalTable} {Δ : Ctx} (S : U32 → Bool) 
     (hBind : ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
       l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
       ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ)) :
-    (L.E[Γ.snoc A] ⊢ Result.ok) ∧
+    (L.E[Γ.snoc A] ⊢ ok) ∧
     RigidDomBelow (ρ.wk.extendLoc xi.val (.var (Fin.last n))).rigid 0 ∧
     LocalsPartialOK W L (Γ.snoc A) (ρ.wk.extendLoc xi.val (.var (Fin.last n))) (T Δ.context) ∧
     FreeMapAgrees (ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc (extendFree φ xi) Subst.id ∧
@@ -220,7 +220,7 @@ theorem frame_extend {W : World} {T : LocalTable} {Δ : Ctx} (S : U32 → Bool) 
         CleanTerm W S (fun idx => ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc idx).isSome) eVal)) ∧
     (∀ idx, ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc idx).isSome ↔
       (ρ.loc idx).isSome ∨ idx = xi.val) := by
-  have hΓA : L.E[Γ.snoc A] ⊢ Result.ok := hΓ.snoc ⟨lv, hTy⟩
+  have hΓA : L.E[Γ.snoc A] ⊢ ok := hΓ.snoc ⟨lv, hTy⟩
   have hρFresh : ρ.loc xi.val = none := by
     cases hloc : ρ.loc xi.val with
     | none => rfl
@@ -268,7 +268,7 @@ theorem ordinaryField_step {W : World} {g : GenContextC} {T : LocalTable} {Δ : 
     (hnd : ∀ u : U32, W.node u = nodes u.val) (hLnd : L.nodes = nodes)
     {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (φ : U32 → Option (Var n))
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hβ : RigidDomBelow ρ.rigid 0)
+    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow ρ.rigid 0)
     (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
     (hFree : FreeMapAgrees ρ.loc φ Subst.id)
     (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
@@ -290,7 +290,7 @@ theorem ordinaryField_step {W : World} {g : GenContextC} {T : LocalTable} {Δ : 
       (∀ a₂ : Expr L.ζ L.ps.length n,
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ a a₂ →
         L.E[Γ] ⊢ A ≡ a₂ : .sort lv) ∧
-      (L.E[Γ.snoc A] ⊢ Result.ok) ∧
+      (L.E[Γ.snoc A] ⊢ ok) ∧
       RigidDomBelow (ρ.wk.extendLoc xi.val (.var (Fin.last n))).rigid 0 ∧
       LocalsPartialOK W L (Γ.snoc A) (ρ.wk.extendLoc xi.val (.var (Fin.last n))) (T Δ.context) ∧
       FreeMapAgrees (ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc (extendFree φ xi) Subst.id ∧
@@ -410,7 +410,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       s.1.length < np.val → f = s.1.length → ps.val[f]? = some x →
       termCell ckF.en.t.scope x.val = some (.Free q.1) → s'.1 = s.1 ++ [q] → s'.2.2 = s.2.2 →
       s'.2.1 = s.2.1 → (∃ t, sF.1 = s'.1 ++ t) → (∃ t, sF.2.2.val = s'.2.2.val ++ t) →
-      φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ Result.ok) → RigidDomBelow ρ.rigid 0 →
+      φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
@@ -447,7 +447,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       ¬ (PosAvoid ckF.en.env nm (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
         PosIndep ckF.en.t.scope (alloc.vec.Vec.deref s.2.1)
           (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0)) →
-      φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ Result.ok) → RigidDomBelow ρ.rigid 0 →
+      φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
@@ -471,7 +471,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     (hPw : sF.1.Pairwise (fun a b => a.1.val < b.1.val)) (hOpenF : ∀ p ∈ sF.1, Fopen p.1.val) :
     ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (ρ : VarMap L.ζ L.ps.length f)
       (φ : U32 → Option (Var f)) (re : RawTerm),
-      P s f Γ φ → (L.E[Γ] ⊢ Result.ok) → RigidDomBelow ρ.rigid 0 → LocalsPartialOK W L Γ ρ (T Δ.context) →
+      P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 → LocalsPartialOK W L Γ ρ (T Δ.context) →
       FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
@@ -486,7 +486,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs (sF.1.drop s.1.length) →
       ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (ρ' : VarMap L.ζ L.ps.length f')
         (φ' : U32 → Option (Var f')),
-        P sF f' Γ' φ' ∧ (L.E[Γ'] ⊢ Result.ok) ∧ RigidDomBelow ρ'.rigid 0 ∧
+        P sF f' Γ' φ' ∧ (L.E[Γ'] ⊢ ok) ∧ RigidDomBelow ρ'.rigid 0 ∧
         LocalsPartialOK W L Γ' ρ' (T Δ.context) ∧ FreeMapAgrees ρ'.loc φ' Subst.id ∧
         (∀ lid l, T Δ.context lid = some l → (ρ'.loc l.index).isSome →
           CleanVal W S (fun idx => (ρ'.loc idx).isSome) l.ty ∧
@@ -549,7 +549,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         (s'.1.length ≤ np.val → f + 1 = s'.1.length) → s'.2.1 = s.2.1 →
         ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (ρ' : VarMap L.ζ L.ps.length f')
           (φ' : U32 → Option (Var f')),
-          P s'' f' Γ' φ' ∧ (L.E[Γ'] ⊢ Result.ok) ∧ RigidDomBelow ρ'.rigid 0 ∧
+          P s'' f' Γ' φ' ∧ (L.E[Γ'] ⊢ ok) ∧ RigidDomBelow ρ'.rigid 0 ∧
           LocalsPartialOK W L Γ' ρ' (T Δ.context) ∧ FreeMapAgrees ρ'.loc φ' Subst.id ∧
           (∀ lid l, T Δ.context lid = some l → (ρ'.loc l.index).isSome →
             CleanVal W S (fun idx => (ρ'.loc idx).isSome) l.ty ∧
@@ -924,7 +924,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       I.LevelOK ((I.ctors s c).ordinary k).level) ∧
     ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (ρ' : VarMap L.ζ L.ps.length f')
       (φ' : U32 → Option (Var f')) (hk : ι.nparams + (ι.ctors s c).nfields = f'),
-      (L.E[Γ'] ⊢ Result.ok) ∧ RigidDomBelow ρ'.rigid 0 ∧ LocalsPartialOK W L Γ' ρ' (T Δ.context) ∧
+      (L.E[Γ'] ⊢ ok) ∧ RigidDomBelow ρ'.rigid 0 ∧ LocalsPartialOK W L Γ' ρ' (T Δ.context) ∧
       FreeMapAgrees ρ'.loc φ' Subst.id ∧
       (∀ lid l, T Δ.context lid = some l → (ρ'.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ'.loc idx).isSome) l.ty ∧
@@ -978,7 +978,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       st.1.length < np.val → f = st.1.length → ps.val[f]? = some x →
       termCell ckF.en.t.scope x.val = some (.Free q.1) → st'.1 = st.1 ++ [q] → st'.2.2 = st.2.2 →
       st'.2.1 = st.2.1 → (∃ t, sF.1 = st'.1 ++ t) → (∃ t, sF.2.2.val = st'.2.2.val ++ t) →
-      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ Result.ok) → RigidDomBelow ρ.rigid 0 →
+      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
@@ -1140,7 +1140,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       ¬ (PosAvoid ckF.en.env nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
         PosIndep ckF.en.t.scope (alloc.vec.Vec.deref st.2.1)
           (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0)) →
-      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ Result.ok) → RigidDomBelow ρ.rigid 0 →
+      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
@@ -1295,7 +1295,7 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) →
-      Q st e' n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst → (L.E[Γ] ⊢ Result.ok) →
+      Q st e' n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst → (L.E[Γ] ⊢ ok) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' →
       (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
       (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d₂ →
@@ -1322,7 +1322,7 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
     ∀ (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       Q s e n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ k, σ.Below k) → CleanEnvFor W₀ S F e σ →
-      (L.E[Γ] ⊢ Result.ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
+      (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
       LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
       ∃ (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
@@ -1330,7 +1330,7 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
         (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
         Q sF ef nF lenF ΓF ΞF φF subF ∧ Derives W Δ (.infer .full σF ef τF) ∧ (∃ k, σF.Below k) ∧
         CleanEnvFor W₀ S F ef σF ∧
-        (L.E[ΓF] ⊢ Result.ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
+        (L.E[ΓF] ⊢ ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
         LocalsOK W₀ L ΓF ρF Δ₀.locals ∧ σF.noSubst = true ∧ FreeMapAgrees ρF.loc φF subF ∧
         CEnvRepOn W₀ L ΓF ρF (maskEnv W₀ S F σF) L.ps L.hnodup lenF Level.param subF
           (fun i => ¬ Avoids W₀ ef i) := by
@@ -1381,7 +1381,7 @@ theorem idxWF_of_piApps {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ι : IndSig} (I
     (tgt : Fin (ι.nindices s) → Expr ζ ι.nlevels m)
     {Q₁ Q₂ : Level ι.nlevels → Prop} (hPI : TeleWF E Q₁ .nil I.params) (hXI : TeleWF E Q₂ I.params (I.indices s))
     {ℓ n : Nat} (hℓ : ι.nlevels = ℓ) (hn : m = n)
-    (Γ : Metalean.Ctx ζ ℓ 0 n) (hΓ : E[Γ] ⊢ Result.ok) (hΓI : CtxEquiv E Γ (ctxRecast hℓ hn ΓI))
+    (Γ : Metalean.Ctx ζ ℓ 0 n) (hΓ : E[Γ] ⊢ ok) (hΓI : CtxEquiv E Γ (ctxRecast hℓ hn ΓI))
     {H : Expr ζ ℓ n} {l : Level ℓ}
     (hH : E[Γ] ⊢ H ≡ (Metalean.Ctx.pi (.sort l) (ctxRecast hℓ rfl (I.params ++ I.indices s))).subst Fin.elim0 typ)
     {xs₁ xs₂ : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n} (hpa : PiApps E Γ H (xs₁ ++ xs₂) R)

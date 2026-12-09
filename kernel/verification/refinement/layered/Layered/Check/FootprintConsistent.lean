@@ -4070,7 +4070,7 @@ private def tr1 : RawOpTrace S0 S1 :=
         let Γ₁ : Metalean.Ctx L₀.ζ 1 0 1 := #t[.sort (.param 0)]
         let ρ₁ : VarMap L₀.ζ 1 1 := ⟨fun i => if i = 0 then some ⟨0, by decide⟩ else none, fun _ => none⟩
         let Ξ₁ : LocalTele L₀.ζ 1 1 1 := LocalTele.nil.snocVar (.sort (.param 0))
-        have hΓ₁ : L₀.E[Γ₁] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+        have hΓ₁ : L₀.E[Γ₁] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
         have hCtxEq : CtxEquiv L₀.E Ξ₁.toCtx Γ₁ := .snoc .nil (Relation.TransGen.single ⟨_, .sortDF⟩)
         have hSubEq : SubstEquiv L₀.E Γ₁ Subst.id Ξ₁.letSubst := fun v => Or.inl (by fin_cases v; rfl)
         have hRigidB : RigidDomBelow ρ₁.rigid 1 := fun lvl h => by
@@ -4233,10 +4233,10 @@ private def tr1 : RawOpTrace S0 S1 :=
                  E₁[Γ₂] ⊢ .app (.app (.app (eqTerm ℓ l).wkClosed (.var ⟨0, by omega⟩)) (.var ⟨1, by omega⟩)) (.var ⟨1, by omega⟩) ≡
                    .ind .here ⟨0, by decide⟩ (fun _ => l) ![.var ⟨0, by omega⟩, .var ⟨1, by omega⟩] ![.var ⟨1, by omega⟩] : .sort .zero := by
                intro ℓ l Γ₂
-               have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+               have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
                have hv0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
                  simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
-               have hΓ₂ : E₁[Γ₂] ⊢ Result.ok := h0.snoc ⟨_, hv0⟩
+               have hΓ₂ : E₁[Γ₂] ⊢ ok := h0.snoc ⟨_, hv0⟩
                have hvα : E₁[Γ₂] ⊢ .var ⟨0, by omega⟩ : .sort l := by
                  simpa [Γ₂, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₂.var ⟨0, by omega⟩
                have hva : E₁[Γ₂] ⊢ .var ⟨1, by omega⟩ : .var ⟨0, by omega⟩ := by
@@ -4289,7 +4289,7 @@ private def tr1 : RawOpTrace S0 S1 :=
                  E₁[.nil] ⊢ (ctorHeadSpec E₁ .here ⟨0, by decide⟩ ⟨0, by decide⟩ (fun _ => l) (Perm.id 0) .nil).type ≡
                    tyRefl{fun i : Param 1 => (List.cons l List.nil : List (Level ℓ))[i.val]'(by have := i.isLt; omega)} :
                    .sort (.imax (.succ l) (.imax l .zero)) := fun {ℓ} l => by
-               have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+               have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
                have hv0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
                  simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
                have hBodyEq : E₁[(#t[.sort l, .var ⟨0, by omega⟩] : Metalean.Ctx _ ℓ 0 2)] ⊢
@@ -4328,12 +4328,12 @@ private def tr1 : RawOpTrace S0 S1 :=
                    cases rest with
                    | cons _ _ => cases hlen
                    | nil =>
-                     have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+                     have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
                      have hv0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
                        simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
                      let fls : Fin Eq.sig.nlevels → Level ℓ := fun _ => l
                      let fNil : Ctx (L₀.ζ.snoc (.inductive Eq.sig)) ℓ 2 2 := Tele.nil
-                     have hΓp : E₁[(E₁.get .here).block.params{fls} ++ fNil] ⊢ Result.ok := by
+                     have hΓp : E₁[(E₁.get .here).block.params{fls} ++ fNil] ⊢ ok := by
                        have hpEq : (E₁.get .here).block.params{fls} ++ fNil =
                            (#t[.sort l, .var ⟨0, by omega⟩] : Metalean.Ctx _ ℓ 0 2) := by
                          simp only [E₁, Env.get, Entry.map, eq_block_map, Entry.block, fls, fNil, Metalean.Eq.block]
@@ -4384,7 +4384,7 @@ private def tr2 : RawOpTrace S0 S2 :=
             simp [tyQ, uP, Quot.relType, Expr.prop]; rfl
           subst hTyQEq
           let E₁ := L₀.E.snoc (.quot ηeq)
-          have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+          have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
           have hv0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
           have hrel := Quot.relType_congr hv0
@@ -4466,14 +4466,14 @@ private def tr3 : RawOpTrace S0 S3 :=
             simp [tyMk, uP, Quot.relType, Expr.prop, qTerm]; rfl
           subst hTyMkEq
           let Γ₃ : Metalean.Ctx L₀.ζ ℓ 0 3 := #t[.sort l, Quot.relType (.var ⟨0, by omega⟩), .var ⟨0, by omega⟩]
-          have h0 : L₀.E[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+          have h0 : L₀.E[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
           have hv0 : L₀.E[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
           have hrel := Quot.relType_congr hv0
-          have h1 : L₀.E[(#t[.sort l, Quot.relType (.var ⟨0, by omega⟩)] : Metalean.Ctx _ ℓ 0 2)] ⊢ Result.ok := h0.snoc ⟨_, hrel⟩
+          have h1 : L₀.E[(#t[.sort l, Quot.relType (.var ⟨0, by omega⟩)] : Metalean.Ctx _ ℓ 0 2)] ⊢ ok := h0.snoc ⟨_, hrel⟩
           have hvα2 : L₀.E[(#t[.sort l, Quot.relType (.var ⟨0, by omega⟩)] : Metalean.Ctx _ ℓ 0 2)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h1.var ⟨0, by omega⟩
-          have hΓ₃ : L₀.E[Γ₃] ⊢ Result.ok := h1.snoc ⟨_, hvα2⟩
+          have hΓ₃ : L₀.E[Γ₃] ⊢ ok := h1.snoc ⟨_, hvα2⟩
           have hvα3 : L₀.E[Γ₃] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Γ₃, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₃.var ⟨0, by omega⟩
           have hvr3 : L₀.E[Γ₃] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
@@ -4519,7 +4519,7 @@ private theorem wkClosed_eq_rename {ζ : Sigs} {ℓ : Nat} (e : Expr ζ ℓ 0) :
     congr 1; funext x; exact Fin.elim0 x
 
 private theorem sat_quot {L₀ : LogicalWorld} {ηq : Head L₀.ζ .quot} {ℓ n : Nat}
-    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ Result.ok) {l : Level ℓ}
+    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ ok) {l : Level ℓ}
     {α r : Expr L₀.ζ ℓ n}
     (hα : L₀.E[Γ] ⊢ α : .sort l) (hr : L₀.E[Γ] ⊢ r : Quot.relType α) :
     let Hq : HeadSpec L₀.ζ ℓ := {
@@ -4553,7 +4553,7 @@ private theorem sat_quot {L₀ : LogicalWorld} {ηq : Head L₀.ζ .quot} {ℓ n
   simpa [Hq, Expr.subst] using hSat
 
 private theorem sat_eq {L₀ : LogicalWorld} {ηq : Head L₀.ζ .quot} {ℓ n : Nat}
-    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ Result.ok) {l : Level ℓ}
+    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ ok) {l : Level ℓ}
     {β a b : Expr L₀.ζ ℓ n}
     (hβ : L₀.E[Γ] ⊢ β : .sort l) (ha : L₀.E[Γ] ⊢ a : β) (hb : L₀.E[Γ] ⊢ b : β) :
     let He : HeadSpec L₀.ζ ℓ := indHeadSpec L₀.E (L₀.E.get ηq).eqHead ⟨0, by decide⟩ (fun _ => l)
@@ -4609,7 +4609,7 @@ private theorem sat_eq {L₀ : LogicalWorld} {ηq : Head L₀.ζ .quot} {ℓ n :
   exact hSat
 
 private theorem sat_quotMk {L₀ : LogicalWorld} {ηq : Head L₀.ζ .quot} {ℓ n : Nat}
-    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ Result.ok) {l : Level ℓ}
+    {Γ : Metalean.Ctx L₀.ζ ℓ 0 n} (hΓ : L₀.E[Γ] ⊢ ok) {l : Level ℓ}
     {α r a : Expr L₀.ζ ℓ n}
     (hα : L₀.E[Γ] ⊢ α : .sort l) (hr : L₀.E[Γ] ⊢ r : Quot.relType α) (ha : L₀.E[Γ] ⊢ a : α) :
     let Hmk : HeadSpec L₀.ζ ℓ := {
@@ -4840,12 +4840,12 @@ private theorem tr4_headTy (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
     (.var ⟨2, by omega⟩) (.var ⟨3, by omega⟩)
   let cR : Expr L₀.ζ ℓ 4 := tr4_tyCompat L₀ ηq ℓ lv
   let Γ₅ : Metalean.Ctx L₀.ζ ℓ 0 5 := Γ₄.snoc cL
-  have hΓ₁ : L₀.E[Γ₁] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+  have hΓ₁ : L₀.E[Γ₁] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
   have hα1 : L₀.E[Γ₁] ⊢ .var ⟨0, by omega⟩ : .sort lu := by
     simpa [Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₁.var ⟨0, by omega⟩
   have hrel1 := Quot.relType_congr hα1
-  have hΓ₂ : L₀.E[Γ₂] ⊢ Result.ok := hΓ₁.snoc ⟨_, hrel1⟩
-  have hΓ₃ : L₀.E[Γ₃] ⊢ Result.ok := hΓ₂.snoc ⟨_, .sortDF⟩
+  have hΓ₂ : L₀.E[Γ₂] ⊢ ok := hΓ₁.snoc ⟨_, hrel1⟩
+  have hΓ₃ : L₀.E[Γ₃] ⊢ ok := hΓ₂.snoc ⟨_, .sortDF⟩
   have hα3 : L₀.E[Γ₃] ⊢ .var ⟨0, by omega⟩ : .sort lu := by
     simpa [Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₃.var ⟨0, by omega⟩
   have hβ3 : L₀.E[Γ₃] ⊢ .var ⟨2, by omega⟩ : .sort lv := by
@@ -4853,16 +4853,16 @@ private theorem tr4_headTy (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
   have hF3 : L₀.E[Γ₃] ⊢ .forallE (.var ⟨0, by omega⟩) (.var ⟨2, by omega⟩) : .sort (lu.imax lv) :=
     .forallEDF hα3 (by simpa [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hβ3.wk _)
       (by simpa [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hβ3.wk _)
-  have hΓ₄ : L₀.E[Γ₄] ⊢ Result.ok := hΓ₃.snoc ⟨_, hF3⟩
+  have hΓ₄ : L₀.E[Γ₄] ⊢ ok := hΓ₃.snoc ⟨_, hF3⟩
   have hα4 : L₀.E[Γ₄] ⊢ .var ⟨0, by omega⟩ : .sort lu := by
     simpa [Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄.var ⟨0, by omega⟩
   have hCompatEq : L₀.E[Γ₄] ⊢ cL ≡ cR : .sort (lu.imax (lu.imax (Level.zero.imax Level.zero))) := by
     let Γ₄a := Γ₄.snoc (.var ⟨0, by omega⟩)
-    have hΓ₄a : L₀.E[Γ₄a] ⊢ Result.ok := hΓ₄.snoc ⟨_, hα4⟩
+    have hΓ₄a : L₀.E[Γ₄a] ⊢ ok := hΓ₄.snoc ⟨_, hα4⟩
     have hα4a : L₀.E[Γ₄a] ⊢ .var ⟨0, by omega⟩ : .sort lu := by
       simpa [Γ₄a, Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄a.var ⟨0, by omega⟩
     let Γ₄ab := Γ₄a.snoc (.var ⟨0, by omega⟩)
-    have hΓ₄ab : L₀.E[Γ₄ab] ⊢ Result.ok := hΓ₄a.snoc ⟨_, hα4a⟩
+    have hΓ₄ab : L₀.E[Γ₄ab] ⊢ ok := hΓ₄a.snoc ⟨_, hα4a⟩
     have hr4ab : L₀.E[Γ₄ab] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
       simpa [Γ₄ab, Γ₄a, Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Quot.relType, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄ab.var ⟨1, by omega⟩
     have ha4ab : L₀.E[Γ₄ab] ⊢ .var ⟨4, by omega⟩ : .var ⟨0, by omega⟩ := by
@@ -4880,7 +4880,7 @@ private theorem tr4_headTy (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
       have h := DefeqR.appDF hd hc hRA hb4ab (hc.inst_congr hb4ab)
       simpa [Expr.prop, Expr.inst, Expr.subst, Subst.extend, Subst.id, Subst.lift] using h
     let Γ₄abh := Γ₄ab.snoc (.app (.app (.var ⟨1, by omega⟩) (.var ⟨4, by omega⟩)) (.var ⟨5, by omega⟩))
-    have hΓ₄abh : L₀.E[Γ₄abh] ⊢ Result.ok := hΓ₄ab.snoc ⟨_, hRAB⟩
+    have hΓ₄abh : L₀.E[Γ₄abh] ⊢ ok := hΓ₄ab.snoc ⟨_, hRAB⟩
     have hβ7 : L₀.E[Γ₄abh] ⊢ .var ⟨2, by omega⟩ : .sort lv := by
       simpa [Γ₄abh, Γ₄ab, Γ₄a, Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄abh.var ⟨2, by omega⟩
     have hf7 : L₀.E[Γ₄abh] ⊢ .var ⟨3, by omega⟩ : .forallE (.var ⟨0, by omega⟩) (.var ⟨2, by omega⟩) := by
@@ -4910,7 +4910,7 @@ private theorem tr4_headTy (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
     have hP2 := DefeqR.forallEDF hα4a hP3 hP3
     have hP1 := DefeqR.forallEDF hα4 hP2 hP2
     exact hP1
-  have hΓ₅ : L₀.E[Γ₅] ⊢ Result.ok := hΓ₄.snoc ⟨_, hCompatEq.left⟩
+  have hΓ₅ : L₀.E[Γ₅] ⊢ ok := hΓ₄.snoc ⟨_, hCompatEq.left⟩
   have hα5 : L₀.E[Γ₅] ⊢ .var ⟨0, by omega⟩ : .sort lu := by
     simpa [Γ₅, Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₅.var ⟨0, by omega⟩
   have hr5 : L₀.E[Γ₅] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
@@ -5081,11 +5081,11 @@ private def tr5 : RawOpTrace S0 S5 :=
           let minL : Expr L₀.ζ ℓ 3 := Quot.minorType ηq l (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩) (.var ⟨2, by omega⟩)
           let minR : Expr L₀.ζ ℓ 3 := tyMinR ℓ l
           let Γ₄ : Metalean.Ctx L₀.ζ ℓ 0 4 := Γ₃.snoc minL
-          have hΓ₁ : L₀.E[Γ₁] ⊢ Result.ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
+          have hΓ₁ : L₀.E[Γ₁] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
           have hα1 : L₀.E[Γ₁] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₁.var ⟨0, by omega⟩
           have hrel1 := Quot.relType_congr hα1
-          have hΓ₂ : L₀.E[Γ₂] ⊢ Result.ok := hΓ₁.snoc ⟨_, hrel1⟩
+          have hΓ₂ : L₀.E[Γ₂] ⊢ ok := hΓ₁.snoc ⟨_, hrel1⟩
           have hα2 : L₀.E[Γ₂] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₂.var ⟨0, by omega⟩
           have hr2 : L₀.E[Γ₂] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
@@ -5093,12 +5093,12 @@ private def tr5 : RawOpTrace S0 S5 :=
           have hQSat2 := sat_quot (L₀ := L₀) (ηq := ηq) hΓ₂ hα2 hr2
           have hMotEq : L₀.E[Γ₂] ⊢ mL ≡ mR : .sort (l.imax .one) :=
             DefeqR.forallEDF hQSat2 .sortDF .sortDF
-          have hΓ₃ : L₀.E[Γ₃] ⊢ Result.ok := hΓ₂.snoc ⟨_, hMotEq.left⟩
+          have hΓ₃ : L₀.E[Γ₃] ⊢ ok := hΓ₂.snoc ⟨_, hMotEq.left⟩
           have hα3 : L₀.E[Γ₃] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₃.var ⟨0, by omega⟩
           have hMinEq : L₀.E[Γ₃] ⊢ minL ≡ minR : .sort (l.imax .zero) := by
             let Γ₃a := Γ₃.snoc (.var ⟨0, by omega⟩)
-            have hΓ₃a : L₀.E[Γ₃a] ⊢ Result.ok := hΓ₃.snoc ⟨_, hα3⟩
+            have hΓ₃a : L₀.E[Γ₃a] ⊢ ok := hΓ₃.snoc ⟨_, hα3⟩
             have hα3a : L₀.E[Γ₃a] ⊢ .var ⟨0, by omega⟩ : .sort l := by
               simpa [Γ₃a, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₃a.var ⟨0, by omega⟩
             have hr3a : L₀.E[Γ₃a] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
@@ -5115,14 +5115,14 @@ private def tr5 : RawOpTrace S0 S5 :=
                 .app (.var ⟨2, by omega⟩) (.app (.app (.app (qMkTerm ℓ l).wkClosed (.var ⟨0, by omega⟩)) (.var ⟨1, by omega⟩)) (.var ⟨3, by omega⟩)) : .sort .zero := by
               simpa [qMkTerm, Expr.prop, Expr.inst, Expr.subst, Subst.extend, Subst.id, Subst.lift] using hBody
             exact DefeqR.forallEDF hα3 hBody' hBody'
-          have hΓ₄ : L₀.E[Γ₄] ⊢ Result.ok := hΓ₃.snoc ⟨_, hMinEq.left⟩
+          have hΓ₄ : L₀.E[Γ₄] ⊢ ok := hΓ₃.snoc ⟨_, hMinEq.left⟩
           have hα4 : L₀.E[Γ₄] ⊢ .var ⟨0, by omega⟩ : .sort l := by
             simpa [Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄.var ⟨0, by omega⟩
           have hr4 : L₀.E[Γ₄] ⊢ .var ⟨1, by omega⟩ : Quot.relType (.var ⟨0, by omega⟩) := by
             simpa [Γ₄, Γ₃, Γ₂, Γ₁, Ctx.get, Quot.relType, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₄.var ⟨1, by omega⟩
           have hQSat4 := sat_quot (L₀ := L₀) (ηq := ηq) hΓ₄ hα4 hr4
           let Γ₅ := Γ₄.snoc (.quot ηq l (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩))
-          have hΓ₅ : L₀.E[Γ₅] ⊢ Result.ok := hΓ₄.snoc ⟨_, hQSat4.left⟩
+          have hΓ₅ : L₀.E[Γ₅] ⊢ ok := hΓ₄.snoc ⟨_, hQSat4.left⟩
           have hβ5 : L₀.E[Γ₅] ⊢ .var ⟨2, by omega⟩ : .forallE (.quot ηq l (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩)) .prop := by
             simpa [Γ₅, Γ₄, Γ₃, Γ₂, Γ₁, mL, Quot.motiveType, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using hΓ₅.var ⟨2, by omega⟩
           have hq5 : L₀.E[Γ₅] ⊢ .var ⟨4, by omega⟩ : .quot ηq l (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩) := by

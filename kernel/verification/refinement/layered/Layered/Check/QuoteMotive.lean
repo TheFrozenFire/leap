@@ -31,7 +31,7 @@ below `d` at the slots `k - d + j` of `Ξ`. -/
 def QuoteFrame (W : Nbe.World) (L : LogicalWorld) (Δ' : Ctx) (d : Nat) {k n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n) : Prop :=
-  (L.E[Γ] ⊢ Result.ok) ∧ CtxEquiv L.E Ξ.toCtx Γ ∧ SubstEquiv L.E Γ sub Ξ.letSubst ∧ FreeMapAgrees ρ.loc φ sub ∧
+  (L.E[Γ] ⊢ ok) ∧ CtxEquiv L.E Ξ.toCtx Γ ∧ SubstEquiv L.E Γ sub Ξ.letSubst ∧ FreeMapAgrees ρ.loc φ sub ∧
     LocalsPartialOK W L Γ ρ Δ'.locals ∧ RigidDomBelow ρ.rigid d ∧
     ∃ hdk : d ≤ k, ∀ j x (hj : j < d), ρ.rigid j = some x → sub ⟨k - d + j, by omega⟩ = .var x
 
@@ -376,7 +376,7 @@ with it by `exprDenotes_unique_defeq`. -/
 theorem readsBack_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r : U32} {e : Expr L.ζ L.ps.length n} {r' : Expr L.ζ L.ps.length k}
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r')
     (hpt : ExprProjTeleOK L.E L.B L.nodes r r')
     (heq : ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ r'.subst sub : T) : ReadsBack L Γ Ξ φ sub r e :=
@@ -474,7 +474,7 @@ theorem readsBack_trans {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L
 /-- A `Lam` node over a read-back domain and body reads back as the λ. -/
 theorem readsBack_lam {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     {r rd rb : U32} (hc : L.nodes r.val = some (.Lam rd rb))
     {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}
     {Dr' : Expr L.ζ L.ps.length k} (hDD : L.E[Γ] ⊢ D ≡ Drep : .sort u)
@@ -494,7 +494,7 @@ theorem readsBack_lam {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.p
 /-- A `Pi` node over a read-back domain and codomain reads back as the Π. -/
 theorem readsBack_pi {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
-    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     {r rd rb : U32} (hc : L.nodes r.val = some (.Pi rd rb))
     {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}
     {Dr' : Expr L.ζ L.ps.length k} (hDD : L.E[Γ] ⊢ D ≡ Drep : .sort u)

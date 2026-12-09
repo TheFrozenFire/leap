@@ -102,7 +102,7 @@ def PrimaryRuleIotaOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : In
     ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ ps hnd .nil (fun _ => none) r.rhs rhs₀ ∧
     ExprProjTeleOK E₁ B₁ nodes₁ r.rhs rhs₀ ∧
     (E₁[.nil] ⊢ rhs₀ : Leap.EndStatement.publicRuleRedexPiType E₁ .here ls l dec (.inl s) c) ∧
-    (E₁[Γ] ⊢ Result.ok) ∧
+    (E₁[Γ] ⊢ ok) ∧
     (E₁[Γ] ⊢ Leap.EndStatement.publicRuleSaturatedRedex E₁ .here ls l dec (.inl s) c :
       Leap.EndStatement.publicRuleRedexRet E₁ .here ls dec (.inl s) c) ∧
     (∀ q, E₁[Γ] ⊢ ps' q : B.paramType ls ps' q) ∧
@@ -341,7 +341,7 @@ def CtorRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive �
         (∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = ps.length),
           let lsFun : Param ps.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
           let lsI : Fin ι.nlevels → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
-          (E₁[B.params{lsI} ++ (dec.srcFields (.inl sSort) c){lsI}] ⊢ Result.ok) ∧
+          (E₁[B.params{lsI} ++ (dec.srcFields (.inl sSort) c){lsI}] ⊢ ok) ∧
           (dec.ctorPerm (.inl sSort) c).TeleMatch
             (((B.ctors sSort c).fieldTele B .here lsI .var).castEnd (Nat.add_assoc ..))
             ((dec.srcFields (.inl sSort) c){lsI}) ∧

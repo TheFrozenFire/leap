@@ -195,7 +195,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
       (pre ++ qs).Pairwise (fun a b => a.1.val < b.1.val) →
       (∀ q ∈ pre ++ qs, φ₀ q.1 = none) →
       (∀ q ∈ qs, ∃ a, RawTermDenotes L.nodes a q.2) →
-      L.E[Γ] ⊢ Result.ok → L.E[Γ] ⊢ t typ →
+      L.E[Γ] ⊢ ok → L.E[Γ] ⊢ t typ →
       RawTermDenotes L.nodes c R → R.maxBound ≤ pre.length →
       RawTermDenotes L.nodes e (R.substBlock (pre.map fun q => RawTerm.free q.1) 0) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (liftFreeN clos.length φ₀) c t →
@@ -206,7 +206,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
         clos' = ((pre ++ qs).map (·.1)).reverse ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) qs clos'
           Δ (varTele (Γ ++ Δ)) ∧
-        (L.E[Γ ++ Δ] ⊢ Result.ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ ∀ q ∈ qs, q.2.maxBound = 0 := by
+        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ ∀ q ∈ qs, q.2.maxBound = 0 := by
   induction hpeel with
   | nil =>
     intro pre clos Γ c R t hclos _ _ _ hΓ ht _ _ _ _ _ _
@@ -262,7 +262,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
     rw [Expr.subst_id, Expr.subst_id] at hdefA
     have hDA : L.E[Γ] ⊢ d' ≡ A' typ := TypeEq.ofDefEq hdefA
     have hAT : L.E[Γ] ⊢ A' typ := hDA.right
-    have hΓ' : L.E[Γ.snoc A'] ⊢ Result.ok := .snoc hΓ hAT
+    have hΓ' : L.E[Γ.snoc A'] ⊢ ok := .snoc hΓ hAT
     have hbA : L.E[Γ.snoc A'] ⊢ b' typ := by
       obtain ⟨u₂, hb⟩ := hbT
       exact ⟨u₂, Defeq.snocConvTy hDA hb⟩
@@ -307,7 +307,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
 entrywise convertible and so are the bodies. -/
 theorem ctx_pi_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} :
     ∀ {m : Nat} {Γ P : Metalean.Ctx ζ ℓ 0 m} {t B : Expr ζ ℓ m},
-      E[Γ] ⊢ Result.ok → E[.nil] ⊢ Γ.pi t ≡ P.pi B typ → CtxEquiv E Γ P ∧ E[Γ] ⊢ t ≡ B typ
+      E[Γ] ⊢ ok → E[.nil] ⊢ Γ.pi t ≡ P.pi B typ → CtxEquiv E Γ P ∧ E[Γ] ⊢ t ≡ B typ
   | 0, .nil, .nil, _, _, _, h => ⟨.nil, h⟩
   | _ + 1, .snoc _ _, .snoc _ _, _, _, hΓ, h => by
     cases hΓ with
@@ -462,7 +462,7 @@ theorem ind_args_substWF {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {
 
 /-- An inductive family's head applied to its arguments is convertible to the family at those arguments. -/
 theorem indHead_apps_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ Result.ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
     {ps : Fin ι.nparams → Expr ζ ℓ n} {is : Fin (ι.nindices s) → Expr ζ ℓ n} {t : Expr ζ ℓ n}
     (h : E[Γ] ⊢ .ind η s ls ps is : t) :
     E[Γ] ⊢ (indHeadSpec E η s ls).term.wkClosed.apps (Fin.append ps is) ≡ .ind η s ls ps is typ := by
@@ -526,7 +526,7 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
     (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
     (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
-    (hEq : L.E[.nil] ⊢ ty' ≡ P.pi B typ) (hΓ : L.E[Γ] ⊢ Result.ok) (hΓP : CtxEquiv L.E Γ P)
+    (hEq : L.E[.nil] ⊢ ty' ≡ P.pi B typ) (hΓ : L.E[Γ] ⊢ ok) (hΓP : CtxEquiv L.E Γ P)
     (hpw : (pqs ++ qsI).Pairwise (fun a b => a.1.val < b.1.val))
     (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) :
     ∃ (clos' : List U32)
@@ -537,7 +537,7 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
       clos' = (qsI.map (·.1)).reverse ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
         (extendFreeStack (fun _ => none) (pqs.map (·.1)).reverse) List.nil (varTele Γ) qsI clos' Δ (varTele (Γ ++ Δ)) ∧
-      (L.E[Γ ++ Δ] ⊢ Result.ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi T' typ) ∧ (L.E[Γ] ⊢ T' ≡ B typ) ∧
+      (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi T' typ) ∧ (L.E[Γ] ⊢ T' ≡ B typ) ∧
       ∀ q ∈ qsI, q.2.maxBound = 0 := by
   obtain ⟨c', R', T', hR', hc', hdT, hpT, hTB⟩ := family_tail_read (k := pqs.length) (by simp) hR hd hpt
     (fun j hj => hlit j (by omega)) hEq hΓP
@@ -596,7 +596,7 @@ reads, after inserting the binders `X` between `Γ` and `Δ`, as its renaming pa
 sends the locals the reading maps to their renamed variables. -/
 theorem exprDenotes_weaken_mid {L : LogicalWorld} {n N k : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     {X : Metalean.Ctx L.ζ L.ps.length n N} {Δ : Metalean.Ctx L.ζ L.ps.length n (n + k)}
-    (hΓX : L.E[Γ ++ X] ⊢ Result.ok) (hΔ : TeleWF L.E (fun _ => True) Γ Δ) (hΓΔ : L.E[Γ ++ Δ] ⊢ Result.ok)
+    (hΓX : L.E[Γ ++ X] ⊢ ok) (hΔ : TeleWF L.E (fun _ => True) Γ Δ) (hΓΔ : L.E[Γ ++ Δ] ⊢ ok)
     {φ : U32 → Option (Var (n + k))} {e : U32} {t : Expr L.ζ L.ps.length (n + k)} {r : RawTerm}
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) φ e t)
     (hp : ExprProjTeleOK L.E L.B L.nodes e t) (hr : RawTermDenotes L.nodes e r) (hmb : r.maxBound = 0)
@@ -631,14 +631,14 @@ theorem exprDenotes_weaken_mid {L : LogicalWorld} {n N k : Nat} {Γ : Metalean.C
 #print axioms exprDenotes_weaken_mid
 
 theorem ctxWF_append_left {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} :
-    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ Result.ok → E[Γ] ⊢ Result.ok
+    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ ok → E[Γ] ⊢ ok
   | _, .nil, h => h
   | _, .snoc _ _, h => by
     cases h with
     | snoc h0 _ => exact ctxWF_append_left h0
 
 theorem teleWF_of_ok {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} :
-    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ Result.ok → TeleWF E (fun _ => True) Γ Δ
+    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ ok → TeleWF E (fun _ => True) Γ Δ
   | _, .nil, _ => .nil
   | _, .snoc _ _, h => by
     cases h with
@@ -650,14 +650,14 @@ theorem teleWF_of_ok {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx �
 `clos` read through `φP`, reads after inserting `X` between `Γ` and `Δpre` under any base map `φC` sending `φP`'s
 locals to the same variables: each binder's type becomes its renaming past `X`. -/
 theorem bindRaw_weaken_mid {L : LogicalWorld} {n N : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {X : Metalean.Ctx L.ζ L.ps.length n N} (hΓX : L.E[Γ ++ X] ⊢ Result.ok)
+    {X : Metalean.Ctx L.ζ L.ps.length n N} (hΓX : L.E[Γ ++ X] ⊢ ok)
     {φP : U32 → Option (Var n)} {φC : U32 → Option (Var N)}
     (hφ : ∀ fv v, φP fv = some v → φC fv = some ⟨v.val, by have := Tele.le X; omega⟩) :
     ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32) (Δpre : Metalean.Ctx L.ζ L.ps.length n (n + clos.length))
       (Δ : Metalean.Ctx L.ζ L.ps.length (n + clos.length) (n + clos'.length)) {m' : Nat}
       (Ξ' : LocalTele L.ζ L.ps.length (n + clos'.length) m'),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φP clos (varTele (Γ ++ Δpre)) qs clos' Δ Ξ' →
-      L.E[(Γ ++ Δpre) ++ Δ] ⊢ Result.ok → clos.Nodup →
+      L.E[(Γ ++ Δpre) ++ Δ] ⊢ ok → clos.Nodup →
       (∀ q ∈ qs, q.2.maxBound = 0) → (∀ q ∈ qs, φC q.1 = none) →
       ∃ Δ' : Metalean.Ctx L.ζ L.ps.length (N + clos.length) (N + clos'.length),
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φC clos
@@ -675,7 +675,7 @@ theorem bindRaw_weaken_mid {L : LogicalWorld} {n N : Nat} {Γ : Metalean.Ctx L.�
       rw [← Tele.append_assoc]; rfl
     rw [hassoc] at hok
     have hokA := ctxWF_append_left hok
-    have hokP : L.E[Γ ++ Δpre] ⊢ Result.ok := ctxWF_append_left (Δ := Tele.nil.snoc A) hokA
+    have hokP : L.E[Γ ++ Δpre] ⊢ ok := ctxWF_append_left (Δ := Tele.nil.snoc A) hokA
     obtain ⟨u, hAu⟩ : ∃ u, L.E[Γ ++ Δpre] ⊢ A : .sort u := by cases hokA with | snoc _ hA => exact hA
     have hφ' : ∀ fv v, extendFreeStack φP clos fv = some v →
         extendFreeStack φC clos fv = some (midRen (Tele.le X) clos.length v) := by
@@ -875,7 +875,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       (pre ++ qs).Pairwise (fun a b => a.1.val < b.1.val) →
       (∀ q ∈ pre ++ qs, φ₀ q.1 = none) →
       (∀ q ∈ qs, ∃ a, RawTermDenotes L.nodes a q.2) →
-      L.E[Γ] ⊢ Result.ok → L.E[Γ] ⊢ t typ →
+      L.E[Γ] ⊢ ok → L.E[Γ] ⊢ t typ →
       RawTermDenotes L.nodes c r → r.maxBound ≤ pre.length →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (liftFreeN clos.length φ₀) c t →
       ExprProjTeleOK L.E L.B L.nodes c t →
@@ -884,7 +884,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
         clos' = ((pre ++ qs).map (·.1)).reverse ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) qs clos'
           Δ (varTele (Γ ++ Δ)) ∧
-        (L.E[Γ ++ Δ] ⊢ Result.ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ (∀ q ∈ qs, q.2.maxBound = 0) ∧
+        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ (∀ q ∈ qs, q.2.maxBound = 0) ∧
         ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) (liftFreeN clos'.length φ₀)
             cEnd t' ∧ ExprProjTeleOK L.E L.B L.nodes cEnd t' := by
@@ -933,7 +933,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       simp only [liftFreeN]
       cases extendFreeStack φ₀ (pre.map (·.1)).reverse fv <;> rfl
     have hDA : L.E[Γ] ⊢ d' ≡ A' typ := TypeEq.ofDefEq hdefA
-    have hΓ' : L.E[Γ.snoc A'] ⊢ Result.ok := .snoc hΓ hDA.right
+    have hΓ' : L.E[Γ.snoc A'] ⊢ ok := .snoc hΓ hDA.right
     have hbA : L.E[Γ.snoc A'] ⊢ b' typ := by
       obtain ⟨u₂, hb⟩ := hbT
       exact ⟨u₂, Defeq.snocConvTy hDA hb⟩
@@ -1190,7 +1190,7 @@ theorem bindRaw_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0
 convertible and the bodies are. -/
 theorem relPi_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {m : Nat}
     (Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n m) {B₁ B₂ : Expr ζ ℓ m}
-    (hEq : CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂)) (hok : E[Γ ++ Δ₁] ⊢ Result.ok) (h : E[Γ ++ Δ₁] ⊢ B₁ ≡ B₂ typ) :
+    (hEq : CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂)) (hok : E[Γ ++ Δ₁] ⊢ ok) (h : E[Γ ++ Δ₁] ⊢ B₁ ≡ B₂ typ) :
     E[Γ] ⊢ Δ₁.pi B₁ ≡ Δ₂.pi B₂ typ := by
   induction Δ₁ with
   | nil =>
@@ -1232,7 +1232,7 @@ theorem ctxEquiv_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (hn : n = n') 
   subst hn; exact h
 
 theorem ctxWF_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (hn : n = n') {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (h : E[Γ] ⊢ Result.ok) : E[ctxRecast rfl hn Γ] ⊢ Result.ok := by
+    (h : E[Γ] ⊢ ok) : E[ctxRecast rfl hn Γ] ⊢ ok := by
   subst hn; exact h
 
 #print axioms exprDenotes_recast

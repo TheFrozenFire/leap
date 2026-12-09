@@ -214,13 +214,13 @@ theorem baseBinders_read {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx 
         ExprProjTeleOK L.E L.B L.nodes ty A ∧ q.2.maxBound = 0 ∧ L.E[Γ1] ⊢ A typ) Ms As →
       ∀ (S : List U32) (Apre : List (Expr L.ζ L.ps.length (0 + c1.length)))
         (Δpre : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S ++ c1).length)),
-        EmbTele Apre Δpre → L.E[Γ1 ++ Δpre] ⊢ Result.ok →
+        EmbTele Apre Δpre → L.E[Γ1 ++ Δpre] ⊢ ok →
         (S ++ Ms.map (·.1)).Nodup → (∀ x ∈ S ++ Ms.map (·.1), x ∉ c1) →
         ∃ (clos' : List U32) (Δ : Metalean.Ctx L.ζ L.ps.length (0 + (S ++ c1).length) (0 + clos'.length)),
           clos' = (Ms.map (·.1)).reverse ++ S ++ c1 ∧
           BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) (S ++ c1)
             (varTele (Γ1 ++ Δpre)) Ms clos' Δ (varTele ((Γ1 ++ Δpre) ++ Δ)) ∧
-          EmbTele (Apre ++ As) (Δpre ++ Δ) ∧ L.E[(Γ1 ++ Δpre) ++ Δ] ⊢ Result.ok
+          EmbTele (Apre ++ As) (Δpre ++ Δ) ∧ L.E[(Γ1 ++ Δpre) ++ Δ] ⊢ ok
   | [], [], .nil, S, Apre, Δpre, _, hok, _, _ => ⟨S ++ c1, .nil, by simp, .nil, by simpa using ‹EmbTele Apre Δpre›, hok⟩
   | q :: Ms, A :: As, .cons ⟨ty, hR, hD, hP, hmb, hA⟩ hrest, S, Apre, Δpre, hE, hok, hnd, hdisj => by
     have hnd' : (q.1 :: (S ++ Ms.map (·.1))).Nodup := List.nodup_middle.mp (by simpa using hnd)
@@ -244,7 +244,7 @@ theorem baseBinders_read {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx 
     have hAty : L.E[Γ1 ++ Δpre] ⊢ A.rename (midRen (Tele.le Δpre) 0) typ := by
       rw [← subst_emb_eq_rename]
       exact IsType.substitution ⟨u, hu⟩ (substWF_append_weaken Γ1 Δpre hok)
-    have hok' : L.E[Γ1 ++ Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))] ⊢ Result.ok := .snoc hok hAty
+    have hok' : L.E[Γ1 ++ Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))] ⊢ ok := .snoc hok hAty
     obtain ⟨clos', Δr, hclos', hbind, hemb, hokr⟩ := baseBinders_read Ms As hrest (q.1 :: S) (Apre ++ [A])
       (Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))) (.snoc hE) hok'
       hnd'
@@ -291,12 +291,12 @@ theorem BindRawDenotes.xi_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
 /-- **The recursor's own index binders.** A family's index binders read over the parameters `Γ1` read, stacked on
 the parameters extended by `X` (the motives and minor premises), as their readings weakened past `X`. -/
 theorem ownIndices_read {L : LogicalWorld} {c1 S3 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
-    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S3 ++ c1).length)} (hΓX : L.E[Γ1 ++ X] ⊢ Result.ok)
+    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S3 ++ c1).length)} (hΓX : L.E[Γ1 ++ X] ⊢ ok)
     {qsI : List (U32 × RawTerm)} {cI : List U32}
     {ΔI : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c1.length + cI.length)}
     (hI : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
       (extendFreeStack (k := 0) (fun _ => none) c1) List.nil (varTele Γ1) qsI cI ΔI (varTele (Γ1 ++ ΔI)))
-    (hokI : L.E[Γ1 ++ ΔI] ⊢ Result.ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0) (hfr : ∀ q ∈ qsI, q.1 ∉ S3 ++ c1)
+    (hokI : L.E[Γ1 ++ ΔI] ⊢ ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0) (hfr : ∀ q ∈ qsI, q.1 ∉ S3 ++ c1)
     (hnd : (S3 ++ c1).Nodup) :
     ∃ Δ4 : Metalean.Ctx L.ζ L.ps.length (0 + (S3 ++ c1).length) (0 + (cI ++ (S3 ++ c1)).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) (S3 ++ c1)

@@ -47,7 +47,7 @@ theorem typeEq_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (h : n = n') {Γ
 by binder. -/
 theorem ctx_pi_inj_cast {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ m m' : Nat} (h : m = m')
     {Γ : Metalean.Ctx ζ ℓ 0 m} {P : Metalean.Ctx ζ ℓ 0 m'} {t : Expr ζ ℓ m} {B : Expr ζ ℓ m'}
-    (hΓ : E[Γ] ⊢ Result.ok) (hEq : E[.nil] ⊢ Γ.pi t ≡ P.pi B typ) :
+    (hΓ : E[Γ] ⊢ ok) (hEq : E[.nil] ⊢ Γ.pi t ≡ P.pi B typ) :
     CtxEquiv E Γ (ctxRecast rfl h.symm P) ∧ E[Γ] ⊢ t ≡ exprRecast rfl h.symm B typ := by
   subst h; exact ctx_pi_inj hE hΓ hEq
 
@@ -56,7 +56,7 @@ makes `Δ` and `Δ'` entrywise convertible over `Γ`. -/
 theorem ctx_rel_pi_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n m m' : Nat} (h : m = m')
     {Γ : Metalean.Ctx ζ ℓ 0 n} {Δ : Metalean.Ctx ζ ℓ n m} {Δ' : Metalean.Ctx ζ ℓ n m'}
     {t : Expr ζ ℓ m} {s : Expr ζ ℓ m'}
-    (hok : E[Γ ++ Δ] ⊢ Result.ok) (hEq : E[.nil] ⊢ (Γ ++ Δ).pi t ≡ Γ.pi (Δ'.pi s) typ) :
+    (hok : E[Γ ++ Δ] ⊢ ok) (hEq : E[.nil] ⊢ (Γ ++ Δ).pi t ≡ Γ.pi (Δ'.pi s) typ) :
     CtxEquiv E (Γ ++ Δ) (Γ ++ teleRecast rfl h.symm Δ') ∧ E[Γ ++ Δ] ⊢ t ≡ exprRecast rfl h.symm s typ := by
   subst h
   rw [← ctx_pi_append] at hEq
@@ -67,14 +67,14 @@ convertible to the public indices `Idx`, and a major premise reading convertible
 elimination sort, is convertible to the public motive type. -/
 theorem motive_base_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n np a ni : Nat} (hn : np = n)
     (ha : np + ni = a) {Γ1 : Metalean.Ctx ζ ℓ 0 n} {ΔI : Metalean.Ctx ζ ℓ n a}
-    {Idx : Metalean.Ctx ζ ℓ np (np + ni)} (hok : E[Γ1 ++ ΔI] ⊢ Result.ok)
+    {Idx : Metalean.Ctx ζ ℓ np (np + ni)} (hok : E[Γ1 ++ ΔI] ⊢ ok)
     (hIdx : CtxEquiv E (Γ1 ++ ΔI) (Γ1 ++ teleRecast hn ha Idx))
     {Amaj : Expr ζ ℓ a} {C : Expr ζ ℓ (np + ni)} (hmaj : E[Γ1 ++ ΔI] ⊢ Amaj ≡ exprRecast rfl ha C typ)
     (l : Level ℓ) :
     E[Γ1] ⊢ (ΔI.snoc Amaj).pi (.sort l) ≡ exprRecast rfl hn ((Idx.snoc C).pi (.sort l)) typ := by
   subst hn ha
   have hrel : CtxEquiv E (Γ1 ++ ΔI.snoc Amaj) (Γ1 ++ Idx.snoc C) := .snoc hIdx hmaj
-  have hokM : E[Γ1 ++ ΔI.snoc Amaj] ⊢ Result.ok := by
+  have hokM : E[Γ1 ++ ΔI.snoc Amaj] ⊢ ok := by
     obtain ⟨u, hu⟩ := hmaj.left
     exact .snoc hok ⟨u, hu⟩
   exact relPi_congr hE (ΔI.snoc Amaj) (Idx.snoc C) hrel hokM (TypeEq.ofDefEq .sortDF)
@@ -84,7 +84,7 @@ theorem motive_base_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n np a n
 /-- **A major premise's type.** The family's head applied to arguments listing the parameters and indices of a typed
 family is convertible to the family at them. -/
 theorem major_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ Result.ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
     {ps : Fin ι.nparams → Expr ζ ℓ n} {is : Fin (ι.nindices s) → Expr ζ ℓ n} {T : Expr ζ ℓ n}
     (hind : E[Γ] ⊢ .ind η s ls ps is : T) (args : List (Expr ζ ℓ n)) (hlen : args.length = ι.nparams + ι.nindices s)
     (hget : ∀ i : Fin (ι.nparams + ι.nindices s), args[i.val]'(by omega) = Fin.append ps is i) :
@@ -114,7 +114,7 @@ theorem embTele_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ P : Metalean
     (hΓP : CtxEquiv E Γ P) :
     ∀ {As : List (Expr ζ ℓ n)} {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, EmbTele As Δ →
       ∀ {K : Nat} (Bs : Fin K → Expr ζ ℓ n) (hK : As.length = K) (hm : n + K = m),
-        E[P ++ Metalean.Ctx.ofTypes Bs] ⊢ Result.ok →
+        E[P ++ Metalean.Ctx.ofTypes Bs] ⊢ ok →
         (∀ t : Fin K, E[Γ] ⊢ As[t.val]'(by omega) ≡ Bs t typ) →
         CtxEquiv E (Γ ++ Δ) (ctxRecast rfl hm (P ++ Metalean.Ctx.ofTypes Bs))
   | _, _, _, .nil, K, Bs, hK, hm, _, _ => by
@@ -125,7 +125,7 @@ theorem embTele_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ P : Metalean
     have hK' : As.length = K' := by simp at hK; omega
     have hm' : n + K' = m := by omega
     subst hm'
-    have hokP : E[P ++ Metalean.Ctx.ofTypes (fun i : Fin K' => Bs i.castSucc)] ⊢ Result.ok := by
+    have hokP : E[P ++ Metalean.Ctx.ofTypes (fun i : Fin K' => Bs i.castSucc)] ⊢ ok := by
       cases hok with
       | snoc h _ => exact h
     have ih := embTele_ctxEquiv hΓP hemb (fun i : Fin K' => Bs i.castSucc) hK' rfl hokP
@@ -133,7 +133,7 @@ theorem embTele_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ P : Metalean
         have := hAB t.castSucc
         simp only [Fin.val_castSucc] at this
         rwa [List.getElem_append_left] at this)
-    have hokΓΔ : E[Γ ++ Δ] ⊢ Result.ok := ctxEquiv_wf_left ih hokP
+    have hokΓΔ : E[Γ ++ Δ] ⊢ ok := ctxEquiv_wf_left ih hokP
     have hlast := hAB (Fin.last K')
     simp only [Fin.val_last] at hlast
     rw [List.getElem_append_right (by omega)] at hlast
@@ -163,7 +163,7 @@ theorem family_indices_canon {L : LogicalWorld} {W : World} {T : LocalTable} {Δ
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
     (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
     (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
-    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ Result.ok)
+    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ ok)
     (hΓP : CtxEquiv L.E Γ (ctxRecast rfl hn Pc))
     (hpw : (pqs ++ qsI).Pairwise (fun a b => a.1.val < b.1.val))
     (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) (hlen : qsI.length = ni) :
@@ -175,7 +175,7 @@ theorem family_indices_canon {L : LogicalWorld} {W : World} {T : LocalTable} {Δ
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
         (extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse) List.nil (varTele Γ) qsI cI ΔI
         (varTele (Γ ++ ΔI)) ∧
-      (L.E[Γ ++ ΔI] ⊢ Result.ok) ∧ (∀ q ∈ qsI, q.2.maxBound = 0) ∧
+      (L.E[Γ ++ ΔI] ⊢ ok) ∧ (∀ q ∈ qsI, q.2.maxBound = 0) ∧
       CtxEquiv L.E (Γ ++ ΔI) (Γ ++ teleRecast hn hb Idx) := by
   have hEq' : L.E[.nil] ⊢ ty' ≡ (ctxRecast rfl hn Pc).pi (exprRecast rfl hn (Idx.pi (.sort lv))) typ := by
     rw [pi_ctxRecast, ← ctx_pi_append]; exact hEq
@@ -271,7 +271,7 @@ theorem maxBound_bindRaw (lam : Bool) :
 convertible to the public major premise type over any context typing the latter. -/
 theorem major_canon_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ a : Nat} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
-    (hb : ι.nparams + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ Result.ok) {T : Expr ζ ℓ a}
+    (hb : ι.nparams + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok) {T : Expr ζ ℓ a}
     (hC : E[Γ] ⊢ exprRecast rfl hb (.ind η s ls (fun i => (Expr.var i).wkN (ι.nindices s))
       fun index => .var ⟨ι.nparams + index.val, by omega⟩) : T) :
     E[Γ] ⊢ ((List.finRange a).map Expr.var).foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
@@ -304,7 +304,7 @@ theorem familyMotive_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀
     {Pc : Metalean.Ctx L.ζ L.ps.length 0 ι.nparams}
     {Idx : Metalean.Ctx L.ζ L.ps.length ι.nparams (ι.nparams + ι.nindices t)}
     (hCanon : L.E[Pc ++ Idx.snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
-      fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ Result.ok)
+      fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok)
     {lv : Level L.ps.length} {ty tyI eI : U32} {pqs qsI : List (U32 × RawTerm)} {R : RawTerm}
     {ty' : Expr L.ζ L.ps.length 0} (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length)
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)}
@@ -313,7 +313,7 @@ theorem familyMotive_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
     (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
     (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
-    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ Result.ok)
+    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ ok)
     (hΓP : CtxEquiv L.E Γ (ctxRecast rfl hn Pc)) {xM : U32} {nI : U32} {us : List U32}
     (hpw : (pqs ++ qsI ++ [(xM, majorRaw nI us pqs qsI)]).Pairwise (fun a b => a.1.val < b.1.val))
     (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) (hlen : qsI.length = ι.nindices t)
@@ -349,7 +349,7 @@ theorem familyMotive_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀
   obtain ⟨hMD, hMP⟩ := major_read (Ξ := varTele (Γ ++ ΔI)) hres hco hus hden hxv (by rw [← hMraw]; exact hMR)
   have hPI : CtxEquiv L.E (Γ ++ ΔI) (ctxRecast rfl hb (Pc ++ Idx)) := by
     rw [ctxRecast_append hn hb]
-    have hokR : L.E[Γ ++ teleRecast hn hb Idx] ⊢ Result.ok := ctxEquiv_wf_left (ctxEquiv_symm hctx) hok
+    have hokR : L.E[Γ ++ teleRecast hn hb Idx] ⊢ ok := ctxEquiv_wf_left (ctxEquiv_symm hctx) hok
     exact ctxEquiv_trans hctx (ctxEquiv_append_right hΓP (teleWF_of_ok hokR))
   obtain ⟨uC, hCty⟩ : ∃ uC, L.E[Pc ++ Idx] ⊢ (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
       fun index => .var ⟨ι.nparams + index.val, by omega⟩) : .sort uC := by
@@ -390,8 +390,8 @@ each convertible there to its public type `Bs t`, read stacked on the base, entr
 telescope of the public types. -/
 theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
     {np K : Nat} (hn : np = 0 + c1.length) {Pc : Metalean.Ctx L.ζ L.ps.length 0 np}
-    (hΓP : CtxEquiv L.E Γ1 (ctxRecast rfl hn Pc)) (hΓ1 : L.E[Γ1] ⊢ Result.ok) (Bs : Fin K → Expr L.ζ L.ps.length np)
-    (hcanon : L.E[Pc ++ Metalean.Ctx.ofTypes Bs] ⊢ Result.ok) (Ms : List (U32 × RawTerm)) (hK : Ms.length = K)
+    (hΓP : CtxEquiv L.E Γ1 (ctxRecast rfl hn Pc)) (hΓ1 : L.E[Γ1] ⊢ ok) (Bs : Fin K → Expr L.ζ L.ps.length np)
+    (hcanon : L.E[Pc ++ Metalean.Ctx.ofTypes Bs] ⊢ ok) (Ms : List (U32 × RawTerm)) (hK : Ms.length = K)
     (hread : ∀ t : Fin K, ∃ (ty : U32) (A : Expr L.ζ L.ps.length (0 + c1.length)),
       RawTermDenotes L.nodes ty (Ms[t.val]'(by omega)).2 ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ1)
@@ -404,7 +404,7 @@ theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ct
       c2 = (Ms.map (·.1)).reverse ++ c1 ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c1 (varTele Γ1) Ms c2
         Δ (varTele (Γ1 ++ Δ)) ∧
-      L.E[Γ1 ++ Δ] ⊢ Result.ok ∧ CtxEquiv L.E (Γ1 ++ Δ) (ctxRecast rfl hm (Pc ++ Metalean.Ctx.ofTypes Bs)) := by
+      L.E[Γ1 ++ Δ] ⊢ ok ∧ CtxEquiv L.E (Γ1 ++ Δ) (ctxRecast rfl hm (Pc ++ Metalean.Ctx.ofTypes Bs)) := by
   choose tyf Af hR hD hP hmb hTE using hread
   have hfor : List.Forall₂ (fun q A => ∃ ty, RawTermDenotes L.nodes ty q.2 ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ1)
@@ -420,7 +420,7 @@ theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ct
   rw [Tele.nil_append] at hemb
   have hlenc : c2.length = Ms.length + c1.length := by rw [hc2]; simp
   have hm : np + K = 0 + c2.length := by omega
-  have hokC : L.E[ctxRecast rfl hn Pc ++ Metalean.Ctx.ofTypes (fun t => exprRecast rfl hn (Bs t))] ⊢ Result.ok := by
+  have hokC : L.E[ctxRecast rfl hn Pc ++ Metalean.Ctx.ofTypes (fun t => exprRecast rfl hn (Bs t))] ⊢ ok := by
     rw [ofTypes_recast hn, ← ctxRecast_append hn (by omega)]
     exact ctxWF_recast _ hcanon
   have heq := embTele_ctxEquiv hΓP hemb (fun t => exprRecast rfl hn (Bs t)) (by simp) (by omega) hokC
@@ -433,8 +433,8 @@ theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ct
 
 /-- Entrywise convertible relative telescopes stay so under a well-typed substitution of their base. -/
 theorem ctxEquiv_substN {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    {Γ' : Metalean.Ctx ζ ℓ 0 n'} {σ : Subst ζ ℓ n n'} (hσ : E[Γ'] ⊢ σ ⊣ Γ) (hΓ' : E[Γ'] ⊢ Result.ok) :
-    ∀ {k : Nat} {Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n (n + k)}, CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂) → E[Γ ++ Δ₁] ⊢ Result.ok →
+    {Γ' : Metalean.Ctx ζ ℓ 0 n'} {σ : Subst ζ ℓ n n'} (hσ : E[Γ'] ⊢ σ ⊣ Γ) (hΓ' : E[Γ'] ⊢ ok) :
+    ∀ {k : Nat} {Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n (n + k)}, CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂) → E[Γ ++ Δ₁] ⊢ ok →
       CtxEquiv E (Γ' ++ Metalean.Ctx.substN σ k Δ₁) (Γ' ++ Metalean.Ctx.substN σ k Δ₂)
   | 0, _, _, _, _ => CtxEquiv.refl hΓ'
   | k + 1, .snoc D₁ A₁, .snoc D₂ A₂, h, hok => by
@@ -458,7 +458,7 @@ entrywise convertible there to its public indices `Idx`, read stacked past the m
 telescope entrywise convertible to `Idx` weakened past them, over a prefix convertible to the public one `Q`. -/
 theorem ownIndices_canon {L : LogicalWorld} {c1 S3 c3 : List U32} (hc3 : c3 = S3 ++ c1)
     {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
-    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c3.length)} (hΓX : L.E[Γ1 ++ X] ⊢ Result.ok)
+    {X : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c3.length)} (hΓX : L.E[Γ1 ++ X] ⊢ ok)
     {np ni ce : Nat} (hn1 : np = 0 + c1.length) (hce : ce = 0 + c3.length)
     {Q : Metalean.Ctx L.ζ L.ps.length 0 ce} (hΓQ : CtxEquiv L.E (Γ1 ++ X) (ctxRecast rfl hce Q))
     {Idx : Metalean.Ctx L.ζ L.ps.length np (np + ni)} {qsI : List (U32 × RawTerm)} {cI : List U32}
@@ -466,14 +466,14 @@ theorem ownIndices_canon {L : LogicalWorld} {c1 S3 c3 : List U32} (hc3 : c3 = S3
     (hbI : np + ni = 0 + c1.length + cI.length)
     (hI : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
       (extendFreeStack (k := 0) (fun _ => none) c1) List.nil (varTele Γ1) qsI cI ΔI (varTele (Γ1 ++ ΔI)))
-    (hokI : L.E[Γ1 ++ ΔI] ⊢ Result.ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0)
+    (hokI : L.E[Γ1 ++ ΔI] ⊢ ok) (hmb : ∀ q ∈ qsI, q.2.maxBound = 0)
     (hctxI : CtxEquiv L.E (Γ1 ++ ΔI) (Γ1 ++ teleRecast hn1 hbI Idx))
     (hfr : ∀ q ∈ qsI, q.1 ∉ c3) (hnd : c3.Nodup) :
     ∃ (Δ4 : Metalean.Ctx L.ζ L.ps.length (0 + c3.length) (0 + (cI ++ c3).length))
       (hb4 : ce + ni = 0 + (cI ++ c3).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c3
         (varTele (Γ1 ++ X)) qsI (cI ++ c3) Δ4 (varTele ((Γ1 ++ X) ++ Δ4)) ∧
-      L.E[(Γ1 ++ X) ++ Δ4] ⊢ Result.ok ∧
+      L.E[(Γ1 ++ X) ++ Δ4] ⊢ ok ∧
       CtxEquiv L.E ((Γ1 ++ X) ++ Δ4) (ctxRecast rfl hb4 (Q ++ Metalean.Ctx.substN
         (fun v : Var np => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ : Expr L.ζ L.ps.length ce)) ni Idx)) := by
   subst hc3
@@ -484,7 +484,7 @@ theorem ownIndices_canon {L : LogicalWorld} {c1 S3 c3 : List U32} (hc3 : c3 = S3
   have hsub := ctxEquiv_substN hσ hΓX hctxI hokI
   have hokS : L.E[(Γ1 ++ X) ++ Metalean.Ctx.substN
       (fun v : Var (0 + c1.length) => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
-        Expr L.ζ L.ps.length (0 + (S3 ++ c1).length))) cI.length ΔI] ⊢ Result.ok :=
+        Expr L.ζ L.ps.length (0 + (S3 ++ c1).length))) cI.length ΔI] ⊢ ok :=
     (TeleWF.substitution hσ (teleWF_of_ok hokI)).appendCtxWF hΓX
   have hlenI : cI.length = ni := by have := Tele.le X; omega
   have hb4 : ce + ni = 0 + (cI ++ (S3 ++ c1)).length := by simp; omega
@@ -515,7 +515,7 @@ def bodyC {ζ : Sigs} {ℓ : Nat} {ι : IndSig} (s : Fin ι.nsorts) (ce : Nat) (
 
 theorem major_tail_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ} {ce a : Nat}
-    (hle : ι.nparams ≤ ce) (hb : ce + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ Result.ok)
+    (hle : ι.nparams ≤ ce) (hb : ce + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok)
     {T : Expr ζ ℓ a} (hC : E[Γ] ⊢ exprRecast rfl hb (majC η s ls ce hle) : T) (vs : List (Var a))
     (hlen : vs.length = ι.nparams + ι.nindices s)
     (hvs : ∀ (i : Nat) (h : i < vs.length), (vs[i]'h).val = if i < ι.nparams then i else ce + (i - ι.nparams)) :
@@ -592,15 +592,15 @@ theorem tail_canon {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
     {all : List (U32 × RawTerm)} (hall : all = pqs ++ Mv ++ Miv ++ qsI)
     (hnd : ((all ++ [(xMaj, majorRaw nI us pqs qsI)]).map (·.1)).Nodup)
     {c4 : List U32} (hc4 : c4 = (all.map (·.1)).reverse)
-    {Γ4 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c4.length)} (hΓ4 : L.E[Γ4] ⊢ Result.ok)
+    {Γ4 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c4.length)} (hΓ4 : L.E[Γ4] ⊢ ok)
     (hb4 : ce + ι.nindices s = 0 + c4.length) {Q4 : Metalean.Ctx L.ζ L.ps.length 0 (ce + ι.nindices s)}
     (hΓQ : CtxEquiv L.E Γ4 (ctxRecast rfl hb4 Q4))
-    (hcanon : L.E[Q4.snoc (majC η s ls ce (by omega))] ⊢ Result.ok) :
+    (hcanon : L.E[Q4.snoc (majC η s ls ce (by omega))] ⊢ ok) :
     ∃ (Δ5 : Metalean.Ctx L.ζ L.ps.length (0 + c4.length) (0 + (xMaj :: c4).length))
       (hb5 : ce + ι.nindices s + 1 = 0 + (xMaj :: c4).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c4 (varTele Γ4)
         ([(xMaj, majorRaw nI us pqs qsI)]) (xMaj :: c4) Δ5 (varTele (Γ4 ++ Δ5)) ∧
-      L.E[Γ4 ++ Δ5] ⊢ Result.ok ∧
+      L.E[Γ4 ++ Δ5] ⊢ ok ∧
       CtxEquiv L.E (Γ4 ++ Δ5) (ctxRecast rfl hb5 (Q4.snoc (majC η s ls ce (by omega)))) ∧
       ∀ {eb : U32}, RawTermDenotes L.nodes eb
           (closeStack (recBodyRaw (qsI, (xMaj, majorRaw nI us pqs qsI), Mv[s.val]'hlenS)) (xMaj :: c4) 0) →
@@ -823,7 +823,7 @@ theorem recrType_assemble {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.ind
         (varTele ((((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5)) (fun _ => none) eb
         (exprRecast rfl hb5 (ι.recrBody (.inl s))) ∧
       ExprProjTeleOK L.E L.B L.nodes eb (exprRecast rfl hb5 (ι.recrBody (ζ₁ := L.ζ) (ℓ := L.ps.length) (.inl s))))
-    (hok : L.E[(((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5] ⊢ Result.ok)
+    (hok : L.E[(((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5] ⊢ ok)
     (hEquiv : CtxEquiv L.E (((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4 ++ Δ5)
       (ctxRecast rfl hb5 (publicRecrTele L.E η (.inl s) ls l dec)))
     (hret : L.E[publicRecrTele L.E η (.inl s) ls l dec] ⊢ ι.recrBody (.inl s) typ)
