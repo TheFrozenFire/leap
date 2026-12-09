@@ -67,7 +67,7 @@ def main():
     _, linked = linked_declarations()
     required = {name for name, signature in decls
                 if linked[name][0] in {"def", "abbrev", "opaque"}
-                and "→" not in split_binders_and_type(signature)[1]}
+                and "→" not in split_binders_and_type(signature)[1]} - classes.PROOF_DEVICES
     probe = Path(__file__).parent / "external_values" / "probe.rs"
     with stamped_kernel() as kernel:
         examples = kernel / "examples"
@@ -91,8 +91,8 @@ def main():
     errors = []
     if missing or (required - names):
         errors.append("missing Rust comparisons for values or literal bodies: " + ", ".join(sorted(set(missing) | (required - names))))
-    if stamp["commit"] != "f7b82d7bdb6494ad6be61fb6a1726310570cc2dd" or stamp["patches"] != "none":
-        errors.append("the signed map reserve row is scoped to the unpatched Rust f7b82d7bdb image; see reserve-classes.tsv for its exact mismatches")
+    if stamp["commit"] != "05c7c2efeb4c9a6e279bf0916c8a5eb762441c01" or stamp["patches"] != "none":
+        errors.append("the signed map reserve row is scoped to the unpatched Rust 05c7c2efeb image; see reserve-classes.tsv for its exact mismatches")
     lean = output / "ExternalValues.lean"
     prelude = probe.with_name("prelude.lean").read_text()
     lean.write_text(prelude + "\n" + "".join(lean_comparison(name, equation) + "\n" for name, equation in records))

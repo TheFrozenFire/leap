@@ -24,6 +24,23 @@ BOUNDARIES = {
 }
 
 
+# Proof-device externals and site-only kernel functions: no generated body core or arm equation may call them, so
+# every runtime reach goes through a wired host site.
+REFUSED = {
+    "alloc.sync.Arc.get_mut",
+    "alloc.vec.Vec.capacity",
+    "std.collections.hash.map.HashMap.capacity",
+    "std.sync.once_lock.OnceLock.new",
+    "std.sync.once_lock.OnceLock.get_or_init",
+    "std.sync.once_lock.OnceLock.get_mut",
+    "std.sync.once_lock.OnceLock.take",
+    "std.sync.poison.mutex.Mutex.new",
+    "std.sync.poison.mutex.Mutex.lock",
+    "std.sync.poison.mutex.Mutex.get_mut",
+    "nbe.Store.size",
+    "storage.page_cache.unlock",
+}
+
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
     image = stamp.split("[generated_stamp]\n", 1)[1].split("\n\n", 1)[0]

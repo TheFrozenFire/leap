@@ -16,6 +16,8 @@ premise on the stamped image:
   iterate differently, and it fixes no allocation size: a transfer through a generated caller needs that caller's
   result not to depend on the order, or to sort it.
 * `by specification`: a proved equation to a directly compared row.
+* `proof device`: a definition no trusted object depends on. `gen-host-graph.py` refuses every generated body core
+  and arm equation that calls it (its `REFUSED` set), so every runtime reach goes through a wired host site.
 * `unused`: a template name that no generated declaration of `Kernel.Types` or `Kernel.Funs` uses, in its type, its
   body or a recursor rule (the elaborated walk of `UNUSED_CHECK`, with a constant the generated kernel uses as its
   rejecting control). For a field read only by comparison fixtures the walk also rejects a projection node on its
@@ -23,10 +25,19 @@ premise on the stamped image:
 * `Lean-derived instance`: an instance Lean derives on a model type; it has no Rust counterpart, is no template name
   and no generated declaration uses it (the same walk).
 """
+import importlib.util
 import re
 import subprocess
 
 from check_external_templates import ROOT
+
+
+def refused_symbols():
+    """The generator's set of symbols no generated core may call."""
+    spec = importlib.util.spec_from_file_location("gen_host_graph", ROOT.parent / "aeneas" / "gen-host-graph.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.REFUSED
 
 DELEGATIONS = {
     "alloc.string.String.Insts.CoreHashHash.hash": "string_hash",
@@ -37,6 +48,11 @@ DELEGATIONS = {
     "num_bigint.biguint.BigUint.Insts.CoreFmtDebug.fmt": "biguint_debug",
     "num_bigint.biguint.BigUint.Insts.CoreFmtDisplay.fmt": "biguint_display",
     "num_bigint.ParseBigIntError.Insts.CoreFmtDebug.fmt": "parse_error_debug",
+    "Shared0T.Insts.CoreHashHash.hash": "ref_hash",
+    "rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.hash_one": "fx_hash_one",
+    "core.hash.BuildHasher.hash_one.default": "hash_one_default",
+    "flat.Mapped.new": "mapped_new",
+    "std.path.Path.Insts.CoreConvertAsRefPath.as_ref": "path_as_ref",
 }
 # Each key names its row in host-refinement.md. The loader gate checks the linked
 # equation and the observable Rust delegation under the indicated interpretation.
@@ -62,6 +78,14 @@ CONTRACTS = {
     "KernelModel.mapOrderVal": "OrderSites: every permutation",
     "KernelModel.setOrder": "OrderSites: every permutation",
     "KernelModel.setOrderVal": "OrderSites: every permutation",
+    "std.collections.hash.map.HashMap.keys": "OrderSites: every permutation",
+    "SharedAHashSet.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter": "OrderSites: every permutation",
+}
+PROOF_DEVICES = {
+    "alloc.sync.Arc.get_mut", "alloc.vec.Vec.capacity",
+    "std.sync.once_lock.OnceLock.new", "std.sync.once_lock.OnceLock.get_or_init",
+    "std.sync.once_lock.OnceLock.get_mut", "std.sync.once_lock.OnceLock.take",
+    "std.sync.poison.mutex.Mutex.new", "std.sync.poison.mutex.Mutex.lock", "std.sync.poison.mutex.Mutex.get_mut",
 }
 # Rows proved equal to a direct row: the row, the direct row it rests on, and the equation.
 SPECIFIED = {
@@ -105,6 +129,8 @@ def classes():
         rows[n] = ("contract row", why)
     for n, (direct, why) in SPECIFIED.items():
         rows[n] = ("by specification", f"{why}; rests on the direct row {direct}")
+    for n in PROOF_DEVICES:
+        rows[n] = ("proof device", "gen-host-graph.py REFUSED: no generated core or arm equation calls it")
     for n in UNUSED:
         rows[n] = ("unused", "no generated body mentions it")
     for n in DERIVED:
@@ -193,6 +219,8 @@ def check(output, inventory, direct, templates, fixtures, delegations, host, typ
     for n, (row, _) in SPECIFIED.items():
         if row not in direct:
             errors.append(f"{n}: its specification row {row} is not compared directly")
+    if unrefused := sorted(PROOF_DEVICES - refused_symbols()):
+        errors.append(f"proof devices the generator does not refuse: {unrefused}")
     for n in UNUSED - templates:
         errors.append(f"{n}: classed unused but not a template name")
     for n in DERIVED & templates:

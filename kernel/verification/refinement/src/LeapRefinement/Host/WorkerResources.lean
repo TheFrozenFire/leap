@@ -58,12 +58,18 @@ structure LimitsGuard (p : Nat) where
   saved : ScopedLimits p
 
 inductive ArenaVector where
-  | level | name | nameKey
+  | level | name | nameKey | packed | pair | levelArgs | wideMasks | nats | strs
 
 abbrev ArenaVector.Element : ArenaVector → Type
   | .level => level_ast.Univ
   | .name => alloc.sync.Arc Str
   | .nameKey => env.NameKey
+  | .packed => scope_backend.PackedNode
+  | .pair => Array U32 2#usize
+  | .levelArgs => U32
+  | .wideMasks => U64
+  | .nats => alloc.sync.Arc num_bigint.biguint.BigUint
+  | .strs => alloc.sync.Arc String
 
 /-- The channel tag and endpoint role are checked on every use of its nominal ID. -/
 inductive WorkerCell : IdKind → Type where

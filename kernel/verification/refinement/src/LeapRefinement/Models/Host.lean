@@ -129,10 +129,6 @@ theorem result_as_ref_spec {T E : Type _} (r : core.result.Result T E) :
     core.result.Result.as_ref r = ok r := by
   cases r <;> rfl
 
-theorem result_or_spec {T E F : Type _} (r : core.result.Result T E) (alt : core.result.Result T F) :
-    core.result.Result.or r alt = ok (match r with | .Ok x => .Ok x | .Err _ => alt) := by
-  cases r <;> rfl
-
 /-! ### `Slice` / `Vec` / `SmallVec` helpers -/
 
 theorem slice_get_usize_spec {α : Type _} (s : Slice α) (i : Usize) :
@@ -891,7 +887,7 @@ theorem interner_freeze_loop_order_indep
     {K V : Type _}
     (hH : core.hash.Hash K) (hE : core.cmp.Eq K)
     (hSH : storage.StableHash K) (hCopy : core.marker.Copy K) (hCV : core.clone.Clone V)
-    (hEq : EqSpec hE) (hClV : ∀ v, hCV.clone v = ok v)
+    (hPR : storage.PageRecord (K × V)) (hEq : EqSpec hE) (hClV : ∀ v, hCV.clone v = ok v)
     (hm : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher alloc.alloc.Global)
     (b : Bool) (leases : Usize) (base : storage.Map K V)
     (hflat : base.flat = none) (hundo : base.undo = none)
@@ -899,7 +895,7 @@ theorem interner_freeze_loop_order_indep
     (remaining : Usize) (hrem : remaining.val = entries.length)
     (hbound : base.local.contents.entries.length + entries.length ≤ Usize.max) :
     ∃ base',
-      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm b leases base remaining ⟨entries⟩ =
+      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hPR hm b leases base remaining ⟨entries⟩ =
         ok base' ∧
       base'.flat = none ∧ base'.undo = none ∧
       ∀ k : K,
@@ -934,7 +930,7 @@ theorem interner_freeze_loop_order_indep
         base.local key val hsize
     let base1 : storage.Map K V := { base with «local» := loc1 }
     have hins_map :
-        storage.Map.insert hH hE hSH hCopy.cloneInst base key val = ok base1 := by
+        storage.Map.insert hH hE hSH hCopy.cloneInst hPR base key val = ok base1 := by
       unfold storage.Map.insert
       simp [hflat, hundo, core.option.Option.is_none, hmi, base1]
     have hbound1 : base1.local.contents.entries.length + tl.length ≤ Usize.max := by
@@ -949,13 +945,13 @@ theorem interner_freeze_loop_order_indep
       change (do
         let s : _root_.Sum Unit _ ← (do
           let base1' ←
-            storage.Map.insert hH hE hSH hCopy.cloneInst base key val
+            storage.Map.insert hH hE hSH hCopy.cloneInst hPR base key val
           ok (Sum.inr (hm, b, leases, base1', rem', std.collections.hash.map.Iter.mk tl)))
         match s with
         | Sum.inl _ => ok base
         | Sum.inr t =>
           let (hm1, b1, i, m, i1, i2) := t
-          verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm1 b1 i m i1 i2) = ok base'
+          verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hPR hm1 b1 i m i1 i2) = ok base'
       rw [hins_map, bind_ok, bind_ok]
       exact hloop
     · intro k

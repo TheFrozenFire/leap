@@ -21,7 +21,7 @@ fn main() {
         ev.name_map().len(),
         ev.decls().len()
     );
-    ev.reserve_for_export(0);
+    ev.reserve_for_export(0, true);
     println!(
         "reserve(0 nodes) actual return counts {} {} {}",
         ev.name_intern.len(),

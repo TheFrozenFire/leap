@@ -187,11 +187,6 @@ def takeWhileIterator {I P T : Type _} (it : Iterator I T) (p : core.ops.functio
     Iterator (core.iter.adapters.take_while.TakeWhile I P) T :=
   { next := takeWhileNext it p }
 
-def revIterator {I T : Type _}
-    (de : core.iter.traits.double_ended.DoubleEndedIterator I T) :
-    Iterator (core.iter.adapters.rev.Rev I) T :=
-  { next := core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next de }
-
 end StdModel
 
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::count"]

@@ -91,7 +91,9 @@ def write_coverage(output, direct, host_cases, inventory, sources, manual, nulla
                 method, examples = classed[n][0], set()
             else:
                 method, examples = "no differential", set()
-            if (literal or n in nullary) and not (examples or (method == "signed host row" and n in host_cases)):
+            # A proof device's value is never compared: no trusted object depends on it (classes.py).
+            if (literal or n in nullary) and not (examples or (method == "signed host row" and n in host_cases)
+                                                  or method == "proof device"):
                 missing.append(n)
             row = (n, sources[module].relative_to(ROOT), start, kind, literal, method, ",".join(sorted(examples)))
             rows.append(row)
