@@ -9,6 +9,9 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule
 
+def wait  (a0 : Arg .wait) : BodyImplementation (parse.checkers.Handle.wait a0) :=
+  BodyImplementation.read .wait a0
+
 def declaring_parse_Input_install  : BodyImplementation (limits.Limits.declaring) :=
   BodyImplementation.read .declaring_parse_Input_install ()
 
@@ -17,12 +20,6 @@ def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, Bod
 
 def draw_parse_transaction_Input_checkpoint  (a0 : Arg .draw_parse_transaction_Input_checkpoint) : BodyImplementation (parse.transaction.next_checkpoint a0) :=
   BodyImplementation.read .draw_parse_transaction_Input_checkpoint a0
-
-def wait_parse_Input_join_abandoned_loop  (a0 : Arg .wait_parse_Input_join_abandoned_loop) : BodyImplementation (parse.checkers.Handle.wait a0) :=
-  BodyImplementation.read .wait_parse_Input_join_abandoned_loop a0
-
-def wait_parse_Input_settle_batch_loop  (a0 : Arg .wait_parse_Input_settle_batch_loop) : BodyImplementation (parse.checkers.Handle.wait a0) :=
-  BodyImplementation.read .wait_parse_Input_settle_batch_loop a0
 
 def run_parse_Input_dispatch_loop_0  (f : Arg .run_parse_Input_dispatch_loop_0) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
   BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
@@ -42,11 +39,8 @@ def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.ca
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
 
-def tailCapacity (k : ArenaVector) (tail : Arg (.tailCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global tail) :=
-  BodyImplementation.read (.tailCapacity k) tail
-
-def baseCapacity (k : ArenaVector) (values : Arg (.baseCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global values) :=
-  BodyImplementation.read (.baseCapacity k) values
+def vecCapacity (k : ArenaVector) (v : Arg (.vecCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global v) :=
+  BodyImplementation.read (.vecCapacity k) v
 
 def hintTailCapacity  (m : Arg .hintTailCapacity) : BodyImplementation (std.collections.hash.map.HashMap.capacity m) :=
   BodyImplementation.read .hintTailCapacity m

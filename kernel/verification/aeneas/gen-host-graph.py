@@ -44,12 +44,16 @@ REFUSED = {
 }
 
 
-def refusal(extra):
-    """`refuse_in_cores` over the module's definitions and `extra`, with the refused symbols the stamped image defines."""
+def refused_present():
+    """The refused symbols the stamped image defines."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
-    present = sorted(n for n in REFUSED
-                     if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
-    return "\nrefuse_in_cores [" + ", ".join(present) + "] with [" + ", ".join(sorted(set(extra))) + "]"
+    return sorted(n for n in REFUSED
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
+
+
+def refusal(extra):
+    """`refuse_in_cores` over the module's definitions and `extra`."""
+    return "\nrefuse_in_cores [" + ", ".join(refused_present()) + "] with [" + ", ".join(sorted(set(extra))) + "]"
 
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
@@ -173,8 +177,8 @@ def check_site_functions(bodies):
         if any(back in line for line in arm.splitlines() if line.strip().startswith("ok ")):
             raise ValueError(f"take_slot returns {back}: {arm}")
 
-    unlock = " ".join(bodies["storage.page_cache.unlock"].partition(":=")[2].split())
-    if unlock != "do core.mem.drop guard" or "(guard : std.sync.poison.mutex.MutexGuard" not in bodies["storage.page_cache.unlock"]:
+    unlock = " ".join(bodies["storage.page_cache.unlock.source"].partition(":=")[2].split())
+    if unlock != "do core.mem.drop guard" or "(guard : std.sync.poison.mutex.MutexGuard" not in bodies["storage.page_cache.unlock.source"]:
         raise ValueError(f"page_cache::unlock is not the drop of its guard: {unlock}")
 
 def instructions(bodies):
@@ -203,7 +207,15 @@ def instructions(bodies):
         expected = {c for t, c in edges if t == target and "._proof_" not in c}
         if seen != expected:
             raise ValueError(f"unmatched compiler edge for {target}: {expected ^ seen}")
-    return sites
+    # A target called at several places without a callback dictionary is one site: its calls share one argument and
+    # reply type, so a label per caller would carry no information.
+    plain = {}
+    for tag, target, caller in sites:
+        if not callback_instances(target, caller, bodies[caller], bodies):
+            plain.setdefault(target, []).append(tag)
+    merged = {target for target, tags in plain.items() if len(tags) > 1}
+    return [(BOUNDARIES[target], target, None) for target in sorted(merged)] + [
+        site for site in sites if site[1] not in merged]
 
 
 def top_split(text, sep):
@@ -674,7 +686,7 @@ def emit_instructions(bodies, sites):
 
     ctors, args, replies, calls = [], [], [], []
     for tag, target, caller in sites:
-        callbacks = callback_instances(target, caller, bodies[caller], bodies)
+        callbacks = callback_instances(target, caller, bodies[caller], bodies) if caller else []
         if callbacks:
             # The site fixes the closure's dictionary: the argument is the closure's captures.
             for index, (kind, inst) in enumerate(callbacks):
@@ -707,7 +719,7 @@ def emit_instructions(bodies, sites):
         pattern = ("(" + ", ".join(names) + ")" if len(names) > 1 else names[0] if names else "()")
         calls.append(f"  | .{tag}, {pattern} => " + " ".join([target, *names]))
 
-    # The two capacity reads have the same type but name different owned buffers.
+    # The call sites the `exclusive` and `vecCapacity` sites cover.
     for caller, operation, receivers in (
         ("verified_exclusive.arc_exclusive_mut", "alloc.sync.Arc.get_mut", ["a"]),
         ("storage.Base.append", "alloc.vec.Vec.capacity", ["tail", "values"]),
@@ -719,11 +731,10 @@ def emit_instructions(bodies, sites):
     args.append("  | .exclusive k => alloc.sync.Arc k.Value")
     replies.append("  | .exclusive k => Option k.Value × (Option k.Value → alloc.sync.Arc k.Value)")
     calls.append("  | .exclusive _, arc => alloc.sync.Arc.get_mut alloc.alloc.Global arc")
-    for tag in ("tailCapacity", "baseCapacity"):
-        ctors.append(f"  | {tag} (k : ArenaVector)")
-        args.append(f"  | .{tag} k => alloc.vec.Vec k.Element")
-        replies.append(f"  | .{tag} _ => Std.Usize")
-        calls.append(f"  | .{tag} _, v => alloc.vec.Vec.capacity alloc.alloc.Global v")
+    ctors.append("  | vecCapacity (k : ArenaVector)")
+    args.append("  | .vecCapacity k => alloc.vec.Vec k.Element")
+    replies.append("  | .vecCapacity _ => Std.Usize")
+    calls.append("  | .vecCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v")
 
     # A pass records the token consumed by this invocation of Budget::from.
     # The source projection uses the captured token in the stamped budget.
@@ -1268,11 +1279,6 @@ namespace Leap.Host.Generated.Rule""")
         ctor, _, pattern, rhs = m.groups()
         if ctor == "pass_check_check_declaration_loop":
             continue
-        # `Base::append` reads both capacities at one type: each rule's binder names the receiver it reads.
-        receiver = {"tailCapacity": "tail", "baseCapacity": "values"}.get(ctor)
-        if receiver:
-            rhs = re.sub(rf"\b{pattern}\b", receiver, rhs)
-            pattern = receiver
         params = binders[ctor]
         kinds = " ".join(re.findall(r"\((\w+) :", params))
         site_expr = f"(.{ctor} {kinds})" if kinds else f".{ctor}"
@@ -1439,7 +1445,9 @@ def emit_bodies(out):
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
                  "public meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers {refused}", functions, "", "check_host_reads"]
+        spec += options + [f"derive_host_recovers {refused}", functions, "", "set_option maxHeartbeats 0 in",
+                           "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
+                           "check_host_reads"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies", "",
@@ -1467,11 +1475,12 @@ def emit_boundary():
     input_ty = "Kernel.parse.Input"
     cp_ty = "Kernel.parse.transaction.Checkpoint"
     pair_ty = f"{input_ty} × {input_ty}"
-    cores = {"newInput": "inputNewCore", "declare": "declareCore", "flush": "flushCore", "checkpoint": "checkpointCore",
-             "commitCp": "commitCore", "rollbackCp": "rollbackCore", "inferUnder": "inferCore",
-             "whnfUnder": "whnfCore", "defEqUnder": "defEqCore"}
+    # The functions with a derived core: every site-reaching monomorphic function the body modules list.
+    derived = set()
+    for module in sorted((ROOT / "src/LeapRefinement/Host/Generated/Bodies").glob("L*.lean")):
+        listed = re.search(r"^derive_host_bodies \[.*?\]\n(.*?)\n", module.read_text(), re.M | re.S)
+        derived |= set(listed[1].split())
     witnesses, frames, equations, checks = [], [], [], []
-    lifted = []
     for i, match in enumerate(arms):
         arm, args, obs = match.groups()
         pat = "." + arm + args
@@ -1507,12 +1516,12 @@ def emit_boundary():
         prefix, suffix = content[:eq.start()], content[eq.end():].strip()
         original, output = eq[1], eq[2]
         args_only = original.partition(" ")[2]
-        if arm not in cores:
-            lifted.append(original.split()[0])
-        body = (cores[arm] + " " + args_only) if arm in cores else (
-            f"Implementation.lift (σ := signature) (call := sourceCall) ({original})")
-        if arm == "checkpoint":
-            body = f"⟨({body}).core, checkpointCore_factors {args_only}⟩"
+        function = original.split()[0]
+        if function in derived:
+            core = f"Leap.Host.Generated.Body.{function}"
+            body = f"(BodyImplementation.mk ({core} {args_only}) ({core}.recovers {args_only})).implementation"
+        else:
+            body = f"Implementation.lift (σ := signature) (call := sourceCall) ({original})"
         variables = set(arg_names + fields + ["pre", "post", "ret", "obs"])
         rhs = f"⟨_, {output}, {original}, {body}⟩"
         equation_pattern = live_pattern(f"⟨{pat}, _, ret, _, _⟩, {pack}", variables, rhs)
@@ -1531,14 +1540,14 @@ def emit_boundary():
 module
 
 public import LeapRefinement.EndStatement.Calls
-public import LeapRefinement.Host.Generated
+public import LeapRefinement.Host.Generated.Recovers
 public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
 def ArmWitness : Call → Type""")
     print("\n".join(witnesses))
@@ -1569,19 +1578,14 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
   cases call with""")
     print("\n".join(checks))
     print("""
-theorem sourceEq_iff_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) :
-    SourceEq ev w ↔ ∃ received : Cursor signature, Matches sourceCall received ∧ BodyEq ev w received := by
+/-- A body run whose replies are the stand-ins' answers recovers the source's return. -/
+theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signature)
+    (hm : Matches sourceCall received) (h : BodyEq ev w received) : SourceEq ev w := by
   let arm := armEquation ev w
-  constructor
-  · intro h
-    obtain ⟨used, hm, replay⟩ := arm.body.factors.replay arm.value h
-    exact ⟨reticket (fun _ => 0) 0 used, (matches_reticket ..).2 hm,
-      by simpa [BodyEq, arm] using replay (fun _ => 0) 0 []⟩
-  · rintro ⟨received, hm, h⟩
-    obtain ⟨used, eq, recover⟩ := arm.body.factors.recover received arm.value [] h
-    apply recover
-    simpa [eq] using hm""".rstrip())
-    print(refusal(lifted))
+  obtain ⟨used, eq, recover⟩ := arm.body.recovers received arm.value [] h
+  apply recover
+  simpa [eq] using hm""".rstrip())
+    print("\nrefuse_in_arms [" + ", ".join(refused_present()) + "] at armEquation")
     print("\nend Leap.EndStatement")
 
 

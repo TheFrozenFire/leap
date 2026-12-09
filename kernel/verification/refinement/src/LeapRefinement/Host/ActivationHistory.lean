@@ -431,46 +431,26 @@ theorem BoundaryReplay.finished_work_between {A p} {code : CodeTable A} {ops : P
   simpa [bindEvents, List.filterMap_cons] using done_
 
 
-/-- Any `wait_parse_Input_join_abandoned_loop` returning `.Ok val` on handle `h` in a replay
+/-- Any `wait` returning `.Ok val` on handle `h` in a replay
 starting from empty activations and empty `WorkState` is backed by a completed worker activation
 `.work cap` in the prefix. -/
-theorem BoundaryReplay.wait_join_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
+theorem BoundaryReplay.wait_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
     {atom s t before later} {owner : Activation p}
     {h : parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
     (run : BoundaryReplay ops atom [] s
       (before ++ ⟨owner, .returnSite
-        ⟨.wait_parse_Input_join_abandoned_loop, h, .Ok val, ticket⟩⟩ :: later) t)
+        ⟨.wait, h, .Ok val, ticket⟩⟩ :: later) t)
     (initAct : s.activations = Activations.empty code)
     (initWork : s.cells.work = WorkState.empty) :
     ∃ (cap : WorkerClosure) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
       pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
   obtain ⟨_, _, front, step, _⟩ := run.stepAt
-  obtain ⟨cap, _, hwork⟩ := step.cells.wait_join_ok
+  obtain ⟨cap, _, hwork⟩ := step.cells.wait_ok
   obtain ⟨pre, post, worker, keep, hbef, _⟩ :=
     front.cells.work_done_has_leave initWork hwork
   have hfin := BoundaryReplay.finished_work (before := pre) (later := post)
     (hbef ▸ front) initAct
   exact ⟨cap, worker, keep, pre, ⟨⟨worker, .leaveWork h cap val keep⟩ :: post, hbef.symm⟩, hfin⟩
 
-/-- Any `wait_parse_Input_settle_batch_loop` returning `.Ok val` on handle `h` in a replay
-starting from empty activations and empty `WorkState` is backed by a completed worker activation
-`.work cap` in the prefix. -/
-theorem BoundaryReplay.wait_settle_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
-    {atom s t before later} {owner : Activation p}
-    {h : parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
-    (run : BoundaryReplay ops atom [] s
-      (before ++ ⟨owner, .returnSite
-        ⟨.wait_parse_Input_settle_batch_loop, h, .Ok val, ticket⟩⟩ :: later) t)
-    (initAct : s.activations = Activations.empty code)
-    (initWork : s.cells.work = WorkState.empty) :
-    ∃ (cap : WorkerClosure) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
-      pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
-  obtain ⟨_, _, front, step, _⟩ := run.stepAt
-  obtain ⟨cap, _, hwork⟩ := step.cells.wait_settle_ok
-  obtain ⟨pre, post, worker, keep, hbef, _⟩ :=
-    front.cells.work_done_has_leave initWork hwork
-  have hfin := BoundaryReplay.finished_work (before := pre) (later := post)
-    (hbef ▸ front) initAct
-  exact ⟨cap, worker, keep, pre, ⟨⟨worker, .leaveWork h cap val keep⟩ :: post, hbef.symm⟩, hfin⟩
 
 end Leap.Host.Occurrence

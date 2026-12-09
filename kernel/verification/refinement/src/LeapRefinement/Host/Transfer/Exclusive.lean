@@ -60,7 +60,7 @@ def ArcGetMutIsModel : Prop :=
     alloc.sync.Arc.get_mut A a = arcGetMutModel A a
 
 /-- Per-site reply contract for one cursor entry (`host-interface.md:211`): `.exclusive` entries
-obey `ArcReplyOK`; `.tailCapacity` and `.baseCapacity` entries are unconstrained. Once W3
+obey `ArcReplyOK`; `.vecCapacity` entries are unconstrained. Once W3
 regenerates `Host/Generated.lean` with the full 2b-8 site list and wildcard-free
 `ResourceReplay.heapEffect`, the remaining site constructors carry their `Replays` contracts. -/
 def ReplyContractOK (r : ReplyAt signature) : Prop :=

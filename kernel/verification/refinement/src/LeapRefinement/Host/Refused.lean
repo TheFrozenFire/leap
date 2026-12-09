@@ -114,21 +114,81 @@ def refusedClosure (env : Environment) (names : Array Name) : Except MessageData
     | _ => throw m!"the refused {x} is neither an axiom, an opaque constant nor a sealed definition"
   return refused
 
-/-- Fail on the first constant of this module, or listed extra root, whose closure reaches a refused symbol. -/
-elab "refuse_in_cores " "[" names:ident,* "]" " with " "[" extra:ident,* "]" : command => do
-  let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
-  let refused ← match refusedClosure (← getEnv) listed with
+/-- Fail on the first root whose closure reaches a refused symbol. -/
+def checkRoots (names : Array Name) (roots : Array Name) : CommandElabM Unit := do
+  let refused ← match refusedClosure (← getEnv) names with
     | .ok r => pure r
     | .error e => throwError e
-  let mut roots : Array Name := #[]
-  for (n, _) in (← getEnv).constants.map₂ do
-    roots := roots.push n
-  for id in extra.getElems do
-    roots := roots.push (← liftCoreM (realizeGlobalConstNoOverload id))
   let safe ← IO.mkRef ({} : NameSet)
   for n in roots do
     if let some path ← liftTermElabM (reachesRefused refused safe n) then
       throwError "{n} reaches the refused symbol {path.getLast!}: {path}"
   logInfo m!"{roots.size} constants reach no refused symbol"
+
+/-- Fail on the first constant of this module, or listed extra root, whose closure reaches a refused symbol. -/
+elab "refuse_in_cores " "[" names:ident,* "]" " with " "[" extra:ident,* "]" : command => do
+  let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
+  let mut roots : Array Name := #[]
+  for (n, _) in (← getEnv).constants.map₂ do
+    roots := roots.push n
+  for id in extra.getElems do
+    roots := roots.push (← liftCoreM (realizeGlobalConstNoOverload id))
+  checkRoots listed roots
+
+/-- The argument of the full application `e` at the binder named `n` of its head constant. -/
+def argNamed (e : Expr) (n : Name) : MetaM Expr := do
+  let c := e.getAppFn.constName!
+  -- The binders as written in the constant's type: no reduction, so the walk stays linear in the term.
+  let rec binders : Expr → Array Name → Array Name
+    | .forallE x _ b _, acc => binders b (acc.push x)
+    | _, acc => acc
+  let names := binders (← getConstInfo c).type #[]
+  unless e.getAppNumArgs == names.size do throwError "{c} is not fully applied in {e}"
+  let some i := names.findIdx? (· == n) | throwError "{c} has no binder {n}"
+  return e.getAppArgs[i]!
+
+/-- Whether `c` is declared by a module under `pfx`. -/
+def declaredUnder (pfx c : Name) : MetaM Bool := do
+  let env ← getEnv
+  let some idx := env.getModuleIdxFor? c | return false
+  return pfx.isPrefixOf env.allImportedModuleNames[idx.toNat]!
+
+/-- Every arm equation of `arms` (each `ArmEquation.mk` in its value) implements its source either by a derived core
+with its recovery, from the gated core modules and the walked recovery modules, or by lifting a source term whose
+closure reaches no refused symbol. The arm equations name their sources by design, so the module-wide gate does not
+apply to them. -/
+elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
+  let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
+  let refused ← match refusedClosure (← getEnv) listed with
+    | .ok r => pure r
+    | .error e => throwError e
+  let armsName ← liftCoreM (realizeGlobalConstNoOverload arms)
+  let some value := (← getConstInfo armsName).value? | throwError "{armsName} has no value"
+  let safe ← IO.mkRef ({} : NameSet)
+  let count ← liftTermElabM do
+    let found ← IO.mkRef (#[] : Array Expr)
+    forEachExpr value fun e => do
+      if e.isAppOf `Leap.EndStatement.ArmEquation.mk then found.modify (·.push e)
+    let found ← found.get
+    if found.isEmpty then throwError "{armsName} has no arm equation"
+    for arm in found do
+      let body := (← argNamed arm `body).headBeta
+      if body.isAppOf `Leap.Host.Implementation.lift then
+        for c in (← exprConsts (← argNamed body `f)) do
+          if let some path ← reachesRefused refused safe c then
+            throwError "a lifted arm reaches the refused symbol {path.getLast!}: {path}"
+      else if body.isAppOf `Leap.Host.Occurrence.BodyImplementation.implementation then
+        let impl := (← argNamed body `b).headBeta
+        unless impl.isAppOf `Leap.Host.Occurrence.BodyImplementation.mk do throwError "an arm body that is no core: {impl}"
+        let some core := (← argNamed impl `body).getAppFn.constName? | throwError "an arm body that is no core: {impl}"
+        let some recovery := (← argNamed impl `recovers).getAppFn.constName?
+          | throwError "an arm body without a recovery: {impl}"
+        unless ← declaredUnder `LeapRefinement.Host.Generated.Bodies core do
+          throwError "the arm core {core} is not declared by a gated core module"
+        unless recovery == core ++ `recovers && (← declaredUnder `LeapRefinement.Host.Generated.Recovers recovery) do
+          throwError "the arm recovery {recovery} is not {core}'s from a walked recovery module"
+      else throwError "an arm body that is neither a lifted source nor a derived core: {body}"
+    return found.size
+  logInfo m!"{count} arm equations lift only device-free sources or use derived cores"
 
 end Leap.Host.Refused

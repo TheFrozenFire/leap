@@ -142,9 +142,7 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.exclusive _, arg, reply, _⟩ =>
       ArcReplyOK arg reply ∧ t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.tailCapacity _, arg, reply, _⟩ =>
-      arg.val.length ≤ reply.val ∧ t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.baseCapacity _, arg, reply, _⟩ =>
+  | ⟨.vecCapacity _, arg, reply, _⟩ =>
       arg.val.length ≤ reply.val ∧ t = { s with draws := t.draws } ∧ preds = []
   | ⟨.hintTailCapacity, arg, reply, _⟩ =>
       arg.contents.entries.length ≤ reply.val ∧ t = { s with draws := t.draws } ∧ preds = []
@@ -172,17 +170,7 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
             preds = []
       | .Err _ =>
           t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.wait_parse_Input_join_abandoned_loop, h, reply, _⟩ =>
-      match reply with
-      | .Ok val =>
-          ∃ cap sentAt, s.work.entries h = some ⟨cap, .done val sentAt, true⟩ ∧
-            t = { s with draws := t.draws, work := s.work.set h (some ⟨cap, .waited, true⟩) } ∧
-            preds = [sentAt]
-      | .Err _ =>
-          ∃ cap, s.work.entries h = some ⟨cap, .disconnected, true⟩ ∧
-            t = { s with draws := t.draws, work := s.work.set h (some ⟨cap, .waited, true⟩) } ∧
-            preds = []
-  | ⟨.wait_parse_Input_settle_batch_loop, h, reply, _⟩ =>
+  | ⟨.wait, h, reply, _⟩ =>
       match reply with
       | .Ok val =>
           ∃ cap sentAt, s.work.entries h = some ⟨cap, .done val sentAt, true⟩ ∧
@@ -349,16 +337,9 @@ theorem CellStep.exclusive_return {A p atom pos s t} {owner : Activation p}
   obtain ⟨_, ⟨_, _, ok, _, _⟩, _⟩ := h.heapAndAtomic
   exact ok
 
-theorem CellStep.wait_join_ok {A p atom pos s t} {owner : Activation p} {hnd val ticket}
+theorem CellStep.wait_ok {A p atom pos s t} {owner : Activation p} {hnd val ticket}
     (h : CellStep (A := A) atom pos s
-      ⟨owner, .returnSite ⟨.wait_parse_Input_join_abandoned_loop, hnd, .Ok val, ticket⟩⟩ t) :
-    ∃ cap sentAt, s.work.entries hnd = some ⟨cap, .done val sentAt, true⟩ := by
-  obtain ⟨_, ⟨_, _, cap, sentAt, entry, _, _⟩, _⟩ := h.heapAndAtomic
-  exact ⟨cap, sentAt, entry⟩
-
-theorem CellStep.wait_settle_ok {A p atom pos s t} {owner : Activation p} {hnd val ticket}
-    (h : CellStep (A := A) atom pos s
-      ⟨owner, .returnSite ⟨.wait_parse_Input_settle_batch_loop, hnd, .Ok val, ticket⟩⟩ t) :
+      ⟨owner, .returnSite ⟨.wait, hnd, .Ok val, ticket⟩⟩ t) :
     ∃ cap sentAt, s.work.entries hnd = some ⟨cap, .done val sentAt, true⟩ := by
   obtain ⟨_, ⟨_, _, cap, sentAt, entry, _, _⟩, _⟩ := h.heapAndAtomic
   exact ⟨cap, sentAt, entry⟩
@@ -467,7 +448,7 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
         · subst heq; rw [WorkState.entries_set_eq] at hd
           cases hd; exact .inl ⟨false, hprev⟩
         · rw [WorkState.entries_set_ne _ _ heq] at hd; exact .inl ⟨ret', hd⟩
-    | wait_parse_Input_join_abandoned_loop | wait_parse_Input_settle_batch_loop =>
+    | wait =>
       cases reply with
       | Ok _ =>
         obtain ⟨_, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd
@@ -488,7 +469,7 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
       | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
       | catchWorker_parse_Input_recheck_0 =>
       obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
-    | exclusive _ | tailCapacity _ | baseCapacity _ | hintTailCapacity | cacheCapacity
+    | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
       | onceLockNew _ _ | onceLockGetOrInit _ _ | mutexNew _ =>
       obtain ⟨_, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
     | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
@@ -600,7 +581,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
         · subst heq; rw [hs] at hprev; cases hprev
           rw [WorkState.entries_set_eq]; exact ⟨st, true, rfl⟩
         · rw [WorkState.entries_set_ne _ _ heq]; exact ⟨st, ret, hs⟩
-    | wait_parse_Input_join_abandoned_loop | wait_parse_Input_settle_batch_loop =>
+    | wait =>
       cases reply with
       | Ok _ =>
         obtain ⟨cap0, _, hprev, ht, _⟩ := eff; rw [congrArg CellState.work ht]
@@ -623,7 +604,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
       | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
       | catchWorker_parse_Input_recheck_0 =>
       obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
-    | exclusive _ | tailCapacity _ | baseCapacity _ | hintTailCapacity | cacheCapacity
+    | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
       | onceLockNew _ _ | onceLockGetOrInit _ _ | mutexNew _ =>
       obtain ⟨_, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
     | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>

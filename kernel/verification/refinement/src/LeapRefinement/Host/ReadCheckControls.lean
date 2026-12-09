@@ -45,33 +45,33 @@ example {T : Type} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache
 
 -- Two reads at equal arguments merged into one.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.tailCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   BodyImplementation.of_eq (merge x f)
-    (BodyImplementation.bind (Rule.tailCapacity k x) fun a => BodyImplementation.lift (f a a))
+    (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a))
 
 -- Both reads present, the first reply used for both.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.tailCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   BodyImplementation.of_eq (reuse x f)
-    (BodyImplementation.bind (Rule.tailCapacity k x) fun a =>
-      BodyImplementation.bind (Rule.tailCapacity k x) fun _ => BodyImplementation.lift (f a a))
+    (BodyImplementation.bind (Rule.vecCapacity k x) fun a =>
+      BodyImplementation.bind (Rule.vecCapacity k x) fun _ => BodyImplementation.lift (f a a))
 
 -- A stand-in's own equation in `of_eq`.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.tailCapacity k)) =>
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
   BodyImplementation.of_eq (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source _) alloc.alloc.Global) x)
     (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x))
 
 -- A structure instance whose recovery is not another core's or a case split's.
 fails_closed "neither another core's recovery nor a casesOn"
-check_host_tree fun (k : ArenaVector) (x : Arg (.tailCapacity k)) =>
-  (⟨(Rule.tailCapacity k x).body, (Rule.tailCapacity k x).recovers⟩ :
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
+  (⟨(Rule.vecCapacity k x).body, (Rule.vecCapacity k x).recovers⟩ :
     BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x))
 
 -- The two reads, each reply used once.
-check_host_tree fun (k : ArenaVector) (x : Arg (.tailCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
-  BodyImplementation.bind (Rule.tailCapacity k x) fun a =>
-    BodyImplementation.bind (Rule.tailCapacity k x) fun b => BodyImplementation.lift (f a b)
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+  BodyImplementation.bind (Rule.vecCapacity k x) fun a =>
+    BodyImplementation.bind (Rule.vecCapacity k x) fun b => BodyImplementation.lift (f a b)
 
 -- A refused symbol the kernel can unfold.
 fails_closed "a definition the kernel can unfold"
@@ -118,5 +118,49 @@ public def _root_.Leap.Host.Generated.Rule.outsider {T : Type} (x : alloc.vec.Ve
 
 fails_closed "not in LeapRefinement.Host.Generated.Rules"
 check_host_tree fun {T : Type} (x : alloc.vec.Vec T) => Rule.outsider x
+
+-- A case split on an equation (R4): `Eq.casesOn` would rewrite by a stand-in's equation, ...
+fails_closed "a case split on the indexed family"
+check_host_tree fun {T : Type} (x : alloc.vec.Vec T) =>
+  (⟨(BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body,
+    @Eq.casesOn _ (alloc.vec.Vec.capacity.source alloc.alloc.Global x)
+      (fun y _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (y) ((BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body.eval (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body.entry))
+      (alloc.vec.Vec.capacity alloc.alloc.Global x)
+      (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) _) x).symm
+      (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).recovers⟩ :
+    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x))
+
+-- ... or merge two reads by an equation that needs no stand-in's.
+fails_closed "a case split on the indexed family"
+check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+  (⟨(BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body,
+    @Eq.casesOn _ (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a => f a a)
+      (fun y _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (y) ((BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body.eval (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body.entry))
+      (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a => alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun b => f a b)
+      (merge x f).symm
+      (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).recovers⟩ :
+    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a =>
+      alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun b => f a b))
+
+-- A case split on a proposition, binding a proof built from a stand-in's equation for a conditional's equation.
+fails_closed "which can be a proposition"
+check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+  (⟨(BodyImplementation.lift (ok () : Result Unit)).body,
+    @And.casesOn (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) True
+      (fun _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (@ite _ (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) (Classical.propDecidable _) (ok ()) (ok ())) ((BodyImplementation.lift (ok () : Result Unit)).body.eval (BodyImplementation.lift (ok () : Result Unit)).body.entry))
+      ⟨congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) A) v, trivial⟩
+      (fun h _ => (BodyImplementation.of_eq (@if_pos _ (Classical.propDecidable _) h _ (ok ()) (ok ()))
+        (BodyImplementation.lift (ok () : Result Unit))).recovers)⟩ :
+    BodyImplementation (@ite _ (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v)
+      (Classical.propDecidable _) (ok ()) (ok ())))
+
+-- A case split whose discriminant (a site call) is not its body's.
+fails_closed "is not its body's"
+check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+  (⟨(BodyImplementation.lift (ok () : Result Unit)).body,
+    @Prod.casesOn (Result Std.Usize) Unit (fun _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (ok () : Result Unit) ((BodyImplementation.lift (ok () : Result Unit)).body.eval (BodyImplementation.lift (ok () : Result Unit)).body.entry))
+      (alloc.vec.Vec.capacity A v, ())
+      (fun _ _ => (BodyImplementation.lift (ok () : Result Unit)).recovers)⟩ :
+    BodyImplementation (ok () : Result Unit))
 
 end Leap.Host.ReadCheck.Controls

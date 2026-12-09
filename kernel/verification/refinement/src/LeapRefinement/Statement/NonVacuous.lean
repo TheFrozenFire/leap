@@ -14,7 +14,7 @@ Decomposes both concrete witness runs of `NonVacuous b` — the 7-call accepting
 
 Even with `threads = 1` (`workers = 1`), `parse.Input.dispatch_batch` dispatches a cursor worker
 through `parse.checkers.run` (`run_parse_Input_dispatch_loop_0`) and collects it via
-`Handle::wait` (`wait_parse_Input_settle_batch_loop`). Accordingly, this module builds a two-lane
+`Handle::wait` (`wait`). Accordingly, this module builds a two-lane
 serial runtime (`TwoLaneSerial`: caller `lane₀` + worker `lane₁` running `workerEntryCode`) over
 wildcard-free `QuietCursorOK` (matching `Host/ResourceReplay.lean`'s `SiteEffect`) and
 `twoLaneSerial_snoc_oneCursorWorker` (replaying `registerWork`, `enterWork`, worker binds,
@@ -64,8 +64,7 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     | ⟨.pass_check_check_declaration_loop, captured, token, _⟩ =>
         captured.StartsAt token ∧ passLocation h token = some ()
     | ⟨.exclusive _, arg, reply, _⟩ => ArcReplyOK arg reply
-    | ⟨.tailCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
-    | ⟨.baseCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
+    | ⟨.vecCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
     | ⟨.hintTailCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
     | ⟨.cacheCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
     | ⟨.storeSize, _, _, _⟩ => True
@@ -299,7 +298,7 @@ theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : C
 3. `qMid` on `lane₀`;
 4. `enterWork hnd (.cursor cap)`, `qW` (running `workerEntryCode (.cursor cap)`), and
    `leaveWork hnd (.cursor cap) val keep` (at position `sentAt`) on `lane₁`;
-5. `beginSite` `.wait_parse_Input_settle_batch_loop`, `returnSite` `.Ok val` (with
+5. `beginSite` `.wait`, `returnSite` `.Ok val` (with
    `preds = [sentAt]` in `atom`) on `lane₀`;
 6. `qAfter` and `leaveABI` on `lane₀`.
 Concludes `ExecPinnedConcurrent b (pref ++ [ev])` (ready to close `Runs b`). -/
@@ -316,7 +315,7 @@ theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefi
     (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out)
       (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
-        qMid ++ [⟨.wait_parse_Input_settle_batch_loop, hnd, .Ok val, tWait⟩] ++ qAfter))
+        qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter))
     (hW : let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
     (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
@@ -502,7 +501,7 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
       entry.body.eval entry.body.entry
         (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
-          qMid ++ [⟨.wait_parse_Input_settle_batch_loop, hnd, .Ok val, tWait⟩] ++ qAfter) =
+          qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Ok (), inp₆⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
       QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
@@ -529,7 +528,7 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
       entry.body.eval entry.body.entry
         (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
-          qMid ++ [⟨.wait_parse_Input_settle_batch_loop, hnd, .Ok val, tWait⟩] ++ qAfter) =
+          qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Err err, inp₄⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
       QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
