@@ -2,9 +2,9 @@
 
 This file gives the Lean text of the simulation relation `Rep` and of the failed-input relation `RepFailed` of the [stateful layer plan](stateful-layer-plan.md), for the parts that do not depend on the two open decisions: the transactions and checkpoint tokens (part 2), the caches (part 3) and the pending jobs (part 4). Part 1, the term-store and name-table invariants and the denotation of handles, is in [stateful-layer-frame.md](stateful-layer-frame.md). Clauses that name the model's types are placeholders, collected in section 6.
 
-The text has not been compiled. Existing predicates are cited with their file and line on the proof trunk `4a07cef17c`, under `kernel/verification/refinement/layered/Layered/`. Rust references are to `kernel/src` at the frozen kernel `c34cd01426`. Each clause names the rows of the [field table](stateful-layer-fields.md) it covers.
+The text has not been compiled. Existing predicates are cited with their file and line on the proof trunk `4a07cef17c`, under `kernel/verification/refinement/layered/Layered/`. Rust references are to `kernel/src` at the frozen kernel `fd7185ea7f`. Each clause names the rows of the [field table](stateful-layer-fields.md) it covers.
 
-**Status: co-signed by Fable and Astra** (at `c34cd01426`; trunk citations at `4a07cef17c`: Fable authored, Astra cross-checks all clauses).
+**Status: co-signed by Fable and Astra** (at `fd7185ea7f`; trunk citations at `4a07cef17c`: Fable authored, Astra cross-checks all clauses).
 
 ## 1. Shape
 
