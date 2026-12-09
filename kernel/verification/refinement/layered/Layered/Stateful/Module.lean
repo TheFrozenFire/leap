@@ -14,14 +14,23 @@ in `Kernel.Funs`:
    `EqRouteImmutable`, `RepViews` (replacing `ViewsIdle` across all `ModuleViews` + `OwnerMap` +
    `MappedArtifactRows` fields), `RepM` / `RepMFailed`, `RepFrozen`, and `rep_to_repM`.
 3. Named simulation lemmas (§5.2):
-   - **V (Views & naming):** `new_root_sim`, `name_native_module_sim`, `enter_root_view_sim`,
-     and the six view/naming operations (`visible_constant`, `declaration_name`, `declared`,
-     `display_name`, `repeated`, `view_generation`).
+   - **V (Views & naming):** `new_root_sim`, `name_native_module_sim`, `add_module_sim`,
+     `select_partial_axioms_sim`, `restore_partial_definitions_sim`, `select_all_sim`,
+     `enter_module_view_sim`, `enter_root_view_sim`, `view_declaration_name_sim`,
+     `replay_declaration_name_sim`, `check_quotient_member_sim`, `check_quotient_members_sim`,
+     `register_installed_sim`, `register_artifact_declaration_sim`, and the six view/naming
+     operations (`visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`,
+     `view_generation`, valid on both `RepM` and `RepMFailed`).
    - **A (Artifacts — W & R):** `begin_module_artifact_sim`, `rollback_module_artifact_sim`,
-     `encoder_tables_self_only`, `commit_encodes` (W, including refused-commit rollback to
-     `modOuter`), `import_directory_read`, `import_realizes` (R), and `import_module_artifact_sim`
-     (wiring R + `Model.Module.ImportSound` to `KM.Step.importModule`).
-   - **F (`freeze`/`thaw`):** `freeze_sim` and `thaw_sim`.
+     W1–W5 (`commit_artifact_checkpoint_sim`, `artifact_commit_imports_sim`,
+     `encoder_declaration_exact`, `encoder_tables_self_only`, `encoder_terms_self_only`,
+     `write_block_encodes`, `artifact_encode_sim`) → `commit_encodes` (accepting `RepM` or
+     `RepMFailed`), R1–R9 (`import_manifest_read_sim`, `import_manifest_references_sim`,
+     `import_read_tables_sim`, `import_read_directory_sim`, `import_read_terms_sim`,
+     `import_validate_inductive_links_sim`, `import_read_block_sim`, `import_read_blocks_sim`,
+     `import_replay_sim`) → `import_realizes` → `import_module_artifact_sim`.
+   - **F (`freeze`/`thaw`/`from_image`):** `freeze_within_sim`, `freeze_sim` (accepting `RepM`
+     or `RepMFailed`), `thaw_sim`, and `from_image_sim`.
 -/
 
 namespace Layered.Stateful
@@ -162,6 +171,61 @@ theorem name_native_module_sim {blake3 : List UInt8 → Model.Digest}
       RepM s' k' g ctr := by
   sorry
 
+/-- View helper V1 (`ModuleViews.add_module`): validates module/name freshness and imported
+ordinals, pushes the transitive bitset closure (`union_closure`) and parents without mutating
+`s.t` or `s.env`. -/
+theorem add_module_sim {mv mv' : parse.views.ModuleViews} {modIdx ord : U32}
+    {modName : Str} {imports : Slice U32}
+    (hcall : parse.views.ModuleViews.add_module mv modIdx modName imports = .ok (.Ok ord, mv')) :
+    ord.val = mv.closures.len.val ∧
+    mv'.closures.len.val = mv.closures.len.val + 1 ∧
+    mv'.names.len.val = mv.names.len.val + 1 := by
+  sorry
+
+/-- View helper V2a (`ModuleViews.select_partial_axioms`): replaces each `(ownerMod, displayName)`
+partial definition in `closure(M) \ {M}` with an unsafe axiom in `env.decls` and records the
+original `Arc<Decl>` in `partial_definitions` (`k.masked`), preserving `env.names` and `env.name_keys`. -/
+theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
+    {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
+    {axioms : Slice (U32 × U32)}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrows : EnvRows ev rows) (hkeys : NameKeysOK ev)
+    (hcall : parse.views.ModuleViews.select_partial_axioms mv ev axioms = .ok (r, mv', ev')) :
+    ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ NameKeysOK ev' ∧
+    ∃ rows', EnvRows ev' rows' ∧ EnvNamesIn rows' (arenaLen ev'.names) := by
+  sorry
+
+/-- View helper V2b (`ModuleViews.restore_partial_definitions`): drains `partial_definitions` and
+restores every masked declaration back to its original `env.Decl` row in `env.decls`. -/
+theorem restore_partial_definitions_sim {mv mv' : parse.views.ModuleViews}
+    {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
+    (hrows : EnvRows ev rows) (hkeys : NameKeysOK ev)
+    (hcall : parse.views.ModuleViews.restore_partial_definitions mv ev = .ok (mv', ev')) :
+    ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ NameKeysOK ev' ∧
+    mv'.partial_definitions.val = [] := by
+  sorry
+
+/-- View helper V3 (`ModuleViews.select_all`): resolves every repeated display name in `mv.repeated`
+via `subsumes` and `canonical_ranks` without mutating `t` or `env`, establishing deterministic
+`local` routing and `EqRouteImmutable`. -/
+theorem select_all_sim {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcall : parse.views.ModuleViews.select_all mv t ev = .ok (r, mv')) :
+    mv'.current = mv.current ∧ mv'.partial_definitions = mv.partial_definitions := by
+  sorry
+
+/-- View helper V4 (`Input.enter_module_view`): chains V1 (`add_module`), V2 (`select_partial_axioms`),
+and V3 (`select_all`), rolling back `restore_partial_definitions` + `current := none` +
+`remove_last_module` cleanly on error without poisoning `s` (`ArenasExtend s s' ∧ ArenasExtend s' s`). -/
+theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {modIdx : U32} {modName : Str} {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    ArenasExtend s s' ∧ ArenasExtend s' s ∧
+    (∀ err, r = .Err err → RepM s' k g ctr) := by
+  sorry
+
 /-- `Input::enter_root_view` simulates `KM.Step.enterRootView` / `enterRootViewRefused`. -/
 theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -177,7 +241,7 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
         UInt32.ofNat p.1.val = q.1 ∧ DenotesName s p.2 q.2)
     (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms = .ok (r, s')) :
     ∃ k',
-      ArenasExtend s s' ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s ∧
       Model.KM.Step blake3 k
         (.enterRootView (UInt32.ofNat modIdx.val) modStr
           (imports.val.map fun x => UInt32.ofNat x.val) axioms)
@@ -185,32 +249,95 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
       RepM s' k' g ctr := by
   sorry
 
-/-- View naming call `declaration_name` under `RepM`: may intern a fresh copy name in `s.env`
-while preserving `RepM`, `ArenasExtend`, and never relocating any `Model.fixedNames` entry. -/
+/-- View helper V5 (`Input.view_declaration_name` & `replay_declaration_name`): may intern a fresh
+`_leap_copy` name (using `minted_prefix` / `relocate_minted_prefix`) and update `views.minted` /
+`views.local` / `views.generation` without modifying `s.t` or `s.env.decls`. When `protect = true`
+(an import root's `declaration_name`), protected/fixed names are relocated into copies; committed
+and replayed native artifacts (`protect = false` + `check_relocation`) keep `Model.FixedNamesUnrelocated`.
+Does not require `transaction_ready()`, so it preserves either `RepM` or `RepMFailed`. -/
+theorem view_declaration_name_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {n ret : U32} {protect : Bool}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hcall : parse.views.Input.view_declaration_name s n protect = .ok (ret, s')) :
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
+  sorry
+
+/-- `Input::replay_declaration_name` (`view_declaration_name s n false`): used during artifact
+directory replay (`decls.read_directory`). -/
+theorem replay_declaration_name_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {n ret : U32}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hcall : parse.views.Input.replay_declaration_name s n = .ok (ret, s')) :
+    RepM s' k g ctr ∧ ArenasExtend s s' := by
+  sorry
+
+/-- View naming call `declaration_name` (`view_declaration_name s n s.root`): valid on both
+`RepM` and `RepMFailed` (no `transaction_ready()` guard), preserving `RepM`/`RepMFailed` and
+`ArenasExtend`. -/
 theorem declaration_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
     (hcall : parse.views.Input.declaration_name s n = .ok (ret, s')) :
-    RepM s' k g ctr ∧ ArenasExtend s s' := by
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
   sorry
 
-/-- View naming call `display_name` under `RepM`: may intern display prefix names while
-preserving `RepM` and `ArenasExtend`. -/
+/-- View naming call `display_name`: valid on both `RepM` and `RepMFailed`, may intern display
+prefix names while preserving `RepM`/`RepMFailed` and `ArenasExtend`. -/
 theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
     (hcall : parse.views.Input.display_name s n = .ok (ret, s')) :
-    RepM s' k g ctr ∧ ArenasExtend s s' := by
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
   sorry
 
-/-- Read-only view queries (`visible_constant`, `declared`, `repeated`, `view_generation`)
-do not mutate `s` and satisfy `RepViews`. -/
+/-- Read-only view queries (`visible_constant`, `declared`, `repeated`, `view_generation`):
+valid on both `RepM` and `RepMFailed`, do not mutate `s`, and reflect `RepPacked`/`RepViews`. -/
 theorem view_queries_repM_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) :
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr) :
     (∀ n ret, parse.views.Input.visible_constant s n = .ok ret →
       n.val < arenaLen s.env.names → ret.val < arenaLen s.env.names) ∧
     (∀ n b, parse.views.Input.declared s n = .ok b →
       ∃ vis, parse.views.Input.visible_constant s n = .ok vis ∧ (g.rows vis).isSome = b) := by
+  sorry
+
+/-- View helper V6a (`Input.check_quotient_member`): read-only verification that a quotient
+primitive of `kind` (`ctor`/`lift`/`ind`) has the same module owner as its `Quot` type and is the
+unique primitive of its kind for that `Quot` family (`Model.QuotUnique`). -/
+theorem check_quotient_member_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {quot display : U32} {kind : Str}
+    (hrep : RepM s k g ctr)
+    (hcall : parse.views.Input.check_quotient_member s quot kind display = .ok (.Ok ())) :
+    parse.views.Input.quotient_member s quot kind display = .ok none := by
+  sorry
+
+/-- View helper V6b (`Input.check_quotient_members`): read-only verification of `Model.QuotUnique`
+across all `Quot.mk`, `Quot.lift`, and `Quot.ind` buckets (called on `load_bootstrap_mapped`). -/
+theorem check_quotient_members_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrep : RepM s k g ctr)
+    (hcall : parse.views.Input.check_quotient_members s = .ok (.Ok ())) :
+    Model.QuotUnique k := by
+  sorry
+
+/-- View helper V7a (`Input.register_installed`): records newly installed declarations and
+generated recursors in `views.{owners, copies, copy_of, local}` while preserving `ArenasExtend`
+and `RepPacked`. -/
+theorem register_installed_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {names types : Slice U32}
+    (hp : RepPacked s rows)
+    (hcall : parse.views.Input.register_installed s names types = .ok s') :
+    ArenasExtend s s' ∧ RepPacked s' rows := by
+  sorry
+
+/-- View helper V7b (`Input.register_artifact_declaration`): registers one replayed artifact
+declaration `(name, display)` in `views` without mutating `s.t` or `s.env`. -/
+theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {nm disp : U32}
+    (hp : RepPacked s rows)
+    (hcall : parse.views.Input.register_artifact_declaration s nm disp = .ok s') :
+    s'.t = s.t ∧ s'.env = s.env ∧ RepPacked s' rows := by
   sorry
 
 /-! ### 4. Named simulation lemmas — A (Module artifacts: begin, rollback, W `commit_encodes`, R `import_realizes`) -/
@@ -550,26 +677,59 @@ theorem import_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   sorry
 
-/-! ### 5. Named simulation lemmas — F (`freeze` / `thaw`, `stateful-layer-m6.md` §5.2) -/
+/-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
 
-/-- `snapshot.thaw.freeze`: on `.Ok fr`, requires `k.Quiescent` and establishes `RepFrozen fr k`;
-on `.Err (_, s')`, returns the input with `RepM s' k g ctr` intact. -/
+/-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
+and lease absence before sealing; records visible native verdicts via `native::record` (rewinding
+`s.t` back to exact `arenaVals`); seals storage/tables/views and optionally calls `renew_pages`
+(pure decode-cache swap). Accepts either `RepM` or `RepMFailed` (a poisoned input is refused by
+`ensure_quiescent`, returning `s` unchanged). -/
+theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {budget : Usize}
+    {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+      (core.io.error.Error × parse.Input)}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hcall : snapshot.thaw.freeze_within s budget = .ok r) :
+    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k) ∧
+    (∀ err s', r = .Err (err, s') →
+      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s) := by
+  sorry
+
+/-- `snapshot.thaw.freeze`: delegates to `freeze_within` (`pages::LIMIT`). Accepts either `RepM`
+or `RepMFailed`: on `.Ok fr`, guarantees `k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k`;
+on `.Err (_, s')`, returns the input with `RepM`/`RepMFailed` and exact arenas intact. -/
 theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
       (core.io.error.Error × parse.Input)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
     (hcall : snapshot.thaw.freeze s = .ok r) :
-    (∀ fr, r = .Ok fr → k.Quiescent ∧ RepFrozen fr k) ∧
-    (∀ err s', r = .Err (err, s') → RepM s' k g ctr ∧ ArenasExtend s s' ∧ ArenasExtend s' s) := by
+    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k) ∧
+    (∀ err s', r = .Err (err, s') →
+      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s) := by
   sorry
 
 /-- `snapshot.thaw.thaw`: from `RepFrozen fr k` produces a fresh unpoisoned `parse.Input`
-satisfying `RepM s' k.thaw g' 0`. -/
+satisfying `RepM s' k.thaw g' 0` (sharing sealed bases/maps and copying `base_verdicts`). -/
 theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK}
     {threads : NonZeroUsize} {s' : parse.Input}
     (hfr : RepFrozen fr k)
     (hcall : snapshot.thaw.thaw fr threads = .ok s') :
     ∃ g', RepM s' k.thaw g' 0 := by
+  sorry
+
+/-- Bootstrap image helper F2 (`snapshot.thaw.from_image`): decodes a flat image into a fresh
+`parse.Input` whose packed arenas/maps satisfy `RepPacked`, `s'.transaction_failed = false`,
+`s'.transaction = none`, and `s'.jobs.val = []` (followed by `decode_bootstrap_registry` and
+`check_quotient_members` in `load_bootstrap_mapped`). -/
+theorem from_image_sim {img : alloc.sync.Arc flat.Image} {threads : NonZeroUsize}
+    {s' : parse.Input}
+    (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
+    ∃ rows, RepPacked s' rows ∧
+      s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
   sorry
 
 end Layered.Stateful
