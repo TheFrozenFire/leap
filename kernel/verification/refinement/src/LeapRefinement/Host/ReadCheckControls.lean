@@ -98,4 +98,25 @@ check_confined_term fun (k : PageRecordKind) (f : Option (OnceLockLevel.super.Va
 check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
   Body.bind (Body.read (.onceLockGetMut k) c) fun r => Body.read (.onceLockGetMutBack k) (r.2, r.1)
 
+-- A conditional's equation at a hypothesis built from a stand-in's equation (R1).
+fails_closed "at a hypothesis that is not the branch's"
+check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+  BodyImplementation.of_eq
+    (@if_pos (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) (Classical.propDecidable _)
+      (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) A) v) _ (ok ()) (ok ()))
+    (BodyImplementation.lift (ok ()))
+
+-- A write-back at a kind other than the read's (R2): the kinds are compared as written.
+fails_closed "writes back an onceLockGetMut reply read at"
+check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
+  Body.bind (Body.read (.onceLockGetMut k) c) fun r => Body.read (.onceLockGetMutBack (id k)) (r.2, r.1)
+
+/-- A constant in the rules' namespace that the rules module does not declare (R3). -/
+public def _root_.Leap.Host.Generated.Rule.outsider {T : Type} (x : alloc.vec.Vec T) :
+    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x) :=
+  BodyImplementation.lift _
+
+fails_closed "not in LeapRefinement.Host.Generated.Rules"
+check_host_tree fun {T : Type} (x : alloc.vec.Vec T) => Rule.outsider x
+
 end Leap.Host.ReadCheck.Controls

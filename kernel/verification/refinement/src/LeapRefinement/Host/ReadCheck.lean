@@ -41,6 +41,7 @@ namespace Leap.Host.ReadCheck
 def bodyNs : Name := `Leap.Host.Generated.Body
 def ruleNs : Name := `Leap.Host.Generated.Rule
 def recoversModules : Name := `LeapRefinement.Host.Generated.Recovers
+def rulesModule : Name := `LeapRefinement.Host.Generated.Rules
 
 /-- `e` without its leading binders, which stay loose, and without the type ascriptions (`@id T e`) a definitional
 change leaves: the walk reads heads only. -/
@@ -70,8 +71,13 @@ def isRecovery (c : Name) : MetaM Bool := do
 def checkEquation (ownEqn : Option Name) (h : Expr) : MetaM Unit := do
   let h := h.headBeta
   let some c := h.getAppFn.constName? | throwError "of_eq with a non-constant equation {h}"
-  if [``if_pos, ``if_neg, ``dif_pos, ``dif_neg, ``Leap.Host.Occurrence.eqRec_const,
-      ``Leap.Host.Occurrence.eqRec_const_apply].contains c || ownEqn == some c then
+  -- A conditional's equation takes the branch hypothesis itself: a proof built from anything else (a stand-in's
+  -- equation) could carry an equation between source terms into the rewrite.
+  for (cond, hyp) in [(``if_pos, `hc), (``if_neg, `hnc), (``dif_pos, `hc), (``dif_neg, `hnc)] do
+    if c == cond then
+      unless (← argNamed h hyp).isBVar do throwError "of_eq with {c} at a hypothesis that is not the branch's: {h}"
+      return
+  if [``Leap.Host.Occurrence.eqRec_const, ``Leap.Host.Occurrence.eqRec_const_apply].contains c || ownEqn == some c then
     return
   if c == ``Eq.symm && h.appArg!.headBeta.isAppOf ``Aeneas.Std.bind_ok then return
   throwError "of_eq with the equation {c}, which is not a conditional's, `bind_ok`'s or the source's unfolding"
@@ -82,7 +88,11 @@ mutual
 partial def walk (ownEqn : Option Name) (e : Expr) : MetaM Unit := do
   let e := (stripLams e.headBeta).headBeta
   let some c := e.getAppFn.constName? | throwError "expected a host combinator, got {e}"
-  if ruleNs.isPrefixOf c then return
+  if ruleNs.isPrefixOf c then
+    let env ← getEnv
+    let declared := (env.getModuleIdxFor? c).map (env.allImportedModuleNames[·.toNat]!) |>.getD env.mainModule
+    unless declared == rulesModule do throwError "the rule {c} is declared in {declared}, not in {rulesModule}"
+    return
   if [``BodyImplementation.lift, ``MBodyImpl.lift, ``MBodyImpl.call].contains c then
     let _ ← argNamed e (if c == ``MBodyImpl.call then `arg else `original)
     return
@@ -152,12 +162,12 @@ partial def checkFamily (e : Expr) : MetaM Unit := do
 def getMutSite : Name := `Leap.Host.Generated.Site.onceLockGetMut
 def backSite : Name := `Leap.Host.Generated.Site.onceLockGetMutBack
 
-/-- A read (`Body.read` or `MBody.read`) of a site whose constructor is `site`: its argument. -/
-def readOf? (site : Name) (e : Expr) : MetaM (Option Expr) := do
+/-- A read (`Body.read` or `MBody.read`) of a site whose constructor is `site`: the site's kind and its argument. -/
+def readOf? (site : Name) (e : Expr) : MetaM (Option (Expr × Expr)) := do
   unless e.isAppOf ``Body.read || e.isAppOf ``MBody.read do return none
-  let k ← argNamed e (if e.isAppOf ``Body.read then `k else `site)
-  unless k.headBeta.getAppFn.isConstOf site do return none
-  return some (← argNamed e `arg)
+  let k := (← argNamed e (if e.isAppOf ``Body.read then `k else `site)).headBeta
+  unless k.getAppFn.isConstOf site do return none
+  return some (k.appArg!, ← argNamed e `arg)
 
 /-- The reply `r` of `Prod.snd r` or `Prod.fst r`, at projection `i`. -/
 def projOf? (i : Nat) (e : Expr) : Option FVarId :=
@@ -170,31 +180,35 @@ def projOf? (i : Nat) (e : Expr) : Option FVarId :=
 /-- The back function an `onceLockGetMut` reply hands out is confined to `onceLockGetMutBack` reads: a reply `r`
 bound by a `bind` of that read occurs only as `r.1`, and as `r.2` only as the first component of the argument of an
 `onceLockGetMutBack` read. -/
-partial def confined (replies : Std.HashSet FVarId) (e : Expr) : MetaM Unit := do
-  let visitBinder (b : Expr) (mark : Bool) : MetaM Unit := do
+partial def confined (replies : Std.HashMap FVarId Expr) (e : Expr) : MetaM Unit := do
+  let visitBinder (b : Expr) (kind : Option Expr) : MetaM Unit := do
     let x ← mkFreshFVarId
-    confined (if mark then replies.insert x else replies) (b.instantiate1 (.fvar x))
+    confined (if let some k := kind then replies.insert x k else replies) (b.instantiate1 (.fvar x))
   match e with
   | .fvar f => if replies.contains f then throwError "the reply of an onceLockGetMut read escapes"
-  | .lam _ t b _ | .forallE _ t b _ => confined replies t; visitBinder b false
-  | .letE _ t v b _ => confined replies t; confined replies v; visitBinder b false
+  | .lam _ t b _ | .forallE _ t b _ => confined replies t; visitBinder b none
+  | .letE _ t v b _ => confined replies t; confined replies v; visitBinder b none
   | .mdata _ x => confined replies x
-  | .proj _ _ x => if (projOf? 0 e).any replies.contains then return else confined replies x
+  | .proj _ _ x => if (projOf? 0 e).any (replies.contains ·) then return else confined replies x
   | .app .. =>
-    if (projOf? 0 e).any replies.contains then return
-    if let some arg ← readOf? backSite e then
+    if (projOf? 0 e).any (replies.contains ·) then return
+    if let some (kind, arg) ← readOf? backSite e then
       let arg := arg.headBeta
-      unless arg.isAppOfArity ``Prod.mk 4 && (projOf? 1 arg.appFn!.appArg!).any replies.contains do
-        throwError "an onceLockGetMutBack read whose function is not an onceLockGetMut reply's: {arg}"
+      let some r := if arg.isAppOfArity ``Prod.mk 4 then projOf? 1 arg.appFn!.appArg! else none
+        | throwError "an onceLockGetMutBack read whose function is not an onceLockGetMut reply's: {arg}"
+      let some readKind := replies[r]?
+        | throwError "an onceLockGetMutBack read whose function is not an onceLockGetMut reply's: {arg}"
+      unless readKind == kind do
+        throwError "an onceLockGetMutBack read at {kind} writes back an onceLockGetMut reply read at {readKind}"
       return ← confined replies arg.appArg!
     if e.isAppOf ``Body.bind || e.isAppOf ``MBody.bind then
       let (first, next) ← if e.isAppOf ``Body.bind then pure (← argNamed e `first, ← argNamed e `next)
         else pure (← argNamed e `b, ← argNamed e `g)
-      if (← readOf? getMutSite first.headBeta).isSome then
+      if let some (kind, _) ← readOf? getMutSite first.headBeta then
         confined replies first
         let .lam _ t b _ := next.headBeta | throwError "an onceLockGetMut reply is not bound by a binder: {next}"
         confined replies t
-        return ← visitBinder b true
+        return ← visitBinder b (some kind)
     confined replies e.getAppFn
     for a in e.getAppArgs do confined replies a
   | _ => pure ()
