@@ -485,4 +485,56 @@ theorem exit_mentions_priv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn r
 
 end ExitMentionsDExpr
 
+/-! ### 7. Assembly: zero capability -/
+
+/-- The closed level of value `n`. -/
+def natLevel : Nat → Level 0
+  | 0 => .zero
+  | n + 1 => (natLevel n).succ
+
+theorem natLevel_eval (n : Nat) : (natLevel n).eval ![] = n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [natLevel, Level.eval_succ, ih]
+
+/-- The block's level can vanish exactly when its written result level can. -/
+theorem zero_capable_iff :
+    (∃ ls : Fin (blockSig P b syn bev).nlevels → Level 0,
+        (blockOf P b syn bev).level{ls}.eval ![] = 0) ↔
+      ∃ φ, syn.resultLevel.eval φ = 0 := by
+  have hden : ULevel.Denotes syn.universes syn.resultLevel (blockOf P b syn bev).level :=
+    bev.reads.1.2.1
+  have hnd := bev.universes_nodup
+  constructor
+  · rintro ⟨ls, hls⟩
+    let ν : Param syn.universes.length → Nat := fun i => (ls i).eval ![]
+    let φ : Name → Nat := fun n =>
+      match syn.universes.idxOf? n with
+      | some idx => if h : idx < syn.universes.length then ν ⟨idx, h⟩ else 0
+      | none => 0
+    have hφ : ∀ i : Param syn.universes.length, φ syn.universes[i] = ν i := by
+      intro i
+      have hidx : syn.universes.idxOf? syn.universes[i] = some i.val := by
+        rw [List.idxOf?_eq_some_iff]
+        refine ⟨i.isLt, rfl, fun j hj => ?_⟩
+        intro hEq
+        have hEq' : syn.universes[j] = syn.universes[i] := by simpa using hEq
+        exact Nat.ne_of_lt hj ((List.Nodup.getElem_inj_iff hnd).mp hEq')
+      simp only [φ, hidx, i.isLt, ↓reduceDIte]
+    refine ⟨φ, ?_⟩
+    rw [ulevel_denotes_eval hden ν φ hφ]
+    rw [Level.eval_inst] at hls
+    exact hls
+  · rintro ⟨φ, hφ⟩
+    refine ⟨fun i => natLevel (φ syn.universes[i]), ?_⟩
+    rw [Level.eval_inst]
+    have h := ulevel_denotes_eval hden (fun i => φ syn.universes[i]) φ (fun _ => rfl)
+    rw [hφ] at h
+    have hfun : (Level.eval ![] ∘ fun i : Param syn.universes.length => natLevel (φ syn.universes[i])) =
+        fun i => φ syn.universes[i] := by
+      funext i; simp [natLevel_eval]
+    change Level.eval (Level.eval ![] ∘ fun i : Param syn.universes.length => natLevel (φ syn.universes[i]))
+      (blockOf P b syn bev).level = 0
+    rw [hfun]; exact h.symm
+
 end Model
