@@ -53,8 +53,10 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
         let next = self.realizations_enabled.len();
         self.realizations_enabled.entry(c).or_insert(next);
-        let env_len = self.m.env().len();
-        self.realization_env_len.entry(c).or_insert(env_len);
+        if self.m.env().index_of(c).is_some() {
+            let env_len = self.m.env().len();
+            self.realization_env_len.entry(c).or_insert(env_len);
+        }
     }
 
     /// Whether `n` was declared after the active `realizeConst` owner's realization context was enabled, so it is

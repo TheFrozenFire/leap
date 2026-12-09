@@ -295,6 +295,14 @@ impl<C: Core> Elab<C> {
                 };
                 if result.is_some() { out = result; }
             }
+            // Each clique enables its realizations before the next clique in the block elaborates
+            // (`addPreDefinitions` runs cliques in order), so later cliques can realize constants
+            // (such as `congr_simp`) for earlier cliques.
+            for action in &group.realizations {
+                if let Enable(name) = *action {
+                    self.enable_realization_context(name);
+                }
+            }
             group.compile_end = self.compile_queue.len();
             groups.push(group);
         }
