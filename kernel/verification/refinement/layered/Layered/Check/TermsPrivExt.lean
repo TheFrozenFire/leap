@@ -255,24 +255,6 @@ partial def arenaChain (fuel : Nat) : TacticM Unit := withMainContext do
 /-- Chain the arena growth facts recorded in the context from `X` to `Y`. -/
 elab "arena_chain" : tactic => arenaChain 12
 
-open Lean Elab Tactic Meta in
-/-- Substitute each variable that a recorded `x = (a, b)` names the components of. -/
-partial def substPairs : TacticM Unit := withMainContext do
-  for ld in ← getLCtx do
-    if ld.isImplementationDetail then continue
-    let some (_, l, r) := (← instantiateMVars ld.type).eq? | continue
-    if l.isFVar && r.consumeMData.isAppOf ``Prod.mk then
-      liftMetaTactic1 fun g => return some (← subst g ld.fvarId)
-      substPairs
-      return
-
-/-- Substitute each variable that a recorded `x = (a, b)` names the components of. -/
-elab "subst_pairs" : tactic => substPairs
-
-/-- `unwind h using [ls]`, splitting each `if` by its condition. -/
-macro "wind_using " h:ident " [" ls:ident,* "]" : tactic =>
-  `(tactic| repeat' (first | ite_step $h:ident | unwind_step $h:ident $(ls.getElems)*))
-
 /-- Close `StorageGrowth s r` for each return `h : Result.ok x = Result.ok r` of an unwound call. -/
 macro "growth_close " h:ident : tactic => `(tactic| (
   subst_pairs
@@ -284,17 +266,6 @@ macro "term_growth_close " h:ident : tactic => `(tactic| (
   subst_pairs
   cases Result.ok_injective $h:ident
   refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> arena_chain))
-
-open Lean Elab Tactic Meta in
-/-- Record what `f` concludes from each recorded step `hv : … = Result.ok …` it applies to. -/
-elab "steps_with " f:term : tactic => withMainContext do
-  for ld in ← getLCtx do
-    if ld.isImplementationDetail then continue
-    let some (_, _, r) := (← instantiateMVars ld.type).eq? | continue
-    unless r.consumeMData.isAppOf ``Aeneas.Std.Result.ok do continue
-    let hv ← Term.exprToSyntax ld.toExpr
-    let saved ← saveState
-    try evalTactic (← `(tactic| have := $f $hv)) catch _ => saved.restore
 
 private theorem pack_and_push_loop_growth {mt : scope_backend.Meta} {index : U32}
     {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}

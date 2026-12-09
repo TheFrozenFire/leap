@@ -334,14 +334,73 @@ theorem levelInst_closed {A : verified_arena.Arena level_ast.Univ} (hw : LevelAr
     obtain ⟨r', hr', he⟩ := rawUnivDenotes_closed (qs := qs) (hqs := hqs) (σ := σ) hr hc
     exact ⟨r', hr', he.symm⟩⟩
 
+open Lean Elab Tactic Meta in
+/-- Substitute each variable that a recorded `x = (a, b)` names the components of. -/
+partial def substPairs : TacticM Unit := withMainContext do
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let some (_, l, r) := (← instantiateMVars ld.type).eq? | continue
+    if l.isFVar && r.consumeMData.isAppOf ``Prod.mk then
+      liftMetaTactic1 fun g => return some (← subst g ld.fvarId)
+      substPairs
+      return
+
+/-- Substitute each variable that a recorded `x = (a, b)` names the components of. -/
+elab "subst_pairs" : tactic => substPairs
+
+/-- `unwind h using [ls]`, splitting each `if` by its condition. -/
+macro "wind_using " h:ident " [" ls:ident,* "]" : tactic =>
+  `(tactic| repeat' (first | ite_step $h:ident | unwind_step $h:ident $(ls.getElems)*))
+
+open Lean Elab Tactic Meta in
+/-- Record what `f` concludes from each recorded step `hv : … = Result.ok …` it applies to. -/
+elab "steps_with " f:term : tactic => withMainContext do
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let some (_, _, r) := (← instantiateMVars ld.type).eq? | continue
+    unless r.consumeMData.isAppOf ``Aeneas.Std.Result.ok do continue
+    let hv ← Term.exprToSyntax ld.toExpr
+    let saved ← saveState
+    try evalTactic (← `(tactic| have := $f $hv)) catch _ => saved.restore
+
 theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
     (hb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
-  sorry
+  rcases Nat.eq_zero_or_pos (arenaLen a) with h0 | hpos
+  · omega
+  · obtain ⟨x, hxc⟩ : ∃ x, arenaCell a (arenaLen a - 1) = some x := by
+      rw [arenaCell_eq_append ha]
+      refine ⟨_, List.getElem?_eq_getElem ?_⟩
+      have := hpos
+      unfold arenaLen at this ⊢
+      simp only [List.length_append, ← ha.baseLen]
+      omega
+    have := arenaCell_some_lt hb (hx _ _ hxc)
+    omega
 
 /-- The term store invariant transfers to an extended level arena. -/
 theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
-    (h : StoreOK L s) (hx : ArenaExtends L L') (hw : InMemoryArenaWF L') : StoreOK L' s := by
-  sorry
+    (h : StoreOK L s) (hx : ArenaExtends L L') (hw : InMemoryArenaWF L') : StoreOK L' s where
+  terms :=
+    { levelsWF := hw
+      store := h.terms.store
+      decodes := h.terms.decodes
+      cells := fun e p raw hp hr =>
+        { h.terms.cells e p raw hp hr with
+          poly := fun hf => RawTerm.LevelsOK.mono (fun _ hl => hl.mono hx) raw
+            ((h.terms.cells e p raw hp hr).poly hf) }
+      levelsIn := fun e n hn => by
+        have hle := arenaLen_le_of_extends h.terms.levelsWF hw hx
+        have := h.terms.levelsIn e n hn
+        cases n <;> simp only [NodeLevelsOK] at this ⊢
+        · omega
+        · exact fun l hl => by have := this l hl; omega
+      tailBase := h.terms.tailBase
+      freeBounds := h.terms.freeBounds }
+  freeNames := h.freeNames
+  abstracts := h.abstracts
+  substs := h.substs
+  blocks := h.blocks
+  values := h.values
 
 /-! ### `subst_levels` -/
 
@@ -478,8 +537,8 @@ def InstGrow (t t' : term.Terms) : Prop :=
     t'.instantiated = t.instantiated ∧ t'.instance_params = t.instance_params ∧
     t'.instance_levels = t.instance_levels
 
-theorem InstGrow.refl (t : term.Terms) : InstGrow t t := by
-  sorry
+theorem InstGrow.refl (t : term.Terms) : InstGrow t t :=
+  ⟨TermArenasExtend.refl _, ArenaExtends.refl _, rfl, rfl, rfl⟩
 
 theorem InstGrow.trans {a b c : term.Terms} (h1 : InstGrow a b) (h2 : InstGrow b c) : InstGrow a c :=
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
@@ -487,8 +546,10 @@ theorem InstGrow.trans {a b c : term.Terms} (h1 : InstGrow a b) (h2 : InstGrow b
 
 theorem CacheInst.mono {t t' : term.Terms} {ps us : List U32} {vals : List Lvl} {c : InstMap}
     (h : CacheInst t ps us vals c) (hn : TermArenasExtend t.scope t'.scope)
-    (hl : ArenaExtends t.u.levels t'.u.levels) : CacheInst t' ps us vals c := by
-  sorry
+    (hl : ArenaExtends t.u.levels t'.u.levels) : CacheInst t' ps us vals c := fun e r hlk => by
+  obtain ⟨raw, raw', h1, h2, h3⟩ := h e r hlk
+  exact ⟨raw, raw', h1.mono hn.cells, h2.mono hn.cells,
+    h3.mono (fun _ _ hs => hs.mono (fun i x hx => hl i x hx))⟩
 
 private theorem inst_get {cache : InstMap} {e : U32} {o : Option U32}
     (h : std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
@@ -792,7 +853,24 @@ theorem instantiate_levels_identity {t t' : term.Terms} {e r : U32} {ps us : Sli
     (hw : LevelArenaWF t.u.levels)
     (hc : List.Forall₂ (fun l p => arenaCell t.u.levels l.val = some (.Param p)) us.val ps.val)
     (h : term.Terms.instantiate_levels t e ps us = Result.ok (r, t')) : r = e ∧ t' = t := by
-  sorry
+  unfold term.Terms.instantiate_levels at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.is_empty at hb
+  cases Result.ok_injective hb
+  split at h
+  · cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨s, _, h⟩ := bind_eq_ok h
+    obtain ⟨m, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      have hb1t := identity_cells hw.mem hb1 hc
+      subst hb1t
+      simp only [↓reduceIte] at h
+      cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+    · cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
 
 theorem params_of_identity {levels : Nat → Option level_ast.Univ} {ps us : List U32}
     {vals : List Lvl} (hlen : ps.length = us.length)
@@ -839,6 +917,22 @@ private theorem cache_empty (t : term.Terms) (ps us : List U32) (vals : List Lvl
   rw [h] at hl
   simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
+/-- A cell `Storage::polymorphic_at` reads as not polymorphic mentions only closed levels. -/
+theorem polymorphic_at_closed {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (hok : TermStoreOK L s) {e : U32} {b : Bool}
+    (h : scope_backend.Storage.polymorphic_at s e = Result.ok b) (hb : ¬ b = true) {raw : RawTerm}
+    (hr : RawTermDenotes (termCell s) e raw) : raw.LevelsOK (LevelClosedA (arenaCell L)) := by
+  unfold scope_backend.Storage.polymorphic_at at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hcell : arenaCell s.packed e.val = some p := by
+    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    rwa [cast_usize_val] at this
+  rw [polymorphic_eq] at h
+  have hpb := Result.ok_injective h
+  subst hpb
+  exact (hok.cells e p raw hcell hr).poly (by by_contra hne; exact hb (bne_iff_ne.mpr hne))
+
 /-- `Terms::instantiate_levels` (`term.rs:324-390`): substitutes the parameters `ps` by the levels
 `us` in every level of `e`, keeping the term store invariant and the instantiation memo. Each level
 handle is replaced by a handle of the substituted level, semantically and as a reading over parameter
@@ -852,7 +946,135 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
       ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
         RawTermDenotes (termCell t'.scope) r raw' ∧
         RawLvlMap (LevelMapped (arenaCell t'.u.levels) ps.val us.val vals) raw raw' := by
-  sorry
+  have hid_refl : ∀ (hid : ∀ φ, substOf ps.val vals φ = φ)
+      (hcell : ∀ i : Fin ps.val.length, ∃ hi : i.val < us.val.length,
+        arenaCell t.u.levels (us.val[i.val]'hi).val = some (.Param ps.val[i])),
+      TermArenasExtend t.scope t.scope ∧ ArenaExtends t.u.levels t.u.levels ∧
+      StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
+      ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+        RawTermDenotes (termCell t.scope) e raw' ∧
+        RawLvlMap (LevelMapped (arenaCell t.u.levels) ps.val us.val vals) raw raw' := fun hid hcell =>
+    ⟨TermArenasExtend.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
+      ⟨raw, hraw, RawLvlMap.refl_of (fun l hl => ⟨levelSubst_id hid hl.1.choose_spec,
+          levelInst_refl hw hl.2 (forall2_lvlEval_lt hw.mem hvals) hcell⟩) raw
+        (RawTerm.LevelsOK.and raw (raw_levels_eval hok hw hraw)
+          (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw))⟩⟩
+  unfold term.Terms.instantiate_levels at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.is_empty at hb
+  cases Result.ok_injective hb
+  split at h
+  · rename_i hemp
+    cases Result.ok_injective h
+    have hnil : ps.val = [] := by simpa [Slice.length] using hemp
+    exact hid_refl (fun φ => by rw [hnil]; exact substOf_nil vals φ)
+      (fun i => absurd (lt_of_lt_of_eq i.isLt (congrArg List.length hnil)) (by simp))
+  · obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    cases Result.ok_injective hs
+    obtain ⟨m, hm, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      split at h
+      · rename_i hb1t
+        cases Result.ok_injective h
+        obtain ⟨hlen, hcell⟩ := identity_ok hw.mem (hb1t ▸ hb1)
+        exact hid_refl (substOf_params (params_of_identity hlen hcell hvals))
+          (fun i => ⟨by rw [← hlen]; exact i.isLt, hcell i.val _ i.isLt⟩)
+      · obtain ⟨⟨cache, hm0⟩, htake, h⟩ := bind_eq_ok h
+        unfold core.mem.take at htake
+        obtain ⟨hm1, hdef, htake⟩ := bind_eq_ok htake
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
+        obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+        -- The fresh-cache branch, shared by both "instance changed" cases.
+        have fresh : ∀ (c1 : InstMap) (v1 v3 : alloc.vec.Vec U32) (out : U32 × term.Terms × InstMap),
+            c1.contents = KernelModel.FiniteMap.empty → v1.val = ps.val → v3.val = us.val →
+            term.Terms.instantiate_levels.go
+              { t with instantiated := hm1, instance_params := v1, instance_levels := v3 } e ps us c1
+              = Result.ok out →
+            TermArenasExtend t.scope { out.2.1 with instantiated := out.2.2 }.scope ∧
+            ArenaExtends t.u.levels { out.2.1 with instantiated := out.2.2 }.u.levels ∧
+            StoreOK { out.2.1 with instantiated := out.2.2 }.u.levels
+              { out.2.1 with instantiated := out.2.2 }.scope ∧
+            LevelArenaWF { out.2.1 with instantiated := out.2.2 }.u.levels ∧
+            InstOK { out.2.1 with instantiated := out.2.2 } ∧
+            ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+              RawTermDenotes (termCell { out.2.1 with instantiated := out.2.2 }.scope) out.1 raw' ∧
+              RawLvlMap (LevelMapped (arenaCell { out.2.1 with instantiated := out.2.2 }.u.levels)
+                ps.val us.val vals) raw raw' := by
+          intro c1 v1 v3 out hc1 hv1 hv3 hgo
+          obtain ⟨hg, hok', hw', hc', hr'⟩ := inst_go_ok ps us vals _ e c1 out hgo hok hw hvals
+            (cache_empty _ _ _ _ hc1)
+          have hlev : out.2.1.instance_levels.val = us.val := by rw [hg.2.2.2.2]; exact hv3
+          have hpar : out.2.1.instance_params.val = ps.val := by rw [hg.2.2.2.1]; exact hv1
+          refine ⟨hg.1, hg.2.1, hok', hw', ⟨vals, ?_, ?_⟩, hr'⟩
+          · change List.Forall₂ _ out.2.1.instance_levels.val vals
+            rw [hlev]
+            exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
+          · change CacheInst out.2.1 out.2.1.instance_params.val out.2.1.instance_levels.val vals out.2.2
+            rw [hpar, hlev]
+            exact hc'
+        split at h
+        · rename_i hb2t
+          obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+          obtain ⟨v, hv, h⟩ := bind_eq_ok h
+          obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+          obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
+          obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
+          obtain ⟨⟨res, self1, cache2⟩, hgo, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          unfold std.collections.hash.map.HashMap.clear at hc1
+          unfold alloc.vec.Vec.clear at hv hv2
+          cases Result.ok_injective hc1; cases Result.ok_injective hv; cases Result.ok_injective hv2
+          exact fresh _ v1 v3 _ (by rfl) (by rw [extend_val hv1]; rfl) (by rw [extend_val hv3]; rfl) hgo
+        · rename_i hb2f
+          obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+            obtain ⟨v, hv, h⟩ := bind_eq_ok h
+            obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+            obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
+            obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
+            obtain ⟨⟨res, self1, cache2⟩, hgo, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            unfold std.collections.hash.map.HashMap.clear at hc1
+            unfold alloc.vec.Vec.clear at hv hv2
+            cases Result.ok_injective hc1; cases Result.ok_injective hv; cases Result.ok_injective hv2
+            exact fresh _ v1 v3 _ (by rfl) (by rw [extend_val hv1]; rfl) (by rw [extend_val hv3]; rfl) hgo
+          · rename_i hb3f
+            obtain ⟨⟨res, self1, cache1⟩, hgo, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            have hpar : t.instance_params.val = ps.val := by
+              have := (vec_ne_u32 hb2).not.mp hb2f; simpa using this
+            have hlev : t.instance_levels.val = us.val := by
+              have := (vec_ne_u32 hb3).not.mp hb3f; simpa using this
+            have hc0 : CacheInst { t with instantiated := hm1 } ps.val us.val vals t.instantiated := by
+              obtain ⟨vals0, hv0, this⟩ := hinst
+              have heq : vals0 = vals := forall2_lvl_functional (by rw [hlev] at hv0; exact hv0) hvals
+              subst heq
+              rw [hpar, hlev] at this
+              exact this
+            obtain ⟨hg, hok', hw', hc', hr'⟩ :=
+              inst_go_ok ps us vals _ e t.instantiated _ hgo hok hw hvals hc0
+            refine ⟨hg.1, hg.2.1, hok', hw', ⟨vals, ?_, ?_⟩, hr'⟩
+            · change List.Forall₂ _ self1.instance_levels.val vals
+              rw [hg.2.2.2.2]
+              change List.Forall₂ _ t.instance_levels.val vals
+              rw [hlev]
+              exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
+            · change CacheInst self1 self1.instance_params.val self1.instance_levels.val vals cache1
+              rw [hg.2.2.2.1, hg.2.2.2.2]
+              change CacheInst self1 t.instance_params.val t.instance_levels.val vals cache1
+              rw [hpar, hlev]
+              exact hc'
+    · rename_i hp
+      cases Result.ok_injective h
+      exact ⟨TermArenasExtend.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
+        ⟨raw, hraw, RawLvlMap.refl_of (fun l hl => ⟨levelSubst_closed hl.1,
+            levelInst_closed hw hl.2 (forall2_lvlEval_lt hw.mem hvals) hl.1⟩) raw
+          (RawTerm.LevelsOK.and raw (polymorphic_at_closed hok.terms hm hp hraw)
+            (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw))⟩⟩
+
 
 /-! ### Scope-only term operations keep the instantiation memo -/
 
@@ -877,15 +1099,26 @@ theorem InstOK.scope_grow {t t' : term.Terms} (h : InstOK t) (hs : ScopeOnly t t
 /-- Adding levels keeps the instantiation memo. -/
 theorem InstOK.level_grow {t : term.Terms} {u : term.Universes} (h : InstOK t)
     (hx : ArenaExtends t.u.levels u.levels) : InstOK { t with u := u } := by
-  sorry
+  obtain ⟨vals, hv, hc⟩ := h
+  exact ⟨vals, hv.imp (fun _ _ h => h.mono (fun i x hc => hx i x hc)), hc.mono (TermArenasExtend.refl _) hx⟩
 
 theorem terms_node_scope {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
     (h : term.Terms.node t n = Result.ok (i, t')) : ScopeOnly t t' := terms_node_shape h
 
+private theorem terms_node_scope' {t : term.Terms} {n : expr_ast.Node} {r : U32 × term.Terms}
+    (h : term.Terms.node t n = Result.ok r) : ScopeOnly t r.2 := terms_node_shape (i := r.1) h
+
 theorem abstract_range_go_scope (p : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
       term.Terms.abstract_range.go t e p depth cache = Result.ok out → ScopeOnly t out.2.1 := by
-  sorry
+  partial_induct term.Terms.abstract_range.go
+  intro go ih t e depth cache out h
+  wind_using h [terms_node_scope']
+  all_goals steps_with (ih _ _ _ _ _)
+  all_goals
+    subst_pairs
+    cases Result.ok_injective h
+    repeat (first | exact ScopeOnly.refl _ | refine ScopeOnly.trans ?_ ‹ScopeOnly _ _›)
 
 theorem abstract_range_scope {t t' : term.Terms} {e lo hi r : U32}
     (h : term.Terms.abstract_range t e lo hi = Result.ok (r, t')) : ScopeOnly t t' := by
@@ -897,7 +1130,17 @@ theorem abstract_range_scope {t t' : term.Terms} {e lo hi r : U32}
 
 theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
     (h : term.Terms.abstract_free t e var depth = Result.ok (r, t')) : ScopeOnly t t' := by
-  sorry
+  unfold term.Terms.abstract_free at h
+  obtain ⟨s, _, h⟩ := bind_eq_ok h
+  obtain ⟨m, _, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; exact ScopeOnly.refl t
+  · unfold term.scope_adapter.close at h
+    obtain ⟨⟨target, t1⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, s⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨i, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (terms_node_scope hnode).trans rfl
 
 theorem apps_loop_scope :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
