@@ -23,9 +23,6 @@ namespace Layered.Session
 
 variable {inp : parse.Input} {t' : term.Terms}
 
-theorem TermsPrefix.trans {a b c : term.Terms} (h1 : TermsPrefix a b) (h2 : TermsPrefix b c) : TermsPrefix a c :=
-  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
-
 /-- A chain of prefixes ending at `a` still is one when its last element grows. -/
 theorem chain_grow {l : List term.Terms} {a b : term.Terms} (h : (l ++ [a]).Pairwise TermsPrefix)
     (hab : TermsPrefix a b) : (l ++ [b]).Pairwise TermsPrefix := by

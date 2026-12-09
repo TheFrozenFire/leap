@@ -1,4 +1,5 @@
 import Layered.Session.Views
+import Layered.Check.InputPrefix
 import Layered.Check.StorePool
 import Layered.Check.EntryPhysCore
 import Layered.Check.VerdictProvenance
@@ -134,10 +135,6 @@ structure SavedFrame where
   e0 : env.Environment
   rowsC : U32 → Option env.Decl
 
-def TermsPrefix (a b : term.Terms) : Prop :=
-  arenaVals a.scope.nodes <+: arenaVals b.scope.nodes ∧ arenaVals a.scope.«meta» <+: arenaVals b.scope.«meta» ∧
-    arenaVals a.u.levels <+: arenaVals b.u.levels
-
 /-- A saved frame, `below` frames older than it. -/
 structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFrame) : Prop where
   event : ∃ spre spost sobs,
@@ -182,9 +179,6 @@ structure JobSlot where
   idx : Nat
   q : SubmittedRecord
   job : parse.Job
-
-/-- `text` is an entry of the extracted `synthetic.SPELLINGS`. -/
-def SpellingText (text : Str) : Prop := ∃ i : Nat, synthetic.SPELLINGS.val[i]? = some text
 
 structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) (rows : U32 → Option env.Decl)
     (s : JobSlot) : Prop where
@@ -296,15 +290,6 @@ structure ReachData where
 
 def jobRecords (Q : List SubmittedRecord) : List (Nat × SubmittedRecord) :=
   (Q.zipIdx.filter fun (q, _) => q.isJob).map fun (q, i) => (i, q)
-
-/-- The cached context, when no refresh is due, resolves the kernel spellings as the input does now (`Input::context`, `parse/views.rs:804-818`). -/
-def CachedContextOK (inp : parse.Input) : Prop :=
-  KnownResolutions inp.env inp.context inp.context.known ∧
-  inp.context.live = false ∧ inp.context.generation.val ≤ inp.generations.val ∧
-  (inp.context_reset = false →
-   inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
-   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = Result.ok o →
-     synthetic.resolve inp.env inp.context text = Result.ok o)
 
 structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
   cut : CutReach ij.H ij.Q inp

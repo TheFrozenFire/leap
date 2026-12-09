@@ -56,7 +56,7 @@ abbrev InstMap := std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHas
 /-- Each memo entry substitutes the levels of its key's term. -/
 def CacheInst (t : term.Terms) (ps us : List U32) (vals : List Lvl) (cache : InstMap) : Prop :=
   ∀ e r, cache.contents.lookup e = some r → ∃ raw raw',
-    RawTermDenotes (arenaCell t.scope.nodes) e raw ∧ RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
+    RawTermDenotes (termCell t.scope) e raw ∧ RawTermDenotes (termCell t.scope) r raw' ∧
     RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw'
 
 /-- The terms' instantiation memo substitutes the levels of its keys for the recorded instance. -/

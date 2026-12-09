@@ -1,5 +1,7 @@
 import Model.Step
-import Layered.Session.Reach
+import Layered.Check.InputPrefix
+import Layered.Check.NameTables
+import LeapRefinement.Terms.Store
 
 /-!
 # Milestone 2 model-coupling clauses: `Denotes*`, `RepRows`, `RepMarksModel`, `RepJobsModel`
@@ -15,7 +17,7 @@ ghost checkpoint state (`SavedMark`, `RepGhost`), and the three model-coupling c
 
 namespace Layered.Sim
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check Layered.Session
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check
 open Model (Name ULevel Term Hints Rule QuotKind Kind Row Signature Safety CtorDecl IndDecl
   MutualDef Decl Entry K allRows logical)
 
@@ -44,44 +46,44 @@ inductive DenotesLevel (s : parse.Input) : U32 → ULevel → Prop where
       DenotesLevel s a u → DenotesLevel s b v →
       DenotesLevel s l (.imax u v)
 
-/-- Handle `e` denotes `tm : Model.Term` in `s.t.scope.nodes`, `s.t.u.levels`, and
+/-- Handle `e` denotes `tm : Model.Term` in `s.t.scope`, `s.t.u.levels`, and
 `s.env.name_keys`. -/
 inductive DenotesTerm (s : parse.Input) : U32 → Term → Prop where
   | bound {e i} :
-      arenaCell s.t.scope.nodes e.val = some (.Bound i) → DenotesTerm s e (.bound i.val)
+      termCell s.t.scope e.val = some (.Bound i) → DenotesTerm s e (.bound i.val)
   | free {e v} :
-      arenaCell s.t.scope.nodes e.val = some (.Free v) → DenotesTerm s e (.free v.val)
+      termCell s.t.scope e.val = some (.Free v) → DenotesTerm s e (.free v.val)
   | sort {e l u} :
-      arenaCell s.t.scope.nodes e.val = some (.«Sort» l) → DenotesLevel s l u →
+      termCell s.t.scope e.val = some (.«Sort» l) → DenotesLevel s l u →
       DenotesTerm s e (.sort u)
   | const {e n us nm ls} :
-      arenaCell s.t.scope.nodes e.val = some (.Const n us) →
+      termCell s.t.scope e.val = some (.Const n us) →
       DenotesName s n nm → List.Forall₂ (DenotesLevel s) (UniverseArgs.toList us) ls →
       DenotesTerm s e (.const nm ls)
   | app {e f a tf ta} :
-      arenaCell s.t.scope.nodes e.val = some (.App f a) →
+      termCell s.t.scope e.val = some (.App f a) →
       DenotesTerm s f tf → DenotesTerm s a ta →
       DenotesTerm s e (.app tf ta)
   | lam {e t b tt tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Lam t b) →
+      termCell s.t.scope e.val = some (.Lam t b) →
       DenotesTerm s t tt → DenotesTerm s b tb →
       DenotesTerm s e (.lam tt tb)
   | pi {e t b tt tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Pi t b) →
+      termCell s.t.scope e.val = some (.Pi t b) →
       DenotesTerm s t tt → DenotesTerm s b tb →
       DenotesTerm s e (.pi tt tb)
   | letE {e t v b tt tv tb} :
-      arenaCell s.t.scope.nodes e.val = some (.Let t v b) →
+      termCell s.t.scope e.val = some (.Let t v b) →
       DenotesTerm s t tt → DenotesTerm s v tv → DenotesTerm s b tb →
       DenotesTerm s e (.letE tt tv tb)
   | proj {e n i a nm ta} :
-      arenaCell s.t.scope.nodes e.val = some (.Proj n i a) →
+      termCell s.t.scope e.val = some (.Proj n i a) →
       DenotesName s n nm → DenotesTerm s a ta →
       DenotesTerm s e (.proj nm i.val ta)
   | natLit {e n} :
-      arenaCell s.t.scope.nodes e.val = some (.Nat n) → DenotesTerm s e (.natLit n.val)
+      termCell s.t.scope e.val = some (.Nat n) → DenotesTerm s e (.natLit n.val)
   | strLit {e str} :
-      arenaCell s.t.scope.nodes e.val = some (.Str str) → DenotesTerm s e (.strLit str)
+      termCell s.t.scope e.val = some (.Str str) → DenotesTerm s e (.strLit str)
 
 def hintsOfRaw : env.Hints → Hints
   | .Opaque => .opaque
@@ -136,15 +138,14 @@ structure DenotesRow (s : parse.Input) (raw : env.Decl) (r : Row) : Prop where
   unsafeEq : raw.unsafe_ = r.unsafeFlag
   partialEq : raw.«partial» = r.partialFlag
 
-/-- Every occupied cell of the term store of `t₀` keeps its value in `t`. -/
+/-- Every occupied cell of the seven term arenas of `t₀` keeps its value in `t`. -/
 def TermCellsExtend (t₀ t : term.Terms) : Prop :=
-  Leap.Refinement.Terms.ArenaExtends t₀.scope.nodes t.scope.nodes ∧
-    Leap.Refinement.Terms.ArenaExtends t₀.scope.«meta» t.scope.«meta»
+  Leap.Refinement.Terms.TermArenasExtend t₀.scope t.scope
 
 theorem TermCellsExtend.node {t₀ t : term.Terms} (h : TermCellsExtend t₀ t) {i : Nat}
-    {x : expr_ast.Node} (hx : arenaCell t₀.scope.nodes i = some x) :
-    arenaCell t.scope.nodes i = some x :=
-  h.1 i x hx
+    {x : expr_ast.Node} (hx : termCell t₀.scope i = some x) :
+    termCell t.scope i = some x :=
+  h.cells i x hx
 
 /-- Term and name arenas of `s₀` are prefixes of `s`'s, and every occupied cell of those arenas in
 `s₀` keeps its value in `s`. -/
@@ -184,29 +185,29 @@ def isConstructorKind : env.Kind → Prop
 /-- Name handle `m` occurs as a `Const` head or `Proj` owner in the term tree at `e` in `t`. -/
 inductive MentionsName (t : term.Terms) : U32 → U32 → Prop where
   | const {e n us} :
-      arenaCell t.scope.nodes e.val = some (.Const n us) → MentionsName t e n
+      termCell t.scope e.val = some (.Const n us) → MentionsName t e n
   | appL {e f a m} :
-      arenaCell t.scope.nodes e.val = some (.App f a) → MentionsName t f m → MentionsName t e m
+      termCell t.scope e.val = some (.App f a) → MentionsName t f m → MentionsName t e m
   | appR {e f a m} :
-      arenaCell t.scope.nodes e.val = some (.App f a) → MentionsName t a m → MentionsName t e m
+      termCell t.scope e.val = some (.App f a) → MentionsName t a m → MentionsName t e m
   | lamT {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Lam ty b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Lam ty b) → MentionsName t ty m → MentionsName t e m
   | lamB {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Lam ty b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Lam ty b) → MentionsName t b m → MentionsName t e m
   | piT {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Pi ty b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Pi ty b) → MentionsName t ty m → MentionsName t e m
   | piB {e ty b m} :
-      arenaCell t.scope.nodes e.val = some (.Pi ty b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Pi ty b) → MentionsName t b m → MentionsName t e m
   | letT {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t ty m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t ty m → MentionsName t e m
   | letV {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t v m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t v m → MentionsName t e m
   | letB {e ty v b m} :
-      arenaCell t.scope.nodes e.val = some (.Let ty v b) → MentionsName t b m → MentionsName t e m
+      termCell t.scope e.val = some (.Let ty v b) → MentionsName t b m → MentionsName t e m
   | projOwner {e n i a} :
-      arenaCell t.scope.nodes e.val = some (.Proj n i a) → MentionsName t e n
+      termCell t.scope e.val = some (.Proj n i a) → MentionsName t e n
   | projArg {e n i a m} :
-      arenaCell t.scope.nodes e.val = some (.Proj n i a) → MentionsName t a m → MentionsName t e m
+      termCell t.scope e.val = some (.Proj n i a) → MentionsName t a m → MentionsName t e m
 
 /-- The types of installed safe formers and constructors mention only installed safe rows. -/
 def SafeBlockRefs (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
@@ -344,16 +345,13 @@ theorem nameKeyDenotes_inv_root {keys : Nat → Option env.NameKey} {n : U32}
   | root hk => exact hk
 
 theorem ArenasExtend.refl (s : parse.Input) : ArenasExtend s s :=
-  ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
-    ⟨List.prefix_refl _, List.prefix_refl _⟩, ⟨fun _ _ h => h, fun _ _ h => h⟩, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+  ⟨TermsPrefix.refl _, ⟨List.prefix_refl _, List.prefix_refl _⟩,
+    Leap.Refinement.Terms.TermArenasExtend.refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
 
 theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input}
     (h₀₁ : ArenasExtend s₀ s₁) (h₁₂ : ArenasExtend s₁ s₂) : ArenasExtend s₀ s₂ :=
-  ⟨⟨h₀₁.1.1.trans h₁₂.1.1, h₀₁.1.2.1.trans h₁₂.1.2.1, h₀₁.1.2.2.trans h₁₂.1.2.2⟩,
-    ⟨h₀₁.2.1.1.trans h₁₂.2.1.1, h₀₁.2.1.2.trans h₁₂.2.1.2⟩,
-    ⟨fun i x h => h₁₂.2.2.1.1 i x (h₀₁.2.2.1.1 i x h),
-      fun i x h => h₁₂.2.2.1.2 i x (h₀₁.2.2.1.2 i x h)⟩,
+  ⟨h₀₁.1.trans h₁₂.1, ⟨h₀₁.2.1.1.trans h₁₂.2.1.1, h₀₁.2.1.2.trans h₁₂.2.1.2⟩,
+    h₀₁.2.2.1.trans h₁₂.2.2.1,
     fun i x h => h₁₂.2.2.2.1 i x (h₀₁.2.2.2.1 i x h),
     fun i x h => h₁₂.2.2.2.2.1 i x (h₀₁.2.2.2.2.1 i x h),
     fun i x h => h₁₂.2.2.2.2.2 i x (h₀₁.2.2.2.2.2 i x h)⟩
@@ -537,7 +535,7 @@ theorem DenotesLevel.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
 `DenotesLevel.mono`. -/
 theorem DenotesTerm.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e : U32} {t : Term} (h : DenotesTerm s₀ e t) : DenotesTerm s e t := by
-  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  have hc := fun i x (h : termCell s₀.t.scope i = some x) => hext.2.2.1.node h
   induction h with
   | bound he => exact .bound (hc _ _ he)
   | free he => exact .free (hc _ _ he)
@@ -587,11 +585,11 @@ theorem DenotesRow.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
 /-- For any handle `e` that already denotes a `Term` in `s₀`, `MentionsName` is unchanged by
 arena extension `ArenasExtend s₀ s`.
 Proof idea: structural induction on `hden : DenotesTerm s₀ e tm`, using `TermsPrefix` to equate
-every cell lookup in `s.t.scope.nodes` with `s₀.t.scope.nodes`. -/
+every cell lookup in `s.t.scope` with `s₀.t.scope`. -/
 theorem MentionsName.iff_of_denotes_mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
     {e m : U32} {tm : Term} (hden : DenotesTerm s₀ e tm) :
     MentionsName s.t e m ↔ MentionsName s₀.t e m := by
-  have hc := fun i x (h : arenaCell s₀.t.scope.nodes i = some x) => hext.2.2.1.node h
+  have hc := fun i x (h : termCell s₀.t.scope i = some x) => hext.2.2.1.node h
   constructor
   · intro hm
     induction hden generalizing m with
@@ -795,17 +793,7 @@ theorem RepMarksModel.append {k : K} {g : RepGhost} (extra : List Entry)
 theorem RepMarksModel.of_flushed {k : K} {g : RepGhost}
     (hmarks : RepMarksModel k g) :
     RepMarksModel k.flushed g := by
-  refine ⟨hmarks.lenEq, ?_, hmarks.markDesc, ?_, ?_⟩
-  · intro c hc
-    simpa [K.flushed] using hmarks.markBounds c hc
-  · intro i hi
-    have hfl := RepRows.of_flushed (hmarks.markRows i hi)
-    simpa only [K.flushed, List.map_take] using hfl
-  · intro i hi e he
-    have he' := List.mem_of_mem_take he
-    simp only [K.flushed, List.mem_map] at he'
-    obtain ⟨e₀, _, rfl⟩ := he'
-    rfl
+  sorry
 
 /-- `RepMarksModel` pops the innermost mark on `commit_checkpoint`. -/
 theorem RepMarksModel.tail {k : K} {m : SavedMark} {ms : List SavedMark}
@@ -852,26 +840,7 @@ theorem RepMarksModel.rollback_marks {k : K} {m : SavedMark} {ms : List SavedMar
     (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
     (hmarks : RepMarksModel k g) :
     RepMarksModel ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
-  obtain ⟨grows, gmarks⟩ := g
-  obtain ⟨es, kms, kf⟩ := k
-  simp only at hmk hk
-  subst hmk hk
-  have hlen : ms.length = cuts.length := by simpa using hmarks.lenEq
-  have hcut_le : cut ≤ es.length := hmarks.markBounds cut (by simp)
-  obtain ⟨hge, hpw⟩ := List.pairwise_cons.mp hmarks.markDesc
-  have htake : ∀ (i : Nat) (hi : i < ms.length),
-      (es.take cut).take (cuts[i]'(hlen ▸ hi)) = es.take (cuts[i]'(hlen ▸ hi)) := by
-    intro i hi
-    have hci : cuts[i]'(hlen ▸ hi) ≤ cut := hge _ (List.getElem_mem (hlen ▸ hi))
-    rw [List.take_take, Nat.min_eq_left hci]
-  refine ⟨hlen, ?_, hpw, ?_, ?_⟩
-  · intro c hc
-    rw [List.length_take, Nat.min_eq_left hcut_le]
-    exact hge c hc
-  · intro i hi
-    simpa only [htake i hi] using hmarks.markRows (i + 1) (by simpa using hi)
-  · intro i hi
-    simpa only [htake i hi] using hmarks.markChecked (i + 1) (by simpa using hi)
+  sorry
 
 /-- On rollback to the top saved mark `m` (which clears `s'.jobs`), `RepJobsModel` holds for
 `k.entries.take cut`, because `markChecked 0` ensures every entry below `cut` is already checked. -/

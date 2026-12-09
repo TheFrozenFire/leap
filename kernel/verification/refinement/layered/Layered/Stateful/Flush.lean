@@ -835,4 +835,72 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
         k'.failed = true ∧ RepFailed s' k' g' ctr) := by
   sorry
 
+/-! ### Top-level query entry points (`whnf_under`, `infer_under`, `is_def_eq_under`) -/
+
+/-- Uniform 3.4 simulation theorem for `whnf_under`, under the worker contracts of its internal
+`flush`: `flush` failure poisons (`RepFailed`);
+post-flush refusal leaves `Rep` intact (`k.flushed`); `.Ok res` denotes a term satisfying
+`Model.Answers k.flushed.entries (.whnf ps tm n.val) (.term resTm)`. -/
+theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ res, r = .Ok res →
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+          Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
+/-- Uniform 3.4 simulation theorem for `infer_under`. -/
+theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ res, r = .Ok res →
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+          Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
+/-- Uniform 3.4 simulation theorem for `is_def_eq_under`. -/
+theorem is_def_eq_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
+    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ eq, r = .Ok eq →
+        ∃ ps ta tb,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
+          Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
 end Layered.Stateful

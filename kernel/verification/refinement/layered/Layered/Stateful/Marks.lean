@@ -198,17 +198,15 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
 
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
-/-- `checkpoint` on an already-flushed unpoisoned input (`s.jobs.val = []`) pushes a `SavedMark`
-satisfying `MarkOK g.marks.length`, advances `ctr` strictly (`owner.val = ctr + 1`), and preserves
-`RepPhys`, `RepCaches`, `RepMarks`, and `RepJobs` (with `k.entries` unchanged and `k.marks`
-extended by `k.entries.length`).
-Note: full `parse.transaction.Input.checkpoint` first runs `flush` (M4) and then invokes
-`checkpoint_after_flush`; this lemma captures the transaction-opening step after flush succeeds. -/
+/-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
+identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
+(`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
+is `flush` followed by this step (`Flush.checkpoint_sim`). -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
     (hown : ctr < cp.owner.val)
-    (hcall : parse.transaction.Input.checkpoint s = .ok (.Ok cp, s')) :
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     ∃ (e0 : env.Environment),
       let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
