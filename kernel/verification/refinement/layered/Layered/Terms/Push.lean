@@ -717,6 +717,270 @@ theorem free_variable_spec {sc : scope_backend.Storage} {var : U32}
          apply nodeSpec_of_fresh
          commit_close hwf (exact ⟨_, rfl, NodeSame.refl _⟩))
 
+private theorem u32_list_zip_eq : ∀ (a b : List U32), a.length = b.length →
+    List.allM (fun (x, y) => core.cmp.PartialEqU32.eq x y) (a.zip b) = Result.ok (decide (a = b))
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, hl => by
+    simp only [List.zip_cons_cons, List.allM]
+    have hxy : liftFun2 core.cmp.impls.PartialEqU32.eq x y = Result.ok (decide (x = y)) := by
+      by_cases h : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
+    rw [hxy]
+    change (Std.bind (Result.ok (decide (x = y))) _) = _
+    rw [bind_ok]
+    by_cases h : x = y
+    · subst h
+      simp only [decide_true]
+      exact (u32_list_zip_eq xs ys (by simpa using hl)).trans (by simp)
+    · simp [h, Pure.pure]
+
+theorem u32_array_eq {n : Usize} (a b : Array U32 n) :
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 a b = Result.ok (decide (a = b)) := by
+  unfold core.array.equality.PartialEqArray.eq
+  have hlen : a.val.length = b.val.length := a.property.trans b.property.symm
+  simp only [hlen, ↓reduceIte]
+  have compare :
+      (fun p : U32 × U32 => match p with
+        | (x, y) => do
+          let different ← core.cmp.PartialEqU32.ne x y
+          Result.ok (decide (different ≠ true))) =
+      (fun (x, y) => core.cmp.PartialEqU32.eq x y) := by
+    funext p
+    rcases p with ⟨x, y⟩
+    by_cases same : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, same]
+  rw [compare, u32_list_zip_eq _ _ hlen]
+  by_cases same : a.val = b.val
+  · simp only [Std.Array.ext _ _ same, decide_true]
+  · have different : a ≠ b := fun eq => same (congrArg Std.Array.val eq)
+    simp only [same, different, decide_false]
+
+/-- The pooled-argument comparison reads `level_args[off + 1 + j]` for each remaining `j`; each read
+lands below `WIDE_BIT`, so the `usize` offsets never wrap. -/
+theorem same_packed_loop_spec {s : scope_backend.Storage} {pn : scope_backend.PackedNode}
+    {other : expr_ast.Node} {n : U32} {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    {off off1 len : Usize} (hwf : InMemoryArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
+    ∀ (k : Nat) (i : Usize), len.val - i.val = k → i.val ≤ len.val → off1.val + 1 + i.val ≤ 2 ^ 31 →
+      scope_backend.Storage.same_packed_loop s pn other n us sl off off1 len i = ok (.inr ()) →
+      ∀ j, i.val ≤ j → j < len.val → arenaCell s.level_args (off1.val + 1 + j) = sl.val[j]?
+  | 0, i, hk, hi, _, _ => fun j h1 h2 => absurd h2 (by omega)
+  | k + 1, i, hk, hi, hb, h => by
+    unfold scope_backend.Storage.same_packed_loop at h
+    have hlt : i < len := by scalar_tac
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    have hu := u32_max_le_usize_max
+    have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+    have h1 : (Usize.wrapping_add off1 1#usize).val = off1.val + 1 :=
+      usize_wrapping_add_val _ _ (by simp; omega)
+    have h2 : (Usize.wrapping_add (Usize.wrapping_add off1 1#usize) i).val = off1.val + 1 + i.val := by
+      rw [usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
+    obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    obtain ⟨y, hy, h⟩ := bind_eq_ok h
+    have hcx := arenaCell_of_index (a := s.level_args) hx
+    rw [h2] at hcx
+    have hlt' := arenaCell_some_lt hwf hcx
+    have hyv := slice_index_usize_val hy
+    split at h
+    · cases Result.ok_injective h
+    · rename_i hne
+      have hxy : x = y := UScalar.eq_of_val_eq (by simpa using hne)
+      subst hxy
+      have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+        usize_wrapping_add_val _ _ (by simp; scalar_tac)
+      have rest := same_packed_loop_spec hwf hbound k _ (by rw [hi1]; omega) (by rw [hi1]; omega)
+        (by rw [hi1]; omega) h
+      intro j hj1 hj2
+      by_cases hj : j = i.val
+      · subst hj; rw [hcx, hyv]
+      · exact rest j (by rw [hi1]; omega) hj2
+
+theorem dcl_empty {p : scope_backend.PackedNode}
+    (h : scope_backend.PackedNode.decode_const_levels p = ok .Empty) : p.b = 0#u32 := by
+  unfold scope_backend.PackedNode.decode_const_levels at h
+  split at h
+  · assumption
+  · simp only [wide_bit_eq, lift, bind_ok] at h
+    split at h <;> simp at h
+
+theorem dcl_single {p : scope_backend.PackedNode} {l : U32}
+    (h : scope_backend.PackedNode.decode_const_levels p = ok (.Single l)) :
+    p.b ≠ 0#u32 ∧ (p.b &&& 0x80000000#u32) ≠ 0#u32 ∧ l = p.b &&& 0x7fffffff#u32 := by
+  unfold scope_backend.PackedNode.decode_const_levels at h
+  split at h
+  · simp at h
+  · rename_i h0
+    simp only [wide_bit_eq, lift, bind_ok] at h
+    split at h
+    · rename_i hw
+      have hmask : (~~~ 2147483648#u32 : U32) = 2147483647#u32 := by decide
+      simp only [hmask] at h
+      have hl : p.b &&& 2147483647#u32 = l := by simpa using Result.ok_injective h
+      exact ⟨h0, by simpa using hw, hl.symm⟩
+    · simp at h
+
+theorem dcl_pooled {p : scope_backend.PackedNode} {off : Usize}
+    (h : scope_backend.PackedNode.decode_const_levels p = ok (.Pooled off)) :
+    p.b ≠ 0#u32 ∧ (p.b &&& 0x80000000#u32) = 0#u32 ∧ off.val = p.b.val - 1 := by
+  unfold scope_backend.PackedNode.decode_const_levels at h
+  split at h
+  · simp at h
+  · rename_i h0
+    simp only [wide_bit_eq, lift, bind_ok] at h
+    split at h
+    · simp at h
+    · rename_i hw
+      have hv : UScalar.cast .Usize (U32.wrapping_sub p.b 1#u32) = off := by simpa using Result.ok_injective h
+      have hb0 : p.b.val ≠ 0 := fun hb => h0 (UScalar.eq_of_val_eq (by simpa using hb))
+      refine ⟨h0, UScalar.eq_of_val_eq (by rw [UScalar.val_and]; simpa using hw), ?_⟩
+      rw [← hv, cast_usize_val, U32.wrapping_sub_val_eq]
+      have : (1#u32).val = 1 := rfl
+      have hlt : p.b.val < 2 ^ 32 := by scalar_tac
+      have hs : UScalar.size .U32 = 2 ^ 32 := by rw [UScalar.size_def]; rfl
+      rw [this, hs]
+      omega
+
+theorem same_const_empty {S : scope_backend.Storage} {p : scope_backend.PackedNode} {n : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (hk : p.kind = .Const) (hpa : p.a = n)
+    (hd : scope_backend.PackedNode.decode_const_levels p = ok .Empty)
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl)
+    (he : core.slice.Slice.is_empty sl = ok true) :
+    ∃ old, packedTerm S p = some old ∧ NodeSame old (.Const n us) := by
+  obtain ⟨pa, pb, pu, pk, pf, pr⟩ := p
+  simp only at hk hpa
+  subst hk hpa
+  have hb := dcl_empty hd
+  simp only at hb
+  subst hb
+  exact const_empty_dec hsl he
+
+theorem same_const_single {S : scope_backend.Storage} {p : scope_backend.PackedNode} {n l v : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (hk : p.kind = .Const) (hpa : p.a = n)
+    (hd : scope_backend.PackedNode.decode_const_levels p = ok (.Single l))
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) (hone : sl.len = 1#usize)
+    (hv : Slice.index_usize sl 0#usize = ok v) (hvl : v = l) :
+    ∃ old, packedTerm S p = some old ∧ NodeSame old (.Const n us) := by
+  obtain ⟨pa, pb, pu, pk, pf, pr⟩ := p
+  simp only at hk hpa
+  subst hk hpa hvl
+  obtain ⟨h0, hw, hl⟩ := dcl_single hd
+  simp only at h0 hw hl
+  have hslv := as_slice_val hsl
+  have h0' := slice_index_usize_val hv
+  have hsl1 : sl.val = [v] := by
+    have hlen1 : sl.val.length = 1 := by
+      have := congrArg UScalar.val hone; simpa [Slice.len] using this
+    match hq : sl.val, hlen1 with
+    | [x], _ => rw [hq] at h0'; simp at h0'; rw [h0']
+  have h1 : [v].length ≤ Usize.max := by simp only [List.length_singleton]; scalar_tac
+  refine ⟨.Const pa (some ⟨Slice.from [v] h1⟩), ?_, ?_⟩
+  · simp only [packedTerm, constLevels]
+    rw [if_neg h0, if_pos hw, ← hl]
+    simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
+      ↓reduceIte, List.length_singleton]
+    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+    rfl
+  · simp only [NodeSame, true_and]
+    rw [← hslv, hsl1]; rfl
+
+theorem same_const_pooled {S : scope_backend.Storage} {p : scope_backend.PackedNode} {n i : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32} {off len : Usize} {val : Unit}
+    (hwf : TermStoreWF S) (hk : p.kind = .Const) (hpa : p.a = n)
+    (hd : scope_backend.PackedNode.decode_const_levels p = ok (.Pooled off))
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl)
+    (hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index U32.Insts.Leap_kernelStoragePageRecord
+      S.level_args off = ok i)
+    (hcast : lift (UScalar.cast .Usize i) = ok len) (hne : ¬ (len != sl.len) = true)
+    (hloop : scope_backend.Storage.same_packed_loop S p (.Const n us) n us sl off off len 0#usize =
+      ok (.inr val)) :
+    ∃ old, packedTerm S p = some old ∧ NodeSame old (.Const n us) := by
+  have hslv := as_slice_val hsl
+  have hlen : len = UScalar.cast .Usize i := (Result.ok_injective hcast).symm
+  have hlenv : len.val = sl.val.length := by simpa [Slice.len] using hne
+  obtain ⟨h0, hw, hoff⟩ := dcl_pooled hd
+  have hci := arenaCell_of_index (a := S.level_args) hi
+  have hofflt := arenaCell_some_lt hwf.level_args hci
+  have hbnd := hwf.levelArgsBound
+  have hb0v : p.b.val ≠ 0 := fun hb => h0 (UScalar.eq_of_val_eq (by simpa using hb))
+  have hb31 : p.b.val < 2 ^ 31 := by omega
+  have hcells := same_packed_loop_spec hwf.level_args hbnd len.val 0#usize (by simp) (by simp)
+    (by simp; omega) hloop
+  have hpool := constLevels_pooled (S := S) (p := p) (l := sl.val) hb31 (by omega)
+    (by rw [← hoff]; exact hci)
+    (by rw [hlen, cast_usize_val] at hlenv; exact hlenv)
+    (fun j hj => by rw [← hoff]; exact hcells j (by simp) (by rw [hlenv]; exact hj))
+  have hpt : packedTerm S p = (universeArgsOfList sl.val).bind (fun us' => some (.Const p.a us')) := by
+    unfold packedTerm; rw [hk]; simp only [hpool, Option.bind_eq_bind, Option.bind_some]
+  by_cases hnil : sl.val = []
+  · refine ⟨.Const n none, by rw [hpt, hnil]; simp [universeArgsOfList, hpa], ?_⟩
+    simp only [NodeSame, true_and]; rw [← hslv, hnil]; rfl
+  · have h1 : sl.val.length ≤ Usize.max := sl.property
+    refine ⟨.Const n (some ⟨Slice.from sl.val h1⟩), ?_, ?_⟩
+    · rw [hpt]; simp only [universeArgsOfList, hnil, ↓reduceIte]; rw [dif_pos h1]; simp [hpa]
+    · simp only [NodeSame, true_and]; rw [← hslv]
+      show Slice.val (Slice.from sl.val h1) = _
+      exact Slice.from_val _ _
+
+/-- `same_packed` (`scope_backend.rs`): a cell compared equal to `node` reads a node `NodeSame` to
+it. -/
+theorem same_packed_true {sc : scope_backend.Storage} {p : scope_backend.PackedNode}
+    {node : expr_ast.Node} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.same_packed sc p node = ok true) :
+    ∃ old, packedTerm sc p = some old ∧ NodeSame old node := by
+  obtain ⟨pa, pb, pu, pk, pf, pr⟩ := p
+  unfold scope_backend.Storage.same_packed at h
+  cases pk <;> cases node <;> simp only [bind_ok] at h
+  all_goals try (simp at h; done)
+  case Bound.Bound | Free.Free | «Sort».«Sort» =>
+    have := of_decide_eq_true (Result.ok_injective h)
+    subst this
+    exact ⟨_, rfl, NodeSame.refl _⟩
+  case App.App | Lam.Lam | Pi.Pi =>
+    try simp only at h
+    rcases ite_ok h with ⟨ha, h⟩ | ⟨-, h⟩
+    · have := of_decide_eq_true (Result.ok_injective h)
+      subst ha; subst this
+      exact ⟨_, rfl, NodeSame.refl _⟩
+    · simp at h
+  case Let.Let | Proj.Proj =>
+    rcases bind_ite_ok h with ⟨ha, h⟩ | ⟨-, h⟩
+    · simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
+      obtain ⟨arr, harr, h⟩ := bind_eq_ok h
+      simp only [u32_array_eq, bind_ok] at h
+      have heq := of_decide_eq_true (Result.ok_injective h)
+      subst ha heq
+      have hx := arenaCell_of_index (a := sc.extra) harr
+      rw [cast_usize_val] at hx
+      first | exact let_dec hx | exact proj_dec hx
+    · simp at h
+  case Nat.Nat =>
+    simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
+    obtain ⟨arr, harr, h⟩ := bind_eq_ok h
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq] at h
+    have hx := arenaCell_of_index (a := sc.nats) harr
+    rw [cast_usize_val] at hx
+    exact ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, by simp only [NodeSame]; exact @of_decide_eq_true _ _ (Result.ok_injective h)⟩
+  case Str.Str =>
+    simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
+    obtain ⟨arr, harr, h⟩ := bind_eq_ok h
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq] at h
+    have hx := arenaCell_of_index (a := sc.strs) harr
+    rw [cast_usize_val] at hx
+    exact ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, by simpa [NodeSame] using Result.ok_injective h⟩
+  case Const.Const =>
+    rcases bind_ite_ok h with ⟨-, h⟩ | ⟨hne, h⟩
+    · simp at h
+    · simp only [bne_iff_ne, ne_eq, not_not, Bool.not_eq_true, bne_eq_false_iff_eq] at hne
+      subst hne
+      wind h
+      all_goals try (simp at h; done)
+      all_goals first
+        | (have := Result.ok_injective h; subst this
+           exact same_const_empty rfl rfl (by assumption) (by assumption) (by assumption))
+        | exact same_const_single rfl rfl (by assumption) (by assumption) (by assumption) (by assumption)
+            (@of_decide_eq_true _ _ (Result.ok_injective h))
+        | exact same_const_pooled hwf rfl rfl (by assumption) (by assumption) (by assumption) (by assumption)
+            (by assumption) (by assumption)
+
 /-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
 a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
 theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node}

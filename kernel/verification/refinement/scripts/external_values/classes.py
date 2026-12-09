@@ -257,6 +257,17 @@ REFUSAL_CONTROLS = {
                    "noncomputable def readBackRec (a : alloc.sync.Arc U32) :=\n"
                    "  Equation.casesOn (motive := fun _ => Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)))\n"
                    "    (specified a) (fun source _ _ => source)\n",
+    "ProdBypass": "noncomputable def prodBypass (a : alloc.sync.Arc U32) : Bool :=\n"
+                  "  @decide (Nonempty (Prod.mk { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 } ()).1) (Classical.propDecidable _)\n",
+    "PropProdBypass": "noncomputable def propProdBypass (a : alloc.sync.Arc U32) : Bool :=\n"
+                      "  @decide (Prod.mk (Nonempty { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }) ()).1 (Classical.propDecidable _)\n",
+    "LetBoxBypass": "noncomputable def letBoxBypass (a : alloc.sync.Arc U32) : Bool :=\n"
+                    "  let b : Prod Type Unit := ({ u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }, ())\n"
+                    "  @decide (Nonempty b.1) (Classical.propDecidable _)\n",
+    "PolyFnBypass": "noncomputable def choosePoly {α : Type 1} (f : α → Type) (x : α) : Bool :=\n"
+                    "  @decide (Nonempty (f x)) (Classical.propDecidable _)\n"
+                    "noncomputable def polyFnBypass (a : alloc.sync.Arc U32) : Bool :=\n"
+                    "  choosePoly (fun T => T) { u : Unit // (sizeOf (alloc.sync.Arc.get_mut Unit a)) = 0 }\n",
     "ReadBack": "def sig : Signature := ⟨Empty, fun _ => Unit, fun _ => Unit⟩\n"
                 "noncomputable def specified (a : alloc.sync.Arc U32) :\n"
                 "    Equation (σ := sig) (fun k => nomatch k) ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
