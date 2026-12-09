@@ -10,7 +10,7 @@ use crate::flat::Image;
 use rustc_hash::FxHashMap;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
 // Isolated lookups should decode only a small run of neighboring records.
@@ -148,7 +148,7 @@ impl<T> Cache<T> {
         // stays in place until the next eviction sweep recognizes the reuse.
         let mut residents = self.residents.lock().unwrap();
         let parked = residents.parked.remove(&page);
-        drop(residents);
+        unlock(residents);
         if let Some(values) = parked {
             return values;
         }
@@ -163,13 +163,13 @@ impl<T> Cache<T> {
         let mut residents = self.residents.lock().unwrap();
         residents.bytes += bytes;
         residents.active.push_back((page, bytes));
-        drop(residents);
+        unlock(residents);
         values
     }
     fn bytes(&self) -> usize {
         let residents = self.residents.lock().unwrap();
         let bytes = residents.bytes;
-        drop(residents);
+        unlock(residents);
         bytes
     }
 
@@ -177,7 +177,7 @@ impl<T> Cache<T> {
         let Self { residents, cache, .. } = self;
         let mut residents = residents.lock().unwrap();
         trim_residents(&mut residents, cache, limit);
-        drop(residents);
+        unlock(residents);
     }
 
     #[cfg(test)]
@@ -187,6 +187,11 @@ impl<T> Cache<T> {
         drop(residents);
         pages
     }
+}
+
+/// Ends a critical section on the residents.
+fn unlock<T>(guard: MutexGuard<'_, Residents<T>>) {
+    drop(guard)
 }
 
 /// Evicts decoded pages until `residents` holds at most `limit` bytes, then
