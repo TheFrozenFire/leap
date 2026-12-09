@@ -507,6 +507,41 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
         have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
         inline_close hwf hst2 (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
 
+theorem let_dec {S : scope_backend.Storage} {t v body b u : U32} {flags : U8} {rng : U16}
+    {h2 : ([v, body] : List U32).length = (2#usize : Usize).val}
+    (hx : arenaCell S.extra b.val = some (Array.make 2#usize [v, body] h2)) :
+    ∃ old, packedTerm S ⟨t, b, u, .Let, flags, rng⟩ = some old ∧ NodeSame old (.Let t v body) :=
+  ⟨_, by simp only [packedTerm, hx, Option.bind_eq_bind, Option.bind_some]; rfl, NodeSame.refl _⟩
+
+theorem proj_dec {S : scope_backend.Storage} {n k s b u : U32} {flags : U8} {rng : U16}
+    {h2 : ([n, k] : List U32).length = (2#usize : Usize).val}
+    (hx : arenaCell S.extra b.val = some (Array.make 2#usize [n, k] h2)) :
+    ∃ old, packedTerm S ⟨s, b, u, .Proj, flags, rng⟩ = some old ∧ NodeSame old (.Proj n k s) :=
+  ⟨_, by simp only [packedTerm, hx, Option.bind_eq_bind, Option.bind_some]; rfl, NodeSame.refl _⟩
+
+theorem nat_dec {S : scope_backend.Storage} {v : alloc.sync.Arc num_bigint.biguint.BigUint}
+    {a b u : U32} {flags : U8} {rng : U16} (hx : arenaCell S.nats a.val = some v) :
+    ∃ old, packedTerm S ⟨a, b, u, .Nat, flags, rng⟩ = some old ∧ NodeSame old (.Nat v) :=
+  ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, NodeSame.refl _⟩
+
+theorem str_dec {S : scope_backend.Storage} {v : alloc.sync.Arc String}
+    {a b u : U32} {flags : U8} {rng : U16} (hx : arenaCell S.strs a.val = some v) :
+    ∃ old, packedTerm S ⟨a, b, u, .Str, flags, rng⟩ = some old ∧ NodeSame old (.Str v) :=
+  ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, NodeSame.refl _⟩
+
+/-- The cell a side arena gained at its old end, read at a handle equal to that end. -/
+macro "side_cell " wf:term : tactic => `(tactic| (
+  have hc := (arena_push_spec $wf (by omega) (by assumption)).2.2.2.1
+  rw [← hc]; congr 1; omega))
+
+/-- The decode facts of the cells `try_push_inline` writes with side payloads. -/
+macro "inline_dec " hwf:ident : tactic => `(tactic| first
+  | exact ⟨_, rfl, NodeSame.refl _⟩
+  | (apply let_dec; side_cell ($hwf).extra)
+  | (apply proj_dec; side_cell ($hwf).extra)
+  | (apply nat_dec; side_cell ($hwf).nats)
+  | (apply str_dec; side_cell ($hwf).strs))
+
 /-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
 a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
 theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node}
