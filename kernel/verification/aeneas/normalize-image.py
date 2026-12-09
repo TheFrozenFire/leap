@@ -188,6 +188,10 @@ if args.fix_codegen:
         '  markerCopyInst := core.marker.CopyUsize\n  markerCopyInst1 := core.num.niche_types.NonZeroUsizeInner.Insts.CoreMarkerCopy',
     )
     f = f.replace('(core.ops.deref.DerefVec ', '(@core.ops.deref.DerefVec ')
+    # Aeneas prints Rust's `!x` on a bool as `¬ x`. In a later tuple component the tuple's type can be fixed only
+    # after the component elaborates (a `let (a, b) ←` of an `if` whose other branch gives it), so `¬ x` becomes a
+    # proposition; `!x` is the bool negation.
+    f = re.sub(r'(?<=, )¬ ([A-Za-z_«][\w.»]*)(?=[,)])', r'!\1', f)
     # Inside a method named `decide`, a bare `decide` names the method itself; the Prop decision
     # Aeneas emits is `Decidable.decide`.
     f = re.sub(r'(^def \S+\.decide\n(?:.*\n)*?)(?=^/-- |\Z)',

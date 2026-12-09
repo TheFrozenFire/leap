@@ -27570,7 +27570,7 @@ theorem nbe.evaluatorMono58 {recursionDomain : Type} [Lean.Order.PartialOrder re
                     let (b4, self3) ← nbe.Engine.closed self1 arg1
                     ok (self3, b4)
                   else ok (self1, false)
-                ok (self2, ¬ b3)
+                ok (self2, !b3)
             let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail)
               × _) ←
               if «open»
@@ -39163,7 +39163,7 @@ def nbe.Engine.native_arithmetic
                     let (b4, self3) ← nbe.Engine.closed self1 arg1
                     ok (self3, b4)
                   else ok (self1, false)
-                ok (self2, ¬ b3)
+                ok (self2, !b3)
             let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail)
               × _) ←
               if «open»
@@ -92049,7 +92049,7 @@ def parse.views.Input.view_declaration_name
                 if protect
                 then synthetic.is_protected self1.env n
                 else ok false
-              ok (self1, ¬ b5)
+              ok (self1, !b5)
           else ok (self1, false)
         if exact
         then ok (n, self2)
@@ -93993,7 +93993,7 @@ def parse.artifact.decls.BlockReader.declaration
                                 match s6 with
                                 | Sum.inl _ =>
                                   if val
-                                  then ok (Sum.inr (env.Kind.Axiom, ¬ val1))
+                                  then ok (Sum.inr (env.Kind.Axiom, !val1))
                                   else ok (Sum.inr (env.Kind.Axiom, false))
                                 | Sum.inr s7 => ok s7
                               | env.Kind.Definition _ _ =>
@@ -94018,7 +94018,7 @@ def parse.artifact.decls.BlockReader.declaration
                                       parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq
                                         group parse.artifact.decls.Group.Single
                                     if b4
-                                    then ok (Sum.inr (env.Kind.Opaque, ¬ val1))
+                                    then ok (Sum.inr (env.Kind.Opaque, !val1))
                                     else ok (Sum.inr (env.Kind.Opaque, false))
                                   | env.Identity.Theorem _ =>
                                     do
@@ -94046,7 +94046,7 @@ def parse.artifact.decls.BlockReader.declaration
                                         group
                                         parse.artifact.decls.Group.Inductive
                                     if b4
-                                    then ok (Sum.inr (kind, ¬ val1))
+                                    then ok (Sum.inr (kind, !val1))
                                     else ok (Sum.inr (kind, false))
                                   | _ => ok (Sum.inl kind)
                               | env.Kind.Constructor _ _ _ =>
@@ -94066,7 +94066,7 @@ def parse.artifact.decls.BlockReader.declaration
                                       group
                                       parse.artifact.decls.Group.Inductive
                                   if b4
-                                  then ok (Sum.inr (kind, ¬ val1))
+                                  then ok (Sum.inr (kind, !val1))
                                   else ok (Sum.inr (kind, false))
                                 | Sum.inr k => ok (Sum.inl k)
                               | env.Kind.Recursor _ _ _ _ _ _ _ =>
@@ -94078,7 +94078,7 @@ def parse.artifact.decls.BlockReader.declaration
                                       group
                                       parse.artifact.decls.Group.Inductive
                                   if b4
-                                  then ok (Sum.inr (kind, ¬ val1))
+                                  then ok (Sum.inr (kind, !val1))
                                   else ok (Sum.inr (kind, false))
                                 | some _ => ok (Sum.inl kind)
                               | env.Kind.Quot _ =>
@@ -119313,7 +119313,7 @@ def parse.Input.read_inner
             recording_deps := monotonic_deps,
             import_hints := b,
             stream_memo := sm
-        }, doc, ¬ drop_ingest, ¬ drop_ingest, name_buf)
+        }, doc, !drop_ingest, !drop_ingest, name_buf)
     let (_, self2, _, _, _, _) := c1
     match read_result with
     | core.result.Result.Ok _ =>
