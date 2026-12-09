@@ -139,6 +139,13 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
       obtain ⟨c, hc, h⟩ := bind_eq_ok h
       exact fresh i1 c hi1 hc (Result.ok_injective h).symm
 
+/-- A forced context refresh (`refresh_context(true)`, as rollback and mask changes call it) always builds a
+context at a generation above the earlier counter. -/
+theorem refresh_context_forced {inp out : parse.Input}
+    (h : parse.views.Input.refresh_context inp true = Result.ok out) :
+    inp.generations.val < out.context.generation.val := by
+  sorry
+
 theorem refresh_context_fields {inp out : parse.Input} {force : Bool}
     (cached : KnownResolutions inp.env inp.context inp.context.known)
     (h : parse.views.Input.refresh_context inp force = Result.ok out) :
