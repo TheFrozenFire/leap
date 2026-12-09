@@ -645,61 +645,35 @@ impl Store {
     }
     /// Whether `e` has a loose bound variable with index below `d`. The variables `e`'s own binders bind are not loose.
     pub fn has_loose_bvar_below(&self, e: Expr, d: u32) -> bool {
-        if d == 0 || self.ex.lbr(e) == 0 {
+        self.has_loose_bvar_in(e, 0, d)
+    }
+    /// Whether `e`, under `lo` binders of its own, has a bound variable with index in `lo..hi`.
+    fn has_loose_bvar_in(&self, e: Expr, lo: u32, hi: u32) -> bool {
+        if hi <= lo || self.ex.lbr(e) <= lo {
             return false;
         }
-        let mut todo: SmallVec<[(Expr, u32); 16]> = smallvec::smallvec![(e, 0)];
-        let mut seen: Option<rustc_hash::FxHashSet<(Expr, u32)>> = None;
-        let mut steps: usize = 0;
-        while let Some((x, lo)) = todo.pop() {
-            if self.ex.lbr(x) <= lo {
-                continue;
-            }
-            let hi = lo.saturating_add(d);
-            steps += 1;
-            if steps > 32 {
-                if !seen.get_or_insert_with(rustc_hash::FxHashSet::default).insert((x, lo)) {
-                    continue;
-                }
-            }
-            match self.get(x) {
-                E::BVar(j) => if lo <= j && j < hi { return true; },
-                E::App(f, a) => todo.extend([(a, lo), (f, lo)]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([(b, lo + 1), (t, lo)]),
-                E::Let(_, t, v, b, _) => todo.extend([(b, lo + 1), (v, lo), (t, lo)]),
-                E::Proj(_, _, y) | E::MData(_, y) => todo.push((y, lo)),
-                _ => {}
-            }
+        let under = |b| self.has_loose_bvar_in(b, lo + 1, hi.saturating_add(1));
+        match self.get(e) {
+            E::BVar(j) => lo <= j && j < hi,
+            E::App(f, a) => self.has_loose_bvar_in(f, lo, hi) || self.has_loose_bvar_in(a, lo, hi),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_in(t, lo, hi) || under(b),
+            E::Let(_, t, v, b, _) => self.has_loose_bvar_in(t, lo, hi) || self.has_loose_bvar_in(v, lo, hi) || under(b),
+            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar_in(x, lo, hi),
+            _ => false,
         }
-        false
     }
     pub fn has_loose_bvar(&self, e: Expr, i: u32) -> bool {
         if self.ex.lbr(e) <= i {
             return false;
         }
-        let mut todo: SmallVec<[(Expr, u32); 16]> = smallvec::smallvec![(e, i)];
-        let mut seen: Option<rustc_hash::FxHashSet<(Expr, u32)>> = None;
-        let mut steps: usize = 0;
-        while let Some((x, idx)) = todo.pop() {
-            if self.ex.lbr(x) <= idx {
-                continue;
-            }
-            steps += 1;
-            if steps > 32 {
-                if !seen.get_or_insert_with(rustc_hash::FxHashSet::default).insert((x, idx)) {
-                    continue;
-                }
-            }
-            match self.get(x) {
-                E::BVar(j) => if j == idx { return true; },
-                E::App(f, a) => todo.extend([(a, idx), (f, idx)]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([(b, idx + 1), (t, idx)]),
-                E::Let(_, t, v, b, _) => todo.extend([(b, idx + 1), (v, idx), (t, idx)]),
-                E::Proj(_, _, y) | E::MData(_, y) => todo.push((y, idx)),
-                _ => {}
-            }
+        match self.get(e) {
+            E::BVar(j) => j == i,
+            E::App(f, a) => self.has_loose_bvar(f, i) || self.has_loose_bvar(a, i),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar(t, i) || self.has_loose_bvar(b, i + 1),
+            E::Let(_, t, v, b, _) => self.has_loose_bvar(t, i) || self.has_loose_bvar(v, i) || self.has_loose_bvar(b, i + 1),
+            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar(x, i),
+            _ => false,
         }
-        false
     }
     /// Abstract the free variables `xs`: `xs[j]` becomes `#(n - 1 - j)`
     /// at binder depth 0.
