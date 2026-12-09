@@ -72,6 +72,24 @@ theorem input_context_eq {inp : parse.Input} {ctx : alloc.sync.Arc synthetic.Con
   unfold parse.views.Input.context at h
   exact (Result.ok_injective h).symm
 
+private theorem u64_checked_add_expect {a b z : U64} {m : Str}
+    (h : core.option.Option.expect (U64.checked_add a b) m = Result.ok z) : z.val = a.val + b.val := by
+  have hadd := U64.checked_add_bv_spec a b
+  cases hca : U64.checked_add a b with
+  | none => rw [hca] at h; simp [core.option.Option.expect] at h
+  | some z' =>
+    rw [hca] at h hadd
+    simp [core.option.Option.expect] at h
+    subst h
+    exact hadd.2.1
+
+private theorem context_new_generation {gen : U64} {names : Array (Option U32) 25#usize}
+    {c : synthetic.Context} (hc : synthetic.Context.new gen names = ok c) : c.generation = gen := by
+  unfold synthetic.Context.new at hc
+  obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+  cases Result.ok_injective hc
+  rfl
+
 /-- A context refresh changes only the context and the generation counter. It either keeps the
 context or constructs one at the incremented generation, whose fourteen resolutions follow from the
 constructor. -/
@@ -82,7 +100,44 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
       KnownResolutions out.env out.context out.context.known) ∧
     inp.generations.val ≤ out.generations.val ∧
     (out.context = inp.context ∨ inp.generations.val < out.context.generation.val) := by
-  sorry
+  unfold parse.views.Input.refresh_context at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  obtain ⟨names1, -, h⟩ := bind_eq_ok h
+  have fresh : ∀ (i1 : U64) (c : synthetic.Context),
+      core.option.Option.expect (U64.checked_add inp.generations 1#u64)
+        (toStr "spelling context generation overflow") = ok i1 →
+      synthetic.Context.new i1 names1 = ok c →
+      out = { inp with context := alloc.sync.Arc.new c, generations := i1 } →
+      out = { inp with context := out.context, generations := out.generations } ∧
+      (KnownResolutions inp.env inp.context inp.context.known →
+        KnownResolutions out.env out.context out.context.known) ∧
+      inp.generations.val ≤ out.generations.val ∧
+      (out.context = inp.context ∨ inp.generations.val < out.context.generation.val) := by
+    intro i1 c hi1 hc hout
+    subst hout
+    have hv := u64_checked_add_expect hi1
+    have hg := context_new_generation hc
+    refine ⟨rfl, fun _ => knownResolutions_of_context_new hc, ?_, .inr ?_⟩
+    · show inp.generations.val ≤ i1.val
+      have : (1#u64 : U64).val = 1 := rfl
+      omega
+    · show inp.generations.val < c.generation.val
+      rw [hg]
+      have : (1#u64 : U64).val = 1 := rfl
+      omega
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨c, hc, h⟩ := bind_eq_ok h
+    exact fresh i1 c hi1 hc (Result.ok_injective h).symm
+  · obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · cases Result.ok_injective h
+      exact ⟨rfl, id, le_refl _, .inl rfl⟩
+    · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      obtain ⟨c, hc, h⟩ := bind_eq_ok h
+      exact fresh i1 c hi1 hc (Result.ok_injective h).symm
 
 theorem refresh_context_fields {inp out : parse.Input} {force : Bool}
     (cached : KnownResolutions inp.env inp.context inp.context.known)
