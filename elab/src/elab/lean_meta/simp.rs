@@ -975,10 +975,21 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     let sref = rt.new_ref(args.s.clone());
     // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
     let meta_ctx = {
-        let cfg = lean_rt::calls::config_set_transparency(rt, 2, meta_ctx.keyed_config().to_owned())?;
-        let mut m = meta_ctx.to_owned().into_mut();
-        m.set_keyed_config(cfg);
-        m.into_obj()
+        let kc = meta_ctx.keyed_config();
+        let cfg = if let Some((orig, red)) = &rt.host.simp_reducible_cfg_cache && orig.borrow().addr() == kc.addr() {
+            red.clone()
+        } else {
+            let built = lean_rt::calls::config_set_transparency(rt, 2, kc.to_owned())?;
+            rt.host.simp_reducible_cfg_cache = Some((kc.to_owned(), built.clone()));
+            built
+        };
+        if cfg.borrow().addr() == kc.addr() {
+            meta_ctx.to_owned()
+        } else {
+            let mut m = meta_ctx.to_owned().into_mut();
+            m.set_keyed_config(cfg);
+            m.into_obj()
+        }
     };
     let refs = args.m;
     let env = SimpEnv { methods: args.methods.clone().erase(), sctx: args.ctx.clone(), sref, meta_ctx,
@@ -1014,7 +1025,15 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, args.e.borrow())));
     rt.host.replace_core_state(outer_core);
     let t_simp = if prof { crate::instr::count() } else { 0 };
-    let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
+    let orig_steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
+    let rec = if matches!(&r, Ok(Ok(_))) {
+        let st = &m.ctx.stats;
+        if st.used.is_empty() && st.diag.used.is_empty() && st.diag.tried.is_empty() && st.diag.congr.is_empty() && st.diag.bad_keys.is_empty() {
+            Some(RecordedKind::StepsOnly(m.ctx.steps))
+        } else {
+            Some(RecordedKind::Full(recorded(rt, &m)))
+        }
+    } else { None };
     let caches = rec.is_some().then(|| m.ctx.take_caches());
     drop(m);
     // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
@@ -1043,9 +1062,19 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         Ok(res) => {
             let ro = lean_result(rt, res);
             // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
-            let rec = rec.expect("a successful run's records");
-            let state = lean_rt::calls::simp_state_with(rt, args.s.clone(), rec.used.borrow(), rec.used_counts.borrow(), rec.tried_counts.borrow(),
-                rec.congr_counts.borrow(), rec.bad_keys.borrow(), rec.steps)?;
+            let state = match rec.expect("a successful run's records") {
+                RecordedKind::StepsOnly(steps) => {
+                    if steps == orig_steps {
+                        args.s.clone()
+                    } else {
+                        let mut st = args.s.clone().into_mut();
+                        st.set_num_steps(Obj::<Nat>::small(steps as usize));
+                        st.into_obj()
+                    }
+                }
+                RecordedKind::Full(rec) => lean_rt::calls::simp_state_with(rt, args.s.clone(), rec.used.borrow(), rec.used_counts.borrow(), rec.tried_counts.borrow(),
+                    rec.congr_counts.borrow(), rec.bad_keys.borrow(), rec.steps)?,
+            };
             // The run's caches are the returned state's, kept here under its identity (a reference-counted state's
             // address is its own while held): its Lean `cache`, `dsimpCache` and `congrCache` stay as the run was
             // handed them. Persistent values belong to their image and are not keys.
@@ -1133,6 +1162,11 @@ fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> Obj<lean::DiscrKey> {
     }
 }
 
+
+enum RecordedKind {
+    StepsOnly(u32),
+    Full(Recorded),
+}
 
 /// What a native run recorded, as `Leap.simpStateWith`'s arguments after the state.
 struct Recorded {

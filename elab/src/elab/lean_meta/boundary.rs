@@ -1302,10 +1302,18 @@ pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, 
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let bound = { let core = m.csref.get_owned(); let env = super::env::Env::resolve(rt, core.borrow().env())?; super::env::has_current_type_binding(rt, env, name.erase()) };
-            if !bound {
+            let found = {
+                let core = m.csref.get_owned();
+                let env = super::env::Env::resolve(rt, core.borrow().env())?;
+                if super::env::has_current_type_binding(rt, env, name.erase()) {
+                    None
+                } else {
+                    Some(super::env::find_const_val_in(rt, env, name.erase())?)
+                }
+            };
+            if let Some(found) = found {
                 let levels = v.us(rt)?;
-                return infer_const_type_of(rt, name, levels, m);
+                return infer_const_val_of(rt, name, levels, found, m);
             }
             None
         }
@@ -1482,6 +1490,71 @@ pub(super) fn grind_proof_native<C: Core>(
     Ok(Some(Obj::<IoResult<lean::ProofOrDecidableResult>>::ok(res)))
 }
 
+/// Result of native `isProofOrDecidable` inside an already-entered `Meta` session.
+pub(super) enum GrindEnteredOut {
+    No,
+    Proof(Expr),
+    Decidable(Expr),
+    Err(crate::meta::Ex),
+}
+
+/// Classify `e` (`infer` + `is_prop` + `native_grind_decidable`) inside an already-entered `Meta` session
+/// (no `enter`/`leave` round-trip and no Lean `ProofOrDecidableResult` allocation).
+pub(super) fn grind_proof_entered<C: Core>(
+    rt: &mut Rt<H<C>>,
+    e: Ref<'_, lean::Expr>,
+    proof_known: bool,
+) -> R<GrindEnteredOut> {
+    let x = to_expr_here(rt, e)?;
+    let r: crate::meta::R<GrindEnteredOut> = (|| {
+        let ty = rt.elab().m.infer(x)?;
+        if proof_known || rt.elab().m.is_prop(ty)? {
+            return Ok(GrindEnteredOut::Proof(ty));
+        }
+        if let Some(p) = native_grind_decidable(&mut rt.elab().m, ty)? {
+            return Ok(GrindEnteredOut::Decidable(p));
+        }
+        Ok(GrindEnteredOut::No)
+    })();
+    if rt.elab().m.take_rec_depth_exceeded() {
+        return Ok(GrindEnteredOut::Err(crate::meta::Runtime::limit(
+            crate::meta::RuntimeLimit::RecDepth,
+            crate::meta::MAX_REC_DEPTH_MESSAGE,
+        ).raise()));
+    }
+    Ok(match r {
+        Ok(out) => out,
+        Err(ex) => GrindEnteredOut::Err(ex),
+    })
+}
+
+/// Classify an already-declared type `ty` inside an already-entered `Meta` session.
+pub(super) fn grind_classify_type_entered<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ty: Ref<'_, lean::Expr>,
+) -> R<GrindEnteredOut> {
+    let x = to_expr_here(rt, ty)?;
+    let r: crate::meta::R<GrindEnteredOut> = (|| {
+        if rt.elab().m.is_prop(x)? {
+            return Ok(GrindEnteredOut::Proof(x));
+        }
+        if let Some(p) = native_grind_decidable(&mut rt.elab().m, x)? {
+            return Ok(GrindEnteredOut::Decidable(p));
+        }
+        Ok(GrindEnteredOut::No)
+    })();
+    if rt.elab().m.take_rec_depth_exceeded() {
+        return Ok(GrindEnteredOut::Err(crate::meta::Runtime::limit(
+            crate::meta::RuntimeLimit::RecDepth,
+            crate::meta::MAX_REC_DEPTH_MESSAGE,
+        ).raise()));
+    }
+    Ok(match r {
+        Ok(out) => out,
+        Err(ex) => GrindEnteredOut::Err(ex),
+    })
+}
+
 /// Single-entry native classification of an already-declared type `ty` (preserving `ty`'s pointer on `Proof`).
 pub(super) fn grind_classify_type_native<C: Core>(
     rt: &mut Rt<H<C>>,
@@ -1536,6 +1609,10 @@ pub(super) fn grind_classify_type_native<C: Core>(
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
     let found = { let core = m.csref.get_owned(); let env = super::env::Env::resolve(rt, core.borrow().env())?; super::env::find_const_val_in(rt, env, name.erase())? };
+    infer_const_val_of(rt, name, us, found, m)
+}
+
+fn infer_const_val_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, found: Obj, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     let found: Obj<Opt<lean::ConstantVal>> = found.downcast().map_err(Trap)?;
     let Some(cv) = found.borrow().get() else {
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);

@@ -214,6 +214,8 @@ pub struct MetaHost<C: Core> {
     exts: env::Exts,
     reducibility: boundary::Reducibility,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
+    option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
+    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, Obj<lean_rt::views::MetaConfigWithKey>)>,
     postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
     /// Cached `simp::closest(&simp_bases, t)` answers for the current `simp_bases_cache`, keyed by `t.addr()`.
@@ -1869,6 +1871,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
         smart_unfolding_cache: None,
+        option_diff_cache: None,
+        simp_reducible_cfg_cache: None,
         postponed_cache: None,
         simp_bases_cache: None,
         simp_closest_cache: FxHashMap::default(),
@@ -4523,6 +4527,8 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
         m.rt.host.smart_unfolding_cache = None;
+        m.rt.host.option_diff_cache = None;
+        m.rt.host.simp_reducible_cfg_cache = None;
         m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
         m.rt.host.simp_closest_cache.clear();
@@ -4591,6 +4597,16 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
+        let sc = std::mem::take(&mut m.rt.host.simp_counts);
+        if sc.native.0 > 0 || !sc.fallback.is_empty() {
+            let mut fb: Vec<_> = sc.fallback.into_iter().collect();
+            fb.sort_unstable_by(|a, b| b.1.1.cmp(&a.1.1));
+            let fb_str: Vec<_> = fb.into_iter().take(6).map(|(k, (n, i))| format!("{k}: {n} ({:.1}M)", i as f64 / 1e6)).collect();
+            eprintln!("simp mainCore: native {} ({:.1}M, mapping {:.1}M, callbacks {} pre={:.1}M lean={:.1}M post={:.1}M); fallback: [{}]",
+                sc.native.0, sc.native.1 as f64 / 1e6, sc.mapping as f64 / 1e6,
+                sc.callbacks.0, sc.callbacks.1 as f64 / 1e6, sc.callbacks.2 as f64 / 1e6, sc.callbacks.3 as f64 / 1e6,
+                fb_str.join(", "));
+        }
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
         let publications = meters::take_publications();
         if !publications.is_empty() {

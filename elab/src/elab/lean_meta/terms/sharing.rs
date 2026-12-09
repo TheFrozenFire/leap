@@ -73,16 +73,26 @@ pub(super) fn pointer_empty<V>() -> Obj<PointerMap<V>> {
 /// Raw₀.insert for ExprPtr keys, consuming its map, key and value.
 pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, value: Obj<V>) -> Obj<PointerMap<V>> {
     type Bucket<V> = AssocList<lean::Expr, V>;
-    let found = pointer_find(map.borrow(), key.borrow()).is_some();
     let size = map.borrow().size().to_machine::<usize>().expect("a hash map size fits usize");
     let mut map = map.into_mut();
     let mut buckets = map.replace_buckets(Obj::empty());
     let n = buckets.borrow().len();
     let i = pointer_bucket(key.borrow(), n);
     let bucket = buckets.replace(i, Obj::<Bucket<V>>::nil());
+    let mut found = false;
+    {
+        let mut cur = bucket.borrow();
+        while let AssocListView::Cons(entry) = cur.view() {
+            if entry.key().same(key.borrow()) {
+                found = true;
+                break;
+            }
+            cur = entry.tail();
+        }
+    }
     if found {
         // Keep the prefix and its order, reusing each exclusive list cell.
-        let mut prefix = Vec::new();
+        let mut prefix: smallvec::SmallVec<[_; 4]> = smallvec::SmallVec::new();
         let mut rest = bucket;
         loop {
             let AssocListView::Cons(entry) = rest.borrow().view() else { unreachable!("the bucket contains the key") };
@@ -217,9 +227,9 @@ trait ShareState: Sized + 'static {
     const CACHED: bool;
     fn set(state: Ref<Self>) -> Ref<AlphaSet>;
     fn cached<'a>(state: Ref<'a, Self>, key: E) -> Option<E<'a>>;
-    fn insert<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, key: Obj<lean::Expr>) -> R<Obj<Self>>;
+    fn insert_hashed<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, hash: Option<u64>, key: Obj<lean::Expr>) -> R<Obj<Self>>;
     fn go<C: Core>(rt: &Rt<H<C>>) -> Fun<ShareArgs<'static, Self>, Obj<ShareResult<Self>>>;
-    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<Self>)>;
+    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>, known_missing_hash: Option<u64>) -> R<(Obj<lean::Expr>, Obj<Self>)>;
     /// The state after `e`'s traversal found the key `form`, as `save` leaves it for a key already in the set.
     fn found(state: Obj<Self>, e: Obj<lean::Expr>, form: Obj<lean::Expr>) -> Obj<Self>;
 }
@@ -229,23 +239,33 @@ impl ShareState for lean::AlphaShareState {
     const CACHED: bool = true;
     fn set(state: Ref<Self>) -> Ref<AlphaSet> { state.set() }
     fn cached<'a>(state: Ref<'a, Self>, key: E) -> Option<E<'a>> { pointer_find(state.map(), key) }
-    fn insert<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, key: Obj<lean::Expr>) -> R<Obj<Self>> {
-        let state = state.into_mut().try_update_set(|set| alpha_insert(rt, set, key, Obj::scalar(0)))?;
+    fn insert_hashed<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, hash: Option<u64>, key: Obj<lean::Expr>) -> R<Obj<Self>> {
+        let state = state.into_mut().try_update_set(|set| match hash {
+            Some(h) => alpha_insert_hashed(rt, set, h, key, Obj::scalar(0)),
+            None => alpha_insert(rt, set, key, Obj::scalar(0)),
+        })?;
         Ok(state.into_obj())
     }
     fn go<C: Core>(rt: &Rt<H<C>>) -> Fun<ShareArgs<'static, Self>, Obj<ShareResult<Self>>> { fns(rt).sharing.share }
-    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<Self>)> {
-        let hash = alpha_hash_of(rt, r.borrow())?;
-        let prev = shared_key(rt, state.borrow().set(), hash, r.borrow(), true)?;
+    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>, known_missing_hash: Option<u64>) -> R<(Obj<lean::Expr>, Obj<Self>)> {
+        let (hash, prev) = match known_missing_hash {
+            Some(h) => (h, None),
+            None => {
+                let h = alpha_hash_of(rt, r.borrow())?;
+                let p = shared_key(rt, state.borrow().set(), h, r.borrow(), true)?.map(Ref::to_owned);
+                (h, p)
+            }
+        };
         let fresh = prev.is_none();
-        let canonical = match prev { Some(term) => term.to_owned(), None => r };
+        let canonical = prev.unwrap_or(r);
         let mut state = state.into_mut();
         if fresh {
             state = state.try_update_set(|set| alpha_insert_hashed(rt, set, hash, canonical.clone(), Obj::scalar(0)))?;
         }
+        let same_ptr = e.borrow().same(canonical.borrow());
         state.update_map(|map| {
             let map = pointer_insert(map, e, canonical.clone());
-            if fresh { pointer_insert(map, canonical.clone(), canonical.clone()) } else { map }
+            if fresh && !same_ptr { pointer_insert(map, canonical.clone(), canonical.clone()) } else { map }
         });
         Ok((canonical, state.into_obj()))
     }
@@ -262,13 +282,23 @@ impl ShareState for AlphaSet {
     const CACHED: bool = false;
     fn set(state: Ref<Self>) -> Ref<AlphaSet> { state }
     fn cached<'a>(_: Ref<'a, Self>, _: E) -> Option<E<'a>> { None }
-    fn insert<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, key: Obj<lean::Expr>) -> R<Obj<Self>> {
-        alpha_insert(rt, state, key, Obj::scalar(0))
+    fn insert_hashed<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, hash: Option<u64>, key: Obj<lean::Expr>) -> R<Obj<Self>> {
+        match hash {
+            Some(h) => alpha_insert_hashed(rt, state, h, key, Obj::scalar(0)),
+            None => alpha_insert(rt, state, key, Obj::scalar(0)),
+        }
     }
     fn go<C: Core>(rt: &Rt<H<C>>) -> Fun<ShareArgs<'static, Self>, Obj<ShareResult<Self>>> { fns(rt).sharing.incremental }
-    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, _e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<Self>)> {
-        let hash = alpha_hash_of(rt, r.borrow())?;
-        if let Some(prev) = shared_key(rt, state.borrow(), hash, r.borrow(), true)?.map(Ref::to_owned) {
+    fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, _e: Obj<lean::Expr>, r: Obj<lean::Expr>, known_missing_hash: Option<u64>) -> R<(Obj<lean::Expr>, Obj<Self>)> {
+        let (hash, prev) = match known_missing_hash {
+            Some(h) => (h, None),
+            None => {
+                let h = alpha_hash_of(rt, r.borrow())?;
+                let p = shared_key(rt, state.borrow(), h, r.borrow(), true)?.map(Ref::to_owned);
+                (h, p)
+            }
+        };
+        if let Some(prev) = prev {
             Ok((prev, state))
         } else {
             let state = alpha_insert_hashed(rt, state, hash, r.clone(), Obj::scalar(0))?;
@@ -282,29 +312,34 @@ type VisitResult<S> = Result<(Obj<lean::Expr>, Obj<S>), Obj<ShareResult<S>>>;
 
 fn visit<C: Core, S: ShareState>(
     rt: &mut Rt<H<C>>,
-    e: Obj<lean::Expr>,
+    term: E,
     ctx: Ref<lean::AlphaShareContext>,
     mut state: Obj<S>,
     local: &mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
 ) -> R<VisitResult<S>> {
-    let term = e.borrow();
     let addr = term.addr();
     let shared_uncached = !S::CACHED && term.is_shared();
     if shared_uncached && !local.is_empty() && let Some((_, cached)) = local.get(&addr) {
         return Ok(Ok((cached.clone(), state)));
     }
-    let view = term.view(rt)?;
-    let composite = matches!(view, ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Mdata(_) | ExprView::Proj(_));
-    if composite && let Some(term) = S::cached(state.borrow(), term) {
-        return Ok(Ok((term.to_owned(), state)));
+    let er = term.erase();
+    let composite = if !er.is_external() {
+        matches!(er.obj_tag(), APP | LAM | FORALL | LET | MDATA | PROJ)
+    } else if let Some((k, _)) = er.external_word() && k & 0xff == super::super::handles::K_EXPR {
+        matches!(super::super::handles::handle_tag(k), APP | LAM | FORALL | LET | MDATA | PROJ)
+    } else {
+        matches!(term.view(rt)?, ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Mdata(_) | ExprView::Proj(_))
+    };
+    if composite && let Some(cached) = S::cached(state.borrow(), term) {
+        return Ok(Ok((cached.to_owned(), state)));
     }
     // A term handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
     // When the form it rebuilt to before is a key of this set, the traversal ends there again without projecting
     // child handles to hash `term`: each subterm finds the key it found then, inserting and throwing nothing.
     let handle = composite && term.is_external() && !ctx.check_proj();
     if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
-        if shared_uncached { local.insert(addr, (e.clone(), form.clone())); }
-        let state = S::found(state, e, form.clone());
+        if shared_uncached { local.insert(addr, (term.to_owned(), form.clone())); }
+        let state = S::found(state, term.to_owned(), form.clone());
         return Ok(Ok((form, state)));
     }
     let skip_lookup = if composite
@@ -335,23 +370,27 @@ fn visit<C: Core, S: ShareState>(
     } else {
         false
     };
-    if !skip_lookup {
+    let pre_hash = if !skip_lookup {
         let hash = alpha_hash_of(rt, term)?;
-        if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
-            let owned = term.to_owned();
-            if shared_uncached { local.insert(addr, (e.clone(), owned.clone())); }
+        if let Some(found) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
+            let owned = found.to_owned();
+            if shared_uncached { local.insert(addr, (term.to_owned(), owned.clone())); }
             return Ok(Ok((owned, state)));
         }
-    }
+        Some(hash)
+    } else {
+        None
+    };
     macro_rules! child {
         ($old:expr) => {{
             let old = $old?;
-            match visit(rt, old.to_owned(), ctx, state, local)? {
+            match visit(rt, old, ctx, state, local)? {
                 Ok((term, next)) => { state = next; (old, term) }
                 Err(error) => return Ok(Err(error)),
             }
         }};
     }
+    let view = term.view(rt)?;
     let rebuilt = match view {
         ExprView::App(v) => {
             let (old_fn, f) = child!(v.fn_(rt));
@@ -399,19 +438,20 @@ fn visit<C: Core, S: ShareState>(
             };
             if reject {
                 let f = S::go(rt);
-                let out = rt.call_fn_ir(f, (e, ctx, state))?;
+                let out = rt.call_fn_ir(f, (term.to_owned(), ctx, state))?;
                 return Ok(match out.borrow().view() {
                     StateResultView::Ok(v) => Ok((v.field0().to_owned(), v.field1().to_owned())),
                     StateResultView::Error(_) => Err(out),
                 });
             }
-            let state = S::insert(rt, state, e.clone())?;
-            return Ok(Ok((e, state)));
+            let owned = term.to_owned();
+            let state = S::insert_hashed(rt, state, pre_hash, owned.clone())?;
+            return Ok(Ok((owned, state)));
         }
         ExprView::Proj(v) => {
             if ctx.check_proj() {
                 let f = S::go(rt);
-                let out = rt.call_fn_ir(f, (e, ctx, state))?;
+                let out = rt.call_fn_ir(f, (term.to_owned(), ctx, state))?;
                 return Ok(match out.borrow().view() {
                     StateResultView::Ok(v) => Ok((v.field0().to_owned(), v.field1().to_owned())),
                     StateResultView::Error(_) => Err(out),
@@ -425,17 +465,20 @@ fn visit<C: Core, S: ShareState>(
             }
         }
         _ => {
-            let state = S::insert(rt, state, e.clone())?;
-            return Ok(Ok((e, state)));
+            let owned = term.to_owned();
+            let state = S::insert_hashed(rt, state, pre_hash, owned.clone())?;
+            return Ok(Ok((owned, state)));
         }
     };
-    let rebuilt = rebuilt.unwrap_or_else(|| e.clone());
-    let (form, state) = S::save(rt, state, e.clone(), rebuilt)?;
+    let known_missing_hash = if rebuilt.is_none() { pre_hash } else { None };
+    let e_owned = term.to_owned();
+    let rebuilt = rebuilt.unwrap_or_else(|| e_owned.clone());
+    let (form, state) = S::save(rt, state, e_owned.clone(), rebuilt, known_missing_hash)?;
     if shared_uncached {
-        local.insert(addr, (e.clone(), form.clone()));
+        local.insert(addr, (e_owned.clone(), form.clone()));
     }
-    if handle && !form.borrow().same(e.borrow()) {
-        rt.host.hs.set_alpha_shared(e.erase(), form.clone());
+    if handle && !form.borrow().same(term) {
+        rt.host.hs.set_alpha_shared(term.erase(), form.clone());
     }
     Ok(Ok((form, state)))
 }
@@ -448,7 +491,7 @@ fn is_key<C: Core>(rt: &mut Rt<H<C>>, set: Ref<AlphaSet>, e: E) -> R<bool> {
 
 fn run<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref<lean::AlphaShareContext>, state: Obj<S>) -> R<Obj<ShareResult<S>>> {
     let mut local = FxHashMap::default();
-    Ok(match visit(rt, e, ctx, state, &mut local)? {
+    Ok(match visit(rt, e.borrow(), ctx, state, &mut local)? {
         Ok((e, state)) => Obj::<ShareResult<_>>::ok(e, state),
         Err(error) => error,
     })
