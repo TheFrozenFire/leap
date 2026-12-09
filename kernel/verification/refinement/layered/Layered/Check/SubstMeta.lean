@@ -12,9 +12,6 @@ namespace Layered.Check
 
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
-theorem StorageGrowth.refl (s : scope_backend.Storage) : StorageGrowth s s :=
-  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
-
 theorem StorageGrowth.trans {a b c : scope_backend.Storage} (h : StorageGrowth a b) (k : StorageGrowth b c) :
     StorageGrowth a c :=
   ⟨h.packed.trans k.packed, h.extra.trans k.extra, h.level_args.trans k.level_args,
