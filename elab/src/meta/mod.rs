@@ -2045,7 +2045,7 @@ impl Meta {
             recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
             seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
             seen_cache_gen: std::cell::Cell::new(0),
-            seen_cache: Box::new([const { std::cell::Cell::new((0, 0, 0)) }; 1024]),
+            seen_cache: vec![std::cell::Cell::new((0, 0, 0)); 1024].into_boxed_slice().try_into().unwrap(),
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
