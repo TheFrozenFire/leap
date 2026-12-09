@@ -1909,7 +1909,7 @@ struct Slot {
     /// The sessions the slot's thread is to serve; none for the base's.
     queue: Option<std::sync::mpsc::Sender<Session>>,
     /// The slot's own checking threads, which carry its name: the inputs it serves check on them.
-    checkers: &'static leap_kernel::parse::CheckerPool,
+    checkers: leap_kernel::parse::Checkers,
 }
 
 /// A session handed to its slot's thread: its client's socket, the input it starts from, and its address.
@@ -2195,7 +2195,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         // Whatever input an earlier request installed checks on the slot's own threads.
-        kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers);
+        kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers.clone());
         if settles(&request) { tentative.settle(kernel)?; }
         if !matches!(request, Request::Fork(_)) { endpoint.changed = true; }
         let sample_cpu = matches!(

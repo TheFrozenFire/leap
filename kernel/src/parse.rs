@@ -355,7 +355,7 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     /// The checking threads this input's batches run on (`Input::bind_checkers`): the process's unless bound.
-    checkers: &'static checkers::Pool,
+    checkers: checkers::Checkers,
     jobs: Vec<Job>,
     /// True only during monotonic one-shot whole-stream import (`read_inner` with `drop_ingest`,
     /// no transaction, no views, no root, and local-only declarations). Requires a monotonic
@@ -706,8 +706,8 @@ impl Input {
         }
     }
     /// Run this input's checking batches on `pool` from now on.
-    pub fn bind_checkers(&mut self, pool: &'static checkers::Pool) {
-        self.checkers = pool;
+    pub fn bind_checkers(&mut self, checkers: checkers::Checkers) {
+        self.checkers = checkers;
     }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
@@ -718,7 +718,7 @@ impl Input {
             exprs: IndexMap::default(),
             count: 0,
             threads,
-            checkers: &checkers::CHECKERS,
+            checkers: checkers::Checkers::Process,
             jobs: Vec::new(),
             recording_deps: false,
             import_hints: true,
@@ -4418,7 +4418,7 @@ mod tests {
         let panicked = PANICKED.lock().unwrap().clone();
         assert!(!panicked.is_empty());
         for _ in 0..64 {
-            let id = checkers::CHECKERS.run_test(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
+            let id = checkers::Checkers::Process.run_test(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
     }
@@ -6125,7 +6125,7 @@ mod query;
 pub(crate) mod pages;
 #[path = "parse/checkers.rs"]
 mod checkers;
-pub use checkers::{pool as checker_pool, Pool as CheckerPool};
+pub use checkers::{pool as checker_pool, Checkers};
 pub use transaction::Checkpoint;
 pub(crate) use views::COPY;
 #[cfg(test)]
