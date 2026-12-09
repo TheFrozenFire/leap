@@ -1500,19 +1500,13 @@ private theorem subst_liftN_castAdd {ζ : Sigs} {ℓ a b : Nat} (σ : Subst ζ �
     simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
     congr 1; funext u; ext; simp [Ren.comp, Ren.wkFrom, show u.val < b + k by omega]
 
-private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
+theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {s : Fin b.types.length} {c : Fin (b.types[s]).ctors.length}
-    (m : Nat) (hm : m ≤ (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf)
+    {j : Fin (b.types.length + syn.registry.length)} {cExp : Fin (ctorsOfT syn.outss j.val)}
+    (m : Nat) (hm : m ≤ (bev.ctor j cExp).nf)
     (k : Nat) (extra : List Nat) (t : OpenTerm)
-    (_hNd : (syn.P.map Prod.fst ++ ((syn.fields (Fin.castAdd syn.registry.length s)
-      (c.cast (bev.dims_prim_ctors s))).take m).map Prod.fst ++ extra).Nodup)
-    (hIndep : ∀ y ∈ recIdsBeforeT (syn.fields (Fin.castAdd syn.registry.length s)
-      (c.cast (bev.dims_prim_ctors s)))
-      (syn.exits (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))) m,
-      t.freeIn y = false) :
-    let j := Fin.castAdd syn.registry.length s
-    let cExp := c.cast (bev.dims_prim_ctors s)
+    (_hNd : (syn.P.map Prod.fst ++ ((syn.fields j cExp).take m).map Prod.fst ++ extra).Nodup)
+    (hIndep : ∀ y ∈ recIdsBeforeT (syn.fields j cExp) (syn.exits j cExp) m, t.freeIn y = false) :
     let ev := bev.ctor j cExp
     let xs := syn.P.map Prod.fst ++ ((syn.fields j cExp).take m).map Prod.fst ++ extra
     (OpenTerm.close bev.priv t).FreeOK (fun x =>
@@ -1523,7 +1517,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
       ordLocalMap ev m hm k xs x = some v₂ →
       (Expr.var v₁ : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length (bev.fe.np + m + k)) =
         (toPubPrefix ev m hm).liftN k v₂) := by
-  intro j cExp ev xs
+  intro ev xs
   have hnp : (syn.P.map Prod.fst).length = bev.fe.np := by
     have h1 := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     simp [h1, bev.np_eq]
@@ -1558,7 +1552,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           rw [hv1, subst_liftN_castAdd, collapseSubst_param P ev m hm ⟨idx, h1⟩]
           rfl
         · by_cases h2 : idx < bev.fe.np + m
-          · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev, j, cExp]; omega⟩
+          · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev]; omega⟩
             have hord : ev.isRec g' = false := by
               by_contra hne
               have hrec : ev.isRec g' = true := Bool.eq_true_of_not_eq_false hne
@@ -1614,7 +1608,7 @@ private theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           rw [hv2, subst_liftN_castAdd]
           simp [toPubPrefix, h1]
         · by_cases h2 : idx < bev.fe.np + m
-          · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev, j, cExp]; omega⟩
+          · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev]; omega⟩
             simp only [h1, h2, ↓reduceDIte] at hord
             split at hord
             · next hord' =>
@@ -3851,13 +3845,13 @@ theorem blockOf_pubCtor_typeEq (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           rw [hEq]; exact SubstWF.id hΓFull_wf)
         hSubFullOrd (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
         htI_cl (by
-          have hxs : syn.P.map Prod.fst ++ ((syn.fields (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).take ev.nf).map Prod.fst ++ [] =
-              syn.P.map Prod.fst ++ (syn.fields j cExp).map Prod.fst := by rw [show syn.fields (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s)) = syn.fields j cExp from rfl, hTakeFull, List.append_nil]
+          have hxs : syn.P.map Prod.fst ++ ((syn.fields j cExp).take ev.nf).map Prod.fst ++ [] =
+              syn.P.map Prod.fst ++ (syn.fields j cExp).map Prod.fst := by rw [hTakeFull, List.append_nil]
           change Term.FreeOK _ _
           simpa only [hxs, Nat.add_zero] using hFrCol)
         (fun x v₁ v₂ h1 h2 => Or.inl (by
-          have hxs : syn.P.map Prod.fst ++ ((syn.fields (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).take ev.nf).map Prod.fst ++ [] =
-              syn.P.map Prod.fst ++ (syn.fields j cExp).map Prod.fst := by rw [show syn.fields (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s)) = syn.fields j cExp from rfl, hTakeFull, List.append_nil]
+          have hxs : syn.P.map Prod.fst ++ ((syn.fields j cExp).take ev.nf).map Prod.fst ++ [] =
+              syn.P.map Prod.fst ++ (syn.fields j cExp).map Prod.fst := by rw [hTakeFull, List.append_nil]
           exact hPhiEq x v₁ v₂ (by simpa only [hxs, Nat.add_zero] using h1) (by simpa only [hxs, Nat.add_zero] using h2)))
         htI_av (by rw [htk, Tele.append_nil]; exact hRdI.1)
         (by rw [htk, Tele.append_nil]; exact hiExpTy)
