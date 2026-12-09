@@ -68,6 +68,37 @@ theorem reservedOK_inductive_rows_indep {rows₁ rows₂ : List Row} {r : Row}
   · simp [ReservedOK, h4, hneAx]
   simp only [ReservedOK, h1, h2, h3, h4, ↓reduceIte]
 
+/-! ### Peeling leading `.pi` binders of an open tree -/
+
+/-- Peel `k` leading `.pi` binders on an `OpenTerm` (purely syntactic). -/
+def OpenTerm.peelPis : Nat → OpenTerm → Option OpenTerm
+  | 0, t => some t
+  | n + 1, .pi _ b => OpenTerm.peelPis n b
+  | _ + 1, _ => none
+
+theorem openTerm_peelPis_of_toClosedDExpr :
+    ∀ (n : Nat) {t : OpenTerm} {d bodyD : DExpr SessionHead},
+      OpenTerm.toClosedDExpr t = some d →
+      DExpr.peelPis n d = some bodyD →
+      ∃ b, OpenTerm.peelPis n t = some b ∧ OpenTerm.toClosedDExpr b = some bodyD
+  | 0, _, _, _, h1, h2 => by
+    simp only [DExpr.peelPis, Option.some.injEq] at h2; subst h2
+    exact ⟨_, rfl, h1⟩
+  | n + 1, .pi _ b, _, _, h1, h2 => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h1
+    obtain ⟨_, _, dB, hdB, rfl⟩ := h1
+    simp only [DExpr.peelPis] at h2
+    exact openTerm_peelPis_of_toClosedDExpr n hdB h2
+  | _ + 1, .bound _, _, _, h1, h2 | _ + 1, .free _, _, _, h1, h2
+  | _ + 1, .sort _, _, _, h1, h2 | _ + 1, .const _ _, _, _, h1, h2
+  | _ + 1, .app _ _, _, _, h1, h2 | _ + 1, .lam _ _, _, _, h1, h2
+  | _ + 1, .letE _ _ _, _, _, h1, h2 | _ + 1, .proj _ _ _, _, _, h1, h2
+  | _ + 1, .natLit _, _, _, h1, h2 | _ + 1, .strLit _, _, _, h1, h2 => by
+    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h1
+    first
+    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := h1; cases h2)
+    | (obtain ⟨_, _, _, _, rfl⟩ := h1)
+
 /-! ### Positive helpers in `BlockLayoutPos` -/
 
 def Kind.isFormer : Kind → Bool

@@ -2357,39 +2357,6 @@ theorem formerOpensT_rename (ν : Renaming) {x z : OpenTerm} {bs : List OpenBind
     · exact congrArg (OpenTerm.rename ν) (hA ((openTerm_simple_rename ν).mp hsim))
     · simpa [OpenTerm.rename, OpenTermH.mapHead, openTermH_mapHead_substOne] using ih
 
-/-- Peel `k` leading `.pi` binders on an `OpenTerm` (purely syntactic). -/
-def OpenTerm.peelPis : Nat → OpenTerm → Option OpenTerm
-  | 0, e => some e
-  | k + 1, .pi _ b => peelPis k b
-  | _ + 1, _ => none
-
-theorem openTerm_peelPis_of_toClosedDExpr {k : Nat} {e : OpenTerm} {r body : DExpr SessionHead}
-    (hr : OpenTerm.toClosedDExpr e = some r) (hp : DExpr.peelPis k r = some body) :
-    ∃ e', OpenTerm.peelPis k e = some e' ∧ OpenTerm.toClosedDExpr e' = some body := by
-  induction k generalizing e r with
-  | zero => cases hp; exact ⟨e, rfl, hr⟩
-  | succ k ih =>
-    cases e with
-    | pi A B =>
-      simp only [OpenTerm.toClosedDExpr, Bind.bind, Pure.pure,
-        Option.bind_eq_some_iff, Option.some.injEq] at hr
-      obtain ⟨rA, _, rB, hrB, hEq⟩ := hr; subst hEq
-      exact ih hrB hp
-    | bound _ | sort _ | const _ _ | natLit _ | strLit _ => cases hr; cases hp
-    | free _ => cases hr
-    | app _ _ | lam _ _ =>
-      simp only [OpenTerm.toClosedDExpr, Bind.bind, Pure.pure,
-        Option.bind_eq_some_iff, Option.some.injEq] at hr
-      obtain ⟨_, _, _, _, hEq⟩ := hr; subst hEq; cases hp
-    | letE _ _ _ =>
-      simp only [OpenTerm.toClosedDExpr, Bind.bind, Pure.pure,
-        Option.bind_eq_some_iff, Option.some.injEq] at hr
-      obtain ⟨_, _, _, _, _, _, hEq⟩ := hr; subst hEq; cases hp
-    | proj _ _ _ =>
-      simp only [OpenTerm.toClosedDExpr, Bind.bind, Pure.pure,
-        Option.bind_eq_some_iff, Option.some.injEq] at hr
-      obtain ⟨_, _, hEq⟩ := hr; subst hEq; cases hp
-
 theorem openTerm_peelPis_abstractOne (x : Nat) :
     ∀ {k : Nat} {e e' : OpenTerm} {d : Nat},
       OpenTerm.peelPis k e = some e' →
@@ -5273,7 +5240,7 @@ private theorem blockLayoutPos_hosts_genRestore {rows' : List Row} {ν : Renamin
             rw [← hEq, openTerm_allNames_toOpen] at hmExp
             exact (hdeclCl ⟨j₀.val, hjLt⟩).2 ⟨c₀.val, hcLt⟩ m hmExp
           · obtain ⟨rD, bodyD, hrD, hpeelD, hgetOut⟩ := (hexpRoot j₀ c₀).2 hregE
-            obtain ⟨e', hpeelE, he'D⟩ := openTerm_peelPis_of_toClosedDExpr hrD hpeelD
+            obtain ⟨e', hpeelE, he'D⟩ := openTerm_peelPis_of_toClosedDExpr _ hrD hpeelD
             rw [hrootEq] at hpeelE
             obtain ⟨e'', hpeelE'', he''All⟩ := openTerm_peelPis_bindRaw_allNames own
               (OpenTermH.bindRaw false written ret)
@@ -5781,7 +5748,7 @@ theorem blockLayoutPos_rows_rename {sp : List Name} {before : List Entry} {b : B
         rw [← hEq, openTerm_allNames_toOpen] at hmExp
         exact (hdeclCl ⟨j.val, hjLt⟩).2 ⟨c.val, hcLt⟩ m hmExp
       · obtain ⟨rD, bodyD, hrD, hpeelD, hgetOut⟩ := (hexpRoot j c).2 hregE
-        obtain ⟨e', hpeelE, he'D⟩ := openTerm_peelPis_of_toClosedDExpr hrD hpeelD
+        obtain ⟨e', hpeelE, he'D⟩ := openTerm_peelPis_of_toClosedDExpr _ hrD hpeelD
         rw [hrootEq] at hpeelE
         obtain ⟨e'', hpeelE'', he''All⟩ := openTerm_peelPis_bindRaw_allNames (syn.ctorParams j c)
           (OpenTermH.bindRaw false (syn.fields j c) (syn.ret j c))

@@ -1263,7 +1263,7 @@ theorem primaryRecIdxPre_map_eq (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
     (((blockOf P b syn bev).ctors s c).recursive f).indices i =
       (primaryRecIdxPre P b syn bev s c f i).map (.step .refl) := rfl
 
-private theorem recExitAux_eq {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r : Nat}
+theorem recExitAux_eq {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r : Nat}
     {fe : FormerEv E₀ ℓ₀ (p + r)} {j : Fin (p + r)} (ev : CtorEv fe j)
     (g : Fin ev.nf) (hg : ev.isRec g = true)
     {arity : Nat} {Δ : Ctx (famAxSigs ζ₀ ℓ₀ (p + r)) ℓ₀ (fe.np + g.val) (fe.np + g.val + arity)}
