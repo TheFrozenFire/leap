@@ -688,4 +688,97 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
   have hfin := key arity le_rfl
   rwa [teleTake_full, teleTake_full] at hfin
 
+/-! ### 5. Index agreement along a convertible prefix -/
+
+/-- `Ctx.get` of an appended telescope at a position in the suffix. -/
+theorem ctx_get_append_natAdd_zc {ζ : Sigs} {ℓ a m : Nat} (Θ : Ctx ζ ℓ 0 a) (Δ : Ctx ζ ℓ a (a + m))
+    (j : Fin m) :
+    (Θ ++ Δ).get (Fin.natAdd a j) = (Δ.proj j).rename (Fin.castLE (by omega)) := by
+  rw [Ctx.get_eq_entry_rename _ _ (a + j.val) (by omega) (by simp),
+    Ctx.entry_append_right _ _ _ (Nat.le_add_right a j.val), Ctx.proj_eq_entry]
+
+/-- Indices that agree, each at the index type of its own prefix in the second tuple, agree at
+the index types of the first tuple (`TeleIdxEqNoRec`), by substitution congruence along the
+already-agreeing prefix. -/
+theorem teleIdxEqNoRec_of_conv_zc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {ℓ n ℓ₀ a : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Θ : Ctx (ζ₀.snoc (.inductive ι)) ℓ₀ 0 a} {ls : Fin ℓ₀ → Level ℓ}
+    {ps : Fin a → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hps : (E₀.snoc (.inductive I))[Γ] ⊢[.noRec] ps ⊣ Θ{ls}) :
+    ∀ {m : Nat} (Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ₀ a (a + m)),
+      TeleWFR (E₀.snoc (.inductive I)) .noRec (fun _ => True) .nil (Θ ++ Δ) →
+      ∀ (is₁ is₂ : Fin m → Expr (ζ₀.snoc (.inductive ι)) ℓ n),
+        (∀ i : Fin m, DefeqNoRec E₀ I Γ (is₁ i) (is₂ i)
+          (((Δ.proj i){ls}).subst (Fin.append ps fun prev => is₂ (prev.castLE i.isLt.le)))) →
+        TeleIdxEqNoRec E₀ I Γ Δ ls ps is₁ is₂ := by
+  intro m Δ
+  induction Δ using Tele.addInduction with
+  | nil => intro _ _ _ _ i; exact i.elim0
+  | snoc m Δ' A ih =>
+    intro hΘΔ is₁ is₂ h
+    have .snoc hΘΔ' hA := hΘΔ
+    obtain ⟨u, _, hA⟩ := hA
+    have ih' := ih hΘΔ' (fun j => is₁ j.castSucc) (fun j => is₂ j.castSucc) (fun j => by
+      have hj := h j.castSucc
+      simp only [Ctx.proj_castSucc] at hj
+      exact hj)
+    intro i
+    cases i using Fin.lastCases with
+    | cast j =>
+      have hj := ih' j
+      simp only [Ctx.proj_castSucc]
+      exact hj
+    | last =>
+      have hl := h (Fin.last m)
+      simp only [Ctx.proj_last] at hl ⊢
+      have hσ : SubstEqR (E₀.snoc (.inductive I)) .noRec ((Θ ++ Δ'){ls}) Γ
+          (Fin.append ps fun prev => is₁ (prev.castLE (Fin.last m).isLt.le))
+          (Fin.append ps fun prev => is₂ (prev.castLE (Fin.last m).isLt.le)) := by
+        intro v
+        cases v using Fin.addCases with
+        | left p =>
+          simp only [Fin.append_left]
+          have hp := hps p
+          have e1 : ((Θ ++ Δ'){ls}).get (Fin.castAdd m p) = ((Θ{ls}).get p).rename (Fin.castAdd m) := by
+            rw [Ctx.instL_append, Ctx.get_eq_entry_rename (Θ{ls} ++ Δ'{ls}) (Fin.castAdd m p) p.val (by omega) rfl,
+              Ctx.get_eq_entry_rename (Θ{ls}) p p.val p.isLt rfl, Ctx.entry_append_left _ _ _ p.isLt, Expr.rename_rename]
+            rfl
+          rw [e1, Expr.rename_subst]
+          have e2 : Subst.precomp (Fin.append ps fun prev => is₁ (prev.castLE (Fin.last m).isLt.le))
+              (Fin.castAdd m) = ps := funext fun w => by
+            show Fin.append ps _ (Fin.castAdd m w) = ps w
+            exact Fin.append_left _ _ _
+          convert hp using 2
+          all_goals first | exact e2 | rfl
+        | right j =>
+          simp only [Fin.append_right]
+          have hj := ih' j
+          have e1 : ((Θ ++ Δ'){ls}).get (Fin.natAdd a j) = ((Ctx.proj j Δ'){ls}).rename (Fin.castLE (by omega)) := by
+            rw [← Ctx.get_instL, ctx_get_append_natAdd_zc, Expr.instL_rename]
+          rw [e1, Expr.rename_subst]
+          have e2 : Subst.precomp (Fin.append ps fun prev => is₁ (prev.castLE (Fin.last m).isLt.le))
+              (Fin.castLE (by omega) : Fin (a + j.val) → Fin (a + m)) =
+              Fin.append ps fun prev => is₁ ((prev.castLE j.isLt.le).castSucc) := by
+            funext w
+            cases w using Fin.addCases with
+            | left q => simp [Subst.precomp]
+            | right q =>
+              simp only [Subst.precomp, Fin.append_right]
+              have hw : (Fin.castLE (by omega) (Fin.natAdd a q) : Fin (a + m)) = Fin.natAdd a (q.castLE j.isLt.le) :=
+                Fin.ext rfl
+              rw [hw, Fin.append_right]
+              rfl
+          convert hj using 2
+          all_goals first | exact Fin.ext rfl | exact e2
+      have hΓ₁ : (E₀.snoc (.inductive I))[(Θ ++ Δ'){ls}] ⊢[.noRec] ok := by
+        have h1 := (TeleWFR.instLevel (Q := fun _ => True) ls (fun _ => trivial)
+          (show TeleWFR (E₀.snoc (.inductive I)) .noRec (fun _ => True) .nil (Θ ++ Δ') from hΘΔ')).appendCtxWF .nil
+        simpa [Tele.nil_append] using h1
+      have hT := TypeEqR.substitution_congr (HeadRuleSet.noRec_quotRegular) hΓ₁ hσ
+        (.single ⟨u{ls}, by
+          have h := hA.instLevel ls
+          simp only [Tele.nil_append] at h
+          exact h⟩)
+      exact (Layered.Check.typeEqNoRec_symm hT).conv hl
+
 end Model
