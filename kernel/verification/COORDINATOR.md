@@ -48,13 +48,14 @@ The reviewers decide technical questions jointly: each derives independently, th
 ## Open items
 
 - **For Gregor:** the forward `Chars::next` model (flag 2a-11). The reviewers approve it as generic std trust mirroring `next_back`. 2a and W3 hold the patch until he answers.
-- **`refuse_in_cores` gate:** W3 implemented the zero-exemption rule at `328e59205e`. Astra signed; Fable's audit is pending.
+- **`refuse_in_cores` gate:** signed by both at `328e59205e` (zero exemptions). Conditions for the generator and audit: the command is last in every checked module; the end statement takes cores only from checked modules; cores never use lemmas stated about source functions.
 - **Stateful statements (wave 1):** Inductive, Declare and Flush are design-signed by both. In StepSim, S1, S2 and S5 are signed; S3 is a typo-level fix; S4 (host replay) is 2a's, below. DagSim/Module (`9e97874a21`) are blocked by Astra's D1–D5. D1 is critical: `StepGraphM6`'s begin-module step is unsatisfiable, which would make the module-DAG theorem vacuous. Fable's half of the audit is pending.
 - **Writer chain row 16:** `WriterDecodes` covers only the empty registry, while `write_bootstrap` always passes a non-empty one. The non-empty registry encoder and the extending branch need an owner.
 - **2b:** the push spec (`free_variable`, `same_packed` hint hits, `Storage::node`), then `Layered/Terms/*` onto the new store API.
 - **W3:** `Host/Generated` bodies via the call-stack machine (lemmas proved by the 1c prover), and the gate fix.
 - **Lead:** explain and close the gap between leap-path checking and the arena (see below). Priority item: the 4.36 test `elab/grind_hom_large_coeff.lean` takes over 60 s in `nbe` reducing `CommRing.eq_norm_exprC` on `UInt64` max, and it blocks LP's port (a temporary deviation on `next`). The lead tells LP when the fix lands. Fixes land as `kernel-proof-fixes-2`, gated on leap-path wall time (elab-ab).
 - **Host replay soundness (2b-8, co-signed at plan `59c6d74864`, not yet implemented):** with `ConcurrentRuntime` constraining only `code (.abi ..)` and the `ResourceReplay.heapEffect` wildcard, `kernel_sound` is false as stated (Astra, at `97f18b0017`). 2a makes `heapEffect` wildcard-free and pins `code (.site ..)` and `code (.work _)`, NonVacuous follows, then 2b proves the seams. M5 can't close before this.
+- **Module model:** a no-op `declare` refusal rule for import roots, proposed by Fable and awaiting Astra. It adds a step and leaves the soundness and consistency statements untouched. If the reviewers judge that it narrows the end statement, it goes to Gregor. Module.lean is unsigned (Fable M1–M6, which overlap Astra's D1).
 - **Known kernel bug, not fixed under the freeze:** the image writer allows `2^31 - 1` wide masks and the loader refuses that count (`flat.rs:222`, `>=` should be `>`).
 
 ## Performance reference (frozen kernel)
