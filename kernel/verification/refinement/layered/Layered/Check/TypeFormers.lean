@@ -407,7 +407,7 @@ that is not a Π node. -/
 inductive TeleSteps (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node) :
     U32 → List (U32 × U32) → U32 → Prop
   | stop {e : U32} {n : expr_ast.Node} : nodes e.val = some n → (∀ a b, n ≠ .Pi a b) →
-      TeleSteps W T Δ nodes e [] e
+      TeleSteps W T Δ nodes e ([] : List _) e
   | pi {e a b x e2 e3 ef : U32} {xs : List (U32 × U32)} {rb rx : RawTerm} :
       nodes e.val = some (.Pi a b) →
       RawTermDenotes nodes b rb → RawTermDenotes nodes x rx → RawTermDenotes nodes e2 (rb.substOne rx 0) →
@@ -1459,7 +1459,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       · have hpair : qs.Pairwise (fun a b => a.1.val < b.1.val) :=
           List.pairwise_iff_getElem.mpr fun i j hi hj hij => hpwQ i j hi hj hij
         obtain ⟨hpe, hpq'⟩ := hpq hf
-        have h0 := ParamsAhead.of_locals (S := S) [] (qs := qs.take np.val) (rest := qs.drop np.val)
+        have h0 := ParamsAhead.of_locals (S := S) ([] : List _) (qs := qs.take np.val) (rest := qs.drop np.val)
           (by rw [← hpq']; exact hp'.1)
           (by simp only [List.nil_append, List.take_append_drop]; exact hpair) (by simpa using hLF) (by simpa using hLNF)
         exact ParamsAhead.mono (fun i hi => by simp [addQs] at hi) h0
@@ -2043,7 +2043,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
   cases Result.ok_injective hit2
   obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
     check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
-    G Δ Lvl.zero hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) [] (by rw [hparams]; exact ⟨.nil, .nil⟩)
+    G Δ Lvl.zero hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) ([] : List _) (by rw [hparams]; exact ⟨.nil, .nil⟩)
     trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
   exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
     ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR,

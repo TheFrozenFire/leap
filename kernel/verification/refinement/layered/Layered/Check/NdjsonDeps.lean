@@ -77,7 +77,7 @@ structure ClosedB (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Nod
 
 /-- With nothing pending, a reached node names only declared constants at and below it. -/
 theorem ClosedB.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
-    (h : ClosedB declared nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
+    (h : ClosedB declared nodes deps ([] : List _)) {u n : U32} (hr : ConstReach nodes u n) :
     MarkedB deps u → declared n := by
   induction hr with
   | here hx hn =>
@@ -203,7 +203,7 @@ def WalkLiteral (a b : parse.Input) : expr_ast.Node → Prop
 /-- Induction over the nodes actually popped by a successful plain dependency walk. Each step supplies its literal check, declared constants and the marks made on its children. -/
 theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (P : parse.Input → List U32 → Prop)
-    (done_ : ∀ a, out.2.1 = a → P a [])
+    (done_ : ∀ a, out.2.1 = a → P a ([] : List _))
     (step : ∀ (a b : parse.Input) (tail next : List U32) (e : U32) (nd : expr_ast.Node),
       termCell a.t.scope e.val = some nd →
       b.t = a.t → b.env = a.env → b.views = a.views → b.recording_deps = a.recording_deps → b.base_verdicts = a.base_verdicts →
@@ -224,14 +224,14 @@ theorem depB_loop_ok :
       ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   intro todo self out run accepted wf
   let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
   apply depB_loop_induct (out := out) P _ _ todo self run accepted wf
@@ -313,7 +313,7 @@ structure ClosedS (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Nod
 
 /-- With nothing pending, a checked node names only declared constants at and below it. -/
 theorem ClosedS.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {sm : parse.StreamMemo}
-    (h : ClosedS declared nodes sm []) {u n : U32} (hr : ConstReach nodes u n) :
+    (h : ClosedS declared nodes sm ([] : List _)) {u n : U32} (hr : ConstReach nodes u n) :
     MarkedS sm u → declared n := by
   induction hr with
   | here hx hn =>
@@ -358,7 +358,7 @@ theorem depS_loop_ok :
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ out.2.1.dependencies = self.dependencies ∧
         out.2.1.stream_memo.param_ok = self.stream_memo.param_ok ∧
-        ClosedS (Declared out.2.1) (termCell self.t.scope) out.2.1.stream_memo [] ∧
+        ClosedS (Declared out.2.1) (termCell self.t.scope) out.2.1.stream_memo ([] : List _) ∧
         (∀ u, MarkedS self.stream_memo u → MarkedS out.2.1.stream_memo u) ∧
         MarksBound (termCell self.t.scope) (MarkedS self.stream_memo) (MarkedS out.2.1.stream_memo)
           todo.val := by
@@ -368,8 +368,8 @@ theorem depS_loop_ok :
 table empty, and the plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
-    ClosedS (Declared inp) (termCell inp.t.scope) inp.stream_memo [] ∧ ∀ j, memoFlag inp.dependencies j = false
-  else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies []
+    ClosedS (Declared inp) (termCell inp.t.scope) inp.stream_memo ([] : List _) ∧ ∀ j, memoFlag inp.dependencies j = false
+  else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies ([] : List _)
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=

@@ -1232,7 +1232,7 @@ def WriterDecodesAny : Prop :=
     WriterStoreOK input →
     (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
       ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    encodeReply r wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    encodeReply r wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d V,
@@ -1281,13 +1281,13 @@ theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWr
     cases bimg with
     | none =>
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        hf hk hb wi si abs input (Slice.from [] (by simp)) source w0 w val false none
+        hf hk hb wi si abs input (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
     | some img =>
       have hbi : baseOpt = some img := shared_base_image_reply_coherent hcoh hbimg
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        he hk hb wi si abs input img (Slice.from [] (by simp)) source w0 w val false none
+        he hk hb wi si abs input img (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst (hbase img hbi) hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
 
@@ -1302,7 +1302,7 @@ def WriterDecodes : Prop :=
     WriterStoreOK input →
     (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
       ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    snapshot.encode.encode wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ r, Leap.Image.decode (formatOf source fp) (bytesOfL (abs w).bytes) = some r ∧
@@ -1310,7 +1310,7 @@ def WriterDecodes : Prop :=
 
 theorem writerDecodes_of_any (hany : WriterDecodesAny) : WriterDecodes := by
   intro hk hb W wi si abs input source w0 w fp hs hfp hst hbase henc hchk
-  obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from [] (by simp)) source w0 (.Ok w) henc
+  obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from ([] : List _) (by simp)) source w0 (.Ok w) henc
   obtain ⟨_, V, _, hdec, _, hrows⟩ := hany hk hb r wi si abs input source w0 w hs hfp hst hbase hr hchk
   exact ⟨V.rows, hdec, hrows⟩
 

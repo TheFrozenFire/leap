@@ -20,7 +20,7 @@ private abbrev WireOperand := parse.artifact.wire.Row
 encoder used to write its reference. -/
 inductive PayloadNameWrites (declarations : Bool) :
     Writer → Encoder → List U32 → List WireOperand → Writer → Encoder → Prop
-  | nil {writer encoder} : PayloadNameWrites declarations writer encoder [] [] writer encoder
+  | nil {writer encoder} : PayloadNameWrites declarations writer encoder ([] : List _) [] writer encoder
   | cons {writer encoder key keys row records middle next final output}
       (selected : (if declarations then encoder.declaration key else encoder.name key) =
         Result.ok (.Ok row, next))
@@ -943,7 +943,7 @@ theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
       product.bytes.val.map (fun b => UInt8.ofNat b.val) = headerBytes ++ payloadBytes ∧
       records.map Prod.snd = call.rows.declarations.val ∧
       List.Forall₂ (PayloadSourceAt call.closed) call.rows.declarations.val (records.map Prod.fst) ∧
-      reads (readMany records.length readPayload) payloadBytes (records.map Prod.fst) [] := by
+      reads (readMany records.length readPayload) payloadBytes (records.map Prod.fst) ([] : List _) := by
   obtain ⟨rowOrder, _, assembly⟩ := call.section_assembly
   obtain ⟨_, _, encoder, initial, directoryStart, directory, payload, _, _, _, empty, _, writes, _, bytes⟩ := assembly
   obtain ⟨records, emitted, members, appended, fields, read⟩ := writes.payload_decoded canonical
@@ -953,7 +953,7 @@ theorem WriterBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
     simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at empty
     rw [← Result.ok_injective empty]
     rfl
-  have parsed := read []
+  have parsed := read ([] : List _)
   simp only [alloc.vec.Vec.deref, Slice.from_val, List.append_nil] at members parsed
   have recordCount : records.length = (call.blocks.val.flatMap (fun b => b.val)).length := by
     simpa only [List.length_map] using congrArg List.length members

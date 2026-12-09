@@ -13,7 +13,7 @@ namespace Layered.Check
 /-- Each named dependency starts with the terms and verdict map returned by its predecessor. -/
 inductive DependencyCalls (ev : env.Environment) (ctx : synthetic.Context) (closure : native.Closure) :
     List native.Op → term.Terms → NativeVerdicts → term.Terms → NativeVerdicts → Prop
-  | nil {t vs} : DependencyCalls ev ctx closure [] t vs t vs
+  | nil {t vs} : DependencyCalls ev ctx closure ([] : List _) t vs t vs
   | cons {dep deps t vs t1 vs1 entry after text d} :
       native.Op.spelling dep = Result.ok text → native.Closure.get closure text = Result.ok (some d) →
       native.authorized t ev ctx vs d = Result.ok (true, t1, vs1) →

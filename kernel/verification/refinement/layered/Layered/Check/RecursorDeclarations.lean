@@ -170,7 +170,7 @@ theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U
       qs.length = n.val := by
   unfold inductive.binder_locals at h
   obtain ⟨G', qs, hq, hm, hgR, hstR, hrun, hfr, hpeel, hlen⟩ :=
-    binder_locals_loop_ok hF _ _ _ _ _ h vs ck' rfl G Δ hinv ho hmeta hty hgI [] ⟨by simp [alloc.vec.Vec.new], .nil⟩
+    binder_locals_loop_ok hF _ _ _ _ _ h vs ck' rfl G Δ hinv ho hmeta hty hgI ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩
   exact ⟨G', qs, hq, hm, hgR, hstR, by simpa using hrun, hfr, hpeel, by simpa using hlen⟩
 
 include hF in
@@ -197,7 +197,7 @@ theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : 
   cases Result.ok_injective hiter
   obtain ⟨G', rest, qs', hq, hm, hgR, hstR, hinf, hall, hrun, hfr⟩ :=
     motive_infos_loop_ok hF params levels elim _ ck _ _ h infos ck' rfl G Δ hinv ho hmeta
-      (by simpa [sliceRest] using htys) pqs hps [] ⟨by simp [alloc.vec.Vec.new], .nil⟩ hpl hL
+      (by simpa [sliceRest] using htys) pqs hps ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩ hpl hL
       (by simpa [sliceRest] using hcls) hgI
   simp [alloc.vec.Vec.new] at hinf
   refine ⟨G', qs', hq, hm, hgR, hstR, ?_, by simpa using hrun, hfr⟩

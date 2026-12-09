@@ -254,7 +254,7 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
         (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
           = Result.ok false)
         (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-          names = Result.ok false)) seen [] →
+          names = Result.ok false)) seen ([] : List _) →
       (∀ c ∈ iter.slice.val.drop iter.i, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw) →
       ∀ c ∈ iter.slice.val.drop iter.i, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧
         ∀ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw →
@@ -302,9 +302,9 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
             names = Result.ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             names = Result.ok false) 0 raw := fun raw hraw =>
-      (uniform_sound hw hnp _ _ _ _ hu rfl raw [] hraw hseen (fun _ hk => by cases hk) (by simp [stackIds])).1
+      (uniform_sound hw hnp _ _ _ _ hu rfl raw ([] : List _) hraw hseen (fun _ hk => by cases hk) (by simp [stackIds])).1
     have hseen1 := fun raw hraw =>
-      (uniform_sound hw hnp _ _ _ _ hu rfl raw [] hraw hseen
+      (uniform_sound hw hnp _ _ _ _ hu rfl raw ([] : List _) hraw hseen
         (fun _ hk => by cases hk) (by simp [stackIds])).2
     rw [hdrop] at hc
     rcases List.mem_cons.mp hc with rfl | hc
@@ -316,7 +316,7 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
             names = Result.ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            names = Result.ok false)) seen1 [] := by
+            names = Result.ok false)) seen1 ([] : List _) := by
         obtain ⟨raw0, hraw0⟩ := hdec _ (by rw [hdrop]; exact .head _)
         exact hseen1 raw0 hraw0
       exact ih _ _ _ h hr hseen1' (fun c' hc' => hdec c' (by rw [hdrop]; exact List.mem_cons_of_mem _ (by simpa using hc')))
@@ -353,7 +353,7 @@ theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Cto
       (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
         = Result.ok false)
       (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-        names = Result.ok false)) seen [] := fun k hk => absurd hk (hnone k)
+        names = Result.ok false)) seen ([] : List _) := fun k hk => absurd hk (hnone k)
   intro c hc
   exact check_ctor_params_loop_ok hw hnp _ _ _ h rfl hempty (by simpa using hdec) c (by simpa using hc)
 

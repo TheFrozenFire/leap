@@ -38,7 +38,7 @@ private theorem text_output_width {before after : Writer} {moduleText : String}
   obtain ⟨bytes, appended, read⟩ := field
   refine ⟨bytes, appended, ?_, read⟩
   by_contra short
-  have empty := read []
+  have empty := read ([] : List _)
   simp [reads, readText, readCount, readU32, takeBytes, Bind.bind, StateT.bind, short] at empty
 
 private abbrev ImportsResult :=

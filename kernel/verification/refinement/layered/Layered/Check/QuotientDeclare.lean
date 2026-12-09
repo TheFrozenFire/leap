@@ -128,13 +128,13 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
     {en : nbe.Engine}
     (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
-      en.packed.val = frozen.elim [] (fun f => (alloc.sync.Arc.deref f.packed).values.val) ∧
-      en.extra.val = frozen.elim [] (fun f => (alloc.sync.Arc.deref f.extra).values.val) ∧
+      en.packed.val = frozen.elim ([] : List _) (fun f => (alloc.sync.Arc.deref f.packed).values.val) ∧
+      en.extra.val = frozen.elim ([] : List _) (fun f => (alloc.sync.Arc.deref f.extra).values.val) ∧
       en.locals.val = [] ∧ en.d = 0#u32 ∧
       en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) ∧
-      en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim []
+      en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim ([] : List _)
         fun v => v.val) := by
   sorry
 
@@ -148,7 +148,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
       en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) ∧
-      en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim []
+      en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim ([] : List _)
         fun v => v.val) := by
   sorry
 

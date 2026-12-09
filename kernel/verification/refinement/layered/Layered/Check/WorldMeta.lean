@@ -385,7 +385,7 @@ theorem world_packedHasFreeTrue (hW : ∀ (e : U32) x, termCell en.t.scope e.val
     omega
 
 theorem closed_eval {levels : Nat → Option level_ast.Univ} :
-    ∀ {l : U32}, LevelClosedA levels l → ∃ u, LvlEval levels l u ∧ Lvl.AllowedIn [] u := by
+    ∀ {l : U32}, LevelClosedA levels l → ∃ u, LvlEval levels l u ∧ Lvl.AllowedIn ([] : List _) u := by
   intro l h
   induction h with
   | zero hc => exact ⟨_, .zero hc, fun _ _ _ => rfl⟩
@@ -403,7 +403,7 @@ theorem closed_eval {levels : Nat → Option level_ast.Univ} :
 
 theorem closed_usesOnly {levels : Nat → Option level_ast.Univ}
     (hsrc : ∀ (l : U32) x, levels l.val = some x → W.srcLevel l = some x) :
-    ∀ {l : U32}, LevelClosedA levels l → W.LevelUsesOnly l [] := by
+    ∀ {l : U32}, LevelClosedA levels l → W.LevelUsesOnly l ([] : List _) := by
   intro l h
   induction h with
   | zero hc => exact .zero (hsrc _ _ hc)
@@ -413,14 +413,14 @@ theorem closed_usesOnly {levels : Nat → Option level_ast.Univ}
 
 private theorem level_of_closed {levels : Nat → Option level_ast.Univ}
     (hlv : ∀ l u, LvlEval levels l u → W.level l = some u) {l : U32} (h : LevelClosedA levels l) :
-    ∃ u, W.level l = some u ∧ Lvl.AllowedIn [] u := by
+    ∃ u, W.level l = some u ∧ Lvl.AllowedIn ([] : List _) u := by
   obtain ⟨u, hu, ha⟩ := closed_eval h
   exact ⟨u, hlv l u hu, ha⟩
 
 private theorem mapM_closed {levels : Nat → Option level_ast.Univ}
     (hlv : ∀ l u, LvlEval levels l u → W.level l = some u) :
     ∀ (xs : List U32), (∀ l ∈ xs, LevelClosedA levels l) →
-      ∃ ls, xs.mapM W.level = some ls ∧ ∀ u ∈ ls, Lvl.AllowedIn [] u
+      ∃ ls, xs.mapM W.level = some ls ∧ ∀ u ∈ ls, Lvl.AllowedIn ([] : List _) u
   | [], _ => ⟨[], rfl, fun _ h => by cases h⟩
   | x :: xs, h => by
     obtain ⟨u, hu, ha⟩ := level_of_closed hlv (h x (.head _))

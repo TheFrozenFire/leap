@@ -615,7 +615,7 @@ noncomputable abbrev MemberOwner (inp : parse.Input) (n : U32) := storage.packed
 family, owner, and duplicate tests and the diagnostic produced at that branch. -/
 inductive BucketScan (inp : parse.Input) (kind : Str) :
     List U32 → List U32 → core.result.Result Unit (error_ast.Error error.Diagnostic) → Prop where
-  | done {seen} : BucketScan inp kind seen [] (.Ok ())
+  | done {seen} : BucketScan inp kind seen ([] : List _) (.Ok ())
   | skip {n ns seen r} (absent : ∀ d, ¬ BucketKind inp kind n d)
       (rest : BucketScan inp kind seen ns r) : BucketScan inp kind seen (n :: ns) r
   | keep {n ns seen d q owner r} (row : BucketKind inp kind n d)
@@ -734,7 +734,7 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
 
 theorem quotient_bucket_scan {inp : parse.Input} {kind : Str} {xs : Slice U32} {r}
     (call : parse.views.Input.check_quotient_bucket inp xs kind = Result.ok r) :
-    BucketScan inp kind [] xs.val r := by
+    BucketScan inp kind ([] : List _) xs.val r := by
   simpa using bucketLoopScan xs kind inp (alloc.vec.Vec.new U32) 0#usize r call
 
 
@@ -751,14 +751,14 @@ def BucketSelected (inp : parse.Input) (display : U32) (candidates : List U32) :
 
 inductive ImageMemberScan (inp : parse.Input) :
     List (Str × Str) → core.result.Result Unit (error_ast.Error error.Diagnostic) → Prop where
-  | done : ImageMemberScan inp [] (.Ok ())
+  | done : ImageMemberScan inp ([] : List _) (.Ok ())
   | skip {kind text rest r} (absent : displayLookup inp text = Result.ok none)
       (next : ImageMemberScan inp rest r) : ImageMemberScan inp ((kind, text) :: rest) r
   | pass {kind text rest display xs r} (found : displayLookup inp text = Result.ok (some display))
-      (bucket : BucketSelected inp display xs) (accepted : BucketScan inp kind [] xs (.Ok ()))
+      (bucket : BucketSelected inp display xs) (accepted : BucketScan inp kind ([] : List _) xs (.Ok ()))
       (next : ImageMemberScan inp rest r) : ImageMemberScan inp ((kind, text) :: rest) r
   | reject {kind text rest display xs err} (found : displayLookup inp text = Result.ok (some display))
-      (bucket : BucketSelected inp display xs) (rejected : BucketScan inp kind [] xs (.Err err)) :
+      (bucket : BucketSelected inp display xs) (rejected : BucketScan inp kind ([] : List _) xs (.Err err)) :
       ImageMemberScan inp ((kind, text) :: rest) (.Err err)
 
 private theorem imageMemberLoop (inp : parse.Input) : ∀ (iter : core.array.iter.IntoIter (Str × Str) 3#usize) r,

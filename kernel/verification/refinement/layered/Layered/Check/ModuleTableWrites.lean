@@ -19,12 +19,12 @@ def TableOutput {α β : Type} (read : Leap.EndStatement.ModuleWire.Field α)
     ∀ tail, reads (readMany sources.length read) (bytes ++ tail) rows tail
 
 theorem TableOutput.empty {α β : Type} (read : Leap.EndStatement.ModuleWire.Field α)
-    (related : β → α → Prop) (writer : Writer) : TableOutput read related [] writer writer :=
+    (related : β → α → Prop) (writer : Writer) : TableOutput read related ([] : List _) writer writer :=
   ⟨[], [], by simp, Nat.zero_le _, .nil, fun _ => rfl⟩
 
 theorem TableOutput.cons {α β : Type} {read : Leap.EndStatement.ModuleWire.Field α}
     {related : β → α → Prop} {source : β} {sources : List β}
-    {before middle after : Writer} {row : α} (emptyInput : read [] = none)
+    {before middle after : Writer} {row : α} (emptyInput : read ([] : List _) = none)
     (matched : related source row) (head : FieldOutput before middle read row)
     (rest : TableOutput read related sources middle after) :
     TableOutput read related (source :: sources) before after := by
@@ -33,7 +33,7 @@ theorem TableOutput.cons {α β : Type} {read : Leap.EndStatement.ModuleWire.Fie
   have positive : 0 < first.length := by
     cases first with
     | nil =>
-      have impossible := firstRead []
+      have impossible := firstRead ([] : List _)
       simp only [reads, List.nil_append, emptyInput] at impossible
       cases impossible
     | cons => simp
@@ -547,7 +547,7 @@ theorem TermKeySteps.decoded {before after : Encoder} (writes : TermKeySteps bef
       have positive : 0 < first.length := by
         cases first with
         | nil =>
-          have impossible := firstRead []
+          have impossible := firstRead ([] : List _)
           simp only [reads, List.nil_append, show readTerm [] = none by rfl] at impossible
           cases impossible
         | cons => simp

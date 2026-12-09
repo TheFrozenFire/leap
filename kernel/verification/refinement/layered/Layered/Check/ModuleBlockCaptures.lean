@@ -363,7 +363,7 @@ theorem generate_inner_former_scope {input output : parse.Input}
 /-- At each row, the rule checker takes its own package before reading the
 recursor. Its result supplies the next row's input. -/
 inductive ComputationRuleCalls : List env.Decl → parse.Input → parse.Input → Prop
-  | nil (input : parse.Input) : ComputationRuleCalls [] input input
+  | nil (input : parse.Input) : ComputationRuleCalls ([] : List _) input input
   | cons {row : env.Decl} {rows : List env.Decl} {input next output : parse.Input}
       (call : inductive.check_recursor_rules input row = Result.ok (.Ok (), next))
       (rest : ComputationRuleCalls rows next output) :

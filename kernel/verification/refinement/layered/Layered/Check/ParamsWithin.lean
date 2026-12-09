@@ -336,19 +336,19 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
-          | exact key _ [] h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
+          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
               (by simp [nodeChildren])
       | Const c us =>
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
           | (subst_vars
-             exact key _ [] h (by simp)
+             exact key _ ([] : List _) h (by simp)
               (const_allowed hnd hlw (by assumption) (by assumption) (by assumption) (by assumption))
               (by simp [nodeChildren]))
       | _ =>
         unwind h
-        exact key _ [] h (by simp) trivial (by simp [nodeChildren])
+        exact key _ ([] : List _) h (by simp) trivial (by simp [nodeChildren])
     · rename_i hb
       have he0 : SetMem seen e := hbf (by simpa using hb)
       refine finish todo1 seen1 h hsub1 (fun x hx => ?_) (fun _ hx => hx) (.inl he1)

@@ -135,7 +135,7 @@ structure SpellTrack (e0 e : env.Environment) (rows0 rows : U32 → Option env.D
   rows : ∀ text n, SpellingText text → nameGet e0 text = Result.ok (some n) → n ∉ N →
     (rows n).isSome = (rows0 n).isSome
 
-theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows [] :=
+theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows ([] : List _) :=
   ⟨List.nodup_nil, (fun _ h => nomatch h),
     by rw [List.length_nil, Nat.add_zero, Nat.mod_eq_of_lt (by simpa using e.synthetic_installs.hBounds)],
     (fun _ _ => rfl), (fun _ _ _ _ _ => rfl)⟩

@@ -435,8 +435,8 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
       (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
-      (blockNames inds.val ctors.val []).Nodup ∧
-      (∀ n ∈ blockNames inds.val ctors.val [], env.Environment.taken input.env n = Result.ok false) ∧
+      (blockNames inds.val ctors.val ([] : List _)).Nodup ∧
+      (∀ n ∈ blockNames inds.val ctors.val ([] : List _), env.Environment.taken input.env n = Result.ok false) ∧
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
@@ -462,7 +462,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), out) ∧
-        ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
+        ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
       SpellingRouteTotal input3 ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
@@ -476,7 +476,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
             (out4.recording_deps = false → out.dep_graph.owner = out4.dep_graph.owner)) ∧
-          ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
+          ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
@@ -534,8 +534,8 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
-      (blockNames inds.val ctors.val []).Nodup ∧
-      (∀ n ∈ blockNames inds.val ctors.val [], env.Environment.taken input.env n = Result.ok false) ∧
+      (blockNames inds.val ctors.val ([] : List _)).Nodup ∧
+      (∀ n ∈ blockNames inds.val ctors.val ([] : List _), env.Environment.taken input.env n = Result.ok false) ∧
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
@@ -589,7 +589,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
           (DepClosed out4 → DepClosed out ∧ out.recording_deps = out4.recording_deps ∧
             (out4.recording_deps = false → out.dep_graph.owner = out4.dep_graph.owner)) ∧
-          ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
+          ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) →
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
@@ -599,7 +599,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), out) ∧
-        ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
+        ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
       ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks input3.env := by
   obtain ⟨recorded, ctx, hr, hre, hn, hl, hokR, hlwR, hiR, -, -, holder, clean, hrr, hrs, hrb, hrv, -, input3, recnames,
     input4, generated, recursive, reflexive, nested, result, index_levels, i, hi0, hcI, hcC, hnd, htk, hmeta', hcp',

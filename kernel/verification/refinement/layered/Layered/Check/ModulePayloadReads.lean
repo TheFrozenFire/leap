@@ -19,7 +19,7 @@ inductive DeclarationReads
     (block : parse.artifact.decls.BlockReader) (input : parse.Input)
     (group : parse.artifact.decls.Group) (start : Usize) :
     Usize → parse.artifact.wire.Reader → List env.Decl → parse.artifact.wire.Reader → Prop
-  | nil {index reader} : DeclarationReads block input group start index reader [] reader
+  | nil {index reader} : DeclarationReads block input group start index reader ([] : List _) reader
   | cons {index reader middle tail row rows}
       (read : block.declaration input reader group (start.wrapping_add index) = Result.ok (.Ok row, middle))
       (rest : DeclarationReads block input group start (index.wrapping_add 1#usize) middle rows tail) :
@@ -92,7 +92,7 @@ inductive PayloadBlocksRead (imports : Slice parse.artifact.InstalledRows)
     Usize → Usize → parse.Input → parse.artifact.wire.Reader → List (List env.Decl) →
     parse.Input → parse.artifact.wire.Reader → Prop
   | nil {index block input reader} :
-    PayloadBlocksRead imports needs rows directory index block input reader [] input reader
+    PayloadBlocksRead imports needs rows directory index block input reader ([] : List _) input reader
   | cons {index block input reader group size ordinal decoded after complete
       next middle rest out tail}
       (groupAt : alloc.vec.Vec.index
@@ -527,7 +527,7 @@ theorem ReaderBinds.payload_decoded {H : Type} {inst : parse.artifact.SectionHas
       records.map Prod.snd = declarations.flatten ∧
       records.length = (call.replay.directory.sizes.val.map UScalar.val).sum ∧
       reads (readMany records.length readPayload) (remainingBytes call.replay.termsTail)
-        (records.map Prod.fst) [] ∧
+        (records.map Prod.fst) ([] : List _) ∧
       List.Forall₂ (PayloadFieldsRead call.rows call.replay.imported.deref)
         (records.map Prod.fst) declarations.flatten := by
   obtain ⟨_, _, _, _, columns, _, _, _⟩ := call.directory_members
@@ -570,7 +570,7 @@ theorem ReaderBinds.decoded_section {H : Type} {inst : parse.artifact.SectionHas
           reads (readVec 37 (readDirBlock (provenanceView tag))) (remainingBytes call.replay.tablesTail)
             (layout.map DirectoryBlockRead.record) (remainingBytes call.replay.dirTail) ∧
           reads (readMany records.payload.length readPayload) (remainingBytes call.replay.termsTail)
-            records.payload [] ∧
+            records.payload ([] : List _) ∧
           records.payload.length = call.rows.declarations.val.length ∧
           ∃ declarations : List (List env.Decl),
             PayloadBlocksRead call.replay.imported.deref call.replay.needs.deref call.rows

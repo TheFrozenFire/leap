@@ -322,8 +322,8 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
     have hin := hbf (by simpa using hb)
     refine finish todo1 h (fun x hx => ?_) (fun _ hx => hx)
     rcases (hmem x).mp hx with rfl | hx
-    · simpa using hold [] x hin
-    · simpa using hold [] x hx
+    · simpa using hold ([] : List _) x hin
+    · simpa using hold ([] : List _) x hx
 
 /-- `parse::query::check_levels` (`parse/query.rs:90-132`): an accepted walk over a well-formed store
 certifies that every level in the decoded `root` uses only the checker's parameters. -/

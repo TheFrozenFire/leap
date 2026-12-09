@@ -46,7 +46,7 @@ each recursive field contributes its raw data and its induction hypothesis local
 inductive MinorWalk (gs : Option inductive.Gadgets) (np : Nat) (inds : List inductive.Ind) (levels : List U32) (pqs mqs : List (U32 × RawTerm)) :
     List (U32 × RawTerm) → List (U32 × RawTerm) → List (Option (RawTerm × Nat)) →
     List (RecRaw × (U32 × RawTerm)) → Prop
-  | nil {oqs : List (U32 × RawTerm)} : MinorWalk gs np inds levels pqs mqs oqs [] [] []
+  | nil {oqs : List (U32 × RawTerm)} : MinorWalk gs np inds levels pqs mqs oqs ([] : List _) [] []
   | skip {oqs fqs : List (U32 × RawTerm)} {fq : U32 × RawTerm} {shs : List (Option (RawTerm × Nat))}
       {w : List (RecRaw × (U32 × RawTerm))} :
       MinorWalk gs np inds levels pqs mqs (oqs ++ [fq]) fqs shs w → MinorWalk gs np inds levels pqs mqs oqs (fq :: fqs) (none :: shs) w
@@ -570,7 +570,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
       (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
       OpenedRun ck'.en.t.scope ck'.en.locals fields.val fqs ∧
       (∀ q ∈ fqs, ck.en.locals.val.length ≤ q.1.val) ∧
-      FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
+      FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) fqs rbF ∧
       inds.val[idx]? = some ind ∧ mqs[idx]? = some mq ∧
       (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).1 = .const ind.d.name levels.val ∧
       (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.length =
@@ -695,7 +695,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
       (by rw [hopv]; exact hps.imp fun _ _ hv => hv.grow h04.xN h04.locals) fqs
       (by simpa [sliceRest, alloc.vec.Vec.deref] using (hrun.grow hx1.xN hx1.locals).1) shR
       (by simpa [sliceRest] using hsh.imp fun _ _ hv => hv.mono h04.xN)
-      (by rw [← hrun.1.length_eq, ← hsh.length_eq, hlenv]) [] ⟨by simp [alloc.vec.Vec.new], .nil⟩
+      (by rw [← hrun.1.length_eq, ← hsh.length_eq, hlenv]) ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩
       (fun _ hq => by cases hq) _ hrA
   have hT := hx1.trans hq'
   have hfr1 : ∀ q ∈ recOpened w ++ [zq], ck1.en.locals.val.length ≤ q.1.val := hfr
@@ -729,7 +729,7 @@ def MinorCert (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Op
   ∃ rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm),
     PeelRaw cr.2.1 np rbP ∧ (∃ h, RawTermDenotes (termCell nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
     OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
-    FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
+    FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) fqs rbF ∧
     inds[idx]? = some ind ∧ mqs[idx]? = some mq ∧
     (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).1 = .const ind.d.name levels ∧
     (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.length = np + ind.indices.val ∧

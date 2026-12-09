@@ -165,7 +165,7 @@ inductive BlockWrites {H : Type} (inst : parse.artifact.SectionHasher H)
     List (alloc.vec.Vec U32) → parse.artifact.arena.Encoder → parse.artifact.wire.Writer →
     parse.artifact.wire.Writer → alloc.vec.Vec BlockAddress → Prop
   | nil {encoder directory payload known addresses} :
-      BlockWrites inst input module hasher encoder directory payload known addresses []
+      BlockWrites inst input module hasher encoder directory payload known addresses ([] : List _)
         encoder directory payload addresses
   | cons {encoder directory payload known addresses block blocks address nextKnown nextAddresses
       nextEncoder nextDirectory nextPayload final outputDirectory outputPayload outputAddresses}
@@ -252,7 +252,7 @@ theorem write_block_header {input : parse.Input} {names : Slice U32}
 
 /-- The order of block hashes and their member addresses in the returned vector. -/
 inductive BlockAddressOrder : List (alloc.vec.Vec U32) → List BlockAddress → Prop
-  | nil : BlockAddressOrder [] []
+  | nil : BlockAddressOrder ([] : List _) []
   | cons {block blocks digest members tail} (size : members.length = block.val.length)
       (ordered : MemberAddresses digest 0 members) (rest : BlockAddressOrder blocks tail) :
       BlockAddressOrder (block :: blocks) (members ++ tail)

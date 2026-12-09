@@ -209,7 +209,7 @@ theorem packed_rows {names levels terms declarations displays : Slice U32} {para
       · intro i
         rw [dRange]
         simpa only [declCount] using packed_row out
-          (wordBytes n ++ nData ++ wordBytes l ++ lData ++ wordBytes t ++ tData ++ wordBytes d) []
+          (wordBytes n ++ nData ++ wordBytes l ++ lData ++ wordBytes t ++ tData ++ wordBytes d) ([] : List _)
           ((declarations.val.zip displays.val).zip addresses.val)
           packedDeclaration (by decide) packedDeclaration_length
           (by simp only [bytes, List.append_nil]; rfl)

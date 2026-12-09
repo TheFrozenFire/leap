@@ -277,7 +277,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   have levelRecords := readLevels levelTail
   have directoryRecords := directoryRead directoryTail
   have termRecords := readTerms termTail
-  have payloadRecords := readPayloads []
+  have payloadRecords := readPayloads ([] : List _)
   simp only [reads, List.append_nil, ← fieldCount] at payloadRecords
   simp only [reads] at first references nameRecords levelRecords directoryRecords termRecords
   refine ⟨⟨{ manifest with sparse }, names, levels, fields, terms, pairs.map Prod.fst⟩, ?_, nameAt, tagAt,

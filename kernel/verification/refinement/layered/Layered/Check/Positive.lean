@@ -52,7 +52,7 @@ earlier fields, each binding the next local `x` at the domain `A1` stripped of g
 inductive PosSteps (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     (rows : U32 → Option env.Decl) (Avoid Indep : RawTerm → Prop) :
     RawTerm → List (U32 × RawTerm) → RawTerm → Prop
-  | refl {r : RawTerm} : PosSteps nodes levels rows Avoid Indep r [] r
+  | refl {r : RawTerm} : PosSteps nodes levels rows Avoid Indep r ([] : List _) r
   | expose {r r1 r' : RawTerm} {ps : List (U32 × RawTerm)} : ExposeStep nodes levels rows r r1 →
       PosSteps nodes levels rows Avoid Indep r1 ps r' → PosSteps nodes levels rows Avoid Indep r ps r'
   | peel {A A1 B r' : RawTerm} {x : U32} {ps : List (U32 × RawTerm)} : Avoid A → Indep A →
@@ -65,7 +65,7 @@ and each peeled Π domain, the opened body, and the gadgets that strip the peele
 inductive PosWalk (t : term.Terms) (rows : U32 → Option env.Decl) (Avoid Indep : RawTerm → Prop) :
     U32 → RawTerm → List (U32 × RawTerm) → U32 → RawTerm → Prop
   | refl {e : U32} {r : RawTerm} : RawTermDenotes (termCell t.scope) e r →
-      PosWalk t rows Avoid Indep e r [] e r
+      PosWalk t rows Avoid Indep e r ([] : List _) e r
   | expose {e1 e2 ef : U32} {r1 r2 rf : RawTerm} {qs : List (U32 × RawTerm)} :
       RawTermDenotes (termCell t.scope) e1 r1 → RawTermDenotes (termCell t.scope) e2 r2 →
       ExposeStep (termCell t.scope) (arenaCell t.u.levels) rows r1 r2 →

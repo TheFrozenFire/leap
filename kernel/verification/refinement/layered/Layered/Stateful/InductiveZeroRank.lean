@@ -126,7 +126,7 @@ inductive PeelsPis (sc : scope_backend.Storage) : Nat → U32 → U32 → Prop w
 
 /-- Syntactic peeling of leading `Pi` domains `doms` starting at `cur` in `sc`. -/
 inductive PeelsPiDomains (sc : scope_backend.Storage) : List U32 → U32 → Prop where
-  | nil {cur} : PeelsPiDomains sc [] cur
+  | nil {cur} : PeelsPiDomains sc ([] : List _) cur
   | cons {dom doms cur body} :
       termCell sc cur.val = some (.Pi dom body) →
       PeelsPiDomains sc doms body →
@@ -176,13 +176,13 @@ def ZeroRankMentionsConst (sc : scope_backend.Storage) (roots : List U32) (n : U
 
 /-- Syntactic spine decomposition `App (... (App hd a₁) ...) aₖ` in `sc` where `hd` is not an `App`. -/
 inductive SpineOf (sc : scope_backend.Storage) : U32 → U32 → List U32 → Prop where
-  | head {e} : (∀ a b, termCell sc e.val ≠ some (.App a b)) → SpineOf sc e e []
+  | head {e} : (∀ a b, termCell sc e.val ≠ some (.App a b)) → SpineOf sc e e ([] : List _)
   | app {e a b hd args} : termCell sc e.val = some (.App a b) →
       SpineOf sc a hd args → SpineOf sc e hd (args ++ [b])
 
 /-- Syntactic maximal `Pi` peeling of `e` into `(doms, tail)` where `tail` is not a `Pi`. -/
 inductive PeelAllPis (sc : scope_backend.Storage) : U32 → List U32 → U32 → Prop where
-  | done {e} : (∀ d b, termCell sc e.val ≠ some (.Pi d b)) → PeelAllPis sc e [] e
+  | done {e} : (∀ d b, termCell sc e.val ≠ some (.Pi d b)) → PeelAllPis sc e ([] : List _) e
   | step {e d b doms tail} : termCell sc e.val = some (.Pi d b) →
       PeelAllPis sc b doms tail → PeelAllPis sc e (d :: doms) tail
 

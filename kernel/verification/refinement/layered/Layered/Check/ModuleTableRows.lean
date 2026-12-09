@@ -38,7 +38,7 @@ inductive LevelRowReads (imported : Slice parse.artifact.InstalledRows) :
     parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows →
     List (U32 × Bool) → parse.Input → parse.artifact.wire.Reader →
     parse.artifact.arena.Rows → Prop
-  | nil {input reader rows} : LevelRowReads imported input reader rows [] input reader rows
+  | nil {input reader rows} : LevelRowReads imported input reader rows ([] : List _) input reader rows
   | cons {input reader rows entries final tail result tag start node flag after level arena map
       levelRows flagRows}
       (readTag : reader.byte = Result.ok (.Ok tag, start))
@@ -264,7 +264,7 @@ inductive ReadNameFields (rows : parse.artifact.arena.Rows)
 inductive NameRowReads (imported : Slice parse.artifact.InstalledRows) :
     parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows →
     List U32 → parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows → Prop
-  | nil {input reader rows} : NameRowReads imported input reader rows [] input reader rows
+  | nil {input reader rows} : NameRowReads imported input reader rows ([] : List _) input reader rows
   | cons {input reader rows entries final tail result tag start appended id after nameRows}
       (readTag : reader.byte = Result.ok (.Ok tag, start))
       (fields : ReadNameFields rows imported input tag start appended id after)

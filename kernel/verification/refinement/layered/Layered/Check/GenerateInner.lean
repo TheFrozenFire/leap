@@ -1067,7 +1067,7 @@ def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) 
   ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbP rbF : RawTerm) (fqs : List (U32 × RawTerm))
     (gs : Option inductive.Gadgets),
     PeelRaw rc np rbP ∧ OpenedRun en.t.scope en.locals fields.val fqs ∧
-    FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
+    FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
     (∀ p ∈ pqs, ∀ q ∈ fqs, p.1.val < q.1.val) ∧
     RawTermDenotes (termCell en.t.scope) ret (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0) ∧
     ∀ f ∈ fields.val, (∃ args : small_args.Arguments, ArgsOK args ∧

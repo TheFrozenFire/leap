@@ -124,7 +124,7 @@ node (`PiStep`), opens the local `q` at the domain stripped of the annotations o
 holds, and instantiates the body at it. -/
 inductive PiPeel (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node)
     (gs : Option inductive.Gadgets) : U32 → List (U32 × RawTerm) → U32 → Prop
-  | nil {e : U32} : PiPeel W T Δ nodes gs e [] e
+  | nil {e : U32} : PiPeel W T Δ nodes gs e ([] : List _) e
   | cons {e w a b e1 e' : U32} {ra rb : RawTerm} {q : U32 × RawTerm} {ps : List (U32 × RawTerm)} :
       PiStep W T Δ nodes e w → nodes w.val = some (.Pi a b) → RawTermDenotes nodes a ra →
       (∃ g, gs = some g ∧ Unannotates g.unary.val g.binary.val ra q.2) → RawTermDenotes nodes b rb →
@@ -147,7 +147,7 @@ theorem PiPeel.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_b
 (`PiStep`) and instantiates the body at the local `q`. -/
 inductive InstPis (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node) :
     U32 → List (U32 × RawTerm) → U32 → Prop
-  | nil {e : U32} : InstPis W T Δ nodes e [] e
+  | nil {e : U32} : InstPis W T Δ nodes e ([] : List _) e
   | cons {e w a b e1 e' : U32} {rb : RawTerm} {q : U32 × RawTerm} {ps : List (U32 × RawTerm)} :
       PiStep W T Δ nodes e w → nodes w.val = some (.Pi a b) → RawTermDenotes nodes b rb →
       RawTermDenotes nodes e1 (rb.substOne (.free q.1) 0) → InstPis W T Δ nodes e1 ps e' →
@@ -661,7 +661,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   | Ok val1 =>
   unfold inductive.index_locals at hil
   obtain ⟨G2, qsI, hq2, hm2, hgI2, hstab2, hrunI, hfreshI, hscI, eI, hpeelI, hfinI⟩ :=
-    index_locals_loop_ok hF _ _ _ _ _ _ hil _ _ rfl G1 Δ hq1.inv hq1.outer hm1 hval (hgI.of_eq hg1 hq1.xN hq1.xL) []
+    index_locals_loop_ok hF _ _ _ _ _ _ hil _ _ rfl G1 Δ hq1.inv hq1.outer hm1 hval (hgI.of_eq hg1 hq1.xN hq1.xL) ([] : List _)
       ⟨.nil, .nil⟩
   simp only [List.nil_append] at hrunI
   have hTI : TeleScoped (addQs (fun _ => False) pqs) qsI :=
@@ -1086,7 +1086,7 @@ the annotations of the gadgets `gs` the checker holds off the binder's domain in
 opened before it. -/
 inductive FieldPeel (gs : Option inductive.Gadgets) :
     RawTerm → List (U32 × RawTerm) → List (U32 × RawTerm) → RawTerm → Prop
-  | nil {r : RawTerm} {pre : List (U32 × RawTerm)} : FieldPeel gs r pre [] r
+  | nil {r : RawTerm} {pre : List (U32 × RawTerm)} : FieldPeel gs r pre ([] : List _) r
   | cons {ra rb rbF : RawTerm} {pre qs : List (U32 × RawTerm)} {q : U32 × RawTerm} :
       (∃ g, gs = some g ∧
         Unannotates g.unary.val g.binary.val (ra.substBlock (pre.map fun q => RawTerm.free q.1) 0) q.2) →
@@ -1488,7 +1488,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
       OpenedRun ck'.en.t.scope ck'.en.locals fields.val qs ∧
       (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
-      FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] qs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
+      FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) qs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
       RawTermDenotes (termCell ck'.en.t.scope) ret (rbF.substBlock (qs.map fun q => RawTerm.free q.1) 0) := by
   unfold inductive.ctor_fields check.Checker.telescope at h
   obtain ⟨⟨r, ck1⟩, h1, h⟩ := bind_eq_ok h
@@ -1514,7 +1514,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       have hpl : pqs.length = params.val.length := hps.length_eq.symm
       rw [List.take_of_length_le (by omega)] at hr1
       obtain ⟨G', qs, rbF, hq2, hm2, hgR, hstabR, hrun, hfr, hfp, hnp, hr2⟩ :=
-        tele_fields_loop_ok hF _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer hm1 _ hr1 []
+        tele_fields_loop_ok hF _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer hm1 _ hr1 ([] : List _)
           ⟨.nil, .nil⟩
       refine ⟨G', rbP, qs, rbF, hq1.trans hq2, hm2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), fun g hg => hstabR g (by rw [hg1]; exact hg),
         by simpa using hpeel, ⟨_, hr1.mono hq2.xN⟩, by simpa using hrun, fun q hq => ?_,

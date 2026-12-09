@@ -108,7 +108,7 @@ theorem declaration_inductive_role_order {block : declaration.InductiveBlock}
 /-- The primary recursor keys are generated from the actual former keys in
 order. Each allocation uses the environment returned by the preceding one. -/
 inductive PrimaryRecursorNames : List U32 → parse.Input → List U32 → parse.Input → Prop where
-  | nil {input} : PrimaryRecursorNames [] input [] input
+  | nil {input} : PrimaryRecursorNames ([] : List _) input ([] : List _) input
   | cons {parents input generated after parent key env'}
       (allocated : env.Environment.str_name input.env parent (toStr "rec") = Result.ok (key, env'))
       (rest : PrimaryRecursorNames parents { input with env := env' } generated after) :
@@ -150,7 +150,7 @@ theorem register_primary_recursors (types : Slice U32) :
 children in their actual suffix order. -/
 inductive AuxiliaryRecursorNames (parent : U32) :
     Nat → parse.Input → List U32 → parse.Input → Prop where
-  | nil {k input} : AuxiliaryRecursorNames parent k input [] input
+  | nil {k input} : AuxiliaryRecursorNames parent k input ([] : List _) input
   | cons {k input generated after initial suffix text key env'} {digits : U64}
       (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
       (num : digits.val = k + 1)
@@ -201,7 +201,7 @@ theorem register_auxiliary_recursors (first parent : U32) (firstCount nested : U
 /-- The registration calls for a settled block use each member's installed
 key and the display read at that point in the registration sequence. -/
 inductive RegisterBlockRows : List U32 → parse.Input → parse.Input → Prop where
-  | nil {input} : RegisterBlockRows [] input input
+  | nil {input} : RegisterBlockRows ([] : List _) input input
   | cons {key display rest input named changed views after}
       (displayed : parse.views.Input.display_name input key = Result.ok (display, named))
       (written : parse.views.ModuleViews.register named.views key display named.env = Result.ok (changed, views))

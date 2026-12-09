@@ -39,7 +39,7 @@ private theorem built_constant {a b : term.Terms} {n i : U32} {us : Slice U32}
 
 theorem verifier_c_term {v w : native.Verifier} {n i : U32} (base : TermsPrivExt v.en.t v.en.t)
     (call : native.Verifier.c v n = Result.ok (i, w)) :
-    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.const n []) := by
+    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.const n ([] : List _)) := by
   unfold native.Verifier.c at call
   simp only [lift, bind_ok] at call
   obtain ⟨⟨handle, t⟩, build, call⟩ := bind_eq_ok call
@@ -117,7 +117,7 @@ theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawT
     (left : RawTermDenotes (termCell v.en.t.scope) a ra)
     (right : RawTermDenotes (termCell v.en.t.scope) b rb)
     (call : native.Verifier.app2 v n a b = Result.ok (i, w)) :
-    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.app (.const n []) ra) rb) := by
+    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.app (.const n ([] : List _)) ra) rb) := by
   unfold native.Verifier.app2 at call
   obtain ⟨⟨f, u⟩, buildName, call⟩ := bind_eq_ok call
   simp only [lift, bind_ok] at call
@@ -131,7 +131,7 @@ theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawT
 theorem verifier_succ_term {v w : native.Verifier} {a i : U32} {ra : RawTerm}
     (base : TermsPrivExt v.en.t v.en.t) (arg : RawTermDenotes (termCell v.en.t.scope) a ra)
     (call : native.Verifier.impl.succ v a = Result.ok (i, w)) :
-    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.const v.succ []) ra) := by
+    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.const v.succ ([] : List _)) ra) := by
   unfold native.Verifier.impl.succ at call
   obtain ⟨⟨f, u⟩, buildName, call⟩ := bind_eq_ok call
   simp only [lift, bind_ok] at call
@@ -145,7 +145,7 @@ theorem verifier_succ_term {v w : native.Verifier} {a i : U32} {ra : RawTerm}
 theorem verifier_bool_lit_term {v w : native.Verifier} {bit : Bool} {i : U32}
     (base : TermsPrivExt v.en.t v.en.t) (call : native.Verifier.bool_lit v bit = Result.ok (some i, w)) :
     ∃ b no yes, v.boolean = some (b, no, yes) ∧ w = {v with en := {v.en with t := w.en.t}} ∧
-      BuiltTerm v.en.t w.en.t i (.const (if bit then yes else no) []) := by
+      BuiltTerm v.en.t w.en.t i (.const (if bit then yes else no) ([] : List _)) := by
   unfold native.Verifier.bool_lit at call
   cases found : v.boolean with
   | none => simp [found] at call

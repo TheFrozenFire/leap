@@ -240,7 +240,7 @@ private theorem partial_names_in_order {declarations : alloc.vec.Vec env.Decl}
         intro closure row key after called
         cases closure
         cases Result.ok_injective called
-        exact ⟨rfl, rfl⟩)) m [] list elements
+        exact ⟨rfl, rfl⟩)) m ([] : List _) list elements
   split at collected
   · cases Result.ok_injective collected
     simpa [alloc.vec.Vec.from_val, sourceAt] using order
@@ -311,7 +311,7 @@ private theorem partial_definitions_in_order {declarations : alloc.vec.Vec env.D
     alloc.vec.FromIteratorVec.from_iter at collected
   simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at collected
   obtain ⟨list, elements, collected⟩ := bind_eq_ok collected
-  obtain ⟨remaining, rfl, paired⟩ := partial_definition_list m [] list elements
+  obtain ⟨remaining, rfl, paired⟩ := partial_definition_list m ([] : List _) list elements
   split at collected
   · cases Result.ok_injective collected
     rw [← sourceAt]

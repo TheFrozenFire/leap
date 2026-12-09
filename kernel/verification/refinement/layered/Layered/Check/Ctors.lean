@@ -846,7 +846,7 @@ not a Π node. -/
 inductive CtorTele {σ : Type} (nodes : Nat → Option expr_ast.Node) (P : σ → U32 → U32 → σ → Prop) :
     σ → U32 → List U32 → σ → U32 → Prop
   | stop {s : σ} {e : U32} {n : expr_ast.Node} : nodes e.val = some n → (∀ a b, n ≠ .Pi a b) →
-      CtorTele nodes P s e [] s e
+      CtorTele nodes P s e ([] : List _) s e
   | pi {s s' s'' : σ} {e a b x ef : U32} {xs : List U32} : nodes e.val = some (.Pi a b) → P s a x s' →
       CtorTele nodes P s' b xs s'' ef → CtorTele nodes P s e (x :: xs) s'' ef
 
@@ -1255,7 +1255,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
           (alloc.vec.Vec.new (Option (U32 × Usize))) rfl rfl
           ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
             fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
-          G1 Δ hsafe hq1.inv hq1.outer hm1 rty (hrty.mono hq1.xN) ul (hq1.lvl hrl) [] pqs ⟨.nil, .nil⟩
+          G1 Δ hsafe hq1.inv hq1.outer hm1 rty (hrty.mono hq1.xN) ul (hq1.lvl hrl) ([] : List _) pqs ⟨.nil, .nil⟩
           (hps.grow hq1.xN hq1.locals) (fun _ hq => by simp at hq) (hvfp.grow' hps hq1.locals) (fun _ => by simp)
           (fun y hy => by simp at hy) hgI1 vs rest ckT nT k0 k1 k2
           k3 rfl

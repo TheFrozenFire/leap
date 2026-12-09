@@ -62,7 +62,7 @@ noncomputable def readReserve (inp : parse.Input) (size : Option U64) : Result p
 /-- `Environment::reserve_for_export` (`env.rs:335-347`) only reserves capacity: it keeps the declarations and the
 name tables, and clears the checking cache of a fresh environment. -/
 theorem reserve_for_export_frame (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
-    (h : env.Environment.reserve_for_export ev nodes = Result.ok ev') :
+    {track : Bool} (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') :
     ev'.decls = ev.decls ∧ ev'.name_map = ev.name_map ∧ ev'.name_intern = ev.name_intern ∧ ev'.names = ev.names ∧
       ev'.name_keys = ev.name_keys ∧ (ev'.checking_cache = ev.checking_cache ∨ ev'.checking_cache = none) := by
   unfold env.Environment.reserve_for_export at h

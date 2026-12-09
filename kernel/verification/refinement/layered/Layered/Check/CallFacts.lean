@@ -358,7 +358,7 @@ private theorem join_abandoned_loop_base :
   unwind h
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ h; clear_steps; simp_all only ([] : List _))
 
 theorem join_abandoned_base {inp out : parse.Input} {ds : alloc.vec.Vec parse.Dispatched}
     (h : parse.Input.join_abandoned inp ds = Result.ok out) : out.base_verdicts = inp.base_verdicts := by
@@ -375,8 +375,8 @@ private theorem dispatch_loop_base {W T1 : Type} {i1 i2} :
   unwind h using [pooled_store_base, join_abandoned_base]
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only ([] : List _))
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem dispatch_base {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
     (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
@@ -388,14 +388,14 @@ theorem submit_jobs_base {inp : parse.Input} {budget : Usize} {p}
   unfold parse.Input.submit_jobs at h
   unwind h using [dispatch_base, release_batch_base]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem recheck_base {inp : parse.Input} {batch : parse.PendingBatch} {seen : Slice Bool} {before : Usize} {p}
     (h : parse.Input.recheck inp batch seen before = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
   unfold parse.Input.recheck at h
   unwind h using [pooled_store_base]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem settle_batch_base {inp : parse.Input} {p}
     (h : parse.Input.settle_batch inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
@@ -403,21 +403,21 @@ theorem settle_batch_base {inp : parse.Input} {p}
   unwind h using [recheck_base, release_batch_base]
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem finish_base {inp : parse.Input} {p}
     (h : parse.Input.finish inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
   unfold parse.Input.finish at h
   unwind h using [settle_batch_base]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem submit_base {inp : parse.Input} {budget : Usize} {p}
     (h : parse.Input.submit inp budget = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
   unfold parse.Input.submit at h
   unwind h using [finish_base, submit_jobs_base]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 /-- A property kept by `finish`, `submit_jobs` and setting the failure flag is kept by `submit`. -/
 theorem input_submit_preserves (P : parse.Input → Prop)
@@ -628,7 +628,7 @@ theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {th
                   unwind h using [submit_base]
                   all_goals first
                     | (cases (Prod.mk.inj (Result.ok_injective h)).2; exact hb3)
-                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only [])
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only ([] : List _))
 
 theorem display_name_base {inp : parse.Input} {n : U32} {p : U32 × parse.Input}
     (h : parse.views.Input.display_name inp n = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
@@ -644,7 +644,7 @@ private theorem register_installed_loop0_base (types : Slice U32) :
   unwind h
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ _ h; clear_steps; simp_all only ([] : List _))
 
 private theorem register_installed_loop1_base (i1 : Usize) (first first1 : U32) (nested : Usize) :
     ∀ (inp : parse.Input) installed k p,
@@ -655,7 +655,7 @@ private theorem register_installed_loop1_base (i1 : Usize) (first first1 : U32) 
   unwind h
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ _ h; clear_steps; simp_all only ([] : List _))
 
 private theorem register_installed_loop2_base (installed : alloc.vec.Vec U32) :
     ∀ (inp : parse.Input) i out,
@@ -666,7 +666,7 @@ private theorem register_installed_loop2_base (installed : alloc.vec.Vec U32) :
   unwind h using [display_name_base]
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ h; clear_steps; simp_all only ([] : List _))
 
 private theorem register_installed_loop0_base' {types inp installed i p}
     (h : parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p) :
@@ -749,7 +749,7 @@ theorem insert_arc_nameMap {ev : env.Environment} {d : alloc.sync.Arc env.Decl} 
   unwind h using [put_nameMap]
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem insert_nameMap {ev : env.Environment} {d : env.Decl} {p}
     (h : env.Environment.insert ev d = Result.ok p) : p.2.name_map = ev.name_map := by
@@ -773,7 +773,7 @@ theorem release_batch_nameMap {inp out : parse.Input} {b : parse.PendingBatch}
     (h : parse.Input.release_batch inp b = Result.ok out) : out.env.name_map = inp.env.name_map := by
   unfold parse.Input.release_batch at h
   unwind h using [retire_snapshot_nameMap]
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [])
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem pooled_store_nameMap {inp : parse.Input} {p : nbe.Store × parse.Input}
     (h : parse.Input.pooled_store inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
@@ -789,7 +789,7 @@ private theorem join_abandoned_loop_nameMap :
   unwind h
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ h; clear_steps; simp_all only ([] : List _))
 
 theorem join_abandoned_nameMap {inp out : parse.Input} {ds : alloc.vec.Vec parse.Dispatched}
     (h : parse.Input.join_abandoned inp ds = Result.ok out) : out.env.name_map = inp.env.name_map := by
@@ -806,8 +806,8 @@ private theorem dispatch_loop_nameMap {W T1 : Type} {i1 i2} :
   unwind h using [pooled_store_nameMap, join_abandoned_nameMap]
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only ([] : List _))
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem dispatch_nameMap {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
     (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
@@ -819,27 +819,27 @@ theorem submit_jobs_nameMap {inp : parse.Input} {budget : Usize} {p}
   unfold parse.Input.submit_jobs at h
   unwind h using [dispatch_nameMap, release_batch_nameMap, snapshot_for_checking_nameMap]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem recheck_nameMap {inp : parse.Input} {batch : parse.PendingBatch} {seen : Slice Bool} {before : Usize} {p}
     (h : parse.Input.recheck inp batch seen before = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
   unfold parse.Input.recheck at h
   unwind h using [pooled_store_nameMap]
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [])
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem settle_batch_nameMap {inp : parse.Input} {p}
     (h : parse.Input.settle_batch inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
   unfold parse.Input.settle_batch at h
   unwind h using [recheck_nameMap, release_batch_nameMap]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem finish_nameMap {inp : parse.Input} {p}
     (h : parse.Input.finish inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
   unfold parse.Input.finish at h
   unwind h using [settle_batch_nameMap]
   all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+    | (cases Result.ok_injective h; clear_steps; simp_all only ([] : List _))
 
 theorem submit_nameMap {inp : parse.Input} {budget : Usize} {p}
     (h : parse.Input.submit inp budget = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
@@ -955,7 +955,7 @@ theorem install_nameMap {inp : parse.Input} {d : env.Decl} {value : Option U32} 
                   unwind h using [insert_nameMap]
                   all_goals first
                     | (cases (Prod.mk.inj (Result.ok_injective h)).2; exact hb3)
-                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only [])
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only ([] : List _))
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
                   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -966,6 +966,6 @@ theorem install_nameMap {inp : parse.Input} {d : env.Decl} {value : Option U32} 
                   simp only [alloc.sync.Arc.clone] at h
                   unwind h using [insert_nameMap, insert_arc_nameMap, submit_nameMap]
                   all_goals first
-                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only [])
+                    | (cases (Prod.mk.inj (Result.ok_injective h)).2; clear_steps; simp_all only ([] : List _))
 
 end Layered.Check

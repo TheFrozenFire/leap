@@ -52,7 +52,7 @@ inductive MemberWrites (input : parse.Input) : EarlierMembers → Usize →
     parse.artifact.arena.Encoder → parse.artifact.wire.Writer → parse.artifact.wire.Writer →
     List U32 → parse.artifact.arena.Encoder → parse.artifact.wire.Writer → parse.artifact.wire.Writer → Prop
   | nil {earlier index encoder directory payload} :
-      MemberWrites input earlier index encoder directory payload [] encoder directory payload
+      MemberWrites input earlier index encoder directory payload ([] : List _) encoder directory payload
   | cons {earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
       member members row display named reference displayEnd parent parentEnd prior nextEarlier}
       (fetched : env.Environment.get input.env member = Result.ok (.Ok row))
@@ -416,7 +416,7 @@ theorem MemberWrites.decoded {input earlier index encoder directory payload memb
     · have parentWidth : 1 ≤ parentBytes.length := by
         cases parentBytes with
         | nil =>
-          have bad := parsedParent []
+          have bad := parsedParent ([] : List _)
           simp [reads, readFlag, readByte, Bind.bind, StateT.bind] at bad
         | cons => simp
       have rowWidth : rowBytes.length = 8 := by simp [rowBytes]

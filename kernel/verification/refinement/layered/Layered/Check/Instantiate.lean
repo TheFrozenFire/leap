@@ -574,7 +574,7 @@ theorem substOf_params {ps : List U32} {vals : List Lvl}
       simp only [this]
       exact ih
 
-theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf [] vals φ = φ := by
+theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf ([] : List _) vals φ = φ := by
   funext q; rfl
 
 /-- In a store whose level arena is well formed, every term decodes with decodable levels. -/

@@ -47,8 +47,8 @@ def reserveRest (c : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Ch
     (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.reserve_names.closure_1))
     (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Rec) inductive.reserve_names.closure_2)) :
     List U32 :=
-  (c.first.map (fun c1 => (c1.first.map (fun m => (sliceRest m.iter).map (·.d.name))).getD [] ++
-    (sliceRest c1.second.iter).map (·.d.name))).getD [] ++ (sliceRest c.second.iter).map (·.d.name)
+  (c.first.map (fun c1 => (c1.first.map (fun m => (sliceRest m.iter).map (·.d.name))).getD ([] : List _) ++
+    (sliceRest c1.second.iter).map (·.d.name))).getD ([] : List _) ++ (sliceRest c.second.iter).map (·.d.name)
 
 private theorem reserve_names_pops :
     NextPops (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next

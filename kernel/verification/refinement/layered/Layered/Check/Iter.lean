@@ -80,7 +80,7 @@ theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
     {b : core.iter.traits.iterator.Iterator B T} {ra : A → List T} {rb : B → List T}
     (ha : NextPops a.next ra) (hb : NextPops b.next rb) :
     NextPops (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next a b)
-      (fun c => (c.first.map ra).getD [] ++ rb c.second) := by
+      (fun c => (c.first.map ra).getD ([] : List _) ++ rb c.second) := by
   intro c c' o h
   unfold core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next at h
   simp only [StdModel.chainIterator, StdModel.chainNext] at h

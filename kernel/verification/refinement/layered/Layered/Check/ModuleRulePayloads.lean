@@ -168,7 +168,7 @@ theorem read_rule_payloads_header {block : BlockReader} {number : U32} {input : 
 /-- The writer takes the constructor, field count and RHS from the same
 stored rule and appends the three encoded operands in order. -/
 inductive RuleWrites : Encoder → Writer → List env.Rule → Encoder → Writer → Prop
-  | nil {encoder writer} : RuleWrites encoder writer [] encoder writer
+  | nil {encoder writer} : RuleWrites encoder writer ([] : List _) encoder writer
   | cons {encoder writer afterCtor ctorEnd fieldEnd nextEncoder nextWriter final output
       rule rules ctorRef rhsRef}
       (ctor : encoder.declaration rule.ctor = Result.ok (.Ok ctorRef, afterCtor))
@@ -275,7 +275,7 @@ theorem write_rule_loop_no_early_success {encoder output : Encoder} {writer tail
 /-- Each wire rule records the constructor and RHS references returned by
 the successive encoder calls on the corresponding physical rule. -/
 inductive RuleOperandsWritten : Encoder → List env.Rule → List RuleRec → Encoder → Prop
-  | nil {encoder} : RuleOperandsWritten encoder [] [] encoder
+  | nil {encoder} : RuleOperandsWritten encoder ([] : List _) [] encoder
   | cons {encoder afterCtor afterRhs final rule rules ctorRef rhsRef records}
       (ctor : encoder.declaration rule.ctor = Result.ok (.Ok ctorRef, afterCtor))
       (rhs : afterCtor.term rule.rhs = Result.ok (.Ok rhsRef, afterRhs))

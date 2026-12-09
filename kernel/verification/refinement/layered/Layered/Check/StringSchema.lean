@@ -529,7 +529,7 @@ private theorem w_listTy {c e u i : U32} (h : ListTyRaw en.t c e u i) : W₀.Sch
 
 include hWN in
 private theorem w_mono {c e : U32} (h : ConstMonoRaw en.t c e) :
-    ∃ us, W₀.node e = some (.Const c us) ∧ W₀.args us = some [] := by
+    ∃ us, W₀.node e = some (.Const c us) ∧ W₀.args us = some ([] : List _) := by
   obtain ⟨ls, he, hls⟩ := h
   refine ⟨ls, hWN _ _ he, ?_⟩
   unfold World.args; rw [hls]; rfl

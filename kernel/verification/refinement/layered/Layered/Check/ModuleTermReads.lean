@@ -81,7 +81,7 @@ inductive TermRowsRead (imports : Imports) :
     parse.Input → Reader → Rows → alloc.vec.Vec Needs → Needs →
     List (TermRec × U32) → parse.Input → Reader → Rows → alloc.vec.Vec Needs → Needs → Prop
   | nil {input reader rows needs literals} :
-    TermRowsRead imports input reader rows needs literals [] input reader rows needs literals
+    TermRowsRead imports input reader rows needs literals ([] : List _) input reader rows needs literals
   | cons {input : parse.Input}
       {reader : Reader} {rows : Rows} {needs : alloc.vec.Vec Needs}
       {literals literals' : Needs} {after need poly node record

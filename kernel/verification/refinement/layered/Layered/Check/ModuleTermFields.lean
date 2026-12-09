@@ -12,7 +12,7 @@ namespace Layered.Check.ModuleCodec
 /-- Each universe argument is assigned a section row before that row is
 appended to the term payload. -/
 inductive ArgumentWrites : Encoder → List U32 → List Row → Encoder → Prop
-  | nil {encoder} : ArgumentWrites encoder [] [] encoder
+  | nil {encoder} : ArgumentWrites encoder ([] : List _) [] encoder
   | cons {before source rest encoded row wrote refs final}
       (level : before.level source = Result.ok (.Ok row, encoded))
       (reference : encoded.terms.row row = Result.ok wrote)

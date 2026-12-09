@@ -518,7 +518,7 @@ def endStateM6 (p : List CallEventM6) : HostStateM6 :=
 
 /-- Serial step-graph prefix pinned to build `b` (`stateful-layer-m6.md` §4.1). -/
 inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
-  | nil : b.kernel = extractedImage → ExecPinnedM6 b []
+  | nil : b.kernel = extractedImage → ExecPinnedM6 b ([] : List _)
   | snoc : ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
 /-- Rust aliasing discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §4.1). -/
@@ -627,7 +627,7 @@ def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
   | _, _ => s
 
 def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
-  (tr.take i).foldl (fun s ev => cpStep iid ev s) []
+  (tr.take i).foldl (fun s ev => cpStep iid ev s) ([] : List _)
 
 /-- Before event `i`, `cp` is the innermost open checkpoint of `iid`. -/
 def OwnsModule (tr : TranscriptM6) (i : Nat) (iid : InputId) (cp : ModuleTokenId) : Prop :=
@@ -824,7 +824,7 @@ def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM
 def moduleDecls (stBefore : AcceptedStateM6) (cp : ModuleTokenId) : List Model.Decl :=
   match stBefore.saved with
   | (.modInner a, _) :: (.modOuter b, snap) :: _ =>
-      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else []
+      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else ([] : List _)
   | _ => []
 
 /-- The `freeze` of `tr` before event `i` that returned `fid`: its index `< i` and its input. -/
