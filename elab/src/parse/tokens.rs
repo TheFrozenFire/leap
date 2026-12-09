@@ -1,6 +1,71 @@
-//! The token table: Lean's `TokenTable`, a trie of the declared tokens, matched by longest prefix.
+//! The token table: Lean's `TokenTable`, a trie of the declared tokens, matched by longest prefix; and [`TokenStr`], a token
+//! as parser data holds it.
 use im::HashSet;
 use std::rc::Rc;
+
+/// A token, interned for the thread: its text is held once and never freed, so that a token is copied without a write
+/// (no reference count), and parser data a lanes build's zygote made stays in the pages its lanes share. Tokens compare
+/// and hash by their text, as `str` does, so a table keyed by them is looked up by a `&str`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct TokenStr(&'static str);
+
+thread_local! {
+    static TOKENS: std::cell::RefCell<rustc_hash::FxHashSet<&'static str>> = Default::default();
+}
+
+impl TokenStr {
+    pub fn new(s: &str) -> TokenStr {
+        TOKENS.with_borrow_mut(|set| match set.get(s) {
+            Some(&t) => TokenStr(t),
+            None => {
+                let t: &'static str = Box::leak(s.into());
+                set.insert(t);
+                TokenStr(t)
+            }
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl std::ops::Deref for TokenStr {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for TokenStr {
+    fn borrow(&self) -> &str {
+        self.0
+    }
+}
+
+impl std::fmt::Display for TokenStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl From<&str> for TokenStr {
+    fn from(s: &str) -> TokenStr {
+        TokenStr::new(s)
+    }
+}
+
+impl serde::Serialize for TokenStr {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TokenStr {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<TokenStr, D::Error> {
+        let s: std::borrow::Cow<'de, str> = serde::Deserialize::deserialize(d)?;
+        Ok(TokenStr::new(&s))
+    }
+}
 
 #[derive(Default, Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -14,7 +79,7 @@ struct TrieNode {
 #[derive(Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct TokenTable {
-    set: HashSet<Rc<str>>,
+    set: HashSet<TokenStr>,
     root: Rc<TrieNode>,
 }
 
@@ -26,7 +91,7 @@ impl Default for TokenTable {
 
 impl TokenTable {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.set.iter().map(Rc::as_ref)
+        self.set.iter().map(|t| t.as_str())
     }
 
     pub fn shares_root(&self, other: &Self) -> bool {
@@ -37,7 +102,7 @@ impl TokenTable {
         if tk.is_empty() || self.set.contains(tk) {
             return;
         }
-        self.set.insert(tk.into());
+        self.set.insert(TokenStr::new(tk));
         let mut node = Rc::make_mut(&mut self.root);
         for &b in tk.as_bytes() {
             let i = match node.next.binary_search_by_key(&b, |&(c, _)| c) {
@@ -60,7 +125,7 @@ impl TokenTable {
         if self.set.remove(tk).is_none() {
             return;
         }
-        let all: Vec<Rc<str>> = self.set.iter().cloned().collect();
+        let all: Vec<TokenStr> = self.set.iter().copied().collect();
         *self = TokenTable::default();
         for t in all {
             self.insert(&t);

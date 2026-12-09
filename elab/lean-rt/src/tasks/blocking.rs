@@ -1,12 +1,19 @@
 //! Completion of work on another thread is delivered by the owner's event loop.
+#![forbid(unsafe_code)]
 use super::{block, complete, pending_task, running, spawn};
 use crate::interp::{Host, R, Rt, trap};
-use crate::prims::uv::{self, ffi::*};
+use crate::prims::uv::UvHandle;
 use crate::obj::Obj;
-use std::cell::Cell;
+use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+thread_local! {
+    /// Completion flags owned by pending libuv async handles on this thread, keyed by handle address.
+    static PENDING_WORK: RefCell<FxHashMap<usize, Rc<Cell<bool>>>> = RefCell::new(FxHashMap::default());
+}
 
 enum Outcome<T> {
     Finished(std::thread::Result<T>),
@@ -28,8 +35,8 @@ impl<T> WorkSender<T> {
     fn send(&mut self, outcome: Outcome<T>) {
         let address = self.handle.take().expect("a work result is sent once");
         *self.outcome.lock().unwrap() = Some(outcome);
-        // SAFETY: the receiver's loop keeps this handle until its notification is delivered.
-        unsafe { uv_async_send(address as *mut c_void); }
+        // The receiver's loop keeps this handle until its notification is delivered.
+        leap_sys::uv::async_send(address);
     }
 }
 
@@ -70,26 +77,25 @@ impl<T> WorkReceiver<T> {
 }
 
 extern "C" fn on_ended(handle: *mut c_void) {
-    let delivered = unsafe { Rc::from_raw(uv_handle_get_data(handle).cast::<Cell<bool>>()) };
-    delivered.set(true);
-    uv::close(handle);
+    let handle = UvHandle::of_callback(handle);
+    if let Some(delivered) = PENDING_WORK.with(|p| p.borrow_mut().remove(&handle.addr())) {
+        delivered.set(true);
+    }
+    handle.close();
 }
 
 /// Create a result channel whose sender can be moved to a worker. The event loop owns the notification until
 /// the worker publishes or drops the sender.
 pub fn background_work<T: Send + 'static>() -> R<(WorkSender<T>, WorkReceiver<T>)> {
-    let handle = uv::alloc_handle(UV_ASYNC);
-    let status = unsafe { uv_async_init(uv::uv_loop(), handle, on_ended) };
-    if status != 0 {
-        uv::free_handle(handle);
-        return trap(format!("initializing blocking I/O notification: {status}"));
-    }
+    let handle = match UvHandle::async_handle(on_ended) {
+        Ok(h) => h,
+        Err(status) => return trap(format!("initializing blocking I/O notification: {status}")),
+    };
     let outcome = Arc::new(Mutex::new(None));
     let delivered = Rc::new(Cell::new(false));
-    let sent = Rc::into_raw(Rc::clone(&delivered));
-    unsafe { uv_handle_set_data(handle, sent.cast_mut().cast()); }
+    PENDING_WORK.with(|p| p.borrow_mut().insert(handle.addr(), Rc::clone(&delivered)));
     Ok((
-        WorkSender { outcome: Arc::clone(&outcome), handle: Some(handle as usize) },
+        WorkSender { outcome: Arc::clone(&outcome), handle: Some(handle.addr()) },
         WorkReceiver { outcome, delivered },
     ))
 }
@@ -110,11 +116,11 @@ pub fn background_task<H: Host, T: Send + 'static>(
     rt.background_tasks.push(Completion {
         delivered: Rc::clone(&receive.delivered),
         publish: Box::new(move |rt| {
-            let task = holding.borrow().raw();
+            let task = holding.clone();
             spawn(rt, holding, host, move |rt| {
                 let result = receive.wait(rt)?;
                 let value = value(rt, result)?;
-                complete(rt, task, value.into_raw())
+                complete(rt, task.borrow(), value)
             });
         }),
     });

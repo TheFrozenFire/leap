@@ -7,7 +7,8 @@ use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
-use std::sync::Arc;
+
+pub(crate) use leap_sys::mmap::{MapPrefix, MapVec, PersistedSlab, PublishedStrTable, Slab, StrTable, release_mmap_pages};
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
 #[repr(transparent)]
@@ -46,13 +47,6 @@ impl BNode {
     }
 }
 
-/// Symbol bytes are appended from UTF-8 strings and indexed by their cumulative lengths.
-fn symbol<'a>(bytes: &'a [u8], ends: &[u32], id: u32) -> &'a str {
-    let start = if id == 0 { 0 } else { ends[id as usize - 1] };
-    let range = start as usize..ends[id as usize] as usize;
-    unsafe { std::str::from_utf8_unchecked(&bytes[range]) }
-}
-
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
 /// each id (0 for an empty slot); the anonymous name is not in its table.
 #[derive(Default)]
@@ -63,148 +57,10 @@ struct Base {
     symbols: usize,
 }
 
-/// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
-/// copy-on-write: the file is not copied, and appending never moves the values.
-pub(crate) struct MapVec<T: Copy, const CAP: usize = MAPVEC_CAP> {
-    mapping: Arc<MapAllocation<T>>,
-    ptr: *mut T,
-    len: std::cell::Cell<usize>,
-}
-
-struct MapAllocation<T: Copy> { ptr: *mut T, bytes: usize }
-
-// SAFETY: owning a reservation confers no access. An array writes its own cells,
-// and a published prefix only borrows initialized cells that the writer never changes.
-unsafe impl<T: Copy + Send> Send for MapAllocation<T> {}
-unsafe impl<T: Copy + Sync> Sync for MapAllocation<T> {}
-
-impl<T: Copy> Drop for MapAllocation<T> {
-    fn drop(&mut self) {
-        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct MapPrefix<T: Copy> {
-    mapping: Arc<MapAllocation<T>>,
-    len: usize,
-}
-
-impl<T: Copy> MapPrefix<T> {
-    pub(crate) fn as_slice(&self) -> &[T] {
-        // SAFETY: publication requires the writer to leave the prefix initialized and immutable.
-        unsafe { std::slice::from_raw_parts(self.mapping.ptr, self.len) }
-    }
-}
-
-/// The number of values a [`MapVec`] holds at most.
-const MAPVEC_CAP: usize = 1 << 30;
-
-impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
-    fn reserve() -> Arc<MapAllocation<T>> {
-        let bytes = CAP.checked_mul(size_of::<T>()).expect("mapped array size");
-        // SAFETY: an anonymous private mapping, owned by the array; pages are committed when written.
-        let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
-        };
-        assert!(p != libc::MAP_FAILED, "reserving a name array");
-        Arc::new(MapAllocation { ptr: p.cast(), bytes })
-    }
-    /// The values of the file at `path`, then room for more.
-    pub(crate) fn of_file(path: &Path) -> Self where T: bytemuck::Pod {
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Self::from_file(&file)
-    }
-
-    pub(crate) fn from_file(file: &std::fs::File) -> Self where T: bytemuck::Pod {
-        let mapping = Self::reserve();
-        let ptr = mapping.ptr;
-        let bytes = file.metadata().expect("snapshot file").len() as usize;
-        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= CAP, "bad mapped array length");
-        if bytes > 0 {
-            // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
-            // is only ever replaced (`env::replace`), never modified in place.
-            let p = unsafe {
-                libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(file), 0)
-            };
-            assert!(p == ptr as *mut libc::c_void, "mapping a snapshot array");
-        }
-        Self { mapping, ptr, len: std::cell::Cell::new(bytes / size_of::<T>()) }
-    }
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.len.get()
-    }
-    #[inline]
-    pub(crate) fn push(&mut self, x: T) {
-        self.push_shared(x);
-    }
-    /// Append `x` through a shared reference. Sound because `self.ptr` is a fixed mmap reservation
-    /// and appending only writes past the previous length without invalidating existing slices.
-    #[inline]
-    pub(crate) fn push_shared(&self, x: T) {
-        let len = self.len.get();
-        assert!(len < CAP, "mapped array exceeds its capacity of {CAP}");
-        // SAFETY: inside the reservation, strictly past `0..len`.
-        unsafe { self.ptr.add(len).write(x) };
-        self.len.set(len + 1);
-    }
-    pub(crate) fn extend_from_slice(&mut self, xs: &[T]) {
-        self.extend_from_slice_shared(xs);
-    }
-    pub(crate) fn extend_from_slice_shared(&self, xs: &[T]) {
-        let len = self.len.get();
-        let next = len.checked_add(xs.len()).expect("mapped array length overflow");
-        assert!(next <= CAP, "mapped array exceeds its capacity of {CAP}");
-        // SAFETY: inside the reservation, strictly past `0..len`.
-        unsafe { std::ptr::copy_nonoverlapping(xs.as_ptr(), self.ptr.add(len), xs.len()) };
-        self.len.set(next);
-    }
-    #[inline]
-    pub(crate) fn as_slice(&self) -> &[T] {
-        // SAFETY: the first `len` values are written or mapped.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len.get()) }
-    }
-    /// Keep a prefix initialized and immutable for the lifetime of the returned view.
-    pub(crate) unsafe fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
-        assert!(len <= self.len.get());
-        MapPrefix { mapping: self.mapping.clone(), len }
-    }
-
-    pub(crate) fn truncate(&mut self, len: usize) {
-        debug_assert!(len <= self.len.get());
-        self.len.set(len);
-    }
-
-    /// Replace the `i`-th value (a mapped file's page is copied on the first write).
-    pub(crate) fn set(&mut self, i: usize, x: T) {
-        assert!(i < self.len.get(), "setting past the end");
-        // SAFETY: inside the written or mapped values.
-        unsafe { self.ptr.add(i).write(x) };
-    }
-}
-
-impl<T: Copy, const CAP: usize> Default for MapVec<T, CAP> {
-    fn default() -> Self {
-        let mapping = Self::reserve();
-        let ptr = mapping.ptr;
-        Self { mapping, ptr, len: std::cell::Cell::new(0) }
-    }
-}
-
-impl<T: Copy, const CAP: usize> std::ops::Index<usize> for MapVec<T, CAP> {
-    type Output = T;
-    #[inline]
-    fn index(&self, i: usize) -> &T {
-        &self.as_slice()[i]
-    }
-}
-
 /// A reader's view of the names and their symbol bytes at one elaboration boundary.
 pub(crate) struct PublishedNames {
     nodes: MapPrefix<BNode>,
-    bytes: MapPrefix<u8>,
-    ends: MapPrefix<u32>,
+    syms: PublishedStrTable,
 }
 
 pub(crate) enum NameComponent<'a> {
@@ -217,7 +73,7 @@ impl PublishedNames {
         if name.is_anon() { return None; }
         let node = *self.nodes.as_slice().get(name.0 as usize)?;
         let part = match node.part() {
-            Part::Str(id) => NameComponent::Str(symbol(self.bytes.as_slice(), self.ends.as_slice(), id)),
+            Part::Str(id) => NameComponent::Str(self.syms.get(id)),
             Part::Num(value) => NameComponent::Num(value),
         };
         Some((Name(node.pre), part))
@@ -236,9 +92,8 @@ pub struct Names {
     /// In a lane, the names after the base the zygote had when it forked the lane: read, never written, so the lane
     /// does not copy the zygote's pages of the table ([`Names::layer_for_lane`]).
     zygote_map: HashTable<Name>,
-    /// Every symbol: symbol `i` is `sym_bytes[sym_end[i - 1]..sym_end[i]]`.
-    sym_bytes: MapVec<u8>,
-    sym_end: MapVec<u32>,
+    /// Every symbol: UTF-8 string table backed by mapped byte and offset arrays.
+    syms: StrTable,
     /// Symbols after the base, and in a lane those after the zygote's (`zygote_str_map`).
     str_map: std::cell::RefCell<HashTable<u32>>,
     /// In a lane, the zygote's symbols after the base, read only.
@@ -278,13 +133,16 @@ fn map(path: &Path) -> &'static [u8] {
     if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
         return &ALIGNED_EMPTY.0[..0];
     }
-    // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
-    let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    let m = crate::artifact::map_immutable(&f).expect("mmap");
+    m.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
 }
 
 impl Names {
+    /// The structure census's bytes of an entry: its node and its depth.
+    pub fn census_entry_bytes() -> usize { std::mem::size_of::<BNode>() + 4 }
+
     pub fn new() -> Self {
         let mut n = Names::default();
         n.nodes.push(BNode { pre: 0, num: 1, val: 0 });
@@ -304,11 +162,9 @@ impl Names {
         self.zygote_lean_hashes = std::mem::take(self.lean_hashes.get_mut());
     }
     pub(crate) fn publish(&self) -> PublishedNames {
-        // SAFETY: names, symbol bytes and symbol ends are append-only.
-        unsafe {
-            PublishedNames { nodes: self.nodes.publish_prefix(self.nodes.len()),
-                bytes: self.sym_bytes.publish_prefix(self.sym_bytes.len()),
-                ends: self.sym_end.publish_prefix(self.sym_end.len()) }
+        PublishedNames {
+            nodes: self.nodes.publish_prefix(self.nodes.len()),
+            syms: self.syms.publish_prefix(),
         }
     }
 
@@ -376,35 +232,22 @@ impl Names {
         if let Some(id) = self.base_sym(s) { return id; }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);
         if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
-        let sym_bytes = &self.sym_bytes;
-        let sym_end = &self.sym_end;
-        let key = |id| symbol(sym_bytes.as_slice(), sym_end.as_slice(), id);
+        let syms = &self.syms;
         let entry = self.str_map.get_mut().entry(hash,
-            |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
-        *entry.or_insert_with(|| {
-            let id = sym_end.len() as u32;
-            sym_bytes.extend_from_slice_shared(s.as_bytes());
-            sym_end.push_shared(sym_bytes.len() as u32);
-            id
-        }).get()
+            |&id| syms.get(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(syms.get(id)));
+        *entry.or_insert_with(|| syms.push(s)).get()
     }
     pub(crate) fn sym_shared(&self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);
         if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
-        let key = |id| symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), id);
         let mut str_map = self.str_map.borrow_mut();
         let entry = str_map.entry(hash,
-            |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
-        *entry.or_insert_with(|| {
-            let id = self.sym_end.len() as u32;
-            self.sym_bytes.extend_from_slice_shared(s.as_bytes());
-            self.sym_end.push_shared(self.sym_bytes.len() as u32);
-            id
-        }).get()
+            |&id| self.syms.get(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(self.syms.get(id)));
+        *entry.or_insert_with(|| self.syms.push(s)).get()
     }
     pub fn sym_str(&self, i: u32) -> &str {
-        symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), i)
+        self.syms.get(i)
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
         let hash = part_hash(pre, p);
@@ -685,12 +528,12 @@ impl Names {
 
     /// The number of symbols.
     pub fn sym_count(&self) -> usize {
-        self.sym_end.len()
+        self.syms.len()
     }
     /// The hash tables of every name and symbol, as `map_base` reads them.
     fn tables(&self) -> (Vec<u32>, Vec<u32>) {
         let n = self.len();
-        let nsyms = self.sym_end.len() as u32;
+        let nsyms = self.syms.len() as u32;
         let mut name_table = vec![0u32; (2 * n).next_power_of_two()];
         for i in 1..n as u32 {
             let mut j = slot(part_hash(self.prefix(Name(i)), self.part(Name(i))), name_table.len());
@@ -715,8 +558,8 @@ impl Names {
         let write = |f: &str, b: &[u8]| crate::env::replace(&dir.join(f), b);
         write("name_nodes.bin", bytemuck::cast_slice(self.nodes.as_slice()))?;
         write("name_depth.bin", bytemuck::cast_slice(self.depth.as_slice()))?;
-        write("sym_end.bin", bytemuck::cast_slice(self.sym_end.as_slice()))?;
-        write("sym_bytes.bin", self.sym_bytes.as_slice())?;
+        write("sym_end.bin", bytemuck::cast_slice(self.syms.ends()))?;
+        write("sym_bytes.bin", self.syms.bytes())?;
         write("name_table.bin", bytemuck::cast_slice(&name_table))?;
         write("sym_table.bin", bytemuck::cast_slice(&sym_table))
     }
@@ -725,15 +568,13 @@ impl Names {
         let mut n = Names {
             nodes: MapVec::of_file(&dir.join("name_nodes.bin")),
             depth: MapVec::of_file(&dir.join("name_depth.bin")),
-            sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
-            sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
+            syms: StrTable::of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin")),
             ..Default::default()
         };
-        assert!(names <= n.nodes.len() && syms <= n.sym_end.len(), "a prefix beyond the snapshot's names");
+        assert!(names <= n.nodes.len() && syms <= n.syms.len(), "a prefix beyond the snapshot's names");
         n.nodes.truncate(names);
         n.depth.truncate(names);
-        n.sym_bytes.truncate(if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize });
-        n.sym_end.truncate(syms);
+        n.syms.truncate(syms);
         let (name_table, sym_table) = n.tables();
         n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table), names, symbols: syms };
         n
@@ -741,19 +582,18 @@ impl Names {
     /// The names `save` wrote to `dir`, mapped.
     pub fn map_base(dir: &Path) -> Names {
         let nodes = MapVec::of_file(&dir.join("name_nodes.bin"));
-        let sym_end = MapVec::of_file(&dir.join("sym_end.bin"));
+        let syms = StrTable::of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin"));
         let base = Base {
             name_table: bytemuck::cast_slice(map(&dir.join("name_table.bin"))),
             sym_table: bytemuck::cast_slice(map(&dir.join("sym_table.bin"))),
             names: nodes.len(),
-            symbols: sym_end.len(),
+            symbols: syms.len(),
         };
         Names {
             base,
             nodes,
             depth: MapVec::of_file(&dir.join("name_depth.bin")),
-            sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
-            sym_end,
+            syms,
             ..Default::default()
         }
     }
@@ -791,30 +631,28 @@ mod tests {
 
     #[test]
     fn lean_hash_matches_runtime_computed_fields_across_name_extensions() {
-        use lean_rt::{name::{name_hash, name_node}, obj::{bx, dec, inc, mk_string}};
+        use lean_rt::name::{anonymous, hash, mk_num, mk_str};
         let mut names = Names::new();
         let mut prefix = Name::ANON;
-        let mut object = bx(0);
-        for i in 0..64 {
-            let (part, component, kind) = if i % 3 == 0 {
-                (Part::Num(i), bx(i as usize), 2)
+        let mut object = anonymous().to_owned();
+        for i in 0..64u64 {
+            let prefix_hash = names.lean_hash(prefix);
+            if i % 3 == 0 {
+                prefix = names.mk(prefix, Part::Num(i));
+                object = mk_num(object, i);
             } else {
                 let text = format!("α_component_{i}");
-                (Part::Str(names.sym(&text)), mk_string(&text), 1)
-            };
-            let prefix_hash = names.lean_hash(prefix);
-            prefix = names.mk(prefix, part);
-            object = name_node(object, component, kind);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
+                let sym = names.sym(&text);
+                prefix = names.mk(prefix, Part::Str(sym));
+                object = mk_str(object, &text);
+            }
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             assert_eq!(names.lean_hash(names.prefix(prefix)), prefix_hash);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
-            inc(object);
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             let sibling = names.str(prefix, "sibling");
-            let sibling_object = name_node(object, mk_string("sibling"), 1);
-            assert_eq!(names.lean_hash(sibling), unsafe { name_hash(lean_rt::obj::Ref::from_raw(sibling_object)) });
-            dec(sibling_object);
+            let sibling_object = mk_str(object.clone(), "sibling");
+            assert_eq!(names.lean_hash(sibling), hash(sibling_object.borrow()));
         }
-        dec(object);
         assert_eq!(names.lean_hash(Name::ANON), 1723);
     }
 
@@ -825,7 +663,7 @@ mod tests {
         let mut names = Names::new();
         let a = names.of("Base.child");
         let count = names.len();
-        let symbols = names.sym_end.len();
+        let symbols = names.syms.len();
         names.of("Future.only");
         names.save(&dir).unwrap();
         for mut mapped in [Names::map_base(&dir), Names::map_prefix(&dir, count, symbols)] {
@@ -867,4 +705,40 @@ mod publication_tests {
             assert!(published.component(new).is_none());
         }).join().unwrap();
     }
+
+    #[test]
+    fn persisted_slab_prefix_is_stable_across_append_and_release() {
+        const LOCAL_CAP: usize = crate::expr::LOCAL_CAP;
+        let mut slab = Slab::<u64, LOCAL_CAP>::new(2);
+        slab.persist(17);
+        let prefix = slab.persisted_prefix();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let ready_ref = &ready;
+            let read = scope.spawn(move || {
+                ready_ref.wait();
+                assert_eq!(prefix.as_slice(), &[17]);
+            });
+            slab.persist(29);
+            assert_eq!(slab.persisted(), &[17, 29]);
+            drop(slab);
+            ready.wait();
+            read.join().unwrap();
+        });
+    }
+}
+
+/// A name as the JSON array of its components (stock's exports write names so).
+pub fn name_json(names: &Names, n: Name) -> serde_json::Value {
+    let mut parts = Vec::new();
+    let mut cur = n;
+    while cur != Name::ANON {
+        parts.push(match names.part(cur) {
+            Part::Str(s) => serde_json::Value::String(names.sym_str(s).to_string()),
+            Part::Num(k) => serde_json::json!(k),
+        });
+        cur = names.prefix(cur);
+    }
+    parts.reverse();
+    serde_json::Value::Array(parts)
 }

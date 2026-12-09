@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""collect.py: publish the progress dashboard from the validation, dependency, Mathlib check, Lean test suite, and
-Kernel Arena lanes under ~/code/leap-scratch, along with the kernel proof history and agent productivity.
+"""collect.py: publish the progress dashboard from the validation, dependency, Mathlib check, Lean test suite,
+nightly (the memory milestone and the heartbeat report) and Kernel Arena lanes under ~/code/leap-scratch, along with
+agent productivity.
 Append finished records to ~/sites/leap/data/history.ndjson and publish the page and its data in ~/sites/leap/current.
 The current spend reports are read on each collection."""
 import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
@@ -133,27 +134,6 @@ def kernel_check(out):
     return result
 
 
-def term_board(out):
-    t = text(out / 'term-board.txt')
-    m = re.search(r'^pass ([0-9]+)/([0-9]+)', t, re.M)
-    i = re.search(r'^instructions ([0-9.]+) G .*stock Lean ([0-9.]+) G', t, re.M)
-    r = {}
-    if m:
-        r['pass'] = [int(m.group(1)), int(m.group(2))]
-    if i:
-        r['instructions'], r['stock'] = float(i.group(1)), float(i.group(2))
-    return r
-
-
-def verif_board(out):
-    r = {}
-    for line in text(out / 'verif-board.txt').splitlines():
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if line.startswith('| ') and len(cells) >= 10 and fraction(cells[1]):
-            r[cells[0]] = {'pass': fraction(cells[1]), 'geomean': number(cells[9])}
-    return r
-
-
 def guards(out, sha):
     """The guard modules' instructions (perf parts, ours over compatible modules on own imports) against stock's
     baseline, and each guard closure's peak memory and 8-core span."""
@@ -201,7 +181,7 @@ def guards(out, sha):
 
 def wall(out, files):
     """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
-    FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
+    FILES[P]['wall'], with stock's wall time on the same CPU (cpu-id.sh) and VM type (stock-wall/MACHINE/P.json)."""
     for p in PROJECTS:
         w = text(out / 'files' / p / 'wall.json')
         if not w:
@@ -237,7 +217,7 @@ def validation(out):
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files, 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files, 'kernel': kernel_check(out), 'guards': guards(out, sha),
         'selfhost': selfhost(out),
     }
 
@@ -329,72 +309,6 @@ def lean_tests_lane():
     return {'run': d.name, 'time': iso(d / 'revision'), 'finished': (d / 'finished').is_file()}
 
 
-KERNEL_PROOF = 'origin/kernel-proof'
-OPEN_INPUTS = 'kernel/verification/notes/OPEN-INPUTS.md'
-PROOF = 'kernel/verification/aeneas/lean/Proof/'
-GENERATED = ('kernel/verification/aeneas/lean/Kernel/Funs.lean', 'kernel/verification/aeneas/lean/Kernel/Types.lean')
-
-
-class Blobs:
-    """Blob contents from one `git cat-file --batch`, each blob's line count computed once."""
-    def __init__(self):
-        self.proc = subprocess.Popen(['git', '-C', str(REPO), 'cat-file', '--batch'], stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE)
-        self.lines = {}
-
-    def read(self, sha):
-        self.proc.stdin.write(sha.encode() + b'\n')
-        self.proc.stdin.flush()
-        size = int(self.proc.stdout.readline().split()[2])
-        data = self.proc.stdout.read(size)
-        self.proc.stdout.read(1)
-        return data
-
-    def count(self, sha):
-        if sha not in self.lines:
-            self.lines[sha] = self.read(sha).count(b'\n')
-        return self.lines[sha]
-
-
-def open_premises(text_):
-    """The open premises of OPEN-INPUTS.md: the non-empty lines of its ```text blocks."""
-    count, inside = 0, False
-    for line in text_.splitlines():
-        if line.startswith('```text'):
-            inside = True
-        elif line.startswith('```'):
-            inside = False
-        elif inside and line.strip():
-            count += 1
-    return count
-
-
-def kernel_proof_records(seen):
-    """One record per state the kernel proof's branch had, not in SEEN: each commit its remote-tracking ref pointed at
-    (its reflog, which the validation watcher's fetches and the pushes from this host update), at the time the ref first
-    pointed there; with its open premises, and the lines of its Lean proof (Proof/**/*.lean) and of the generated
-    Kernel/Funs.lean and Kernel/Types.lean."""
-    log = subprocess.run(['git', '-C', str(REPO), 'reflog', 'show', '--date=unix', '--format=%H %gd', KERNEL_PROOF],
-                         capture_output=True, text=True, check=True).stdout.splitlines()
-    tips = {}
-    for line in reversed(log):
-        sha, selector = line.split(' ', 1)
-        tips.setdefault(sha, datetime.fromtimestamp(int(selector.split('@{')[1].rstrip('}')), timezone.utc))
-    blobs = None
-    for sha, when in tips.items():
-        if ('kernel', sha) in seen:
-            continue
-        blobs = blobs or Blobs()
-        tree = subprocess.run(['git', '-C', str(REPO), 'ls-tree', '-r', sha, '--', 'kernel/verification'],
-                              capture_output=True, text=True, check=True).stdout.splitlines()
-        files = {path: blob for entry in tree for meta, path in (entry.split('\t', 1),) for blob in (meta.split()[2],)}
-        yield {'source': 'kernel', 'run': sha, 'time': when.isoformat(),
-               'revision': sha,
-               'openPremises': open_premises(blobs.read(files[OPEN_INPUTS]).decode()) if OPEN_INPUTS in files else None,
-               'proofLines': sum(blobs.count(b) for f, b in files.items() if f.startswith(PROOF) and f.endswith('.lean')),
-               'generatedLines': sum(blobs.count(files[f]) for f in GENERATED if f in files)}
-
-
 def arena(out):
     """leap-kernel's daily Kernel Arena run (kernel-arena/daily.sh): its exit status, user instructions, wall time and
     peak resident set on the arena's Mathlib export, the export's sha256, the processor and, when it did not accept,
@@ -460,6 +374,80 @@ def agent_hours(seen):
         end = hour
 
 
+MILESTONE = SCRATCH / 'memory-milestone'
+
+
+def stock_milestone(result):
+    """Stock's measurement for a leap result's Mathlib pin, toolchain and shape (root: Mathlib as the workspace; user: a
+    fresh project's dependency) (memory-milestone/stock/PIN-LEAN[-user]/*/result.json, bench/memory-milestone/run.sh
+    stock's, made by the nightly's milestone shards): the median of its runs, each measure over the runs that have it. The
+    wall time only over the runs on the result's chip (cpu-id.sh's CPU, which names its family: VMs of one type run on
+    chips up to 2x apart, all named "AMD EPYC")."""
+    shape = result.get('shape', 'root')
+    runs = [json.loads(text(f)) for f in sorted(MILESTONE.glob(f"stock/{result['mathlib'][:12]}-*/*/result.json"))]
+    runs = [r for r in runs if r['exit'] == 0 and r.get('shape', 'root') == shape]
+    if not runs:
+        return None
+    median = lambda k, rs: statistics.median(v) if (v := [r[k] for r in rs if k in r]) else None
+    cpu = result.get('machine', {}).get('cpu') or ''
+    chip = [r for r in runs if ' family ' in cpu and r.get('machine', {}).get('cpu') == cpu]
+    return {'peakCgroup': median('peakCgroup', runs), 'peakPss': median('peakPss', runs), 'wallSeconds': median('wallSeconds', chip),
+            'runs': len(runs)}
+
+
+def milestone(d, run):
+    """A memory milestone run RUN (bench/memory-milestone/run.sh leap's result.json in D), with stock's for its Mathlib pin.
+    Its method: the milestone's own (run.sh; the default), or an earlier cold all-Mathlib run of main from a worker's
+    harness (harness), or of main with a diagnostic probe or perf sampling (probe), with a note on what set it apart."""
+    r = json.loads(text(d / 'result.json'))
+    leap = {k: r[k] for k in ('exit', 'wallSeconds', 'peakCgroup', 'peakPss', 'peakCgroupPrivate', 'peakCgroupShmem',
+                              'peakCgroupMapped') if k in r}
+    main = r.get('main', r['revision'])
+    return {'source': 'milestone', 'run': run, 'time': r.get('time') or iso(d / 'result.json'), 'revision': r['revision'],
+            'main': main, 'commitTime': commit_time(main), 'mathlib': r['mathlib'], 'method': r.get('method', 'milestone'),
+            'shape': r.get('shape', 'root'),
+            'note': r.get('note', ''), 'leap': leap, 'stock': stock_milestone(r)}
+
+
+def deps_milestone(d):
+    """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its leap-elab build's
+    cgroup anon peak, its process tree's Pss and its wall time, measured alone (deps-part.sh's memory.json: peakCgroup,
+    peakTreePss, buildSeconds), against stock's runs of
+    Mathlib as the workspace at the pin it built (the lane builds Mathlib's own modules, not a project over them). Its
+    method and shape are `deps`: a different pipeline (dependencies.py over a dependency set), shown apart."""
+    m = json.loads(text(d / 'mathlib-all/memory.json'))
+    revision = text(d / 'revision').strip()
+    return {'source': 'milestone', 'run': f'{d.name}/mathlib-all', 'time': iso(d / 'mathlib-all.ended'), 'revision': revision,
+            'main': revision, 'commitTime': commit_time(revision), 'mathlib': m['mathlib'], 'method': 'deps', 'shape': 'deps',
+            'note': '', 'leap': {'exit': 0, 'wallSeconds': m['buildSeconds'], 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
+            'stock': stock_milestone({'mathlib': m['mathlib'], 'shape': 'root'})}
+
+
+def milestone_runs():
+    """Every cold all-Mathlib measurement of main, read afresh at each publish so that stock's median covers all of its
+    runs: the milestone's runs (memory-milestone/runs), a nightly's memory-milestone shards (root, user) and the
+    dependency lane's mathlib-all parts that passed and recorded their memory."""
+    for d in sorted(MILESTONE.glob('runs/*')):
+        if (d / 'result.json').is_file():
+            yield milestone(d, d.name)
+    for d in sorted((SCRATCH / 'nightly').glob('main-*')):
+        for shard in ('memory-milestone', 'memory-milestone-user'):
+            if (d / shard / 'result.json').is_file():
+                yield milestone(d / shard, f'{d.name}/{shard}')
+    for d in sorted((SCRATCH / 'validate-deps').iterdir()):
+        # Only runs whose build was measured alone (buildSeconds): earlier ones counted stock's parser export too.
+        if 'mathlib-all: exit 0,' in text(d / 'timing.txt') and 'buildSeconds' in json.loads(text(d / 'mathlib-all/memory.json') or '{}'):
+            yield deps_milestone(d)
+
+
+def heartbeats(d):
+    """A nightly's heartbeat report (bench/heartbeats/report.py's summary.json in D)."""
+    out = d.parent
+    return {'source': 'heartbeats', 'run': out.name, 'time': iso(d / 'summary.json'),
+            'revision': text(out / 'revision').strip() if (out / 'revision').is_file() else '',
+            **json.loads(text(d / 'summary.json'))}
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -476,6 +464,10 @@ def finished_runs():
     for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
         if RUN.match(d.name) and (d / 'finished').is_file():
             yield 'mathlib-check', d, mathlib_check
+    # A nightly's heartbeat report.
+    for d in sorted((SCRATCH / 'nightly').glob('main-*')):
+        if (d / 'heartbeats/summary.json').is_file():
+            yield 'heartbeats', d, lambda d: heartbeats(d / 'heartbeats')
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
             yield 'arena', d, arena
@@ -513,9 +505,6 @@ def main():
                 records.append(record)
                 print(f'collected {source} {d.name}')
             for record in lean_core_records(completed_parts, seen):
-                history.write(json.dumps(record, sort_keys=True) + '\n')
-                records.append(record)
-            for record in kernel_proof_records(seen):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
             for record in agent_hours(seen):
@@ -558,7 +547,9 @@ def main():
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in
-                ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard', 'agents')}
+                ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'e2e', 'arena', 'leaderboard', 'agents',
+                 'heartbeats')}
+        data['milestone'] = sorted(milestone_runs(), key=lambda r: r['time'])
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())

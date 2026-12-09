@@ -816,3 +816,32 @@ fn a_sibling_module_s_initializers_do_not_leak() {
         ("CompPoly", include_str!("../fixtures/initializers_sibling_c.lean")),
     ]);
 }
+
+/// The build's kernel process killed mid-build (a module's `#eval` kills it once): the zygote starts another from its
+/// sources, the lanes that lost their sessions build their modules again, and every module builds.
+#[test]
+fn a_killed_kernel_process_costs_no_module() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/lanes_split_b.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("../fixtures/kernel_host_killed_once.lean")),
+        ("CompPoly", include_str!("../fixtures/lanes_crash_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let killed = project.0.join("killed");
+    std::fs::create_dir(&killed).unwrap();
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_KILL_KERNEL_ONCE", killed.clone())]);
+    assert!(killed.join("killed").is_file(), "{stderr}");
+    assert!(stderr.contains("starting one from its sources"), "{stderr}");
+    let rows = rows(&out);
+    assert_eq!(rows.len(), 4, "{rows:?}\n{stderr}");
+    for row in &rows {
+        assert_eq!(row["status"], "built", "{row}\n{stderr}");
+    }
+}
+
+/// Lean metaprograms query string literals in the imported String environment.
+#[test]
+fn kernel_queries_accept_string_literals() {
+    check_project(&[("CompPoly", include_str!("../fixtures/kernel_query_string.lean"))]);
+}

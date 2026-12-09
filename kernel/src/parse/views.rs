@@ -16,6 +16,7 @@
 use super::{DeclarationIdentity, Input, ModuleIdentity};
 use crate::check::Result;
 use crate::env::{Decl, Environment, Identity, Kind, NameKey};
+#[cfg(test)]
 use crate::expr_ast::Node;
 use crate::storage::{Base, Map};
 use crate::term::{Expr, Name, Terms};
@@ -173,7 +174,7 @@ impl ModuleViews {
     }
     fn clear_view(&mut self) {
         if self.local.len() != 0 || self.minted.len() != 0 {
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
         }
         self.local = Map::default();
         self.minted = Map::default();
@@ -279,7 +280,7 @@ impl ModuleViews {
             i += 1;
         }
         if local.len() != 0 {
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
         }
         self.local = local;
         Ok(())
@@ -417,8 +418,8 @@ impl ModuleViews {
         Some(first)
     }
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
-    fn register(&mut self, n: Name, display: Name, env: &Environment) {
-        let Some(current) = self.current else { return };
+    fn register(&mut self, n: Name, display: Name, env: &Environment) -> bool {
+        let Some(current) = self.current else { return false };
         let row = if self.identities[current as usize].is_some() {
             let row = self.next_row;
             assert!(row != crate::storage::packed::NO_DECLARATION_ROW, "module declaration row overflow");
@@ -436,7 +437,7 @@ impl ModuleViews {
                     self.copies.insert(display, copies);
                 }
             }
-            return;
+            return false;
         }
         let mut copies = match self.copies.get(&display) {
             Some(copies) => copies.clone(),
@@ -450,8 +451,10 @@ impl ModuleViews {
         self.copy_of.insert(n, display);
         if self.local.get(&display) != Some(&n) {
             self.local.insert(display, n);
-            self.generation += 1;
+            self.generation = self.generation.checked_add(1).expect("view generation overflow");
+            return true;
         }
+        false
     }
 }
 
@@ -491,23 +494,23 @@ fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
 /// Stock's `isPropCheap`: `ty = ∀ ..., p xs...` where `p : ∀ args..., Prop` has as many binders as `xs`.
 fn prop_cheap(t: &Terms, env: &Environment, ty: Expr) -> bool {
     let mut e = ty;
-    while let Node::Pi(_, body) = t.nodes[e as usize] {
+    while let crate::term::NodeView::Pi(_, body) = t.view_node(e) {
         e = body;
     }
     let mut args = 0usize;
-    while let Node::App(f, _) = t.nodes[e as usize] {
+    while let crate::term::NodeView::App(f, _) = t.view_node(e) {
         e = f;
         args += 1;
     }
-    let Node::Const(p, _) = t.nodes[e as usize] else { return false };
+    let crate::term::NodeView::Const(p, _) = t.view_node(e) else { return false };
     let Ok(p) = env.get(p) else { return false };
     let mut p = p.ty;
     while args > 0 {
-        let Node::Pi(_, body) = t.nodes[p as usize] else { return false };
+        let crate::term::NodeView::Pi(_, body) = t.view_node(p) else { return false };
         p = body;
         args -= 1;
     }
-    matches!(t.nodes[p as usize], Node::Sort(0))
+    matches!(t.view_node(p), crate::term::NodeView::Sort(0))
 }
 
 /// Whether some component of `n` is the reserved [`COPY`].
@@ -603,7 +606,7 @@ impl Input {
             None if self.env.decls().contains_key(&n) => {
                 self.views.owners.insert(n, (o, crate::storage::packed::NO_DECLARATION_ROW));
                 self.clear_dependencies();
-                self.context_reset = true;
+                self.refresh_context(true);
                 Ok(())
             }
             _ => Err(format!("'{}' is not an unowned base declaration", self.env.names()[n as usize]).into()),
@@ -645,8 +648,8 @@ impl Input {
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
         }
-        // A mask replaces declarations, which the queued and running checks read as they were.
-        if !partial_axioms.is_empty() && (!self.jobs.is_empty() || !self.pending.is_empty()) {
+        // A mask replaces declarations, which the queued checks read as they were.
+        if !partial_axioms.is_empty() && !self.jobs.is_empty() {
             return Err("masking partial axioms requires the earlier checks to be finished".into());
         }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {
@@ -667,6 +670,8 @@ impl Input {
         }
         if self.has_partial_axioms() {
             self.clear_checking_stores_for_mask();
+        } else {
+            self.refresh_context(false);
         }
         self.clear_dependencies();
         Ok(())
@@ -750,7 +755,8 @@ impl Input {
         };
         self.views.minted.insert(copy, n);
         self.views.local.insert(n, copy);
-        self.views.generation += 1;
+        self.views.generation = self.views.generation.checked_add(1).expect("view generation overflow");
+        self.refresh_context(false);
         copy
     }
     /// Whether `copy` is a copy minted or already installed in the current module's view.
@@ -800,23 +806,21 @@ impl Input {
         let &n = self.env.name_map().get(text)?;
         (self.visible_constant(n) == n && self.env.decls().contains_key(&n) && self.views.visible(n)).then_some(n)
     }
-    /// The spelling context of what is declared now. A context of a new generation replaces the previous one when a
-    /// spelling resolves differently, or after a mask, an ownership change or a rollback.
-    pub(crate) fn context(&mut self) -> Arc<crate::synthetic::Context> {
-        let source = (self.env.synthetic_installs, self.views.current, self.views.generation);
-        if source != self.context_source || self.context_reset {
-            let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
-            for (i, text) in crate::synthetic::SPELLINGS.iter().enumerate() {
-                names[i] = self.spelling(text);
-            }
-            if self.context_reset || !self.context.resolves_as(&names) {
-                self.generations = self.generations.checked_add(1).expect("spelling context generation overflow");
-                self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
-            }
-            self.context_source = source;
-            self.context_reset = false;
-        }
+    /// The spelling context of what is declared now.
+    pub(crate) fn context(&self) -> Arc<crate::synthetic::Context> {
         Arc::clone(&self.context)
+    }
+    /// Refresh the spelling context eagerly after a spelling, view, mask, ownership or rollback change.
+    /// With `force`, always allocate a new generation even if every spelling resolves alike.
+    pub(crate) fn refresh_context(&mut self, force: bool) {
+        let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
+        for (i, text) in crate::synthetic::SPELLINGS.iter().enumerate() {
+            names[i] = self.spelling(text);
+        }
+        if force || !self.context.resolves_as(&names) {
+            self.generations = self.generations.checked_add(1).expect("spelling context generation overflow");
+            self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
+        }
     }
     /// Whether the current view sees a declaration of display name `n`.
     pub fn declared(&self, n: Name) -> bool {
@@ -994,7 +998,9 @@ impl Input {
         Ok(())
     }
     pub(super) fn register_artifact_declaration(&mut self, name: Name, display: Name) {
-        self.views.register(name, display, &self.env);
+        if self.views.register(name, display, &self.env) {
+            self.refresh_context(false);
+        }
     }
     /// Resolve an already elaborated declaration identity in the current view.
     pub(crate) fn get_dependency(&self, name: Name) -> Result<&Decl> {
@@ -1029,12 +1035,16 @@ impl Input {
                 installed.push(self.env.str_name(first, &suffix));
             }
         }
+        let mut changed = false;
         let mut i = 0;
         while i < installed.len() {
             let n = installed[i];
             i += 1;
             let display = self.display_name(n);
-            self.views.register(n, display, &self.env);
+            changed |= self.views.register(n, display, &self.env);
+        }
+        if changed {
+            self.refresh_context(false);
         }
         if self.views.current.is_some_and(|module| self.views.identities[module as usize].is_some()) {
             self.views.installed_blocks.push(installed);

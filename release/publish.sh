@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # release/publish.sh DIST ROOT: publish the release that release/build.sh made in DIST into the web root ROOT, by the
 # Lean version it builds (LEAN, e.g. 4.35.0, from its metadata's toolchain): ROOT/releases/LEAN/TAG/ (the tarball,
-# SHA256SUMS, metadata.json), its binary cache into ROOT/cache/LEAN/FORMAT/ (release/cache.sh's DIST/cache), then the
-# site's own files from this directory: ROOT/install.sh, ROOT/CHANGELOG.md, ROOT/README.md with ROOT/index.html
-# rendering it (pandoc); and
-# the indexes: ROOT/tags.txt (each published tag and its Lean version), ROOT/versions.txt (each Lean version, its newest
+# SHA256SUMS, metadata.json, and build.json, the record of how its binaries were built, which release/build.sh writes),
+# its binary cache into ROOT/cache/LEAN/FORMAT/ (release/cache.sh's DIST/cache), the
+# indexes: ROOT/tags.txt (each published tag and its Lean version), ROOT/versions.txt (each Lean version, its newest
 # tag and its status: `active` for the newest tag's Lean version, `maintenance` for the others) and ROOT/latest (the
-# newest tag, by version order). A tag's files never change: publishing a published tag checks that they are the same,
+# newest tag, by version order), then the site's own files (release/site.sh). A tag's files never change: publishing a published tag checks that they are the same,
 # and refreshes the site's files.
 set -euo pipefail
 dist=$(realpath "$1")
@@ -19,14 +18,16 @@ rel=$root/releases/$lean
 name=leap-$tag-linux-x86_64
 (cd "$dist" && sha256sum -c --quiet SHA256SUMS)
 if [ -e "$rel/$tag" ]; then
-  cmp -s "$dist/SHA256SUMS" "$rel/$tag/SHA256SUMS" && cmp -s "$dist/metadata.json" "$rel/$tag/metadata.json" ||
+  # A tag published before build.json existed has none on either side.
+  cmp -s "$dist/SHA256SUMS" "$rel/$tag/SHA256SUMS" && cmp -s "$dist/metadata.json" "$rel/$tag/metadata.json" &&
+    { [ ! -e "$dist/build.json" ] && [ ! -e "$rel/$tag/build.json" ] || cmp -s "$dist/build.json" "$rel/$tag/build.json"; } ||
     { echo "release/publish.sh: $tag is published with other files" >&2; exit 1; }
 else
   mkdir -p "$rel"
   chmod a+rX "$root/releases" "$rel"
   rm -rf "$rel/$tag.tmp"
   mkdir "$rel/$tag.tmp"
-  cp "$dist/$name.tar.gz" "$dist/SHA256SUMS" "$dist/metadata.json" "$rel/$tag.tmp/"
+  cp "$dist/$name.tar.gz" "$dist/SHA256SUMS" "$dist/metadata.json" "$dist/build.json" "$rel/$tag.tmp/"
   chmod -R a+rX "$rel/$tag.tmp"
   mv "$rel/$tag.tmp" "$rel/$tag"
 fi
@@ -54,33 +55,12 @@ for dir in "$dist"/cache/*/; do
   chmod 644 "$root/cache/$format/index.txt.tmp" && mv "$root/cache/$format/index.txt.tmp" "$root/cache/$format/index.txt"
 done
 
-# Each site file is written beside its place and renamed into it.
 put() { chmod 644 "$root/$1.tmp" && mv "$root/$1.tmp" "$root/$1"; }
-cp "$here/install.sh" "$root/install.sh.tmp" && put install.sh
-cp "$here/README.md" "$root/README.md.tmp" && put README.md
-cp "$here/CHANGELOG.md" "$root/CHANGELOG.md.tmp" && put CHANGELOG.md
-pandoc --standalone --from gfm --to html5 --metadata title=leap --metadata pagetitle=leap \
-  --include-in-header=<(cat <<'STYLE'
-<style>
-body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; font: 16px/1.55 system-ui, sans-serif; color: #1f2328; background: #fff; }
-header#title-block-header { display: none; }
-pre, code { font: 14px/1.45 ui-monospace, monospace; background: #f6f8fa; }
-pre { padding: .8rem 1rem; overflow-x: auto; border-radius: 6px; }
-code { padding: .1em .3em; border-radius: 4px; }
-pre code { padding: 0; }
-a { color: #0969da; }
-@media (prefers-color-scheme: dark) {
-  body { color: #e6edf3; background: #0d1117; }
-  pre, code { background: #161b22; }
-  a { color: #4493f8; }
-}
-</style>
-STYLE
-) "$here/README.md" -o "$root/index.html.tmp" && put index.html
 # The indexes, from the published releases (ROOT/releases/LEAN/TAG).
 (cd "$root/releases" && for d in */v[0-9]*/; do d=${d%/}; [[ $d == *.tmp ]] || echo "${d#*/} ${d%%/*}"; done) | sort -V > "$root/tags.txt.tmp" && put tags.txt
 tail -1 "$root/tags.txt" | cut -d' ' -f1 > "$root/latest.tmp" && put latest
 active=$(tail -1 "$root/tags.txt" | cut -d' ' -f2)
 awk '{newest[$2] = $1} END {for (v in newest) print v, newest[v]}' "$root/tags.txt" | sort -V |
   awk -v active="$active" '{print $1, $2, ($1 == active ? "active" : "maintenance")}' > "$root/versions.txt.tmp" && put versions.txt
+bash "$here/site.sh" "$root"
 echo "release/publish.sh: $tag published in $root (latest: $(cat "$root/latest"))"

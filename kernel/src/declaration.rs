@@ -192,15 +192,15 @@ impl Signature {
 }
 
 impl Input {
-    fn valid_name(&self, name: Name) -> Result<()> {
+    pub(crate) fn valid_name(&self, name: Name) -> Result<()> {
         if self.env.names().try_get(name as usize).is_none() {
             return Err("unknown name handle".into());
         }
         Ok(())
     }
-    fn valid_expr(&self, expr: Expr) -> Result<()> {
-        if self.t.nodes.try_get(expr as usize).is_none()
-            || self.t.meta.try_get(expr as usize).is_none()
+    pub(crate) fn valid_expr(&self, expr: Expr) -> Result<()> {
+        if self.t.try_view_node(expr).is_none()
+            || self.t.try_meta_at(expr).is_none()
         {
             return Err("unknown expression handle".into());
         }

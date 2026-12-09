@@ -10,7 +10,8 @@
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 source "$REMOTE_DIR/deps-lib.sh"
-sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
+shared_series "$HOME/code/leap" "$1"
+sha=$SHARED_REV
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 # One run into OUT at a time: a second landing of the same format waits, then resumes what the first completed.
@@ -26,6 +27,7 @@ tree=$(mktemp -d -t deps-sets.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 printf '%s\n' "$sha" >> "$out/revisions"
+printf '%s\n' "$sha" > "$out/revision"
 parts=(toolchain core lean mathlib compstark-deps)
 printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 rm -f "$out"/*.ended
@@ -38,7 +40,7 @@ wait
 for p in "${parts[@]}"; do
   [ -e "$out/$p.done" ] || { echo "deps-sets.sh: part $p did not complete; its log: $out/$p.remote.log" >&2; exit 1; }
 done
-unusable=$(deps_sets | python3 -B "$REMOTE_DIR/deps-usable.py" "$out") ||
+unusable=$(deps_sets | SHARED="$SHARED" python3 -B "$REMOTE_DIR/deps-usable.py" "$out") ||
   { echo "deps-sets.sh: the projects' builds over these sets would have no usable artifact for:" >&2; echo "$unusable" >&2; exit 1; }
 rm -rf "$out/checkpoints" "$out/deps"
 mkdir "$out/deps"

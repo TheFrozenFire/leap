@@ -6,14 +6,21 @@
 #   over that set (dependencies.py lean), into OUT/core/{core,lean} (summary.json, status.jsonl).
 # OUT/tests: select.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
 #   once), into OUT/tests/ours-K.jsonl.
-# OUT/stock-olean: the cases of stock .olean reuse (bench/gate/stock-olean.sh), beside the tests, into
-#   OUT/stock-olean/results.jsonl.
-# OUT/checkpoints: the elaborator's checkpoints test binary (bench/gate/checkpoints.sh), run to completion after the
-#   tests so the CI catches crashes (SIGSEGV/SIGABRT/OOM), into OUT/checkpoints/result.json.
+# OUT/unit: the elaborator's and lean-rt's unit tests (unit-tests.sh), after both.
+# The checks of stock .olean reuse, the checkpoints and the language server are another shard's (shard-checks.sh).
+# OUT/timing-core-tests.txt: each part's wall seconds.
 set -uo pipefail
 out=$1
 here=bench/gate
 status=0
+# timed NAME CMD...: CMD, and its wall seconds a line of OUT/timing-core-tests.txt ("NAME SECONDS").
+timed() {
+  local name=$1 t=$SECONDS s=0
+  shift
+  "$@" || s=$?
+  echo "$name $((SECONDS - t))" >> "$out/timing-core-tests.txt"
+  return "$s"
+}
 part() {
   local name=$1 w=/tmp/gate-$1
   shift
@@ -23,19 +30,26 @@ part() {
   for f in summary.json build/status.jsonl; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/core/$name/"; done
 }
 # The Init and Std set stays on the VM (/tmp/gate-core/set): copying it back would cost the CI minutes.
-part core core $(cat "$here/core-roots.txt")
-if [ -s /tmp/gate-core/set/modules.txt ]; then
-  part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
-fi
+# Lean tests read the published deps/lean (independent of /tmp/gate-core/set), so they run alongside core -> lean:
+# 8 lanes for core/lean + 2x4 lanes for tests saturate a 16-vCPU xlarge gate VM without memory pressure (~5-6 GiB peak).
+rm -f "$out/timing-core-tests.txt"
+cpus=$(nproc 2>/dev/null || echo 8)
+test_lanes=$(( cpus >= 16 ? 4 : cpus >= 8 ? 2 : 1 ))
 mkdir -p "$out/tests"
 pids=()
+(
+  timed core part core core $(cat "$here/core-roots.txt")
+  if [ -s /tmp/gate-core/set/modules.txt ]; then
+    timed lean part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
+  fi
+  exit "$status"
+) &
+pids+=($!)
 for k in 0 1; do
-  python3 -B bench/lean-tests/run.py build "$out/tests" "$k/2" $(cat "$here/tests.txt") > "$out/tests/shard-$k.log" 2>&1 &
+  LEAP_BUILD_LANES=$test_lanes timed "tests-$k" python3 -B bench/lean-tests/run.py build "$out/tests" "$k/2" $(cat "$here/tests.txt") > "$out/tests/shard-$k.log" 2>&1 &
   pids+=($!)
 done
-bash bench/gate/stock-olean.sh "$out/stock-olean" > "$out/stock-olean.log" 2>&1 &
-pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || status=1; done
-bash bench/gate/checkpoints.sh "$out/checkpoints" > "$out/checkpoints.log" 2>&1 || status=1
 rm -rf /tmp/gate-core /tmp/gate-lean
+timed unit bash "$here/unit-tests.sh" "$out/unit"
 exit "$status"

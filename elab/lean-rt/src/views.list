@@ -63,7 +63,7 @@ _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.QuickR
 Lean.Meta.Config as MetaConfig
 Lean.Meta.ConfigWithKey as MetaConfigWithKey
 Lean.Meta.DiscrTree.Key as DiscrKey
-Lean.Meta.DiscrTree.Trie as DiscrTrie
+Lean.Meta.DiscrTree.Trie as DiscrTrie hosted
 Lean.Meta.DiscrTree as DiscrTree
 Lean.Meta.Grind.ENode as GrindENode
 Lean.Meta.Grind.GoalState as GrindGoalState
@@ -84,6 +84,13 @@ Lean.Meta.SimpEntry
 Lean.Meta.Simp.SimprocOLeanEntry
 Lean.Meta.Simp.SimprocEntry
 Lean.Meta.Simp.Simprocs
+Lean.Meta.Simp.Config as MetaSimpConfig
+Lean.Meta.Simp.Context as MetaSimpContext
+Lean.Meta.Simp.Methods as MetaSimpMethods
+Lean.Meta.Simp.Result as MetaSimpResult
+Lean.Meta.Simp.Step as MetaSimpStep
+Lean.Meta.Simp.State as MetaSimpState
+Lean.Meta.Simp.Stats as MetaSimpStats
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
 Leap.FrameSpec as FrameSpec
@@ -101,3 +108,140 @@ Lean.ScopedEnvExtension.Entry as ScopedEntry
 Lean.Elab.FixedParamPerms
 Lean.DefinitionSafety
 Lean.RecursorRule
+Lean.LocalContext
+Lean.LocalDecl
+Lean.LocalDeclKind
+Lean.MetavarDecl
+Lean.MetavarKind
+Lean.PersistentArrayNode
+Lean.MessageLog
+Lean.BaseMessage
+Lean.MessageData
+Lean.Position
+Lean.FileMap
+Lean.SourceInfo
+Lean.Syntax
+Lean.Syntax.Preresolved as Preresolved
+Lean.Parser.FirstTokens as FirstTokens
+Lean.IR.Decl as IrDecl
+Lean.IR.Param as IrParam
+Lean.IR.IRType as IrType
+Lean.IR.FnBody as IrFnBody
+Lean.IR.Expr as IrExpr
+Lean.IR.Arg as IrArg
+Lean.IR.CtorInfo as IrCtorInfo
+Lean.IR.LitVal as IrLitVal
+Lean.IR.Alt as IrAlt
+Lean.IR.DeclInfo as IrDeclInfo
+Lean.JsonNumber
+Lean.Json
+Lean.Meta.SimpCongrTheorem
+Lean.Meta.Match.MatchEqns
+Lean.DeclNameGenerator
+IO.CancelToken
+Lean.Elab.Term.State as TermState
+Lean.Elab.Tactic.Context as TacticContext
+Lean.Elab.Command.Context as CommandContext
+Lean.Elab.Command.State as CommandState
+Lean.Elab.AutoBoundImplicitContext
+Leap.NativeLetRec
+Lean.Elab.Term.SavedState as TermSavedState
+Lean.Meta.SavedState as MetaSavedState
+Leap.PendingOut as PendingOut
+Lean.Elab.Term.TacticMVarKind as TacticMVarKind
+Lean.Elab.PartialFixpoint.EqnInfo as PartialFixpointEqnInfo
+Lean.Elab.PartialFixpointType
+Lean.KeyedDeclsAttribute
+Lean.KeyedDeclsAttribute.AttributeEntry as KeyedAttributeEntry
+Lean.KeyedDeclsAttribute.OLeanEntry as KeyedOLeanEntry
+Lean.SMap
+Lean.ScopedEnvExtension
+Lean.PersistentEnvExtension
+Lean.Meta.TransparencyMode
+Lean.Meta.Occurrences
+Leap.NativeDiagnostics
+Lean.Macro.Context as MacroContext
+Lean.Macro.State as MacroState
+Lean.Macro.Exception as MacroException
+Leap.DoControlResult
+Leap.DoElemResult
+Lean.Elab.InfoTree as InfoTree
+Lean.Elab.InfoState as InfoState
+Substring.Raw as SubstringRaw
+Lean.Parser.Error as ParserError
+Lean.Parser.SyntaxStack as SyntaxStack
+Lean.EnvExtension
+Lean.PersistentEnvExtensionState
+Lean.ScopedEnvExtension.StateStack as ScopedStateStack
+Lean.ScopedEnvExtension.State as ScopedState
+Lean.Option as LeanOption
+Leap.LakeSetup
+Lean.TraceElem
+Lean.Elab.Command.Structure.StructFieldDefault as StructFieldDefault
+Leap.TraceField
+Leap.StructureTracePart
+Leap.NativeTraceNode
+Leap.InstanceViewChange
+Lean.Data.Trie as DataTrie
+Lean.Kernel.Environment as KernelEnvironment
+Lean.EnvironmentHeader
+Lean.Meta.LazyDiscrTree.Key as LazyDiscrKey
+Lean.Meta.LazyDiscrTree.MatchResult as LazyMatchResult
+Lean.Meta.LazyDiscrTree.PreDiscrTree as LazyPreDiscrTree
+Lean.Meta.LazyDiscrTree.ImportData as LazyImportData
+Lean.Meta.LazyDiscrTree.Cache as LazyImportCache
+Lean.Meta.LazyDiscrTree.ImportFailure as LazyImportFailure
+Lean.Meta.LazyDiscrTree as LazyDiscrTree
+Lean.EffectiveImport
+Lean.Parser.ParserExtension.State as ParserExtensionState
+Lean.Parser.ParserExtension.Entry as ParserExtensionEntry
+Lean.Parser.ParserCategory as ParserCategory
+Lean.Parser.PrattParsingTables as PrattParsingTables
+Lean.Elab.Info as Info
+Lean.Elab.TermInfo as TermInfo
+Lean.Elab.PartialTermInfo as PartialTermInfo
+Lean.Elab.CommandInfo as CommandInfo
+Lean.Elab.TacticInfo as TacticInfo
+Lean.Elab.MacroExpansionInfo as MacroExpansionInfo
+Lean.Elab.FieldInfo as FieldInfo
+Lean.Elab.FieldRedeclInfo as FieldRedeclInfo
+Lean.Elab.CompletionInfo as CompletionInfo
+Lean.Elab.ErrorNameInfo as ErrorNameInfo
+Lean.Elab.FVarAliasInfo as FVarAliasInfo
+Lean.Elab.CustomInfo as CustomInfo
+Lean.Elab.UserWidgetInfo as UserWidgetInfo
+Lean.Elab.DelabTermInfo as DelabTermInfo
+Lean.Elab.PartialContextInfo as PartialContextInfo
+Lean.Elab.ContextInfo as ContextInfo
+Lean.Elab.Term.BodyInfo as BodyInfo
+Lean.Elab.InlayHint as InlayHint
+Lean.Elab.ElabInfo as ElabInfo
+Lean.Elab.CommandContextInfo as CommandContextInfo
+Lean.Widget.WidgetInstance as WidgetInstance
+Lean.Compiler.LCNF.Arg as LcnfArg
+Lean.Compiler.LCNF.LetValue as LcnfLetValue
+Lean.Compiler.LCNF.Param as LcnfParam
+Lean.Compiler.LCNF.LetDecl as LcnfLetDecl
+Lean.Compiler.LCNF.FunDecl as LcnfFunDecl
+Lean.Compiler.LCNF.Cases as LcnfCases
+Lean.Compiler.LCNF.Alt as LcnfAlt
+Lean.Compiler.LCNF.Code as LcnfCode
+Lean.Compiler.LCNF.CodeDecl as LcnfCodeDecl
+Lean.Compiler.LCNF.LCtx as LcnfLCtx
+Lean.Compiler.LCNF.PullFunDecls.ToPull as LcnfToPull
+Lean.Compiler.LCNF.Simp.DiscrM.Context as LcnfDiscrContext
+Lean.Compiler.LCNF.Simp.FunDeclInfo as LcnfFunDeclInfo
+Lean.Compiler.LCNF.Simp.State as LcnfSimpState
+Lean.Compiler.LCNF.ConfigOptions as LcnfConfigOptions
+Lean.Compiler.LCNF.CompilerM.Context as LcnfCompilerContext
+Lean.Compiler.LCNF.DeclValue as LcnfDeclValue
+Lean.Compiler.LCNF.Signature as LcnfSignature
+Lean.Compiler.LCNF.Decl as LcnfDecl
+Lean.Compiler.LCNF.JoinPointContextExtender.ExtendContext as LcnfExtendContext
+Lean.Compiler.LCNF.JoinPointContextExtender.ExtendState as LcnfExtendState
+Lean.Compiler.LCNF.Simp.CtorInfo as LcnfSimpCtorInfo
+Lean.Compiler.InlineAttributeKind as LcnfInlineAttributeKind
+Lean.Compiler.LCNF.Simp.Config as LcnfSimpConfig
+Lean.Compiler.LCNF.Simp.Context as LcnfSimpContext
+Lean.Compiler.LCNF.Simp.InlineCandidateInfo as LcnfInlineCandidateInfo
+Lean.Compiler.LCNF.CtorInfo as LcnfCtorInfo

@@ -162,7 +162,7 @@ fn compiled_code_is_independent_of_earlier_runs() {
     let (header, rest) = source.split_once('\n').unwrap();
     let ir = |runs: usize| {
         let project = check_project(&[("AeneasMeta", &format!("{header}\n{}{rest}", "run_cmd pure ()\n".repeat(runs)))]);
-        ir_decls(&project, "AeneasMeta", |d| (lean_rt::name::name_string(unsafe { lean_rt::obj::ctor_get(d, 0) }), object_text(d)))
+        ir_decls(&project, "AeneasMeta", |d| (d.field(0).downcast::<lean_rt::views::Name>().unwrap().to_string(), object_text(d)))
     };
     let plain = ir(0);
     assert!(plain.iter().any(|(n, _)| n == "postDefaultCopy"), "{plain:?}");
@@ -289,4 +289,50 @@ def main : List String → IO UInt32
 #[test]
 fn non_reducing_whnf_stays_within_stock_heartbeats() {
     check_project(&[("AeneasMeta", include_str!("../fixtures/deep_proj_whnf_heartbeats.lean"))]);
+}
+
+/// A build's lanes hand the code they prepared to the zygote, which writes the prepared-code store at the build's end:
+/// a lane build with the interpreter alone leaves the store holding code.
+#[test]
+fn a_lane_build_s_prepared_code_reaches_the_store() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/uncomputed_constant_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/uncomputed_constant_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("../fixtures/uncomputed_constant_c.lean")),
+        ("CompPoly", include_str!("../fixtures/uncomputed_constant_root.lean")),
+    ]);
+    let (out, home) = (project.0.join("out"), project.0.join("home"));
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_NATIVE", "off".into()), ("HOME", home.clone())]);
+    assert_eq!(statuses(&out, &stderr).len(), 4, "{stderr}");
+    let store = home.join(".cache/leap/prepared");
+    let bytes: u64 = std::fs::read_dir(&store).unwrap_or_else(|e| panic!("{}: {e}\n{stderr}", store.display()))
+        .map(|f| f.unwrap().metadata().unwrap().len()).sum();
+    assert!(bytes > 0, "an empty prepared-code store\n{stderr}");
+}
+
+/// Imported definition and theorem lazy value roots keep their pointer identity across `Expr.app`, `getAppFn`,
+/// `find?`, and `grind`'s alpha-sharing pass.
+#[test]
+fn lazy_value_roots_preserve_identity_across_app_spine_and_grind() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/lazy_value_identity_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/lazy_value_identity_consumer.lean")),
+    ]);
+}
+
+/// A typeclass loop whose goals nest a type deeper at each step stops at `synthInstance.maxHeartbeats` with Lean's
+/// error, its search within a bounded memory: each step's work, keys and restores cost what the step does, not the
+/// depth reached.
+#[test]
+fn a_typeclass_loop_stops_at_its_budget_in_bounded_memory() {
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/typeclass_loop_stops_at_its_budget.lean"))], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+    assert!(messages.contains("(deterministic) timeout at `typeclass`, maximum number of heartbeats (20000) has been reached"),
+        "{messages}\n{stderr}");
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("no status row\n{stderr}"));
+    let peak = row["memory"]["peakPrivate"].as_u64().unwrap_or_else(|| panic!("no peak memory: {row}"));
+    assert!(peak < 2 << 30, "peak private memory {peak} bytes\n{row}");
 }

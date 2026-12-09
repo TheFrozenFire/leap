@@ -40,6 +40,11 @@ pub fn t<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: c
     Extern { symbol, lean, model, imp: imp.imp, own: Own::Typed(imp.sig), status: Status::Unverified }
 }
 
+/// An unverified extern replacing the function of generated signature `S`.
+pub fn ts<S: crate::typed::Signature, H: Host>(symbol: &'static str, model: Model, imp: crate::typed::SigFn<H, S>) -> Extern<H> {
+    t(symbol, S::NAME, model, imp.typed())
+}
+
 /// An unverified extern.
 pub fn e<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: Prim<H>, own: Own) -> Extern<H> {
     Extern { symbol, lean, model, imp, own, status: Status::Unverified }
@@ -55,7 +60,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_array_fget", "Array.getInternal", Definition, array::a_fget()),
         t("lean_array_fget_borrowed", "Array.getInternalBorrowed", Opaque, array::a_fget_borrowed()),
         t("lean_array_mark_linear", "Array.markLinear", Definition, array::a_mark_linear()),
-        t("lean_array_mk", "Array.mk", Constructor, array::a_mk()),
+        ts("lean_array_mk", Constructor, array::a_mk()),
         t("lean_mk_empty_array_with_capacity", "Array.mkEmpty", Definition, array::a_empty()),
         t("lean_array_pop", "Array.pop", Definition, array::a_pop()),
         t("lean_array_propagate_mark", "Array.propagateMark", Definition, array::a_propagate_mark()),
@@ -92,9 +97,9 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_byte_array_fget", "ByteArray.get", Definition, string::ba_fget()),
         t("lean_byte_array_get", "ByteArray.get!", Definition, string::ba_get()),
         t("lean_byte_array_hash", "ByteArray.hash", Opaque, string::ba_hash()),
-        t("lean_sarray_mark_linear", "ByteArray.markLinear", Definition, string::sarray_mark_linear()),
+        t("lean_sarray_mark_linear", "ByteArray.markLinear", Definition, string::ba_mark_linear()),
         t("lean_byte_array_mk", "ByteArray.mk", Constructor, string::ba_mk()),
-        t("lean_sarray_propagate_mark", "ByteArray.propagateMark", Definition, string::sarray_propagate_mark()),
+        t("lean_sarray_propagate_mark", "ByteArray.propagateMark", Definition, string::ba_propagate_mark()),
         t("lean_byte_array_push", "ByteArray.push", Definition, string::ba_push()),
         t("lean_byte_array_fset", "ByteArray.set", Definition, string::ba_fset()),
         t("lean_byte_array_set", "ByteArray.set!", Definition, string::ba_set()),
@@ -223,9 +228,9 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_mk_empty_float_array", "FloatArray.emptyWithCapacity", Definition, string::fa_empty()),
         t("lean_float_array_fget", "FloatArray.get", Definition, string::fa_fget()),
         t("lean_float_array_get", "FloatArray.get!", Definition, string::fa_get()),
-        t("lean_sarray_mark_linear", "FloatArray.markLinear", Definition, string::sarray_mark_linear()),
+        t("lean_sarray_mark_linear", "FloatArray.markLinear", Definition, string::fa_mark_linear()),
         t("lean_float_array_mk", "FloatArray.mk", Constructor, string::fa_mk()),
-        t("lean_sarray_propagate_mark", "FloatArray.propagateMark", Definition, string::sarray_propagate_mark()),
+        t("lean_sarray_propagate_mark", "FloatArray.propagateMark", Definition, string::fa_propagate_mark()),
         t("lean_float_array_push", "FloatArray.push", Definition, string::fa_push()),
         t("lean_float_array_fset", "FloatArray.set", Definition, string::fa_fset()),
         t("lean_float_array_set", "FloatArray.set!", Definition, string::fa_set()),
@@ -522,7 +527,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_llvm_verify_module", "Lean.LLVM.verifyModule", Opaque, llvm::unavailable_usize_usize_void__tobject()),
         t("lean_llvm_void_type_in_context", "Lean.LLVM.voidType", Opaque, llvm::unavailable_usize_void__usize()),
         t("lean_llvm_write_bitcode_to_file", "Lean.LLVM.writeBitcodeToFile", Opaque, llvm::unavailable_usize_usize_bobject_void__tagged()),
-        t("lean_name_eq", "Lean.Name.beq", Definition, sys::name_eq_raw()),
+        ts("lean_name_eq", Definition, sys::name_eq()),
         t("lean_closure_max_args", "Lean.closureMaxArgsFn", Opaque, sys::closure_max_args()),
         t("lean_display_cumulative_profiling_times", "Lean.displayCumulativeProfilingTimes", Opaque, sys::display_cumulative_profiling_times()),
         t("lean_get_githash", "Lean.getGithash", Opaque, sys::githash()),
@@ -713,11 +718,11 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_string_hash", "String.hash", Opaque, string::s_hash()),
         t("lean_string_length", "String.length", Definition, string::s_length()),
         t("lean_string_mark_linear", "String.markLinear", Definition, string::s_mark_linear()),
-        t("lean_string_mk", "String.mk", Definition, string::s_mk()),
+        ts("lean_string_mk", Definition, string::s_mk()),
         t("lean_string_utf8_next", "String.next", Definition, string::s_next()),
         t("lean_string_utf8_next_fast", "String.next'", Definition, string::s_next_h()),
         t("lean_string_from_utf8_unchecked", "String.ofByteArray", Constructor, string::s_from_utf8()),
-        t("lean_string_mk", "String.ofList", Definition, string::s_mk()),
+        ts("lean_string_mk", Definition, string::s_of_list()),
         t("lean_string_utf8_prev", "String.prev", Definition, string::s_prev()),
         t("lean_string_propagate_mark", "String.propagateMark", Definition, string::s_propagate_mark()),
         t("lean_string_push", "String.push", Definition, string::s_push()),

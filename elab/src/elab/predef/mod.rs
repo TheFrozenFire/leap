@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
                 let (reference, ty) = (p.ref_.clone(), p.ty);
                 p.value = self.with_ref(&reference, |me| me.mk_labeled_sorry(ty, true, true))?;
                 if unassigned(self, p) {
-                    return Err(crate::meta::Ex::Abort);
+                    return Err(crate::meta::Ex::abort());
                 }
             }
         }
@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
                         // The functions' axioms the recursion compilers added are theirs alone (`withRecFunsAsAxioms`,
                         // `wfRecursion`'s `withoutModifyingEnv`): the recovery's declarations are found, not them.
                         self.m.truncate_aux(provisional);
-                        self.log_exception(&ex)?;
+                        self.log_exception(ex)?;
                         self.recover_recursive_clique(&clique, target)?
                     }
                 };
@@ -325,14 +325,16 @@ impl<C: Core> Elab<C> {
                 let lctx = me.m.lctx();
                 match me.structural_recursion(clique, &measures, target, group) {
                     Ok(r) => Ok(r),
-                    Err(crate::meta::Ex::Error(structural)) => {
+                    Err(ex) if ex.is_error() => {
+                        let Ok(structural) = ex.into_error() else { unreachable!("an error") };
                         group.realizations.clear();
                         group.packed = None;
                         me.restore_elab(&saved);
                         me.m.set_lctx(lctx);
                         match me.wf_recursion(clique, measures, target, group) {
                             Ok(result) => Ok(result),
-                            Err(crate::meta::Ex::Error(well_founded)) => {
+                            Err(ex) if ex.is_error() => {
+                                let Ok(well_founded) = ex.into_error() else { unreachable!("an error") };
                                 use crate::meta::msg_data::MsgData;
                                 let names = clique.iter().enumerate().flat_map(|(i, p)| {
                                     (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::Name(p.name)])
@@ -691,12 +693,18 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `mkRecAppWithSyntax`: `e` annotated with the recursive call `stx`.
+    /// Lean's `mkRecAppWithSyntax`: `e` annotated with the recursive call `stx` and, when it has one, its source position
+    /// (`_recAppPos`), so that calls written alike at different places stay distinct (`assignSubsumed` compares the
+    /// annotated goals).
     pub(super) fn mk_rec_app_with_syntax(&mut self, e: Expr, stx: &Syntax) -> Expr {
         let source = self.parser_view.as_ref().map_or_else(|| "".into(), |view| view.src.clone());
         let syntax = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &source);
         let key = self.m.n("_recApp");
-        let kv = self.m.st().kv(&[(key, crate::expr::KVal::Syntax(syntax.into()))]);
+        let mut entries = vec![(key, crate::expr::KVal::Syntax(syntax.into()))];
+        if let Some(pos) = stx.head_pos() {
+            entries.push((self.m.n("_recAppPos"), crate::expr::KVal::Nat(pos.into())));
+        }
+        let kv = self.m.st().kv(&entries);
         self.m.st().mdata(kv, e)
     }
 
