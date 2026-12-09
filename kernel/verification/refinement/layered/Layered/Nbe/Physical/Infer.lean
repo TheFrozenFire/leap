@@ -78,33 +78,61 @@ private theorem app_fun_node {W : World} {en : nbe.Engine} (hw : WorldMatches W 
     rfl
   | _ => simp_all
 
-/-- The function the refusal of an application records (`nbe.rs`, the prefix walk of `infer_compound`) is a node
-of the world when the application is. -/
-private theorem loop1_walk_node {W : World} {e : nbe.Engine} (hw : WorldMatches W e) {check1 : Bool}
-    {env1 : nbe.EnvId} {e1 head : U32} {args : Slice U32} {head_env : nbe.EnvId}
-    {args_len : Usize} {t : nbe.Ty} {position : Usize} {a : U32}
-    {e2 : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))}
-    {position1 : Usize} {a1 : U32} {error1 : error_ast.Error error.Diagnostic}
-    {i : U32} {e4 : env.Environment} {c : synthetic.Context} {args1 : Slice U32}
-    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta} {e5 : env.Environment}
-    {c1 : synthetic.Context} {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta}
-    {e6 : env.Environment} {c2 : synthetic.Context} :
-    ∀ {iter : core.ops.range.Range Usize} {e3 : U32} {en' : nbe.Engine} {e' : U32},
-      nbe.Engine.infer_compound_loop1_loop0 iter e check1 env1 e1 head args head_env
-        args_len t position a e2 position1 a1 error1 e3 i e4 c args1 s s1 e5 c1 s2 s3
-        e6 c2 = ok (en', e') → (W.node e3).isSome → (W.node e').isSome := by
+/-- The function the refusal of an application records (`nbe.rs`, the prefix walk of `infer_compound`)
+is a node of the world when the application is. -/
+private theorem loop1_walk_node {W : World} {G : Ghost} {Δ : Ctx} {e : nbe.Engine} (hinv : Inv W G Δ e)
+    {check1 : Bool} {env1 : nbe.EnvId} {e0 : U32} {p : scope_backend.PackedNode} {first_f first_a head : U32}
+    {hp : scope_backend.PackedNode} {args : Slice U32} {head_env : nbe.EnvId} {args_len : Usize}
+    {t : nbe.Ty} {idx : Usize} {i : U32} {e1 : env.Environment} {c : synthetic.Context} {args1 : Slice U32}
+    {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
+    {e2 : env.Environment} {c1 : synthetic.Context} {s3 : Slice scope_backend.PackedNode}
+    {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta} {e3 : env.Environment}
+    {c2 : synthetic.Context} :
+    ∀ {iter : core.ops.range.Range Usize} {function : U32} {en' : nbe.Engine} {f' : U32},
+      nbe.Engine.infer_compound_loop1_loop0 iter e check1 env1 e0 p first_f first_a head hp args
+        head_env args_len t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok (en', f') →
+      (W.node function).isSome → (W.node f').isSome := by
   partial_induct nbe.Engine.infer_compound_loop1_loop0
-  intro loop ih iter e3 en' e' h h3
+  intro loop ih iter function en' f' h h3
   dsimp only at h
   obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
   cases o with
   | none => exact (Prod.mk.inj (Result.ok_injective h)).2 ▸ h3
   | some _ =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-    obtain ⟨n, hn, h⟩ := bind_eq_ok h
-    cases n with
-    | App f a => exact ih h (app_fun_node hw (hw.node vw e3 _ hvw hn))
-    | _ => all_goals exact ih h h3
+    obtain ⟨fp, hfp, h⟩ := bind_eq_ok h
+    obtain ⟨pk, hpk, h⟩ := bind_eq_ok h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hpkEq : pk = fp.kind := (Result.ok_injective hpk).symm
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨⟨f1, x⟩, hbin, h⟩ := bind_eq_ok h
+      unfold scope_backend.PackedNode.binary at hbin
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbin)
+      have hk : fp.kind = .App := by
+        rw [← hpkEq]
+        unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hb
+        have := Result.ok_injective hb
+        cases pk <;> first | rfl | exact absurd this (by decide)
+      obtain ⟨n, hWn, -, -, -, -, hA, -⟩ := hinv.world.packed vw function fp hvw hfp
+      exact ih h (app_fun_node hinv.world (hA hk ▸ hWn))
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact ih h h3
+
+private theorem packedKind_ne_false_inf {k k' : scope_backend.PackedKind}
+    (h : core.cmp.PartialEq.ne.trait_default scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind
+      k k' = ok false) : k = k' := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨c, hc, h⟩ := bind_eq_ok h
+  cases c with
+  | true =>
+    change scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = ok true at hc
+    unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hc
+    have := Result.ok_injective hc
+    cases k <;> cases k' <;> first | rfl | exact absurd this (by decide)
+  | false => simp at h
 
 private theorem map_err_spec {T E F O : Type}
     {inst : core.ops.function.FnOnce O E F}
@@ -452,16 +480,16 @@ theorem check_argument_step {W : World} {fs : Proof.Core.Functions}
         exact ⟨G3, hp03, by receipt⟩
       | Ok atV =>
         obtain ⟨ta2, hta2R, hscTa2, huTa2, -⟩ := hinf2Out
-        obtain ⟨_, hdiag, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨⟨fd, self4⟩, hdiag, hcall⟩ := bind_eq_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        refine ⟨G3, hp03, diagnostic_failureOK ?_ hdiag⟩
+        refine ⟨G3, hp03.trans (EnginePost.of_diagnostic hp03.inv hdiag), diagnostic_failureOK ?_ hdiag⟩
         simp only [KindAt]
         refine ⟨ValAt.post hp03 ⟨D, hDR, hDBel, hDomUs Δ hoA⟩,
           ⟨ta2, hta2R, by rw [hp03.sameD]; exact hscTa2 en.d.val hσBel,
             huTa2 Δ (evalOrigin_allows_of_env (hEnvUs2 Δ hoA))⟩,
           TyAt.post hp03 htyAt, EnvAt.post hp03 ⟨σ, hrep, hσBel, hEnvUs Δ hoA⟩, hnodeE⟩
 
-/-! ### 2. `infer_compound` Closures (`closure`, `closure_2`, `closure_4`) -/
+/-! ### 2. `infer_compound` Closures (`closure`, `closure_1`, `closure_2`) -/
 
 /-- Batch D step theorem for `nbe.Engine.infer_compound.closure` on `Proof.Core`. -/
 theorem infer_compound_c_step {W : World} {fs : Proof.Core.Functions}
@@ -494,15 +522,15 @@ theorem infer_compound_c_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨τ, hvR, fun k hk => hscτ k (CEnv.Below.push hk.1 hk.2),
       huτ.trans huOrig, scopedEvidence_mono_origin huOrig hevτ⟩
 
-/-- Batch D step theorem for `nbe.Engine.infer_compound.closure_2` on `Proof.Core`. -/
-theorem infer_compound_c2_step {W : World} {fs : Proof.Core.Functions}
+/-- Batch D step theorem for `nbe.Engine.infer_compound.closure_1` on `Proof.Core`. -/
+theorem infer_compound_c1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W
-      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+      (Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
+  rw [Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hvxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerRep, hGinner⟩ := Inv.of_extend hinv hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hinnerUs : UsableBy o (G1.handles.env inner) :=
@@ -525,15 +553,15 @@ theorem infer_compound_c2_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨τ, hvR, fun k hk => hscτ k (CEnv.Below.push hk.1 hk.2),
       huτ.trans huOrig, scopedEvidence_mono_origin huOrig hevτ⟩
 
-/-- Batch D step theorem for `nbe.Engine.infer_compound.closure_4` on `Proof.Core`. -/
-theorem infer_compound_c4_step {W : World} {fs : Proof.Core.Functions}
+/-- Batch D step theorem for `nbe.Engine.infer_compound.closure_2` on `Proof.Core`. -/
+theorem infer_compound_c2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosure4Spec W
-      (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
+      (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.eq_body]
+  rw [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.eq_body]
   intro G Δ en en' env1 check1 body x σ vx o r hinv hrep hxR hσBel hvxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerRep, hGinner⟩ := Inv.of_extend hinv hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hinnerUs : UsableBy o (G1.handles.env inner) :=
@@ -582,12 +610,9 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundLoop0Spec W (Proof.Core.infer_compound_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.infer_compound_loop0.eq_body]
-  intro G Δ en check1 env1 e head args head_env args_len i0 e1 c1 σ σ_h eHead out
-    hinv hrep hrepH hσBel hσHBel hallow hHUs hlenLe hchain hhfH hhfArgs hbridge hcall
+  intro G Δ en check1 env1 e p first_f first_a head hp args head_env args_len i0 e1 c1 σ σ_h eHead out
+    hinv hrep hrepH hσBel hσHBel hallow hHUs hpk hlenLe hchain hhfH hhfArgs hbridge hcall
   core_opaque dsimp only [Proof.Core.infer_compound_loop0.body] at hcall
-  obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨nd, hnd, hcall⟩ := bind_eq_ok hcall
-  have hndW : W.node head = some nd := hinv.world.node vw head nd hvw hnd
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
   have hoA : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows hallow
   have hEnvUs : UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env env1) :=
@@ -601,14 +626,16 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
             ∃ τ, ReadsVal (EngineRd en') v τ ∧ ScopedBy σ.Below τ ∧
               UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val v) ∧
               Evidence W G'.locals (evalOrigin W Δ G.handles env1 e) (.infer .io σ e τ)) ∧
-      (∀ en' head' args1 head_env' args_len', out = .inr (en', head', args1, head_env', args_len') →
+      (∀ en' head' hp' args1 head_env' args_len', out = .inr (en', head', hp', args1, head_env', args_len') →
         ∃ G' σ_h' eHead', EnginePost W G Δ en en' G' ∧
           EnvRep (EngineRd en') head_env' σ_h' ∧
+          PackedAt en' head' hp' ∧
           (∀ k, σ.Below k → σ_h'.Below k) ∧
           UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
-          AppChain W eHead' args1.val.reverse e ∧
+          args_len'.val ≤ args1.val.length ∧
+          AppChain W eHead' (args1.val.take args_len'.val).reverse e ∧
           (HasFree W head' → HasFree W e) ∧
-          (∀ a ∈ args1.val, HasFree W a → HasFree W e) ∧
+          (∀ a ∈ args1.val.take args_len'.val, HasFree W a → HasFree W e) ∧
           (∀ Δ' τ, LocalsExtends (G'.locals Δ'.context) Δ'.locals → (evalOrigin W Δ G.handles env1 e).Allows Δ' →
             Derives W Δ' (.infer .io σ_h' head' τ) → Derives W Δ' (.infer .io σ eHead' τ))) := by
     intro hsEq
@@ -629,7 +656,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨⟨r0, self1⟩, hinf, hcall'⟩ := bind_eq_ok hcall'
       cases Result.ok_injective hcall'
       obtain ⟨G1, hp1, hinfOut⟩ := hc.infer hinv hrepH (hσHBel en.d.val hσBel) (hHUs Δ hoA) hinf
-      refine ⟨fun r en' heq => ?_, fun _ _ _ _ _ heq => (nomatch heq)⟩
+      refine ⟨fun r en' heq => ?_, fun _ _ _ _ _ _ heq => (nomatch heq)⟩
       cases heq
       refine ⟨G1, hp1, ?_⟩
       cases r0 with
@@ -649,26 +676,35 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
       cases Result.ok_injective hcall'
-      refine ⟨fun _ _ heq => (nomatch heq), fun en' head' args1' head_env' args_len' heq => ?_⟩
+      refine ⟨fun _ _ heq => (nomatch heq), fun en' head' hp' args1' head_env' args_len' heq => ?_⟩
       cases heq
-      exact ⟨G, σ_h, eHead, EnginePost.refl hinv, hrepH, hσHBel, hHUs,
-        hargs1Val.symm ▸ hchain, hhfH, hargs1Val.symm ▸ hhfArgs, hbridge⟩
-  cases nd with
-  | Lam dom body =>
-    by_cases hzero : args_len = 0#usize
-    · simp only [hzero, ↓reduceIte] at hs
+      have htt : (args1.val.take args_len.val) = args.val.take args_len.val := by
+        rw [hargs1Val, List.take_take, Nat.min_self]
+      exact ⟨G, σ_h, eHead, EnginePost.refl hinv, hrepH, hpk, hσHBel, hHUs,
+        by rw [hargs1Val, List.length_take]; omega, htt ▸ hchain, hhfH, htt ▸ hhfArgs, hbridge⟩
+  by_cases hposU : args_len > 0#usize
+  · rw [if_pos hposU] at hs
+    obtain ⟨pk, hpkk, hs⟩ := bind_eq_ok hs
+    have hpkEq : pk = hp.kind := (Result.ok_injective hpkk).symm
+    obtain ⟨bk, hbk, hs⟩ := bind_eq_ok hs
+    cases bk with
+    | true =>
+      simp only [↓reduceIte] at hs
       exact handleStop (Result.ok_injective hs).symm
-    · simp only [hzero, ↓reduceIte] at hs
+    | false =>
+      have hkind : hp.kind = .Lam := hpkEq ▸ packedKind_ne_false_inf hbk
+      obtain ⟨vw0, hvw0, hpp⟩ := hpk
+      obtain ⟨n0, hWn0, -, -, -, -, -, hL0, -⟩ := hinv.world.packed vw0 head hp hvw0 hpp
+      have hndW : W.node head = some (.Lam hp.a hp.b) := hL0 hkind ▸ hWn0
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨⟨dom, body⟩, hbin, hs⟩ := bind_eq_ok hs
+      unfold scope_backend.PackedNode.binary at hbin
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbin)
       obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
       obtain ⟨arg, harg, hs⟩ := bind_eq_ok hs
       obtain ⟨⟨r0, self1⟩, hevDom, hs⟩ := bind_eq_ok hs
       obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-      have hpos : 0 < args_len.val := by
-        by_contra h0
-        apply hzero
-        apply UScalar.eq_of_val_eq
-        simp only [UScalar.ofNatCore_val_eq]
-        omega
+      have hpos : 0 < args_len.val := hposU
       have hi1Val : i1.val = args_len.val - 1 := by
         rw [← Result.ok_injective hi1]
         exact Leap.Refinement.Models.uscalar_wrapping_sub_val args_len 1#usize
@@ -684,8 +720,8 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
         have h1 : arg ∈ (args.val.take args_len.val).reverse := by rw [htakeRev]; simp
         exact List.mem_reverse.mp h1
       have hhfArg : HasFree W arg → HasFree W e := hhfArgs arg hargMem
-      have hhfDom : HasFree W dom → HasFree W e := fun hf => hhfH (.lamD hndW hf)
-      have hhfBody : HasFree W body → HasFree W e := fun hf => hhfH (.lamB hndW hf)
+      have hhfDom : HasFree W hp.a → HasFree W e := fun hf => hhfH (.lamD hndW hf)
+      have hhfBody : HasFree W hp.b → HasFree W e := fun hf => hhfH (.lamB hndW hf)
       obtain ⟨G1, hp1, hevDomOut⟩ := hc.eval hinv hrepH (hσHBel en.d.val hσBel) (hHUs Δ hoA) hevDom
       cases r0 with
       | Err e0 =>
@@ -693,16 +729,16 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs
         cases Result.ok_injective hcall
         exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, (by receipt)⟩,
-               fun _ _ _ _ _ heq => (nomatch heq)⟩
+               fun _ _ _ _ _ _ heq => (nomatch heq)⟩
       | Ok domV =>
         obtain ⟨D, hDR, hscD, huD, hevD⟩ := hevDomOut
         obtain ⟨vw1, hvw1, hs1⟩ := bind_eq_ok hs1
         obtain ⟨maskBits, hmask, hs1⟩ := bind_eq_ok hs1
         simp only [lift, bind_ok] at hs1
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-        have huHOrig : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G1.handles head_env dom) := by
+        have huHOrig : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G1.handles head_env hp.a) := by
           rw [evalOrigin_mono_post hp1 hrepH]
-          by_cases hf : HasFree W dom
+          by_cases hf : HasFree W hp.a
           · rw [evalOrigin_has_free hf, evalOrigin_has_free (hhfDom hf)]; exact LocalOrigin.Refines.refl _
           · rw [evalOrigin_no_free hf]; exact hHUs
         have hs2Spec :
@@ -712,7 +748,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
               ScopedBy σ.Below avVal ∧
               UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.val av) ∧
               (Evidence W G2.locals (evalOrigin W Δ G.handles env1 e) (.eval σ arg avVal) ∨
-               (avVal = .unused ∧ Avoids W body 0))) ∨
+               (avVal = .unused ∧ Avoids W hp.b 0))) ∨
             (∃ G2 rErr self2, s2 = .inr (rErr, self2) ∧ EnginePost W G1 Δ self1 self2 G2 ∧
               ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2 err) := by
           by_cases h0 : (maskBits &&& 1#u64) = 0#u64
@@ -747,6 +783,8 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
             ⟨G2, rErr, self2, rfl, hp2, err, rfl, hf_hp2⟩
         · have hp12 := hp1.trans hp2
           obtain ⟨⟨head_env1, self3⟩, hext, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨vwN, hvwN, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨hp1N, hhp1N, hs1⟩ := bind_eq_ok hs1
           cases Result.ok_injective hs1
           cases Result.ok_injective hs
           have hHUs2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.env head_env) := by
@@ -770,7 +808,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
             exact hhfArgs a hmem
           have hbridgeNext : ∀ Δ' τ, LocalsExtends (G3.locals Δ'.context) Δ'.locals →
               (evalOrigin W Δ G3.handles env1 e).Allows Δ' →
-              Derives W Δ' (.infer .io (σ_h.push avVal) body τ) →
+              Derives W Δ' (.infer .io (σ_h.push avVal) hp.b τ) →
               Derives W Δ' (.infer .io σ eNext τ) := by
             rw [hEnv3Eq]
             intro Δ' τ hExt3 hΔ' hbody
@@ -780,14 +818,14 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
               (hp2.ghost.trans hp3.ghost hp2.ext).locals
             have hExt1 : LocalsExtends (G1.locals Δ'.context) Δ'.locals := fun j l hl =>
               hExt3 j l (hg13 Δ'.context j l hl)
-            have hdomEv : Derives W Δ' (.eval σ_h dom D) :=
+            have hdomEv : Derives W Δ' (.eval σ_h hp.a D) :=
               (evidence_mono_origin huHOrig hevD { Δ' with locals := G1.locals Δ'.context }
                 (fun _ => rfl) (by revert hΔ'; cases evalOrigin W Δ G.handles env1 e <;> intro hΔ' <;> exact hΔ')).mono_locals hExt1
-            have hlam : Derives W Δ' (.infer .io σ_h head (.lamType D σ_h body)) :=
+            have hlam : Derives W Δ' (.infer .io σ_h head (.lamType D σ_h hp.b)) :=
               .lamIO hndW hdomEv ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl _)
-            have hhead : Derives W Δ' (.infer .io σ eHead (.lamType D σ_h body)) :=
+            have hhead : Derives W Δ' (.infer .io σ eHead (.lamType D σ_h hp.b)) :=
               hbridge Δ' _ hExt0 hΔ' hlam
-            have hinst : Derives W Δ' (.inst (.lamType D σ_h body) avVal τ) := .instLamType hbody
+            have hinst : Derives W Δ' (.inst (.lamType D σ_h hp.b) avVal τ) := .instLamType hbody
             rcases havKind with hevArg | ⟨rfl, havoid⟩
             · have hExt2 : LocalsExtends (G2.locals Δ'.context) Δ'.locals := fun j l hl =>
                 hExt3 j l (hp3.ghost.locals Δ'.context j l hl)
@@ -799,8 +837,9 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
           rw [Result.ok_injective hi1] at hcall
           have hrec := hc.infer_compound_loop0 hp3.inv (hrep.mono hp13.ext) hrepH1
             (hp13.sameD ▸ hσBel) (fun k hk => CEnv.Below.push (hσHBel k hk) (hscAv k hk))
-            hEnv3Allow (hEnv3Eq.symm ▸ hH1Us) (by omega) hchainNext hhfBody hargsTakeSub hbridgeNext hcall
-          refine ⟨fun r en' heq => ?_, fun en' head' args1' head_env' args_len' heq => ?_⟩
+            hEnv3Allow (hEnv3Eq.symm ▸ hH1Us) ⟨vwN, hvwN, hhp1N⟩ (by omega) hchainNext hhfBody
+            hargsTakeSub hbridgeNext hcall
+          refine ⟨fun r en' heq => ?_, fun en' head' hp' args1' head_env' args_len' heq => ?_⟩
           · obtain ⟨G4, hp4, hOut⟩ := hrec.1 r en' heq
             refine ⟨G4, hp13.trans hp4, ?_⟩
             cases r with
@@ -808,16 +847,16 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
             | Ok v =>
               obtain ⟨τ, hvR, hscτ, huτ, hevτ⟩ := hOut
               exact ⟨τ, hvR, hscτ, hEnv3Eq ▸ huτ, hEnv3Eq ▸ hevτ⟩
-          · obtain ⟨G4, σ_h', eHead', hp4, hrepH', hσH'Bel, hH'Us, hch', hhfH', hhfA', hbr'⟩ :=
-              hrec.2 en' head' args1' head_env' args_len' heq
-            exact ⟨G4, σ_h', eHead', hp13.trans hp4, hrepH', hσH'Bel, hEnv3Eq ▸ hH'Us,
-              hch', hhfH', hhfA', hEnv3Eq ▸ hbr'⟩
+          · obtain ⟨G4, σ_h', eHead', hp4, hrepH', hpk', hσH'Bel, hH'Us, hlen', hch', hhfH', hhfA', hbr'⟩ :=
+              hrec.2 en' head' hp' args1' head_env' args_len' heq
+            exact ⟨G4, σ_h', eHead', hp13.trans hp4, hrepH', hpk', hσH'Bel, hEnv3Eq ▸ hH'Us,
+              hlen', hch', hhfH', hhfA', hEnv3Eq ▸ hbr'⟩
         · cases Result.ok_injective hs1
           cases Result.ok_injective hs
           cases Result.ok_injective hcall
           exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp1.trans hp2, (by receipt)⟩,
-                 fun _ _ _ _ _ heq => (nomatch heq)⟩
-  | _ =>
+                 fun _ _ _ _ _ _ heq => (nomatch heq)⟩
+  · rw [if_neg hposU] at hs
     exact handleStop (Result.ok_injective hs).symm
 
 /-- Batch D step theorem for `nbe.Engine.infer_compound_loop1` on `Proof.Core`. -/
@@ -2230,34 +2269,40 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
 theorem infer_c_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferClosureSpec W
-      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+      (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.eq_body]
-  intro G Δ en en' c σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.body] at h
-  exact hc.infer_compound hinv hrep hbel hallow h
+  rw [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
+  intro G Δ en en' c σ r hinv hrep hbel hallow hpk h
+  obtain ⟨ei, i, pn⟩ := c
+  core_opaque dsimp only [Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  exact hc.infer_compound hinv hrep hbel hallow hpk h
 
 /-- Batch D step theorem for `nbe.Engine.infer.closure_1` on `Proof.Core`. -/
 theorem infer_c1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
+      (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
-  intro G Δ en en' check1 env1 e σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
-  exact hc.infer_compound hinv hrep hbel hallow h
+  rw [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.eq_body]
+  intro G Δ en en' c σ r hinv hrep hbel hallow hpk h
+  obtain ⟨b, ei, i, pn⟩ := c
+  core_opaque dsimp only [Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.body] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  exact hc.infer_compound hinv hrep hbel hallow hpk h
 
 /-- Batch D step theorem for `nbe.Engine.infer.closure_2` on `Proof.Core`. -/
 theorem infer_c2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     InferCompoundClosureFnSpec W
-      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
+      (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
-  intro G Δ en en' check1 env1 e σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
-  exact hc.infer_compound hinv hrep hbel hallow h
+  rw [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.eq_body]
+  intro G Δ en en' c σ r hinv hrep hbel hallow hpk h
+  obtain ⟨b, ei, i, pn⟩ := c
+  core_opaque dsimp only [Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.body] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  exact hc.infer_compound hinv hrep hbel hallow hpk h
 
 private theorem universe_args_toList_empty {us : expr_ast.universe_args.UniverseArgs}
     {s : Slice U32}
