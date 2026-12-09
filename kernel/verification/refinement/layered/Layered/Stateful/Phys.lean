@@ -628,8 +628,8 @@ private theorem ArenaSame.arenaLenCall {α : Type} {a b : verified_arena.Arena �
   subst hb ht
   rfl
 
-/-- Two stores whose arenas read the same, with the same free-bound tail and caches. -/
-structure StoreSame (s s' : scope_backend.Storage) : Prop where
+/-- Two stores whose term arenas read the same, with the same free-bound tail. -/
+structure TermStoreSame (s s' : scope_backend.Storage) : Prop where
   packed : ArenaSame s.packed s'.packed
   extra : ArenaSame s.extra s'.extra
   level_args : ArenaSame s.level_args s'.level_args
@@ -638,27 +638,31 @@ structure StoreSame (s s' : scope_backend.Storage) : Prop where
   strs : ArenaSame s.strs s'.strs
   free_bounds : ArenaSame s.free_bounds s'.free_bounds
   freeTail : s'.free_tail = s.free_tail
-  freeTailBase : s'.free_tail_base = s.free_tail_base
+  freeTailBase : s.free_tail.val ≠ [] → s'.free_tail_base = s.free_tail_base
+
+/-- Two stores that read the same and hold the same caches. -/
+structure StoreSame (s s' : scope_backend.Storage) : Prop where
+  terms : TermStoreSame s s'
   freeNames : s'.free_names = s.free_names
   subst : s'.subst_cache = s.subst_cache
   abstract : s'.abstract_cache = s.abstract_cache
   block : s'.block_cache = s.block_cache
   values : s'.values = s.values
 
-theorem StoreSame.termCell {s s' : scope_backend.Storage} (h : StoreSame s s') :
+theorem TermStoreSame.termCell {s s' : scope_backend.Storage} (h : TermStoreSame s s') :
     termCell s' = termCell s := by
   funext i
   simp only [Leap.EndStatement.termCell, Leap.EndStatement.constLevels, h.packed.cell, h.extra.cell,
     h.level_args.cell, h.nats.cell, h.strs.cell]
 
-theorem StoreSame.termLen {s s' : scope_backend.Storage} (h : StoreSame s s') :
+theorem TermStoreSame.termLen {s s' : scope_backend.Storage} (h : TermStoreSame s s') :
     termLen s' = termLen s := h.packed.len
 
-theorem StoreSame.arenasEq {s s' : scope_backend.Storage} (h : StoreSame s s') : TermArenasEq s' s :=
+theorem TermStoreSame.arenasEq {s s' : scope_backend.Storage} (h : TermStoreSame s s') : TermArenasEq s' s :=
   ⟨h.packed.vals, h.extra.vals, h.level_args.vals, h.wide_masks.vals, h.nats.vals, h.strs.vals,
     h.free_bounds.vals⟩
 
-theorem StoreSame.wf {s s' : scope_backend.Storage} (h : StoreSame s s') (hw : TermStoreWF s) :
+theorem TermStoreSame.wf {s s' : scope_backend.Storage} (h : TermStoreSame s s') (hw : TermStoreWF s) :
     TermStoreWF s' := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13⟩ := hw
   exact ⟨h.packed.wf a1, h.extra.wf a2, h.level_args.wf a3, h.wide_masks.wf a4, h.nats.wf a5,
@@ -705,11 +709,13 @@ private theorem lookup_loop_same {s s' : scope_backend.Storage}
     simp only [hlt, ↓reduceIte]
     exact h
 
-theorem StoreSame.freeSlow {s s' : scope_backend.Storage} (h : StoreSame s s') {e f : U32}
+theorem TermStoreSame.freeSlow {s s' : scope_backend.Storage} (h : TermStoreSame s s') {e f : U32}
     (hf : scope_backend.Storage.free_slow s e = .ok f) : scope_backend.Storage.free_slow s' e = .ok f := by
   rw [free_slow_eq] at hf ⊢
   have htb : tailBound s' e.val = tailBound s e.val := by
-    simp only [tailBound, h.freeTail, h.freeTailBase]
+    by_cases hnil : s.free_tail.val = []
+    · simp [tailBound, h.freeTail, hnil]
+    · simp only [tailBound, h.freeTail, h.freeTailBase hnil]
   rw [htb]
   cases hb : tailBound s e.val with
   | some b => rw [hb] at hf; exact hf
@@ -735,15 +741,15 @@ theorem StoreSame.freeSlow {s s' : scope_backend.Storage} (h : StoreSame s s') {
     rw [ho', bind_ok]
     exact hf
 
-/-- `StoreOK` holds of any store that reads the same, over a level arena that reads the same. -/
-theorem _root_.Layered.Terms.StoreOK.of_same {L L' : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
-    (hok : StoreOK L s) (hL : ArenaSame L L') (h : StoreSame s s') : StoreOK L' s' := by
+/-- The term-store invariant holds of any store that reads the same. -/
+theorem _root_.Layered.Terms.TermStoreOK.of_same {L L' : verified_arena.Arena level_ast.Univ}
+    {s s' : scope_backend.Storage} (hok : TermStoreOK L s) (hL : ArenaSame L L')
+    (h : TermStoreSame s s') : TermStoreOK L' s' := by
   have hcell := h.termCell
   have hlen := h.termLen
-  obtain ⟨⟨hlw, hwf, hdec, hcells, hlin, htb⟩, hfn, habs, hsub, hblk, hval⟩ := hok
-  refine ⟨⟨hL.wf hlw, h.wf hwf, fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_,
-    fun hne => ?_⟩, ⟨fun v idx hh => ?_, fun e v hc => ?_⟩, fun e t d r hh => ?_,
-    fun e v d r hh => ?_, fun e d r hh => ?_, fun x hx => ?_⟩
+  obtain ⟨hlw, hwf, hdec, hcells, hlin, htb⟩ := hok
+  refine ⟨hL.wf hlw, h.wf hwf, fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_,
+    fun hne => ?_⟩
   · rw [hcell]; exact hdec e (hlen ▸ he)
   · rw [h.packed.cell] at hc
     rw [hcell] at hraw
@@ -754,8 +760,18 @@ theorem _root_.Layered.Terms.StoreOK.of_same {L L' : verified_arena.Arena level_
   · rw [hcell] at hn
     rw [hL.len]
     exact hlin e n hn
-  · rw [h.freeTailBase, hlen]
-    exact htb (by rw [← h.freeTail]; exact hne)
+  · have hne' : s.free_tail.val ≠ [] := by rw [← h.freeTail]; exact hne
+    rw [h.freeTailBase hne', hlen]
+    exact htb hne'
+
+/-- `StoreOK` holds of any store that reads the same and holds the same caches. -/
+theorem _root_.Layered.Terms.StoreOK.of_same {L L' : verified_arena.Arena level_ast.Univ}
+    {s s' : scope_backend.Storage} (hok : StoreOK L s) (hL : ArenaSame L L') (h : StoreSame s s') :
+    StoreOK L' s' := by
+  have hcell := h.terms.termCell
+  obtain ⟨hterms, hfn, habs, hsub, hblk, hval⟩ := hok
+  refine ⟨hterms.of_same hL h.terms, ⟨fun v idx hh => ?_, fun e v hc => ?_⟩, fun e t d r hh => ?_,
+    fun e v d r hh => ?_, fun e d r hh => ?_, fun x hx => ?_⟩
   · rw [h.freeNames] at hh; rw [hcell]; exact hfn.sound v idx hh
   · rw [hcell] at hc; rw [h.freeNames]; exact hfn.complete e v hc
   · rw [h.abstract] at hh; rw [hcell]; exact habs e t d r hh
@@ -779,11 +795,11 @@ theorem TermsPhysOK.of_same {t t' : term.Terms} (ht : TermsPhysOK t) (hs : Store
   refine ⟨vals, by rw [hl, hL.cell]; exact hv, fun e r hlk => ?_⟩
   rw [hi] at hlk
   obtain ⟨raw, raw', h1, h2, h3⟩ := hc e r hlk
-  refine ⟨raw, raw', by rw [hs.termCell]; exact h1, by rw [hs.termCell]; exact h2, ?_⟩
+  refine ⟨raw, raw', by rw [hs.terms.termCell]; exact h1, by rw [hs.terms.termCell]; exact h2, ?_⟩
   rw [hp, hl, hL.cell]; exact h3
 
 theorem TermNamesIn.of_same {t t' : term.Terms} {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (hn : TermNamesIn t names) (hs : StoreSame t.scope t'.scope)
+    (hn : TermNamesIn t names) (hs : TermStoreSame t.scope t'.scope)
     (hL : ArenaSame t.u.levels t'.u.levels) : TermNamesIn t' names :=
   ⟨fun i u hu => hn.levels i u (by rw [← hL.cell]; exact hu),
     fun i n hc => hn.nodes i n (by rw [← hs.termCell]; exact hc)⟩
@@ -795,6 +811,61 @@ private theorem arena_retire_same {α : Type} {a a' : verified_arena.Arena α} {
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact ⟨rfl, rfl⟩
+
+private theorem vec_eq_new_ph {α : Type} (v : alloc.vec.Vec α) (h : v.val = []) :
+    alloc.vec.Vec.new α = v := by
+  exact alloc.vec.Vec.ext _ _ (by rw [h]; rfl)
+
+private theorem arena_fork_same {α : Type} {a c o : verified_arena.Arena α} {l : verified_arena.ArenaLease}
+    (h : verified_arena.Arena.fork_leased a = .ok ((c, l), o)) : ArenaSame a c ∧ ArenaSame a o := by
+  unfold verified_arena.Arena.fork_leased at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  obtain ⟨_, hm1, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨a', ha', h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hbt : b = true := by
+    unfold massert at hm1
+    split at hm1
+    · assumption
+    · simp at hm1
+  have hb' : b = a.tail.val.isEmpty := by
+    simp only [alloc.vec.Vec.is_empty] at hb
+    exact (Result.ok_injective hb).symm
+  have hempty : a.tail.val = [] := List.isEmpty_iff.mp (hb' ▸ hbt)
+  simp only [lift] at ha'
+  cases Result.ok_injective ha'
+  exact ⟨⟨rfl, vec_eq_new_ph a.tail hempty⟩, ⟨rfl, rfl⟩⟩
+
+private theorem cache_fork_eq {c c' : verified_cache.Cache} (h : verified_cache.Cache.fork c = .ok c') :
+    c' = c := by
+  unfold verified_cache.Cache.fork at h
+  obtain ⟨hm, hcl, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨m', hm', hc, -⟩ := Leap.Refinement.Models.hashMap_clone_spec
+    core.clone.CloneU128 core.clone.CloneU32 rustc_hash.FxBuildHasher.Insts.CoreCloneClone
+    core.clone.CloneGlobal (fun _ => rfl) (fun _ => rfl) c.data
+  rw [hcl] at hm'
+  cases Result.ok_injective hm'
+  obtain ⟨cd⟩ := c
+  obtain ⟨cc, cb⟩ := cd
+  simp only at hc
+  subst hc
+  rfl
+
+private theorem cache_default_none {c : verified_cache.Cache}
+    (h : verified_cache.Cache.Insts.CoreDefaultDefault.default = .ok c) {a b d v : U32} :
+    ¬ CacheHas c a b d v := by
+  unfold verified_cache.Cache.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  rintro ⟨k, -, hl⟩
+  simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
 /-- `Terms.level` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `UnivNamesIn`. -/
 theorem terms_level_phys_frame {t t' : term.Terms}
@@ -925,7 +996,67 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
     arenaVals fork.u.levels = arenaVals t.u.levels ∧
     TermArenasEq owner.scope t.scope ∧
     arenaVals owner.u.levels = arenaVals t.u.levels := by
-  sorry
+  unfold term.Terms.fork_leased at hcall
+  obtain ⟨⟨⟨sc, scl⟩, s⟩, hsc, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨⟨u, ll, ml⟩, u1⟩, hu, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hm, hhm, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold scope_backend.Storage.fork_leased at hsc
+  obtain ⟨⟨⟨p0, _⟩, p1⟩, hp, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨e0, _⟩, e1⟩, he, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨l0, _⟩, l1⟩, hl, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨w0, _⟩, w1⟩, hw, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨n0, _⟩, n1⟩, hn', hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨s0, _⟩, s1⟩, hs, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨f0, _⟩, f1⟩, hf, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨⟨⟨th0, _⟩, th1⟩, _, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨c, hc, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨c1, hc1, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨c2, hc2, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨c3, hc3, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨i, _, hsc⟩ := bind_eq_ok hsc
+  cases Result.ok_injective hsc
+  unfold term.Universes.fork_leased at hu
+  obtain ⟨⟨⟨lv0, _⟩, lv1⟩, hlv, hu⟩ := bind_eq_ok hu
+  obtain ⟨⟨⟨mp0, _⟩, mp1⟩, _, hu⟩ := bind_eq_ok hu
+  cases Result.ok_injective hu
+  have hP := arena_fork_same hp
+  have hE := arena_fork_same he
+  have hLa := arena_fork_same hl
+  have hW := arena_fork_same hw
+  have hN := arena_fork_same hn'
+  have hS' := arena_fork_same hs
+  have hF := arena_fork_same hf
+  have hLv := arena_fork_same hlv
+  have hTC : TermStoreSame t.scope { packed := p0, extra := e0, level_args := l0, wide_masks := w0,
+                                     nats := n0, strs := s0, free_bounds := f0, free_tail := alloc.vec.Vec.new U32,
+                                     free_tail_base := core.num.Usize.MAX, hints := th0, free_names := c, subst_cache := c1,
+                                     abstract_cache := c2, block_cache := c3, values := alloc.vec.Vec.new U32, base_len := i }:=
+    ⟨hP.1, hE.1, hLa.1, hW.1, hN.1, hS'.1, hF.1, vec_eq_new_ph t.scope.free_tail htail,
+      fun hne => absurd htail hne⟩
+  have hTO : TermStoreSame t.scope { t.scope with packed := p1, extra := e1, level_args := l1,
+                                                  wide_masks := w1, nats := n1, strs := s1, free_bounds := f1, hints := th1 }:=
+    ⟨hP.2, hE.2, hLa.2, hW.2, hN.2, hS'.2, hF.2, rfl, fun _ => rfl⟩
+  have hcell := hTC.termCell
+  have hcEq := cache_fork_eq hc
+  obtain ⟨hterms, hfn, -, -, -, -⟩ := ht.store
+  refine ⟨⟨⟨hterms.of_same hLv.1 hTC, ⟨fun v idx hh => ?_, fun e v hc' => ?_⟩,
+      fun e t d r hh => (cache_default_none hc2 hh).elim, fun e v d r hh => (cache_default_none hc1 hh).elim,
+      fun e d r hh => (cache_default_none hc3 hh).elim, fun x hx => ?_⟩,
+    ht.levels.of_same hLv.1, ?_⟩, hn.of_same hTC hLv.1, hTC.arenasEq, hLv.1.vals, hTO.arenasEq, hLv.2.vals⟩
+  · simp only at hh
+    rw [hcEq] at hh
+    simp only [hcell]
+    exact hfn.sound v idx hh
+  · simp only [hcell] at hc'
+    simp only [hcEq]
+    exact hfn.complete e v hc'
+  · simp [alloc.vec.Vec.new] at hx
+  · unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+    obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
+    cases Result.ok_injective hhm
+    refine ⟨[], by simp [alloc.vec.Vec.new], fun e r hlk => ?_⟩
+    simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hlk
 
 /-- `Terms.retire` touches only lease counts, preserving `TermsPhysOK`, `TermNamesIn`, and `arenaVals`. -/
 theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
@@ -954,9 +1085,11 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
   obtain ⟨m, _, hu'⟩ := bind_eq_ok hu'
   cases Result.ok_injective hu'
   have hL := arena_retire_same hal
-  refine ⟨ht.of_same ?S hL rfl rfl rfl, hn.of_same ?S hL, StoreSame.arenasEq ?S, hL.vals⟩
-  exact ⟨arena_retire_same ha, arena_retire_same ha1, arena_retire_same ha2, arena_retire_same ha3,
-    arena_retire_same ha4, arena_retire_same ha5, arena_retire_same ha6, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hS : TermStoreSame t.scope { t.scope with packed := a, extra := a1, level_args := a2,
+                                                 wide_masks := a3, nats := a4, strs := a5, free_bounds := a6, hints := th }:=
+    ⟨arena_retire_same ha, arena_retire_same ha1, arena_retire_same ha2, arena_retire_same ha3,
+      arena_retire_same ha4, arena_retire_same ha5, arena_retire_same ha6, rfl, fun _ => rfl⟩
+  exact ⟨ht.of_same ⟨hS, rfl, rfl, rfl, rfl, rfl⟩ hL rfl rfl rfl, hn.of_same hS hL, hS.arenasEq, hL.vals⟩
 
 /-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
 `TermNamesIn`, and exact `arenaVals` of `t₀` (preserving `EnvHandlesIn t₀ rows` for any row table
