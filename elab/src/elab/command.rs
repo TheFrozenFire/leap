@@ -591,7 +591,17 @@ impl<C: Core> Elab<C> {
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
         if stx.node_kind() == Some(self.k.choice) {
-            return self.elab_command_core(&stx.args()[0], &syntax.arg(0));
+            for (i, alt) in stx.args().iter().enumerate() {
+                match self.elab_command_core(alt, &syntax.arg(i)) {
+                    Err(ex) if ex.is_unsupported_syntax() => continue,
+                    Ok(()) => {
+                        self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: syntax.clone(), chosen_alt_idx: i });
+                        return Ok(());
+                    }
+                    r => return r,
+                }
+            }
+            return Err(crate::meta::Ex::unsupported_syntax());
         }
         // A sequence of commands (a macro's expansion into several) is elaborated command by command, each under
         // its `elabCommand`'s `withLogging`.
@@ -1009,9 +1019,9 @@ impl<C: Core> Elab<C> {
         self.with_decl_quot_context(hint, |me| {
             let mut names = Vec::new();
             let mut privates = Vec::new();
-            for d in &cmds {
-                privates.push(me.decl_private(&d.arg(0)));
-                names.push(me.file_decl_name(d)?);
+            for (d, &is_example) in cmds.iter().zip(examples) {
+                privates.push(me.decl_private_ex(&d.arg(0), is_example));
+                names.push(me.file_decl_name_ex(d, is_example)?);
             }
             me.reset();
             me.hide_existing_file_targets(&names);
@@ -1294,7 +1304,7 @@ impl<C: Core> Elab<C> {
     /// `elabVisibility`'s `linter.redundantVisibility` (off by default) for the declaration modifiers `mods`, as
     /// `elabModifiers` elaborates them in the scope's exporting mode (`Scope.isPublic`): a written `private` outside a
     /// `public section` of a module, a written `public` inside one or outside modules.
-    fn lint_visibility(&mut self, mods: &Syntax) -> R<()> {
+    fn lint_visibility(&mut self, mods: &Syntax, is_example: bool) -> R<()> {
         let vis = mods.arg(2);
         if vis.nargs() == 0 {
             return Ok(());
@@ -1313,7 +1323,7 @@ impl<C: Core> Elab<C> {
             }
             "`private` has no effect in a `module` file outside `public section`; declarations are already `private` by default".to_string()
         } else {
-            if !(self.scope.public || !self.module_file) {
+            if !((self.scope.public && !is_example) || !self.module_file) {
                 return Ok(());
             }
             format!("`public` is the default visibility{}; the modifier has no effect", if self.module_file { " inside a `public section`" } else { "" })
@@ -1323,8 +1333,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
-    /// file neither `public` nor in a `public section`.
+    /// file neither `public` nor in a `public section` (an `example` is private unless marked `public`).
     pub(super) fn decl_private(&self, mods: &Syntax) -> bool {
+        self.decl_private_ex(mods, false)
+    }
+
+    pub(super) fn decl_private_ex(&self, mods: &Syntax, is_example: bool) -> bool {
         let vis = mods.arg(2);
         if vis.has_atom("private") {
             return true;
@@ -1332,14 +1346,18 @@ impl<C: Core> Elab<C> {
         if vis.has_atom("public") {
             return false;
         }
-        self.module_file && !self.scope.public
+        self.module_file && (is_example || !self.scope.public)
     }
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when it shadows a structure field or is taken.
     pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
-        self.lint_visibility(&c.arg(0))?;
-        let private = self.decl_private(&c.arg(0));
+        self.file_decl_name_ex(c, false)
+    }
+
+    pub(super) fn file_decl_name_ex(&mut self, c: &Syntax, is_example: bool) -> R<Name> {
+        self.lint_visibility(&c.arg(0), is_example)?;
+        let private = self.decl_private_ex(&c.arg(0), is_example);
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         // The identifier with its macro scopes, as Lean's `mkDeclName` keeps them.

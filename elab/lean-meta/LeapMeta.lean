@@ -3118,7 +3118,7 @@ predefinition), its clique, packed non-recursive definition, fixed parameters an
 partial, 1 coinductive, 2 inductive), used by its equations and (co)induction principles. -/
 unsafe def partialFixpointEntries (n : Name) (levelParams : Array Name) (type value : Expr) (declNames : Array Name)
     (declNameNonRec : Name) (kinds : Array Nat) (numFixed : Nat) (perms : Array FixedParamPerm)
-    (revDeps : Array (Array (Array Nat))) : IO (Array RecordEntry) := do
+    (revDeps : Array (Array (Array Nat))) (fixEq? : Option Name) : IO (Array RecordEntry) := do
   let kind : Nat → PartialFixpointType
     | 0 => .partialFixpoint
     | 1 => .coinductiveFixpoint
@@ -3129,7 +3129,7 @@ unsafe def partialFixpointEntries (n : Name) (levelParams : Array Name) (type va
     type, value, declNames, declNameNonRec
     fixedParamPerms := { numFixed, perms, revDeps }
     fixpointType := kinds.map kind
-    fixEq? := none
+    fixEq?
   }
   return #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)]
 
@@ -4506,6 +4506,9 @@ def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
 
 def unusedSimpArgsInfo (stx : Syntax) (mask : Array Bool) : Elab.Info :=
   .ofCustomInfo { stx, value := .mk ({ mask } : Tactic.UnusedSimpArgsInfo) }
+
+def choiceResolutionInfo (stx : Syntax) (chosenAltIdx : Nat) : Elab.Info :=
+  .ofChoiceResolutionInfo { stx, chosenAltIdx }
 
 /-- The command context of a native elaboration's trees, in the build's file. -/
 def commandCtx (env : Environment) (mctx : MetavarContext) (options : Options) (currNamespace : Name)

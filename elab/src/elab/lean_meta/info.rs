@@ -560,6 +560,10 @@ impl Conv {
                 let mask = Obj::array_of(mask.iter().map(|&b| Obj::scalar(b as usize)).collect::<Vec<_>>().into_iter());
                 unused_simp_args_info(rt, stx, mask)?
             }
+            Info::ChoiceResolution { stx, chosen_alt_idx } => {
+                let stx = self.syntax(rt, stx);
+                choice_resolution_info(rt, stx, Obj::<lean_rt::view::Nat>::of_u64(*chosen_alt_idx as u64))?
+            }
         };
         Ok(out)
     }

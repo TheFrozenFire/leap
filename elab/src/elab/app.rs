@@ -148,7 +148,7 @@ pub(super) struct ElabBranch<S> {
     env: std::rc::Rc<EnvForward>,
 }
 
-type AppResults<S> = Vec<(R<Expr>, Option<ElabBranch<S>>)>;
+type AppResults<S> = Vec<(R<Expr>, Option<ElabBranch<S>>, Vec<(Syntax, usize)>)>;
 
 /// The elaboration state of the running Lean task that its native calls keep while Lean code they called runs: its
 /// term state, the messages, snapshot tasks, info trees and traces its calls recorded and the settings its frames
@@ -610,16 +610,24 @@ impl<C: Core> Elab<C> {
         let mut results: AppResults<C::Snap> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         if results.len() == 1 {
-            let (r, snap) = results.pop().unwrap();
+            let (r, snap, choices) = results.pop().unwrap();
             if let Some(s) = snap {
                 self.goto_elab(&base, &s);
+            }
+            if r.is_ok() {
+                for (stx, chosen_alt_idx) in choices {
+                    self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx, chosen_alt_idx });
+                }
             }
             return r;
         }
         let ok: Vec<usize> = (0..results.len()).filter(|&i| results[i].0.is_ok()).collect();
         if ok.len() == 1 {
-            let (r, snap) = results.swap_remove(ok[0]);
+            let (r, snap, choices) = results.swap_remove(ok[0]);
             self.goto_elab(&base, snap.as_ref().unwrap());
+            for (stx, chosen_alt_idx) in choices {
+                self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx, chosen_alt_idx });
+            }
             return r;
         }
         if ok.len() > 1 {
@@ -643,8 +651,11 @@ impl<C: Core> Elab<C> {
             }
             self.restore_elab(&base);
             if good.len() == 1 {
-                let (r, snap) = results.swap_remove(good[0]);
+                let (r, snap, choices) = results.swap_remove(good[0]);
                 self.goto_elab(&base, snap.as_ref().unwrap());
+                for (stx, chosen_alt_idx) in choices {
+                    self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx, chosen_alt_idx });
+                }
                 return r;
             }
             let mut fully = Vec::new();
@@ -659,14 +670,17 @@ impl<C: Core> Elab<C> {
             }
             self.restore_elab(&base);
             if fully.len() == 1 {
-                let (r, snap) = results.swap_remove(fully[0]);
+                let (r, snap, choices) = results.swap_remove(fully[0]);
                 self.goto_elab(&base, snap.as_ref().unwrap());
+                for (stx, chosen_alt_idx) in choices {
+                    self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx, chosen_alt_idx });
+                }
                 return r;
             }
             let interpretations = if fully.is_empty() { &ok } else { &fully };
             let mut messages = Vec::with_capacity(interpretations.len());
             for &i in interpretations {
-                let (result, branch) = &results[i];
+                let (result, branch, _) = &results[i];
                 self.goto_elab(&base, branch.as_ref().unwrap());
                 let expr = *result.as_ref().unwrap();
                 let ty = self.m.infer(expr);
@@ -677,7 +691,7 @@ impl<C: Core> Elab<C> {
             return self.with_ref(f, |me| Err(Ex::error(me.app_ambiguity(&messages))));
         }
         self.restore_elab(&base);
-        let errors = results.into_iter().filter_map(|(r, _)| r.err());
+        let errors = results.into_iter().filter_map(|(r, _, _)| r.err());
         self.with_ref(f, |me| me.throw_nested_errors("overloaded", errors))
     }
 
@@ -790,7 +804,7 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         if !overloaded {
             let r = f(self);
-            results.push((r, None));
+            results.push((r, None, Vec::new()));
             return Ok(());
         }
         self.restore_elab(base);
@@ -805,7 +819,7 @@ impl<C: Core> Elab<C> {
             r => r,
         };
         let snap = self.elab_branch(base);
-        results.push((r, Some(snap)));
+        results.push((r, Some(snap), Vec::new()));
         self.restore_elab(base);
         Ok(())
     }
@@ -828,8 +842,12 @@ impl<C: Core> Elab<C> {
         if k == self.k.choice {
             // Without `errToSorry`: each alternative's failure is its own result.
             return self.without_err_to_sorry(|me| {
-                for alt in f.args() {
+                for (chosen_alt_idx, alt) in f.args().iter().enumerate() {
+                    let start = results.len();
                     me.elab_app_fn(alt, lvals.clone(), named, args, expected, explicit, ellipsis, true, base, results)?;
+                    for (_, _, choices) in &mut results[start..] {
+                        choices.push((f.clone(), chosen_alt_idx));
+                    }
                 }
                 Ok(())
             });
@@ -927,12 +945,12 @@ impl<C: Core> Elab<C> {
                     Err(ex) if ex.is_auto_bound() => return Err(ex),
                     result => result,
                 };
-                results.push((result, None));
+                results.push((result, None, Vec::new()));
                 return Ok(());
             }
             Ok(c) => c,
             Err(e) => {
-                results.push((Err(e), None));
+                results.push((Err(e), None, Vec::new()));
                 return Ok(());
             }
         };
@@ -985,7 +1003,7 @@ impl<C: Core> Elab<C> {
             Ok(candidates) => candidates,
             Err(e) if e.is_postpone() => return Err(e),
             Err(e) => {
-                results.push((Err(e), None));
+                results.push((Err(e), None, Vec::new()));
                 return Ok(());
             }
         };

@@ -1811,6 +1811,11 @@ mod diagnostic_tests {
         let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
         let t = st.names.of("t");
+        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
+        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
+        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
+        let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [ctx_same, ctx_diff, ctx_one] = [(l1, l2), (l1, l1_other), (l1, l1)].map(|(f, a)| st.app(f, a));
         let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         let differs = |stock, ours| declarations(&st, &[axiom(stock)], &[axiom(ours)], &[], None).first_difference(&st.names);
         // One of stock's, ours split by their last macro scope: the same.
@@ -1818,15 +1823,10 @@ mod diagnostic_tests {
         // Two of stock's as one of ours, or ours of another name: different.
         assert!(differs(distinct, collapsed).is_some());
         assert!(differs(shared, foreign).is_some());
-
         // Two of stock's from different quotation contexts (e.g., persistent instance cache reuse across
         // declarations) with the same base name may pair with one of ours.
-        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
-        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
-        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
-        let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
-        assert_eq!(differs(st.app(l1, l2), st.app(l1, l1)), None);
-        assert!(differs(st.app(l1, l1_other), st.app(l1, l1)).is_some());
+        assert_eq!(differs(ctx_same, ctx_one), None);
+        assert!(differs(ctx_diff, ctx_one).is_some());
     }
 
     /// An environment in which the argument of a value's root application is a proof, with the heights of the
