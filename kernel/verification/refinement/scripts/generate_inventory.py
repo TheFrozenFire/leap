@@ -21,6 +21,7 @@ Exits non-zero if any template type/function, closure_mono axiom, or reachable
 non-logical axiom / opaque constant is missing or unclassified.
 """
 import hashlib
+import os
 import pathlib
 import re
 import sys
@@ -405,9 +406,11 @@ def main() -> int:
             callsites_path,
         ]
         + list(MODELS.glob("*.lean"))
+        # The Aeneas patches shape the backend the closure is elaborated against.
+        + list((ROOT.parent / "aeneas" / "patches").glob("*-aeneas-pp-*.patch"))
     )
     for p in digest_files:
-        stamp_lines.append(f"{sha256(p)}  {p.relative_to(ROOT)}")
+        stamp_lines.append(f"{sha256(p)}  {os.path.relpath(p, ROOT)}")
 
     stamp_path = INV / "m1-closure.stamp"
     stamp_path.write_text("\n".join(stamp_lines) + "\n")
