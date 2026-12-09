@@ -53,9 +53,9 @@ theorem StateEqNoRec.recursiveTarget_heq {st₁ st₂ : NestedState E₀ I}
 end StateTransport
 
 /-- An installation of a head, read at a head equal to it up to its signature. -/
-def Installed.transport {P : Pred} {J₁ J₂ : IndSig} {η₁ : Head P.ζ (.inductive J₁)}
-    {η₂ : Head P.ζ (.inductive J₂)} (hJ : J₁ = J₂) (hη : HEq η₁ η₂) (i : Installed P η₁) :
-    Installed P η₂ where
+def InstalledBlock.transport {P : Pred} {J₁ J₂ : IndSig} {η₁ : Head P.ζ (.inductive J₁)}
+    {η₂ : Head P.ζ (.inductive J₂)} (hJ : J₁ = J₂) (hη : HEq η₁ η₂) (i : InstalledBlock P η₁) :
+    InstalledBlock P η₂ where
   P₀ := i.P₀
   b := i.b
   syn := i.syn
@@ -151,7 +151,7 @@ theorem recTarget_sib (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayout
 the container targets the family image of `a₁`. -/
 theorem recTarget_aux (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
-    {k₀ k : Fin syn.registry.length} (i : Installed P (bev.entry k₀).η)
+    {k₀ k : Fin syn.registry.length} (i : InstalledBlock P (bev.entry k₀).η)
     (F : FamilyMap P b syn bev gp pos k₀ i)
     (s₁ : Fin (bev.entry k₀).J.nsorts)
     (hSk : StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev k)
@@ -169,7 +169,7 @@ theorem recTarget_aux (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayout
   obtain ⟨a₁', ht', haa⟩ := sortIdx_inr_of_heq hSk.sig_eq hrt
   have hka := cert_rec_key_aux_spec hlay bev hprov k c r_k a₁' ht'
     (i.transport hSk.sig_eq.symm hSk.head_heq.symm)
-  dsimp only [Installed.transport] at hka
+  dsimp only [InstalledBlock.transport] at hka
   have hval : a₁'.val = a₁.val := fin_val_of_heq (congrArg IndSig.nnested hSk.sig_eq) haa
   have h₁ : a₁'.val < i.syn.registry.length := by rw [hval, ← (installed_dims i).2]; exact a₁.isLt
   have h₂ : a₁.val < i.syn.registry.length := by rw [← (installed_dims i).2]; exact a₁.isLt
@@ -1221,7 +1221,7 @@ section TemplateSec
 domain at the same position, and the matched head is `none`. -/
 theorem primary_template (hprov : P.Provenance)
     (gp : GroupPartition P.rows syn.registry) {k₀ e : Fin syn.registry.length}
-    (i : Installed P (bev.entry k₀).η) (s₁ : Fin (bev.entry k₀).J.nsorts)
+    (i : InstalledBlock P (bev.entry k₀).η) (s₁ : Fin (bev.entry k₀).J.nsorts)
     (hSk : StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev e)
       ((nestedStates P b syn bev k₀).fam (.inl s₁)))
     (c : Fin ((bev.entry e).J.nctors (bev.entry e).sort))
@@ -1230,7 +1230,7 @@ theorem primary_template (hprov : P.Provenance)
       DExpr.piDomainAt tCt (wr bev e c fd).val = some tDom ∧
       ∀ (famAux : Fin i.syn.registry.length → Fin syn.registry.length) (bDom : DExpr SessionHead),
         matchedHead P b syn gp (gp.groupOf k₀) famAux tDom bDom = none := by
-  let i' : Installed P (bev.entry e).η := i.transport hSk.sig_eq.symm hSk.head_heq.symm
+  let i' : InstalledBlock P (bev.entry e).η := i.transport hSk.sig_eq.symm hSk.head_heq.symm
   obtain ⟨hgK, hexK⟩ := installed_wr_exit_ord bev e c fd i'
   let s_K : Fin i'.b.types.length := (bev.entry e).sort.cast (congrArg IndSig.nsorts i'.sig_eq.symm)
   let c_K : Fin (i'.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq i' (bev.entry e).sort)
@@ -1291,14 +1291,14 @@ theorem ctor_congr {J₁ J₂ : IndSig} (hJ : J₁ = J₂) {s₁ : Fin J₁.nsor
   subst hJ; cases hs
   exact ⟨rfl, fun c₁ c₂ h => by rw [Fin.ext h]⟩
 
-theorem installed_entry_coord {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+theorem installed_entry_coord {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η)
     (τ : Fin i.syn.registry.length) :
     ∃ η', P.ρ.coord (i.syn.registry[τ]).key.containerOcc =
       some (.ind (ι := (i.bev.entry τ).J) η' (i.bev.entry τ).sort) :=
   ⟨_, ((blockRoles_extends i.P₀ i.b i.syn i.bev).trans i.roles).coord_mono _ _
     (i.bev.reads.2.2.2.2.2.1 τ).1⟩
 
-theorem entry_installed_sig {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+theorem entry_installed_sig {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η)
     (τ : Fin i.syn.registry.length) (k : Fin syn.registry.length)
     (hocc : (syn.registry[k]).key.containerOcc = (i.syn.registry[τ]).key.containerOcc) :
     (bev.entry k).J = (i.bev.entry τ).J ∧ HEq (bev.entry k).sort (i.bev.entry τ).sort := by
@@ -1311,7 +1311,7 @@ theorem entry_installed_sig {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : 
 /-- An entry whose container is the installing step's auxiliary `τ` has the installing step's
 constructor domains at every written field position. -/
 theorem aux_template {ι : IndSig} {η : Head P.ζ (.inductive ι)}
-    (i : Installed P η) (τ : Fin i.syn.registry.length) {k : Fin syn.registry.length}
+    (i : InstalledBlock P η) (τ : Fin i.syn.registry.length) {k : Fin syn.registry.length}
     (hocc : (syn.registry[k]).key.containerOcc = (i.syn.registry[τ]).key.containerOcc)
     (c : Fin ((bev.entry k).J.nctors (bev.entry k).sort)) (g : Nat)
     (hg : g < (syn.fields (Fin.natAdd b.types.length k) (c.cast (bev.dims_aux_ctors k))).length) :
@@ -1372,7 +1372,7 @@ theorem mentionsOutside_none {t : SessionHead} :
 /-- The rank of a nested registry, given the backed edges of auxiliary members. -/
 theorem zero_rank_nested_of (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
-    (inst : ∀ k₀ : Fin syn.registry.length, Installed P (bev.entry k₀).η)
+    (inst : ∀ k₀ : Fin syn.registry.length, InstalledBlock P (bev.entry k₀).η)
     (Fam : ∀ k₀, FamilyMap P b syn bev gp pos k₀ (inst k₀))
     (famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
       Fin syn.registry.length)

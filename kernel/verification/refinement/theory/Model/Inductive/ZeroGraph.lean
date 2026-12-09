@@ -602,7 +602,7 @@ section InstalledTemplate
 variable {P}
 
 /-- The installing step's type names carry the block's sort coordinates in `P`. -/
-theorem installed_type_coords {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+theorem installed_type_coords {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η)
     (s : Fin ι.nsorts) :
     ∃ h : s.val < i.b.types.length, P.ρ.coord ((i.b.types[s.val]'h).sig.name) = some (.ind η s) := by
   rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
@@ -611,7 +611,7 @@ theorem installed_type_coords {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i 
   simpa [RoleCoord.map] using h
 
 /-- A sibling list carrying the sort coordinates of an installed block is its type names. -/
-theorem installed_sibs {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+theorem installed_sibs {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η)
     {sibs : List Name} (hlen : sibs.length = ι.nsorts)
     (hco : ∀ j : Fin ι.nsorts, P.ρ.coord (sibs[j.val]'(by rw [hlen]; exact j.isLt)) = some (.ind η j)) :
     sibs = i.b.types.map (·.sig.name) := by
@@ -625,7 +625,7 @@ theorem installed_sibs {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Insta
 
 /-- The zero check's pinned template rows at an installed container are the installing step's:
 the same parameter count, universe names and seeds. -/
-theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η)
     {sibs : List Name} (hsibs : sibs = i.b.types.map (·.sig.name)) {nst : Nat}
     {tSeeds : List (List (DExpr SessionHead))} {tParams : Nat} {tLevels : List Name}
     (hlen : tSeeds.length = sibs.length)
@@ -726,7 +726,7 @@ theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : I
 
 /-- The zero check's template run at an installed container is the installing step's run. -/
 theorem installed_run (hprov : P.Provenance) {ι : IndSig} {η : Head P.ζ (.inductive ι)}
-    (i : Installed P η) {sibs : List Name} (hsibs : sibs = i.b.types.map (·.sig.name))
+    (i : InstalledBlock P η) {sibs : List Name} (hsibs : sibs = i.b.types.map (·.sig.name))
     {tContainers : List (Name × ContainerAt SessionHead Name)}
     {tOutss : List (List (DExpr SessionHead))} {tReg : Registry} {nst : Nat}
     (hcat : ContainerCatalogueT P.rows sibs tContainers i.syn.seeds)
@@ -821,7 +821,7 @@ open Leap.SessionTheory (univCopy)
 
 variable {P}
 
-theorem installed_dims {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η) :
+theorem installed_dims {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : InstalledBlock P η) :
     ι.nsorts = i.b.types.length ∧ ι.nnested = i.syn.registry.length := by
   rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
   exact ⟨rfl, rfl⟩
@@ -848,7 +848,7 @@ theorem group_sib_coords (hprov : P.Provenance) (gp : GroupPartition P.rows syn.
 /-- What the zero check gives for the group of entry `a`, over the installing step `i` of its
 container. -/
 structure FamilyMap (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
-    (a : Fin syn.registry.length) (i : Installed P (bev.entry a).η) where
+    (a : Fin syn.registry.length) (i : InstalledBlock P (bev.entry a).η) where
   famAux : Fin i.syn.registry.length → Fin syn.registry.length
   key : ∀ τ : Fin i.syn.registry.length,
     let tk := (i.syn.registry[τ]).key
@@ -885,7 +885,7 @@ theorem familyMap_of_layout (hprov : P.Provenance) {rs : List Row}
     (hzero : ∃ φ, syn.resultLevel.eval φ = 0)
     (hnest : ∃ a : Fin syn.registry.length, 0 < (bev.entry a).J.nnested) :
     ∃ (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat),
-      ∀ (a : Fin syn.registry.length) (i : Installed P (bev.entry a).η),
+      ∀ (a : Fin syn.registry.length) (i : InstalledBlock P (bev.entry a).η),
         Nonempty (FamilyMap P b syn bev gp pos a i) := by
   obtain ⟨gp, pos, hz⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
   obtain ⟨a₀, ha₀⟩ := hnest
@@ -1130,7 +1130,7 @@ theorem heq_head_map_prefix {ζ₁ ζ₂ : Sigs} {σ σ' : Sig} (p q : Sigs.Pref
 
 /-- The state of an entry whose key is the installing step's auxiliary key, with levels copied and
 parameters instantiated, is the container family's state at that auxiliary sort. -/
-theorem famAux_state_core {J : IndSig} {η : Head P.ζ (.inductive J)} (i : Installed P η)
+theorem famAux_state_core {J : IndSig} {η : Head P.ζ (.inductive J)} (i : InstalledBlock P η)
     (s : Fin J.nsorts) (us : Fin J.nlevels → Level syn.universes.length)
     (d : Fin J.nparams → Expr (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length bev.fe.np)
@@ -1286,7 +1286,7 @@ theorem famAux_state_core {J : IndSig} {η : Head P.ζ (.inductive J)} (i : Inst
 
 /-- The state of an auxiliary sort of `a`'s container is that of its family image. -/
 theorem famAux_state (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
-    (a : Fin syn.registry.length) (i : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (i : InstalledBlock P (bev.entry a).η)
     (F : FamilyMap P b syn bev gp pos a i) (a₁ : Fin (bev.entry a).J.nnested) :
     StateEqNoRec P.E (blockOf P b syn bev)
       (nestedStates P b syn bev (F.famAux (a₁.cast (installed_dims i).2)))

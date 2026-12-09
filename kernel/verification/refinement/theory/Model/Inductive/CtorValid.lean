@@ -1226,7 +1226,7 @@ of container constructor `(a, c)`, over the container's installing step `inst`. 
 def auxRecTargetKeyMatch (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin (((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     (key' : AuxKeyAt SessionHead Name) : Prop :=
   let key := (syn.registry[a]).key
   match ((bev.entry a).J.ctors (bev.entry a).sort c).recursiveTarget r_f with
@@ -1319,7 +1319,7 @@ private theorem copyLevels_isSome {Hd : Type} {ps : List Name} {ls : List RawUni
 
 /-- Totality of the specialized key data for every auxiliary entry `a₁` of container `inst`. -/
 theorem specOrigin_hitData {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (a₁ : Fin inst.syn.registry.length) :
     let key := (syn.registry[a]).key
     let tk := (inst.syn.registry[a₁]).key
@@ -1390,7 +1390,7 @@ private theorem ev_isRec_evPos_eq_auxIsChild {P : Pred} {b : BlockDecl} {syn : B
 private theorem wr_strictMono {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     {f₁ f₂ : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields}
     (h : f₁.val < f₂.val) :
     (wr bev a c f₁).val < (wr bev a c f₂).val := by
@@ -1510,7 +1510,7 @@ before `ordCut k` are the non-child ordinary fields before `k`, in order. -/
 private theorem ordBefore_ordCut_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     (hrec : ∀ r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields,
       ∃ k' idx_b, syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
         (wrRec bev a c r_f) = .recursive (.inr k') idx_b)
@@ -1583,7 +1583,7 @@ private theorem ordBefore_ordCut_of_rec {P : Pred} {b : BlockDecl} {syn : BlockS
 private def ordToDefAuxRen_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     (hrec : ∀ r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields,
       ∃ k' idx_b, syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
         (wrRec bev a c r_f) = .recursive (.inr k') idx_b)
@@ -1601,7 +1601,7 @@ private def ordToDefAuxRen_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
 private theorem ordBefore_wrRec_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     (hrec : ∀ r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields,
       ∃ k' idx_b, syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
         (wrRec bev a c r_f) = .recursive (.inr k') idx_b)
@@ -1736,7 +1736,7 @@ private theorem ren_liftN_natAdd_cv {m n : Nat} (r : Ren m n) :
 private theorem ordToDefAuxRen_avoids_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (inst : Installed P (bev.entry a).η)
+    (inst : InstalledBlock P (bev.entry a).η)
     (hrec : ∀ r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields,
       ∃ k' idx_b, syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
         (wrRec bev a c r_f) = .recursive (.inr k') idx_b)
@@ -2676,7 +2676,7 @@ theorem registry_keys_nodup {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : 
   (blockLayoutPos_regAllocInv hlay).1
 
 theorem installed_nctors_eq {P : Pred} {ι : IndSig} {η : Head P.ζ (.inductive ι)}
-    (inst : Installed P η) (s : Fin ι.nsorts) :
+    (inst : InstalledBlock P η) (s : Fin ι.nsorts) :
     ι.nctors s = (inst.b.types[s.cast (congrArg IndSig.nsorts inst.sig_eq.symm)]).ctors.length := by
   rcases inst with ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
   subst sig_eq
@@ -2744,7 +2744,7 @@ private theorem entry_installed_ctor_link_aux {P : Pred} {b : BlockDecl} {syn : 
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) {ι : IndSig} {η : Head P.ζ (.inductive ι)}
     (s : Fin ι.nsorts) (hcoA : P.ρ.coord (syn.registry[a]).key.containerOcc = some (.ind η s))
-    (inst : Installed P η) :
+    (inst : InstalledBlock P η) :
     let key := (syn.registry[a.val]'a.isLt).key
     let s_K : Fin inst.b.types.length := s.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
     key.containerOcc = (inst.b.types[s_K.val]'s_K.isLt).sig.name ∧
@@ -2859,10 +2859,10 @@ private theorem entry_installed_ctor_link_aux {P : Pred} {b : BlockDecl} {syn : 
   · rwa [hparamsEq, ← hlsEq] at hcopy
   · rwa [← habsEq] at hspecEq
 
-/-- Linking registry entry `a` to its container's installing step `inst : Installed P (bev.entry a).η`. -/
+/-- Linking registry entry `a` to its container's installing step `inst : InstalledBlock P (bev.entry a).η`. -/
 theorem entry_installed_ctor_link {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η) :
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η) :
     let e := bev.entry a
     let key := (syn.registry[a.val]'a.isLt).key
     let s_K : Fin inst.b.types.length := e.sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
@@ -5706,7 +5706,7 @@ private theorem installed_fields_length_eq_aux {P₀ : Pred} {bK : BlockDecl} {s
   rfl
 
 private theorem installed_fields_length_eq {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
-    (bev : BlockEv P b syn) (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (bev : BlockEv P b syn) (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort)) :
     let s_K : Fin inst.b.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
     let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
@@ -5736,7 +5736,7 @@ private theorem specOrigin_init_unpacked
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (g : Fin (syn.fields (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).length)
     (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
-    let inst : Installed P (bev.entry a).η :=
+    let inst : InstalledBlock P (bev.entry a).η :=
       ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
     let key := (syn.registry[a]).key
     let N := bK.types.map (·.sig.name)
@@ -5955,7 +5955,7 @@ is `SpecOrigin`-related to `s_0` (from `syn.registry[a].specializedCtorBodies[c]
 `PartialRepl`-related to the written field `syn.fields (Fin.natAdd p a) c_aux [g]`. -/
 theorem specOrigin_init {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (g : Fin (syn.fields (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).length)
     (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
@@ -6047,7 +6047,7 @@ private theorem specOrigin_init_ret_unpacked
     (rolesK : Roles.Extends (blockRoles P₀ bK synK bevK) P.ρ extK)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
-    let inst : Installed P (bev.entry a).η :=
+    let inst : InstalledBlock P (bev.entry a).η :=
       ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
     let key := (syn.registry[a]).key
     let N := bK.types.map (·.sig.name)
@@ -6252,7 +6252,7 @@ is `SpecOrigin`-related to `r_0` (from `syn.registry[a].specializedCtorBodies[c]
 `PartialRepl`-related to `syn.ret (Fin.natAdd p a) c_aux`. -/
 theorem specOrigin_init_ret {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
     let key := (syn.registry[a]).key
@@ -8858,13 +8858,13 @@ private theorem aux_recField_isRec_unpacked
     (rows_subK : ∀ r ∈ P₀.rows ++ rsK, r ∈ P.rows)
     (head_eqK : sig_eq ▸ (Head.here.map extK.sigs) = (bev.entry a).η)
     (rolesK : Roles.Extends (blockRoles P₀ bK synK bevK) P.ρ extK) :
-    let inst : Installed P (bev.entry a).η :=
+    let inst : InstalledBlock P (bev.entry a).η :=
       ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
     ∃ (k' : Fin syn.registry.length) (idx_b : List OpenTerm),
       syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)) (wrRec bev a c r_f) =
         .recursive (.inr k') idx_b ∧
       auxRecTargetKeyMatch P b syn bev a c r_f inst (syn.registry[k']).key := by
-  let inst : Installed P (bev.entry a).η :=
+  let inst : InstalledBlock P (bev.entry a).η :=
     ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
   let key := (syn.registry[a]).key
   let N := bK.types.map (·.sig.name)
@@ -9243,7 +9243,7 @@ theorem aux_recField_isRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : L
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     ∃ (k' : Fin syn.registry.length) (idx_b : List OpenTerm),
       syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)) (wrRec bev a c r_f) =
         .recursive (.inr k') idx_b ∧
@@ -9468,7 +9468,7 @@ theorem entry_absParams_noPriv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
 theorem installed_wr_exit_ord {P : Pred} {b : BlockDecl} {syn : BlockSyn b} (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (fd : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let s_K : Fin inst.b.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
     let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
     let c_K_out : Fin (ctorsOfT inst.syn.outss s_K.val) := c_K.cast (inst.bev.dims_prim_ctors s_K)
@@ -9511,7 +9511,7 @@ theorem aux_ordField_spec_walk {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
     (a' : Fin syn.registry.length) (idx : List OpenTerm)
     (hex : syn.exits (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)) (wr bev a c fd) =
       .recursive (.inr a') idx)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let ps := (syn.registry[a]).key.abstractedParams.map (dexprOpenAt syn.P)
     let N := inst.b.types.map (·.sig.name)
     let activeK : List SessionHead := (inst.b.types.map fun t => SessionHead.name t.sig.name) ++
@@ -9529,7 +9529,7 @@ theorem aux_ordField_spec_walk {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
       z_b.spine.1 = .const (.priv a'.val) ws := by
   obtain ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩ := inst
   intro ps N activeK
-  let inst : Installed P (bev.entry a).η :=
+  let inst : InstalledBlock P (bev.entry a).η :=
     ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
   let key := (syn.registry[a]).key
   let us := key.rawLevels.map ULevel.ofRaw

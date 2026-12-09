@@ -509,7 +509,7 @@ theorem rowsOfQuot_rename {sp : List Name} {before before' : List Entry}
 
 /-- Bridge from `FreshName` on every renamed row to `BlockFresh`.
 Proof idea: identical to 1c's `blockFresh_of_freshName`, plus `φ.inj` for `Nodup`. -/
-theorem blockFresh_of_freshName {before' : List Entry} {rs : List Row} {φ : Renaming}
+private theorem blockFresh_of_freshName_rename {before' : List Entry} {rs : List Row} {φ : Renaming}
     (hnd : (rs.map (·.name)).Nodup)
     (hfresh : ∀ r ∈ rs, FreshName before' (φ.f r.name)) :
     BlockFresh (logical before') (flaggedNames before') (rs.map (·.rename φ)) := by
@@ -605,7 +605,7 @@ theorem rowsOf_rename {sp : List Name} {before before' : List Entry}
       (fun r hr fam eqName hk hne => hquot r hr qk fam eqName hk hne)
   | «inductive» np types =>
     exact blockRows_rename hrows hcone hrec
-      (blockFresh_of_freshName (rowsOf_names (d := .inductive np types) hrows).1 hfresh)
+      (blockFresh_of_freshName_rename (rowsOf_names (d := .inductive np types) hrows).1 hfresh)
   | mutualDefs defs sf =>
     obtain ⟨hne, hsf, hndn, hall, rfl⟩ := hrows
     refine ⟨by simpa using hne, hsf, ?_, ?_, ?_⟩

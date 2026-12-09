@@ -2847,7 +2847,7 @@ private theorem dexpr_peelPis_levelsIn_cv {ps : List Name} {priv : Nat → Name}
 
 private theorem specCtorBody_levelsIn_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort)) :
     let s_K : Fin inst.b.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
     let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
@@ -3392,7 +3392,7 @@ to `P.E`, aligning `ordCtx` with `((P.E.get (bev.entry a).η).block.ctors ...).o
 the collapsed field expression with `((P.E.get (bev.entry a).η).block.ctors ...).ordinary f |>.type`. -/
 private theorem installed_ord_reads_P_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields) :
     let e := bev.entry a
@@ -8663,7 +8663,7 @@ from `inst.bev` to `P.E`, aligning `ordCtx` with `params ++ ordinaryTeleAux nOrd
 expression with `((P.E.get e.η).block.ctors e.sort c).targetIndices i`. -/
 private theorem installed_ret_reads_P_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (i : Fin ((bev.entry a).J.nindices (bev.entry a).sort)) :
     let e := bev.entry a
@@ -9354,7 +9354,7 @@ theorem aux_recTarget_matches {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs 
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
-    (inst : Installed P (bev.entry a).η) (k' : Fin syn.registry.length)
+    (inst : InstalledBlock P (bev.entry a).η) (k' : Fin syn.registry.length)
     (hkm : auxRecTargetKeyMatch P b syn bev a c r_f inst (syn.registry[k']).key) :
     NestedRecTargetMatches (nestedStates P b syn bev) (nestedStates P b syn bev a) c r_f k' := by
   let e := bev.entry a
@@ -10448,7 +10448,7 @@ recursive field `r_f` telescope and index readings from `inst.bev` into `P.E`, p
 ordinary-field prefix length `nOrd` using fresh dummy IDs for ordinary fields after `g_K`. -/
 private theorem installed_rec_reads_P_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields) :
     let e := bev.entry a
@@ -12397,7 +12397,7 @@ private theorem aux_recField_tele_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn 
 
 private theorem aux_hitPs_closed_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (a₁ : Fin inst.syn.registry.length) :
     ∀ p ∈ (specOrigin_hitData a inst a₁).choose_spec.choose.map (dexprOpenAt syn.P), p.ClosedAt 0 := by
   let e := bev.entry a
@@ -12487,7 +12487,7 @@ private theorem openTerm_mentions_append_right_cv (hs₁ hs₂ : List SessionHea
     simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at h ⊢; exact ⟨hct hd h.1, ihs h.2⟩
 
 private theorem aux_recField_tailS0_sp_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
-    (bev : BlockEv P b syn) (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (bev : BlockEv P b syn) (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     {us : List ULevel} {θ : Nat → Option OpenTerm} {fl : Nat → Nat} {ps : List OpenTerm}
     {hitHead : Fin inst.syn.registry.length → Name}
     {hitLs : Fin inst.syn.registry.length → List ULevel}
@@ -12727,7 +12727,7 @@ private theorem forall₂_append_right_inv_cv2 {α β : Type} {R : α → β →
 
 private theorem aux_recField_specDoms_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
-    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (a : Fin syn.registry.length) (inst : InstalledBlock P (bev.entry a).η)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
     (hkl : inst.syn.universes.length = (bev.entry a).J.nlevels)
@@ -13154,7 +13154,7 @@ theorem aux_recField_eq_exit {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs :
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let e := bev.entry a
     let I := blockOf P b syn bev
     let ι := blockSig P b syn bev
@@ -14141,7 +14141,7 @@ private theorem aux_recField_noHere {P : Pred} {b : BlockDecl} {syn : BlockSyn b
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let e := bev.entry a
     let I := blockOf P b syn bev
     let ι := blockSig P b syn bev
@@ -14171,7 +14171,7 @@ theorem aux_recField_valid {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : L
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
     (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let e := bev.entry a
     let I := blockOf P b syn bev
     let ι := blockSig P b syn bev
@@ -14356,7 +14356,7 @@ theorem cert_rec_key_aux_spec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs 
     (f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields)
     (a₁ : Fin (bev.entry a).J.nnested)
     (ht : ((bev.entry a).J.ctors (bev.entry a).sort c).recursiveTarget f = .inr a₁)
-    (inst : Installed P (bev.entry a).η) :
+    (inst : InstalledBlock P (bev.entry a).η) :
     let key := (syn.registry[a]).key
     let tk := (inst.syn.registry[a₁.cast (congrArg IndSig.nnested inst.sig_eq.symm)]).key
     let key' := (syn.registry[(nestedCtorValid hlay bev hprov a c).recTargetIdx f]).key

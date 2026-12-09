@@ -11,7 +11,7 @@ Defines `BlockCheckEv`, `blockPred` (parameterized by `Entry.SetSupported`), and
 operations `extendBlock_of_supported`, `extendBlock_rows_of_supported`,
 `provenance_block_of_supported`, `extendBlock_unsafe_of_supported`, and
 `extendBlock_safe_shape_of_supported`. Consistently uses `bev' := canonBlockEv P b syn hpos hres bev`
-across `blockOf`, `blockRoles`, `block_wf`, `blockOf_rowsDenote`, `Installed`, and `SetSupported`.
+across `blockOf`, `blockRoles`, `block_wf`, `blockOf_rowsDenote`, `InstalledBlock`, and `SetSupported`.
 -/
 
 @[expose] public section

@@ -775,7 +775,7 @@ private theorem matchedHead_gives_ihSlot_core
     (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
     (k₀ : Fin syn.registry.length)
-    (i : Installed P (bev.entry k₀).η)
+    (i : InstalledBlock P (bev.entry k₀).η)
     (F : FamilyMap P b syn bev gp pos k₀ i)
     (famIdx : (blockSig i.P₀ i.b i.syn i.bev).SortIdx → Fin syn.registry.length)
     (hfam : ∀ s' : Fin i.b.types.length,
@@ -1639,7 +1639,7 @@ theorem recBacked_of_matched
     (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
     (k₀ : Fin syn.registry.length)
-    (i : Installed P (bev.entry k₀).η)
+    (i : InstalledBlock P (bev.entry k₀).η)
     (F : FamilyMap P b syn bev gp pos k₀ i)
     (famIdx : (nestedStates P b syn bev k₀).sig.SortIdx → Fin syn.registry.length)
     (hfam : ∀ s' : Fin (nestedStates P b syn bev k₀).sig.nsorts,
