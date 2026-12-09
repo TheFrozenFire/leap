@@ -715,7 +715,7 @@ def Allowed (m : Nat) (c : Call) : Prop :=
   tier c ≤ m
 
 /-- Whether a call alphabet `A` actually includes any transactional checkpoint call (M2).
-Used to scope `transactionShellLaws` so it never triggers on a query-only alphabet. -/
+Scopes the returned-owners theorem `ReturnedOwners` so it never applies to a query-only alphabet. -/
 def UsesTransactions (A : Call → Prop) : Prop :=
   (∃ iid, A (.checkpoint iid)) ∨
   (∃ iid tid, A (.commitCp iid tid)) ∨
