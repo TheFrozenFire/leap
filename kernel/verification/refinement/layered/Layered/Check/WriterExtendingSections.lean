@@ -25,12 +25,12 @@ open Aeneas Aeneas.Std Result Kernel Leap.Image Leap.EndStatement Leap.SessionTh
 
 /-! ### 1. The base image and its backing -/
 
-/-- The accessors of a loaded image read the sections of the backing it was loaded from. -/
+/-- The accessors of a loaded image return, and read the sections of the backing it was loaded from. -/
 theorem base_image_reads {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
     (hl : Loaded all d img) {sec : Usize} (h1 : 1 ≤ sec.val) (h20 : sec.val ≤ 20) :
-    (∀ sb, flat.Image.section_bytes (alloc.sync.Arc.deref img) sec = Result.ok sb →
+    (∃ sb, flat.Image.section_bytes (alloc.sync.Arc.deref img) sec = Result.ok sb ∧
       sectionBytes (bytesOf all) d sec.val = some (bytesN sb.val)) ∧
-    (∀ n, flat.Image.records (alloc.sync.Arc.deref img) sec = Result.ok n → n.val = d.countOf sec.val) ∧
+    (∃ n, flat.Image.records (alloc.sync.Arc.deref img) sec = Result.ok n ∧ n.val = d.countOf sec.val) ∧
     (∀ ws, flat.Image.u32s (alloc.sync.Arc.deref img) sec = Result.ok ws →
       ∀ j (hj : j < ws.val.length), u32At (bytesOf all) d sec.val j = some (ws.val[j]'hj).val) ∧
     (∀ ws, flat.Image.u64s (alloc.sync.Arc.deref img) sec = Result.ok ws →
@@ -49,8 +49,9 @@ def BaseSectionAppended (img : alloc.sync.Arc flat.Image) (sec : Usize) (n : Nat
 
 /-- An image's `WORDS` and `BYTES` pools start with the base image's. -/
 def BasePoolsPrefix (img : alloc.sync.Arc flat.Image) (Wd : List Nat) (Bd : List UInt8) : Prop :=
-  (∀ ws, flat.Image.u32s (alloc.sync.Arc.deref img) flat.WORDS = Result.ok ws → wordsN ws.val <+: Wd) ∧
-  (∀ bs, flat.Image.section_bytes (alloc.sync.Arc.deref img) flat.BYTES = Result.ok bs → bytesN bs.val <+: Bd)
+  ∃ ws bs, flat.Image.u32s (alloc.sync.Arc.deref img) flat.WORDS = Result.ok ws ∧
+    flat.Image.section_bytes (alloc.sync.Arc.deref img) flat.BYTES = Result.ok bs ∧
+    wordsN ws.val <+: Wd ∧ bytesN bs.val <+: Bd
 
 /-! ### 2. Extending-branch section writer specs (mechanical for the prover) -/
 
