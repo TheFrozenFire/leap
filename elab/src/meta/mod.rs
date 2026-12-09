@@ -2449,7 +2449,7 @@ impl Meta {
 
     pub(crate) fn select_kernel_branch(&mut self) {
         if let Some(kernel) = &mut self.kernel {
-            kernel.select_branch(&self.env, self.branch_viewing.then_some(&self.branch_view));
+            kernel.select_branch(&self.st, &self.env, self.branch_viewing.then_some(&self.branch_view));
         }
     }
 
