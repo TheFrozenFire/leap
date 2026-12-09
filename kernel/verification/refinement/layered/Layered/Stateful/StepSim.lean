@@ -783,6 +783,68 @@ def MarksMatchTranscript (tr : Transcript) (ms : Nat → InputId → Meaning)
     ∃ j < i, tr[j]? = some ⟨.checkpoint iid, .Ok m.tokenId⟩ ∧
       meaningOfInput m.inpC = ms j iid
 
+/-- Every retained frame keeps or advances the host's checkpoint event counter. -/
+theorem retainedFrame_nextTokenEvent_le {ev : CallEvent} {w : ArmWitness ev.call}
+    (h : RetainedFrame ev w) : ev.pre.nextTokenEvent ≤ ev.post.nextTokenEvent := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  show pre.nextTokenEvent ≤ post.nextTokenEvent
+  cases c with
+  | newInput => obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | strName | whnfUnder | inferUnder | defEqUnder =>
+    obtain ⟨⟨inp, inp'⟩, _⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | numName | level | node | flush | viewOp | releaseMem | takeRelease =>
+    obtain ⟨inp, inp'⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | inspect => obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | declare => obtain ⟨inp, inp'⟩ := w; obtain ⟨-, -, -, -, -, -, h, -⟩ := h; exact h.ge
+  | commitCp | rollbackCp =>
+    obtain ⟨inp, inp', cp⟩ := w; obtain ⟨-, -, -, -, -, -, h, -⟩ := h; exact h.ge
+  | checkpoint =>
+    obtain ⟨inp, inp', rawRet⟩ := w
+    obtain ⟨-, hm⟩ := h
+    cases rawRet <;> cases ret
+    · obtain ⟨-, -, -, -, h, -⟩ := hm; omega
+    · exact hm.elim
+    · exact hm.elim
+    · obtain ⟨-, -, -, -, h, -⟩ := hm; exact h.ge
+
+/-- An `Ok` checkpoint returns the token of the current checkpoint event and advances the counter. -/
+theorem retainedFrame_checkpoint_ok {ev : CallEvent} {w : ArmWitness ev.call} {iid : InputId}
+    {tid : TokenId} (heq : (⟨ev.call, ev.ret⟩ : Event) = ⟨.checkpoint iid, .Ok tid⟩)
+    (h : RetainedFrame ev w) :
+    tid = (ev.pre.nextTokenEvent, 0) ∧ ev.post.nextTokenEvent = ev.pre.nextTokenEvent + 1 := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  simp only [Event.mk.injEq] at heq
+  obtain ⟨rfl, hret⟩ := heq
+  obtain rfl := eq_of_heq hret
+  obtain ⟨inp, inp', rawRet⟩ := w
+  obtain ⟨-, hm⟩ := h
+  cases rawRet with
+  | Ok cp => obtain ⟨h1, -, -, -, h2, -⟩ := hm; exact ⟨h1, h2⟩
+  | Err _ => exact hm.elim
+
+/-- The end state after `k + 1` events is the post state of event `k`. -/
+theorem endState_take_succ {pref : RustPrefix} {k : Nat} (hk : k < pref.length) :
+    endState (pref.take (k + 1)) = (pref[k]'hk).post := by
+  rw [List.take_add_one, List.getElem?_eq_getElem hk]
+  show endState (pref.take k ++ [pref[k]]) = _
+  unfold endState
+  rw [List.getLast?_concat]
+
+/-- Along an `ExecToConcurrent` prefix the host's checkpoint event counter never decreases. -/
+theorem execToConcurrent_nextTokenEvent_mono {b : BuildIdentity} {pref : RustPrefix}
+    {σ : ConcurrentRuntime} (hconc : ExecToConcurrent b pref σ) {a c : Nat} (hac : a ≤ c)
+    (hc : c ≤ pref.length) :
+    (endState (pref.take a)).nextTokenEvent ≤ (endState (pref.take c)).nextTokenEvent := by
+  induction c, hac using Nat.le_induction with
+  | base => exact le_rfl
+  | succ c hac ih =>
+    have hk : c < pref.length := by omega
+    obtain ⟨w, -, hframe, hret, -⟩ := hconc.to_bodyEq hk
+    have h1 := retainedFrame_nextTokenEvent_le hret
+    rw [endState_take_succ hk]
+    have h2 := hframe.2.2.2.1
+    omega
+
 /-- Distinct `Ok` `checkpoint` events in a `ExecToConcurrent` transcript return distinct `TokenId`s
 (because `nextTokenEvent` strictly increases on each `Ok` `checkpoint` and `tid = (nextTokenEvent, 0)`). -/
 theorem checkpoint_token_unique {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
@@ -792,7 +854,32 @@ theorem checkpoint_token_unique {b : BuildIdentity} {pref : RustPrefix} {σ : Co
       tr[j₁]? = some (⟨.checkpoint iid₁, .Ok tid⟩ : Event) →
       tr[j₂]? = some (⟨.checkpoint iid₂, .Ok tid⟩ : Event) →
       j₁ = j₂ := by
-  sorry
+  intro tr
+  have hpt : ∀ j iid tid, tr[j]? = some (⟨.checkpoint iid, .Ok tid⟩ : Event) →
+      ∃ hj : j < pref.length,
+        tid = ((endState (pref.take j)).nextTokenEvent, 0) ∧
+        (endState (pref.take (j + 1))).nextTokenEvent =
+          (endState (pref.take j)).nextTokenEvent + 1 := by
+    intro j iid tid h
+    simp only [tr, List.getElem?_map, Option.map_eq_some_iff] at h
+    obtain ⟨ev, hev, heq⟩ := h
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hev
+    refine ⟨hj, ?_⟩
+    obtain ⟨w, -, hframe, hret, -⟩ := hconc.to_bodyEq hj
+    have hpre := hframe.2.2.2.1
+    rw [endState_take_succ hj, ← hpre]
+    exact retainedFrame_checkpoint_ok heq hret
+  intro j₁ j₂ iid₁ iid₂ tid h₁ h₂
+  obtain ⟨hj₁, ht₁, hs₁⟩ := hpt j₁ iid₁ tid h₁
+  obtain ⟨hj₂, ht₂, hs₂⟩ := hpt j₂ iid₂ tid h₂
+  have hN : (endState (pref.take j₁)).nextTokenEvent = (endState (pref.take j₂)).nextTokenEvent :=
+    congrArg Prod.fst (ht₁.symm.trans ht₂)
+  rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hlt
+  · have := execToConcurrent_nextTokenEvent_mono hconc (a := j₁ + 1) (c := j₂) hlt (by omega)
+    omega
+  · exact heq
+  · have := execToConcurrent_nextTokenEvent_mono hconc (a := j₂ + 1) (c := j₁) hlt (by omega)
+    omega
 
 /-- Discharges `Readable.restored` at step `i` from `MarksMatchTranscript`, `checkpoint_token_unique`,
 and `StepSimPost`'s rollback witness (`ms (i + 1) iid = meaningOfInput m.inpC`). -/
