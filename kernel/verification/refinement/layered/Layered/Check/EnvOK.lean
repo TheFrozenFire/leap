@@ -60,7 +60,7 @@ theorem env_get_rows (h : EnvRows ev rows) (n : U32) (d : env.Decl) :
 variable {en : nbe.Engine}
 
 theorem view_decl_rows (h : EnvRows en.env rows) (n : U32) (d : env.Decl) :
-    nbe.View.decl (engineView en) n = ok (.Ok d) ↔ rows n = some d := by
+    nbe.View.decl (engineView en) n = ok (some d) ↔ rows n = some d := by
   sorry
 
 theorem engineWorld_decl_rows (h : EnvRows en.env rows) (n : U32) :
@@ -362,30 +362,29 @@ theorem engineWorld_ctorFieldsFitU32 (h : EnvOK en.t en.env ctx rows) :
   obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some h.table hd
   exact h.ctorFields c d' parent cparams fields hr hk
 
-/-- `View::known` of a slot holding what its name resolves to returns that slot's declared
+/-- `Engine::known` of a slot holding what its name resolves to returns that slot's declared
 constant. -/
-theorem view_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str} {n : U32}
+theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str} {n : U32}
+    {en' : nbe.Engine}
     (hres : synthetic.resolve en.env en.context what = ok k)
-    (hkn : nbe.View.impl.known (engineView en) k what = ok (.Ok n)) :
+    (hkn : nbe.Engine.impl.known en k what = ok (.Ok n, en')) :
     k = some n ∧ ∃ d, rows n = some d := by
   sorry
 
 theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
     (hK : KnownOK en.env en.context en.known) :
-    ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
-      nbe.Engine.view en = ok vw →
+    ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
       (k = en.known.nat ∧ what = toStr "Nat" ∨
        k = en.known.nat_zero ∧ what = toStr "Nat.zero" ∨
        k = en.known.nat_succ ∧ what = toStr "Nat.succ" ∨
        k = en.known.bool_true ∧ what = toStr "Bool.true" ∨
        k = en.known.bool_false ∧ what = toStr "Bool.false") →
-      nbe.View.impl.known vw k what = ok (.Ok n) →
+      nbe.Engine.impl.known en k what = ok (.Ok n, en') →
       (engineWorld en).ReservedSafe k n := by
   sorry
 
 theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.context en.known) :
-    ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
-      nbe.Engine.view en = ok vw →
+    ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
       (k = en.known.string ∧ what = toStr "String" ∨
        k = en.known.string_of_list ∧ what = toStr "String.ofList" ∨
        k = en.known.char_ ∧ what = toStr "Char" ∨
@@ -393,7 +392,7 @@ theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.
        k = en.known.list ∧ what = toStr "List" ∨
        k = en.known.list_nil ∧ what = toStr "List.nil" ∨
        k = en.known.list_cons ∧ what = toStr "List.cons") →
-      nbe.View.impl.known vw k what = ok (.Ok n) →
+      nbe.Engine.impl.known en k what = ok (.Ok n, en') →
       (engineWorld en).Known k n := by
   sorry
 
