@@ -5,7 +5,7 @@ use super::super::metam::MetaArgs;
 use super::sharing::PointerMap;
 use lean_rt::typed::Erased;
 use lean_rt::view::{IoResult, StRef};
-use lean_rt::views::ProofOrDecidableResultView;
+use super::classify::{MarkClassification, MetaSession};
 
 type Map = PointerMap<lean::Expr>;
 pub(super) type MarkArgs<'a> = (Obj<lean::Expr>, Ref<'a, StRef<Map>>, Ref<'a>, Ref<'a>, Ref<'a, StRef<Any>>, Ref<'a>, Ref<'a, StRef<Any>>,
@@ -75,21 +75,19 @@ fn is_marked_subsingleton_app<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<bool> {
     Ok(super::is_lean_grind_const(name, b"nestedProof") || super::is_lean_grind_const(name, b"nestedDecidable"))
 }
 
-fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>, session: &mut MetaSession<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     if is_marked_subsingleton_app(rt, e)? { return Ok(io_ok(e.to_owned())); }
     if let Some(value) = sharing::pointer_find(ctx.map.get(rt), e) {
         return Ok(io_ok(value.to_owned()));
     }
-    let result = super::classify::grind_proof_in(rt, e, ctx.meta)?;
-    let Some(classified) = result.borrow().ok() else { return Ok(result.rethrow()); };
-    let nested = match classified.view() {
-        ProofOrDecidableResultView::No => None,
-        ProofOrDecidableResultView::Proof(p) => Some((p.type_(), true)),
-        ProofOrDecidableResultView::Decidable(p) => Some((p.p(), false)),
+    let nested = match super::classify::grind_proof_in_session(rt, e, ctx.meta, session)? {
+        MarkClassification::No => None,
+        MarkClassification::Proof(ty) => Some((ty, true)),
+        MarkClassification::Decidable(ty) => Some((ty, false)),
+        MarkClassification::Err(err) => return Ok(err),
     };
     if let Some((ty, proof)) = nested {
-        let preprocessed = visit_call!(rt, lean_rt::calls::mark_preprocess, ctx, ty.to_owned())?;
-        drop(result);
+        let preprocessed = visit_call!(rt, lean_rt::calls::mark_preprocess, ctx, ty)?;
         let Some(argument) = preprocessed.borrow().ok() else { return Ok(preprocessed); };
         let constant = if proof { fns(rt).mark.proof } else { fns(rt).mark.decidable };
         let f = rt.call_fn(constant, ())?;
@@ -97,27 +95,29 @@ fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResul
         cache(rt, ctx.map, e, value.clone())?;
         return Ok(io_ok(value));
     }
-    drop(result);
     let view = e.view(rt)?;
     let value = match view {
         ExprView::App(_) => {
             let (head, children) = spine(rt, e)?;
-            let mut values = Vec::with_capacity(children.len());
+            let mut values: smallvec::SmallVec<[Obj<lean::Expr>; 8]> = smallvec::SmallVec::with_capacity(children.len());
             let mut changed = false;
             for child in children {
-                let result = traverse(rt, child, ctx)?;
+                let result = traverse(rt, child, ctx, session)?;
                 let Some(value) = result.borrow().ok() else { return Ok(result); };
                 changed |= !child.same(value);
                 values.push(value.to_owned());
             }
             if changed {
-                let values: Vec<E> = values.iter().map(Obj::borrow).collect();
-                apply(rt, head.to_owned(), &values)?
+                let mut out = head.to_owned();
+                for v in values {
+                    out = mk_app(rt, out, v)?;
+                }
+                out
             } else { e.to_owned() }
         }
         ExprView::Proj(v) => {
             let child = v.struct_(rt)?;
-            let result = traverse(rt, child, ctx)?;
+            let result = traverse(rt, child, ctx, session)?;
             let Some(value) = result.borrow().ok() else { return Ok(result); };
             if value.same(child) { e.to_owned() } else {
                 let name = v.type_name(rt)?.to_owned();
@@ -127,7 +127,7 @@ fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResul
         }
         ExprView::Mdata(v) => {
             let child = v.expr(rt)?;
-            let result = traverse(rt, child, ctx)?;
+            let result = traverse(rt, child, ctx, session)?;
             let Some(value) = result.borrow().ok() else { return Ok(result); };
             if value.same(child) { e.to_owned() } else {
                 let data = v.data(rt)?.to_owned();
@@ -135,6 +135,7 @@ fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResul
             }
         }
         ExprView::ForallE(_) | ExprView::Lam(_) => {
+            session.exit(rt, &[])?;
             let result = if matches!(view, ExprView::ForallE(_)) {
                 visit_call!(rt, lean_rt::calls::mark_visit_forall, ctx, e.to_owned())?
             } else {
@@ -151,10 +152,14 @@ fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResul
 
 lean_rt::prim! {
     fn visit[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindMarkNestedSubsingletonsGrindMarkNestedSubsingleto => (e, map, methods, grind_ctx, grind_state, sym_ctx, sym_state, mctx, ms, cctx, cs, _w) -> Obj<IoResult<lean::Expr>> {
-        traverse(rt, e.borrow(), Context {
-            map, methods, grind_ctx, grind_state, sym_ctx, sym_state,
-            meta: MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs },
-        })
+        let meta = MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs };
+        let ctx = Context { map, methods, grind_ctx, grind_state, sym_ctx, sym_state, meta };
+        let mut session = MetaSession::new(meta);
+        let res = traverse(rt, e.borrow(), ctx, &mut session);
+        let exit_res = session.exit(rt, &[]);
+        let out = res?;
+        exit_res?;
+        Ok(out)
     }
 }
 

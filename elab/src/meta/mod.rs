@@ -1575,6 +1575,9 @@ pub struct ViewState {
     synth: Box<synth::State>,
     xcache: xcache::XCache,
     xcands: xcands::XCands,
+    /// Whether `synth`, `xcache` and `xcands` are a synthesis state, not the placeholder a view sharing another's
+    /// keeps (`Meta::switch_view`).
+    synthesis: bool,
 }
 
 /// What the view's reduction state depends on beyond its own caches' keys: the environment, its auxiliary
@@ -4317,7 +4320,7 @@ impl Meta {
         }
         let shared = matches!((self.view, view), (View::Declaration, View::Public) | (View::Public, View::Declaration));
         let stamp = self.view_stamp();
-        let state = match self.stashed_views[view as usize].take() {
+        let mut state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
             Some((_, mut state)) => {
                 self.reset_view_state(&mut state, shared);
@@ -4325,6 +4328,9 @@ impl Meta {
             }
             None => Box::new(self.fresh_view_state(shared)),
         };
+        if !shared && !state.synthesis {
+            self.take_shared_synthesis(view, stamp, &mut state);
+        }
         let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
         self.view = view;
@@ -4348,8 +4354,33 @@ impl Meta {
         };
         ViewState {
             caches: Default::default(), syntactic: Box::default(), closed_let_to_have: FxHashMap::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            config_stash: [const { None }; 8], synth: Default::default(), xcache, xcands,
+            config_stash: [const { None }; 8], synth: Default::default(), xcache, xcands, synthesis: !shared,
         }
+    }
+
+    /// Give `state`, the placeholder synthesis state `view` kept while it shared the other view's, the synthesis state
+    /// the declaration's and the public view share: kept with the other one's state when that one was left for the
+    /// exported view, else a new one, as for a stale state.
+    fn take_shared_synthesis(&mut self, view: View, stamp: ViewStamp, state: &mut ViewState) {
+        let other = match view {
+            View::Declaration => View::Public,
+            View::Public => View::Declaration,
+            View::Exported => unreachable!("the exported view shares no synthesis state"),
+        };
+        match self.stashed_views[other as usize].as_mut() {
+            Some((at, o)) if *at == stamp && o.synthesis => {
+                std::mem::swap(&mut o.synth, &mut state.synth);
+                std::mem::swap(&mut o.xcache, &mut state.xcache);
+                std::mem::swap(&mut o.xcands, &mut state.xcands);
+                o.synthesis = false;
+            }
+            _ => {
+                state.synth = Default::default();
+                state.xcache = self.xcache.environment();
+                state.xcands = self.xcands.environment(self.info.instances.len());
+            }
+        }
+        state.synthesis = true;
     }
 
     /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
@@ -4369,6 +4400,7 @@ impl Meta {
             state.xcache = self.xcache.environment();
             state.xcands = self.xcands.environment(self.info.instances.len());
         }
+        state.synthesis = !shared;
     }
 
     /// Put `state` in force, the caches' tick count and the synthesis depth going on: the state it replaced.
@@ -4383,6 +4415,7 @@ impl Meta {
         std::mem::swap(&mut state.config_stash, &mut self.config_stash);
         self.caches.ticks = state.caches.ticks;
         if instances {
+            debug_assert!(state.synthesis, "a placeholder synthesis state put in force");
             std::mem::swap(&mut state.synth, &mut self.synth);
             std::mem::swap(&mut state.xcache, &mut self.xcache);
             std::mem::swap(&mut state.xcands, &mut self.xcands);

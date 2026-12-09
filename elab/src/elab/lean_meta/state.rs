@@ -1636,7 +1636,30 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
 /// depth to go back to when it ends (`run_callback_left`).
 pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
     let m = run_continued(rt, env);
-    let r = hand_over(rt, m, roots)?;
+    let n0 = rt.host.sync.versions.len();
+    let r = write_back(rt, m, roots)?;
+    if rt.host.sync.versions.len() == n0 {
+        // When write_back added nothing and the engine is still at the top version's exact save point,
+        // the top version already captures this state — no need to clone its IdSets via `record_now`.
+        let reuse = {
+            let (el, sync) = rt.host.elab_and_sync();
+            sync.versions.last().and_then(|top| {
+                let same_obj = top.obj.as_ref().is_some_and(|o| o.borrow().addr() == r.borrow().addr());
+                let same_pt = top.point.as_ref().is_some_and(|p| el.m.at_point(p));
+                (same_obj && same_pt && top.depth == el.m.mctx_depth() as usize).then_some((top.seq, sync.depth))
+            })
+        };
+        if let Some((seq, prev_depth)) = reuse {
+            rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
+            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
+        }
+        let c = r.borrow().copy_ctor();
+        drop(r);
+        record_now(rt, c.borrow())?;
+        let (c, depth) = at_engine_depth(rt, c)?;
+        let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
+        return Ok((c, CallbackCheckpoint { depth, seq }));
+    }
     let (r, depth) = at_engine_depth(rt, r)?;
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
@@ -2477,6 +2500,29 @@ pub(super) fn with_counters(m: Obj<lean::MetavarContext>, exprs: usize, levels: 
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let t = rt.profile.is_some().then(crate::instr::count);
+    // Fast path: when the engine made no metavariable/level/assignment/depth changes since the synchronized
+    // version `m`, and `roots` cannot introduce an undeclared metavariable, `write_back_go` is a no-op.
+    {
+        let llog = rt.host.hs.named_levels.log.len();
+        let (el, sync) = rt.host.elab_and_sync();
+        let nm = el.m.num_mvars();
+        let nlm = el.m.num_lmvars();
+        if nm <= sync.expr_indices.reserved
+            && nlm <= sync.level_indices.reserved
+            && let Some(last) = sync.versions.last()
+            && last.addr() == m.borrow().addr()
+            && last.mvars == nm
+            && last.depth == el.m.mctx_depth() as usize
+            && last.llog == llog
+            && last.point.as_ref().is_some_and(|p| el.m.at_point(p))
+            && (roots.is_empty()
+                || roots.iter().all(|&e| !el.m.st_ref().ex.has_any_mvar(e))
+                || (last.declared.len() == nm && last.lmvars.len() == nlm))
+        {
+            if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
+            return Ok(m);
+        }
+    }
     // The native metavariables the step made take their indices after those of the context it ran in and of the last
     // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
     let (exprs, levels) = { let m = &rt.elab().m; (m.num_mvars(), m.num_lmvars()) };

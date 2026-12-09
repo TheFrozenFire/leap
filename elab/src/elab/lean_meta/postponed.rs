@@ -13,6 +13,9 @@ use std::rc::Rc;
 
 
 pub(super) fn extend_roots(m: &mut impl Core, roots: &mut Cow<'_, [Expr]>) {
+    if m.postponed_levels().is_empty() {
+        return;
+    }
     for entry in m.postponed_levels().to_vec() {
         entry.extend_roots(m, roots);
     }

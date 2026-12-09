@@ -111,7 +111,7 @@ pub struct Reducibility {
     #[serde(skip)]
     overrides: SharedMap<Name, Red>,
     #[serde(skip, default = "red_memo")]
-    memo: [std::cell::Cell<Option<(Name, Red)>>; 64],
+    memo: std::cell::OnceCell<Box<[std::cell::Cell<Option<(Name, Red)>>; 1024]>>,
     /// Equal versions are the same statuses: every change, and every copy read back, takes a version never used
     /// before, and a clone keeps it. What was computed from the statuses holds while the version is unchanged.
     #[serde(skip, default = "red_version")]
@@ -123,8 +123,8 @@ fn red_version() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
-    std::array::from_fn(|_| std::cell::Cell::new(None))
+fn red_memo() -> std::cell::OnceCell<Box<[std::cell::Cell<Option<(Name, Red)>>; 1024]>> {
+    std::cell::OnceCell::new()
 }
 
 impl Default for Reducibility {
@@ -163,7 +163,7 @@ impl Reducibility {
             });
             if active && self.overrides.get(&name) != Some(&status) {
                 self.overrides.insert(name, status);
-                for slot in &self.memo { slot.set(None); }
+                self.memo.take();
                 self.changed();
             }
             return;
@@ -226,7 +226,7 @@ impl Reducibility {
             return false;
         }
         self.overrides = overrides;
-        for slot in &self.memo { slot.set(None); }
+        self.memo.take();
         self.changed();
         true
     }
@@ -234,9 +234,11 @@ impl Reducibility {
     /// The version of these statuses (see the field).
     pub fn version(&self) -> u64 { self.version }
     fn changed(&mut self) { self.version = red_version(); }
-    fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 26) as usize }
+    #[inline(always)]
+    fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 22) as usize }
     fn lookup(&self, n: Name) -> Red {
-        let memo = &self.memo[Self::slot(n)];
+        let table = self.memo.get_or_init(|| vec![std::cell::Cell::new(None); 1024].into_boxed_slice().try_into().unwrap());
+        let memo = &table[Self::slot(n)];
         if let Some((key, value)) = memo.get() && key == n { return value; }
         let value = self.overrides.get(&n).or_else(|| self.get(&n)).copied().unwrap_or(Red::Semireducible);
         memo.set(Some((n, value)));
@@ -247,14 +249,14 @@ impl Reducibility {
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
-        self.memo[Self::slot(n)].set(None);
+        if let Some(m) = self.memo.get() { m[Self::slot(n)].set(None); }
         let old = self.get(&n).copied();
         self.entries.insert(n, Some(value));
         if old != Some(value) { self.changed(); }
         old
     }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
-        self.memo[Self::slot(*n)].set(None);
+        if let Some(m) = self.memo.get() { m[Self::slot(*n)].set(None); }
         let old = self.get(n).copied();
         if self.imported.contains_key(n) { self.entries.insert(*n, None); }
         else { self.entries.remove(n); }
@@ -268,7 +270,7 @@ impl Reducibility {
         self.extra.clear();
         self.scope = Default::default();
         self.overrides.clear();
-        for slot in &self.memo { slot.set(None); }
+        self.memo.take();
         self.changed();
     }
     fn import_source(&mut self, index: &RedIndex, source: u32) {
@@ -276,12 +278,12 @@ impl Reducibility {
         let word = source as usize / 64;
         if self.sources.len() <= word { self.sources.resize(word + 1, 0); }
         self.sources[word] |= 1 << (source % 64);
-        for slot in &self.memo { slot.set(None); }
+        self.memo.take();
         self.changed();
     }
     fn set_imported(&mut self, index: RedIndex) {
         self.imported = index;
-        for slot in &self.memo { slot.set(None); }
+        self.memo.take();
         self.changed();
     }
 }

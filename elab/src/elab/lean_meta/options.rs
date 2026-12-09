@@ -391,12 +391,29 @@ pub(super) fn with_native<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: Obj<lean::
 
 pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: Obj<lean::Options>, opts: Obj<lean::Options>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
     let outer = *rt.elab().m.opts();
-    if base.borrow().addr() != opts.borrow().addr() {
-        let result = lean_rt::calls::changed_native_options(rt, base, opts.clone(), Erased)?;
-        let changes = super::io_value(rt, result, "native option changes")?;
-        let native = rt.elab().m.opts_mut();
-        for pair in changes.borrow().iter() {
-            native.set(pair.fst().as_str(), pair.snd().as_str());
+    let (ba, oa) = (base.borrow().addr(), opts.borrow().addr());
+    if ba != oa {
+        let cached = rt.host.option_diff_cache.as_ref()
+            .filter(|(cb, co, _)| cb.borrow().addr() == ba && co.borrow().addr() == oa)
+            .map(|(_, _, pairs)| pairs.clone());
+        if let Some(pairs) = cached {
+            let native = rt.elab().m.opts_mut();
+            for (k, v) in pairs.iter() {
+                native.set(k.as_str(), v.as_str());
+            }
+        } else {
+            let result = lean_rt::calls::changed_native_options(rt, base.clone(), opts.clone(), Erased)?;
+            let changes = super::io_value(rt, result, "native option changes")?;
+            let mut pairs = Vec::with_capacity(changes.borrow().len());
+            {
+                let native = rt.elab().m.opts_mut();
+                for pair in changes.borrow().iter() {
+                    let (k, v) = (pair.fst().as_str(), pair.snd().as_str());
+                    native.set(k, v);
+                    pairs.push((k.to_owned(), v.to_owned()));
+                }
+            }
+            rt.host.option_diff_cache = Some((base, opts.clone(), std::rc::Rc::from(pairs)));
         }
     }
     let result = with_inherited(rt, opts, f);

@@ -356,6 +356,13 @@ pub struct SimpCtx {
     pub split_disch: Option<(Vec<u32>, bool)>,
     /// Whether simplifying a goal's target to `True` or a hypothesis to `False` closes the goal (`mayCloseGoal`).
     pub may_close_goal: bool,
+    /// Custom `Simp.Methods` (`pre`, `post`, `dpre`, `dpost`) when Lean code calls `Simp.mainCore` with methods other than `mkMethods`.
+    pub lean_pre: super::lean_meta::LeanMethod,
+    pub lean_post: super::lean_meta::LeanMethod,
+    pub lean_dpre: super::lean_meta::LeanMethod,
+    pub lean_dpost: super::lean_meta::LeanMethod,
+    /// Whether `Simp.Methods.discharge?` is proven to always return `none`.
+    pub lean_disch_none: bool,
     /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
     pub lean_disch: Option<super::lean_meta::LeanDisch>,
     /// `Simp.Methods.wellBehavedDischarge` of the Lean code's methods that calls `Simp.main` (`lean_meta`): whether its
@@ -496,6 +503,11 @@ impl SimpCtx {
             disch: None,
             split_disch: None,
             may_close_goal: true,
+            lean_pre: super::lean_meta::LeanMethod::Default,
+            lean_post: super::lean_meta::LeanMethod::Default,
+            lean_dpre: super::lean_meta::LeanMethod::Default,
+            lean_dpost: super::lean_meta::LeanMethod::Default,
+            lean_disch_none: false,
             lean_disch: None,
             lean_well_behaved_discharge: true,
             lean_env: None,
@@ -930,6 +942,12 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn simp_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        match ctx.lean_pre.clone() {
+            super::lean_meta::LeanMethod::Default => {}
+            super::lean_meta::LeanMethod::NoOp => return Ok(Step::Continue(None)),
+            super::lean_meta::LeanMethod::DoneSame => return Ok(Step::Done(SRes::same(e))),
+            super::lean_meta::LeanMethod::Custom(f) => return self.lean_meta_method(&f, ctx, e, false),
+        }
         if ctx.norm_cast.is_some() {
             return Ok(Step::Continue(None));
         }
@@ -1149,6 +1167,12 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn simp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        match ctx.lean_post.clone() {
+            super::lean_meta::LeanMethod::Default => {}
+            super::lean_meta::LeanMethod::NoOp => return Ok(Step::Continue(None)),
+            super::lean_meta::LeanMethod::DoneSame => return Ok(Step::Done(SRes::same(e))),
+            super::lean_meta::LeanMethod::Custom(f) => return self.lean_meta_method(&f, ctx, e, false),
+        }
         if let Some(step) = ctx.norm_cast {
             return self.norm_cast_post(ctx, step, e);
         }
@@ -3525,6 +3549,9 @@ impl<C: Core> Elab<C> {
     /// The run's discharger (`Simp.Methods.discharge?`) on the hypothesis `ty`: a proof, in the run's state (its
     /// caches and discharge depth as they are).
     pub(crate) fn discharge_proof(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        if ctx.lean_disch_none {
+            return Ok(None);
+        }
         if let Some(h) = ctx.lean_disch.clone() {
             return self.lean_meta_discharge(&h, ctx, ty);
         }
@@ -3942,16 +3969,28 @@ impl<C: Core> Elab<C> {
         if depth > 512 || !self.m.tick() {
             return err("dsimp: maximum recursion depth");
         }
-        // pre (`dpreDefault`): `rfl` lemmas marked `↓`, then the pre `dsimproc`s.
-        if let Some(r) = self.rewrite(ctx, e, false, true)? {
-            return self.dsimp_go(ctx, r.expr, depth + 1, cache);
-        }
-        let found = self.simproc_candidates(ctx, e, false)?;
-        let e = match self.lean_dsimproc(ctx, e, false, found)? {
-            Some(Step::Done(r)) => return Ok(r.expr),
-            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
-            Some(Step::Continue(Some(r))) => r.expr,
-            Some(Step::Continue(None)) | None => e,
+        // pre (`dpreDefault` or custom `Simp.Methods.dpre`).
+        let e = match ctx.lean_dpre.clone() {
+            super::lean_meta::LeanMethod::Default => {
+                if let Some(r) = self.rewrite(ctx, e, false, true)? {
+                    return self.dsimp_go(ctx, r.expr, depth + 1, cache);
+                }
+                let found = self.simproc_candidates(ctx, e, false)?;
+                match self.lean_dsimproc(ctx, e, false, found)? {
+                    Some(Step::Done(r)) => return Ok(r.expr),
+                    Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+                    Some(Step::Continue(Some(r))) => r.expr,
+                    Some(Step::Continue(None)) | None => e,
+                }
+            }
+            super::lean_meta::LeanMethod::NoOp => e,
+            super::lean_meta::LeanMethod::DoneSame => return Ok(e),
+            super::lean_meta::LeanMethod::Custom(f) => match self.lean_meta_method(&f, ctx, e, true)? {
+                Step::Done(r) => return Ok(r.expr),
+                Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+                Step::Continue(Some(r)) => r.expr,
+                Step::Continue(None) => e,
+            },
         };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         // `doNotVisit` still runs the post procedures on the whole literal.
@@ -4068,6 +4107,12 @@ impl<C: Core> Elab<C> {
     /// `dpostDefault`: reflexive rewrites and post dsimprocs, the native one that applies recorded as used as
     /// `simp`'s are (`native_simproc`).
     fn dsimp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        match ctx.lean_dpost.clone() {
+            super::lean_meta::LeanMethod::Default => {}
+            super::lean_meta::LeanMethod::NoOp => return Ok(Step::Continue(None)),
+            super::lean_meta::LeanMethod::DoneSame => return Ok(Step::Done(SRes::same(e))),
+            super::lean_meta::LeanMethod::Custom(f) => return self.lean_meta_method(&f, ctx, e, true),
+        }
         if let Some(r) = self.rewrite(ctx, e, true, true)? {
             return Ok(Step::Visit(r));
         }
