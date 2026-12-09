@@ -2291,7 +2291,7 @@ theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
 /-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
 those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.load_spec`). -/
 theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U64 × U64}
-    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool)
+    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool) (w64 : System.Platform.numBits = 64)
     (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : flat.Image.load backing src = .ok (.Ok img)) :
     ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOfWith boot src fp) ⟨bytes.toArray⟩ = .ok d := by

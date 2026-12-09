@@ -1,4 +1,5 @@
 import Layered.Stateful.Query
+import Layered.Check.QuotientDeclareSound
 
 /-!
 # Milestone 3 declaration building blocks (`declaration.rs`, `quotient.rs`, `parse.rs`)
@@ -393,7 +394,8 @@ theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : Rep
 /-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
 `.ind`): chains `check_closed`, `primitive_name`, `prerequisite`, `quotient_check_primitive_sim`,
 `check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
-`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. -/
+`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. Proof route:
+`Check.quotient_declare_sound` (`Check/QuotientDeclareSound`) and `HostBridge.constCheckEv_of_derives`. -/
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
