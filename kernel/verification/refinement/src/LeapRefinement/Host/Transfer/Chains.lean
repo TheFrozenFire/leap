@@ -99,37 +99,32 @@ theorem with_saved_decls_body_sim (harc : ArcGetMutIsModel)
 
 /-- Chain 3/11: `inductive.generate_nested` (`inductive.rs:3664`). -/
 theorem generate_nested_body_sim (harc : ArcGetMutIsModel)
-    {inp inp' : parse.Input}
+    {inp inp' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice Std.U32} {records : inductive.BlockRecords}
     {res : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.Usize × Std.U32 ×
       (alloc.vec.Vec Std.U32)) (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.generate_nested inp inds ctors recnames records))
-    (hrun : body.implementation.core q = ok ((res, inp'), rest))
+    (body : BodyImplementation (inductive.generate_nested inp checks inds ctors recnames records))
+    (hrun : body.implementation.core q = ok ((res, inp', checks'), rest))
     (hq : CursorContractsOK q) :
-    ∃ inp₀, inductive.generate_nested inp inds ctors recnames records = ok (res, inp₀) ∧
+    ∃ inp₀ checks₀,
+      inductive.generate_nested inp checks inds ctors recnames records = ok (res, inp₀, checks₀) ∧
       InputLogicalEq inp' inp₀ := by
   sorry
 
-/-- Chain 4/11 (`[c34cd01426]`): `inductive.check_block_with_store` (`inductive.rs:774`, verified
-preview signature:
-`(input : parse.Input) (checks : nbe.Store) (inds : Vec inductive.Ind) (ctors : Vec inductive.Ctor) (header : inductive.BlockHeader) (recursors : inductive.BlockRecords) → Result ((Result Unit Error) × parse.Input × nbe.Store)`). -/
+/-- Chain 4/11: `inductive.check_block_with_store` (`inductive.rs:774`). -/
 theorem check_block_with_store_body_sim (harc : ArcGetMutIsModel)
-    (checkBlockWithStore : parse.Input → nbe.Store → alloc.vec.Vec inductive.Ind →
-      alloc.vec.Vec inductive.Ctor → inductive.BlockHeader → inductive.BlockRecords →
-      Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-        parse.Input × nbe.Store))
     {inp inp' : parse.Input} {checks checks' : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {recursors : inductive.BlockRecords}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (checkBlockWithStore inp checks inds ctors header recursors))
+    (body : BodyImplementation (inductive.check_block_with_store inp checks inds ctors header recursors))
     (hrun : body.implementation.core q = ok ((res, inp', checks'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀ checks₀,
-      checkBlockWithStore inp checks inds ctors header recursors = ok (res, inp₀, checks₀) ∧
+      inductive.check_block_with_store inp checks inds ctors header recursors = ok (res, inp₀, checks₀) ∧
       InputLogicalEq inp' inp₀ := by
   sorry
 
@@ -326,6 +321,48 @@ theorem release_checking_memory_body_frame
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed := by
   sorry
 
+/-! ### 2b. Page-cache body-level statements over generic `OnceLock`/`Mutex`/`unlock`/`decodedBytes` (`host-interface.md:232-248`) -/
+
+/-- `storage.page_cache.take_slot` (`storage/page_cache.rs`) body-level frame: under the
+`OnceLock::get_mut` borrow-end write-back and `OnceLock::take` contracts, `sub1 = sub` and the
+outer super-block cell remains unchanged (`host-interface.md:247`). -/
+theorem take_slot_body_preserves_super
+    {T : Type _}
+    {cache cache' : Slice (std.sync.once_lock.OnceLock (Slice (std.sync.once_lock.OnceLock (Slice T))))}
+    {page : Std.Usize} {taken : Option (Slice T)}
+    {q rest : Cursor signature}
+    (body : BodyImplementation (storage.page_cache.take_slot cache page))
+    (hrun : body.implementation.core q = ok ((taken, cache'), rest))
+    (hq : CursorContractsOK q) :
+    cache'.val.length = cache.val.length := by
+  sorry
+
+/-- `storage.page_cache.Pages.get` (`storage/page_cache.rs:52`) body-level transfer: under the
+generic `OnceLock`/`Mutex`/`unlock`/`decodedBytes` host rows and the cache invariant that every
+initialized slot and parked page holds the decoding of its page, a returning `Pages.get` body
+agrees with `PageRecord.decode` on the backing image (`host-interface.md:248`). -/
+theorem pages_get_body_transfer
+    {T : Type _} (inst : storage.PageRecord T)
+    {p : storage.page_cache.Pages T} {i : Std.Usize} {v : T}
+    {q rest : Cursor signature}
+    (body : BodyImplementation (storage.page_cache.Pages.get inst p i))
+    (hrun : body.implementation.core q = ok (v, rest))
+    (hq : CursorContractsOK q) :
+    inst.decode p.cache.image i = ok v := by
+  sorry
+
+/-- `storage.page_cache.Cache.trim` (`storage/page_cache.rs`) body-level frame: preserves the
+backing image, record length, page count, and super-block slice length (`host-interface.md:248`). -/
+theorem cache_trim_body_frame
+    {T : Type _} {c c' : storage.page_cache.Cache T} {limit : Std.Usize}
+    {q rest : Cursor signature}
+    (body : BodyImplementation (storage.page_cache.Cache.trim c limit))
+    (hrun : body.implementation.core q = ok (c', rest))
+    (hq : CursorContractsOK q) :
+    c'.image = c.image ∧ c'.len = c.len ∧ c'.num_pages = c.num_pages ∧
+    c'.cache.val.length = c.cache.val.length := by
+  sorry
+
 /-! ### 3. Capacity rows after `kernel-proof-fixes-1` (`host-interface.md:229-230`, `frame.md` §3) -/
 
 /-- Branch-confluent capacity transfer for `storage.Base.append` (`storage.rs:192`, already wired
@@ -404,7 +441,7 @@ returns `StoreAction.{Keep, Clear, Release}`.) -/
 theorem check_one_budget_capacity_body_sim
     {t t₁ t₂ : term.Terms} {ev : env.Environment}
     {store store₁ store₂ : nbe.Store} {job : parse.Job}
-    {base : Std.Usize × Std.Usize} {budget budget₁ budget₂ : parse.CheckingBudget}
+    {base : term.TermsCheckpoint} {budget budget₁ budget₂ : parse.CheckingBudget}
     {verdict₁ verdict₂ : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q₁ rest₁ q₂ rest₂ : Cursor signature}
     (body : BodyImplementation (parse.check_one t ev store job base budget))
