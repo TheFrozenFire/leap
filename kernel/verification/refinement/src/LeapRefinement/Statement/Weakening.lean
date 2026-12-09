@@ -282,6 +282,36 @@ theorem canonicalProjTerm_typing_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     exact Defeq.defeqDF hindEq hmaj.right
   exact ⟨hps_r, hmaj_r⟩
 
+/-- A `.param` level tree denotes the parameter at its position. -/
+theorem ulevelDenotes_param_inv {ps : List Name} {n : Name} {u : Level ps.length}
+    (h : ULevel.Denotes ps (.param n) u) : ∃ i : Fin ps.length, ps[i] = n ∧ u = .param i := by
+  generalize hl : ULevel.param n = l at h
+  cases h with
+  | param i =>
+    simp only [ULevel.param.injEq] at hl
+    exact ⟨i, hl.symm, rfl⟩
+  | _ => cases hl
+
+/-- A level tree denotes at most one level over duplicate-free parameters. -/
+theorem ulevelDenotes_det {ps : List Name} (hnd : ps.Nodup) {l : ULevel} {u₁ u₂ : Level ps.length}
+    (h₁ : ULevel.Denotes ps l u₁) (h₂ : ULevel.Denotes ps l u₂) : u₁ = u₂ := by
+  induction h₁ generalizing u₂ with
+  | zero => cases h₂; rfl
+  | succ _ ih => cases h₂ with | succ h => rw [ih h]
+  | max _ _ iha ihb => cases h₂ with | max ha hb => rw [iha ha, ihb hb]
+  | imax _ _ iha ihb => cases h₂ with | imax ha hb => rw [iha ha, ihb hb]
+  | param i =>
+    obtain ⟨j, hj, rfl⟩ := ulevelDenotes_param_inv h₂
+    have : j = i := Fin.ext ((List.Nodup.getElem_inj_iff hnd).mp hj)
+    rw [this]
+
+theorem ulevelDenotes_list_det {ps : List Name} (hnd : ps.Nodup) :
+    ∀ {us : List ULevel} {ls₁ ls₂ : List (Level ps.length)},
+      List.Forall₂ (ULevel.Denotes ps) us ls₁ → List.Forall₂ (ULevel.Denotes ps) us ls₂ → ls₁ = ls₂
+  | _, _, _, .nil, .nil => rfl
+  | _, _, _, .cons h₁ t₁, .cons h₂ t₂ => by
+    rw [ulevelDenotes_det hnd h₁ h₂, ulevelDenotes_list_det hnd t₁ t₂]
+
 /-- Generalized reading coherence for `Statement.Reads` across equivalent local telescopes and
 equivalent substitutions (parallels `ModuleTheory.exprDenotes_unique_defeq_gen` directly on `Term`).
 Proof idea: induction on `h1` generalizing `Γ, Ξ₂, sub₁, sub₂, e₂, T`; invert `h2`:
@@ -308,7 +338,159 @@ theorem Reads.coherent_gen {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Na
     (h2 : Reads E ρ ps Ξ₂ t e₂)
     (hty : E[Γ] ⊢ e₁.subst sub₁ : T) :
     E[Γ] ⊢ e₁.subst sub₁ ≡ e₂.subst sub₂ : T := by
-  sorry
+  induction h1 with
+  | bound hlt =>
+    cases h2 with
+    | bound _ =>
+      rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
+      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · exact Defeq.retype hE hΓ hdv hty
+  | sort hu =>
+    cases h2 with
+    | sort hu' =>
+      rw [ulevelDenotes_det hnd hu hu'] at hty ⊢
+      exact hty
+  | const hls hh =>
+    cases h2 with
+    | const hls' hh' =>
+      rw [ulevelDenotes_list_det hnd hls hls'] at hh
+      rw [hh] at hh'; cases hh'
+      simpa [Expr.wkClosed_subst] using hty
+  | natLit hh =>
+    cases h2 with
+    | natLit hh' =>
+      rw [hh] at hh'; cases hh'
+      simpa [Expr.wkClosed_subst] using hty
+  | strLit hh =>
+    cases h2 with
+    | strLit hh' =>
+      rw [hh] at hh'; cases hh'
+      simpa [Expr.wkClosed_subst] using hty
+  | app _ _ ihf iha =>
+    cases h2 with
+    | app hf2 ha2 =>
+      obtain ⟨D, B, hfTy, haTy, _⟩ := Defeq.app_inv hty
+      have hfEq := ihf hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hf2 hfTy
+      have haEq := iha hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ha2 haTy
+      exact Defeq.retype hE hΓ (app_typed_congr hfEq haEq) hty
+  | @lam _ _ Ξ₁' _ _ t₁ b₁ _ _ iht ihb =>
+    cases h2 with
+    | @lam _ _ _ _ _ t₂ b₂ ht2 hb2 =>
+      obtain ⟨B₀, hbTy, hEq⟩ := Defeq.lam_inv hty hΓ
+      have ⟨_, hPiTy⟩ := hEq.right
+      have ⟨⟨uD, htSort⟩, ⟨uB, hBSort⟩⟩ := Defeq.forallE_inv hPiTy
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have ht₁Let : E[Γ] ⊢ t₁.subst sub₁ ≡ t₁.subst Ξ₁'.letSubst : .sort uD :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₁ htSort
+      have ht₂Let : E[Γ] ⊢ t₂.subst sub₂ ≡ t₂.subst Ξ₂.letSubst : .sort uD :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₂ htEq.right
+      have hΓ' : E[Γ.snoc (t₁.subst sub₁)] ⊢ ok := hΓ.snoc ⟨uD, htSort⟩
+      have hctx₁' : CtxEquiv E (Ξ₁'.snocVar t₁).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₁ (.ofDefEq ((ctxEquiv_transport_all hctx₁).2.1 ht₁Let.symm))
+      have hctx₂' : CtxEquiv E (Ξ₂.snocVar t₂).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₂ (.ofDefEq ((ctxEquiv_transport_all hctx₂).2.1 (ht₂Let.symm.trans htEq.symm)))
+      have hbEq := ihb hΓ' hctx₁' hctx₂' (substEquiv_lift hsub₁) (substEquiv_lift hsub₂)
+        (substEquiv_lift hsub₁₂) hb2 hbTy
+      have hlamEq : E[Γ] ⊢ (Expr.lam t₁ b₁).subst sub₁ ≡ (Expr.lam t₂ b₂).subst sub₂ :
+          .forallE (t₁.subst sub₁) B₀ :=
+        Defeq.lamDF htEq hBSort (Defeq.snocConv htEq hBSort) hbEq (Defeq.snocConv htEq hbEq)
+      exact hEq.symm.conv hlamEq
+  | @pi _ _ Ξ₁' _ _ t₁ b₁ _ _ iht ihb =>
+    cases h2 with
+    | @pi _ _ _ _ _ t₂ b₂ ht2 hb2 =>
+      have ⟨⟨uD, htSort⟩, ⟨uB, hbSort⟩⟩ := Defeq.forallE_inv hty
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have ht₁Let : E[Γ] ⊢ t₁.subst sub₁ ≡ t₁.subst Ξ₁'.letSubst : .sort uD :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₁ htSort
+      have ht₂Let : E[Γ] ⊢ t₂.subst sub₂ ≡ t₂.subst Ξ₂.letSubst : .sort uD :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₂ htEq.right
+      have hΓ' : E[Γ.snoc (t₁.subst sub₁)] ⊢ ok := hΓ.snoc ⟨uD, htSort⟩
+      have hctx₁' : CtxEquiv E (Ξ₁'.snocVar t₁).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₁ (.ofDefEq ((ctxEquiv_transport_all hctx₁).2.1 ht₁Let.symm))
+      have hctx₂' : CtxEquiv E (Ξ₂.snocVar t₂).toCtx (Γ.snoc (t₁.subst sub₁)) :=
+        .snoc hctx₂ (.ofDefEq ((ctxEquiv_transport_all hctx₂).2.1 (ht₂Let.symm.trans htEq.symm)))
+      have hbEq := ihb hΓ' hctx₁' hctx₂' (substEquiv_lift hsub₁) (substEquiv_lift hsub₂)
+        (substEquiv_lift hsub₁₂) hb2 hbSort
+      have hpiEq : E[Γ] ⊢ (Expr.forallE t₁ b₁).subst sub₁ ≡ (Expr.forallE t₂ b₂).subst sub₂ :
+          .sort (uD.imax uB) :=
+        Defeq.forallEDF htEq hbEq (Defeq.snocConv htEq hbEq)
+      exact Defeq.retype hE hΓ hpiEq hty
+  | @letE _ _ Ξ₁' _ _ _ t₁ v₁ b₁ _ _ _ iht ihv ihb =>
+    cases h2 with
+    | @letE _ _ _ _ _ _ t₂ v₂ b₂ ht2 hv2 hb2 =>
+      obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, hTEq⟩ := Defeq.letE_inv hty hΓ
+      have htEq := iht hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ ht2 htSort
+      have hvEq := ihv hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hv2 hvTy
+      have hv₁Let : E[Γ] ⊢ v₁.subst sub₁ ≡ v₁.subst Ξ₁'.letSubst : t₁.subst sub₁ :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₁ hvTy
+      have hv₂Let : E[Γ] ⊢ v₂.subst sub₂ ≡ v₂.subst Ξ₂.letSubst : t₁.subst sub₁ :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ hsub₂ hvEq.right
+      have hbSub₁ : E[Γ] ⊢ b₁.subst (sub₁.extend (v₁.subst sub₁)) : r := by
+        simpa [subst_lift_inst] using hbInst
+      have hbEq := ihb hΓ hctx₁ hctx₂
+        (substEquiv_extend hsub₁ hv₁Let) (substEquiv_extend hsub₂ hv₂Let)
+        (substEquiv_extend hsub₁₂ hvEq) hb2 hbSub₁
+      have ⟨ur, hrSort⟩ := hbEq.regular
+      have hz1 : E[Γ] ⊢ (Expr.letE t₁ v₁ b₁).subst sub₁ ≡ (b₁.subst sub₁.lift).inst (v₁.subst sub₁) : r :=
+        Defeq.zeta htSort hvTy hrSort hbInst
+      have hbInst2 : E[Γ] ⊢ (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r := by
+        simpa [subst_lift_inst] using hbEq.right
+      have hz2 : E[Γ] ⊢ (Expr.letE t₂ v₂ b₂).subst sub₂ ≡ (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r :=
+        Defeq.zeta htEq.right (Defeq.defeqDF htEq hvEq.right) hrSort hbInst2
+      have hbInstEq : E[Γ] ⊢ (b₁.subst sub₁.lift).inst (v₁.subst sub₁) ≡
+          (b₂.subst sub₂.lift).inst (v₂.subst sub₂) : r := by
+        simpa [subst_lift_inst] using hbEq
+      exact hTEq.symm.conv ((hz1.trans hbInstEq).trans hz2.symm)
+  | @proj _ _ ι₁ η₁ _ _ _ _ s₁ sSort₁ c₁ hi₁ ls₁ v₁ ps₁ d₁ hlt₁ hco₁ hdec₁ hc₁ _ _ hgp₁ ihs =>
+    cases h2 with
+    | @proj _ _ ι₂ η₂ _ _ _ _ s₂ sSort₂ c₂ hi₂ ls₂ v₂ ps₂ d₂ hlt₂ hco₂ hdec₂ hc₂ hs₂Den hs₂Let hgp₂ =>
+      rw [hco₁] at hco₂; cases hco₂
+      rw [hdec₁] at hdec₂; cases hdec₂
+      have hcEq : c₂ = c₁ := hc₁ c₂
+      subst hcEq
+      have hhiEq : hi₁ = hi₂ := Subsingleton.elim hi₁ hi₂
+      subst hhiEq
+      rw [Metalean.Checker.Value.canonicalProjTerm_subst] at hty ⊢
+      rw [Metalean.Checker.Value.canonicalProjTerm_subst]
+      obtain ⟨hps₁_sub, hs₁_sub⟩ := canonicalProjTerm_typing_inv hE hty
+      have hsEq := ihs hΓ hctx₁ hctx₂ hsub₁ hsub₂ hsub₁₂ hs₂Den hs₁_sub
+      have hs₂Let_Γ : E[Γ] ⊢ s₂.subst Ξ₂.letSubst :
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst Ξ₂.letSubst) hi₁.elim :=
+        (ctxEquiv_transport_all hctx₂).1 hs₂Let
+      have ⟨_, hind₂Sort⟩ := hs₂Let_Γ.regular
+      obtain ⟨ps₂_0, _, hps₂_0, _, _⟩ := Defeq.ind_inv hind₂Sort
+      have hps₂_let : ∀ p, E[Γ] ⊢ (ps₂ p).subst Ξ₂.letSubst :
+          (E.get η₁).block.paramType ls₂ (fun q => (ps₂ q).subst Ξ₂.letSubst) p := fun p =>
+        ((hE.inductiveWF η₁).paramType_congr p hps₂_0).conv (hps₂_0 p).right
+      have hps₂_eq : ∀ p, E[Γ] ⊢ (ps₂ p).subst Ξ₂.letSubst ≡ (ps₂ p).subst sub₂ :
+          (E.get η₁).block.paramType ls₂ (fun q => (ps₂ q).subst Ξ₂.letSubst) p := fun p =>
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ (substEquiv_symm hsub₂) (hps₂_let p)
+      have hind₂Eq : E[Γ] ⊢ .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst Ξ₂.letSubst) hi₁.elim ≡
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst sub₂) hi₁.elim :
+          .sort (E.get η₁).block.level{ls₂} :=
+        Defeq.indDF hps₂_eq (fun i => hi₁.elim i)
+      have hs₂_sub : E[Γ] ⊢ s₂.subst sub₂ :
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst sub₂) hi₁.elim :=
+        Defeq.defeqDF hind₂Eq
+          (Metalean.Checker.Value.Defeq.subst_congr_or_eq hE hΓ (substEquiv_symm hsub₂) hs₂Let_Γ).right
+      have hindTEq : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst sub₁) hi₁.elim ≡
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst sub₂) hi₁.elim typ :=
+        Defeq.uniqTy hE hΓ hsEq.right hs₂_sub
+      obtain ⟨_, hindDefEq⟩ := hindTEq.sort_uniq hE hΓ
+      have hindSort₁ : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst sub₁) hi₁.elim :
+          .sort (E.get η₁).block.level{ls₁} :=
+        Defeq.indDF hps₁_sub (fun i => hi₁.elim i)
+      have hindDefEq' := Defeq.retype hE hΓ hindDefEq hindSort₁
+      obtain ⟨hlsEq, hpsRawEq, _⟩ := Defeq.ind_inj hE hΓ hindDefEq'
+      subst hlsEq
+      have hvEq : v₁ = v₂ := hgp₁.1.level_unique hE hgp₂.1
+      subst hvEq
+      have hpsCongr : ∀ p, E[Γ] ⊢ (ps₁ p).subst sub₁ ≡ (ps₂ p).subst sub₂ :
+          (E.get η₁).block.paramType ls₁ (fun q => (ps₁ q).subst sub₁) p := fun p => by
+        obtain ⟨_, hpEq⟩ := hpsRawEq p
+        exact Defeq.retype hE hΓ hpEq (hps₁_sub p)
+      have hcongr := hgp₁.1.congr hE hpsCongr hsEq
+      exact Defeq.retype hE hΓ hcongr hty
 
 /-- Reading coherence for `Statement.Reads`: any two readings of `t` under the same well-formed
 context are definitionally equal at any type of the first reading.
@@ -321,7 +503,9 @@ theorem Reads.coherent {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name}
     (h1 : Reads E ρ ps Ξ t e₁) (h2 : Reads E ρ ps Ξ t e₂)
     (hty : E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) :
     E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T := by
-  sorry
+  have ctx := ctxEquiv_refl hΓ
+  exact Reads.coherent_gen hE hnd hΓ ctx ctx (fun _ => .inl rfl) (fun _ => .inl rfl)
+    (fun _ => .inl rfl) h1 h2 hty
 
 /-! ### Weakening of `TypedReads`, `Realizes` clauses, and `AnswerHolds` helpers -/
 
