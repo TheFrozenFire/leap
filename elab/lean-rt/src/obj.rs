@@ -3605,7 +3605,7 @@ mod tests {
             }
         }
         impl crate::containers::ExternalKind for Counter {
-            const KIND: usize = 201;
+            const KIND: usize = 242;
         }
         let payload = Obj::<crate::containers::External<Counter>>::new(Counter).erase();
         let root = Obj::ctor(0, [payload], 0);
