@@ -28,9 +28,11 @@ returns the unique coherent `baseImg`.
   quiescence at the caller (`Layered.Stateful.Module`: `RepPacked`'s flat-aware arena/map clauses
   and `BaseImageOK`, `RepViews.artifactsMatch` and `ownersMatch` together with `Model.NoUnowned`
   and `Model.SectionsMatch`, and `Layered.Terms.TermStoreOK` supplying `CellMetaOK`).
-- `ExtendingBaseOK` is discharged by the inductive postcondition (`Image.decode = some _`,
-  `BaseHashTableOK`, `BaseHintTableOK`) of the earlier certified writer site that produced the
-  loaded base image, together with loader acceptance (`Loaded`).
+- `ExtendingBaseOK`: its `decoded`, `derived` and `tables` fields come from the inductive
+  postcondition (`Image.decode = some _`, `BaseHashTableOK`, `BaseHintTableOK`) of the earlier
+  certified writer site that produced the loaded base image, together with loader acceptance
+  (`Loaded`); its `prefix*` fields relate the input's arenas to that image and come from the arenas
+  being backed by it (`RepPacked`'s base clauses and `BaseImageOK`).
 - `DirChecks` on the written stream is discharged either by loader acceptance
   (`dirChecks_of_loadDirectory`, C1) or directly from `EncodeDirChecksAny` when
   `arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1` (`flat.rs:222`).
