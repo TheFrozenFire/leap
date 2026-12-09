@@ -77,7 +77,7 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
 /-! ### Written nodes -/
 
 section
-variable {nodes : verified_arena.Arena expr_ast.Node} {i : U32}
+variable {nodes : scope_backend.Storage} {i : U32}
 
 theorem Found.app {f a : U32} (hf : Found nodes (.App f a) i) : arenaCell nodes i.val = some (.App f a) := by
   obtain ⟨old, hc, hs⟩ := hf

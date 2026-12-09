@@ -24,7 +24,7 @@ namespace Layered.Session
 theorem rowsKept_of_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) : RowsKept ev ev' :=
   fun m d hd => ⟨d, by rw [lookupDeclInMap_agree hE]; exact hd, RowKept.refl d⟩
 
-theorem arenaExtends_of_vals {α : Type} {a b : verified_arena.Arena α} (wa : InMemoryArenaWF a)
+theorem arenaExtends_of_vals {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (wa : InMemoryArenaWF a)
     (wb : InMemoryArenaWF b) (h : arenaVals a = arenaVals b) : ArenaExtends a b := fun i x hx => by
   rw [arenaCell_eq_vals wb, ← h, ← arenaCell_eq_vals wa]
   exact hx

@@ -47,7 +47,7 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
   · exact HolderOK.grow hb hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
 
 /-- In well-formed arenas, index lookups that carry over carry every cell over. -/
-theorem ArenaExtends.of_index {α : Type} {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
+theorem ArenaExtends.of_index {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
     (hb : InMemoryArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
   intro i x hx
   have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by

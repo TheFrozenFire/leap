@@ -147,7 +147,7 @@ theorem MinorWalk.scoped {gs : Option inductive.Gadgets} {np : Nat} {inds : List
 /-- A minor premise of a closed constructor type with closed shapes: its fields are a scoped telescope
 after the parameters, its recursive fields' arguments and indices are scoped after the parameters and
 fields, and its type mentions only the parameters and motives. -/
-theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec.Vec (U32 × Option U32)}
+theorem MinorCert.scoped {N : scope_backend.Storage} {L : alloc.vec.Vec (U32 × Option U32)}
     {gs : Option inductive.Gadgets} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
     {pqs mqs : List (U32 × RawTerm)}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32} {args : CtorArgsT}
@@ -202,7 +202,7 @@ theorem MotiveCert.scoped {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engi
     {n : Nat}
     {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
     {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)}
-    (hc : MotiveCert W T Δ en gs n pqs levels elim i info) (hI : InfoIn en.t.scope.nodes en.locals info iq) :
+    (hc : MotiveCert W T Δ en gs n pqs levels elim i info) (hI : InfoIn en.t.scope en.locals info iq) :
     TeleScoped (addQs (fun _ => False) pqs) iq.1 ∧
       (∀ j, FreeIn j iq.2.1.2 → addQs (addQs (fun _ => False) pqs) iq.1 j.val) ∧
       ∀ j, FreeIn j iq.2.2.2 → addQs (fun _ => False) pqs j.val := by
@@ -210,8 +210,8 @@ theorem MotiveCert.scoped {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engi
   obtain ⟨hIi, -, hIM, hIMo⟩ := hI
   obtain ⟨q1, q2, hq, h1, h2⟩ := forall₂_append_left_inv h5.1
   have hq1 : q1 = iq.1 := forall₂_varOK_functional h1 hIi
-  obtain ⟨a, b, rfl, ha, hb⟩ : ∃ a b, q2 = [a, b] ∧ VarOK en.t.scope.nodes en.locals info.major a ∧
-      VarOK en.t.scope.nodes en.locals info.motive b := by
+  obtain ⟨a, b, rfl, ha, hb⟩ : ∃ a b, q2 = [a, b] ∧ VarOK en.t.scope en.locals info.major a ∧
+      VarOK en.t.scope en.locals info.motive b := by
     cases h2 with
     | cons ha h2 => cases h2 with
       | cons hb h2 => cases h2; exact ⟨_, _, rfl, ha, hb⟩
@@ -384,14 +384,14 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
     {npU nInds : Usize} {kk : Bool} {decls : List env.Decl}
     (hTP : TeleScoped (fun _ => False) pqs)
     (hcertsM : List.Forall₂ (fun i info => ∃ n, MotiveCert W T Δ en gs n pqs levels elim i info) inds infos)
-    (hIs : List.Forall₂ (InfoIn en.t.scope.nodes en.locals) infos Is)
-    (hMiv : List.Forall₂ (VarOK en.t.scope.nodes en.locals) ms Miv)
-    (hcertsMin : List.Forall₂ (fun cr x => MinorCert en.t.scope.nodes en.locals gs n0 np inds levels.val pqs
+    (hIs : List.Forall₂ (InfoIn en.t.scope en.locals) infos Is)
+    (hMiv : List.Forall₂ (VarOK en.t.scope en.locals) ms Miv)
+    (hcertsMin : List.Forall₂ (fun cr x => MinorCert en.t.scope en.locals gs n0 np inds levels.val pqs
       (Is.map (·.2.2)) cr x.1 x.2.1 x.2.2) crs (ms.zip (cas.zip opens)))
-    (hR : List.Forall₂ (RuleIn self en.t.scope.nodes en.locals) (ctors.zip cas) Rs)
+    (hR : List.Forall₂ (RuleIn self en.t.scope en.locals) (ctors.zip cas) Rs)
     (hlen : crs.length = ms.length) (hctors : ctors.length = ms.length)
     (hcr : ∀ cr ∈ crs, (∀ i, ¬ FreeIn i cr.2.1) ∧ ∀ rsh n, some (rsh, n) ∈ cr.2.2 → ∀ i, ¬ FreeIn i rsh)
-    (hdecls : List.Forall₂ (DeclOut self inds en.t.scope.nodes pqs (Is.map (·.2.2)) Miv
+    (hdecls : List.Forall₂ (DeclOut self inds en.t.scope pqs (Is.map (·.2.2)) Miv
         (pqs.map fun q => RawTerm.free q.1) ((Is.map (·.2.2)).map fun q => RawTerm.free q.1)
         (Miv.map fun q => RawTerm.free q.1) Rs Is npU nInds kk) decls (inds.zipIdx 0)) :
     ∀ d ∈ decls, TermClosed en.t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,

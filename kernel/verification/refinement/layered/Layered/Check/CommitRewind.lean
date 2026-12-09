@@ -49,10 +49,10 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     rfl
   obtain ⟨hwn', hvn, hwm', hvm, hScE, hAcE, hBcE, hValE, hRet⟩ :=
     storage_rewind_vals hArc.base hok.terms.nodesWF hok.terms.metasWF hsr
-  have hpre : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes := by
-    refine ⟨(arenaVals t.scope.nodes).drop (arenaVals t0.scope.nodes).length, ?_⟩
+  have hpre : arenaVals t0.scope <+: arenaVals t.scope := by
+    refine ⟨(arenaVals t.scope).drop (arenaVals t0.scope).length, ?_⟩
     refine List.ext_getElem? fun k => ?_
-    rcases Nat.lt_or_ge k (arenaVals t0.scope.nodes).length with hk | hk
+    rcases Nat.lt_or_ge k (arenaVals t0.scope).length with hk | hk
     · rw [List.getElem?_append_left hk, ← arenaCell_eq_vals hok0.terms.nodesWF,
         ← arenaCell_eq_vals hok.terms.nodesWF]
       obtain ⟨x, hxk⟩ : ∃ x, termCell t0.scope k = some x := by
@@ -62,18 +62,18 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     · rw [List.getElem?_append_right hk, List.getElem?_drop]
       congr 1
       omega
-  have hlen0 : n.val = (arenaVals t0.scope.nodes).length := by
+  have hlen0 : n.val = (arenaVals t0.scope).length := by
     rw [hn, arenaVals_length hok0.terms.nodesWF]
-  have hvN : arenaVals s'.nodes = arenaVals t0.scope.nodes := by
+  have hvN : arenaVals s'.nodes = arenaVals t0.scope := by
     rw [hvn, hlen0]
     exact (List.prefix_iff_eq_take.mp hpre).symm
-  have hcn' : ∀ k, arenaCell s'.nodes k = termCell t0.scope k := fun k => by
+  have hcn' : ∀ k, termCell s' k = termCell t0.scope k := fun k => by
     rw [arenaCell_eq_vals hwn', arenaCell_eq_vals hok0.terms.nodesWF, hvN]
   have hSameBelow : ∀ k, k < n.val → termCell t.scope k = termCell t0.scope k := by
     intro k hk
     rw [arenaCell_eq_vals hok.terms.nodesWF, arenaCell_eq_vals hok0.terms.nodesWF,
       List.prefix_iff_eq_take.mp hpre, List.getElem?_take_of_lt (by omega)]
-  have hxs : ArenaExtends s'.nodes t.scope.nodes := fun k y hk => by
+  have hxs : ArenaExtends s'.nodes t.scope := fun k y hk => by
     rw [hcn'] at hk
     exact hx _ _ hk
   have hlenM : n.val ≤ (arenaVals t.scope.«meta»).length := by

@@ -307,7 +307,7 @@ inductive OpenSteps (q : Usize) :
   | done {c ls e} : OpenSteps q c ls e 0 c ls e
   | lamFirst {c ls e ty b ty1 t1 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
         Result.ok (.Lam ty b) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       check.Checker.local { c with en := { c.en with t := t1 } } ty1 none none = Result.ok (x, c1) →
@@ -315,7 +315,7 @@ inductive OpenSteps (q : Usize) :
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letFirst {c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
         Result.ok (.Let ty v b) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       term.Terms.subst_many t1 v (alloc.vec.Vec.deref ls) = Result.ok (v1, t2) →
@@ -324,12 +324,12 @@ inductive OpenSteps (q : Usize) :
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | lamLater {c ls e ty b k c' ls' body} :
       q ≠ 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
         Result.ok (.Lam ty b) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letLater {c ls e ty v b k c' ls' body} :
       q ≠ 0#usize →
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope (UScalar.cast .Usize e) =
         Result.ok (.Let ty v b) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
 
@@ -604,23 +604,23 @@ def OpenedBinders (nodes : Nat → Option expr_ast.Node) :
     i.val = p ∧ OpenedBinder nodes args b z ∧ OpenedBinders nodes (args ++ [.free i]) (p + 1) bs ids zs
   | _, _, _, _, _ => False
 
-theorem OpenedBinders.mono {a a' : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a a') :
+theorem OpenedBinders.mono {a a' : scope_backend.Storage} (hx : TermArenasExtend a a') :
     ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
       {zs : List (U32 × Option U32)},
-      OpenedBinders (arenaCell a) args p bs ids zs → OpenedBinders (arenaCell a') args p bs ids zs
+      OpenedBinders (termCell a) args p bs ids zs → OpenedBinders (termCell a') args p bs ids zs
   | _, _, [], [], [], _ => trivial
   | _, _, .inl _ :: _, _ :: _, _ :: _, ⟨hi, ⟨hz, rt, h1, h2⟩, hr⟩ =>
     ⟨hi, ⟨hz, rt, h1.mono hx, h2.mono hx⟩, OpenedBinders.mono hx hr⟩
   | _, _, .inr _ :: _, _ :: _, _ :: _, ⟨hi, ⟨rt, rv, v1, hz, h1, h2, h3, h4⟩, hr⟩ =>
     ⟨hi, ⟨rt, rv, v1, hz, h1.mono hx, h2.mono hx, h3.mono hx, h4.mono hx⟩, OpenedBinders.mono hx hr⟩
 
-theorem peelWrittenBinders_mono {a a' : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a a') :
-    ∀ (k : Nat) (e : U32) {r}, peelWrittenBinders (arenaCell a) k e = some r →
-      peelWrittenBinders (arenaCell a') k e = some r
+theorem peelWrittenBinders_mono {a a' : scope_backend.Storage} (hx : TermArenasExtend a a') :
+    ∀ (k : Nat) (e : U32) {r}, peelWrittenBinders (termCell a) k e = some r →
+      peelWrittenBinders (termCell a') k e = some r
   | 0, _, _, h => h
   | k + 1, e, r, h => by
     unfold peelWrittenBinders at h ⊢
-    cases hc : arenaCell a e.val with
+    cases hc : termCell a e.val with
     | none => rw [hc] at h; cases h
     | some nd =>
       rw [hc] at h

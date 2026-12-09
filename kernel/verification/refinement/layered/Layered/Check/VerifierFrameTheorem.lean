@@ -24,9 +24,9 @@ namespace Layered.Check
 /-- What a returning authorization keeps: the conclusion of `VerifierFrame`. -/
 def TermsFrame (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
-    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
-    SameFork t.scope.nodes t'.scope.nodes ∧ SameFork t.scope.«meta» t'.scope.«meta» ∧
+    arenaVals t'.scope = arenaVals t.scope ∧
+    TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
+    SameFork t.scope t'.scope ∧ SameFork t.scope.«meta» t'.scope.«meta» ∧
     SameFork t.u.levels t'.u.levels ∧ PackingKeep t t'
 
 /-- The store and environment an authorization starts from. -/

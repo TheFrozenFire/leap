@@ -34,11 +34,11 @@ theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {�
   · rw [hW]; exact h.inv.with_budget b
   · rw [hW]; exact h.wx
 
-theorem ExposeStep.mono {a b : verified_arena.Arena expr_ast.Node} {la lb : verified_arena.Arena level_ast.Univ}
+theorem ExposeStep.mono {a b : scope_backend.Storage} {la lb : verified_arena.Arena level_ast.Univ}
     {rows : U32 → Option env.Decl} {raw raw' : RawTerm}
-    (hn : ArenaExtends a b) (hl : ArenaExtends la lb)
-    (h : ExposeStep (arenaCell a) (arenaCell la) rows raw raw') :
-    ExposeStep (arenaCell b) (arenaCell lb) rows raw raw' := by
+    (hn : TermArenasExtend a b) (hl : ArenaExtends la lb)
+    (h : ExposeStep (termCell a) (arenaCell la) rows raw raw') :
+    ExposeStep (termCell b) (arenaCell lb) rows raw raw' := by
   rcases h with h | h | ⟨n, us, d, value, hints, vals, V, V', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
   · exact .inl h
   · exact .inr (.inl h)
@@ -177,7 +177,7 @@ def PosOutcome (c ck' : check.Checker) (rows : U32 → Option env.Decl) (Avoid I
     (o = none → Avoid raw' ∧ Indep raw') ∧
     (∀ e' xs', o = some (e', xs') → RawTermDenotes (termCell ck'.en.t.scope) e' raw' ∧ Indep raw' ∧
       xs'.val.take xs.val.length = xs.val ∧
-      List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps ∧
+      List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) (xs'.val.drop xs.val.length) ps ∧
       ∃ (i : Nat) (ind : inductive.Ind), inds.val[i]? = some ind ∧
         (RawTerm.spine raw').1 = .const ind.d.name levels.val ∧
         (RawTerm.spine raw').2.length = params.val.length + ind.indices.val ∧
@@ -207,7 +207,7 @@ macro "pos_err" hs:ident h:ident hro:ident : tactic => `(tactic| (
 
 /-- `inductive::positive` loop (`inductive.rs:253-288`). -/
 theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env.Decl)
-    (ev : env.Environment) (cx : synthetic.Context) (nodes0 : verified_arena.Arena expr_ast.Node)
+    (ev : env.Environment) (cx : synthetic.Context) (nodes0 : scope_backend.Storage)
     (inds : Slice inductive.Ind) (params levels earlier : Slice U32) (argument : U32 × Usize)
     (names : alloc.vec.Vec U32) (hnames : names.val = inds.val.map (·.d.name)) :
     ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32)
@@ -216,7 +216,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
       inductive.positive_loop inds params levels earlier c e xs argument names = ok (r, ck') →
       ∀ o, r = .Ok o → c.en.env = ev → c.en.context = cx →
       StoreOK c.en.t.u.levels c.en.t.scope → LevelArenaWF c.en.t.u.levels → InstOK c.en.t →
-      EnvOK c.en.t ev cx rows → ArenaExtends nodes0 c.en.t.scope.nodes →
+      EnvOK c.en.t ev cx rows → ArenaExtends nodes0 c.en.t.scope →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ raw, RawTermDenotes (termCell c.en.t.scope) e raw →
         (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
@@ -227,7 +227,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               (alloc.vec.Vec.deref names) = ok true)
             (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true) a)
-          (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
+          (fun a => ∀ x ∈ earlier.val, ∀ i, termCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
           inds params levels e raw xs o := by
   partial_induct inductive.positive_loop
   intro loop ih c e xs r ck' h o hro hev hcx hok hlw hinst hE hx0 G Δ hinv ho hmeta raw hr
@@ -278,7 +278,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
     have hgad1 : ck1.gadgets = c.gadgets := by rw [hck1]
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (termCell ck1.en.t.scope) e raw := hr.mono hx1
-    have hx01 : ArenaExtends nodes0 ck1.en.t.scope.nodes := hx0.trans hx1
+    have hx01 : ArenaExtends nodes0 ck1.en.t.scope := hx0.trans hx1
     have hq1 : QuotePost rows G Δ c.en ck1.en G ∧ ck1.en.«meta».val = [] := by
       obtain ⟨hi, hoo, hX⟩ := hinv.term_step hF ho (t' := ck1.en.t) (lv := c.en.locals)
         (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
@@ -518,7 +518,7 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
       rw [alloc.vec.Vec.from_val, hl']
       simp [sliceRest]
     · simp at hnames
-  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope.nodes inds
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope inds
     params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (ArenaExtends.refl _)
     G Δ hinv ho hmeta raw hr
   exact ⟨hInv, hst, names, hnv, hout⟩

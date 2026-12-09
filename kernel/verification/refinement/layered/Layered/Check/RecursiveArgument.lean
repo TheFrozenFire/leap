@@ -119,7 +119,7 @@ def RecOutcome (c ck' : check.Checker) (xs : alloc.vec.Vec U32) (o : Option (U32
   ∃ ps : List (U32 × RawTerm), (ps.map (·.1.val)).Pairwise (· < ·) ∧ (∀ p ∈ ps, c.en.locals.val.length ≤ p.1.val) ∧
     ∀ e' xs', o = some (e', xs') → (∃ r', RawTermDenotes (termCell ck'.en.t.scope) e' r') ∧
       xs'.val.take xs.val.length = xs.val ∧
-      List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps
+      List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) (xs'.val.drop xs.val.length) ps
 
 /-- `inductive::ind_app` reads the checker without writing it. -/
 theorem ind_app_checker {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
@@ -300,7 +300,7 @@ def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
     (po : Option (U32 × alloc.vec.Vec U32)) : Prop :=
   TeleScoped (fun _ => False) qs → (∀ i, FreeIn i ra → addQs (fun _ => False) qs i.val) →
     ∀ fam xs', po = some (fam, xs') → ∃ ps' raw',
-      List.Forall₂ (VarOK cB.en.t.scope.nodes cB.en.locals) xs'.val ps' ∧
+      List.Forall₂ (VarOK cB.en.t.scope cB.en.locals) xs'.val ps' ∧
       RawTermDenotes (termCell cB.en.t.scope) fam raw' ∧ TeleScoped (addQs (fun _ => False) qs) ps' ∧
       ∀ i, FreeIn i raw' → addQs (addQs (fun _ => False) qs) ps' i.val
 
@@ -320,7 +320,7 @@ theorem TeleScoped.earlier : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}
       · exact .inr ⟨q', List.mem_cons_of_mem _ hq', he, hl⟩
 
 /-- The opened locals of a run, with no values and types scoped by the earlier ones, are scoped. -/
-theorem localsScoped_of_opened {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+theorem localsScoped_of_opened {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} (hopen : OpenedRun nodes locals vs qs) (hvf : ValueFree locals qs)
     (hT : TeleScoped (fun _ => False) qs) : LocalsScoped nodes locals.val (addQs (fun _ => False) qs) := by
   intro k ty val hk hFk
@@ -349,12 +349,12 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       ∀ o, r = .Ok o →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       e.val < termLen c.en.t.scope →
-      ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
-      RawScoped c.en.t.scope.nodes e F →
+      ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
+      RawScoped c.en.t.scope e F →
       (∃ added, ck'.en.locals.val = c.en.locals.val ++ added) ∧
       TermArenasExtend c.en.t.scope ck'.en.t.scope ∧
       ∀ fam xs', o = some (fam, xs') → ∃ ps' raw', xs'.val.take xs.val.length = xs.val ∧
-        List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
+        List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
         RawTermDenotes (termCell ck'.en.t.scope) fam raw' ∧ TeleScoped F ps' ∧
         ∀ i, FreeIn i raw' → addQs F ps' i.val := by
   partial_induct inductive.recursive_argument_loop
@@ -430,12 +430,12 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
         have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]
         -- the scoped locals after the peel
         have hFlt1 : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => by have := hFlt i hi; omega
-        have hA1s : RawScoped ck.en.t.scope.nodes a1 F :=
+        have hA1s : RawScoped ck.en.t.scope a1 F :=
           ⟨A1, hA1, fun i hi => hfv i (.inl (freeIn_unannotates hUn hi))⟩
         have hLS2 := (hLS.grow hq1.xN hq1.locals hFlt).push hFlt1 hA1s
         have hloc3 : ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val =
             ck.en.locals.val ++ [(a1, none)] := hloc2
-        have hLS3 : LocalsScoped t3.scope.nodes
+        have hLS3 : LocalsScoped t3.scope
             ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val
             (fun i => F i ∨ i = ck.en.locals.val.length) := by
           rw [hloc3]
@@ -450,7 +450,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
           rcases hi with hi | hi
           · have := hFlt1 i hi; omega
           · omega
-        have hRS3 : RawScoped t3.scope.nodes e2 (fun i => F i ∨ i = ck.en.locals.val.length) :=
+        have hRS3 : RawScoped t3.scope e2 (fun i => F i ∨ i = ck.en.locals.val.length) :=
           ⟨_, hsubraw, fun i hi => by
             rcases freeIn_substBlock hi with hi | ⟨a', ha', hi⟩
             · exact .inl (hfv i (.inr hi))
@@ -521,7 +521,7 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
-    (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
+    (hopen : OpenedRun ck.en.t.scope ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
     ShapeScope ck' qs raw o := fun hT hra fam xs' hpo => by
   unfold inductive.recursive_argument at h
   have hFlt : ∀ i, addQs (fun _ => False) qs i → i < ck.en.locals.val.length := fun i hi => by

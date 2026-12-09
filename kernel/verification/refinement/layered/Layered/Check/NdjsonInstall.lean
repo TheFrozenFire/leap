@@ -23,13 +23,13 @@ namespace Layered.Check
 /-- `check_dependencies_for` from a root that decodes in an arena of length `N`, which the current one
 extends, marks only nodes below `N`. -/
 theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
-    {a : verified_arena.Arena expr_ast.Node}
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hwa : InMemoryArenaWF a)
+    {a : scope_backend.Storage}
+    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hwa : TermStoreWF a)
     (hdc : DepClosed self) (hrec : self.recording_deps = true)
-    (hx : ArenaExtends a self.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
-    (hmb : MarksBelow self (arenaLen a))
+    (hx : ArenaExtends a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
-    MarksBelow self' (arenaLen a) := by
+    MarksBelow self' (termLen a) := by
   unfold DepClosed at hdc
   simp only [hrec, ↓reduceIte] at hdc
   obtain ⟨-, -, -, h0, -, -, hb⟩ := dep_for_ok hid hwf hdc.1 h
@@ -78,16 +78,16 @@ theorem views_context_frame {s s' : parse.Input} {c : alloc.sync.Arc synthetic.C
 
 /-- The dependency facts the checks of `install` keep, for a bound arena `a`: outside recording mode the owner
 table stays. -/
-def InstallKeeps (inp : parse.Input) (a : verified_arena.Arena expr_ast.Node) (s : parse.Input) : Prop :=
+def InstallKeeps (inp : parse.Input) (a : scope_backend.Storage) (s : parse.Input) : Prop :=
   InputInstallCoreEq s inp ∧ s.recording_deps = inp.recording_deps ∧ DepClosed s ∧
-    (MarksBelow inp (arenaLen a) → MarksBelow s (arenaLen a)) ∧
+    (MarksBelow inp (termLen a) → MarksBelow s (termLen a)) ∧
     (inp.recording_deps = false → s.dep_graph.owner = inp.dep_graph.owner)
 
-theorem InstallKeeps.refl {inp : parse.Input} {a : verified_arena.Arena expr_ast.Node} (hdc : DepClosed inp) :
+theorem InstallKeeps.refl {inp : parse.Input} {a : scope_backend.Storage} (hdc : DepClosed inp) :
     InstallKeeps inp a inp :=
   ⟨InputInstallCoreEq.refl _, rfl, hdc, id, fun _ => rfl⟩
 
-theorem InstallKeeps.tables {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node}
+theorem InstallKeeps.tables {inp s s' : parse.Input} {a : scope_backend.Storage}
     (hk : InstallKeeps inp a s) (hc : InputInstallCoreEq s' s) (ht : DepTablesEq s' s) :
     InstallKeeps inp a s' := by
   obtain ⟨-, -, -, hr, ho, hd⟩ := ht
@@ -98,9 +98,9 @@ theorem InstallKeeps.tables {inp s s' : parse.Input} {a : verified_arena.Arena e
   rw [hr, ho, hd] at hu
   exact hu
 
-theorem InstallKeeps.dep {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root : U32}
-    (hk : InstallKeeps inp a s) (hwf : TermStoreWF inp.t.scope) (hwa : InMemoryArenaWF a)
-    (hx : ArenaExtends a inp.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
+theorem InstallKeeps.dep {inp s s' : parse.Input} {a : scope_backend.Storage} {root : U32}
+    (hk : InstallKeeps inp a s) (hwf : TermStoreWF inp.t.scope) (hwa : TermStoreWF a)
+    (hx : ArenaExtends a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (h : parse.Input.check_dependencies s root = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
   have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
@@ -110,10 +110,10 @@ theorem InstallKeeps.dep {inp s s' : parse.Input} {a : verified_arena.Arena expr
     fun h0 => (congrArg parse.DepGraph.owner (check_dependencies_dep_graph (hk.2.1.trans h0) h)).trans
       (hk.2.2.2.2 h0)⟩
 
-theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root owner : U32}
+theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : scope_backend.Storage} {root owner : U32}
     (hk : InstallKeeps inp a s) (hid : owner ≠ core.num.U32.MAX) (hrec : s.recording_deps = true)
-    (hwf : TermStoreWF inp.t.scope) (hwa : InMemoryArenaWF a)
-    (hx : ArenaExtends a inp.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
+    (hwf : TermStoreWF inp.t.scope) (hwa : TermStoreWF a)
+    (hx : ArenaExtends a inp.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (h : parse.Input.check_dependencies_for s root owner = Result.ok (.Ok (), s')) : InstallKeeps inp a s' := by
   have ht : s.t = inp.t := hk.1.1
   have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
@@ -122,19 +122,19 @@ theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : verified_arena.Arena 
     MarksBelow.of_dep_for hid hwf' hwa hk.2.2.1 hrec (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
     fun h0 => by rw [hk.2.1, h0] at hrec; cases hrec⟩
 
-theorem InstallKeeps.scope {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root : U32}
+theorem InstallKeeps.scope {inp s s' : parse.Input} {a : scope_backend.Storage} {root : U32}
     {params : Slice U32} {nm : U32} (hk : InstallKeeps inp a s)
     (h : parse.Input.check_universe_scope s root params nm = Result.ok (.Ok (), s')) : InstallKeeps inp a s' :=
   hk.tables (check_universe_scope_install_core h) (universe_scope_tables h)
 
 /-- The input after a tail that leaves the expressions, views and dependency tables of `s` and only adds
 declared constants keeps the table in use closed and its marks. -/
-theorem InstallKeeps.grow {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node}
+theorem InstallKeeps.grow {inp s s' : parse.Input} {a : scope_backend.Storage}
     (hk : InstallKeeps inp a s) (hok : StoreOK s.t.u.levels s.t.scope)
     (hx : TermArenasExtend s.t.scope s'.t.scope) (hdecl : ∀ n, Declared s n → Declared s' n)
     (hr : s'.recording_deps = s.recording_deps) (ho : s'.dep_graph.owner = s.dep_graph.owner)
     (hd : s'.dependencies = s.dependencies) :
-    DepClosed s' ∧ (MarksBelow inp (arenaLen a) → MarksBelow s' (arenaLen a)) := by
+    DepClosed s' ∧ (MarksBelow inp (termLen a) → MarksBelow s' (termLen a)) := by
   refine ⟨DepClosed.grow hk.2.2.1 hok hx hdecl hr ho hd, fun hm u hu => hk.2.2.2.1 hm u ?_⟩
   unfold DepMarked at hu ⊢
   rw [hr, ho, hd] at hu
@@ -150,15 +150,15 @@ def TailFrame (a b : parse.Input) : Prop :=
 table in use closed; when the declaration's type and value decode in an arena the input extends, it marks nothing
 outside it. -/
 theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
-    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl} {a : verified_arena.Arena expr_ast.Node}
+    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl} {a : scope_backend.Storage}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
     (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
-    (hwa : InMemoryArenaWF a) (hx : ArenaExtends a inp.t.scope.nodes)
-    (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
-    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
+    (hwa : TermStoreWF a) (hx : ArenaExtends a inp.t.scope)
+    (hty : ∃ raw, RawTermDenotes (termCell a) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (termCell a) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    (DepClosed inp' ∧ (MarksBelow inp (arenaLen a) → MarksBelow inp' (arenaLen a))) ∧ MapsKeep inp' inp ∧
+    (DepClosed inp' ∧ (MarksBelow inp (termLen a) → MarksBelow inp' (termLen a))) ∧ MapsKeep inp' inp ∧
       inp'.recording_deps = inp.recording_deps ∧
       (inp.recording_deps = false → inp'.dep_graph.owner = inp.dep_graph.owner) := by
   have hwf := hok.terms.nodesWF

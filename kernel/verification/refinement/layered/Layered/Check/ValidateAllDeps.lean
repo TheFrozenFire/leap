@@ -75,9 +75,9 @@ theorem decode_child {nodes : Nat → Option expr_ast.Node} {c : U32} {rc : RawT
   | _ => simp [nodeChildren] at hd
 
 /-- The nodes that decode in an arena are closed under the children of any arena extending it. -/
-theorem decodes_childClosed {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) :
-    ∀ (u : U32) (x : expr_ast.Node), (∃ raw, RawTermDenotes (arenaCell a) u raw) →
-      arenaCell b u.val = some x → ∀ c ∈ nodeChildren x, ∃ raw, RawTermDenotes (arenaCell a) c raw := by
+theorem decodes_childClosed {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
+    ∀ (u : U32) (x : expr_ast.Node), (∃ raw, RawTermDenotes (termCell a) u raw) →
+      termCell b u.val = some x → ∀ c ∈ nodeChildren x, ∃ raw, RawTermDenotes (termCell a) c raw := by
   rintro u x ⟨raw, hr⟩ hxb c hc
   obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
   rw [hx _ _ hy] at hxb
@@ -90,12 +90,12 @@ def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
 
 /-- `check_dependencies` from a root that decodes in an arena of length `N`, which the current one
 extends, marks only nodes below `N`. -/
-theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : verified_arena.Arena expr_ast.Node}
-    (hwf : TermStoreWF self.t.scope) (hwa : InMemoryArenaWF a) (hdc : DepClosed self)
-    (hx : ArenaExtends a self.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
-    (hmb : MarksBelow self (arenaLen a))
+theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_backend.Storage}
+    (hwf : TermStoreWF self.t.scope) (hwa : TermStoreWF a) (hdc : DepClosed self)
+    (hx : ArenaExtends a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
-    MarksBelow self' (arenaLen a) := by
+    MarksBelow self' (termLen a) := by
   obtain ⟨-, -, -, -, -, -, hb⟩ := dep_ok hwf hdc h
   intro u hu
   rcases hb _ (decodes_childClosed hx) (fun v hv => by
@@ -116,7 +116,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
         (∀ r ∈ sliceRest iter, ∀ c, ConstReach (termCell input.t.scope) r.rhs c → Declared input c) ∧
-        ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a input.t.scope.nodes →
+        ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a input.t.scope →
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
           MarksBelow input (arenaLen a) → MarksBelow inp' (arenaLen a) := by
   partial_induct inductive.validate_all_loop0_loop0
@@ -157,9 +157,9 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
 
 /-- A constant named below a node of a smaller arena, in a larger one, is named below it in the smaller
 one when the node decodes there. -/
-theorem constReach_back {nb na : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends nb na) :
-    ∀ {c n : U32}, ConstReach (arenaCell na) c n → ∀ {rc : RawTerm}, RawTermDenotes (arenaCell nb) c rc →
-      ConstReach (arenaCell nb) c n := by
+theorem constReach_back {nb na : scope_backend.Storage} (hx : TermArenasExtend nb na) :
+    ∀ {c n : U32}, ConstReach (termCell na) c n → ∀ {rc : RawTerm}, RawTermDenotes (termCell nb) c rc →
+      ConstReach (termCell nb) c n := by
   intro c n h
   induction h with
   | here hxa hn =>
@@ -218,8 +218,8 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
     · obtain ⟨y, hy⟩ := h.1.2 u hm
       exact ⟨y, hx _ _ hy⟩
 
-theorem ConstReach.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) {c n : U32}
-    (h : ConstReach (arenaCell a) c n) : ConstReach (arenaCell b) c n := by
+theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) {c n : U32}
+    (h : ConstReach (termCell a) c n) : ConstReach (termCell b) c n := by
   induction h with
   | here hxa hn => exact .here (hx _ _ hxa) hn
   | child hxa hc _ ih => exact .child (hx _ _ hxa) hc ih
@@ -233,7 +233,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       DepClosed inp →
       (res.2.recording_deps = inp.recording_deps ∧ (inp.recording_deps = false → res.2.dep_graph = inp.dep_graph)) ∧
       DepClosed res.2 ∧
-      (∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
+      (∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
         (∀ n ∈ it.remaining, ∀ d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
           ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
             ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
@@ -291,7 +291,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       (input1.recording_deps = false → p.1.dep_graph = input1.dep_graph) ∧ p.2 = ⟨xs⟩ ∧
       (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
         ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c) ∧
-      ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
+      ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
         (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
         MarksBelow input1 (arenaLen a) → MarksBelow p.1 (arenaLen a) := by
@@ -390,7 +390,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
     (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
-    DepClosed inp' ∧ ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
+    DepClosed inp' ∧ ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope →
       (∀ n, SetMem used n → ∀ d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →

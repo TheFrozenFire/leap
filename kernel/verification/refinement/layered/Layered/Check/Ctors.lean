@@ -161,8 +161,8 @@ def PosAvoid (ev : env.Environment) (nm : alloc.vec.Vec U32) (a : RawTerm) : Pro
     (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true) a
 
 /-- A term independent of the locals of the earlier fields. -/
-def PosIndep (nodes : verified_arena.Arena expr_ast.Node) (earlier : Slice U32) (a : RawTerm) : Prop :=
-  ∀ x ∈ earlier.val, ∀ i, arenaCell nodes x.val = some (.Free i) → ¬ FreeIn i a
+def PosIndep (nodes : scope_backend.Storage) (earlier : Slice U32) (a : RawTerm) : Prop :=
+  ∀ x ∈ earlier.val, ∀ i, termCell nodes x.val = some (.Free i) → ¬ FreeIn i a
 
 /-- A constructor field's domain `d` is a type whose sort lies below the block's level `ul`, or the
 block is a proposition. -/
@@ -228,7 +228,7 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
     {lambda : Bool} {xs : List (U32 × RawTerm)} {rb : RawTerm}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (_hloc : ck.en.locals.val ≠ [])
-    (hfor : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
+    (hfor : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
     QuotePost rows G Δ ck.en ck'.en G ∧ ck'.en.«meta».val = [] ∧
@@ -336,7 +336,7 @@ theorem PosState.of_quotePost {G G' : Ghost} {Δ : Ctx} {c ck' : check.Checker} 
     hq.locals⟩
 
 /-- Value-freeness of opened locals survives appending locals. -/
-theorem ValueFree.grow' {nodes : verified_arena.Arena expr_ast.Node} {L L' : alloc.vec.Vec (U32 × Option U32)}
+theorem ValueFree.grow' {nodes : scope_backend.Storage} {L L' : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} (h : ValueFree L qs) (hopen : OpenedRun nodes L vs qs)
     (hl : ∃ added, L'.val = L.val ++ added) : ValueFree L' qs :=
   h.grow hl fun q hq => by
@@ -366,13 +366,13 @@ theorem ctor_step_ok
     {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (termCell ck.en.t.scope) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
-    (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals opened.val qs) (hvf : ValueFree ck.en.locals qs)
+    (hopen : OpenedRun ck.en.t.scope ck.en.locals opened.val qs) (hvf : ValueFree ck.en.locals qs)
     (hpar : count.val < np.val → ∀ p, ps.val[count.val]? = some p →
-      ∃ q, VarOK ck.en.t.scope.nodes ck.en.locals p q ∧ ∀ t ∈ qs, t.1.val < q.1.val)
+      ∃ q, VarOK ck.en.t.scope ck.en.locals p q ∧ ∀ t ∈ qs, t.1.val < q.1.val)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ x G' q, o = some x ∧ QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
       ck'.en.«meta».val = [] ∧
-      OpenedRun ck'.en.t.scope.nodes ck'.en.locals (opened.val ++ [x]) (qs ++ [q]) ∧
+      OpenedRun ck'.en.t.scope ck'.en.locals (opened.val ++ [x]) (qs ++ [q]) ∧
       ∃ opened' rf' refl' shapes', c' = (np, ps, ctor, opened', rl, f, inds, lvls, rf', names, refl', shapes') ∧
         opened'.val = opened.val ++ [x] ∧
         (count.val < np.val → ps.val[count.val]? = some x ∧ rf' = rf ∧ shapes' = shapes ∧
@@ -392,12 +392,12 @@ theorem ctor_step_ok
             ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
             (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
             ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
-              (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
+              (PosIndep cA.en.t.scope (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
               ShapeScope cB qs ra po) ∧
             ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
               ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
                 shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
-                List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) xs.val pps ∧
+                List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) xs.val pps ∧
                 RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
                 RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam)))) ∧
         StepBacks np ps ctor opened rl f inds lvls rf names refl shapes k0 k1 k2 k3 := by
@@ -530,7 +530,7 @@ theorem ctor_step_ok
               ckB.en.«meta».val = [] ∧ (f = .Restored → shape = none) ∧
             (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
               (Δ.unsafe_ = false → PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
-                (PosIndep ckA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
+                (PosIndep ckA.en.t.scope (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
                 shape) ∧
               RecOutcome ckA ckB (alloc.vec.Vec.new U32) shape ∧ ShapeScope ckB qs ra shape ∧
               PosState ckA ckB rows) := by
@@ -625,9 +625,9 @@ theorem ctor_step_ok
             obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
             exact hv.lt_len
           have hlocx : ckD.en.locals.val[xi.val]? = some (a1, none) := by rw [hlocD', hxi']; simp
-          have hvx : VarOK ckD.en.t.scope.nodes ckD.en.locals x (xi, ra1) :=
+          have hvx : VarOK ckD.en.t.scope ckD.en.locals x (xi, ra1) :=
             ⟨a1, none, hcellx, hlocx, hra1.mono hqBD.xN⟩
-          have hrunD : OpenedRun ckD.en.t.scope.nodes ckD.en.locals (opened.val ++ [x]) (qs ++ [(xi, ra1)]) :=
+          have hrunD : OpenedRun ckD.en.t.scope ckD.en.locals (opened.val ++ [x]) (qs ++ [(xi, ra1)]) :=
             (hopen.grow hqCD.xN hqCD.locals).push hvx (fun p hp => by have := hqs_lt p hp; simp only; omega)
           have hlenx : ck.en.locals.val.length ≤ xi.val := by omega
           have hFC : ∀ {en' : nbe.Engine} {G' : Ghost}, QuotePost rows GB Δ ckD.en en' G' →
@@ -662,7 +662,7 @@ theorem ctor_step_ok
             obtain ⟨nm, hnm, hpos, hrecO, hscope, hst⟩ := hPosC rfl
             obtain ⟨pps, hpwR, hgeR, hsome⟩ := hrecO
             obtain ⟨⟨rfam, hfam⟩, -, hfor⟩ := hsome fam xs rfl
-            have hfor' : List.Forall₂ (VarOK ckB.en.t.scope.nodes ckB.en.locals) xs.val pps := by
+            have hfor' : List.Forall₂ (VarOK ckB.en.t.scope ckB.en.locals) xs.val pps := by
               simpa using hfor
             obtain ⟨binders, hbin, hT⟩ := bind_eq_ok hT
             rw [vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl)] at hbin
@@ -683,7 +683,7 @@ theorem ctor_step_ok
             obtain ⟨v3, hv3, hT⟩ := bind_eq_ok hT
             obtain ⟨v4, hv4, hT⟩ := bind_eq_ok hT
             obtain ⟨v5, hv5, hT⟩ := bind_eq_ok hT
-            have hvars : List.Forall₂ (VarOK ckD.en.t.scope.nodes ckD.en.locals)
+            have hvars : List.Forall₂ (VarOK ckD.en.t.scope ckD.en.locals)
                 (alloc.vec.Vec.deref binders1).val (qs ++ pps) := by
               rw [hb1v]
               exact forall₂_append' (hopen.1.imp (fun _ _ hv => hv.grow hqCD.xN hqCD.locals))
@@ -735,9 +735,9 @@ theorem ctor_step_ok
 
 /-! ### The telescope walk -/
 
-theorem varOK_args {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)} :
+theorem varOK_args {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)} :
     ∀ {vs : List U32} {qs : List (U32 × RawTerm)}, List.Forall₂ (VarOK nodes locals) vs qs →
-      List.Forall₂ (RawTermDenotes (arenaCell nodes)) vs (qs.map fun q => RawTerm.free q.1)
+      List.Forall₂ (RawTermDenotes (termCell nodes)) vs (qs.map fun q => RawTerm.free q.1)
   | _, _, .nil => .nil
   | _, _, .cons ⟨_, _, hc, _, _⟩ t => .cons (.free hc) (varOK_args t)
 
@@ -775,12 +775,12 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
       ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
       (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
       ((Δ.unsafe_ = false → PosOutcome cA cB rows (PosAvoid cA.en.env nm)
-        (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
+        (PosIndep cA.en.t.scope (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po) ∧
         ShapeScope cB qs ra po) ∧
       ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
         ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
           shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
-          List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) xs.val pps ∧
+          List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) xs.val pps ∧
           RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
           RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam))))
 
@@ -901,8 +901,8 @@ theorem ctor_tele_loop_ok :
         self.en.«meta».val = [] →
       ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ ul, LvlEval (arenaCell self.en.t.u.levels) rl ul →
-      ∀ qs pqs, OpenedRun self.en.t.scope.nodes self.en.locals values.val qs →
-        OpenedRun self.en.t.scope.nodes self.en.locals ps.val pqs →
+      ∀ qs pqs, OpenedRun self.en.t.scope self.en.locals values.val qs →
+        OpenedRun self.en.t.scope self.en.locals ps.val pqs →
         ValueFree self.en.locals qs → ValueFree self.en.locals pqs →
         (values.val.length ≤ np.val → qs = pqs.take values.val.length) →
         (∀ y ∈ rf.val, y ∈ values.val) → GadgetsInv self.en.t rows self.gadgets →
@@ -910,7 +910,7 @@ theorem ctor_tele_loop_ok :
         ∃ GF xs qsF rfF reflF shF bodyF rbF, QuotePost rows G Δ self.en ckF.en GF ∧
           GadgetsInv ckF.en.t rows ckF.gadgets ∧ ckF.en.«meta».val = [] ∧
           nextF = (np, ps, ctor, vs, rl, f, inds, lvls, rfF, names, reflF, shF) ∧ vs.val = values.val ++ xs ∧
-          OpenedRun ckF.en.t.scope.nodes ckF.en.locals vs.val qsF ∧
+          OpenedRun ckF.en.t.scope ckF.en.locals vs.val qsF ∧
           CtorTele (termCell ckF.en.t.scope)
             (CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls)
             (qs, rf, shapes) body xs (qsF, rfF, shF) bodyF ∧
@@ -993,7 +993,7 @@ theorem ctor_tele_loop_ok :
         rw [hcq] at hqe
         obtain ⟨hlt', hpv⟩ := List.getElem?_eq_some_iff.mp hpx
         have hlp : qs.length < pqs.length := by rw [← hpq]; exact hlt'
-        have h1 : VarOK self1.en.t.scope.nodes self1.en.locals x pqs[qs.length] := by
+        have h1 : VarOK self1.en.t.scope self1.en.locals x pqs[qs.length] := by
           have := hps.1.get (i := qs.length) hlt' hlp
           simp only [List.get_eq_getElem] at this
           rw [hpv] at this
@@ -1011,7 +1011,7 @@ theorem ctor_tele_loop_ok :
           · obtain ⟨hpx, -, -, -⟩ := hpar1 hlt
             obtain ⟨hlt', hpv⟩ := List.getElem?_eq_some_iff.mp hpx
             have hlp : qs.length < pqs.length := by rw [← hpq]; exact hlt'
-            have h1 : VarOK self1.en.t.scope.nodes self1.en.locals x pqs[qs.length] := by
+            have h1 : VarOK self1.en.t.scope self1.en.locals x pqs[qs.length] := by
               have := hps.1.get (i := qs.length) hlt' hlp
               simp only [List.get_eq_getElem] at this
               rw [hpv] at this
@@ -1126,7 +1126,7 @@ abbrev CtorCert (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (�
   ∃ (i0 : inductive.Ind) (xs : List U32) (qsF : List (U32 × RawTerm)) (rfF : alloc.vec.Vec U32)
     (bodyF : U32) (rbF : RawTerm), inds.val[0]? = some i0 ∧
     (∃ τ u, Replays W T Δ (.infer .full CEnv.empty c.d.ty τ) ∧ Replays W T Δ (.whnf τ (.sort u))) ∧
-    OpenedRun ck'.en.t.scope.nodes ck'.en.locals xs qsF ∧ (∀ y ∈ rfF.val, y ∈ xs) ∧
+    OpenedRun ck'.en.t.scope ck'.en.locals xs qsF ∧ (∀ y ∈ rfF.val, y ∈ xs) ∧
     CtorTele (termCell ck'.en.t.scope)
       (CtorStep rows W T Δ ck' i0.params params ul fields inds levels)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) c.d.ty xs (qsF, rfF, shapes) bodyF ∧
@@ -1226,7 +1226,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     {G : Ghost} {Δ : Ctx} (hsafe : c.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en)
     (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = []) (hty : c.d.ty.val < termLen ck.en.t.scope)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul) {pqs : List (U32 × RawTerm)}
-    (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs) (hvfp : ValueFree ck.en.locals pqs)
+    (hps : OpenedRun ck.en.t.scope ck.en.locals params.val pqs) (hvfp : ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ ck'.en.«meta».val = [] ∧
       CtorCert rows (engineWorld ck'.en) G'.locals Δ ck ck' c inds params levels ul fields shapes := by
@@ -1341,7 +1341,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell c.en.t.scope) x.d.ty r) →
       Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ ul, LvlEval (arenaCell c.en.t.u.levels) result ul →
-      ∀ pqs, OpenedRun c.en.t.scope.nodes c.en.locals params.val pqs → ValueFree c.en.locals pqs →
+      ∀ pqs, OpenedRun c.en.t.scope c.en.locals params.val pqs → ValueFree c.en.locals pqs →
       GadgetsInv c.en.t rows c.gadgets →
       ∃ G' shs, QuotePost rows G Δ c.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
         ck'.en.«meta».val = [] ∧ shapes'.val = shapes.val ++ shs ∧
@@ -1404,7 +1404,7 @@ theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell ck.en.t.scope) x.d.ty r)
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)
-    {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs)
+    {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck.en.t.scope ck.en.locals params.val pqs)
     (hvfp : ValueFree ck.en.locals pqs) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ ck'.en.«meta».val = [] ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck.en.env ∧ ck0.en.context = ck.en.context ∧

@@ -15,7 +15,7 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
-private theorem arena_default_wf' {α : Type} {a : verified_arena.Arena α}
+private theorem arena_default_wf' {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
     InMemoryArenaWF a ∧ Leap.EndStatement.arenaLen a = 0 ∧
       ∀ i, Leap.EndStatement.arenaCell a i = none := by

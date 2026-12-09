@@ -397,7 +397,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
   refine ⟨dsSup, dsMeta, hdsSup, hdsMeta, hokOut, hlwOut, hinstOut, hntOut (hnt4.congr hn5 hm5 hk5 hi5),
     hxN5.trans hxNOut, hxL5.trans hxLOut, hnmOut.trans hn5, hkOut.trans hk5, hckOut, by rw [hckOut]; exact hstOut, hEOut,
     fun a ha => (hcert a ha).mono hxNOut hxLOut, havoid, hav, hdcOut,
-    fun hm => hmkOut input.t.scope.nodes hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm),
+    fun hm => hmkOut input.t.scope hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm),
     fun n d hget => hclAll n d (by rw [← hevOut]; exact hget), hvalF⟩
   obtain ⟨⟨raw, hraw, -⟩, -, hrules⟩ := hclAll n d ((env_get_rows hE6.table n d).mpr hd)
   exact ⟨⟨raw, hraw⟩, fun np ni nm nmin rules k ind hk r hr =>

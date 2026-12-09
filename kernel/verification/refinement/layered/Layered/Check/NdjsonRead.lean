@@ -472,14 +472,14 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
 
 /-- The handles of the rows decode in the node arena `a`: types, definition values and rule right-hand
 sides. -/
-def RowsIn (a : verified_arena.Arena expr_ast.Node) (rows : U32 → Option env.Decl) : Prop :=
-  ∀ n d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
-    (∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw) ∧
+def RowsIn (a : scope_backend.Storage) (rows : U32 → Option env.Decl) : Prop :=
+  ∀ n d, rows n = some d → (∃ raw, RawTermDenotes (termCell a) d.ty raw) ∧
+    (∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (termCell a) val raw) ∧
     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-      ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw
+      ∃ raw, RawTermDenotes (termCell a) r.rhs raw
 
-theorem RowsIn.congr {a b : verified_arena.Arena expr_ast.Node} {rows : U32 → Option env.Decl}
-    (h : RowsIn a rows) (hc : arenaCell b = arenaCell a) : RowsIn b rows := by
+theorem RowsIn.congr {a b : scope_backend.Storage} {rows : U32 → Option env.Decl}
+    (h : RowsIn a rows) (hc : termCell b = termCell a) : RowsIn b rows := by
   unfold RowsIn at h ⊢
   rw [hc]
   exact h
@@ -495,7 +495,7 @@ theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : TermArenasExtend t
 same universes, in which its rows decode. -/
 theorem EnvOK.shrink {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t' ev ctx rows) (hx : TermArenasExtend t.scope t'.scope)
-    (hu : t.u = t'.u) (hR : RowsIn t.scope.nodes rows) : EnvOK t ev ctx rows where
+    (hu : t.u = t'.u) (hR : RowsIn t.scope rows) : EnvOK t ev ctx rows where
   table := hE.table
   tyClosed n d h := (hE.tyClosed n d h).shrink hx (hR n d h).1
   valueClosed n d val hints h hk := (hE.valueClosed n d val hints h hk).shrink hx ((hR n d h).2.1 val hints hk)
@@ -522,7 +522,7 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
     (hxN : TermArenasExtend self1.t.scope self2.t.scope)
     (hxL : ArenaExtends self1.t.u.levels self2.t.u.levels)
     (hxK : ArenaExtends self1.env.name_keys self2.env.name_keys)
-    (hR : RowsIn self1.t.scope.nodes rows2)
+    (hR : RowsIn self1.t.scope rows2)
     (hdc : DepClosed self2) (hmb : MarksBelow self2 (termLen self1.t.scope))
     (hn : nodes.val = termLen self1.t.scope)
     (htw : env.Environment.take_writes self2.env = Result.ok (written, e1))
@@ -545,17 +545,17 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
 #print axioms ReadPhys.commit_rewind
 
 theorem EnvOK.rowsIn {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) : RowsIn t.scope.nodes rows := fun n d h =>
+    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) : RowsIn t.scope rows := fun n d h =>
   ⟨let ⟨raw, hr, _⟩ := hE.tyClosed n d h; ⟨raw, hr⟩,
     fun val hints hk => let ⟨raw, hr, _⟩ := hE.valueClosed n d val hints h hk; ⟨raw, hr⟩,
     fun np ni nm nmin rules k ind hk r hr => let ⟨raw, h', _⟩ := hE.rhsClosed n d np ni nm nmin rules k ind r h hk hr
       ⟨raw, h'⟩⟩
 
-theorem RowsIn.update {a : verified_arena.Arena expr_ast.Node} {rows : U32 → Option env.Decl} {n : U32}
-    {d : env.Decl} (h : RowsIn a rows) (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
-    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw)
+theorem RowsIn.update {a : scope_backend.Storage} {rows : U32 → Option env.Decl} {n : U32}
+    {d : env.Decl} (h : RowsIn a rows) (hty : ∃ raw, RawTermDenotes (termCell a) d.ty raw)
+    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (termCell a) val raw)
     (hrec : ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-      ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) :
+      ∃ raw, RawTermDenotes (termCell a) r.rhs raw) :
     RowsIn a (Function.update rows n (some d)) := by
   intro m d' hm
   by_cases hmn : m = n
@@ -605,7 +605,7 @@ def ArmPost (inp inp' : parse.Input) : Prop :=
     NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env inp'.context rows2 ∧
     (inp'.names = inp.names ∧ inp'.levels = inp.levels ∧ inp'.exprs = inp.exprs) ∧
     TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-    ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope.nodes rows2 ∧
+    ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope rows2 ∧
     DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) ∧
     inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
     inp'.defer_submit = true
@@ -664,12 +664,12 @@ theorem ConstDecl.facts {inp : parse.Input} {v : json.Value} {d : env.Decl} {val
 def CliqueOK (inp : parse.Input) : Prop :=
   ∀ m ∈ cliqueDefs inp.clique, TermClosed inp.t m.signature.ty ∧ TermClosed inp.t m.value
 
-theorem RowsIn.foldl {a : verified_arena.Arena expr_ast.Node} :
+theorem RowsIn.foldl {a : scope_backend.Storage} :
     ∀ (L : List (env.Decl × U32)) (rows : U32 → Option env.Decl), RowsIn a rows →
-      (∀ q ∈ L, (∃ raw, RawTermDenotes (arenaCell a) q.1.ty raw) ∧
-        (∀ val hints, q.1.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw) ∧
+      (∀ q ∈ L, (∃ raw, RawTermDenotes (termCell a) q.1.ty raw) ∧
+        (∀ val hints, q.1.kind = .Definition val hints → ∃ raw, RawTermDenotes (termCell a) val raw) ∧
         ∀ np ni nm nmin rules k ind, q.1.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-          ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
+          ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
       RowsIn a (L.foldl (fun r q => Function.update r q.1.name (some q.1)) rows)
   | [], _, h, _ => h
   | q :: L, rows, h, hL => by

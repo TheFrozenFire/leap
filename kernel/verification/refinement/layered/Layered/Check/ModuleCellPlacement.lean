@@ -86,7 +86,7 @@ theorem construct_artifact_cell {s s' : scope_backend.Storage} {node : expr_ast.
     {poly : Bool} {key : U32} (hwf : StorageWF s)
     (call : scope_backend.Storage.construct_artifact s node poly = Result.ok (some key, s')) :
     StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧
-      ∃ stored, arenaCell s'.nodes key.val = some stored ∧ physicalNodeV stored = physicalNodeV node := by
+      ∃ stored, termCell s' key.val = some stored ∧ physicalNodeV stored = physicalNodeV node := by
   obtain ⟨wf', grows, ⟨stored, hCell, hSame⟩, _, _⟩ := storage_node_spec hwf call
   exact ⟨wf', grows, stored, hCell, nodeSame_physicalNodeV hSame⟩
 
@@ -122,7 +122,7 @@ theorem TermRowsRead.cell_at {imports input reader rows needs literals records
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)
-      have restGrows : ArenaExtends scope.nodes out.t.scope.nodes :=
+      have restGrows : ArenaExtends scope.nodes out.t.scope :=
         restRead.nodes_extends wf'
       refine ⟨rows, node, rfl, by simp, operands, ?_⟩
       simp only [artifactCells, restGrows _ _ hStored, Option.map_some, hSame]

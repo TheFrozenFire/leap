@@ -151,8 +151,8 @@ def IndRowBind {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ
 
 /-- The literal-former coverage restriction of the recursor rows: every family former's type, read in the arena
 `N`, is a literal Π chain over the `np` parameters and the family's indices. -/
-def FormersLiteral (N : verified_arena.Arena expr_ast.Node) (inds : List inductive.Ind) (np : Nat) : Prop :=
-  ∀ i ∈ inds, ∃ R, RawTermDenotes (arenaCell N) i.d.ty R ∧
+def FormersLiteral (N : scope_backend.Storage) (inds : List inductive.Ind) (np : Nat) : Prop :=
+  ∀ i ∈ inds, ∃ R, RawTermDenotes (termCell N) i.d.ty R ∧
     ∀ j < np + i.indices.val, ∃ a b, rawPiPeel R j = some (.pi a b)
 
 /-- The constructor-dependent obligations of a block's recursor rows, over the recursor's universe parameters `ps`:
@@ -160,17 +160,17 @@ the minor premise group reads as the public cases, and each recursor rule satisf
 def RecrCtorOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι} {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step)
     (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
-    (nodesOut : verified_arena.Arena expr_ast.Node) (levelsOut : verified_arena.Arena level_ast.Univ)
+    (nodesOut : scope_backend.Storage) (levelsOut : verified_arena.Arena level_ast.Univ)
     (ps : List U32) (Pv Mv Miv : List (U32 × RawTerm)) (np nm nmin : Usize) (kLike : Bool)
     (inds : List inductive.Ind) (hnsorts : ι.nsorts = inds.length) (decls : List env.Decl) : Prop :=
   let E₁ := E₀.snoc (.inductive I)
   ∀ (hnd : ps.Nodup) (hpsLen : ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
     (∀ hE₁ : EnvWF E₁,
-      MinorsOblig (recWorld hE₁ B₁ (arenaCell nodesOut) (arenaCell levelsOut) ps hnd) .here dec hpsLen Pv Mv Miv) ∧
+      MinorsOblig (recWorld hE₁ B₁ (termCell nodesOut) (arenaCell levelsOut) ps hnd) .here dec hpsLen Pv Mv Miv) ∧
     ∀ (s : Fin ι.nsorts) (hsD : s.val < decls.length) (rules : alloc.vec.Vec env.Rule),
       (decls[s.val]'hsD).kind = .Recursor np (inds[s.val]'(hnsorts ▸ s.isLt)).indices nm nmin rules kLike
         (inds[s.val]'(hnsorts ▸ s.isLt)).d.name →
-      ∀ r ∈ rules.val, PrimaryRuleIotaOblig B₁ (arenaCell nodesOut) (arenaCell levelsOut) ps hnd s dec hpsLen r
+      ∀ r ∈ rules.val, PrimaryRuleIotaOblig B₁ (termCell nodesOut) (arenaCell levelsOut) ps hnd s dec hpsLen r
 
 /-- The typing of a block's constructors that `ordinary_block_admit_and_setSupported` consumes: its ordinary
 fields and their levels, its recursive fields' telescopes and indices, and its target indices. -/
@@ -244,7 +244,7 @@ locals among them, the number of minor premises, the gadgets' invariant over the
 `NOut`/`LOut` the checkers' arenas embed into, and the cells of the levels and of `Zero` there. -/
 def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 ck8 : check.Checker)
     (selfRec : inductive.Recursors)
-    (NOut : verified_arena.Arena expr_ast.Node) (LOut : verified_arena.Arena level_ast.Univ) (Δ : Ctx)
+    (NOut : scope_backend.Storage) (LOut : verified_arena.Arena level_ast.Univ) (Δ : Ctx)
     (inds : List inductive.Ind) (ctors : List inductive.Ctor) (i0 : inductive.Ind) (levels : Slice U32) (elim : U32)
     (Pv Mv Miv : List (U32 × RawTerm)) (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
     (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) : Prop :=
@@ -252,21 +252,21 @@ def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 
     (opens : List (List (U32 × RawTerm))),
     PiPeel (engineWorld ck8.en) T Δ (termCell ck8.en.t.scope) ck8.gadgets i0.d.ty Pv e0 ∧
     Pv.length = i0.params.val ∧
-    List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) params Pv ∧
+    List.Forall₂ (VarOK ck8.en.t.scope ck8.en.locals) params Pv ∧
     List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck8.en) T Δ ck8.en ck8.gadgets n Pv levels elim i info)
       inds infos ∧
-    List.Forall₂ (InfoIn ck8.en.t.scope.nodes ck8.en.locals) infos Is ∧
+    List.Forall₂ (InfoIn ck8.en.t.scope ck8.en.locals) infos Is ∧
     Mv = Is.map (·.2.2) ∧
     (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
       (fun a b => a.1.val < b.1.val) ∧
-    Miv.Sublist opens.flatten ∧ List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) selfRec.minors.val Miv ∧
+    Miv.Sublist opens.flatten ∧ List.Forall₂ (VarOK ck8.en.t.scope ck8.en.locals) selfRec.minors.val Miv ∧
     Miv.length = ctors.length ∧ Rs.length = ctors.length ∧ selfRec.minors.val.length = ctors.length ∧
     GadgetsInv ck8.en.t (ctors.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
         Function.update r c.d.name (some (ctorRow i0.params c)))
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
       ck8.gadgets ∧
-    ArenaExtends ck5.en.t.scope.nodes NOut ∧ ArenaExtends ck5.en.t.u.levels LOut ∧
-    ArenaExtends ck8.en.t.scope.nodes NOut ∧ ArenaExtends ck8.en.t.u.levels LOut ∧
+    ArenaExtends ck5.en.t.scope NOut ∧ ArenaExtends ck5.en.t.u.levels LOut ∧
+    ArenaExtends ck8.en.t.scope NOut ∧ ArenaExtends ck8.en.t.u.levels LOut ∧
     ArenaExtends ck7.en.t.u.levels LOut ∧ arenaCell LOut 0 = some .Zero ∧
     List.Forall₂ (fun l p => arenaCell LOut l.val = some (.Param p)) levels.val i0.d.params.val
 
@@ -374,7 +374,7 @@ satisfies `RecrCtorOblig`. -/
 def RecrRowsOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι} {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step)
     (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
-    (N1 nodesOut : verified_arena.Arena expr_ast.Node) (levelsOut : verified_arena.Arena level_ast.Univ)
+    (N1 nodesOut : scope_backend.Storage) (levelsOut : verified_arena.Arena level_ast.Univ)
     (ps : List U32) (Pv Mv Miv : List (U32 × RawTerm)) (np nm nmin : Usize) (kLike : Bool)
     (inds : List inductive.Ind) (hnsorts : ι.nsorts = inds.length) (ctors : List inductive.Ctor)
     (decls : List env.Decl) : Prop :=
@@ -401,7 +401,7 @@ def CtorsOrdMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.
         CtorTele (termCell ck3.en.t.scope)
           (CtorStep rowsF (engineWorld ck3.en) T Δ ck3 npU paramsS ul .Positive indsS lvlsS)
           ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) (ctors[j]'hj).d.ty xs sF ef →
-        OpenedRun ck3.en.t.scope.nodes ck3.en.locals xs sF.1 →
+        OpenedRun ck3.en.t.scope ck3.en.locals xs sF.1 →
         CtorOrdMatch B₀ (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnd (engineWorld ck3.en)
           T Δ I hnl np s c (ctors[j]'hj) (shapes[j]'hjs).val sF.1) ∧
       (∀ hnp : ι.nparams = np, CtorRigidMatch B₀ (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnd
@@ -538,7 +538,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 (∀ (s : Fin inds.val.length),
                   ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) →
                 GadgetsInv ck1.en.t rows ck1.gadgets →
-                OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs →
+                OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs →
                 params.val.length = i0.params.val →
                 (∀ i ∈ inds.val.take ils.val.length,
                   i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) →
@@ -620,9 +620,9 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                     selfRec.names = recnames.slice →
                     selfRec.universes = recps.slice →
                     selfRec.k = kLike →
-                    RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                    RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i0
                       (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is →
-                    List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+                    List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope Pv Mv Miv
                       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                       (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
                       decls.val (inds.val.zipIdx 0) →
@@ -785,7 +785,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                           (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
-                      RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
+                      RecrRowsOblig B₁ dec ck1.en.t.scope out.t.scope out.t.u.levels recps.val Pv Mv Miv i0.params
                         (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val ∧
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) ∧

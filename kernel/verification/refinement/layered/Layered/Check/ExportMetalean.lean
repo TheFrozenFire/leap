@@ -485,7 +485,7 @@ theorem inductive_add_export_metalean_sound
       (∀ (s : Fin inds.val.length),
         ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
       GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
+      OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
@@ -530,8 +530,8 @@ theorem inductive_add_export_metalean_sound
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
       Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
-      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
-      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
+      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False)) ∧
+      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
       (k = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
         ∃ c, ctors.val = [c] ∧ c.fields = 0#usize) ∧
@@ -578,9 +578,9 @@ theorem inductive_add_export_metalean_sound
           (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
           (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
         selfRec.names = recnames.slice ∧ selfRec.universes = recps.slice ∧ selfRec.k = k ∧
-        RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+        RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i0
           (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
-        List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+        List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope Pv Mv Miv
           (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
           (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) k)
           decls.val (inds.val.zipIdx 0) ∧
@@ -729,7 +729,7 @@ theorem inductive_add_export_metalean_sound
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                           (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
-                      RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
+                      RecrRowsOblig B₁ dec ck1.en.t.scope out.t.scope out.t.u.levels recps.val Pv Mv Miv i0.params
                         (Slice.len inds.slice) (Slice.len selfRec.minors) k inds.val hnsorts ctors.val decls.val →
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) →

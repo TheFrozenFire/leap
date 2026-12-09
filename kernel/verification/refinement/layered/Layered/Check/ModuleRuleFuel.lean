@@ -62,13 +62,13 @@ private theorem RawTermDenotes.rulePath {nodes : Nat → Option expr_ast.Node}
     exact ⟨_, read, Nat.le_refl _⟩
 
 /-- The path has one occupied slot per node and contains no repetitions. -/
-theorem RawTermDenotes.ruleDepth_lt {nodes : verified_arena.Arena expr_ast.Node}
-    (wf : InMemoryArenaWF nodes) {key : U32} {tree : RawTerm}
-    (read : RawTermDenotes (arenaCell nodes) key tree) : tree.ruleDepth < arenaLen nodes := by
+theorem RawTermDenotes.ruleDepth_lt {nodes : scope_backend.Storage}
+    (wf : TermStoreWF nodes) {key : U32} {tree : RawTerm}
+    (read : RawTermDenotes (termCell nodes) key tree) : tree.ruleDepth < termLen nodes := by
   obtain ⟨slots, distinct, len, inspected⟩ := RawTermDenotes.rulePath read
   have distinctValues : (slots.map (fun x : U32 => x.val)).Nodup :=
     distinct.map fun _ _ h => UScalar.eq_of_val_eq h
-  have inside : slots.map (fun x : U32 => x.val) ⊆ List.range (arenaLen nodes) := by
+  have inside : slots.map (fun x : U32 => x.val) ⊆ List.range (termLen nodes) := by
     intro n member
     simp only [List.mem_map, List.mem_range] at member ⊢
     obtain ⟨slot, inspectedSlot, rfl⟩ := member
@@ -80,18 +80,18 @@ theorem RawTermDenotes.ruleDepth_lt {nodes : verified_arena.Arena expr_ast.Node}
   omega
 
 /-- A rank on physical slots obtained from their unique decoded term. -/
-noncomputable def ruleRank (nodes : verified_arena.Arena expr_ast.Node) (index : Nat) : Nat :=
+noncomputable def ruleRank (nodes : scope_backend.Storage) (index : Nat) : Nat :=
   open Classical in
   if read : ∃ (tree : RawTerm) (slot : U32), slot.val = index ∧
-      RawTermDenotes (arenaCell nodes) slot tree
+      RawTermDenotes (termCell nodes) slot tree
   then read.choose.ruleDepth
   else 0
 
-private theorem ruleRank_eq {nodes : verified_arena.Arena expr_ast.Node}
-    {key : U32} {tree : RawTerm} (read : RawTermDenotes (arenaCell nodes) key tree) :
+private theorem ruleRank_eq {nodes : scope_backend.Storage}
+    {key : U32} {tree : RawTerm} (read : RawTermDenotes (termCell nodes) key tree) :
     ruleRank nodes key.val = tree.ruleDepth := by
   have available : ∃ (t : RawTerm) (slot : U32), slot.val = key.val ∧
-      RawTermDenotes (arenaCell nodes) slot t := ⟨tree, key, rfl, read⟩
+      RawTermDenotes (termCell nodes) slot t := ⟨tree, key, rfl, read⟩
   unfold ruleRank
   rw [dite_eq_left available]
   obtain ⟨slot, same, selected⟩ := available.choose_spec
@@ -100,11 +100,11 @@ private theorem ruleRank_eq {nodes : verified_arena.Arena expr_ast.Node}
 
 /-- A physical cell is decoded at its numeric handle in the same store. -/
 theorem ArenasOK.decodeAt {L : verified_arena.Arena level_ast.Univ}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {nodes : scope_backend.Storage}
     {metas : verified_arena.Arena scope_backend.Meta}
     (store : ArenasOK L nodes metas) {i : Nat} {n : expr_ast.Node}
-    (atSlot : arenaCell nodes i = some n) :
-    ∃ (key : U32) (tree : RawTerm), key.val = i ∧ RawTermDenotes (arenaCell nodes) key tree := by
+    (atSlot : termCell nodes i = some n) :
+    ∃ (key : U32) (tree : RawTerm), key.val = i ∧ RawTermDenotes (termCell nodes) key tree := by
   have below := arenaCell_some_lt store.nodesWF atSlot
   have bound := store.nodesBound
   rw [U32.max_eq] at bound
@@ -117,13 +117,13 @@ theorem ArenasOK.decodeAt {L : verified_arena.Arena level_ast.Univ}
 /-- Every occupied slot has bounded rank, with strict descent at the actual
 function and lambda-body cells. This uses the store's decodings. -/
 theorem ArenasOK.ruleRank_spec {L : verified_arena.Arena level_ast.Univ}
-    {nodes : verified_arena.Arena expr_ast.Node} {metas : verified_arena.Arena scope_backend.Meta}
+    {nodes : scope_backend.Storage} {metas : verified_arena.Arena scope_backend.Meta}
     (store : ArenasOK L nodes metas) :
-    (∀ {i f x}, arenaCell nodes i = some (.App f x) →
-      ruleRank nodes f.val < ruleRank nodes i ∧ (arenaCell nodes f.val).isSome) ∧
-    (∀ {i ty b}, arenaCell nodes i = some (.Lam ty b) →
-      ruleRank nodes b.val < ruleRank nodes i ∧ (arenaCell nodes b.val).isSome) ∧
-    (∀ {i n}, arenaCell nodes i = some n → ruleRank nodes i < arenaLen nodes) := by
+    (∀ {i f x}, termCell nodes i = some (.App f x) →
+      ruleRank nodes f.val < ruleRank nodes i ∧ (termCell nodes f.val).isSome) ∧
+    (∀ {i ty b}, termCell nodes i = some (.Lam ty b) →
+      ruleRank nodes b.val < ruleRank nodes i ∧ (termCell nodes b.val).isSome) ∧
+    (∀ {i n}, termCell nodes i = some n → ruleRank nodes i < termLen nodes) := by
   refine ⟨?_, ?_, ?_⟩
   · intro i f x atSlot
     obtain ⟨key, tree, rfl, read⟩ := store.decodeAt atSlot
@@ -206,10 +206,10 @@ private theorem physicalChild {nodes : Nat → Option expr_ast.Node} {key : U32}
 physical specialization of rule placement. The virtual case uses its own
 section-table traversal order. -/
 theorem ArenasOK.physicalRuleRanks {L : verified_arena.Arena level_ast.Univ}
-    {nodes : verified_arena.Arena expr_ast.Node} {metas : verified_arena.Arena scope_backend.Meta}
+    {nodes : scope_backend.Storage} {metas : verified_arena.Arena scope_backend.Meta}
     (store : ArenasOK L nodes metas) (cells : Cells Nat)
-    (nodeView : ∀ i, cells.node i = (arenaCell nodes i).map physicalNodeV)
-    (nodeBound : cells.nodeCount = arenaLen nodes) {rhs : Nat}
+    (nodeView : ∀ i, cells.node i = (termCell nodes i).map physicalNodeV)
+    (nodeBound : cells.nodeCount = termLen nodes) {rhs : Nat}
     (root : (cells.node rhs).isSome) :
     (∀ {i}, Below cells.node NodeView.children rhs i → (cells.node i).isSome) ∧
     (∀ {i f x}, cells.node i = some (.app f x) →

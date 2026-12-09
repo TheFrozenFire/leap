@@ -239,7 +239,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     commit_rewind_ok (self1 := { pre with env := { pre.env with written := wl } }) hArc hok hok2 hxN' hn hdc2 hmb2
       htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK inp'.t inp'.env inp'.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK inp'.t inp'.env inp'.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE' n d hd
     have hg : env.Environment.get m1.env n = Result.ok (.Ok d) := by
       rw [← he']; exact (env_get_rows hE'.table n d).mpr hd

@@ -140,11 +140,11 @@ end
 /-! ### Terms and locals avoiding names -/
 
 /-- A term of the arena whose raw term avoids the names `S`. -/
-def RawNamed (nodes : verified_arena.Arena expr_ast.Node) (e : U32) (S : U32 → Bool) : Prop :=
-  ∃ raw, RawTermDenotes (arenaCell nodes) e raw ∧ ∀ c, ConstIn c raw → S c = false
+def RawNamed (nodes : scope_backend.Storage) (e : U32) (S : U32 → Bool) : Prop :=
+  ∃ raw, RawTermDenotes (termCell nodes) e raw ∧ ∀ c, ConstIn c raw → S c = false
 
 /-- The engine locals at indices allowed by `F` have types and values avoiding the names `S`. -/
-def LocalsNamed (nodes : verified_arena.Arena expr_ast.Node) (locals : List (U32 × Option U32))
+def LocalsNamed (nodes : scope_backend.Storage) (locals : List (U32 × Option U32))
     (S : U32 → Bool) (F : Nat → Prop) : Prop :=
   ∀ k ty val, locals[k]? = some (ty, val) → F k → RawNamed nodes ty S ∧ ∀ e, val = some e → RawNamed nodes e S
 
@@ -152,23 +152,23 @@ def LocalsNamed (nodes : verified_arena.Arena expr_ast.Node) (locals : List (U32
 def NamesFresh (W : World) (S : U32 → Bool) : Prop :=
   WorldSubClosed (maskWorld W S) W S ∧ KnownClean W S ∧ StringKnownClean W S
 
-theorem RawNamed.mono {nodes nodes' : verified_arena.Arena expr_ast.Node} {e : U32} {S : U32 → Bool}
-    (h : RawNamed nodes e S) (hx : ArenaExtends nodes nodes') : RawNamed nodes' e S := by
+theorem RawNamed.mono {nodes nodes' : scope_backend.Storage} {e : U32} {S : U32 → Bool}
+    (h : RawNamed nodes e S) (hx : TermArenasExtend nodes nodes') : RawNamed nodes' e S := by
   obtain ⟨raw, hr, hn⟩ := h
   exact ⟨raw, hr.mono hx, hn⟩
 
-theorem RawNamed.of_raw {nodes : verified_arena.Arena expr_ast.Node} {e : U32} {raw : RawTerm} {S : U32 → Bool}
-    (h : RawNamed nodes e S) (hr : RawTermDenotes (arenaCell nodes) e raw) : ∀ c, ConstIn c raw → S c = false := by
+theorem RawNamed.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} {S : U32 → Bool}
+    (h : RawNamed nodes e S) (hr : RawTermDenotes (termCell nodes) e raw) : ∀ c, ConstIn c raw → S c = false := by
   obtain ⟨raw', hr', hn⟩ := h
   rw [RawTermDenotes.functional hr hr']
   exact hn
 
-theorem RawNamed.none {nodes : verified_arena.Arena expr_ast.Node} {e : U32} {raw : RawTerm}
-    (hr : RawTermDenotes (arenaCell nodes) e raw) : RawNamed nodes e (fun _ => false) :=
+theorem RawNamed.none {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm}
+    (hr : RawTermDenotes (termCell nodes) e raw) : RawNamed nodes e (fun _ => false) :=
   ⟨raw, hr, fun _ _ => rfl⟩
 
-theorem LocalsNamed.grow {a b : verified_arena.Arena expr_ast.Node} {L L' : List (U32 × Option U32)}
-    {S : U32 → Bool} {F : Nat → Prop} (h : LocalsNamed a L S F) (hx : ArenaExtends a b)
+theorem LocalsNamed.grow {a b : scope_backend.Storage} {L L' : List (U32 × Option U32)}
+    {S : U32 → Bool} {F : Nat → Prop} (h : LocalsNamed a L S F) (hx : TermArenasExtend a b)
     (hl : ∃ added, L' = L ++ added) (hF : ∀ i, F i → i < L.length) : LocalsNamed b L' S F := by
   obtain ⟨added, rfl⟩ := hl
   intro k ty val hk hFk
@@ -176,7 +176,7 @@ theorem LocalsNamed.grow {a b : verified_arena.Arena expr_ast.Node} {L L' : List
   obtain ⟨h1, h2⟩ := h k ty val hk hFk
   exact ⟨h1.mono hx, fun e he => (h2 e he).mono hx⟩
 
-theorem LocalsNamed.push {a : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+theorem LocalsNamed.push {a : scope_backend.Storage} {L : List (U32 × Option U32)}
     {S : U32 → Bool} {F : Nat → Prop} {ty : U32} (h : LocalsNamed a L S F)
     (hty : RawNamed a ty S) : LocalsNamed a (L ++ [(ty, none)]) S (fun i => F i ∨ i = L.length) := by
   intro k ty' val hk hFk
@@ -193,7 +193,7 @@ theorem LocalsNamed.push {a : verified_arena.Arena expr_ast.Node} {L : List (U32
     obtain ⟨rfl, rfl⟩ := hk
     exact ⟨hty, fun e he => by cases he⟩
 
-theorem LocalsNamed.add {nodes : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+theorem LocalsNamed.add {nodes : scope_backend.Storage} {L : List (U32 × Option U32)}
     {S : U32 → Bool} {F : Nat → Prop} {k : Nat} {ty : U32} {val : Option U32} (h : LocalsNamed nodes L S F)
     (hk : L[k]? = some (ty, val)) (hty : RawNamed nodes ty S) (hval : ∀ e, val = some e → RawNamed nodes e S) :
     LocalsNamed nodes L S (fun i => F i ∨ i = k) := by
@@ -204,7 +204,7 @@ theorem LocalsNamed.add {nodes : verified_arena.Arena expr_ast.Node} {L : List (
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hk')
     exact ⟨hty, hval⟩
 
-theorem LocalsScoped.add {nodes : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+theorem LocalsScoped.add {nodes : scope_backend.Storage} {L : List (U32 × Option U32)}
     {F : Nat → Prop} {k : Nat} {ty : U32} {val : Option U32} (h : LocalsScoped nodes L F)
     (hk : L[k]? = some (ty, val)) (hty : RawScoped nodes ty (fun i => F i ∧ i < k))
     (hval : ∀ e, val = some e → RawScoped nodes e (fun i => F i ∧ i < k)) :
@@ -220,7 +220,7 @@ theorem LocalsScoped.add {nodes : verified_arena.Arena expr_ast.Node} {L : List 
     have hm : ∀ i, (F i ∧ i < k') → (F i ∨ i = k') ∧ i < k' := fun i hi => ⟨.inl hi.1, hi.2⟩
     exact ⟨hty.mono (ArenaExtends.refl _) hm, fun e he => (hval e he).mono (ArenaExtends.refl _) hm⟩
 
-theorem LocalsNamed.mono {nodes : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+theorem LocalsNamed.mono {nodes : scope_backend.Storage} {L : List (U32 × Option U32)}
     {S : U32 → Bool} {F F' : Nat → Prop} (h : LocalsNamed nodes L S F) (hF : ∀ i, F' i → F i) :
     LocalsNamed nodes L S F' := fun k ty val hk hFk => h k ty val hk (hF k hFk)
 
@@ -361,8 +361,8 @@ theorem NamesFresh.back {en : nbe.Engine} {W' : World} {S : U32 → Bool} {ctx :
 
 /-- A scoped term avoiding `S` is clean in an engine's world whose string builtins avoid `S`. -/
 theorem RawNamed.clean {en : nbe.Engine} {e : U32} {S : U32 → Bool} {F : Nat → Prop}
-    (hs : StringKnownClean (engineWorld en) S) (hR : RawScoped en.t.scope.nodes e F)
-    (hN : RawNamed en.t.scope.nodes e S) : CleanTerm (engineWorld en) S F e := by
+    (hs : StringKnownClean (engineWorld en) S) (hR : RawScoped en.t.scope e F)
+    (hN : RawNamed en.t.scope e S) : CleanTerm (engineWorld en) S F e := by
   obtain ⟨raw, hr, hf⟩ := hR
   refine ⟨fun c hc => hN.of_raw hr c (constIn_of_cTermNames (fun _ => rfl) hc hr), fun i hi => ?_, fun _ => hs⟩
   obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi hr
@@ -371,14 +371,14 @@ theorem RawNamed.clean {en : nbe.Engine} {e : U32} {S : U32 → Bool} {F : Nat �
 /-- A clean term of an engine's world that decodes avoids `S`. -/
 theorem RawNamed.of_clean {en : nbe.Engine} {e : U32} {raw : RawTerm} {S : U32 → Bool} {F : Nat → Prop}
     (hr : RawTermDenotes (termCell en.t.scope) e raw) (h : CleanTerm (engineWorld en) S F e) :
-    RawNamed en.t.scope.nodes e S :=
+    RawNamed en.t.scope e S :=
   ⟨raw, hr, fun c hc => h.1 c (cTermNames_of_constIn (fun _ => rfl) hr hc)⟩
 
 /-- The world of an engine whose locals are scoped and avoid `S`, which does not declare `S` and whose
 builtins avoid it, is clean for its ghost locals. -/
 theorem cleanWorld_of_named {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {S : U32 → Bool} {F : Nat → Prop}
     (hinv : Inv (engineWorld en) G Δ en) (hfr : NamesFresh (engineWorld en) S)
-    (hs : LocalsScoped en.t.scope.nodes en.locals.val F) (hn : LocalsNamed en.t.scope.nodes en.locals.val S F) :
+    (hs : LocalsScoped en.t.scope en.locals.val F) (hn : LocalsNamed en.t.scope en.locals.val S F) :
     CleanWorld (engineWorld en) G.locals Δ.context S F := by
   have hsub := hfr.1
   have hk : ∀ k, ∀ lid l, G.locals Δ.context lid = some l → l.index = k → F k →
@@ -409,9 +409,9 @@ theorem QuotePost.named {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : Qu
       CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w)
     (hw : w.val < termLen en'.t.scope) {S : U32 → Bool} {F : Nat → Prop} (ho : OuterOK rows en)
     (hfr : NamesFresh (engineWorld en) S) (hFlt : ∀ i, F i → i < en.locals.val.length)
-    (hLS : LocalsScoped en.t.scope.nodes en.locals.val F) (hLN : LocalsNamed en.t.scope.nodes en.locals.val S F)
-    (hRS : RawScoped en.t.scope.nodes e F) (hRN : RawNamed en.t.scope.nodes e S) :
-    RawNamed en'.t.scope.nodes w S := by
+    (hLS : LocalsScoped en.t.scope en.locals.val F) (hLN : LocalsNamed en.t.scope en.locals.val S F)
+    (hRS : RawScoped en.t.scope e F) (hRN : RawNamed en.t.scope e S) :
+    RawNamed en'.t.scope w S := by
   obtain ⟨raw, hr⟩ := hq.outer.decodes hw
   have hfr' := hfr.engine ho.env hq.env hq.known hq.xN
   exact RawNamed.of_clean (F := F) hr (hcl _ _ _ F (WorldExtends.refl _) (fun _ _ _ h => h)

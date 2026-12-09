@@ -57,9 +57,9 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
-    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
-    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False))
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∀ d ∈ decls.val, CountsBelow d := by
   obtain ⟨_, self, i0, pqs, infos, Is, qsM, _, ms, _, opens, Miv, _,
@@ -102,7 +102,7 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
 theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input} {d d' : env.Decl}
     {recmap : Slice (U32 × U32)} {pqs : List (U32 × RawTerm)}
     (h : inductive.Nested.restore_recursor nst inp d recmap = ok (.Ok d', inp'))
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope.nodes nst pqs)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hd : RowOK inp.t inp.env d) (hc : CountsBelow d) : CountsBelow d' := by
   unfold inductive.Nested.restore_recursor at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -149,7 +149,7 @@ theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : indu
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Decl) (input : parse.Input) (restored : alloc.vec.Vec env.Decl)
       (out : (core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)) × parse.Input),
       inductive.Nested.restore_recursors_loop recmap iter self input restored = ok out →
-      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope.nodes self pqs →
+      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ p ∈ recmap.val, RecGood input.env p.2) →
       (∀ d ∈ iter.val, RowOK input.t input.env d) → (∀ d ∈ restored.val, RowOK input.t input.env d) →
       (∀ d ∈ iter.val, CountsBelow d) → (∀ d ∈ restored.val, CountsBelow d) →

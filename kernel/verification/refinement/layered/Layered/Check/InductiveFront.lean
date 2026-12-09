@@ -158,7 +158,7 @@ theorem inductive_generate_inner_of_front
       (∀ (s : Fin inds.val.length),
         ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
       GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
+      OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
@@ -203,8 +203,8 @@ theorem inductive_generate_inner_of_front
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
       Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
-      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
-      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
+      (∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False)) ∧
+      (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
       (k = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
         ∃ c, ctors.val = [c] ∧ c.fields = 0#usize) ∧
@@ -251,16 +251,16 @@ theorem inductive_generate_inner_of_front
           (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
           (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
         selfRec.names = recnames.slice ∧ selfRec.universes = recps.slice ∧ selfRec.k = k ∧
-        RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+        RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i0
           (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
-        List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+        List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope Pv Mv Miv
           (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
           (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) k)
           decls.val (inds.val.zipIdx 0)) ∧
       Tail out4 decls recursive reflexive res ils ds ck5 names ∧
       -- the inputs of the second stage's literal transport
-      ((∀ ind ∈ inds.val, RawLit inp2.t.scope.nodes ind.d.ty) →
-        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp2.t.scope.nodes root) →
+      ((∀ ind ∈ inds.val, RawLit inp2.t.scope ind.d.ty) →
+        (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp2.t.scope root) →
         ∀ q ∈ pqs, ¬ RawHasLit strGate q.2) ∧
       ((∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
           (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp2 text = Result.ok o) ∧
@@ -350,7 +350,7 @@ theorem inductive_generate_inner_of_front
   simp only [vec_deref_val] at hi0R hMivLen hRuleIn hDeclOut hMinC hMC hgI8
   simp only [vec_deref_val] at hall1 hCleanRaw1 hCtorsFilt hds1 hils1 hcerts3 hb5 htys7 hcls7 hcrs7
   simp only [vec_deref_val] at hlen7 hkEq hRowO hkeepO hEO hDeclRec hDeclNames hrlen
-  have hEqDeref : ∀ {α : Type} (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
+  have hEqDeref : ∀ {α : Type} [ArenaRecord α] (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
     fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
   -- the name-free formers
   have hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →
@@ -371,7 +371,7 @@ theorem inductive_generate_inner_of_front
     have hFr2 : NamesFresh (staticWorld inp2.t inp2.env inp2.context inp2.context.known) S := by
       rw [← hEqW2]
       exact NamesFresh.back (en := en2) hFrS hE2 (by rw [hEqW2]; exact hX1)
-    have hRN2 : ∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty S := by
+    have hRN2 : ∀ ind ∈ inds.val, RawNamed inp2.t.scope ind.d.ty S := by
       intro ind hind
       obtain ⟨raw, hraw, _⟩ := (hfs2 ind hind).1
       exact ⟨raw, hraw, fun c hc => hNmS ind hind c (cTermNames_sub hX1.node
@@ -426,7 +426,7 @@ theorem inductive_generate_inner_of_front
     obtain ⟨x, hx, hri⟩ := forall₂_left_exists hRuleIn.flip _ hy1
     rw [hrow.1, hri.1]
     exact List.mem_map_of_mem (List.of_mem_zip hx).1
-  have hRecs : RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i
+  have hRecs : RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i
       (alloc.vec.Vec.deref levels) elim Pv (Is.map (·.2.2)) Miv Rs Is := by
     obtain ⟨e08, hPeel8⟩ := hPeel
     have h1 : crs.length = (ms.zip (cas.zip opens)).length := hMinC.length_eq

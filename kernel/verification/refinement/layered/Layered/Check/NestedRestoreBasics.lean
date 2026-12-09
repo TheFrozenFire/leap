@@ -68,13 +68,13 @@ def paramsF (pqs : List (U32 × RawTerm)) : Nat → Prop := addQs (fun _ => Fals
 /-- The nested pass's parameters `pqs` over the nodes `nodes`: they are opened locals of its saved locals,
 each parameter's type mentions only earlier parameters, and each container application it rewrites to
 mentions only parameters. -/
-def NestedRestoreAt (nodes : verified_arena.Arena expr_ast.Node) (nst : inductive.Nested)
+def NestedRestoreAt (nodes : scope_backend.Storage) (nst : inductive.Nested)
     (pqs : List (U32 × RawTerm)) : Prop :=
   nst.params.val.length < 2 ^ 32 ∧ OpenedRun nodes nst.locals nst.params.val pqs ∧
     TeleScoped (fun _ => False) pqs ∧ ∀ p ∈ nst.mapping.val, RawScoped nodes p.2 (paramsF pqs)
 
-theorem NestedRestoreAt.mono {a b : verified_arena.Arena expr_ast.Node} {nst : inductive.Nested}
-    {pqs : List (U32 × RawTerm)} (h : NestedRestoreAt a nst pqs) (hx : ArenaExtends a b) :
+theorem NestedRestoreAt.mono {a b : scope_backend.Storage} {nst : inductive.Nested}
+    {pqs : List (U32 × RawTerm)} (h : NestedRestoreAt a nst pqs) (hx : TermArenasExtend a b) :
     NestedRestoreAt b nst pqs :=
   ⟨h.1, h.2.1.grow hx ⟨[], by simp⟩, h.2.2.1, fun p hp => (h.2.2.2 p hp).mono hx fun _ h => h⟩
 

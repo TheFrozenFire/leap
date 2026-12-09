@@ -169,7 +169,7 @@ theorem inductive_declare_entry_sound
                (∀ (s : Fin inds.val.length),
                  ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
                GadgetsInv ck1.en.t rows ck1.gadgets ∧
-               OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧
+               OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs ∧
                params.val.length = i0.params.val ∧
                (∀ i ∈ inds.val.take ils.val.length,
                  i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
@@ -249,9 +249,9 @@ theorem inductive_declare_entry_sound
                    selfRec.names = recnames.slice ∧
                    selfRec.universes = recps.slice ∧
                    selfRec.k = kLike ∧
-                   RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                   RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i0
                      (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
-                   List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+                   List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope Pv Mv Miv
                      (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                      (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
                      decls.val (inds.val.zipIdx 0) ∧
@@ -371,7 +371,7 @@ theorem inductive_declare_entry_sound
                              (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                              ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                              (termCell inp1.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
-                         RecrRowsOblig B₁ dec ck1.en.t.scope.nodes inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv i0.params
+                         RecrRowsOblig B₁ dec ck1.en.t.scope inp1.t.scope inp1.t.u.levels recps.val Pv Mv Miv i0.params
                            (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val →
                          (∀ n dRaw occ, rows n = some dRaw →
                            B₁.resolve n = some occ → L₀.B.resolve n = some occ) →
@@ -747,7 +747,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (s : S) (o o' : O) (f : F) (r : R),
         parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
         inst.call_once f (s, o) = Result.ok (r, o'))
-      (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
         (back : Option (storage.Base α) → storage.Base α),
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -1219,7 +1219,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) →
               LvlEval (arenaCell ck1.en.t.u.levels) res ul →
               List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) →
-              OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs →
+              OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs →
               params.val.length = i0.params.val →
               List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
               ils.val.length = inds.val.length →
@@ -1280,9 +1280,9 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                 selfRec.names = recnames.slice →
                 selfRec.universes = recps.slice →
                 selfRec.k = kLike →
-                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope out4.t.u.levels Δ7 inds.val ctors.val i0
                   (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is →
-                List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+                List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope Pv Mv Miv
                   (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                   (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
                   decls.val (inds.val.zipIdx 0) →
@@ -1414,7 +1414,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                       ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                       (termCell inp1.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
-                  RecrRowsOblig B₁ dec ck1.en.t.scope.nodes inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv i0.params
+                  RecrRowsOblig B₁ dec ck1.en.t.scope inp1.t.scope inp1.t.u.levels recps.val Pv Mv Miv i0.params
                     (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val ∧
                   (∀ n dRaw occ, rows n = some dRaw → B₁.resolve n = some occ → L₀.B.resolve n = some occ) ∧
                   (∀ n occ, B₁.resolve n = some occ →
@@ -2134,7 +2134,7 @@ theorem flush_batch_stepF {inp inp' : parse.Input} {T₀ T₁ : M1Target}
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -3244,7 +3244,7 @@ theorem m1_chain_new_level_node_declare_flush
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -3760,7 +3760,7 @@ theorem m1_chain_declare_quot_type
       indDecor_mono := fun η dec hd => by
         change (B₀.indDecor η).map _ = _
         rw [hd]; rfl }
-  -- Helper: `CTermNames` on `sig.ty` is empty under any arena extending `inp.t.scope.nodes`!
+  -- Helper: `CTermNames` on `sig.ty` is empty under any arena extending `inp.t.scope`!
   have hTyNoConst : ∀ (nd : Nat → Option expr_ast.Node),
       (∀ k v, termCell inp.t.scope k = some v → nd k = some v) →
       ∀ c, ¬ CTermNames (fun e => nd e.val) sig.ty c := by

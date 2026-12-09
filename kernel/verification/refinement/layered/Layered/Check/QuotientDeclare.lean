@@ -89,7 +89,7 @@ theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx :
     cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- An occupied cell of an in-memory arena is what indexing it returns. -/
-theorem arena_index_of_cell {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
+theorem arena_index_of_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
     (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some x) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = ok x := by
   unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
