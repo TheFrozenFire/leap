@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Generate typed host instructions and consuming equations from the stamped Lean image."""
-import contextlib
 import csv
 import hashlib
-import io
 from pathlib import Path
 import re
 import sys
@@ -44,26 +42,12 @@ REFUSED = {
 }
 
 
-def refusal(roots):
-    """The `refuse_in_cores` command over `roots` and the refused symbols the stamped image defines."""
+def refusal(extra):
+    """`refuse_in_cores` over the module's definitions and `extra`, with the refused symbols the stamped image defines."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     present = sorted(n for n in REFUSED
                      if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
-    if not roots:
-        raise ValueError("no generated definition to check against the refused symbols")
-    return "\nrefuse_in_cores [" + ", ".join(present) + "] in [" + ", ".join(sorted(set(roots))) + "]"
-
-
-def checked_defs(emit):
-    """Run `emit`, print its output, and follow it with the refusal check over every definition it printed."""
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        emit()
-    text = buffer.getvalue()
-    head, end = text.rstrip().rsplit("\n", 1)
-    print(head)
-    print(refusal(re.findall(r"^def ([^\s(:]+)", text, re.M)))
-    print(end)
+    return "\nrefuse_in_cores [" + ", ".join(present) + "] with [" + ", ".join(sorted(set(extra))) + "]"
 
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
@@ -981,6 +965,7 @@ theorem checkpointCore_factors (i : parse.Input) :
         pointwise_body(f"runClosureProgram_{i}", entry, [], [f"parse.worker_entry := workerBody_{j}"], program=True)
         print(f"\ndef runClosure_{i} (capture : {once.split('.Insts.')[0]}) (arg : Unit) := "
               f"(runClosureProgram_{i} capture arg).implementation")
+    print(refusal([]))
     print("\nend Leap.Host.Generated")
 
 
@@ -1125,6 +1110,6 @@ if __name__ == "__main__":
         bodies = declarations()
         emit_instructions(bodies, instructions(bodies))
     elif not sys.argv[1:]:
-        checked_defs(main)
+        main()
     else:
         sys.exit("usage: gen-host-graph.py [boundary|instructions]")

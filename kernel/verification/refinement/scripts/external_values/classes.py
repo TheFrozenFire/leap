@@ -189,12 +189,19 @@ def unused_walk(output, names):
 
 
 
-REFUSAL_CONTROL = """import LeapRefinement.Host.Refused
+REFUSAL_PRELUDE = """import LeapRefinement.Host.Refused
 import Kernel
 open Aeneas Aeneas.Std Result Kernel
-def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a
-refuse_in_cores [alloc.sync.Arc.get_mut] in [liftedSource]
 """
+# Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper.
+REFUSAL_CONTROLS = {
+    "Lift": "def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a\n",
+    "Decide": "noncomputable def branch (a : alloc.sync.Arc U32) : Bool :=\n"
+              "  @decide (alloc.sync.Arc.get_mut Unit a = ok (some a, fun o => o.getD a)) (Classical.propDecidable _)\n",
+    "Opaque": "opaque hiddenGetMut : alloc.sync.Arc U32 → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
+              "  fun a => alloc.sync.Arc.get_mut Unit a\n"
+              "def viaOpaque (a : alloc.sync.Arc U32) := hiddenGetMut a\n",
+}
 
 
 def refusal_premise(output):
@@ -203,16 +210,17 @@ def refusal_premise(output):
     errors = []
     for module in ("Generated", "Boundary"):
         text = (ROOT / "src/LeapRefinement/Host" / f"{module}.lean").read_text()
-        found = re.findall(r"^refuse_in_cores \[([^\]]*)\] in \[", text, re.M)
+        found = re.findall(r"^refuse_in_cores \[([^\]]*)\] with \[", text, re.M)
         listed = {n.strip() for n in found[0].split(",")} if len(found) == 1 else set()
         if missing := sorted(PROOF_DEVICES - listed):
             errors.append(f"Host/{module}.lean does not refuse the proof devices {missing}")
-    control = output / "RefusalControl.lean"
-    control.write_text(REFUSAL_CONTROL)
-    proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if proc.returncode != 1 or "reaches the refused symbol alloc.sync.Arc.get_mut" not in proc.stdout:
-        errors.append(f"refusal control accepted a core lifting arc_exclusive_mut: {proc.stdout[-500:]}")
+    for label, body in REFUSAL_CONTROLS.items():
+        control = output / f"RefusalControl{label}.lean"
+        control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
+        proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if proc.returncode != 1 or "reaches the refused symbol alloc.sync.Arc.get_mut" not in proc.stdout:
+            errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
     return errors
 
 def missing_host_evidence(names, checked, plan_rows):
