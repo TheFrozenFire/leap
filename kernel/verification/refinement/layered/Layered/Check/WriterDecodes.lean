@@ -835,7 +835,7 @@ def u8ListToUInt8 (bs : List U8) : List UInt8 :=
   bs.map (fun b => UInt8.ofNat b.val)
 
 /-- Installed-module and declaration-ownership invariants of `input` for `sections`
-(discharged from `RepViews.artifactsMatch`/`ownersMatch`, `NoUnowned`, and `SectionsMatch`). -/
+(discharged from `RepViews.artifactsMatch`/`ownersMatch`, `NoUnowned`, `SectionsMatch`, and the level arena's `LevelArenaWF`). -/
 structure BootstrapViewsOK (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) : Prop where
   modulesOK : ∀ (ord : Nat) (hord : ord < sections.val.length),
@@ -886,6 +886,8 @@ structure BootstrapViewsOK (input : parse.Input)
       decodeArtifactTables (arenaLen input.env.names) (u8ListToUInt8 tblBytes.val) =
         some (names, levels, terms, rows) ∧
       (rows[r]'hr).name = k.val
+  /-- The level arena is in-memory well formed, so a level it names lies below its length. -/
+  levelsWF : InMemoryArenaWF input.t.u.levels
 
 /-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry` encodes
 from `input`, `sections`, and `toolchain`. -/
