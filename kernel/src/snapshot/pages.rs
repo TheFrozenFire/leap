@@ -12,7 +12,11 @@ pub(super) trait Footprint {
 }
 
 pub(super) fn decoded_bytes<T: Footprint>(page: &[T]) -> usize {
-    size_of_val(page) + page.iter().map(T::indirect_bytes).sum::<usize>()
+    let mut bytes = size_of_val(page);
+    for record in page {
+        bytes = bytes.wrapping_add(record.indirect_bytes());
+    }
+    bytes
 }
 
 const ARC_HEADER: usize = 2 * size_of::<usize>();

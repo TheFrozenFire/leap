@@ -146,7 +146,10 @@ impl<T> Cache<T> {
     {
         // A probationary hit restores the same allocation. Its queue entry
         // stays in place until the next eviction sweep recognizes the reuse.
-        if let Some(values) = self.residents.lock().unwrap().parked.remove(&page) {
+        let mut residents = self.residents.lock().unwrap();
+        let parked = residents.parked.remove(&page);
+        drop(residents);
+        if let Some(values) = parked {
             return values;
         }
         let start = page * PAGE;
@@ -158,31 +161,33 @@ impl<T> Cache<T> {
         let values = values.into_boxed_slice();
         let bytes = T::decoded_bytes(&values);
         let mut residents = self.residents.lock().unwrap();
-        residents.bytes += bytes;
+        residents.bytes = residents.bytes.wrapping_add(bytes);
         residents.active.push_back((page, bytes));
+        drop(residents);
         values
     }
     fn bytes(&self) -> usize {
-        self.residents.lock().unwrap().bytes
+        let residents = self.residents.lock().unwrap();
+        let bytes = residents.bytes;
+        drop(residents);
+        bytes
     }
 
     fn trim(&mut self, limit: usize) {
         let Self { residents, cache, .. } = self;
-        let Ok(residents) = residents.get_mut() else {
-            panic!("page cache mutex poisoned");
-        };
+        let mut residents = residents.lock().unwrap();
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
-                residents.probation_bytes -= bytes;
+                residents.probation_bytes = residents.probation_bytes.wrapping_sub(bytes);
                 if residents.parked.remove(&page).is_none() {
                     residents.active.push_back((page, bytes));
                     continue;
                 }
-                residents.bytes -= bytes;
+                residents.bytes = residents.bytes.wrapping_sub(bytes);
             } else {
                 let (page, bytes) = residents.active.pop_front().unwrap();
                 take_slot(cache, page);
-                residents.bytes -= bytes;
+                residents.bytes = residents.bytes.wrapping_sub(bytes);
             }
         }
         // Keep one quarter of the budget available for observing reuse between
@@ -193,14 +198,17 @@ impl<T> Cache<T> {
             let values = take_slot(cache, page).unwrap();
             residents.parked.insert(page, values);
             residents.probation.push_back((page, bytes));
-            residents.probation_bytes += bytes;
+            residents.probation_bytes = residents.probation_bytes.wrapping_add(bytes);
         }
+        drop(residents);
     }
 
     #[cfg(test)]
     fn decoded_pages(&self) -> usize {
         let residents = self.residents.lock().unwrap();
-        residents.active.len() + residents.probation.len()
+        let pages = residents.active.len() + residents.probation.len();
+        drop(residents);
+        pages
     }
 }
 
