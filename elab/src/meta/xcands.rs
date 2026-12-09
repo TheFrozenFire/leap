@@ -20,6 +20,11 @@ use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
+/// The most tokens a goal's key has. A larger goal's candidates are retrieved again, which costs what the instance
+/// tree reads of it, usually a short prefix; its key would cost its whole size to write and keep, at every subgoal of
+/// a search whose goals grow (a typeclass loop that nests a type deeper at each step).
+const MAX_CANDIDATE_KEY_TOKENS: usize = 256;
+
 #[derive(Default)]
 pub struct XCands {
     map: FxHashMap<Vec<u32>, (Rc<[u32]>, super::Found)>,
@@ -135,7 +140,7 @@ impl Meta {
             let entry = &self.info.instances[i];
             toks.extend([entry.name.0, entry.prio]);
         }
-        self.ser(body, toks, vars, lvars)?;
+        self.ser(body, toks, vars, lvars, MAX_CANDIDATE_KEY_TOKENS)?;
         toks.push(u32::MAX);
         for &(fv, i) in vars.iter() {
             if fv {

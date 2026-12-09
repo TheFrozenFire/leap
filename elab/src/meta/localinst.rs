@@ -10,6 +10,20 @@ use std::rc::Rc;
 type ScopedRegistrations = im::HashMap<Name, im::Vector<u32>, rustc_hash::FxBuildHasher>;
 type InstanceOrder = (bool, u32, u32);
 
+/// Memoized result of applying a prefix of `Open` events (before any module registrations or local/erase/view events)
+/// over the module's imported instance trie, avoiding re-inserting thousands of scoped instances on rebuilds.
+#[derive(Clone)]
+struct OpenPrefixCache {
+    opens: Vec<Name>,
+    imported_records: usize,
+    imports_nodes: usize,
+    scoped: ScopedRegistrations,
+    trie: InstTrie,
+    order: im::HashMap<u32, InstanceOrder, rustc_hash::FxBuildHasher>,
+    next: u32,
+    active_ns: Vec<Name>,
+}
+
 #[derive(Clone, Default)]
 pub struct LocalInsts {
     /// The number of the environment's instances. The local scope owns the suffix.
@@ -26,6 +40,8 @@ pub struct LocalInsts {
     records: im::Vector<u32>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
+    /// Cached result of the leading `Open`-only prefix of `scope`, shared across snapshots of the same module view.
+    open_prefix: Rc<std::cell::RefCell<Option<OpenPrefixCache>>>,
 }
 
 impl Meta {
@@ -47,6 +63,7 @@ impl Meta {
         if self.local.scope == *scope {
             return;
         }
+        self.promote_simp_only();
         // A scope that differs only in opening namespaces without scoped instances (a declaration's own namespace)
         // has the same instance index: the namespaces change, and the caches across declarations stay.
         let same_index = self.instance_index_events(scope) == self.instance_index_events(&self.local.scope);
@@ -71,14 +88,22 @@ impl Meta {
     }
 
     pub(crate) fn enter_instance_view_change(&mut self, change: Rc<InstanceViewChange>) {
+        self.promote_simp_only();
         let mut scope = self.local.scope.clone();
         Rc::make_mut(&mut scope).push(InstanceScopeEvent {
             after: self.info.instance_record_count(),
-            action: InstanceScopeAction::View(change),
+            action: InstanceScopeAction::View(change.clone()),
         });
-        self.set_instance_scope(&scope);
+        self.local.scope = scope;
+        if self.local.local_count == 0 {
+            self.local.base = self.info.instances.len();
+        }
+        self.apply_instance_view_change(&change);
+        self.invalidate_instance_scope();
+        self.synth.change_view(&**self.local.scope);
     }
 
+    #[cfg(test)]
     pub(crate) fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         let after = self.info.instance_record_count();
         let effects = active.iter().copied().map(InstanceScopeAction::Open)
@@ -133,17 +158,80 @@ impl Meta {
     pub(super) fn rebuild_instance_view(&mut self) {
         self.invalidate_instance_scope();
         self.clear_local_instance_suffix();
-        self.inst_trie = self.local.imports.clone();
-        self.local.order.clear();
-        self.local.next = 0;
-        self.active_ns.clear();
         self.local_insts.clear();
         self.erased_insts.clear();
         let mut scoped = self.local.scoped_imports.clone();
         let scope = self.local.scope.clone();
         let records = self.local.records.clone();
         let mut pending = records.into_iter().peekable();
-        for event in scope.iter() {
+        let first_pending = pending.peek().map(|&idx| idx as usize);
+        let mut prefix_len = 0;
+        while prefix_len < scope.len() {
+            let e = &scope[prefix_len];
+            if !matches!(e.action, InstanceScopeAction::Open(_)) { break; }
+            if first_pending.is_some_and(|idx| idx < e.after) { break; }
+            prefix_len += 1;
+        }
+        let imports_nodes = self.local.imports.node_count();
+        let mut start = 0;
+        if prefix_len > 0 {
+            let hit = self.local.open_prefix.borrow().as_ref().and_then(|c| {
+                let same = c.imported_records == self.local.imported_records
+                    && c.imports_nodes == imports_nodes
+                    && c.scoped.ptr_eq(&self.local.scoped_imports)
+                    && c.opens.len() == prefix_len
+                    && c.opens.iter().zip(&scope[..prefix_len]).all(|(&ns, e)| {
+                        matches!(e.action, InstanceScopeAction::Open(n) if n == ns)
+                    });
+                same.then(|| (c.trie.clone(), c.order.clone(), c.next, c.active_ns.clone()))
+            });
+            if let Some((trie, order, next, active_ns)) = hit {
+                self.inst_trie = trie;
+                self.local.order = order;
+                self.local.next = next;
+                self.active_ns = active_ns;
+                start = prefix_len;
+            }
+        }
+        if start == 0 {
+            self.inst_trie = self.local.imports.clone();
+            self.local.order.clear();
+            self.local.next = 0;
+            self.active_ns.clear();
+            if prefix_len > 0 {
+                let mut opens = Vec::with_capacity(prefix_len);
+                for event in &scope[..prefix_len] {
+                    if let InstanceScopeAction::Open(namespace) = event.action {
+                        opens.push(namespace);
+                        if !self.active_ns.contains(&namespace) {
+                            self.active_ns.push(namespace);
+                            if let Some(entries) = scoped.get(&namespace) {
+                                let mut entries: Vec<u32> = entries.iter().copied().collect();
+                                entries.sort_by_key(|&index| {
+                                    if index as usize >= self.local.imported_records { (true, 0, index) }
+                                    else { import_order(&self.info, &self.import_rank, index) }
+                                });
+                                for index in entries {
+                                    self.activate_instance(index);
+                                }
+                            }
+                        }
+                    }
+                }
+                *self.local.open_prefix.borrow_mut() = Some(OpenPrefixCache {
+                    opens,
+                    imported_records: self.local.imported_records,
+                    imports_nodes,
+                    scoped: self.local.scoped_imports.clone(),
+                    trie: self.inst_trie.clone(),
+                    order: self.local.order.clone(),
+                    next: self.local.next,
+                    active_ns: self.active_ns.clone(),
+                });
+                start = prefix_len;
+            }
+        }
+        for event in &scope[start..] {
             while let Some(&index) = pending.peek() {
                 if index as usize >= event.after { break; }
                 self.apply_instance_registration(index, &mut scoped);
@@ -285,7 +373,6 @@ impl Meta {
         let ty = self.env.get(&self.st, n)?.ty;
         let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
         let user_names = self.user_names.clone();
-        self.qdepth += 1;
         let r = self.with_transparency(T::Reducible, |m| -> R<Option<(Vec<Key>, Name)>> {
             let mut t = ty;
             loop {
@@ -301,12 +388,15 @@ impl Meta {
         });
         // An instance whose keys fail is one Lean's `addInstance` refused when the attribute ran: it is in no scope.
         let r = r.ok().flatten();
-        self.qdepth -= 1;
         self.mvars.truncate(nm);
         self.user_names = user_names;
         self.massign.truncate(nm);
         self.lmvars.truncate(nl);
-        self.lassign.truncate(nl);
+        if self.lassign.len() > nl {
+            self.lassign.truncate(nl);
+            self.assign_epoch += 1;
+            self.last_lassign_change = self.assign_epoch;
+        }
         self.undone.0.forget_from(nm as u32);
         self.undone.1.forget_from(nl as u32);
         self.bump_epoch();
@@ -361,7 +451,7 @@ impl LocalInsts {
             base: self.base, local_count: self.local_count, scope: self.scope.clone(),
             imports: self.imports.clone(), scoped_imports: self.scoped_imports.clone(),
             imported_records: self.imported_records, order: self.order.clone(), next: self.next,
-            records: self.records.clone(), ..Self::default()
+            records: self.records.clone(), open_prefix: self.open_prefix.clone(), ..Self::default()
         }
     }
 }
@@ -512,6 +602,38 @@ mod tests {
         assert_eq!(m.get_instances(ty).unwrap().len(), 0);
         assert_eq!(m.info.instances.len(), 0);
     }
+
+    #[test]
+    fn restore_entries_unchanged_preserves_local_instance_lparams() {
+        let (mut m, ty, class) = test_class();
+        m.initialize_instance_view();
+        let local = m.n("localInst");
+        m.env.push(Const { name: local, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        m.set_instance_scope(&Rc::new(vec![InstanceScopeEvent {
+            after: m.info.instance_record_count(),
+            action: InstanceScopeAction::Local(local, 1000),
+        }]));
+        assert!(m.local.base < m.info.instances.len());
+        let last = (m.info.instances.len() - 1) as u32;
+        assert_eq!(m.instance_lparams(last), Some(0));
+        let saved = m.save_entries();
+        m.restore_entries(saved);
+        assert_eq!(m.instance_lparams(last), Some(0));
+    }
+}
+
+/// Pre-overlay state for a lightweight overlay that only touches simp/defeq, reducibility, and/or unification hints.
+pub(crate) struct LightSaved {
+    pub(crate) simp: Option<crate::info::SimpSaved>,
+    pub(crate) red: Option<(crate::info::Reducibility, u64)>,
+    pub(crate) hints: Option<Option<Rc<super::unification_hint::Overlay>>>,
+}
+
+/// State of an active top-level lightweight overlay: saved deltas until a non-overlay mutation promotes it to a
+/// full pre-overlay snapshot.
+pub(crate) enum SimpOnlyOverlay {
+    Saved(LightSaved),
+    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>),
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
@@ -525,9 +647,47 @@ pub struct EntriesSnapshot {
     local_insts: Vec<(Name, u32)>,
     erased: Vec<Name>,
     view: u64,
+    generation: u64,
 }
 
 impl Meta {
+    /// Promote an active top-level simp-only overlay to a full pre-overlay snapshot before any non-overlay mutation.
+    #[inline]
+    pub(crate) fn promote_simp_only(&mut self) {
+        if matches!(self.simp_only_overlay, Some(SimpOnlyOverlay::Saved(_))) {
+            self.promote_simp_only_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn promote_simp_only_slow(&mut self) {
+        let Some(SimpOnlyOverlay::Saved(mut saved)) = self.simp_only_overlay.take() else { return };
+        if let Some(simp) = &mut saved.simp {
+            self.info.swap_simp_state(simp);
+        }
+        if let Some((red, view)) = &mut saved.red {
+            std::mem::swap(&mut self.info.red, red);
+            std::mem::swap(&mut self.synth.view, view);
+        }
+        if let Some(hints) = &mut saved.hints {
+            std::mem::swap(&mut self.hint_overlay, hints);
+        }
+        let full = self.save_entries();
+        let hints = self.hint_overlay.clone();
+        if let Some(simp) = &mut saved.simp {
+            self.info.swap_simp_state(simp);
+        }
+        if let Some((red, view)) = &mut saved.red {
+            std::mem::swap(&mut self.info.red, red);
+            std::mem::swap(&mut self.synth.view, view);
+        }
+        if let Some(hints) = &mut saved.hints {
+            std::mem::swap(&mut self.hint_overlay, hints);
+        }
+        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints));
+    }
+
     /// Save the environment's entries, before records that last only until `restore_entries`.
     pub fn save_entries(&mut self) -> EntriesSnapshot {
         EntriesSnapshot {
@@ -538,11 +698,24 @@ impl Meta {
             local_insts: self.local_insts.clone(),
             erased: self.erased_insts.clone(),
             view: self.synth.view,
+            generation: self.environment_generation,
         }
     }
 
     /// Go back to the entries `save_entries` saved, its local instances in force again.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
+        let inst_unchanged = self.synth.view == saved.view
+            && self.info.red.version() == saved.info.red.version()
+            && self.info.instances.len() == saved.info.instances.len()
+            && self.info.added_len() == saved.info.added_len()
+            && self.info.classes.len() == saved.info.classes.len()
+            && self.local.base == saved.local.base
+            && self.local.local_count == saved.local.local_count
+            && Rc::ptr_eq(&self.local.scope, &saved.local.scope)
+            && self.active_ns == saved.active
+            && self.local_insts == saved.local_insts
+            && self.erased_insts == saved.erased;
+        let gen_changed = self.environment_generation != saved.generation;
         self.entries_changed();
         self.info.restore(saved.info);
         self.inst_trie = saved.inst_trie;
@@ -550,9 +723,16 @@ impl Meta {
         self.active_ns = saved.active;
         self.local_insts = saved.local_insts;
         self.erased_insts = saved.erased;
-        self.truncate_instance_lparams(self.local.base);
-        self.prepare_instance_indexes();
-        self.invalidate_instance_scope();
+        if !inst_unchanged {
+            self.truncate_instance_lparams(self.local.base);
+            self.prepare_instance_indexes();
+            self.invalidate_instance_scope();
+        } else {
+            self.prepare_instance_lparams();
+            if gen_changed {
+                self.environment_generation += 1;
+            }
+        }
         self.synth.view = saved.view;
     }
 }

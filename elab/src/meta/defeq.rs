@@ -6,6 +6,7 @@ use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -214,9 +215,6 @@ impl Meta {
 
     /// `isDefEq`: unify, keeping assignments only on success.
     pub fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
-        if let Some(r) = self.q_defeq(t, s) {
-            return r;
-        }
         // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
         // `s` can still depend on metavariables in their free variables' types. Closed problems keep theirs.
         self.caches.clear_defeq_per_call();
@@ -248,16 +246,23 @@ impl Meta {
 
     pub fn checkpoint_defeq(&mut self, may_postpone: bool, f: impl FnOnce(&mut Self) -> R<bool>) -> R<bool> {
         let saved = self.save();
-        self.dq.transient.clear();
-        let postponed = self.take_postponed();
+        if !self.dq.transient.is_empty() {
+            self.dq.transient.clear();
+        }
+        let mut postponed = std::mem::take(&mut self.postponed);
         let r = f(self);
         match r {
             Ok(true) => match self.process_postponed_cfg(may_postpone) {
                 Ok(true) => {
-                    let mut newp = std::mem::take(&mut self.postponed);
-                    let mut all = postponed;
-                    all.append(&mut newp);
-                    self.postponed = all;
+                    if self.postponed.is_empty() {
+                        self.postponed = postponed;
+                    } else if !postponed.is_empty() {
+                        drop(saved);
+                        let mut newp = self.postponed.take_vec();
+                        let mut all = postponed.take_vec();
+                        all.append(&mut newp);
+                        self.postponed = super::PostponedList::from_vec(all);
+                    }
                     Ok(true)
                 }
                 Ok(false) => {
@@ -346,8 +351,10 @@ impl Meta {
             E::Const(c, us) if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 => {
                 let us = self.instantiate_levels(us);
                 let p = self.st.lv.param(self.k.fun_info_param);
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.replace_mvars(l, p)).collect();
+                let mut v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                for l in &mut v {
+                    *l = self.st.lv.replace_mvars(*l, p);
+                }
                 self.st.cnst(c, &v)
             }
             _ => f,
@@ -545,10 +552,13 @@ impl Meta {
             return Ok(false);
         }
         let fi = self.fun_info(f, a1.len())?;
-        let mut post_impl = Vec::new();
-        let mut post_ho = Vec::new();
+        let mut post_impl: SmallVec<[usize; 8]> = SmallVec::new();
+        let mut post_ho: SmallVec<[usize; 8]> = SmallVec::new();
         for (i, info) in fi.iter().enumerate() {
             let (x, y) = (a1[i], a2[i]);
+            if x == y && !self.st.has_mvar(x) {
+                continue;
+            }
             if info.dep_ho_out || info.ho_out {
                 post_ho.push(i);
             } else if info.bi.is_explicit() {
@@ -693,7 +703,7 @@ impl Meta {
             self.trace_leaf(super::trace::Class::AssignCheckTypes, |_| "metavariable expected".into());
             return Ok(false);
         };
-        let mt = self.mvars[m as usize].ty;
+        let mt = self.mvar_ty(m);
         if self.opts.respect_instance_search_types && self.mvars[m as usize].instance_typed {
             // The value must have the instance's type up to instances transparency, or be the synthesized
             // instance (`backward.isDefEq.respectTransparency.instanceSearchTypes`).
@@ -871,7 +881,7 @@ impl Meta {
         }
         let ms = self.st.expr_mvars([v]);
         for n in ms {
-            let t = self.mvars[n as usize].ty;
+            let t = self.mvar_ty(n);
             if self.occurs_mvar(m, t) {
                 return true;
             }
@@ -1034,7 +1044,7 @@ impl Meta {
             }
         }
         let new_lctx = self.ctx_erase(nl, &erase);
-        let nt = self.mvars[n as usize].ty;
+        let nt = self.mvar_ty(n);
         let nt = self.ca_check(m, lctx, fvars, hcl, nt, cache)?;
         let nm = self.new_mvar_in(nt, new_lctx, MKind::Natural, Name::ANON);
         let nsa = self.mvars[n as usize].num_scope_args;
@@ -1117,7 +1127,7 @@ impl Meta {
     }
     fn assign_to_const_fun(&mut self, mvar: Expr, nargs: usize, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
-        let mt = self.mvars[m as usize].ty;
+        let mt = self.mvar_ty(m);
         let saved = self.lctx;
         let r = (|| {
             let xs = self.forall_bounded(mt, nargs)?;
@@ -1193,7 +1203,7 @@ impl Meta {
     }
     pub(crate) fn assign_const(&mut self, mvar: Expr, nargs: usize, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
-        let mt = self.mvars[m as usize].ty;
+        let mt = self.mvar_ty(m);
         let saved = self.lctx;
         let r = (|| {
             let xs = self.forall_bounded(mt, nargs)?;
@@ -1219,7 +1229,7 @@ impl Meta {
             return self.assign_const(mvar, args.len(), v);
         }
         // Abstract the pattern prefix, then the suffix as constant.
-        let mt = self.mvars[m as usize].ty;
+        let mt = self.mvar_ty(m);
         let saved = self.lctx;
         let r = (|| {
             let t = self.instantiate_forall(mt, &args[..prefix])?;
@@ -1233,7 +1243,7 @@ impl Meta {
             // `defaultCase` assigns the constant function of the original value.
             let v0 = v;
             let Ok(mut v) = self.mk_lambda_with_let_deps(&ys, v) else { return self.assign_const(mvar, args.len(), v0) };
-            let mut pre: Vec<Expr> = args[..prefix].to_vec();
+            let mut pre: SmallVec<[Expr; 16]> = SmallVec::from_slice(&args[..prefix]);
             loop {
                 if let Some(vn) = self.check_assignment(m, &pre, v)?
                     && let Ok(vn2) = self.mk_lambda_with_let_deps(&pre, vn)
@@ -1401,10 +1411,9 @@ impl Meta {
     }
 
     fn process_assignment_core(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
-        let (mvar, args) = self.st.app_args(mvar_app);
+        let (mvar, mut args) = self.st.app_args(mvar_app);
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let lctx = self.mvars[m as usize].lctx;
-        let mut args: Vec<Expr> = args.to_vec();
         let mut i = 0;
         let use_fo = |me: &mut Self, args: &[Expr], i: usize| -> R<bool> {
             if me.fo_approx(mvar, args, v)? {
@@ -1764,7 +1773,6 @@ impl Meta {
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         crate::units::unit(crate::units::Path::Defeq);
-        self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
         }
@@ -1903,9 +1911,7 @@ impl Meta {
         match (self.st.get(t), self.st.get(s)) {
             (E::Const(c, us), E::Const(d, vs)) => {
                 if c == d {
-                    let us = self.st.lv.list_get(us).to_vec();
-                    let vs = self.st.lv.list_get(vs).to_vec();
-                    self.is_levels_defeq(&us, &vs)
+                    self.is_levels_defeq_lists(us, vs)
                 } else {
                     Ok(false)
                 }
@@ -2189,7 +2195,7 @@ impl Meta {
         let sf = self.st.app_fn(s);
         let E::Const(c, us) = self.st.get(tf) else { return Ok(false) };
         let E::Const(_, vs) = self.st.get(sf) else { return Ok(false) };
-        if !matches!(self.find(c).map(|x| &x.kind), Some(Kind::Def { .. })) {
+        if self.const_kind_tag(c) != Some(Kind::DEFINITION) {
             return Ok(false);
         }
         if !self.is_non_trivial_regular(c) && !self.info.matchers.contains_key(&c) && !self.st.has_mvar(t) && !self.st.has_mvar(s) {
@@ -2198,18 +2204,14 @@ impl Meta {
         self.record_defeq_heuristic(c);
         let a1 = self.st.app_args(t).1;
         let a2 = self.st.app_args(s).1;
-        let us = self.st.lv.list_get(us).to_vec();
-        let vs = self.st.lv.list_get(vs).to_vec();
-        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?))
+        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq_lists(us, vs)?))
     }
 
     fn unfold_both(&mut self, t: Expr, s: Expr) -> R<LB> {
         match (self.st.get(t), self.st.get(s)) {
             (E::Const(_, us), E::Const(_, vs)) => {
-                let us = self.st.lv.list_get(us).to_vec();
-                let vs = self.st.lv.list_get(vs).to_vec();
                 // Lean's `unfoldBothDefEq`: a failed level comparison is not rolled back.
-                if self.is_levels_defeq(&us, &vs)? {
+                if self.is_levels_defeq_lists(us, vs)? {
                     return Ok(LB::True);
                 }
                 let (Some(t2), Some(s2)) = (self.unfold_definition(t)?, self.unfold_definition(s)?) else { return Ok(LB::Undef) };
@@ -2305,17 +2307,7 @@ impl Meta {
     }
 
     fn packed_instance_of(&mut self, c: Name, e: Expr, target: Name) -> R<Option<Expr>> {
-        let p = *crate::or_none!(self.info.projections.get(&c));
-        if !p.from_class {
-            return Ok(None);
-        }
-        let e = crate::or_none!(self.unfold_definition(e)?);
-        let e = self.whnf_core(e)?;
-        if self.st.head_const(e) == Some(target) {
-            return Ok(Some(e));
-        }
-        let c2 = crate::or_none!(self.st.head_const(e));
-        self.packed_instance_of(c2, e, target)
+        self.eval_packed_instance_of(c, e, target)
     }
 
     fn unfold_non_proj(&mut self, tc: Name, th: Hints, sc: Name, sh: Hints, t: Expr, s: Expr) -> R<LB> {
@@ -2370,8 +2362,8 @@ impl Meta {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         let k = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            let t = me.whnf_core(t)?;
-            let s = me.whnf_core(s)?;
+            let t = me.whnf_core_defeq(t)?;
+            let s = me.whnf_core_defeq(s)?;
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
                 LB::False => Step::Diff(t, s),
@@ -2421,12 +2413,29 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core(t)?;
-        let mut s = self.whnf_core(s)?;
+        let mut t = self.whnf_core_defeq(t)?;
+        let mut s = self.whnf_core_defeq(s)?;
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
         loop {
+            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
+                && m1 == m2
+                && self.st.ex.proj_index_eq(j1, j2)
+                && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
+            {
+                return Ok(true);
+            }
+            let t2 = self.whnf_core(t)?;
+            let s2 = self.whnf_core(s)?;
+            if t2 != t || s2 != s {
+                if self.quick(t2, s2)? == LB::True {
+                    return Ok(true);
+                }
+                t = t2;
+                s = s2;
+                continue;
+            }
             match self.delta_step(t, s)? {
                 Step::Cont(a, b) => {
                     t = a;
@@ -2435,7 +2444,11 @@ impl Meta {
                 Step::Eq => return Ok(true),
                 // `tryReduceProjs`, on the terms the last step reached.
                 Step::Unknown => return self.try_reduce_projs(t, s, i),
-                Step::Diff(a, b) => return self.try_reduce_projs(a, b, i),
+                Step::Diff(a, b) => {
+                    let a = self.whnf_core(a)?;
+                    let b = self.whnf_core(b)?;
+                    return self.try_reduce_projs(a, b, i);
+                }
             }
         }
     }
@@ -2505,7 +2518,7 @@ impl Meta {
         }
         let af = self.st.app_fn(a);
         if let E::Const(ac, _) = self.st.get(af)
-            && matches!(self.find(ac).map(|x| &x.kind), Some(Kind::Ctor { .. }))
+            && self.const_kind_tag(ac) == Some(Kind::CTOR)
         {
             return Ok(false);
         }
@@ -2536,15 +2549,23 @@ impl Meta {
         })
     }
 
+    #[inline]
+    fn is_levels_defeq_lists(&mut self, us: crate::level::Levels, vs: crate::level::Levels) -> R<bool> {
+        if us == vs && (us == crate::level::Levels(0) || (!self.trace_enabled(super::trace::Class::LevelDefEq) && !self.opts.trace_profiler)) {
+            return Ok(true);
+        }
+        let us: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+        let vs: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(vs));
+        self.is_levels_defeq(&us, &vs)
+    }
+
     fn defeq_app(&mut self, t: Expr, s: Expr) -> R<bool> {
         let (tf, a1) = self.st.app_args(t);
         let (sf, a2) = self.st.app_args(s);
         if let (E::Const(c, us), E::Const(d, vs)) = (self.st.get(tf), self.st.get(sf))
             && c == d
         {
-            let us = self.st.lv.list_get(us).to_vec();
-            let vs = self.st.lv.list_get(vs).to_vec();
-            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?));
+            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq_lists(us, vs)?));
         }
         self.checkpoint_defeq(true, |me| Ok(me.defeq(tf, sf)? && me.defeq_args(tf, &a1, &a2)?))
     }
@@ -2857,7 +2878,7 @@ mod tests {
         let fa = m.st.app(f, arg);
         let ga = m.st.app(g, arg);
         assert!(m.is_def_eq(ga, fa).unwrap());
-        assert!(m.caches.delta.keys().all(|&(_, app)| app != fa));
+        assert!(m.syntactic.delta.keys().all(|&(_, app)| app != fa));
     }
 
     #[test]
@@ -3044,8 +3065,9 @@ mod tests {
 }
 
 /// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs
-/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once.
-fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
+/// differ near the root, which a walk of a few nodes settles; a larger one compares shared subterms once. Each pair of
+/// nodes it visits is a unit, as the walk is as long as the terms are deep.
+pub(super) fn eqv(st: &crate::env::Store, a: Expr, b: Expr) -> bool {
     if a == b {
         return true;
     }
@@ -3065,6 +3087,10 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
         return None;
     }
     *budget -= 1;
+    crate::units::unit(crate::units::Path::Eqv);
+    if st.ex.properties(a) != st.ex.properties(b) {
+        return Some(false);
+    }
     Some(match (st.get(a), st.get(b)) {
         (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
         (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
@@ -3081,7 +3107,14 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
 
 /// `eqv` below the first node, each pair of shared subterms compared once.
 fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
-    if a == b || !seen.insert((a, b)) {
+    if a == b {
+        return true;
+    }
+    crate::units::unit(crate::units::Path::Eqv);
+    if st.ex.properties(a) != st.ex.properties(b) {
+        return false;
+    }
+    if !seen.insert((a, b)) {
         return true;
     }
     match (st.get(a), st.get(b)) {

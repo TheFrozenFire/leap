@@ -245,9 +245,15 @@ impl<C: Core> Elab<C> {
             let proof_vars = self.named_pattern_proofs(body);
             let mut t = self.unfold_named_pattern(body);
             let mut eliminated: Vec<Expr> = Vec::new();
+            let mut pending: Vec<Expr> = Vec::new();
             for &y in ys.iter().rev() {
                 let yt = self.m.fdecl(self.m.fvar_id(y)).ty;
                 if proof_vars.contains(&y) {
+                    if !pending.is_empty() {
+                        pending.reverse();
+                        t = self.m.mk_forall(&pending, t)?;
+                        pending.clear();
+                    }
                     let Some((_, x, rhs)) = self.match_eq(yt)? else { return err("unexpected hypothesis in alternative") };
                     if !matches!(self.m.st_ref().get(x), E::FVar(_)) {
                         return err("unexpected hypothesis in alternative");
@@ -256,13 +262,23 @@ impl<C: Core> Elab<C> {
                     let xi = self.m.fvar_id(x);
                     t = self.replace_fvar(t, xi, rhs);
                 } else if eliminated.contains(&y) {
+                    if !pending.is_empty() {
+                        pending.reverse();
+                        t = self.m.mk_forall(&pending, t)?;
+                        pending.clear();
+                    }
                     if self.has_local(t, y) {
-                        t = self.m.mk_forall(&[y], t)?;
+                        pending.push(y);
                     }
                 } else {
                     if let Some((_, l, r)) = self.match_eq(yt)?
                         && self.m.with_transparency(Transparency::Reducible, |m| m.is_def_eq(l, r)).unwrap_or(false)
                     {
+                        if !pending.is_empty() {
+                            pending.reverse();
+                            t = self.m.mk_forall(&pending, t)?;
+                            pending.clear();
+                        }
                         if !self.has_local(t, y) {
                             continue;
                         }
@@ -273,8 +289,12 @@ impl<C: Core> Elab<C> {
                             continue;
                         }
                     }
-                    t = self.m.mk_forall(&[y], t)?;
+                    pending.push(y);
                 }
+            }
+            if !pending.is_empty() {
+                pending.reverse();
+                t = self.m.mk_forall(&pending, t)?;
             }
             Ok(t)
         })();

@@ -157,7 +157,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
         for o in p.open_decls().iter() {
             opens.push(match o.view() {
                 OpenDeclView::Simple(v) => OpenDecl::Simple(syntax::native_name_ref(h, v.ns()), names_of(h, v.except())),
-                OpenDeclView::Explicit(v) => OpenDecl::Explicit(syntax::native_name_ref(h, v.id()), syntax::native_name_ref(h, v.decl_name())),
+                OpenDeclView::Explicit(v) => OpenDecl::Explicit(syntax::native_name_ref(h, v.id_()), syntax::native_name_ref(h, v.decl_name())),
             });
         }
         opens.reverse();

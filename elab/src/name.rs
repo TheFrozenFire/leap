@@ -69,19 +69,97 @@ pub(crate) struct MapVec<T: Copy, const CAP: usize = MAPVEC_CAP> {
     mapping: Arc<MapAllocation<T>>,
     ptr: *mut T,
     len: std::cell::Cell<usize>,
+    /// High-water mark of elements published via [`Self::publish_prefix`]: cells below this index stay immutable.
+    published: std::cell::Cell<usize>,
 }
 
-struct MapAllocation<T: Copy> { ptr: *mut T, bytes: usize }
+struct MapAllocation<T: Copy> {
+    ptr: *mut T,
+    bytes: usize,
+    file: Option<memmap2::Mmap>,
+}
 
-// SAFETY: owning a reservation confers no access. An array writes its own cells,
-// and a published prefix only borrows initialized cells that the writer never changes.
+// SAFETY: owning a reservation confers no access. An array or slab writes its own cells,
+// and a published prefix or read-only file mapping only borrows immutable initialized cells.
 unsafe impl<T: Copy + Send> Send for MapAllocation<T> {}
 unsafe impl<T: Copy + Sync> Sync for MapAllocation<T> {}
 
 impl<T: Copy> Drop for MapAllocation<T> {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
+        if self.bytes > 0 {
+            unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
+        }
     }
+}
+
+#[inline(always)]
+fn slice_at<'a, T>(ptr: *const T, start: usize, len: usize) -> &'a [T] {
+    // SAFETY: callers maintain that `start..start + len` lies inside a live reservation and is initialized.
+    unsafe { std::slice::from_raw_parts(ptr.add(start), len) }
+}
+
+#[inline(always)]
+fn write_slice_at<T: Copy>(ptr: *mut T, start: usize, xs: &[T]) {
+    // SAFETY: callers maintain that `start..start + xs.len()` lies inside a live reservation with no overlapping borrows.
+    unsafe { std::ptr::copy_nonoverlapping(xs.as_ptr(), ptr.add(start), xs.len()) };
+}
+
+impl<T: Copy> MapAllocation<T> {
+    fn reserve(cap: usize) -> Arc<Self> {
+        let bytes = cap.checked_mul(size_of::<T>()).expect("mapped array size");
+        // SAFETY: an anonymous private mapping, owned by the allocation; pages are committed when written.
+        let p = unsafe {
+            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
+        };
+        assert!(p != libc::MAP_FAILED, "reserving a mapped array");
+        Arc::new(Self { ptr: p.cast(), bytes, file: None })
+    }
+
+    fn map_file(&self, file: &std::fs::File, cap: usize) -> usize where T: bytemuck::Pod {
+        let bytes = file.metadata().expect("snapshot file").len() as usize;
+        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= cap, "bad mapped array length");
+        if bytes > 0 {
+            // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
+            // is only ever replaced (`env::replace`), never modified in place.
+            let p = unsafe {
+                libc::mmap(self.ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(file), 0)
+            };
+            assert!(p == self.ptr as *mut libc::c_void, "mapping a snapshot array");
+        }
+        bytes / size_of::<T>()
+    }
+
+    #[inline(always)]
+    fn slice(&self, start: usize, len: usize) -> &[T] {
+        slice_at(self.ptr, start, len)
+    }
+
+    /// Return whole pages in `[min_byte, end_byte)` of this private mapping to the OS; returns the OS page size.
+    fn release_pages(&self, min_byte: usize, end_byte: usize) -> usize {
+        // SAFETY: `sysconf` queries the OS page size; `madvise` operates on whole pages of this private mapping
+        // strictly beyond the live prefix (`T: Copy`, no drop glue).
+        unsafe {
+            let page = libc::sysconf(libc::_SC_PAGESIZE);
+            assert!(page > 0, "the OS page size");
+            let page = page as usize;
+            let begin = min_byte.div_ceil(page) * page;
+            let end = end_byte.div_ceil(page) * page;
+            if begin < end {
+                let result = libc::madvise((self.ptr as *mut u8).add(begin).cast(), end - begin, libc::MADV_DONTNEED);
+                assert_eq!(result, 0, "release unused term pages: {}", std::io::Error::last_os_error());
+            }
+            page
+        }
+    }
+}
+
+/// Release clean pages of an immutable read-only file mapping back to the OS (`MADV_DONTNEED`),
+/// dropping them from this process's page tables while keeping the pages in the kernel page cache.
+pub(crate) fn release_mmap_pages(image: &memmap2::Mmap) -> std::io::Result<()> {
+    // SAFETY: callers only pass read-only mappings of immutable files (written atomically by rename,
+    // never mutated in place), so `MADV_DONTNEED` only unmaps clean file-backed PTEs and subsequent
+    // reads fault the identical immutable bytes back from the page cache.
+    unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }
 }
 
 #[derive(Clone)]
@@ -91,9 +169,30 @@ pub(crate) struct MapPrefix<T: Copy> {
 }
 
 impl<T: Copy> MapPrefix<T> {
+    pub(crate) fn from_static(xs: &'static [T]) -> Self {
+        let mapping = Arc::new(MapAllocation { ptr: xs.as_ptr().cast_mut(), bytes: 0, file: None });
+        Self { mapping, len: xs.len() }
+    }
+
+    pub(crate) fn from_mmap(image: memmap2::Mmap, prefix: Option<usize>) -> Self where T: bytemuck::Pod {
+        let slice = bytemuck::cast_slice::<u8, T>(&image[..]);
+        let len = prefix.unwrap_or(slice.len());
+        assert!(len <= slice.len(), "snapshot slice prefix {len} exceeds {}", slice.len());
+        let ptr = slice.as_ptr().cast_mut();
+        let mapping = Arc::new(MapAllocation { ptr, bytes: 0, file: Some(image) });
+        Self { mapping, len }
+    }
+
+    pub(crate) fn release_file_pages(&self) -> std::io::Result<()> {
+        if let Some(image) = &self.mapping.file {
+            release_mmap_pages(image)?;
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
     pub(crate) fn as_slice(&self) -> &[T] {
-        // SAFETY: publication requires the writer to leave the prefix initialized and immutable.
-        unsafe { std::slice::from_raw_parts(self.mapping.ptr, self.len) }
+        self.mapping.slice(0, self.len)
     }
 }
 
@@ -101,15 +200,6 @@ impl<T: Copy> MapPrefix<T> {
 const MAPVEC_CAP: usize = 1 << 30;
 
 impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
-    fn reserve() -> Arc<MapAllocation<T>> {
-        let bytes = CAP.checked_mul(size_of::<T>()).expect("mapped array size");
-        // SAFETY: an anonymous private mapping, owned by the array; pages are committed when written.
-        let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
-        };
-        assert!(p != libc::MAP_FAILED, "reserving a name array");
-        Arc::new(MapAllocation { ptr: p.cast(), bytes })
-    }
     /// The values of the file at `path`, then room for more.
     pub(crate) fn of_file(path: &Path) -> Self where T: bytemuck::Pod {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -117,19 +207,10 @@ impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
     }
 
     pub(crate) fn from_file(file: &std::fs::File) -> Self where T: bytemuck::Pod {
-        let mapping = Self::reserve();
+        let mapping = MapAllocation::reserve(CAP);
         let ptr = mapping.ptr;
-        let bytes = file.metadata().expect("snapshot file").len() as usize;
-        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= CAP, "bad mapped array length");
-        if bytes > 0 {
-            // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
-            // is only ever replaced (`env::replace`), never modified in place.
-            let p = unsafe {
-                libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(file), 0)
-            };
-            assert!(p == ptr as *mut libc::c_void, "mapping a snapshot array");
-        }
-        Self { mapping, ptr, len: std::cell::Cell::new(bytes / size_of::<T>()) }
+        let len = mapping.map_file(file, CAP);
+        Self { mapping, ptr, len: std::cell::Cell::new(len), published: std::cell::Cell::new(0) }
     }
     #[inline]
     pub(crate) fn len(&self) -> usize {
@@ -139,14 +220,13 @@ impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
     pub(crate) fn push(&mut self, x: T) {
         self.push_shared(x);
     }
-    /// Append `x` through a shared reference. Sound because `self.ptr` is a fixed mmap reservation
+    /// Append `x` through a shared reference. Sound because the backing mmap reservation never moves
     /// and appending only writes past the previous length without invalidating existing slices.
     #[inline]
     pub(crate) fn push_shared(&self, x: T) {
         let len = self.len.get();
         assert!(len < CAP, "mapped array exceeds its capacity of {CAP}");
-        // SAFETY: inside the reservation, strictly past `0..len`.
-        unsafe { self.ptr.add(len).write(x) };
+        write_slice_at(self.ptr, len, std::slice::from_ref(&x));
         self.len.set(len + 1);
     }
     pub(crate) fn extend_from_slice(&mut self, xs: &[T]) {
@@ -156,39 +236,130 @@ impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
         let len = self.len.get();
         let next = len.checked_add(xs.len()).expect("mapped array length overflow");
         assert!(next <= CAP, "mapped array exceeds its capacity of {CAP}");
-        // SAFETY: inside the reservation, strictly past `0..len`.
-        unsafe { std::ptr::copy_nonoverlapping(xs.as_ptr(), self.ptr.add(len), xs.len()) };
+        write_slice_at(self.ptr, len, xs);
         self.len.set(next);
     }
-    #[inline]
+    #[inline(always)]
     pub(crate) fn as_slice(&self) -> &[T] {
-        // SAFETY: the first `len` values are written or mapped.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len.get()) }
+        slice_at(self.ptr, 0, self.len.get())
     }
     /// Keep a prefix initialized and immutable for the lifetime of the returned view.
-    pub(crate) unsafe fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
+    pub(crate) fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
         assert!(len <= self.len.get());
+        self.published.set(self.published.get().max(len));
         MapPrefix { mapping: self.mapping.clone(), len }
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
-        debug_assert!(len <= self.len.get());
+        assert!(len >= self.published.get() && len <= self.len.get(), "truncating past published prefix or length");
         self.len.set(len);
     }
 
     /// Replace the `i`-th value (a mapped file's page is copied on the first write).
     pub(crate) fn set(&mut self, i: usize, x: T) {
-        assert!(i < self.len.get(), "setting past the end");
-        // SAFETY: inside the written or mapped values.
-        unsafe { self.ptr.add(i).write(x) };
+        assert!(i >= self.published.get() && i < self.len.get(), "setting published or past the end");
+        write_slice_at(self.ptr, i, std::slice::from_ref(&x));
     }
 }
 
 impl<T: Copy, const CAP: usize> Default for MapVec<T, CAP> {
     fn default() -> Self {
-        let mapping = Self::reserve();
+        let mapping = MapAllocation::reserve(CAP);
         let ptr = mapping.ptr;
-        Self { mapping, ptr, len: std::cell::Cell::new(0) }
+        Self { mapping, ptr, len: std::cell::Cell::new(0), published: std::cell::Cell::new(0) }
+    }
+}
+
+/// A two-segment reserved mapping: a local segment at `0..LOCAL_CAP` that can be truncated and
+/// reclaimed, and an append-only persistent segment starting at `LOCAL_CAP`, so one index space
+/// covers both.
+pub(crate) struct Slab<T: Copy, const LOCAL_CAP: usize> {
+    mapping: Arc<MapAllocation<T>>,
+    ptr: *mut T,
+    len: usize,
+    plen: std::cell::Cell<usize>,
+    persistent_capacity: usize,
+    /// Largest local prefix truncated since unused pages were returned to the OS.
+    truncated: usize,
+}
+
+/// A read-only prefix of the entries persisted at the time it was taken.
+pub(crate) struct PersistedSlab<T: Copy, const LOCAL_CAP: usize> {
+    mapping: Arc<MapAllocation<T>>,
+    len: usize,
+}
+
+impl<T: Copy, const LOCAL_CAP: usize> PersistedSlab<T, LOCAL_CAP> {
+    #[inline(always)]
+    pub(crate) fn as_slice(&self) -> &[T] {
+        self.mapping.slice(LOCAL_CAP, self.len)
+    }
+}
+
+impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
+    pub(crate) fn new(persistent_capacity: usize) -> Self {
+        let cap = LOCAL_CAP.checked_add(persistent_capacity).expect("slab capacity overflow");
+        let mapping = MapAllocation::reserve(cap);
+        let ptr = mapping.ptr;
+        Self { mapping, ptr, len: 0, plen: std::cell::Cell::new(0), persistent_capacity, truncated: 0 }
+    }
+    #[inline(always)]
+    pub(crate) fn at(&self, i: usize) -> &T {
+        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen.get()));
+        &slice_at(self.ptr, i, 1)[0]
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+    #[inline(always)]
+    pub(crate) fn plen(&self) -> usize {
+        self.plen.get()
+    }
+    #[inline(always)]
+    pub(crate) fn persistent_capacity(&self) -> usize {
+        self.persistent_capacity
+    }
+    #[inline(always)]
+    pub(crate) fn push(&mut self, x: T) {
+        assert!(self.len < LOCAL_CAP, "a declaration made more than {LOCAL_CAP} terms");
+        write_slice_at(self.ptr, self.len, std::slice::from_ref(&x));
+        self.len += 1;
+    }
+    pub(crate) fn truncate(&mut self, n: usize) {
+        self.truncated = self.truncated.max(self.len);
+        self.len = self.len.min(n);
+    }
+    pub(crate) fn release_unused(&mut self) -> usize {
+        let size = size_of::<T>();
+        // Keep a small reusable prefix; persistent entries live beyond the local address range.
+        let min_byte = (self.len * size).max(1 << 20);
+        let end_byte = self.truncated * size;
+        let page = self.mapping.release_pages(min_byte, end_byte);
+        self.truncated = self.len;
+        page
+    }
+    #[inline(always)]
+    pub(crate) fn local(&self) -> &[T] {
+        slice_at(self.ptr, 0, self.len)
+    }
+    #[inline(always)]
+    pub(crate) fn persisted(&self) -> &[T] {
+        slice_at(self.ptr, LOCAL_CAP, self.plen.get())
+    }
+    pub(crate) fn persisted_prefix(&self) -> PersistedSlab<T, LOCAL_CAP> {
+        PersistedSlab { mapping: self.mapping.clone(), len: self.plen.get() }
+    }
+    pub(crate) fn persist(&mut self, x: T) {
+        self.persist_shared(x);
+    }
+    /// Append `x` to the persistent segment through `&self`. Sound because the slab is a fixed
+    /// mmap reservation and writes occur strictly past `LOCAL_CAP + plen`.
+    #[inline(always)]
+    pub(crate) fn persist_shared(&self, x: T) {
+        let plen = self.plen.get();
+        debug_assert!(plen < self.persistent_capacity);
+        write_slice_at(self.ptr, LOCAL_CAP + plen, std::slice::from_ref(&x));
+        self.plen.set(plen + 1);
     }
 }
 
@@ -278,8 +449,7 @@ fn map(path: &Path) -> &'static [u8] {
     if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
         return &ALIGNED_EMPTY.0[..0];
     }
-    // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
-    let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    let m = crate::artifact::map_immutable(&f).expect("mmap");
     m.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
@@ -308,11 +478,10 @@ impl Names {
         self.zygote_lean_hashes = std::mem::take(self.lean_hashes.get_mut());
     }
     pub(crate) fn publish(&self) -> PublishedNames {
-        // SAFETY: names, symbol bytes and symbol ends are append-only.
-        unsafe {
-            PublishedNames { nodes: self.nodes.publish_prefix(self.nodes.len()),
-                bytes: self.sym_bytes.publish_prefix(self.sym_bytes.len()),
-                ends: self.sym_end.publish_prefix(self.sym_end.len()) }
+        PublishedNames {
+            nodes: self.nodes.publish_prefix(self.nodes.len()),
+            bytes: self.sym_bytes.publish_prefix(self.sym_bytes.len()),
+            ends: self.sym_end.publish_prefix(self.sym_end.len()),
         }
     }
 
@@ -795,30 +964,28 @@ mod tests {
 
     #[test]
     fn lean_hash_matches_runtime_computed_fields_across_name_extensions() {
-        use lean_rt::{name::{name_hash, name_node}, obj::{bx, dec, inc, mk_string}};
+        use lean_rt::name::{anonymous, hash, mk_num, mk_str};
         let mut names = Names::new();
         let mut prefix = Name::ANON;
-        let mut object = bx(0);
-        for i in 0..64 {
-            let (part, component, kind) = if i % 3 == 0 {
-                (Part::Num(i), bx(i as usize), 2)
+        let mut object = anonymous().to_owned();
+        for i in 0..64u64 {
+            let prefix_hash = names.lean_hash(prefix);
+            if i % 3 == 0 {
+                prefix = names.mk(prefix, Part::Num(i));
+                object = mk_num(object, i);
             } else {
                 let text = format!("α_component_{i}");
-                (Part::Str(names.sym(&text)), mk_string(&text), 1)
-            };
-            let prefix_hash = names.lean_hash(prefix);
-            prefix = names.mk(prefix, part);
-            object = name_node(object, component, kind);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
+                let sym = names.sym(&text);
+                prefix = names.mk(prefix, Part::Str(sym));
+                object = mk_str(object, &text);
+            }
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             assert_eq!(names.lean_hash(names.prefix(prefix)), prefix_hash);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
-            inc(object);
+            assert_eq!(names.lean_hash(prefix), hash(object.borrow()));
             let sibling = names.str(prefix, "sibling");
-            let sibling_object = name_node(object, mk_string("sibling"), 1);
-            assert_eq!(names.lean_hash(sibling), unsafe { name_hash(lean_rt::obj::Ref::from_raw(sibling_object)) });
-            dec(sibling_object);
+            let sibling_object = mk_str(object.clone(), "sibling");
+            assert_eq!(names.lean_hash(sibling), hash(sibling_object.borrow()));
         }
-        dec(object);
         assert_eq!(names.lean_hash(Name::ANON), 1723);
     }
 
@@ -871,4 +1038,63 @@ mod publication_tests {
             assert!(published.component(new).is_none());
         }).join().unwrap();
     }
+
+    #[test]
+    fn persisted_slab_prefix_is_stable_across_append_and_release() {
+        const LOCAL_CAP: usize = crate::expr::LOCAL_CAP;
+        let mut slab = Slab::<u64, LOCAL_CAP>::new(2);
+        slab.persist(17);
+        let prefix = slab.persisted_prefix();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let ready_ref = &ready;
+            let read = scope.spawn(move || {
+                ready_ref.wait();
+                assert_eq!(prefix.as_slice(), &[17]);
+            });
+            slab.persist(29);
+            assert_eq!(slab.persisted(), &[17, 29]);
+            drop(slab);
+            ready.wait();
+            read.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
+        const LOCAL_CAP: usize = crate::expr::LOCAL_CAP;
+        let mut slab = Slab::<u64, LOCAL_CAP>::new(1);
+        let count = (4 << 20) / 8;
+        let kept = (2 << 20) / 8 + 3;
+        for i in 0..count { slab.push(i as u64 + 1); }
+        slab.persist(0x123456789);
+        slab.truncate(kept);
+        let page = slab.release_unused();
+        for i in 0..kept { assert_eq!(*slab.at(i), i as u64 + 1); }
+        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+        let discarded = (kept * 8).div_ceil(page) * page / 8;
+        // The discarded page remains mapped and is demand-zero memory.
+        assert_eq!(slab.mapping.slice(discarded, 1)[0], 0);
+        for i in kept..count { slab.push(i as u64 + 2); }
+        slab.release_unused();
+        for i in kept..count { assert_eq!(*slab.at(i), i as u64 + 2); }
+        slab.truncate(0);
+        slab.release_unused();
+        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+    }
+}
+
+/// A name as the JSON array of its components (stock's exports write names so).
+pub fn name_json(names: &Names, n: Name) -> serde_json::Value {
+    let mut parts = Vec::new();
+    let mut cur = n;
+    while cur != Name::ANON {
+        parts.push(match names.part(cur) {
+            Part::Str(s) => serde_json::Value::String(names.sym_str(s).to_string()),
+            Part::Num(k) => serde_json::json!(k),
+        });
+        cur = names.prefix(cur);
+    }
+    parts.reverse();
+    serde_json::Value::Array(parts)
 }

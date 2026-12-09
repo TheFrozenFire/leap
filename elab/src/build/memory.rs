@@ -329,6 +329,7 @@ impl Tracker {
             let mut s = lock.lock().expect("memory sampler");
             while !s.stopping {
                 s = wake.wait_timeout(s, SAMPLE_INTERVAL).expect("memory sampler wait").0;
+                if s.stopping { break; }
                 s.recorder.sample(std::process::id());
             }
             s.recorder.save(None);
@@ -436,20 +437,19 @@ mod tests {
 
     #[test]
     fn a_shared_mm_is_counted_once_and_a_fork_has_its_own_pss() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
         let parent = std::process::id();
         for (flags, shared) in [(libc::CLONE_VM, true), (0, false)] {
-            let mut pipe = [0; 2];
-            assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+            let (rx, mut tx) = std::io::pipe().unwrap();
             let mut stack = vec![0u128; 4096];
-            let top = unsafe { stack.as_mut_ptr().add(stack.len()) };
-            let pid = unsafe { libc::clone(wait_for_parent, top.cast(), flags | libc::SIGCHLD, pipe[0] as *mut c_void) };
+            let top = stack.as_mut_ptr_range().end;
+            let pid = unsafe { libc::clone(wait_for_parent, top.cast(), flags | libc::SIGCHLD, rx.as_raw_fd() as *mut c_void) };
             assert!(pid > 0);
             let row = read(pid as u32, Some(parent), &mut FilePss::default(), true);
-            unsafe {
-                libc::write(pipe[1], b"x".as_ptr().cast(), 1);
-                libc::waitpid(pid, std::ptr::null_mut(), 0);
-                libc::close(pipe[0]); libc::close(pipe[1]);
-            }
+            tx.write_all(b"x").unwrap();
+            leap_sys::process::wait(pid).unwrap();
+            drop((rx, tx));
             let row = row.unwrap();
             assert_eq!(row.shared_vm_with, shared.then_some(parent));
             assert_eq!(row.pss.unwrap() == 0, shared);
@@ -478,32 +478,29 @@ mod tests {
 
     #[test]
     fn private_dirty_memory_grows_by_what_the_process_writes() {
-        let (mut request, mut written) = ([0; 2], [0; 2]);
-        assert_eq!(unsafe { libc::pipe(request.as_mut_ptr()) }, 0);
-        assert_eq!(unsafe { libc::pipe(written.as_mut_ptr()) }, 0);
-        let mut fds = [request[0], written[1]];
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        let (req_rx, mut req_tx) = std::io::pipe().unwrap();
+        let (mut written_rx, written_tx) = std::io::pipe().unwrap();
+        let mut fds = [req_rx.as_raw_fd(), written_tx.as_raw_fd()];
         let mut stack = vec![0u128; 4096];
-        let top = unsafe { stack.as_mut_ptr().add(stack.len()) };
+        let top = stack.as_mut_ptr_range().end;
         let pid = unsafe { libc::clone(write_on_request, top.cast(), libc::SIGCHLD, fds.as_mut_ptr().cast()) };
         assert!(pid > 0);
-        unsafe { libc::close(written[1]); }
+        drop(written_tx);
         let mut file_pss = FilePss::default();
         let mut private = |walk| read(pid as u32, None, &mut file_pss, walk).unwrap().private.unwrap();
         let before = private(true);
-        let mut byte = 0u8;
-        let said = unsafe {
-            libc::write(request[1], b"x".as_ptr().cast(), 1);
-            libc::read(written[0], (&mut byte as *mut u8).cast(), 1)
-        };
+        req_tx.write_all(b"x").unwrap();
+        let mut byte = [0u8; 1];
+        let said = written_rx.read(&mut byte).unwrap();
         assert_eq!(said, 1, "the child wrote its memory");
         // Between walks, the anonymous memory resident since the last one counts as private dirty memory.
         let between = private(false);
         let after = private(true);
-        unsafe {
-            libc::write(request[1], b"x".as_ptr().cast(), 1);
-            libc::waitpid(pid, std::ptr::null_mut(), 0);
-            for fd in [request[0], request[1], written[0]] { libc::close(fd); }
-        }
+        req_tx.write_all(b"x").unwrap();
+        leap_sys::process::wait(pid).unwrap();
+        drop((req_rx, req_tx, written_rx));
         let grown = WRITTEN as u64 * 9 / 10;
         assert!(between >= before + grown, "{before} {between}");
         assert!(after >= before + grown, "{before} {after}");

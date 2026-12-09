@@ -7,9 +7,9 @@
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::lend::Lend;
-use super::syntax::{lean_name, native_name_ref};
+use super::syntax::{lean_name_ref, native_name_ref};
 use super::{Meta, MetaHost};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -78,6 +78,18 @@ fn msg(t: Trap) -> String {
     format!("meta layer: {}", t.0)
 }
 
+/// Lookup `key` in a Lean `NameMap V` (`Std.DTreeMap.Internal.Impl Name V`).
+fn name_map_lookup<'a>(mut tree: Ref<'a, lean::TreeImpl<lean::Name, Any>>, key: Ref<'_, lean::Name>) -> Option<Ref<'a, Any>> {
+    while let lean::TreeImplView::Inner(n) = tree.view() {
+        match key.quick_cmp(n.k()) {
+            std::cmp::Ordering::Less => tree = n.l(),
+            std::cmp::Ordering::Greater => tree = n.r(),
+            std::cmp::Ordering::Equal => return Some(n.v()),
+        }
+    }
+    None
+}
+
 /// Read the process-wide alias table when an initializer has changed it.
 pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasInfo)>, String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(Vec::new()) };
@@ -87,20 +99,67 @@ pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasIn
     if rt.host.parsing.aliases.as_ref().is_some_and(|a| a.borrow().addr() == aliases.borrow().addr()) {
         return Ok(Vec::new());
     }
-    let out = lean_rt::calls::parser_alias_entries(rt, aliases.borrow(), Erased).map_err(msg)?;
-    let entries = super::io_value(rt, out, "the parser aliases").map_err(msg)?;
-    let result = entries.borrow().iter().map(|e| {
-        let (name, p) = (e.fst(), e.snd());
-        let (arity, p) = (p.fst(), p.snd());
-        let (decl, p) = (p.fst(), p.snd());
-        let (kind, p) = (p.fst(), p.snd());
-        let (stack, auto_group) = (p.fst(), p.snd().unbox() != 0);
-        let name = native_name_ref(&mut rt.host, name);
-        let decl = native_name_ref(&mut rt.host, decl);
-        let kind = kind.get().map(|k| native_name_ref(&mut rt.host, k));
-        let stack_sz = stack.get().map(small).transpose()?;
-        Ok((name, AliasInfo { decl, stack_sz, auto_group, arity: small(arity)?, kind, resolves_name: false }))
-    }).collect::<R<Vec<_>>>().map_err(msg)?;
+    // Read `parserAlias2kindRef` and `parserAliases2infoRef` directly in Rust instead of running
+    // interpreted `Leap.parserAliasEntries` (~9.7M instr/lane).
+    let kinds_obj = rt.find_str("Lean.Parser.parserAlias2kindRef")
+        .and_then(|f| rt.call_objs(f, Vec::new()).ok())
+        .and_then(|r| r.borrow().downcast::<lean_rt::view::StRef<lean::TreeImpl<lean::Name, Any>>>().ok().map(|sr| sr.get_owned()));
+    let infos_obj = rt.find_str("Lean.Parser.parserAliases2infoRef")
+        .and_then(|f| rt.call_objs(f, Vec::new()).ok())
+        .and_then(|r| r.borrow().downcast::<lean_rt::view::StRef<lean::TreeImpl<lean::Name, Any>>>().ok().map(|sr| sr.get_owned()));
+    let result = if let (Some(kinds), Some(infos)) = (kinds_obj, infos_obj) {
+        let mut out = Vec::new();
+        let mut stack = vec![aliases.borrow()];
+        let kinds_ref = kinds.borrow();
+        let infos_ref = infos.borrow();
+        while let Some(node) = stack.pop() {
+            if let lean::TreeImplView::Inner(inner) = node.view() {
+                stack.push(inner.r());
+                let key = inner.k();
+                let val = inner.v();
+                let arity = val.obj_tag() as usize;
+                let kind = name_map_lookup(kinds_ref, key)
+                    .and_then(|v| v.downcast::<lean::Name>().ok())
+                    .map(|k| native_name_ref(&mut rt.host, k));
+                let (decl, stack_sz, auto_group) = if let Some(info) = name_map_lookup(infos_ref, key) {
+                    let decl = info.field(0).downcast::<lean::Name>()
+                        .map(|d| native_name_ref(&mut rt.host, d))
+                        .unwrap_or(Name::ANON);
+                    let stack_opt = info.field(1);
+                    let stack_sz = if stack_opt.is_scalar() {
+                        None
+                    } else {
+                        let n = stack_opt.field(0).downcast::<Nat>().map_err(|e| msg(Trap(e)))?;
+                        Some(small(n).map_err(msg)?)
+                    };
+                    let auto_group = info.scalar_field::<u8>(2, 0) != 0;
+                    (decl, stack_sz, auto_group)
+                } else {
+                    // Default `ParserAliasInfo := { declName := .anonymous, stackSz? := some 1, autoGroupArgs := true }`.
+                    (Name::ANON, Some(1), true)
+                };
+                let name = native_name_ref(&mut rt.host, key);
+                out.push((name, AliasInfo { decl, stack_sz, auto_group, arity, kind, resolves_name: false }));
+                stack.push(inner.l());
+            }
+        }
+        out
+    } else {
+        let out = lean_rt::calls::parser_alias_entries(rt, aliases.borrow(), Erased).map_err(msg)?;
+        let entries = super::io_value(rt, out, "the parser aliases").map_err(msg)?;
+        entries.borrow().iter().map(|e| {
+            let (name, p) = (e.fst(), e.snd());
+            let (arity, p) = (p.fst(), p.snd());
+            let (decl, p) = (p.fst(), p.snd());
+            let (kind, p) = (p.fst(), p.snd());
+            let (stack, auto_group) = (p.fst(), p.snd().unbox() != 0);
+            let name = native_name_ref(&mut rt.host, name);
+            let decl = native_name_ref(&mut rt.host, decl);
+            let kind = kind.get().map(|k| native_name_ref(&mut rt.host, k));
+            let stack_sz = stack.get().map(small).transpose()?;
+            Ok((name, AliasInfo { decl, stack_sz, auto_group, arity: small(arity)?, kind, resolves_name: false }))
+        }).collect::<R<Vec<_>>>().map_err(msg)?
+    };
     rt.host.parsing.aliases = Some(aliases);
     Ok(result)
 }
@@ -111,10 +170,10 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
     let rt = &mut m.rt;
     let obj = match parser {
         LeanParser::Declaration(decl) => {
-            let n = lean_name(&mut rt.host, decl);
-            let f = rt.fun_id(n);
+            let n = lean_name_ref(&mut rt.host, decl);
+            let f = rt.fun_id_of(n);
             if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
-                return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
+                return Err(format!("no IR for parser {}", lean_rt::name::to_string(n)));
             }
             rt.call_objs(f, args.to_vec()).map_err(msg)?
         }

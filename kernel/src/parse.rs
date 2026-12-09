@@ -9,11 +9,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::num::NonZeroUsize;
 
-/// Exporters normally number records consecutively from zero. Store that
-/// prefix directly; arbitrary sparse and unbounded indices keep their exact
-/// original keys in the fallback map. No input index controls an allocation.
+/// Exporters normally number records consecutively from zero, and almost every
+/// export index maps to the identical internal handle. Keep that identity
+/// prefix implicitly, any non-identity dense suffix in `dense`, and arbitrary
+/// sparse/unbounded keys in `sparse`. No input index controls an allocation.
 #[derive(Default)]
 struct IndexMap {
+    identity: usize,
     dense: Vec<u32>,
     sparse: FxHashMap<Index, u32>,
     undo: Option<IndexUndo>,
@@ -26,35 +28,74 @@ struct IndexUndo {
     checkpoints: Vec<(usize, usize, usize)>,
 }
 impl IndexMap {
-    fn get(&self, index: &Index) -> Option<&u32> {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.identity + self.dense.len()
+    }
+    #[cold]
+    fn materialize_identity(&mut self) {
+        if self.identity == 0 {
+            return;
+        }
+        let mut dense = Vec::with_capacity(self.identity + self.dense.len());
+        let mut i = 0usize;
+        while i < self.identity {
+            dense.push(i as u32);
+            i += 1;
+        }
+        dense.extend_from_slice(&self.dense);
+        self.dense = dense;
+        self.identity = 0;
+    }
+    fn get(&self, index: &Index) -> Option<u32> {
         if let Index::Small(n) = index
             && let Ok(n) = usize::try_from(*n)
-            && let Some(value) = self.dense.get(n)
         {
-            return Some(value);
+            if n < self.identity {
+                return Some(n as u32);
+            }
+            if let Some(&value) = self.dense.get(n - self.identity) {
+                return Some(value);
+            }
         }
-        self.sparse.get(index)
+        self.sparse.get(index).copied()
     }
     fn contains_key(&self, index: &Index) -> bool {
         self.get(index).is_some()
+    }
+    #[inline(always)]
+    fn push_fresh(&mut self, value: u32) {
+        if self.dense.is_empty() && value as usize == self.identity {
+            self.identity += 1;
+        } else {
+            self.dense.push(value);
+        }
     }
     fn insert(&mut self, index: Index, value: u32) {
         if let Index::Small(n) = &index
             && let Ok(n) = usize::try_from(*n)
         {
-            if n < self.dense.len() {
-                if let Some(undo) = &mut self.undo {
-                    if n < undo.dense { undo.replacements.push((n, self.dense[n])); }
+            let len = self.len();
+            if n < len {
+                if n < self.identity {
+                    if value as usize == n {
+                        return;
+                    }
+                    self.materialize_identity();
                 }
-                self.dense[n] = value;
+                let off = n - self.identity;
+                if let Some(undo) = &mut self.undo {
+                    if n < undo.dense { undo.replacements.push((n, self.dense[off])); }
+                }
+                self.dense[off] = value;
                 return;
             }
-            if n == self.dense.len() {
+            if n == len {
                 let old = self.sparse.remove(&index);
                 if let Some(undo) = &mut self.undo {
                     if old.is_some() { undo.sparse.push((index, old)); }
                 }
-                self.dense.push(value);
+                self.push_fresh(value);
                 return;
             }
         }
@@ -65,11 +106,12 @@ impl IndexMap {
         }
     }
     fn begin(&mut self) {
+        let len = self.len();
         if let Some(undo) = &mut self.undo {
             undo.checkpoints.push((undo.dense, undo.replacements.len(), undo.sparse.len()));
-            undo.dense = self.dense.len();
+            undo.dense = len;
         } else {
-            self.undo = Some(IndexUndo { dense: self.dense.len(), ..IndexUndo::default() });
+            self.undo = Some(IndexUndo { dense: len, ..IndexUndo::default() });
         }
     }
     fn commit(&mut self) {
@@ -87,9 +129,14 @@ impl IndexMap {
         let (parent_dense, replacements, sparse) = checkpoint.unwrap_or((0, 0, 0));
         while undo.replacements.len() > replacements {
             let (n, value) = undo.replacements.pop().unwrap();
-            self.dense[n] = value;
+            self.dense[n - self.identity] = value;
         }
-        self.dense.truncate(dense);
+        if dense <= self.identity {
+            self.dense.clear();
+            self.identity = dense;
+        } else {
+            self.dense.truncate(dense - self.identity);
+        }
         while undo.sparse.len() > sparse {
             let (key, old) = undo.sparse.pop().unwrap();
             match old {
@@ -103,18 +150,34 @@ impl IndexMap {
             self.undo = None;
         }
     }
+    #[cfg(test)]
+    fn dense_values(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.len());
+        let mut i = 0usize;
+        while i < self.identity {
+            out.push(i as u32);
+            i += 1;
+        }
+        out.extend_from_slice(&self.dense);
+        out
+    }
 }
 impl IndexMap {
     /// The value of an index numbered in the dense prefix.
-    #[inline]
+    #[inline(always)]
     fn next(&self, n: u64) -> Option<u32> {
-        self.dense.get(usize::try_from(n).ok()?).copied()
+        let n = usize::try_from(n).ok()?;
+        if n < self.identity {
+            Some(n as u32)
+        } else {
+            self.dense.get(n - self.identity).copied()
+        }
     }
     /// Whether `n` is the next index of the dense prefix and no other index
     /// is mapped.
-    #[inline]
+    #[inline(always)]
     fn fresh(&self, n: u64) -> Option<()> {
-        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
+        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.len()).then_some(())
     }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
@@ -127,6 +190,24 @@ impl FromIterator<(Index, u32)> for IndexMap {
     }
 }
 pub(crate) fn has_duplicates(names: &[Name]) -> bool {
+    if names.len() <= 1 {
+        return false;
+    }
+    if names.len() <= 16 {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let n = names[i];
+            let mut j = i + 1;
+            while j < names.len() {
+                if names[j] == n {
+                    return true;
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        return false;
+    }
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -188,30 +269,79 @@ pub(crate) struct DeclarationIdentity<'a> {
     pub row: u32,
 }
 
-const NON_JOB_OWNER: u32 = u32::MAX - 1;
-/// Marker in `DepGraph::owner` for an expression whose dependencies were
-/// checked by a non-job declaration (inductive/quotient) but not yet claimed
-/// by any queued checking job.
+/// Marker in `reorder_jobs` for an upper bound on job indices.
 const CHECKED_UNOWNED: u32 = u32::MAX - 2;
 
+/// Transient per-expression scratch tables used during monotonic one-shot import
+/// and dropped before checking workers spawn.
 #[derive(Default)]
-struct DepGraph {
-    owner: Vec<u32>,
-    name_to_job: Vec<u32>,
-    stamp: Vec<u32>,
-    in_deg: Vec<u32>,
-    out_deg: Vec<u32>,
-    edges: Vec<(u32, u32)>,
+struct StreamMemo {
+    /// Flat per-expression universe-parameter mask id during monotonic whole-stream import.
+    param_ok: Vec<u16>,
+    /// Packed 1-bit-per-node dependency-checked bitset. Bit `e` is set only when every
+    /// `Const` and `Proj` typeName under node `e` is installed in the environment and every
+    /// `Nat` or `Str` literal under `e` has passed its literal-support check. Because
+    /// declarations are only removed on rollback (which rewinds nodes and clears this table)
+    /// or temporarily inside one nested-inductive block (during which nothing is imported and
+    /// `check_dependencies` is not called), a set bit remains valid until `clear_dependencies`,
+    /// `Input::rollback`, or exit from `read_inner`. Bits are set only by the fast import of
+    /// an expression line or by `check_dependencies_monotonic` (whose roots are record or
+    /// environment expressions below every rewind point, as enforced by `check_kept_handles`),
+    /// and every rewind during a read removes only scratch nodes made since the start of one
+    /// declaration record, so no index with a set bit is reused.
+    deps_ok: Vec<u64>,
 }
 
-impl DepGraph {
-    #[inline]
-    fn record_edge(&mut self, dep: u32, user: u32) {
-        if dep < user && self.stamp[dep as usize] != user {
-            self.stamp[dep as usize] = user;
-            self.edges.push((dep, user));
-            self.in_deg[user as usize] += 1;
-            self.out_deg[dep as usize] += 1;
+impl StreamMemo {
+    #[inline(always)]
+    fn deps_ok(&self, e: Expr) -> bool {
+        let idx = e as usize;
+        self.deps_ok
+            .get(idx >> 6)
+            .is_some_and(|&w| (w & (1u64 << (idx & 63))) != 0)
+    }
+    #[cold]
+    #[inline(never)]
+    fn grow_deps_ok(&mut self, word: usize) {
+        self.deps_ok.resize((word + 1).max(self.deps_ok.len() * 2).max(64), 0);
+    }
+    #[inline(always)]
+    fn set_deps_ok(&mut self, e: Expr) {
+        let idx = e as usize;
+        let word = idx >> 6;
+        if word >= self.deps_ok.len() {
+            self.grow_deps_ok(word);
+        }
+        self.deps_ok[word] |= 1u64 << (idx & 63);
+    }
+    #[inline(always)]
+    fn test_and_set_deps_ok(&mut self, e: Expr) -> bool {
+        let idx = e as usize;
+        let word = idx >> 6;
+        if word >= self.deps_ok.len() {
+            self.grow_deps_ok(word);
+        }
+        let mask = 1u64 << (idx & 63);
+        let slot = &mut self.deps_ok[word];
+        let was = (*slot & mask) != 0;
+        *slot |= mask;
+        was
+    }
+    #[inline(always)]
+    fn propagate_pair(&mut self, e: Expr, a: Expr, b: Expr) {
+        let ie = e as usize;
+        let we = ie >> 6;
+        if we >= self.deps_ok.len() {
+            self.grow_deps_ok(we);
+        }
+        let ia = a as usize;
+        let ib = b as usize;
+        let wa = ia >> 6;
+        let wb = ib >> 6;
+        let slice = self.deps_ok.as_mut_slice();
+        if wa <= we && wb <= we {
+            let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
+            slice[we] |= bit;
         }
     }
 }
@@ -225,36 +355,26 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    /// When reading a whole export stream, defer checking until `flush()` so
-    /// the environment maps are never CoW-cloned mid-stream and all jobs can
-    /// be scheduled together in dependency order.
-    defer_submit: bool,
-    /// Record job dependency edges during `check_dependencies` while reading a
-    /// whole non-transactional export stream, avoiding a second 120M-node walk.
-    recording_deps: bool,
-    dep_graph: DepGraph,
-    /// The outcomes of the workers of the batch being checked.
-    pending: Vec<Dispatched>,
-    /// The in-flight batch: its jobs and schedule, from which the workers' coverage decides it, and what the cold
-    /// re-check of a failed reordered batch needs.
-    pending_batch: Option<PendingBatch>,
+    /// True only during monotonic one-shot whole-stream import (`read_inner` with `drop_ingest`,
+    /// no transaction, no views, no root, and local-only declarations). Requires a monotonic
+    /// environment (no declaration removals while set): cleared in `clear_dependencies`,
+    /// `Input::rollback`, and on exit from `read_inner`.
+    pub(super) recording_deps: bool,
+    import_hints: bool,
+    stream_memo: StreamMemo,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
-    /// The value store of the term-level checks of one inductive or
-    /// quotient declaration.
-    pub(crate) checks: Store,
+    /// The native verdicts kept across inductive packages, and the engine-known names they were checked with;
+    /// each package allocates and drops its own transient [`Store`] locally.
+    pub(crate) package_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
     /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
     /// the engine-known names they were checked with: no rollback reaches below the base, so they hold for the
     /// input's life wherever it resolves those names alike, and every store it makes starts with them.
     pub(crate) base_verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<Name, bool>),
-    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
-    /// spelling installations, the current module and the module view's resolution generation.
+    /// The spelling context of what is declared now (`synthetic`), kept current eagerly on every spelling, view,
+    /// mask or rollback change.
     context: std::sync::Arc<crate::synthetic::Context>,
-    context_source: (u64, Option<u32>, u64),
-    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
-    /// ownership change or a rollback changed what an unchanged resolution names.
-    context_reset: bool,
     /// The last context generation given.
     generations: u64,
     /// Whether a node's constants were found declared in the current view.
@@ -262,12 +382,11 @@ pub struct Input {
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
     level_param_ids: FxHashMap<Name, u8>,
-    level_masks: NodeMemo<Option<u64>>,
-    param_mask_table: Vec<u64>,
-    param_mask_ids: FxHashMap<u64, u8>,
-    expr_param_ok: NodeMemo<u8>,
+    level_masks: NodeMemo<Option<u128>>,
+    param_mask_table: Vec<u128>,
+    param_mask_ids: FxHashMap<u128, u16>,
+    expr_param_ok: NodeMemo<u16>,
     param_todo: Vec<Expr>,
-    param_marked: Vec<(Expr, u8)>,
     /// The identity of the innermost open checkpoint.
     transaction: Option<u64>,
     dependency_undo: Vec<usize>,
@@ -315,20 +434,218 @@ pub(crate) fn flag(v: Value<'_>, k: &str) -> Result<bool> {
         .as_bool()
         .map_err(|_| format!("expected boolean {k}").into())
 }
-impl Drop for Input {
-    fn drop(&mut self) {
-        if !self.pending.is_empty() && !self.t.leased() {
-            // An unwind left a stand-in where the terms were moved out, so their leases are not this store's: the
-            // workers are joined and nothing is retired.
-            for dispatched in std::mem::take(&mut self.pending) {
-                let _ = dispatched.handle.wait();
+/// Outcome of trying the inline hot compound-expression path on one line.
+enum FastStep {
+    /// Line committed; `bool` is true when more lines follow in the block.
+    Committed(bool),
+    /// Not one of the inline compound tags; try `fast_line_other`.
+    TryOther,
+    /// Matched a compound tag but failed exact parsing; hand to `general_line`.
+    Reject,
+}
+
+/// Incremental canonical decimal ASCII matcher for the next expected dense
+/// expression index (`self.exprs.len()`). For up to 14 digits (`n < 10^14`,
+/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte masks, and
+/// increment steps live in explicit `u64` pairs (avoiding 8-byte-store to
+/// 16-byte-XMM-load store-to-load forwarding stalls) with one branchless path
+/// across every digit width. Larger indices and < 16-byte block tails use cold
+/// helpers.
+#[derive(Clone, Copy)]
+struct DecimalCounter {
+    /// Canonical `<digits>}\n` bytes packed little-endian across `(lo, hi)`.
+    expected_lo: u64,
+    expected_hi: u64,
+    /// Low `len` bytes set to `0xff` (`len = digits + 2`, in `3..=16`).
+    mask_lo: u64,
+    mask_hi: u64,
+    /// `1` in the last ASCII digit's byte lane (in `step_lo` for 1..=8 digits, `step_hi` for 9..=14).
+    step_lo: u64,
+    step_hi: u64,
+    value: usize,
+    /// Byte length of `<digits>}\n` (`3..=16` when `value < 10^14`, else `0`).
+    len: u8,
+    /// Last decimal digit (`0..=9`).
+    last_digit: u8,
+}
+
+impl DecimalCounter {
+    #[inline(always)]
+    fn new(n: usize) -> Self {
+        Self::encode(n)
+    }
+    #[cold]
+    #[inline(never)]
+    fn encode(n: usize) -> Self {
+        let mut tmp = [0u8; 20];
+        let mut v = n;
+        let mut pos = 20;
+        if v == 0 {
+            pos = 19;
+            tmp[19] = b'0';
+        } else {
+            while v > 0 {
+                pos -= 1;
+                tmp[pos] = b'0' + (v % 10) as u8;
+                v /= 10;
             }
-            self.pending_batch = None;
-            return;
         }
-        let _ = self.finish();
+        let digits = 20 - pos;
+        let last_digit = (n % 10) as u8;
+        if digits <= 14 {
+            let mut buf = [0u8; 16];
+            buf[..digits].copy_from_slice(&tmp[pos..20]);
+            buf[digits] = b'}';
+            buf[digits + 1] = b'\n';
+            let len = (digits + 2) as u8;
+            let expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+            let mask = !0u128 >> (128 - 8 * usize::from(len));
+            let mask_lo = mask as u64;
+            let mask_hi = (mask >> 64) as u64;
+            let step = 1u128 << (8 * (digits - 1));
+            let step_lo = step as u64;
+            let step_hi = (step >> 64) as u64;
+            Self {
+                expected_lo,
+                expected_hi,
+                mask_lo,
+                mask_hi,
+                step_lo,
+                step_hi,
+                value: n,
+                len,
+                last_digit,
+            }
+        } else {
+            Self {
+                expected_lo: 0,
+                expected_hi: 0,
+                mask_lo: 0,
+                mask_hi: 0,
+                step_lo: 0,
+                step_hi: 0,
+                value: n,
+                len: 0,
+                last_digit,
+            }
+        }
+    }
+    /// Match `<digits>}\n` (`Some(true)`) or `<digits>}` at end-of-block (`Some(false)`).
+    #[inline(always)]
+    fn match_with_brace_eol(&self, c: &mut Exact<'_>) -> Option<bool> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            if (((lo ^ self.expected_lo) & self.mask_lo) | ((hi ^ self.expected_hi) & self.mask_hi)) == 0 {
+                c.advance(usize::from(self.len));
+                return Some(true);
+            }
+            return None;
+        }
+        let (next, more) = match_with_brace_eol_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(more)
+    }
+    /// Match `<digits>` (without trailing brace or newline, as in `lam`).
+    #[inline(always)]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            let dmask_lo = (self.mask_lo >> 16) | (self.mask_hi << 48);
+            let dmask_hi = self.mask_hi >> 16;
+            if (((lo ^ self.expected_lo) & dmask_lo) | ((hi ^ self.expected_hi) & dmask_hi)) == 0 {
+                c.advance(usize::from(self.len) - 2);
+                return Some(());
+            }
+            return None;
+        }
+        let next = match_digits_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(())
+    }
+    #[inline(always)]
+    fn bump(&mut self) {
+        self.value += 1;
+        if self.last_digit < 9 && self.len != 0 {
+            self.last_digit += 1;
+            self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
+            self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
+        } else if self.len != 0 {
+            let (lo, hi) = carry_ascii_pair(self.expected_lo, self.expected_hi, self.len);
+            if lo != 0 {
+                self.expected_lo = lo;
+                self.expected_hi = hi;
+                self.last_digit = 0;
+            } else {
+                *self = Self::encode(self.value);
+            }
+        } else {
+            *self = Self::encode(self.value);
+        }
     }
 }
+
+/// Carry-propagate a `<digits>}\n` ASCII pair `(lo, hi)` in registers; returns
+/// `(0, 0)` only when all digits wrap (e.g. `99 -> 100`) so the caller re-encodes.
+#[cold]
+#[inline(never)]
+fn carry_ascii_pair(lo: u64, hi: u64, len: u8) -> (u64, u64) {
+    let digits = usize::from(len) - 2;
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&lo.to_le_bytes());
+    buf[8..16].copy_from_slice(&hi.to_le_bytes());
+    let mut i = digits - 1;
+    loop {
+        if buf[i] < b'9' {
+            buf[i] += 1;
+            return (
+                u64::from_le_bytes(buf[..8].try_into().unwrap()),
+                u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+            );
+        }
+        buf[i] = b'0';
+        if i == 0 {
+            return (0, 0);
+        }
+        i -= 1;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn match_digits_cold(value: usize, rest: &[u8]) -> Option<&[u8]> {
+    let mut buf = [0u8; 20];
+    let mut v = value;
+    let mut pos = 20;
+    if v == 0 {
+        pos = 19;
+        buf[19] = b'0';
+    } else {
+        while v > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    rest.strip_prefix(&buf[pos..20])
+}
+
+#[cold]
+#[inline(never)]
+fn match_with_brace_eol_cold(value: usize, rest: &[u8]) -> Option<(&[u8], bool)> {
+    let rest = match_digits_cold(value, rest)?;
+    let rest = rest.strip_prefix(b"}")?;
+    match rest.first() {
+        Some(b'\n') => Some((&rest[1..], true)),
+        None => Some((rest, false)),
+        Some(_) => None,
+    }
+}
+
 impl Input {
     /// An import root's input without declarations (`root`), for a root of no imports.
     pub fn new_root(threads: NonZeroUsize) -> Self {
@@ -376,7 +693,7 @@ impl Input {
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
         self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
+        if self.jobs.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
             Ok(())
@@ -394,19 +711,15 @@ impl Input {
             count: 0,
             threads,
             jobs: Vec::new(),
-            defer_submit: false,
             recording_deps: false,
-            dep_graph: DepGraph::default(),
-            pending: Vec::new(),
-            pending_batch: None,
+            import_hints: true,
+            stream_memo: StreamMemo::default(),
             large_checking_release: false,
             stores: Vec::new(),
-            checks: Store::default(),
+            package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
-            context_source: (0, None, 0),
-            context_reset: true,
-            generations: 0,
+            context: std::sync::Arc::new(crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()])),
+            generations: 1,
             dependencies: NodeMemo::default(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -415,7 +728,6 @@ impl Input {
             param_mask_ids: FxHashMap::default(),
             expr_param_ok: NodeMemo::default(),
             param_todo: Vec::new(),
-            param_marked: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
@@ -448,13 +760,13 @@ impl Input {
         self.t.u.levels[level as usize]
     }
     #[inline]
-    pub fn get_node(&self, expr: Expr) -> &Node {
-        &self.t.nodes[expr as usize]
+    pub fn get_node(&self, expr: Expr) -> Node {
+        self.t.unpack(expr)
     }
     /// The number of interned expressions and universe levels.
     #[inline]
     pub fn term_counts(&self) -> (usize, usize) {
-        self.t.checkpoint()
+        (self.t.node_len(), self.t.u.levels.len())
     }
     /// The number of declaration groups submitted.
     #[inline]
@@ -486,7 +798,6 @@ impl Input {
     pub(crate) fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
-            .copied()
             .ok_or_else(|| "unknown name index".into())
     }
     pub(crate) fn constant_name(&self, v: Value<'_>) -> Result<Name> {
@@ -504,7 +815,6 @@ impl Input {
     pub(crate) fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
-            .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
     pub(crate) fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
@@ -549,7 +859,6 @@ impl Input {
     #[allow(dead_code)]
     pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
         assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
-        assert!(self.pending.is_empty() && self.pending_batch.is_none(), "read_and_check requires no pending batch");
         let result = self.read_inner(input, size, true);
         (result, self.count)
     }
@@ -562,6 +871,8 @@ impl Input {
         self.level_masks = NodeMemo::default();
         self.param_mask_table = Vec::new();
         self.param_mask_ids = FxHashMap::default();
+        self.expr_param_ok = NodeMemo::default();
+        self.stream_memo.param_ok = Vec::new();
         self.t.clear_hints();
         self.env.drop_intern_for_checking();
     }
@@ -571,45 +882,90 @@ impl Input {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
-            self.exprs.dense.reserve(nodes);
-            self.names.dense.reserve((nodes / 64).max(64));
-            self.env.reserve_for_export(nodes);
+            self.env.reserve_for_export(nodes, !drop_ingest);
+        } else if drop_ingest && self.transaction.is_none() {
+            self.env.enable_compact_name_intern(256);
         }
-        let mut lines = 0;
+        let mut lines = 0u64;
         let mut doc = crate::json::Document::default();
-        self.defer_submit = true;
-        self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
-        let read_result = crate::ingest::lines(input, |line_no, rest| {
-            lines = line_no;
-            if line_no > 1 {
-                if let Some(len) = self.fast_line(rest) {
-                    return Ok(len);
+        let mut name_buf = String::with_capacity(128);
+        // In one-shot CLI mode (`drop_ingest`), `release_ingest_tables` drops all term
+        // hints before checking workers start, so skipping leaf hint hashing/insertion
+        // during fast-path import saves the table's build and rehash work. Checks that
+        // run on the commit thread while reading (inductive blocks, quotients, flagged
+        // declarations) also see imported leaves unhinted and construct their own nodes
+        // as needed, matching how compound nodes are already imported unshared.
+        // Likewise, `name_map` only tracks strings the kernel resolves by spelling
+        // (`synthetic::is_tracked_display`), avoiding a ~256 MiB display-string map.
+        // When `monotonic_deps` holds (consuming one-shot stream with no views or
+        // transactions), `stream_memo.deps_ok` propagates constant-dependency verification
+        // bottom-up during fast-path node creation so `check_dependencies` returns in O(1)
+        // for verified expressions, and `ns_lex_order` schedules large batches by
+        // `(generation, ns_key, original_index)`.
+        let use_hints = !drop_ingest;
+        let track_all_displays = !drop_ingest;
+        let prev_import_hints = std::mem::replace(&mut self.import_hints, use_hints);
+        let monotonic_deps = drop_ingest
+            && self.transaction.is_none()
+            && self.jobs.is_empty()
+            && self.dependencies.is_empty()
+            && self.env.decls().is_local_only()
+            && !self.root
+            && self.views.is_empty();
+        self.recording_deps = monotonic_deps;
+        if monotonic_deps && let Some(size) = size {
+            let nodes = usize::try_from(size / 54).unwrap_or(0);
+            self.stream_memo.deps_ok.reserve(nodes / 64 + 1);
+            self.stream_memo.param_ok.reserve(nodes);
+        }
+        let read_result = crate::ingest::blocks(input, |bytes| {
+            let mut rest = bytes;
+            if lines == 0 {
+                lines = 1;
+                let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+                self.general_line(&mut doc, true, &rest[..len])
+                    .map_err(|e| e.context("line 1"))?;
+                if len >= rest.len() {
+                    return Ok(());
                 }
+                rest = &rest[len + 1..];
+            }
+            loop {
+                if self.fast_lines_block(&mut rest, &mut lines, use_hints, track_all_displays, &mut name_buf) {
+                    return Ok(());
+                }
+                lines += 1;
+                let line_no = lines;
                 // Within a mutual block, the general reader checks the next member.
                 if self.clique.is_none() {
                     if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
-                        return self
-                            .declaration(d, Some(value), theorem)
-                            .map(|()| len)
-                            .map_err(|e| e.context(&format!("line {line_no}")));
+                        self.declaration(d, Some(value), theorem)
+                            .map_err(|e| e.context(&format!("line {line_no}")))?;
+                        if len >= rest.len() {
+                            return Ok(());
+                        }
+                        rest = &rest[len + 1..];
+                        continue;
                     }
                 }
+                let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+                self.general_line(&mut doc, false, &rest[..len])
+                    .map_err(|e| e.context(&format!("line {line_no}")))?;
+                if len >= rest.len() {
+                    return Ok(());
+                }
+                rest = &rest[len + 1..];
             }
-            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            self.general_line(&mut doc, line_no == 1, &rest[..len])
-                .map(|()| len)
-                .map_err(|e| e.context(&format!("line {line_no}")))
         });
-        self.defer_submit = false;
         self.recording_deps = false;
+        self.import_hints = prev_import_hints;
         if let Err(late_err) = read_result {
-            self.dep_graph = DepGraph::default();
-            if self.jobs.len() >= BATCH {
+            self.stream_memo = StreamMemo::default();
+            if !self.jobs.is_empty() {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.submit(STORE_BYTES)?;
-                self.finish()?;
+                self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), monotonic_deps)?;
             }
             return Err(late_err);
         }
@@ -619,25 +975,26 @@ impl Input {
         if std::env::var_os("KERNEL_INDEX_STATS").is_some() {
             eprintln!(
                 "export index counts (dense / sparse): names {} / {}, levels {} / {}, expressions {} / {}",
-                self.names.dense.len(),
+                self.names.len(),
                 self.names.sparse.len(),
-                self.levels.dense.len(),
+                self.levels.len(),
                 self.levels.sparse.len(),
-                self.exprs.dense.len(),
+                self.exprs.len(),
                 self.exprs.sparse.len()
             );
+            let (packed_alloc, side_alloc) = self.t.allocation_counts();
             eprintln!(
-                "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
-                self.t.nodes.len(),
+                "interned objects: nodes {}, levels {}, names {}, declarations {}; packed bytes {}",
+                self.t.node_len(),
                 self.t.u.levels.len(),
                 self.env.names().len(),
                 self.env.decls().len(),
-                std::mem::size_of::<Node>()
+                std::mem::size_of::<crate::term::PackedNode>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, metadata {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
-                self.t.nodes.allocation_counts(),
-                self.t.meta.allocation_counts(),
+                "arena capacities (base / private): packed {:?}, side {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
+                packed_alloc,
+                side_alloc,
                 self.t.hints.heads.allocation_counts(),
                 self.t.hints.previous.allocation_counts()
             );
@@ -645,15 +1002,13 @@ impl Input {
         // Release ingest-only scratch tables before spawning checking workers.
         self.expr_param_ok = NodeMemo::default();
         self.param_todo = Vec::new();
-        self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
-        self.dep_graph.owner = Vec::new();
-        self.dep_graph.name_to_job = Vec::new();
-        self.dep_graph.stamp = Vec::new();
+        self.stream_memo.param_ok = Vec::new();
+        self.stream_memo.deps_ok = Vec::new();
         if drop_ingest {
             self.release_ingest_tables();
         }
-        self.flush()
+        self.flush_with_order(monotonic_deps)
     }
     /// Read a line with the general reader and commit it; the first line is
     /// the metadata.
@@ -671,6 +1026,7 @@ impl Input {
             self.commit(record)
         }
     }
+    #[inline(never)]
     pub(crate) fn commit(&mut self, record: Record<'_>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.commit_inner(record);
@@ -680,13 +1036,13 @@ impl Input {
         if let Some(v) = self.commit_term(record)? {
             // The record's scratch expressions go and its levels stay: the rows it installs keep levels it interned
             // (an inductive's result and index levels), and terms of the export's own records.
-            let (nodes, _) = self.t.checkpoint();
+            let cp = self.t.checkpoint();
             self.env.log_writes();
             let r = self.record(v);
             let written = self.env.take_writes();
             r?;
-            self.t.rewind_nodes(nodes);
-            self.check_kept_handles(&written, nodes);
+            self.t.rewind_nodes(cp.storage);
+            self.check_kept_handles(&written, cp.storage.packed);
         }
         Ok(())
     }
@@ -701,62 +1057,289 @@ impl Input {
         }
         Ok(None)
     }
-    /// Commit the line at the start of `rest` if it has one of the layouts
-    /// that make up nearly all of an export (applications, binders,
-    /// constants and names, each new and numbered next), without an
-    /// intermediate record: the length of the line. Any other line is left to
-    /// the general reader: `None`, with nothing committed.
+    /// Consume consecutive fast lines (`app`, `forallE`, `lam` inline; rare
+    /// fast records via `fast_line_other`) from `rest`, advancing `rest` and
+    /// `line_no` past each committed line. Returns `true` when the block is
+    /// exhausted, or `false` with `rest` at the first line left to
+    /// `fast_declaration` or `general_line`.
+    #[inline(never)]
+    fn fast_lines_block(
+        &mut self,
+        rest: &mut &[u8],
+        line_no: &mut u64,
+        use_hints: bool,
+        track_all_displays: bool,
+        name_buf: &mut String,
+    ) -> bool {
+        let mut bytes = *rest;
+        let mut lines = *line_no;
+        let exprs_dense = self.exprs.sparse.is_empty();
+        let recording_deps = self.recording_deps;
+        let mut next_ie = DecimalCounter::new(self.exprs.len());
+        if recording_deps {
+            let max_new = bytes.len() / 16 + 1;
+            let need_word = (self.t.node_len() + max_new) >> 6;
+            if need_word >= self.stream_memo.deps_ok.len() {
+                self.stream_memo.grow_deps_ok(need_word);
+            }
+        }
+        loop {
+            let mut c = Exact::new(bytes);
+            match if exprs_dense {
+                self.fast_compound(&mut c, &next_ie, recording_deps)
+            } else {
+                FastStep::TryOther
+            } {
+                FastStep::Committed(more) => {
+                    lines += 1;
+                    next_ie.bump();
+                    bytes = c.remaining();
+                    if !more {
+                        *line_no = lines;
+                        *rest = bytes;
+                        return true;
+                    }
+                }
+                FastStep::TryOther => {
+                    let prev_len = self.exprs.len();
+                    if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
+                        lines += 1;
+                        if self.exprs.len() != prev_len {
+                            next_ie.bump();
+                        }
+                        bytes = next;
+                        if !more {
+                            *line_no = lines;
+                            *rest = bytes;
+                            return true;
+                        }
+                    } else {
+                        *line_no = lines;
+                        *rest = bytes;
+                        return false;
+                    }
+                }
+                FastStep::Reject => {
+                    *line_no = lines;
+                    *rest = bytes;
+                    return false;
+                }
+            }
+        }
+    }
+    /// Commit a single line if it matches the fast reader (used by unit tests).
+    #[cfg(test)]
     fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
         let mut c = Exact::new(rest);
-        let len = match rest.get(2)? {
-            b'a' => {
-                c.literal(b"{\"app\":{\"arg\":")?;
-                let a = self.exprs.next(c.natural()?)?;
-                c.literal(b",\"fn\":")?;
-                let f = self.exprs.next(c.natural()?)?;
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                self.exprs.fresh(id)?;
-                let e = self.t.import_compound(Node::App(f, a));
-                self.exprs.dense.push(e);
-                len
+        let step = if self.exprs.sparse.is_empty() {
+            let next_ie = DecimalCounter::new(self.exprs.len());
+            self.fast_compound(&mut c, &next_ie, self.recording_deps)
+        } else {
+            FastStep::TryOther
+        };
+        match step {
+            FastStep::Committed(more) => Some(rest.len() - c.remaining().len() - usize::from(more)),
+            FastStep::TryOther => {
+                let mut name_buf = String::new();
+                let (next, more) = self.fast_line_other(rest, true, true, &mut name_buf)?;
+                Some(rest.len() - next.len() - usize::from(more))
             }
-            b'f' => {
-                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.binder_fields(&mut c)?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                self.exprs.fresh(id)?;
-                let e = self.t.import_compound(Node::Pi(d, b));
-                self.exprs.dense.push(e);
-                len
+            FastStep::Reject => None,
+        }
+    }
+    /// Hot-path compound expression records (`app`, `forallE`, `lam`), which
+    /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
+    /// and `next_ie` encodes `self.exprs.len()`.
+    #[inline(always)]
+    fn fast_compound(
+        &mut self,
+        c: &mut Exact<'_>,
+        next_ie: &DecimalCounter,
+        recording_deps: bool,
+    ) -> FastStep {
+        match c.peek(2) {
+            Some(b'a') => {
+                if c.literal(b"{\"app\":{\"arg\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(raw_a) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b",\"fn\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(raw_f) = c.natural() else { return FastStep::Reject; };
+                if c.literal(b"},\"ie\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
+                let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
+                let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
+                let e = self.t.import_app(f, a);
+                if recording_deps {
+                    self.stream_memo.propagate_pair(e, f, a);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
             }
+            Some(b'f') => {
+                if c.literal(b"{\"forallE\":{\"binderInfo\":").is_none()
+                    || c.binder_info().is_none()
+                {
+                    return FastStep::Reject;
+                }
+                let Some((d, b)) = self.binder_fields(c) else { return FastStep::Reject; };
+                if c.literal(b",\"ie\":").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
+                let e = self.t.import_pi(d, b);
+                if recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
+            }
+            Some(b'i') if c.peek(3) == Some(b'e') => {
+                if c.literal(b"{\"ie\":").is_none() {
+                    return FastStep::TryOther;
+                }
+                if next_ie.match_digits(c).is_none() {
+                    return FastStep::Reject;
+                }
+                if c.peek(2) != Some(b'l') || c.peek(3) != Some(b'a') {
+                    return FastStep::TryOther;
+                }
+                if c.literal(b",\"lam\":{\"binderInfo\":").is_none() || c.binder_info().is_none() {
+                    return FastStep::Reject;
+                }
+                let Some((d, b)) = self.binder_fields(c) else { return FastStep::Reject; };
+                if c.literal(b"}").is_none() {
+                    return FastStep::Reject;
+                }
+                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                let e = self.t.import_lam(d, b);
+                if recording_deps {
+                    self.stream_memo.propagate_pair(e, d, b);
+                }
+                self.exprs.push_fresh(e);
+                FastStep::Committed(more)
+            }
+            _ => FastStep::TryOther,
+        }
+    }
+    /// Outlined fast path for the remaining ~5.5% of export lines (`in`,
+    /// `const`, `letE`, `il`, `proj`, `sort`, `bvar`), returning the remaining
+    /// block slice and whether more lines follow.
+    #[inline(never)]
+    fn fast_line_other<'a>(
+        &mut self,
+        rest: &'a [u8],
+        use_hints: bool,
+        track_all_displays: bool,
+        name_buf: &mut String,
+    ) -> Option<(&'a [u8], bool)> {
+        let mut c = Exact::new(rest);
+        let more = match rest.get(2)? {
             b'i' if rest.get(3) == Some(&b'e') => {
                 c.literal(b"{\"ie\":")?;
                 let id = c.natural()?;
-                c.literal(b",\"lam\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.binder_fields(&mut c)?;
+                match c.peek(2)? {
+                    b'l' => {
+                        c.literal(b",\"letE\":{\"body\":")?;
+                        let b = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"name\":")?;
+                        self.names.next(c.natural()?)?;
+                        c.literal(b",\"nondep\":")?;
+                        if c.literal(b"false").is_none() {
+                            c.literal(b"true")?;
+                        }
+                        c.literal(b",\"type\":")?;
+                        let ty = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"value\":")?;
+                        let val = self.exprs.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node_with_hints(Node::Let(ty, val, b), use_hints);
+                        if self.recording_deps
+                            && self.stream_memo.deps_ok(ty)
+                            && self.stream_memo.deps_ok(val)
+                            && self.stream_memo.deps_ok(b)
+                        {
+                            self.stream_memo.set_deps_ok(e);
+                        }
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    b'p' => {
+                        c.literal(b",\"proj\":{\"idx\":")?;
+                        let idx = u32::try_from(c.natural()?).ok()?;
+                        c.literal(b",\"struct\":")?;
+                        let s = self.exprs.next(c.natural()?)?;
+                        c.literal(b",\"typeName\":")?;
+                        let n = self.names.next(c.natural()?)?;
+                        c.literal(b"}}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let n = self.visible_constant(n);
+                        let e = self.t.import_node_with_hints(Node::Proj(n, idx, s), use_hints);
+                        if self.recording_deps && self.env.contains_decl(n) && self.stream_memo.deps_ok(s) {
+                            self.stream_memo.set_deps_ok(e);
+                        }
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    b's' if c.peek(3) == Some(b'o') => {
+                        c.literal(b",\"sort\":")?;
+                        let l = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.exprs.fresh(id)?;
+                        let e = self.t.import_node_with_hints(Node::Sort(l), use_hints);
+                        if self.recording_deps {
+                            self.stream_memo.set_deps_ok(e);
+                        }
+                        self.exprs.push_fresh(e);
+                        more
+                    }
+                    _ => return None,
+                }
+            }
+            b'b' => {
+                c.literal(b"{\"bvar\":")?;
+                let i = u32::try_from(c.natural()?).ok()?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
                 c.literal(b"}")?;
-                let len = c.line_end()?;
+                let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
-                let e = self.t.import_compound(Node::Lam(d, b));
-                self.exprs.dense.push(e);
-                len
+                let e = self.t.import_node_with_hints(Node::Bound(i), use_hints);
+                if self.recording_deps {
+                    self.stream_memo.set_deps_ok(e);
+                }
+                self.exprs.push_fresh(e);
+                more
             }
             b'c' => {
                 c.literal(b"{\"const\":{\"name\":")?;
                 let n = self.names.next(c.natural()?)?;
                 c.literal(b",\"us\":[")?;
-                let mut us = Vec::new();
+                let mut stack = [0u32; 8];
+                let mut count = 0usize;
+                let mut heap: Option<Vec<Level>> = None;
                 if c.literal(b"]").is_none() {
                     loop {
-                        us.push(self.levels.next(c.natural()?)?);
+                        let lvl = self.levels.next(c.natural()?)?;
+                        if let Some(v) = &mut heap {
+                            v.push(lvl);
+                        } else if count < stack.len() {
+                            stack[count] = lvl;
+                            count += 1;
+                        } else {
+                            let mut v = Vec::with_capacity(16);
+                            v.extend_from_slice(&stack);
+                            v.push(lvl);
+                            heap = Some(v);
+                        }
                         if c.literal(b"]").is_some() {
                             break;
                         }
@@ -766,44 +1349,97 @@ impl Input {
                 c.literal(b"},\"ie\":")?;
                 let id = c.natural()?;
                 c.literal(b"}")?;
-                let len = c.line_end()?;
+                let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let e = self.t.import_node(Node::Const(n, us.into()));
-                self.exprs.dense.push(e);
-                len
+                let us_slice: &[Level] = match &heap {
+                    Some(v) => v.as_slice(),
+                    None => &stack[..count],
+                };
+                let e = self.t.import_const_with_hints(n, us_slice, use_hints);
+                if self.recording_deps && self.env.contains_decl(n) {
+                    self.stream_memo.set_deps_ok(e);
+                }
+                self.exprs.push_fresh(e);
+                more
+            }
+            b'i' if rest.get(3) == Some(&b'l') => {
+                c.literal(b"{\"il\":")?;
+                let id = c.natural()?;
+                let (l, more) = match c.peek(2)? {
+                    b's' => {
+                        c.literal(b",\"succ\":")?;
+                        let a = self.levels.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.succ(a), more)
+                    }
+                    b'p' => {
+                        c.literal(b",\"param\":")?;
+                        let a = self.names.next(c.natural()?)?;
+                        c.literal(b"}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Param(a)), more)
+                    }
+                    b'm' => {
+                        c.literal(b",\"max\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::Max(x, y)), more)
+                    }
+                    b'i' => {
+                        c.literal(b",\"imax\":[")?;
+                        let x = self.levels.next(c.natural()?)?;
+                        c.literal(b",")?;
+                        let y = self.levels.next(c.natural()?)?;
+                        c.literal(b"]}")?;
+                        let more = c.end_of_line()?;
+                        self.levels.fresh(id)?;
+                        (self.t.level(Univ::IMax(x, y)), more)
+                    }
+                    _ => return None,
+                };
+                self.levels.push_fresh(l);
+                more
             }
             b'i' if rest.get(3) == Some(&b'n') => {
                 c.literal(b"{\"in\":")?;
                 let id = c.natural()?;
-                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
+                let (n, more) = if c.literal(b",\"str\":{\"pre\":").is_some() {
                     let pre = self.names.next(c.natural()?)?;
                     c.literal(b",\"str\":")?;
                     let part = c.plain_string()?;
                     c.literal(b"}}")?;
-                    let len = c.line_end()?;
+                    let more = c.end_of_line()?;
                     self.names.fresh(id)?;
                     self.read_name_part(part);
-                    (self.env.str_name(pre, part), len)
+                    (self.env.str_name_in(pre, part, name_buf, track_all_displays), more)
                 } else {
                     c.literal(b",\"num\":{\"i\":")?;
                     let i = c.natural()?;
                     c.literal(b",\"pre\":")?;
                     let pre = self.names.next(c.natural()?)?;
                     c.literal(b"}}")?;
-                    let len = c.line_end()?;
+                    let more = c.end_of_line()?;
                     self.names.fresh(id)?;
-                    (self.env.num_name(pre, BigUint::from(i)), len)
+                    (self.env.num_name_in(pre, BigUint::from(i), name_buf, track_all_displays), more)
                 };
-                self.names.dense.push(n);
-                len
+                self.names.push_fresh(n);
+                more
             }
             _ => return None,
         };
-        Some(len)
+        Some((c.remaining(), more))
     }
     /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
     /// body.
+    #[inline(always)]
     fn binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
         c.literal(b",\"body\":")?;
         let b = self.exprs.next(c.natural()?)?;
@@ -817,19 +1453,16 @@ impl Input {
     fn name_index(&self, i: &Index) -> Result<Name> {
         self.names
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown name index".into())
     }
     fn level_index(&self, i: &Index) -> Result<Level> {
         self.levels
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown universe index".into())
     }
     fn expr_index(&self, i: &Index) -> Result<Expr> {
         self.exprs
             .get(i)
-            .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
     fn name_record(&mut self, id: Index, prefix: Index, part: NamePart) -> Result<()> {
@@ -919,12 +1552,13 @@ impl Input {
                 return Ok(());
             }
         };
-        let e = self.t.import_node(n);
+        let e = self.t.import_node_with_hints(n, self.import_hints);
         self.exprs.insert(id, e);
         Ok(())
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
+    #[inline(never)]
     pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
         self.ensure_reads()?;
         if !v.is_object() {
@@ -989,7 +1623,6 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())
@@ -1154,21 +1787,6 @@ impl Input {
                 };
                 self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
-        } else if self.recording_deps {
-            let job_idx = self.next_job_index();
-            if self.dep_graph.in_deg.len() <= job_idx as usize {
-                self.dep_graph.in_deg.resize(job_idx as usize + 1, 0);
-                self.dep_graph.out_deg.resize(job_idx as usize + 1, 0);
-                self.dep_graph.stamp.resize(job_idx as usize + 1, u32::MAX);
-            }
-            self.check_dependencies_for(d.ty, job_idx)?;
-            self.check_universe_scope(d.ty, &d.params, d.name)?;
-            if let Some(value) = value {
-                self.check_dependencies_for(value, job_idx)?;
-                if matches!(d.kind, Kind::Definition { .. }) {
-                    self.check_universe_scope(value, &d.params, d.name)?;
-                }
-            }
         } else {
             self.check_dependencies(d.ty)?;
             self.check_universe_scope(d.ty, &d.params, d.name)?;
@@ -1187,29 +1805,17 @@ impl Input {
                 crate::env::Identity::Body { value, theorem }
             }));
         }
+        // The reference checks a declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
+        validate_signature(&mut self.t, &self.env, &context, &d)?;
         if uninterpreted {
-            let context = self.context();
-            crate::builtins::validate(&mut self.t, &self.env, &context, &d)?;
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
             return Ok(());
         }
-        let job_idx = self.next_job_index();
-        if self.recording_deps {
-            let name_idx = d.name as usize;
-            if self.dep_graph.name_to_job.len() <= name_idx {
-                self.dep_graph.name_to_job.resize(name_idx + 1, u32::MAX);
-            }
-            self.dep_graph.name_to_job[name_idx] = job_idx;
-        }
         let d = std::sync::Arc::new(d);
-        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
-        let context = self.context();
-        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        self.insert_decl_arc(std::sync::Arc::clone(&d))?;
         self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
-        if !self.defer_submit && self.jobs.len() >= BATCH {
-            self.submit(STORE_BYTES)?;
-        }
         self.count += 1;
         Ok(())
     }
@@ -1238,7 +1844,7 @@ impl Input {
             crate::builtins::validate(&mut self.t, &self.env, &context, d)?;
         }
         for (d, _) in decls {
-            self.env.insert(d)?;
+            self.insert_decl(d)?;
             self.count += 1;
         }
         Ok(())
@@ -1247,7 +1853,7 @@ impl Input {
     /// declaration's own universe parameters. The structural scanner, run only
     /// on rejection, supplies the error.
     fn check_universe_scope(&mut self, root: Expr, params: &[Name], name: Name) -> Result<()> {
-        if !self.t.meta[root as usize].polymorphic || self.params_within_fast(root, params) {
+        if !self.t.polymorphic_at(root) || self.params_within_fast(root, params) {
             return Ok(());
         }
         match self.check_uninterpreted_expr(root, params, &[], false) {
@@ -1256,53 +1862,219 @@ impl Input {
         }
     }
 
-    fn level_param_bit(&mut self, name: Name) -> Option<u64> {
+    fn level_param_bit(&mut self, name: Name) -> Option<u128> {
         level_param_bit_in(&mut self.level_param_ids, name)
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
-        let mut decl_mask = 0u64;
+        if !self.t.polymorphic_at(root) {
+            return true;
+        }
+        let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
                 return crate::inductive::params_within(&self.t, root, params);
             };
             decl_mask |= bit;
         }
+        if self.param_mask_table.is_empty() {
+            self.param_mask_table.push(0);
+        }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
-        } else if self.param_mask_table.len() < 256 {
-            let id = self.param_mask_table.len() as u8;
+        } else if self.param_mask_table.len() < 65_536 {
+            let id = self.param_mask_table.len() as u16;
             self.param_mask_table.push(decl_mask);
             self.param_mask_ids.insert(decl_mask, id);
             id
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
-        self.expr_param_ok.cover(self.t.nodes.len());
-        let root_id = self.expr_param_ok.get(root as usize);
-        if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
-            return true;
+        debug_assert!(mask_id != 0);
+        let flat = self.recording_deps;
+        let nodes_len = self.t.node_len();
+        if flat {
+            if self.stream_memo.param_ok.len() < nodes_len {
+                self.stream_memo.param_ok.resize(nodes_len, 0);
+            }
+            let root_id = self.stream_memo.param_ok[root as usize];
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
+                return true;
+            }
+        } else {
+            self.expr_param_ok.cover(nodes_len);
+            let root_id = self.expr_param_ok.get(root as usize);
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
+                return true;
+            }
         }
         self.param_todo.clear();
-        self.param_marked.clear();
         self.param_todo.push(root);
         let mut ok = true;
         let mut overflow = false;
+        let view = self.t.unfrozen_view();
+        let mut last_prev: u16 = 0;
+        let mut last_inter_id: u16 = mask_id;
+        let mut last_leaf_mask: u128 = decl_mask;
+        let mut last_leaf_id: u16 = mask_id;
+        if flat {
+            let param_ok = &mut self.stream_memo.param_ok;
+            'walk: while let Some(mut e) = self.param_todo.pop() {
+                loop {
+                    let idx = e as usize;
+                    let prev = param_ok[idx];
+                    if prev != 0
+                        && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+                    {
+                        break;
+                    }
+                    // When `e` already passed under `prev`, passing under `decl_mask`
+                    // proves `used(e) ⊆ prev ∩ decl_mask`, shrinking the cached bound
+                    // monotonically so shared subtrees stop ping-ponging across decls.
+                    let store_id = if prev == 0 {
+                        mask_id
+                    } else if prev == last_prev {
+                        last_inter_id
+                    } else {
+                        let inter = self.param_mask_table[prev as usize] & decl_mask;
+                        let id = if inter != 0 {
+                            intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                        } else {
+                            mask_id
+                        };
+                        last_prev = prev;
+                        last_inter_id = id;
+                        id
+                    };
+                    param_ok[idx] = store_id;
+                    match view.view_node(e) {
+                        crate::term::NodeView::Sort(l) => {
+                            let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
+                            if lm & LEVEL_MASK_OVERFLOW != 0 {
+                                overflow = true;
+                                break 'walk;
+                            }
+                            if lm & !decl_mask != 0 {
+                                ok = false;
+                                break 'walk;
+                            }
+                            if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                                let leaf_id = if lm == last_leaf_mask {
+                                    last_leaf_id
+                                } else {
+                                    let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                                    last_leaf_mask = lm;
+                                    last_leaf_id = id;
+                                    id
+                                };
+                                param_ok[idx] = leaf_id;
+                            }
+                            break;
+                        }
+                        crate::term::NodeView::Const(_, empty) => {
+                            if !empty {
+                                let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
+                                    check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
+                                });
+                                if levels_overflow {
+                                    overflow = true;
+                                    break 'walk;
+                                }
+                                if !levels_ok {
+                                    ok = false;
+                                    break 'walk;
+                                }
+                                if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                                    let leaf_id = if const_mask == last_leaf_mask {
+                                        last_leaf_id
+                                    } else {
+                                        let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                        last_leaf_mask = const_mask;
+                                        last_leaf_id = id;
+                                        id
+                                    };
+                                    param_ok[idx] = leaf_id;
+                                }
+                            }
+                            break;
+                        }
+                        crate::term::NodeView::App(a, b)
+                        | crate::term::NodeView::Pi(a, b)
+                        | crate::term::NodeView::Lam(a, b) => {
+                            let pa = view.polymorphic_at(a);
+                            let pb = view.polymorphic_at(b);
+                            if pa && pb {
+                                self.param_todo.push(a);
+                                e = b;
+                            } else if pb {
+                                e = b;
+                            } else if pa {
+                                e = a;
+                            } else {
+                                break;
+                            }
+                        }
+                        crate::term::NodeView::Let(a, b, c) => {
+                            if view.polymorphic_at(a) { self.param_todo.push(a); }
+                            if view.polymorphic_at(b) { self.param_todo.push(b); }
+                            if view.polymorphic_at(c) {
+                                e = c;
+                            } else {
+                                break;
+                            }
+                        }
+                        crate::term::NodeView::Proj(_, _, a) => {
+                            if view.polymorphic_at(a) {
+                                e = a;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            if !ok || overflow {
+                self.stream_memo.param_ok.clear();
+                if overflow {
+                    return crate::inductive::params_within(&self.t, root, params);
+                }
+                return false;
+            }
+            return true;
+        }
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !self.t.meta[idx].polymorphic {
-                continue;
-            }
             let prev = self.expr_param_ok.get(idx);
-            if prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0 {
+            if prev != 0
+                && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+            {
                 continue;
             }
-            self.expr_param_ok.replace(idx, mask_id);
-            self.param_marked.push((e, prev));
-            match &self.t.nodes[idx] {
-                Node::Sort(l) => {
-                    let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, *l);
-                    if lm & (1u64 << 63) != 0 {
+            let store_id = if prev == 0 {
+                mask_id
+            } else if prev == last_prev {
+                last_inter_id
+            } else {
+                let inter = self.param_mask_table[prev as usize] & decl_mask;
+                let id = if inter != 0 {
+                    intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                } else {
+                    mask_id
+                };
+                last_prev = prev;
+                last_inter_id = id;
+                id
+            };
+            self.expr_param_ok.replace(idx, store_id);
+            match view.view_node(e) {
+                crate::term::NodeView::Sort(l) => {
+                    let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
+                    if lm & LEVEL_MASK_OVERFLOW != 0 {
                         overflow = true;
                         break;
                     }
@@ -1310,35 +2082,63 @@ impl Input {
                         ok = false;
                         break;
                     }
-                }
-                Node::Const(_, us) => {
-                    let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask);
-                    if levels_overflow {
-                        overflow = true;
-                        break;
+                    if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                        let leaf_id = if lm == last_leaf_mask {
+                            last_leaf_id
+                        } else {
+                            let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                            last_leaf_mask = lm;
+                            last_leaf_id = id;
+                            id
+                        };
+                        self.expr_param_ok.replace(idx, leaf_id);
                     }
-                    if !levels_ok {
-                        ok = false;
-                        break;
+                }
+                crate::term::NodeView::Const(_, empty) => {
+                    if !empty {
+                        let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
+                            check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
+                        });
+                        if levels_overflow {
+                            overflow = true;
+                            break;
+                        }
+                        if !levels_ok {
+                            ok = false;
+                            break;
+                        }
+                        if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                            let leaf_id = if const_mask == last_leaf_mask {
+                                last_leaf_id
+                            } else {
+                                let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                last_leaf_mask = const_mask;
+                                last_leaf_id = id;
+                                id
+                            };
+                            self.expr_param_ok.replace(idx, leaf_id);
+                        }
                     }
                 }
-                Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
-                    self.param_todo.push(*a);
-                    self.param_todo.push(*b);
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
+                    if view.polymorphic_at(b) { self.param_todo.push(b); }
                 }
-                Node::Let(a, b, c) => {
-                    self.param_todo.push(*a);
-                    self.param_todo.push(*b);
-                    self.param_todo.push(*c);
+                crate::term::NodeView::Let(a, b, c) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
+                    if view.polymorphic_at(b) { self.param_todo.push(b); }
+                    if view.polymorphic_at(c) { self.param_todo.push(c); }
                 }
-                Node::Proj(_, _, a) => self.param_todo.push(*a),
+                crate::term::NodeView::Proj(_, _, a) => {
+                    if view.polymorphic_at(a) { self.param_todo.push(a); }
+                }
                 _ => {}
             }
         }
         if !ok || overflow {
-            for &(e, prev) in self.param_marked.iter().rev() {
-                self.expr_param_ok.replace(e as usize, prev);
-            }
+            self.expr_param_ok.clear();
             if overflow {
                 return crate::inductive::params_within(&self.t, root, params);
             }
@@ -1351,7 +2151,7 @@ impl Input {
     /// `add_decl` requires: a free local in a type or value is rejected before
     /// any other check can introduce locals of the same index.
     pub(crate) fn check_closed(&self, name: Name, root: Expr) -> Result<()> {
-        if self.t.meta[root as usize].free == 0 {
+        if !self.t.has_free_at(root) {
             return Ok(());
         }
         Err(crate::error::Error::structured(
@@ -1361,7 +2161,7 @@ impl Input {
     }
 
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
-        if self.t.meta[expr as usize].free != 0 {
+        if self.t.has_free_at(expr) {
             error.replace_exception(crate::error::KernelException::DeclHasFVars { name, expr })
         } else { error }
     }
@@ -1379,7 +2179,7 @@ impl Input {
         scope: &[(Name, usize)],
         rejects_unsafe: bool,
     ) -> Result<()> {
-        let meta = self.t.meta[root as usize];
+        let meta = self.t.meta_at(root);
         if meta.short_bound() != 0 {
             return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
         }
@@ -1392,32 +2192,37 @@ impl Input {
             if !seen.insert(expr) {
                 continue;
             }
-            match &self.t.nodes[expr as usize] {
-                Node::Sort(level) => {
-                    if !self.t.u.level_allowed(*level, params) {
-                        return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, *level, params));
+            match self.t.view_node(expr) {
+                crate::term::NodeView::Sort(level) => {
+                    if !self.t.u.level_allowed(level, params) {
+                        return Err(crate::error::undefined_universe(&self.env, &self.t.u.levels, level, params));
                     }
                 }
-                Node::Const(name, levels) => {
-                    if self.env.names().try_get(*name as usize).is_none() {
+                crate::term::NodeView::Const(name, empty) => {
+                    if self.env.names().try_get(name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    let arity = match scope.iter().find(|(n, _)| n == name) {
+                    let arity = match scope.iter().find(|(n, _)| *n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.get_dependency(*name)?;
+                            let declaration = self.get_dependency(name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
-                                    self.env.names()[*name as usize]
+                                    self.env.names()[name as usize]
                                 )
                                 .into());
                             }
                             declaration.params.len()
                         }
                     };
+                    let levels = if empty {
+                        smallvec::SmallVec::new()
+                    } else {
+                        self.t.const_universe_args(expr)
+                    };
                     if arity != levels.len() {
-                        return Err(crate::error::universe_arity(&self.env, *name, arity, levels.len()));
+                        return Err(crate::error::universe_arity(&self.env, name, arity, levels.len()));
                     }
                     for level in levels.iter() {
                         if !self.t.u.level_allowed(*level, params) {
@@ -1425,32 +2230,34 @@ impl Input {
                         }
                     }
                 }
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                    todo.push(*a);
-                    todo.push(*b);
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
                 }
-                Node::Let(a, b, c) => {
-                    todo.push(*a);
-                    todo.push(*b);
-                    todo.push(*c);
+                crate::term::NodeView::Let(a, b, c) => {
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
                 }
-                Node::Proj(name, _, argument) => {
-                    if self.env.names().try_get(*name as usize).is_none() {
+                crate::term::NodeView::Proj(name, _, argument) => {
+                    if self.env.names().try_get(name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    let owner = self.get_dependency(*name)?;
+                    let owner = self.get_dependency(name)?;
                     if rejects_unsafe && owner.unsafe_ {
                         return Err(format!(
                             "invalid declaration, it uses unsafe declaration '{}'",
-                            self.env.names()[*name as usize]
+                            self.env.names()[name as usize]
                         )
                         .into());
                     }
-                    todo.push(*argument);
+                    todo.push(argument);
                 }
-                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.string_literal_support()?,
-                Node::Bound(_) | Node::Free(_) => {}
+                crate::term::NodeView::Nat => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                crate::term::NodeView::Str => self.string_literal_support()?,
+                crate::term::NodeView::Bound(_) | crate::term::NodeView::Free(_) => {}
             }
         }
         Ok(())
@@ -1458,13 +2265,14 @@ impl Input {
     /// Read the theorem or safe definition at the start of `rest`, if its
     /// line has the layout of nearly all of them: the declaration and the
     /// length of the line. Any other line is left to the general reader.
+    #[inline(never)]
     fn fast_declaration(&self, rest: &[u8]) -> Option<(Decl, Expr, bool, usize)> {
         let mut c = Exact::new(rest);
         let theorem = c.literal(b"{\"thm\":{\"all\":[").is_some();
         if !theorem {
             c.literal(b"{\"def\":{\"all\":[")?;
         }
-        self.name_list(&mut c)?;
+        self.skip_name_list(&mut c)?;
         let hints = if theorem {
             None
         } else {
@@ -1495,7 +2303,7 @@ impl Input {
         c.literal(b",\"value\":")?;
         let value = self.exprs.next(c.natural()?)?;
         c.literal(b"}}")?;
-        let len = c.line_end()?;
+        let len = c.line_end(rest.len())?;
         let kind = match hints {
             None => Kind::Opaque,
             Some(hints) => Kind::Definition { value, hints },
@@ -1510,6 +2318,19 @@ impl Input {
             identity: if theorem { Some(std::sync::Arc::new(crate::env::Identity::Body { value, theorem })) } else { None },
         };
         Some((d, value, theorem, len))
+    }
+    /// Validate a list of dense name indices up to its closing `]` without allocating.
+    fn skip_name_list(&self, c: &mut Exact<'_>) -> Option<()> {
+        if c.literal(b"]").is_some() {
+            return Some(());
+        }
+        loop {
+            self.names.next(c.natural()?)?;
+            if c.literal(b"]").is_some() {
+                return Some(());
+            }
+            c.literal(b",")?;
+        }
     }
     /// The names of a list of dense name indices, up to its closing `]`.
     fn name_list(&self, c: &mut Exact<'_>) -> Option<Vec<Name>> {
@@ -1528,9 +2349,12 @@ impl Input {
     /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         if self.recording_deps {
-            return self.check_dependencies_for(e, NON_JOB_OWNER);
+            if self.stream_memo.deps_ok(e) {
+                return Ok(());
+            }
+            return self.check_dependencies_monotonic(e);
         }
-        self.dependencies.cover(self.t.nodes.len());
+        self.dependencies.cover(self.t.node_len());
         // An expression is marked when it is first reached: a missing
         // constant rejects the export or the enclosing module transaction.
         if self.mark_dependency(e) {
@@ -1543,43 +2367,69 @@ impl Input {
         self.dep_todo = todo;
         result
     }
-    /// The index the next queued job takes, below the owner markers `CHECKED_UNOWNED` and `NON_JOB_OWNER`.
-    fn next_job_index(&self) -> u32 {
-        assert!(self.jobs.len() < CHECKED_UNOWNED as usize, "too many queued jobs");
-        self.jobs.len() as u32
-    }
-    /// Check dependencies while recording job ownership and dependency edges
-    /// in a single pass during whole-stream import.
-    fn check_dependencies_for(&mut self, root: Expr, owner_id: u32) -> Result<()> {
-        let nodes = self.t.nodes.len();
-        if self.dep_graph.owner.len() < nodes {
-            self.dep_graph.owner.resize(nodes, u32::MAX);
-        }
-        let is_job = owner_id != NON_JOB_OWNER;
-        let root_prev = self.dep_graph.owner[root as usize];
-        if !is_job {
-            if root_prev != u32::MAX {
-                return Ok(());
-            }
-        } else if root_prev == owner_id {
-            return Ok(());
-        } else if root_prev < CHECKED_UNOWNED && !matches!(self.t.nodes[root as usize], Node::Const(..)) {
-            self.dep_graph.record_edge(root_prev, owner_id);
-            return Ok(());
-        }
+    /// Monotonic-stream dependency walk backed by `stream_memo.deps_ok` rather than `NodeMemo`.
+    /// Setting bits on validated subtrees lets later expressions built on forward-declared
+    /// constants (such as inductive types) propagate `deps_ok` during fast import; on any error
+    /// the bitset is cleared so no speculatively marked node survives.
+    fn check_dependencies_monotonic(&mut self, root: Expr) -> Result<()> {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
+        self.stream_memo.set_deps_ok(root);
         todo.push(root);
-        let result = self.check_dependencies_for_loop(&mut todo, owner_id, is_job);
+        let res = (|| -> Result<()> {
+            while let Some(e) = todo.pop() {
+                match self.t.view_node(e) {
+                    crate::term::NodeView::Pi(a, b)
+                    | crate::term::NodeView::Lam(a, b)
+                    | crate::term::NodeView::App(a, b) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                    }
+                    crate::term::NodeView::Let(a, b, c) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(b) {
+                            todo.push(b);
+                        }
+                        if !self.stream_memo.test_and_set_deps_ok(c) {
+                            todo.push(c);
+                        }
+                    }
+                    crate::term::NodeView::Proj(n, _, a) => {
+                        if !self.stream_memo.test_and_set_deps_ok(a) {
+                            todo.push(a);
+                        }
+                        self.get_dependency(n)?;
+                    }
+                    crate::term::NodeView::Const(n, _) => {
+                        self.get_dependency(n)?;
+                    }
+                    crate::term::NodeView::Nat => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                    crate::term::NodeView::Str => self.string_literal_support()?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        })();
+        if res.is_err() {
+            self.stream_memo.deps_ok.clear();
+        }
         self.dep_todo = todo;
-        result
+        res
     }
     /// `check_dependencies` on its worklist `todo`.
     fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
         while let Some(e) = todo.pop() {
             let transactional = self.transaction.is_some();
-            match self.t.nodes[e as usize] {
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+            match self.t.view_node(e) {
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
@@ -1589,7 +2439,7 @@ impl Input {
                         todo.push(b);
                     }
                 }
-                Node::Let(a, b, c) => {
+                crate::term::NodeView::Let(a, b, c) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
@@ -1603,123 +2453,18 @@ impl Input {
                         todo.push(c);
                     }
                 }
-                Node::Proj(n, _, a) => {
+                crate::term::NodeView::Proj(n, _, a) => {
                     if !self.dependencies.replace(a as usize, true) {
                         if transactional { self.dependency_undo.push(a as usize); }
                         todo.push(a);
                     }
                     self.get_dependency(n)?;
                 }
-                Node::Const(n, _) => {
+                crate::term::NodeView::Const(n, _) => {
                     self.get_dependency(n)?;
                 }
-                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.string_literal_support()?,
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-    /// `check_dependencies_for` on its worklist `todo`.
-    fn check_dependencies_for_loop(&mut self, todo: &mut Vec<Expr>, owner_id: u32, is_job: bool) -> Result<()> {
-        while let Some(e) = todo.pop() {
-            let idx = e as usize;
-            let prev = self.dep_graph.owner[idx];
-            if !is_job {
-                if prev != u32::MAX {
-                    continue;
-                }
-                match self.t.nodes[idx] {
-                    Node::Const(n, _) => {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    Node::Proj(n, _, a) => {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                    }
-                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                        todo.push(b);
-                    }
-                    Node::Let(a, b, c) => {
-                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                        todo.push(a);
-                        todo.push(b);
-                        todo.push(c);
-                    }
-                    Node::Nat(_) => {
-                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    Node::Str(_) => {
-                        self.string_literal_support()?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            if prev == owner_id {
-                continue;
-            }
-            match self.t.nodes[idx] {
-                Node::Const(n, _) => {
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                        self.dep_graph.record_edge(dep, owner_id);
-                    }
-                }
-                Node::Proj(n, _, a) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
-                    }
-                    if prev == u32::MAX {
-                        self.get_dependency(n)?;
-                    }
-                    self.dep_graph.owner[idx] = owner_id;
-                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                        self.dep_graph.record_edge(dep, owner_id);
-                    }
-                    todo.push(a);
-                }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
-                    }
-                    self.dep_graph.owner[idx] = owner_id;
-                    todo.push(a);
-                    todo.push(b);
-                }
-                Node::Let(a, b, c) => {
-                    if prev < CHECKED_UNOWNED {
-                        self.dep_graph.record_edge(prev, owner_id);
-                        continue;
-                    }
-                    self.dep_graph.owner[idx] = owner_id;
-                    todo.push(a);
-                    todo.push(b);
-                    todo.push(c);
-                }
-                Node::Nat(_) => {
-                    if prev == u32::MAX {
-                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                }
-                Node::Str(_) => {
-                    if prev == u32::MAX {
-                        self.string_literal_support()?;
-                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                    }
-                }
+                crate::term::NodeView::Nat => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                crate::term::NodeView::Str => self.string_literal_support()?,
                 _ => {}
             }
         }
@@ -1733,7 +2478,8 @@ impl Input {
     /// Forget memoized dependency walks after the set of visible names changes.
     fn clear_dependencies(&mut self) {
         self.dependencies.clear();
-        self.dep_graph.owner.clear();
+        self.recording_deps = false;
+        self.stream_memo.deps_ok.clear();
         self.string_package = false;
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
@@ -1772,43 +2518,37 @@ impl Input {
             if !seen.insert(e) {
                 continue;
             }
-            match self.t.nodes[e as usize] {
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+            match self.t.view_node(e) {
+                crate::term::NodeView::Pi(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::App(a, b) => {
                     todo.push(a);
                     todo.push(b);
                 }
-                Node::Let(a, b, c) => {
+                crate::term::NodeView::Let(a, b, c) => {
                     todo.push(a);
                     todo.push(b);
                     todo.push(c);
                 }
-                Node::Proj(_, _, a) => todo.push(a),
-                Node::Str(_) => return self.string_literal_support(),
+                crate::term::NodeView::Proj(_, _, a) => todo.push(a),
+                crate::term::NodeView::Str => return self.string_literal_support(),
                 _ => {}
             }
         }
         Ok(())
     }
-    /// Settle the pending batch: `Ok` only when its workers checked and accepted every job. The input stands failed
-    /// while the batch is settled, so that an unwind out of it leaves the input failed, and a returned verdict restores
-    /// the state from before; a returned `Err` does not itself fail the input, the caller's `transaction_result` does.
-    fn finish(&mut self) -> Result<()> {
-        // The batch is taken before anything can unwind out of here; until a verdict is returned the input stands
-        // failed, so that an unwind leaves it failed.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.settle_batch();
-        self.transaction_failed = failed;
-        r
-    }
-    /// Join the batch's workers and decide it: `Ok` only when every worker returned normally without a failure and
-    /// together covered every job. A panic or a dead worker is reported over any ordinary failure.
-    fn settle_batch(&mut self) -> Result<()> {
-        let batch = self.pending_batch.take();
+    /// Join a batch's workers and decide it: `Ok` only when every worker returned normally without a
+    /// failure and together covered every job exactly once. A panic or a dead worker is reported over
+    /// any ordinary failure.
+    fn settle_batch(&mut self, dispatched: Vec<Dispatched>, batch: Batch) -> Result<()> {
+        let job_count = batch.jobs.len();
         // The original indices some worker returned as checked.
-        let mut seen = vec![false; batch.as_ref().map_or(0, |b| b.jobs.len())];
+        let mut seen = vec![false; job_count];
+        let mut covered_count = 0usize;
+        let mut coverage_ok = true;
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        for Dispatched { handle, lease } in std::mem::take(&mut self.pending) {
+        for Dispatched { handle, lease } in dispatched {
             let received = handle.wait().ok();
             // The worker's value or disconnect came: its fork is gone.
             self.t.retire(lease);
@@ -1820,26 +2560,30 @@ impl Input {
             if let Some(failure) = failure {
                 keep_earliest(if lost { &mut panic } else { &mut earliest }, failure);
             }
-            let order = &batch.as_ref().expect("a worker runs for a pending batch").order;
-            assert!(covered_indices(order, &covered, &mut seen), "a worker covered positions outside its schedule");
+            match covered_indices(&batch.order, &covered, &mut seen) {
+                Some(n) => covered_count += n,
+                None => coverage_ok = false,
+            }
         }
         let verdict = match (panic, earliest) {
             (Some((_, err)), _) => Err(err),
             (None, None) => {
-                assert!(seen.iter().all(|&s| s), "accepted batch with unverified declaration");
-                Ok(())
+                if coverage_ok && covered_count == job_count && seen.iter().all(|&s| s) {
+                    Ok(())
+                } else {
+                    Err("batch coverage mismatch: not every queued declaration was verified exactly once".into())
+                }
             }
-            (None, Some((err_idx, err))) => Err(match &batch {
+            (None, Some((err_idx, err))) => Err(if batch.reordered && err_idx > 0 {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(batch, &seen, err_idx).unwrap_or(err),
-                _ => err,
+                self.recheck(&batch, &seen, err_idx).unwrap_or(err)
+            } else {
+                err
             }),
         };
         // The one exit: the batch, with its checking environment, is gone on every verdict.
-        if let Some(batch) = batch {
-            self.release_batch(batch);
-        }
+        self.release_batch(batch);
         verdict.map_err(|mut err| {
             err.import(&mut self.t);
             err
@@ -1847,13 +2591,14 @@ impl Input {
     }
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
-    fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
-        // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
-        self.t.freeze();
+    fn recheck(&mut self, batch: &Batch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
-        let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
+        let mut progress = Progress {
+            at: 0,
+            budget: CheckingBudget::new(batch.store_base, batch.store_max),
+        };
         let state = RecheckState { terms, store, batch, seen, before, base };
         let found = match catch_worker(state, &mut progress, recheck_run) {
             Ok((found, store)) => {
@@ -1868,8 +2613,7 @@ impl Input {
         found
     }
     /// Return and clear the oversized-store release flag from joined checking
-    /// threads, including those that reported an error. Pending threads are
-    /// counted when they join.
+    /// threads, including those that reported an error.
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
@@ -1878,7 +2622,7 @@ impl Input {
     /// and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        if !self.jobs.is_empty() || !self.pending.is_empty() {
+        if !self.jobs.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         let mut i = 0;
@@ -1929,12 +2673,12 @@ impl Input {
         }
         operations
     }
-    /// The store of inductive checks for a stage checked in `context`, the current view's (`context`): its values of
-    /// that context's generation only, and its own verdicts and the base's kept only when they were checked with the
-    /// same engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict
-    /// is not native in it.
-    pub(crate) fn package_store(&mut self, context: &crate::synthetic::Context) -> Store {
-        let mut store = std::mem::take(&mut self.checks).for_context(context);
+    /// Prepare a package-local store `checks` for a stage checked in `context`: its values of that context's
+    /// generation only, and its own verdicts and the base's kept only when they were checked with the same
+    /// engine-known names (`Store::for_context`). A stage checks no schemas: an operation without a kept verdict is
+    /// not native in it.
+    pub(crate) fn stage_store(&self, checks: &mut Store, context: &crate::synthetic::Context) -> Store {
+        let mut store = std::mem::take(checks).for_context(context);
         if context.known() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
                 store.verdicts().entry(n).or_insert(verdict);
@@ -1942,24 +2686,34 @@ impl Input {
         }
         store
     }
-    /// Record in the store of inductive checks, at the start of a package and so on the declarations installed before
-    /// it, the native verdict of each operation the current view resolves that has none (`package_store`), checked in
-    /// the current context (`native::record`), with the operations its schemas build on, found through its
-    /// definition closure.
-    pub(crate) fn record_package_verdicts(&mut self) {
+    /// Build a fresh package-local store at the start of an inductive package, seeded with `package_verdicts` and
+    /// `base_verdicts`, and record the native verdict of each visible operation that has none (`native::record`).
+    pub(crate) fn take_package_store(&mut self) -> Store {
         let context = self.context();
-        let mut store = self.package_store(&context);
+        let (known, verdicts) = std::mem::replace(
+            &mut self.package_verdicts,
+            (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
+        );
+        let mut store = Store::with_verdicts(known, verdicts);
+        store = self.stage_store(&mut store, &context);
         let operations = self.visible_operations();
         crate::native::record(&mut self.t, &self.env, &context, store.verdicts(), &operations);
-        self.checks = store;
+        store
+    }
+    /// Keep the native verdicts recorded by a package-local store, dropping all values and caches.
+    pub(crate) fn return_package_verdicts(&mut self, store: Store) {
+        self.package_verdicts = store.into_verdicts();
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
     /// block begun by NDJSON records to be complete. After failure, roll back
     /// the active checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
+        self.flush_with_order(false)
+    }
+    fn flush_with_order(&mut self, use_ns_lex: bool) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit(STORE_BYTES).and_then(|()| self.finish()).and_then(|()| self.clique_complete());
+        let result = self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), use_ns_lex).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -1972,56 +2726,52 @@ impl Input {
             }
         }
     }
-    /// Settle the previous batch, then dispatch the queued jobs as the pending batch, one worker per checking thread.
-    /// The batch stands pending only once every worker was dispatched. When a checking thread cannot start, the
-    /// workers already dispatched are joined before the error returns, so their stores and large-release flag are
-    /// this input's from that return on, as a settled batch's are from its `finish`.
-    fn submit(&mut self, store_budget: usize) -> Result<()> {
-        self.finish()?;
+    /// Check all queued jobs synchronously using a stack-local batch: all workers are joined and
+    /// every term and environment lease is retired before returning.
+    #[cfg(test)]
+    fn check_queued(&mut self, store_budget: usize) -> Result<()> {
+        self.check_queued_with_order((store_budget, store_budget), false)
+    }
+    fn check_queued_with_order(&mut self, store_budget: (usize, usize), use_ns_lex: bool) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
-        // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
-        let failed = std::mem::replace(&mut self.transaction_failed, true);
-        let r = self.submit_jobs(store_budget);
-        self.transaction_failed = failed;
-        r
+        self.guarded(|input| {
+            let (dispatched, batch) = input.dispatch_batch(store_budget, use_ns_lex)?;
+            input.settle_batch(dispatched, batch)
+        })
     }
-    /// Dispatch the queued jobs as the pending batch (`submit`).
-    fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
+    /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
+    fn dispatch_batch(&mut self, (store_base, store_max): (usize, usize), use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
-        // Schedule declarations in LIFO topological dependency order so each
-        // declaration runs close to the declarations and subterms it uses,
-        // maximizing worker Store cache locality.
+        // Schedule declarations for worker Store cache locality: stable lexicographical
+        // namespace order on the monotonic one-shot path (O(n log n) over job names, zero
+        // expression-DAG walk), or LIFO topological dependency order otherwise.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
-        let graph = std::mem::take(&mut self.dep_graph);
+        self.stream_memo = StreamMemo::default();
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            let mut order = if graph.in_deg.len() == jobs.len() {
-                drop(graph.owner);
-                drop(graph.name_to_job);
-                drop(graph.stamp);
-                kahn_lifo_order(jobs.len(), graph.edges, graph.in_deg, graph.out_deg)
+            if use_ns_lex {
+                ns_lex_order(&jobs, &self.env)
             } else {
-                drop(graph);
-                reorder_jobs(&jobs, &self.t)
-            };
-            // Jobs of one context generation run together, as a store serves one generation. Generations grow in
-            // submission order, so the order stays topological.
-            order.sort_by_key(|&i| jobs[i].context.generation);
-            order
+                let mut order = reorder_jobs(&jobs, &self.t);
+                // Jobs of one context generation run together, as a store serves one generation. Generations grow in
+                // submission order, so the order stays topological.
+                order.sort_by_key(|&i| jobs[i].context.generation);
+                order
+            }
         } else {
-            drop(graph);
             (0..jobs.len()).collect()
         });
         let (env, snapshot) = self.env.snapshot_for_checking();
         // The batch owns the one checking environment; the workers get clones of it, members of its family.
-        let batch = PendingBatch {
+        let batch = Batch {
             jobs: jobs.clone(),
             env,
             order: order.clone(),
             reordered,
-            store_budget,
+            store_base,
+            store_max,
             snapshot,
         };
         let env = &batch.env;
@@ -2031,7 +2781,7 @@ impl Input {
             // Nobody to share the schedule with: one pass over it.
             self.dispatch(1, |_, terms, store| {
                 let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, (store_base, store_max))
             })
         } else {
             // Partition the reordered schedule into contiguous ranges, one per
@@ -2049,7 +2799,7 @@ impl Input {
             );
             self.dispatch(workers, |worker_id, terms, store| {
                 let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, (store_base, store_max))
             })
         };
         let dispatched = match dispatched {
@@ -2059,9 +2809,7 @@ impl Input {
                 return Err(e.into());
             }
         };
-        self.pending = dispatched;
-        self.pending_batch = Some(batch);
-        Ok(())
+        Ok((dispatched, batch))
     }
     /// Start `workers` checking threads, the `i`-th running `work(i, fork, store)` on a fork of the terms and a pooled
     /// store. When a thread cannot start, the pool has disposed of its work and the threads already started are joined
@@ -2091,10 +2839,23 @@ impl Input {
     }
     /// The end of a batch: its checking environment is dropped, the workers' clones of it being gone, and the
     /// snapshot's leases are retired.
-    fn release_batch(&mut self, batch: PendingBatch) {
-        let PendingBatch { env, snapshot, .. } = batch;
+    fn release_batch(&mut self, batch: Batch) {
+        let Batch { env, snapshot, .. } = batch;
         drop(env);
         self.env.retire_snapshot(snapshot);
+    }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl(&mut self, d: Decl) -> Result<()> {
+        self.insert_decl_arc(std::sync::Arc::new(d))
+    }
+    /// Install `d` in the environment and refresh the spelling context if `d.name` is a spelling.
+    pub(crate) fn insert_decl_arc(&mut self, d: std::sync::Arc<Decl>) -> Result<()> {
+        let name = d.name;
+        self.env.insert_arc(d)?;
+        if crate::synthetic::is_spelling(&self.env, name) {
+            self.refresh_context(false);
+        }
+        Ok(())
     }
     /// `f` on this input with its declarations saved: restored when `f` returns `Ok`, kept as `f` left them when it
     /// returns `Err`. The save is local to this call, out of `f`'s reach, and the input stands failed while `f` runs,
@@ -2103,7 +2864,10 @@ impl Input {
         let saved = self.env.save_decls();
         let r = self.guarded(f);
         match r {
-            Ok(_) => self.env.restore_decls(saved),
+            Ok(_) => {
+                self.env.restore_decls(saved);
+                self.refresh_context(false);
+            }
             Err(_) => self.env.discard_decls(saved),
         }
         r
@@ -2134,14 +2898,14 @@ impl Input {
 
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub(crate) const STACK_BYTES: usize = 1 << 30;
-/// Size of the entries at which a worker starts its value store afresh: large
-/// enough that little is recomputed, small enough to bound each worker's memory.
+/// Upper bound of a worker's adaptive live-entry store budget.
 const STORE_BYTES: usize = 216 << 20;
-
-/// Declarations checked between two snapshots of the environment when using
-/// the incremental `declare()` API.
-const BATCH: usize = 32768;
-/// Minimum batch size to reorder by dependencies.
+/// Base live-entry store budget for typical declarations, sized to keep per-worker
+/// hash tables and value arenas cache- and dTLB-resident.
+const STORE_BASE_BYTES: usize = 4 << 20;
+/// Consecutive small declarations before an elevated adaptive budget halves back toward `STORE_BASE_BYTES`.
+const DECAY_STREAK: u32 = 4;
+/// Minimum batch size to reorder for worker store locality.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
 const LOCAL_CHUNK: usize = 64;
@@ -2153,7 +2917,7 @@ struct Dispatched {
     lease: crate::term::TermsLease,
 }
 
-struct PendingBatch {
+struct Batch {
     /// The leases of `env`'s name arenas.
     snapshot: crate::env::SnapshotLease,
     jobs: std::sync::Arc<Vec<Job>>,
@@ -2161,46 +2925,71 @@ struct PendingBatch {
     /// The schedule: the original index of each position.
     order: std::sync::Arc<Vec<usize>>,
     reordered: bool,
-    store_budget: usize,
+    store_base: usize,
+    store_max: usize,
 }
 
-/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
-/// (then the first is `true`): the outcome of the first level that decides.
+/// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
+const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
+
+#[inline]
+fn intern_param_mask(
+    table: &mut Vec<u128>,
+    ids: &mut FxHashMap<u128, u16>,
+    mask: u128,
+    fallback: u16,
+) -> u16 {
+    if let Some(&id) = ids.get(&mask) {
+        id
+    } else if table.len() < 65_536 {
+        let id = table.len() as u16;
+        table.push(mask);
+        ids.insert(mask, id);
+        id
+    } else {
+        fallback
+    }
+}
+
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, whether one of their masks overflowed
+/// (then the first is `true`), and the union of their parameter masks when all pass.
 fn check_level_masks(
-    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u64,
-) -> (bool, bool) {
+    us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
+) -> (bool, bool, u128) {
+    let mut combined = 0u128;
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
-        if lm & (1u64 << 63) != 0 {
-            return (true, true);
+        if lm & LEVEL_MASK_OVERFLOW != 0 {
+            return (true, true, 0);
         }
         if lm & !decl_mask != 0 {
-            return (false, false);
+            return (false, false, 0);
         }
+        combined |= lm;
         i += 1;
     }
-    (true, false)
+    (true, false, combined)
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
-/// once 63 are given.
-fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u64> {
+/// once 127 are given.
+fn level_param_bit_in(ids: &mut FxHashMap<Name, u8>, name: Name) -> Option<u128> {
     if let Some(&bit) = ids.get(&name) {
-        return Some(1u64 << bit);
+        return Some(1u128 << bit);
     }
     let next = ids.len();
-    if next >= 63 {
+    if next >= 127 {
         return None;
     }
     let bit = next as u8;
     ids.insert(name, bit);
-    Some(1u64 << bit)
+    Some(1u128 << bit)
 }
 
-/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 63: one without a bit), memoized
+/// The universe parameters level `l` mentions, as bits of `level_param_bit_in` (bit 127: one without a bit), memoized
 /// in `masks` for `l` and the levels it is made of, and for no other level.
-fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u64>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u64 {
+fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, l: Level) -> u128 {
     masks.cover(levels.len());
     if let Some(mask) = masks.get(l as usize) {
         return mask;
@@ -2213,7 +3002,7 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
         }
         let mask = match levels[x as usize] {
             Univ::Zero => Some(0),
-            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(1u64 << 63)),
+            Univ::Param(p) => Some(level_param_bit_in(ids, p).unwrap_or(LEVEL_MASK_OVERFLOW)),
             Univ::Succ(a) => {
                 let ma = masks.get(a as usize);
                 if ma.is_none() {
@@ -2242,6 +3031,37 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
     masks.get(l as usize).expect("a computed level mask")
 }
 
+/// Extract the namespace prefix of `s` (everything before its last `.`), stripping any
+/// `_private.<module>.0.` wrapper so private helper lemmas sort beside the public
+/// declarations in the same namespace. A root-level name without a `.` (e.g. `Nat`,
+/// `String`) uses itself as its key so it sorts beside its `Nat.*` / `String.*` methods.
+#[inline]
+fn ns_key(s: &str) -> &str {
+    let trimmed = if let Some(rest) = s.strip_prefix("_private.") {
+        rest.find(".0.").map_or(rest, |i| &rest[i + 3..])
+    } else {
+        s
+    };
+    match trimmed.rfind('.') {
+        Some(dot) => &trimmed[..dot],
+        None => trimmed,
+    }
+}
+
+/// Schedule `jobs` grouped by context generation and then in stable lexicographical
+/// namespace order (`(generation, ns_key, original_index)`), keeping contiguous
+/// mathematical sub-hierarchies together on each worker for `Store` cache locality.
+fn ns_lex_order(jobs: &[Job], env: &Environment) -> Vec<usize> {
+    let names = env.names();
+    let mut keyed: Vec<(u64, &str, usize)> = jobs
+        .iter()
+        .enumerate()
+        .map(|(i, job)| (job.context.generation, ns_key(names[job.decl.name as usize].as_ref()), i))
+        .collect();
+    keyed.sort_unstable();
+    keyed.into_iter().map(|(_, _, i)| i).collect()
+}
+
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
 /// immediately follows the definitions and shared subterms it depends on.
 /// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
@@ -2254,10 +3074,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         name_to_job.insert(job.decl.name, i as u32);
     }
-    let contiguous = t.base_nodes().contiguous();
+    let view = t.base_view();
     // The job that reached each node first, plus one: 0 for none.
     let mut owner: NodeMemo<u32> = NodeMemo::default();
-    owner.cover(t.nodes.len());
+    owner.cover(t.node_len());
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
     let mut out_deg = vec![0u32; n];
@@ -2277,11 +3097,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
-            match node {
-                Node::Const(name, _) => {
+            match view.view_node(e) {
+                crate::term::NodeView::Const(name, _) => {
                     owner.replace(idx, iu + 1);
-                    let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
+                    let dep = name_to_job.get(&name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
                         edges.push((dep, iu));
@@ -2289,7 +3108,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         out_deg[dep as usize] += 1;
                     }
                 }
-                Node::Proj(name, _, s) => {
+                crate::term::NodeView::Proj(name, _, s) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2300,16 +3119,18 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
+                    let dep = name_to_job.get(&name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
                         edges.push((dep, iu));
                         in_deg[i] += 1;
                         out_deg[dep as usize] += 1;
                     }
-                    todo.push(*s);
+                    todo.push(s);
                 }
-                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                crate::term::NodeView::App(a, b)
+                | crate::term::NodeView::Lam(a, b)
+                | crate::term::NodeView::Pi(a, b) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2320,10 +3141,10 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    todo.push(*a);
-                    todo.push(*b);
+                    todo.push(a);
+                    todo.push(b);
                 }
-                Node::Let(a, v, b) => {
+                crate::term::NodeView::Let(a, v, b) => {
                     if prev != u32::MAX {
                         if prev < iu && dep_stamp[prev as usize] != iu {
                             dep_stamp[prev as usize] = iu;
@@ -2334,9 +3155,9 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         continue;
                     }
                     owner.replace(idx, iu + 1);
-                    todo.push(*a);
-                    todo.push(*v);
-                    todo.push(*b);
+                    todo.push(a);
+                    todo.push(v);
+                    todo.push(b);
                 }
                 _ => {}
             }
@@ -2353,14 +3174,24 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
 fn kahn_lifo_order(
     n: usize,
     edges: Vec<(u32, u32)>,
-    mut in_deg: Vec<u32>,
+    in_deg: Vec<u32>,
     out_deg: Vec<u32>,
 ) -> Vec<usize> {
-    // Build CSR adjacency list of dependents.
     let mut offsets = vec![0usize; n + 1];
     for i in 0..n {
         offsets[i + 1] = offsets[i] + out_deg[i] as usize;
     }
+    drop(out_deg);
+    kahn_lifo_from_offsets(n, edges, in_deg, offsets)
+}
+
+fn kahn_lifo_from_offsets(
+    n: usize,
+    edges: Vec<(u32, u32)>,
+    mut in_deg: Vec<u32>,
+    offsets: Vec<usize>,
+) -> Vec<usize> {
+    // Build CSR adjacency list of dependents.
     let mut cursor = offsets[..n].to_vec();
     let mut targets = vec![0u32; edges.len()];
     for (dep, user) in edges {
@@ -2369,7 +3200,6 @@ fn kahn_lifo_order(
         targets[pos] = user;
     }
     drop(cursor);
-    drop(out_deg);
 
     // LIFO Kahn's topological sort: push in reverse order so earlier jobs pop first.
     let mut stack = Vec::with_capacity(n);
@@ -2412,9 +3242,62 @@ fn cover(covered: &mut Coverage, position: usize) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StoreAction {
+    Keep,
+    Clear,
+    Release,
+}
+
 struct CheckingBudget {
+    base: usize,
+    max: usize,
     bytes: usize,
+    small_streak: u32,
     large_release: bool,
+}
+
+impl CheckingBudget {
+    fn new(base: usize, max: usize) -> Self {
+        Self {
+            base,
+            max: max.max(base),
+            bytes: base,
+            small_streak: 0,
+            large_release: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn fixed(bytes: usize) -> Self {
+        Self::new(bytes, bytes)
+    }
+
+    fn decide(&mut self, live_before: usize, live_size: usize, cap_size: usize) -> StoreAction {
+        let delta = live_size.saturating_sub(live_before);
+        let doubled = delta.saturating_mul(2);
+        if doubled > self.bytes {
+            self.bytes = doubled.min(self.max);
+            self.small_streak = 0;
+        } else if delta > self.base / 2 {
+            self.small_streak = 0;
+        } else {
+            self.small_streak = self.small_streak.saturating_add(1);
+            if self.bytes > self.base && self.small_streak >= DECAY_STREAK {
+                self.bytes = (self.bytes / 2).max(self.base);
+                self.small_streak = 0;
+            }
+        }
+        let oversized = cap_size > self.bytes.saturating_mul(3);
+        self.large_release |= oversized;
+        if oversized {
+            StoreAction::Release
+        } else if live_size > self.bytes {
+            StoreAction::Clear
+        } else {
+            StoreAction::Keep
+        }
+    }
 }
 
 struct Job {
@@ -2531,7 +3414,7 @@ fn worker_loop(
     jobs: &[Job],
     order: &[usize],
     ranges: &mut impl Ranges,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     progress: &mut Progress,
     covered: &mut Coverage,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
@@ -2561,7 +3444,7 @@ struct WorkerState<'a, R> {
     env: &'a Environment,
     jobs: &'a [Job],
     order: &'a [usize],
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
@@ -2598,10 +3481,10 @@ fn worker_entry(
     jobs: &[Job],
     order: &[usize],
     ranges: impl Ranges,
-    store_budget: usize,
+    (store_base, store_max): (usize, usize),
 ) -> (Outcome, bool) {
     let base = terms.checkpoint();
-    let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: store_budget, large_release: false } };
+    let mut progress = Progress { at: 0, budget: CheckingBudget::new(store_base, store_max) };
     let state = WorkerState { terms, store, ranges, env, jobs, order, base };
     match catch_worker(state, &mut progress, worker_run) {
         Ok((r, store, covered)) => ((r, store, progress.budget.large_release, false, covered), true),
@@ -2622,7 +3505,7 @@ fn check_positions(
     order: &[usize],
     (start, end): (usize, usize),
     covered: &mut Coverage,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let mut position = start;
@@ -2646,54 +3529,66 @@ fn check_one(
     env: &Environment,
     store: Store,
     job: &Job,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
+    let live_before = store.live_size();
     let (mut t, mut store, r) = check_job(t, env, store, job);
-    let size = store.size();
-    // Each check starts within budget. Above two budgets, this one
-    // declaration grew the store by more than a whole reusable store.
-    let oversized = size > 2 * budget.bytes;
-    budget.large_release |= oversized;
+    let cap_size = store.size();
+    let live_size = store.live_size();
+    let action = budget.decide(live_before, live_size, cap_size);
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // An accepted check that left terms above the worker's base, as a retried check could, keeps no store: the store
-    // is kept only at the base's terms.
-    if size > budget.bytes || t.checkpoint() != base {
-        if oversized {
+    match action {
+        StoreAction::Release => {
             store.release_values();
-        } else {
-            store.clear();
+            t.rewind(base);
         }
-        t.rewind(base);
+        StoreAction::Clear => {
+            store.clear();
+            t.rewind(base);
+        }
+        StoreAction::Keep => {
+            if t.checkpoint() != base {
+                store.clear();
+                t.rewind(base);
+            }
+        }
     }
     (t, store, Ok(()))
 }
 
-/// The original indices that workers' coverage `covered` of the schedule `order` checked, marked in `seen`: `seen[i]`
-/// for the index `i = order[p]` of each covered position `p`. False when an interval leaves the schedule.
-fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> bool {
+/// Mark the original indices covered by `covered` in `seen`, returning the number of newly
+/// marked unique jobs, or `None` if an interval leaves the schedule or covers a job twice.
+fn covered_indices(order: &[usize], covered: &[(usize, usize)], seen: &mut [bool]) -> Option<usize> {
+    let mut count = 0usize;
     for &(start, end) in covered {
         if start > end || end > order.len() {
-            return false;
+            return None;
         }
         for &orig_idx in &order[start..end] {
-            seen[orig_idx] = true;
+            let Some(slot) = seen.get_mut(orig_idx) else {
+                return None;
+            };
+            if std::mem::replace(slot, true) {
+                return None;
+            }
+            count += 1;
         }
     }
-    true
+    Some(count)
 }
 
 /// What the cold re-check owns: its term storage and store, and the batch it checks again.
 struct RecheckState<'a> {
     terms: Terms,
     store: Store,
-    batch: &'a PendingBatch,
+    batch: &'a Batch,
     seen: &'a [bool],
     before: usize,
-    base: (usize, usize),
+    base: crate::term::TermsCheckpoint,
 }
 
 /// The cold re-check, run under [`catch_worker`]: check again, in submission order, each job before `before` that no
@@ -2730,25 +3625,17 @@ fn check_job(
     let store = store.for_context(&job.context);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
-    check_validated(t, env, store, job)
+    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
-/// The expected signature is temporary. Its nodes and levels must not become the base of a cached worker result.
-fn validate_worker_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
+/// Validate a reserved declaration's signature without keeping the expected signature's temporary nodes or levels.
+fn validate_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
     let base = t.checkpoint();
     let result = crate::builtins::validate(t, env, context, decl);
     if t.checkpoint() != base {
         t.rewind(base);
     }
     result
-}
-
-/// The job's check, its spellings resolved in its context.
-fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = validate_worker_signature(&mut t, env, &job.context, &job.decl) {
-        return (t, store, Err(e));
-    }
-    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
@@ -2816,7 +3703,7 @@ mod tests {
         let checkpoint = input.checkpoint().unwrap();
         axiom_named(&mut input, "a", arrow);
         assert!(input.dependencies.get(arrow as usize));
-        assert_eq!(input.dependencies.len(), input.t.nodes.len());
+        assert_eq!(input.dependencies.len(), input.t.node_len());
         assert_eq!(input.dependencies.pages_held(), 1);
         let twice = input.t.node(Node::Pi(arrow, arrow));
         axiom_named(&mut input, "b", twice);
@@ -2867,6 +3754,115 @@ mod tests {
         refused(&mut input, "u_out", vec![w], sort_succ_u);
     }
 
+    #[test]
+    fn universe_masks_handle_127_params_over_256_subsets_and_overflow_fallback() {
+        use crate::declaration::{Declaration, Signature};
+        let mut input = input_with(1);
+        let params: Vec<Name> = (0..130).map(|i| input.env.name(&format!("up_{i}"))).collect();
+        let sorts: Vec<Expr> = params
+            .iter()
+            .map(|&p| {
+                let l = input.t.level(Univ::Param(p));
+                input.t.node(Node::Sort(l))
+            })
+            .collect();
+        // Exercise >256 distinct subsets within the 127-bit mask capacity.
+        for mask in 1u32..=270 {
+            let mut ps = Vec::new();
+            let mut ty = sorts[0];
+            for bit in 0..9 {
+                if (mask & (1 << bit)) != 0 {
+                    ps.push(params[bit]);
+                    ty = sorts[bit];
+                }
+            }
+            let name = input.env.name(&format!("sub_{mask}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: ps, ty }, unsafe_: false })
+                .unwrap();
+        }
+        assert!(input.param_mask_table.len() > 256);
+        // Exercise parameters 64..127 (inside u128 mask) and 127..130 (overflow fallback to inductive::params_within).
+        for i in 9..130 {
+            let name = input.env.name(&format!("p_{i}"));
+            input
+                .declare(Declaration::Axiom { signature: Signature { name, params: vec![params[i]], ty: sorts[i] }, unsafe_: false })
+                .unwrap();
+        }
+        assert_eq!(input.level_param_ids.len(), 127);
+        // Overflowed parameter (index 129) must still be rejected when not declared in `params`:
+        // both when `params` itself contains an overflowed name (early fallback) and when all
+        // declared `params` fit in `0..127` (exercising the `LEVEL_MASK_OVERFLOW` walk branch).
+        let cp = input.checkpoint().unwrap();
+        let bad = input.env.name("bad_overflow");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad, params: vec![params[128]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
+        let cp = input.checkpoint().unwrap();
+        let bad_walk = input.env.name("bad_overflow_walk");
+        assert!(input
+            .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
+            .is_err());
+        input.rollback(cp).unwrap();
+    }
+
+    #[test]
+    fn params_within_fast_shrinks_shared_masks_and_rolls_back_on_error() {
+        for flat in [false, true] {
+            let mut input = input_with(1);
+            input.recording_deps = flat;
+            let u = input.env.name("u");
+            let v = input.env.name("v");
+            let w = input.env.name("w");
+            let lu = input.t.level(Univ::Param(u));
+            let su = input.t.node(Node::Sort(lu));
+            let prop = input.t.node(Node::Sort(0));
+            let shared = input.t.node(Node::Pi(su, prop));
+
+            // Check under [u, v]: `su` records exact `{u}`, `shared` records `{u, v}`.
+            assert!(input.params_within_fast(shared, &[u, v]));
+            let read_mask = |inp: &Input, e: Expr| {
+                let id = if flat {
+                    inp.stream_memo.param_ok.get(e as usize).copied().unwrap_or(0)
+                } else if (e as usize) < inp.expr_param_ok.len() {
+                    inp.expr_param_ok.get(e as usize)
+                } else {
+                    0
+                };
+                inp.param_mask_table[id as usize]
+            };
+            let bu = 1u128 << input.level_param_ids[&u];
+            let bv = 1u128 << input.level_param_ids[&v];
+            assert_eq!(read_mask(&input, su), bu);
+            assert_eq!(read_mask(&input, shared), bu | bv);
+
+            // Check under [u, w]: intersection shrinks `shared` to exact `{u}`.
+            assert!(input.params_within_fast(shared, &[u, w]));
+            assert_eq!(read_mask(&input, shared), bu);
+
+            // Disjoint failing check under [v] must return false and clear speculative marks.
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert_eq!(read_mask(&input, shared), 0);
+            assert_eq!(read_mask(&input, su), 0);
+
+            // Subsequent check under [u] passes and caches `{u}`, while empty params still rejects.
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(read_mask(&input, shared), bu);
+            assert!(!input.params_within_fast(shared, &[]));
+            assert_eq!(read_mask(&input, shared), 0);
+
+            // After `release_ingest_tables` empties `param_mask_table` and the param memos,
+            // `params_within_fast` must re-seed sentinel slot 0 and still reject disallowed
+            // universe parameters.
+            input.release_ingest_tables();
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert!(!input.params_within_fast(shared, &[]));
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(input.param_mask_table[0], 0);
+        }
+    }
+
     /// The axiom `name : ty`.
     fn axiom_named(input: &mut Input, name: &str, ty: Expr) -> Name {
         use crate::declaration::{Declaration, Signature};
@@ -2881,23 +3877,19 @@ mod tests {
     }
 
     #[test]
-    fn validating_a_reserved_axiom_preserves_the_worker_term_arenas() {
+    fn validating_a_reserved_axiom_preserves_the_term_arenas() {
         let mut input = input_with(1);
         input.read(include_bytes!("../tests/reserved/prelude.ndjson").as_slice(), None).unwrap();
         let context = input.context();
         let prop = input.t.node(Node::Sort(0));
         let mut decl = input.env.get(input.env.name_map()["propext"]).unwrap().clone();
-        input.t.freeze();
-        let (mut worker, lease) = input.t.fork_leased();
-        let base = worker.checkpoint();
-        validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap();
-        assert_eq!(worker.checkpoint(), base);
+        let base = input.t.checkpoint();
+        validate_signature(&mut input.t, &input.env, &context, &decl).unwrap();
+        assert_eq!(input.t.checkpoint(), base);
         decl.ty = prop;
-        let err = validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap_err();
+        let err = validate_signature(&mut input.t, &input.env, &context, &decl).unwrap_err();
         assert!(err.to_string().contains("reserved declaration signature mismatch: propext"), "{err}");
-        assert_eq!(worker.checkpoint(), base);
-        drop(worker);
-        input.t.retire(lease);
+        assert_eq!(input.t.checkpoint(), base);
     }
 
     /// The queued job of declaration `name`.
@@ -3006,7 +3998,7 @@ mod tests {
         let saved = input
             .with_saved_decls(|input| {
                 let d = Signature { name: eager, params: vec![], ty: prop }.into_decl(input, Kind::Axiom, false, false)?;
-                input.env.insert(d)?;
+                input.insert_decl(d)?;
                 Ok(input.context())
             })
             .unwrap();
@@ -3016,8 +4008,8 @@ mod tests {
         let after = input.context();
         assert_eq!(after.known().eager_reduce, None);
         assert!(after.generation > saved.generation);
-        input.checks = Store::default().for_context(&saved);
-        let store = input.package_store(&after);
+        let mut checks = Store::default().for_context(&saved);
+        let store = input.stage_store(&mut checks, &after);
         assert_eq!(store.generation(), Some(after.generation));
         assert_eq!(store.verdict_known(), after.known());
     }
@@ -3052,7 +4044,7 @@ mod tests {
         assert_eq!(store.recorded_verdicts().get(&add), Some(&true));
         // An engine.
         let env = Environment::new();
-        let engine = crate::nbe::Engine::new(Terms::new(), None, None, &env, &with_string, recorded(&without_string), vec![], false, false);
+        let engine = crate::nbe::Engine::new(Terms::new(), None, &env, &with_string, recorded(&without_string), vec![], false, false);
         let (_, store) = engine.into_parts();
         assert!(store.recorded_verdicts().is_empty());
         // The pooled stores and the base.
@@ -3065,9 +4057,9 @@ mod tests {
         assert!(input.pooled_store().for_context(&with_string).recorded_verdicts().is_empty());
         assert_eq!(input.pooled_store().for_context(&without_string).recorded_verdicts().get(&add), Some(&true));
         // The store of inductive checks, under the view's context (here resolving none of the names).
-        input.checks = recorded(&without_string);
+        let mut checks = recorded(&without_string);
         let context = input.context();
-        assert!(input.package_store(&context).recorded_verdicts().is_empty());
+        assert!(input.stage_store(&mut checks, &context).recorded_verdicts().is_empty());
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
@@ -3201,7 +4193,7 @@ mod tests {
         input.t.freeze();
         let job = &input.jobs[0];
         // Ample, and `check_one`'s `2 * bytes` does not overflow.
-        let unlimited = || CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let unlimited = || CheckingBudget::fixed(usize::MAX / 2);
         let (t, at_base) = input.t.fork_leased();
         let base = t.checkpoint();
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut unlimited());
@@ -3217,9 +4209,96 @@ mod tests {
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut unlimited());
         r.unwrap();
         assert_eq!(t.checkpoint(), base);
-        assert_eq!(store.size(), Store::default().size());
+        assert_eq!(store.live_size(), Store::default().live_size());
         drop(t);
         input.t.retire(above_base);
+    }
+
+    #[test]
+    fn check_one_over_budget_releases_capacity_so_next_check_keeps_store() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let name = input.env.name("id");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: arrow }, value,
+            hints: Hints::Abbrev, safety: Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let job = &input.jobs[0];
+        let (t, lease) = input.t.fork_leased();
+        let base = t.checkpoint();
+        // Measure the store live & capacity sizes of one check with an ample budget.
+        let mut ample = CheckingBudget::fixed(usize::MAX / 2);
+        let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
+        r.unwrap();
+        let one_check_cap = store.size();
+        let one_check_live = store.live_size();
+        assert!(one_check_cap > Store::default().size());
+        assert!(one_check_live > Store::default().live_size());
+        // Soft reset keeps capacity when `cap <= 3 * budget`, while `Store::clear` drops `live_size` back to default.
+        let mut soft = CheckingBudget::fixed(one_check_cap / 2);
+        let (t, mut store, r) = check_one(t, &input.env, store, job, base, &mut soft);
+        r.unwrap();
+        assert!(!soft.large_release, "soft budget below 3x capacity should not set large_release");
+        let cap_before_clear = store.size();
+        store.clear();
+        assert_eq!(store.live_size(), Store::default().live_size(), "clear drops live_size to default");
+        assert_eq!(store.size(), cap_before_clear, "clear preserves allocated capacity");
+        // Hard reset (`cap > 3 * budget`) drops capacity back to `Store::default().size()` and sets `large_release`.
+        store = Store::default();
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut ample);
+        r.unwrap();
+        let mut hard = CheckingBudget::fixed(one_check_cap / 4);
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut hard);
+        r.unwrap();
+        assert!(hard.large_release, "capacity above 3x budget must set large_release");
+        assert_eq!(store.size(), Store::default().size(), "hard reset must drop capacity");
+        // A subsequent check within budget keeps its populated store instead of resetting on every job.
+        let mut room = CheckingBudget::fixed(one_check_cap * 2);
+        let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
+        r.unwrap();
+        assert!(store.live_size() > Store::default().live_size(), "next check within budget must keep its store");
+        drop(t);
+        input.t.retire(lease);
+    }
+
+    #[test]
+    fn adaptive_budget_scales_for_heavy_cluster_and_decays_after_small_jobs() {
+        let base = 4 << 20;
+        let max = 216 << 20;
+        let mut b = CheckingBudget::new(base, max);
+        // Heavy job lifts budget to 2x delta (capped at max) and keeps the store.
+        assert_eq!(b.decide(0, 100 << 20, 160 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        assert!(!b.large_release);
+        // Subsequent moderate sibling jobs (> base/2) keep the elevated budget warm.
+        assert_eq!(b.decide(100 << 20, 124 << 20, 200 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        // Crossing the elevated soft budget triggers in-place Clear (not Release).
+        assert_eq!(b.decide(180 << 20, 210 << 20, 350 << 20), StoreAction::Clear);
+        assert!(!b.large_release);
+        // Very heavy job saturates at `max` without overflowing and clears in place below 3*max.
+        assert_eq!(b.decide(0, 308 << 20, 522 << 20), StoreAction::Clear);
+        assert_eq!(b.bytes, max);
+        assert!(!b.large_release);
+        // After consecutive small jobs, the elevated budget decays back down and releases oversized capacity.
+        let mut released = false;
+        for _ in 0..32 {
+            if b.decide(0, 1 << 16, 522 << 20) == StoreAction::Release {
+                released = true;
+                break;
+            }
+        }
+        assert!(released);
+        assert!(b.large_release);
+        // Saturating arithmetic handles extreme inputs without overflow.
+        let mut huge = CheckingBudget::new(usize::MAX, usize::MAX);
+        assert_eq!(huge.decide(0, usize::MAX, usize::MAX), StoreAction::Keep);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at
@@ -3364,7 +4443,7 @@ mod tests {
         let order = [0, 1, 2];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, (STORE_BYTES, STORE_BYTES));
         drop(env);
         input.env.retire_snapshot(env_lease);
         drop(base);
@@ -3379,12 +4458,13 @@ mod tests {
     fn coverage_marks_the_indices_at_its_positions() {
         let order = [2, 0, 1];
         let mut seen = [false; 3];
-        assert!(covered_indices(&order, &[(0, 1)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), Some(1));
         assert_eq!(seen, [false, false, true]);
-        assert!(covered_indices(&order, &[(1, 3)], &mut seen));
+        assert_eq!(covered_indices(&order, &[(1, 3)], &mut seen), Some(2));
         assert_eq!(seen, [true, true, true]);
-        assert!(!covered_indices(&order, &[(2, 4)], &mut [false; 3]));
-        assert!(!covered_indices(&order, &[(2, 1)], &mut [false; 3]));
+        assert_eq!(covered_indices(&order, &[(0, 1)], &mut seen), None);
+        assert_eq!(covered_indices(&order, &[(2, 4)], &mut [false; 3]), None);
+        assert_eq!(covered_indices(&order, &[(2, 1)], &mut [false; 3]), None);
     }
 
     /// Queue identity checks of `names` on `input` without checking them.
@@ -3403,12 +4483,13 @@ mod tests {
         }
     }
 
-    /// `input`'s queued jobs as a pending batch whose only worker yields `outcome`, or dies when it is `None`.
-    fn pend(input: &mut Input, outcome: Option<Outcome>) {
+    /// Run `settle_batch` on `input`'s queued jobs using a single synthetic worker that yields
+    /// `outcome`, or panics when it is `None`, updating `transaction_failed` via `transaction_result`.
+    fn settle_synthetic(input: &mut Input, outcome: Option<Outcome>) -> Result<()> {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES });
+        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_base: STORE_BYTES, store_max: STORE_BYTES };
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -3417,18 +4498,21 @@ mod tests {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
         }).unwrap();
-        input.pending.push(Dispatched { handle, lease });
+        let r = input.settle_batch(vec![Dispatched { handle, lease }], batch);
+        input.transaction_result(r)
     }
 
-    /// A batch whose workers all return normally without a failure but leave a job uncovered is not accepted: the
-    /// check of the coverage panics, and the input stands failed after it.
+    /// A batch whose workers all return normally without a failure but leave a job uncovered is
+    /// rejected with an error, retires all leases, and leaves the input failed.
     #[test]
     fn a_batch_missing_a_position_leaves_the_input_failed() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])));
-        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.flush()));
-        assert!(unwound.is_err());
+        let err = settle_synthetic(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("coverage mismatch"), "{err}");
+        assert!(!input.t.leased() && !input.env.held());
         assert!(input.flush().is_err());
     }
 
@@ -3437,9 +4521,9 @@ mod tests {
     fn a_dead_worker_fails_its_batch() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
+        assert!(!input.t.leased() && !input.env.held());
     }
 
     /// A panic in the cold re-check is caught and reported: the schedule checks `rc_first` and `rc_a` and fails on
@@ -3492,7 +4576,7 @@ mod tests {
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, (STORE_BYTES, STORE_BYTES),
         );
         drop(env);
         input.env.retire_snapshot(env_lease);
@@ -3528,35 +4612,6 @@ mod tests {
         let error = input.flush().unwrap_err().to_string();
         assert!(error.contains("cov_wrong"), "{error}");
         assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
-    }
-
-    /// A reordered batch submitted while the stream goes on (`declare`'s submit at `BATCH` declarations) reports its
-    /// earliest failure through the cold re-check, though the parser built terms after the submit: `cov2_wrong`, which
-    /// the schedule never reaches.
-    #[test]
-    fn the_cold_recheck_follows_terms_built_after_the_submit() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let bound = input.t.node(Node::Bound(0));
-        let identity = input.t.node(Node::Lam(prop, bound));
-        let arrow = input.t.node(Node::Pi(prop, prop));
-        let a = input.env.name("cov2_a");
-        let uses_a = input.t.constant(a, &[]);
-        let mut batch = vec![("cov2_first", arrow, identity), ("cov2_a", arrow, identity), ("cov2_wrong", prop, identity), ("cov2_late", prop, uses_a)];
-        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov2_ok{i}")).collect();
-        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
-        for (name, ty, value) in batch {
-            let name = input.env.name(name);
-            input.declare(Declaration::Definition {
-                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
-            }).unwrap();
-        }
-        input.submit(STORE_BYTES).unwrap();
-        input.t.node(Node::Pi(arrow, arrow));
-        let error = input.flush().unwrap_err().to_string();
-        assert!(error.contains("cov2_wrong"), "{error}");
     }
 
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
@@ -3627,13 +4682,14 @@ mod tests {
         input.t.freeze();
         let jobs = std::mem::take(&mut input.jobs);
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let batch = PendingBatch {
+        let batch = Batch {
             snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
             env,
             reordered: true,
-            store_budget: STORE_BYTES,
+            store_base: STORE_BYTES,
+            store_max: STORE_BYTES,
         };
         let seen = vec![false; batch.jobs.len()];
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
@@ -3671,7 +4727,7 @@ mod tests {
             let error = input.flush().unwrap_err().to_string();
             checkers::tests::end_plan();
             assert!(error.contains("refused by the test"), "{error}");
-            assert!(input.pending.is_empty() && input.pending_batch.is_none());
+            assert!(!input.t.leased() && !input.env.held());
             input.rollback(checkpoint).unwrap();
             input.checkpoint().unwrap();
         }
@@ -3691,20 +4747,19 @@ mod tests {
     }
 
     /// The large-release flag of the workers a failed dispatch joined is delivered once, at the spawn error's return,
-    /// as a settled batch's is once after its `finish`.
+    /// as a settled batch's is once after `check_queued`.
     #[test]
     fn the_large_release_flag_is_delivered_once() {
         let mut input = input_with(2);
         declare_identities(&mut input, "lr_", 8);
         checkers::tests::plan_starts(1);
-        assert!(input.submit(1).is_err());
+        assert!(input.check_queued(1).is_err());
         checkers::tests::end_plan();
         assert!(input.take_large_checking_release());
         assert!(!input.take_large_checking_release());
         let mut settled = input_with(2);
         declare_identities(&mut settled, "ls_", 8);
-        settled.submit(1).unwrap();
-        settled.finish().unwrap();
+        settled.check_queued(1).unwrap();
         assert!(settled.take_large_checking_release());
         assert!(!settled.take_large_checking_release());
     }
@@ -3719,18 +4774,20 @@ mod tests {
             ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
             ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
             ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
-            ("parse.rs", "dispatch", "fork_leased", 1), ("parse.rs", "dispatch", "retire", 1),
+            ("parse.rs", "dispatch", "fork_leased", 1),
+            ("parse.rs", "dispatch", "retire", 1), ("parse.rs", "dispatch_batch", "snapshot_for_checking", 1),
             ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
             ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
-            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "submit_jobs", "snapshot_for_checking", 1),
-            ("parse.rs", "with_saved_decls", "discard_decls", 1), ("parse.rs", "with_saved_decls", "restore_decls", 1),
-            ("parse.rs", "with_saved_decls", "save_decls", 1), ("scope_backend.rs", "fork_leased", "fork_leased", 5),
-            ("scope_backend.rs", "retire", "retire", 5), ("term.rs", "fork_leased", "fork_leased", 4),
-            ("term.rs", "frozen", "shared_base", 2), ("term.rs", "retire", "retire", 4),
-            ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1), ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1),
-            ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
+            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "with_saved_decls", "discard_decls", 1),
+            ("parse.rs", "with_saved_decls", "restore_decls", 1), ("parse.rs", "with_saved_decls", "save_decls", 1),
+            ("scope_backend.rs", "fork_leased", "fork_leased", 10),
+            ("scope_backend.rs", "frozen_bases", "shared_base", 2),
+            ("scope_backend.rs", "retire", "retire", 10),
+            ("term.rs", "fork_leased", "fork_leased", 4),
+            ("term.rs", "retire", "retire", 4), ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1), ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1),
             // `snapshot::freeze` seals an unleased, unforked owner's base before sharing it: the sequence is unchanged.
-            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "seal_shared", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "freeze", "arc_exclusive_mut", 1), ("verified_interner.rs", "insert", "arc_exclusive_mut", 1),
             ("verified_interner.rs", "remove", "arc_exclusive_mut", 1), ("verified_interner.rs", "remove_exact", "arc_exclusive_mut", 1),
         ];
@@ -3791,21 +4848,18 @@ mod tests {
         let mut input = input_with(1);
         let checkpoint = input.checkpoint().unwrap();
         queue_identities(&mut input, &["dw_first", "dw_second"]);
-        pend(&mut input, None);
-        let error = input.flush().unwrap_err().to_string();
+        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
         assert!(error.contains("worker panic"), "{error}");
         input.rollback(checkpoint).unwrap();
         input.checkpoint().unwrap();
     }
 
-    /// The declarations saved for a nested generation, with a batch pending, come back on `Ok` under their own label,
-    /// and stay as the generation left them on `Err`; the batch then settles and a checkpoint opens.
+    /// The declarations saved for a nested generation come back on `Ok` under their own label,
+    /// and stay as the generation left them on `Err`; queued checks then flush and a checkpoint opens.
     #[test]
-    fn saved_declarations_return_on_ok_with_a_batch_pending() {
+    fn saved_declarations_return_on_ok_with_queued_jobs() {
         let mut input = input_with(1);
         declare_identities(&mut input, "sv_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        assert!(input.pending_batch.is_some());
         let label = input.env.decls_label();
         let first = input.env.name_map()["fd_sv_0"];
         let template = (**input.env.decls().get(&first).unwrap()).clone();
@@ -3826,56 +4880,6 @@ mod tests {
         assert!(input.env.decls().get(&extra).is_some());
         input.flush().unwrap();
         input.checkpoint().unwrap();
-    }
-
-    /// An input dropped with its batch pending while its terms are a stand-in (an unwind between a take of the terms
-    /// and their return leaves one) joins its workers and retires nothing.
-    #[test]
-    fn an_input_with_a_stand_in_for_its_terms_drops_quietly() {
-        let mut input = input_with(1);
-        declare_identities(&mut input, "si_", 4);
-        input.submit(STORE_BYTES).unwrap();
-        let terms = std::mem::take(&mut input.t);
-        drop(input);
-        drop(terms);
-    }
-
-    /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
-    /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
-    /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
-    /// it reports two totals over all interners, sampled at each eligible insert into a leased one: those made while a
-    /// worker still held the base and those made after it had let go; and the total of tail entries freezes merged.
-    #[test]
-    #[ignore]
-    fn bench_incremental_overlap() {
-        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
-        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
-        let mut input = input_with(threads);
-        let file = std::fs::File::open(path).unwrap();
-        let mut doc = crate::json::Document::default();
-        input.recording_deps = true;
-        crate::ingest::lines(std::io::BufReader::with_capacity(1 << 22, file), |line_no, rest| {
-            if line_no > 1 {
-                if let Some(len) = input.fast_line(rest) {
-                    return Ok(len);
-                }
-                if input.clique.is_none() {
-                    if let Some((d, value, theorem, len)) = input.fast_declaration(rest) {
-                        return input.declaration(d, Some(value), theorem).map(|()| len);
-                    }
-                }
-            }
-            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            input.general_line(&mut doc, line_no == 1, &rest[..len]).map(|()| len)
-        })
-        .unwrap();
-        input.flush().unwrap();
-        eprintln!("checked {} declarations", input.count);
-        #[cfg(feature = "diagnostic")]
-        {
-            let (held, released, merged) = crate::diagnostic::lease_counts();
-            eprintln!("leased inserts to the tail: {held} while held, {released} after release; merged entries {merged}");
-        }
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
@@ -3977,9 +4981,9 @@ mod tests {
                 hints: Hints::Abbrev, safety: Safety::Safe,
             }).unwrap();
             // A budget the size of an empty store exercises a real release with a small declaration.
-            input.submit(Store::default().size()).unwrap();
-            assert!(!input.take_large_checking_release());
-            assert_eq!(input.flush().is_ok(), accepted);
+            let r = input.check_queued(Store::default().size());
+            let r = input.transaction_result(r);
+            assert_eq!(r.is_ok(), accepted);
             assert!(input.take_large_checking_release());
             assert!(!input.take_large_checking_release());
         }
@@ -4004,19 +5008,19 @@ mod tests {
         }).unwrap();
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
-        let frozen_len = input.t.nodes.len();
+        let frozen_len = input.t.node_len();
         let (fork, lease) = input.t.fork_leased();
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            fork, Some(frozen.nodes()), Some(frozen.meta()),
+            fork, Some(&frozen),
             &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
         let evaluated = worker.eval_term(value).unwrap();
         let scratch = worker.read_back(evaluated).unwrap();
         assert_eq!(scratch as usize, frozen_len);
-        assert!(matches!(worker.t.nodes[scratch as usize], Node::Lam(d, b)
+        assert!(matches!(worker.t.view_node(scratch), crate::term::NodeView::Lam(d, b)
             if d == prop && b == bound));
         let (_, store) = worker.into_parts();
         input.stores.push(store);
@@ -4041,7 +5045,7 @@ mod tests {
     #[should_panic(expected = "the row of A holds a term or level its record's rewind discards")]
     fn a_written_row_naming_a_discarded_term_fails_the_kept_handle_check() {
         let mut input = Input::new(NonZeroUsize::MIN);
-        let (nodes, _) = input.t.checkpoint();
+        let nodes = input.t.node_len();
         let five = (0..5).fold(0, |l, _| input.t.succ(l));
         let ty = input.t.node(Node::Sort(five));
         let a = input.env.name("A");
@@ -4075,10 +5079,340 @@ mod tests {
             reference.insert(key.clone(), value);
             table.insert(key, value);
             for key in &keys {
-                assert_eq!(table.get(key), reference.get(key));
+                assert_eq!(table.get(key), reference.get(key).copied());
                 assert_eq!(table.contains_key(key), reference.contains_key(key));
             }
         }
+    }
+
+    #[test]
+    fn index_map_identity_prefix_materialization_and_rollback() {
+        let mut map = IndexMap::default();
+        for i in 0..4u32 {
+            assert!(map.fresh(u64::from(i)).is_some());
+            map.push_fresh(i);
+        }
+        assert_eq!(map.identity, 4);
+        assert!(map.dense.is_empty());
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3]);
+        assert_eq!(map.next(2), Some(2));
+        assert_eq!(map.next(4), None);
+
+        // Diverging entry appends to dense without materializing identity prefix.
+        map.begin();
+        map.push_fresh(99);
+        assert_eq!(map.identity, 4);
+        assert_eq!(map.dense, vec![99]);
+        assert_eq!(map.next(4), Some(99));
+        // Overwriting inside identity prefix materializes and still rolls back.
+        map.begin();
+        map.insert(Index::Small(1), 77);
+        assert_eq!(map.identity, 0);
+        assert_eq!(map.get(&Index::Small(1)), Some(77));
+        map.rollback();
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3, 99]);
+        map.rollback();
+        assert_eq!(map.dense_values(), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn index_map_identity_prefix_matches_reference_with_nested_rollbacks() {
+        let mut table = IndexMap::default();
+        let mut reference: FxHashMap<Index, u32> = FxHashMap::default();
+        let mut stack: Vec<FxHashMap<Index, u32>> = Vec::new();
+        let mut keys = (0..64u64).map(Index::Small).collect::<Vec<_>>();
+        keys.push(Index::Small(u64::MAX));
+        keys.push(Index::Big(Box::new(BigUint::from(1u32) << 100usize)));
+        let mut state = 0xd1b54a32d192ed03u64;
+        let mut next_rand = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut saw_identity = false;
+        let mut saw_materialized = false;
+        for _ in 0..4000 {
+            let r = next_rand();
+            match r % 10 {
+                // Begin nested transaction (up to depth 5).
+                0 if stack.len() < 5 => {
+                    stack.push(reference.clone());
+                    table.begin();
+                }
+                // Commit innermost transaction.
+                1 if !stack.is_empty() => {
+                    stack.pop();
+                    table.commit();
+                }
+                // Rollback innermost transaction.
+                2 if !stack.is_empty() => {
+                    reference = stack.pop().unwrap();
+                    table.rollback();
+                }
+                // Sequential dense append via fresh/push_fresh, mostly identity values.
+                3..=6 => {
+                    let next_k = (table.identity + table.dense.len()) as u64;
+                    if next_k < 64 && table.fresh(next_k).is_some() {
+                        let value = if (r >> 8) % 5 != 0 {
+                            next_k as u32
+                        } else if (r >> 12) % 7 == 0 {
+                            u32::MAX
+                        } else {
+                            (r >> 16) as u32
+                        };
+                        reference.insert(Index::Small(next_k), value);
+                        table.push_fresh(value);
+                    }
+                }
+                // Arbitrary key insert (in-range, identity-prefix overwrite, gap, or sparse).
+                _ => {
+                    let k_idx = (r >> 8) as usize % keys.len();
+                    let key = keys[k_idx].clone();
+                    let value = match &key {
+                        Index::Small(k) if *k < 64 && (r >> 16) % 3 != 0 => *k as u32,
+                        _ if (r >> 16) % 7 == 0 => u32::MAX,
+                        _ => (r >> 24) as u32,
+                    };
+                    reference.insert(key.clone(), value);
+                    table.insert(key, value);
+                }
+            }
+            if table.identity > 0 {
+                saw_identity = true;
+            }
+            if table.identity == 0 && !table.dense.is_empty() {
+                saw_materialized = true;
+            }
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+                if let Index::Small(k) = *key {
+                    let expected = if (k as usize) < table.len() {
+                        reference.get(key).copied()
+                    } else {
+                        None
+                    };
+                    assert_eq!(table.next(k), expected);
+                }
+            }
+            // Check dense_values agrees with the dense prefix of the reference map.
+            let dense_vals = table.dense_values();
+            assert_eq!(dense_vals.len(), table.identity + table.dense.len());
+            for (i, &v) in dense_vals.iter().enumerate() {
+                assert_eq!(reference.get(&Index::Small(i as u64)).copied(), Some(v));
+            }
+        }
+        while let Some(saved) = stack.pop() {
+            reference = saved;
+            table.rollback();
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key).copied());
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+            }
+        }
+        assert!(saw_identity && saw_materialized);
+    }
+
+    #[test]
+    fn one_shot_tracked_displays_match_full_read_and_resolve_untracked_via_intern() {
+        let protected: Vec<&str> = crate::synthetic::SPELLINGS
+            .iter()
+            .copied()
+            .chain([
+                "False", "True.intro", "Eq.refl", "Nonempty.intro", "Iff.intro", "propext",
+                "Classical.choice", "Quot.lift", "Quot.ind", "Quot.sound", "Lean.trustCompiler",
+                "Nat.add", "Nat.sub", "Nat.mul", "Nat.pow", "Nat.div", "Nat.mod", "Nat.gcd",
+                "Nat.beq", "Nat.ble", "Nat.land", "Nat.lor", "Nat.xor", "Nat.shiftLeft",
+                "Nat.shiftRight",
+            ])
+            .collect();
+        assert_eq!(
+            protected.iter().copied().collect::<rustc_hash::FxHashSet<_>>().len(),
+            50
+        );
+        let untracked = ["u", "_nested", "User.Module.Thm", "Mathlib.Algebra.Order.LongName"];
+
+        // Build one valid NDJSON export containing all 50 protected names and untracked names.
+        let mut ndjson = String::from("{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n");
+        let mut ids: FxHashMap<String, usize> = FxHashMap::default();
+        let mut next_id = 1usize;
+        let mut emit_name = |full: &str| {
+            let mut pre = 0usize;
+            let mut built = String::new();
+            for part in full.split('.') {
+                if !built.is_empty() {
+                    built.push('.');
+                }
+                built.push_str(part);
+                if let Some(&id) = ids.get(&built) {
+                    pre = id;
+                } else {
+                    let id = next_id;
+                    next_id += 1;
+                    ndjson.push_str(&format!(
+                        "{{\"in\":{id},\"str\":{{\"pre\":{pre},\"str\":\"{part}\"}}}}\n"
+                    ));
+                    ids.insert(built.clone(), id);
+                    pre = id;
+                }
+            }
+        };
+        for &name in &protected {
+            emit_name(name);
+        }
+        for &name in &untracked {
+            emit_name(name);
+        }
+
+        let mut full = input_with(1);
+        full.read(ndjson.as_bytes(), None).unwrap();
+        let mut one_shot = input_with(1);
+        one_shot.read_inner(ndjson.as_bytes(), None, true).unwrap();
+
+        for &name in &protected {
+            assert_eq!(
+                one_shot.env.name_map().get(name).copied(),
+                full.env.name_map().get(name).copied(),
+                "protected name {name} resolution mismatch"
+            );
+            assert!(one_shot.env.name_map().get(name).is_some(), "missing protected {name}");
+        }
+        for &name in &untracked {
+            assert!(one_shot.env.name_map().get(name).is_none(), "untracked {name} unexpectedly in name_map");
+            let full_id = full.env.name_map()[name];
+            assert_eq!(one_shot.env.names()[full_id as usize].as_ref(), name);
+        }
+
+        // Before `drop_intern_for_checking`, `Environment::name` resolves untracked names via `name_intern`
+        // to the exact same handle created by `str_name_in(..., track_all_displays = false)`.
+        let mut env = Environment::new();
+        let mut buf = String::new();
+        for &name in &untracked {
+            let mut pre = 0;
+            for part in name.split('.') {
+                pre = env.str_name_in(pre, part, &mut buf, false);
+            }
+            assert!(env.name_map().get(name).is_none());
+            assert_eq!(env.name(name), pre);
+        }
+
+        // End-to-end one-shot `read_and_check` matches `read` on real fixtures with literals and reserved builtins.
+        for fixture in [
+            include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(),
+            include_bytes!("../tests/reserved/prelude.ndjson").as_slice(),
+        ] {
+            let mut a = input_with(1);
+            a.read(fixture, None).unwrap();
+            let (res, count) = input_with(1).read_and_check(fixture, None);
+            res.unwrap();
+            assert_eq!(count, a.count);
+        }
+    }
+
+    #[test]
+    fn monotonic_deps_ok_and_ns_lex_order_behave_soundly() {
+        // 1. Undeclared Const is rejected even in one-shot monotonic mode.
+        let undeclared_const = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Missing\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"const\":{\"name\":1,\"us\":[]},\"ie\":0}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":0}}
+";
+        let (res, _) = input_with(1).read_and_check(undeclared_const.as_bytes(), None);
+        assert!(res.is_err(), "undeclared const must be rejected");
+
+        // 2. Forward-referenced Const (node built before declaration, used after) is accepted via fallback.
+        let forward_const = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"A\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"B\"}}
+{\"ie\":0,\"sort\":0}
+{\"const\":{\"name\":1,\"us\":[]},\"ie\":1}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"type\":0}}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":1}}
+";
+        let (res, count) = input_with(1).read_and_check(forward_const.as_bytes(), None);
+        res.unwrap();
+        assert_eq!(count, 2);
+
+        // 3. Proj on undeclared typeName is rejected even when struct expr has deps_ok = true.
+        let undeclared_proj = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"NoStruct\"}}
+{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"ie\":0,\"sort\":0}
+{\"ie\":1,\"proj\":{\"idx\":0,\"struct\":0,\"typeName\":1}}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"type\":1}}
+";
+        let (res, _) = input_with(1).read_and_check(undeclared_proj.as_bytes(), None);
+        assert!(res.is_err(), "undeclared proj typeName must be rejected");
+
+        // 4. Nat literal without Nat support is rejected (deps_ok stays false for literals).
+        let missing_nat = "\
+{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}
+{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}
+{\"ie\":0,\"natVal\":\"7\"}
+{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"type\":0}}
+";
+        let (res, _) = input_with(1).read_and_check(missing_nat.as_bytes(), None);
+        assert!(res.is_err(), "Nat literal without Nat must be rejected");
+
+        // 5. ns_lex_order sorts by (generation, stripped namespace, original index),
+        // keeping root-level names beside their dotted children (e.g. `Alpha` beside `Alpha.x`).
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        for name in [
+            "Beta.Two.x",
+            "Alpha.One.Sub.c",
+            "Alpha.One.a",
+            "_private.Foo.Bar.0.Alpha.One.b",
+            "Alpha",
+            "Beta.Two.y",
+        ] {
+            axiom_named(&mut input, name, prop);
+        }
+        let order = ns_lex_order(&input.jobs, &input.env);
+        assert_eq!(order, vec![4, 2, 3, 1, 0, 5]);
+
+        // 6. reorder_jobs preserves topological dependencies on frozen arenas.
+        let dep_src = input.env.name("DepSrc");
+        let dep_use = input.env.name("DepUse");
+        let dep_src_const = input.t.constant(dep_src, &[]);
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let bound = input.t.node(Node::Bound(0));
+        let id = input.t.node(Node::Lam(prop, bound));
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_src, params: vec![], ty: arrow },
+            value: id,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: dep_use, params: vec![], ty: arrow },
+            value: dep_src_const,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.t.freeze();
+        let ordered = reorder_jobs(&input.jobs, &input.t);
+        assert_eq!(ordered.len(), input.jobs.len());
+        let p_src = ordered.iter().position(|&i| input.jobs[i].decl.name == dep_src).unwrap();
+        let p_use = ordered.iter().position(|&i| input.jobs[i].decl.name == dep_use).unwrap();
+        assert!(p_src < p_use);
+
+        // 7. A failing monotonic check_dependencies clears deps_ok so no speculatively marked
+        // parent node survives and a repeated check still rejects the missing dependency.
+        let mut mono = input_with(1);
+        let missing = mono.env.name("Uninstalled");
+        let missing_const = mono.t.constant(missing, &[]);
+        let sort0 = mono.t.node(Node::Sort(0));
+        let bad_pi = mono.t.node(Node::Pi(sort0, missing_const));
+        mono.recording_deps = true;
+        assert!(mono.check_dependencies(bad_pi).is_err());
+        assert!(!mono.stream_memo.deps_ok(bad_pi));
+        assert!(mono.check_dependencies(bad_pi).is_err());
     }
 
     #[test]
@@ -4088,6 +5422,9 @@ mod tests {
             r#"{"in":2,"str":{"pre":1,"str":"Linear é"}}"#,
             r#"{"in":3,"num":{"i":9999999999999999999,"pre":2}}"#,
             r#"{"il":1,"param":1}"#,
+            r#"{"il":2,"succ":1}"#,
+            r#"{"il":3,"max":[1,2]}"#,
+            r#"{"il":4,"imax":[2,3]}"#,
             r#"{"ie":0,"sort":1}"#,
             r#"{"bvar":0,"ie":1}"#,
             r#"{"const":{"name":1,"us":[]},"ie":2}"#,
@@ -4097,6 +5434,11 @@ mod tests {
             r#"{"ie":6,"lam":{"binderInfo":"default","body":1,"name":2,"type":5}}"#,
             r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
             r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
+            r#"{"ie":9,"letE":{"body":8,"name":1,"nondep":false,"type":0,"value":7}}"#,
+            r#"{"ie":10,"letE":{"body":9,"name":2,"nondep":true,"type":5,"value":6}}"#,
+            r#"{"ie":11,"proj":{"idx":0,"struct":10,"typeName":1}}"#,
+            r#"{"const":{"name":1,"us":[0,1,2,3,4,1,2,3]},"ie":12}"#,
+            r#"{"const":{"name":2,"us":[0,1,2,3,4,1,2,3,4]},"ie":13}"#,
         ];
         let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
@@ -4115,16 +5457,22 @@ mod tests {
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
                 .unwrap();
         }
-        assert_eq!(fast_lines, lines.len() - 3);
+        assert_eq!(fast_lines, lines.len());
         let (f, g) = (&mut fast.t, &mut general.t);
-        let n = g.nodes.len();
-        assert_eq!(f.nodes.len(), n);
-        for e in 0..n {
-            assert_eq!(f.nodes[e], g.nodes[e]);
-            assert_eq!(f.meta[e], g.meta[e]);
+        let n = g.node_len();
+        assert_eq!(f.node_len(), n);
+        for e in 0..n as u32 {
+            assert_eq!(f.unpack(e), g.unpack(e));
+            assert_eq!(f.meta_at(e), g.meta_at(e));
         }
-        assert_eq!(fast.exprs.dense, general.exprs.dense);
-        assert_eq!(fast.names.dense, general.names.dense);
+        let nl = g.u.levels.len();
+        assert_eq!(f.u.levels.len(), nl);
+        for l in 0..nl {
+            assert_eq!(f.u.levels[l], g.u.levels[l]);
+        }
+        assert_eq!(fast.exprs.dense_values(), general.exprs.dense_values());
+        assert_eq!(fast.levels.dense_values(), general.levels.dense_values());
+        assert_eq!(fast.names.dense_values(), general.names.dense_values());
         let names = |i: &Input| {
             (0..i.env.names().len())
                 .map(|k| i.env.names()[k].clone())
@@ -4132,17 +5480,21 @@ mod tests {
         };
         assert_eq!(names(&fast), names(&general));
         for other in [
-            r#"{"app":{"arg":1, "fn":3},"ie":9}"#,
-            r#"{"app":{"arg":1,"fn":3},"ie":10}"#,
-            r#"{"app":{"arg":1,"fn":3},"ie":8}"#,
-            r#"{"app":{"arg":01,"fn":3},"ie":9}"#,
-            r#"{"app":{"arg":99,"fn":3},"ie":9}"#,
+            r#"{"app":{"arg":1, "fn":3},"ie":14}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":15}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":13}"#,
+            r#"{"app":{"arg":01,"fn":3},"ie":14}"#,
+            r#"{"app":{"arg":99,"fn":3},"ie":14}"#,
             r#"{"in":4,"str":{"pre":1,"str":"a\"b"}}"#,
-            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":9}"#,
+            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":14}"#,
+            r#"{"ie":14,"letE":{"body":8,"name":1,"nondep":maybe,"type":0,"value":7}}"#,
+            r#"{"ie":14,"proj":{"idx":0,"struct":99,"typeName":1}}"#,
+            r#"{"il":5,"succ":99}"#,
         ] {
             assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
         }
-        assert_eq!(fast.t.nodes.len(), n);
+        assert_eq!(fast.t.node_len(), n);
+        assert_eq!(fast.t.u.levels.len(), nl);
     }
 
     #[test]
@@ -4293,7 +5645,24 @@ mod tests {
                 .read(source.as_bytes(), None)
                 .unwrap_err();
             assert!(
-                error.to_string().contains("missing literal support: Nat"),
+                error.to_string().contains("reserved declaration kind mismatch: Nat"),
+                "{error}"
+            );
+        }
+        // Without a fake `Nat` axiom, `String` + `List` + `Char` axioms still fail for missing `Nat` literal support.
+        let without_nat = source.replace(
+            "{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}\n",
+            "",
+        ).replace(
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":1,\"body\":2,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":4,\"forallE\":{\"name\":0,\"type\":2,\"body\":2,\"binderInfo\":\"default\"}}\n",
+        );
+        for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(without_nat.as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("unknown constant Nat"),
                 "{error}"
             );
         }
@@ -4552,11 +5921,11 @@ mod tests {
         let mut prefix = String::from(
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
         );
-        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by BATCH valid definitions.
+        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by valid definitions.
         prefix.push_str(
             "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
         );
-        for i in 2..=(BATCH + 1) {
+        for i in 2..=65 {
             prefix.push_str(&format!(
                 "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
             ));
@@ -4616,7 +5985,7 @@ mod tests {
         with_decline.push_str(
             "{\"in\":1000002,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1000002,\"levelParams\":[],\"type\":1000000,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1000002]}}\n",
         );
-        for i in 0..BATCH {
+        for i in 0..64 {
             let id = 1000003 + i;
             with_decline.push_str(&format!(
                 "{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"D{id}\"}}}}\n{{\"def\":{{\"name\":{id},\"levelParams\":[],\"type\":1000001,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{id}]}}}}\n"
@@ -4634,7 +6003,6 @@ mod tests {
     }
 }
 
-pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
 #[path = "artifact/mod.rs"]
@@ -4679,5 +6047,78 @@ mod redeclaration_tests {
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();
+    }
+
+    #[test]
+    fn decimal_counter_and_has_duplicates_match_exact_semantics() {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11, 14->15),
+        // short-slice fallback (< 16 bytes), EOF without newline, and trailing-byte rejection.
+        for start in [
+            0usize,
+            8,
+            98,
+            9_999_998,
+            99_999_998,
+            999_999_998,
+            99_999_999_999_998,
+            usize::MAX - 2,
+        ] {
+            let mut dc = DecimalCounter::new(start);
+            for offset in 0..5 {
+                let Some(n) = start.checked_add(offset) else { break };
+                let with_eol = format!("{n}}}\npadding_bytes_012345");
+                let mut c = Exact::new(with_eol.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut c), Some(true));
+                assert_eq!(c.remaining(), b"padding_bytes_012345");
+
+                // End-of-block without trailing newline (hits cold fallback for <= 14 digits).
+                let short = format!("{n}}}");
+                let mut cs = Exact::new(short.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut cs), Some(false));
+                assert_eq!(cs.remaining(), b"");
+
+                // Trailing newline at end of block (< 16 bytes for small n).
+                let short_nl = format!("{n}}}\n");
+                let mut csn = Exact::new(short_nl.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut csn), Some(true));
+                assert_eq!(csn.remaining(), b"");
+
+                // Trailing garbage before newline must fail.
+                let trailing_space = format!("{n}}} \npadding_bytes_012345");
+                let mut ct = Exact::new(trailing_space.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut ct), None);
+
+                // Digits-only match followed by comma (as in `lam`).
+                let lam = format!("{n},\"lam\":padding_012345");
+                let mut cl = Exact::new(lam.as_bytes());
+                assert!(dc.match_digits(&mut cl).is_some());
+                assert!(cl.remaining().starts_with(b",\"lam\":"));
+
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace_eol`.
+                let wrong = format!("{}0}}\npadding_bytes_012345", n);
+                let mut cw = Exact::new(wrong.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut cw), None);
+                if let Some(next_n) = n.checked_add(1) {
+                    let other = format!("{next_n}}}\npadding_bytes_012345");
+                    let mut co = Exact::new(other.as_bytes());
+                    assert_eq!(dc.match_with_brace_eol(&mut co), None);
+                    dc.bump();
+                }
+            }
+        }
+
+        // Test `has_duplicates` across empty, singleton, small-slice (<= 16), and hash-set (> 16) sizes.
+        assert!(!has_duplicates(&[]));
+        assert!(!has_duplicates(&[7]));
+        for len in [2usize, 3, 15, 16, 17, 32] {
+            let unique: Vec<Name> = (0..len as u32).collect();
+            assert!(!has_duplicates(&unique));
+            let mut dup = unique.clone();
+            dup[len - 1] = unique[0];
+            assert!(has_duplicates(&dup));
+            let mut dup_adj = unique.clone();
+            dup_adj[len - 1] = unique[len - 2];
+            assert!(has_duplicates(&dup_adj));
+        }
     }
 }

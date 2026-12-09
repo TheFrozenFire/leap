@@ -1,4 +1,5 @@
 //! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
+#![forbid(unsafe_code)]
 mod load;
 use crate::expr::BI;
 use crate::meta::discr::{FlatNode, FlatStream, FlatTrie, FlattenScratch, Key, KeyRec, TrieRead, flatten_merged_stream};
@@ -151,7 +152,22 @@ impl Reducibility {
     pub fn extra_len(&self) -> usize { self.extra.len() }
 
     pub(crate) fn add_extra(&mut self, scope: Option<Name>, name: Name, status: Red) {
+        let old_len = self.extra.len();
         self.extra.push_back(RedExtra { scope, name, status });
+        if self.scope.is_empty() {
+            return;
+        }
+        if self.scope.iter().all(|e| e.after <= old_len) {
+            let active = scope.is_none_or(|ns| {
+                self.scope.iter().any(|e| matches!(e.change, RedScopeChange::Open(n) if n == ns))
+            });
+            if active && self.overrides.get(&name) != Some(&status) {
+                self.overrides.insert(name, status);
+                for slot in &self.memo { slot.set(None); }
+                self.changed();
+            }
+            return;
+        }
         self.rebuild_overrides();
     }
 
@@ -583,7 +599,7 @@ pub struct SimpSet {
     unfold: im::Vector<UnfoldEntry>,
     /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order, with the module
     /// that registered them.
-    unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
+    pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
 }
 
 /// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
@@ -714,10 +730,13 @@ pub struct SetThm {
 /// simp set records, and the sets and big literals after.
 struct SimpEntry {
     from: (crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-        crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>),
-    records: Vec<crate::record::Record>,
+        crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
+        crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>),
+    records: std::rc::Rc<[crate::record::Record]>,
+    defeq_tags: std::rc::Rc<[(bool, Name)]>,
     to: (crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-        crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>),
+        crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
+        crate::shared::LayeredSet<Name>, crate::shared::LayeredSet<Name>),
 }
 
 /// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
@@ -728,11 +747,21 @@ struct SimpEntries {
 }
 
 /// The entries [`Info::simp_entries`] keeps.
-const SIMP_ENTRIES: usize = 4;
+const SIMP_ENTRIES: usize = 16;
 
-/// The module's simp sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
+/// Saved simp-set and defeq-tag state for a lightweight calling-environment overlay.
+pub(crate) struct SimpSaved {
+    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+    big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
+    saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
+    defeq: crate::shared::LayeredSet<Name>,
+    backward_defeq: crate::shared::LayeredSet<Name>,
+}
+
+/// The module's simp sets and defeq tag sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
 pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-    crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>));
+    crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
+    crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>));
 
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
@@ -824,7 +853,7 @@ fn trie_leaf(trie: &impl TrieRead, keys: &[Key]) -> Option<u32> {
 /// mapped set's into the added ones.
 #[derive(Clone, Copy)]
 pub struct SimpSetView<'a> {
-    flat: Option<&'a FlatSet<'a>>,
+    flat: Option<FlatSet<'a>>,
     added: Option<&'a SimpSet>,
     sees: &'a dyn SeesEntry,
 }
@@ -1028,18 +1057,54 @@ impl<'a> SimpSetView<'a> {
 }
 
 /// The simp sets by name, mapped from `simp.bin` (or a zygote restaged file). Owns its `Mmap` so restaging
-/// unmaps superseded files cleanly; `sets` is declared before `backing` so it drops first.
+/// unmaps superseded files cleanly.
 #[derive(Clone, Default)]
 pub struct SimpSets {
-    sets: FxHashMap<Name, FlatSet<'static>>,
+    sets: FxHashMap<Name, SetRec>,
+    ranges: [(usize, usize); 14],
     backing: Option<std::sync::Arc<memmap2::Mmap>>,
     stamp: u64,
 }
 
 impl SimpSets {
     #[inline]
-    pub fn get<'a>(&'a self, n: &Name) -> Option<&'a FlatSet<'a>> {
-        self.sets.get(n)
+    pub fn get<'a>(&'a self, n: &Name) -> Option<FlatSet<'a>> {
+        let r = self.sets.get(n)?;
+        let data: &'a [u8] = self.backing.as_deref()?;
+        let slice = |i: usize| -> &'a [u8] {
+            let (off, len) = self.ranges[i];
+            &data[off..off + len]
+        };
+        let thms: &'a [ThmRec] = bytemuck::cast_slice(slice(0));
+        let keys: &'a [KeyRec] = bytemuck::cast_slice(slice(1));
+        let nodes: &'a [FlatNode] = bytemuck::cast_slice(slice(2));
+        let vals: &'a [u32] = bytemuck::cast_slice(slice(3));
+        let kids = bytemuck::cast_slice(slice(4));
+        let table: &'a [u32] = bytemuck::cast_slice(slice(5));
+        let unfold: &'a [UnfoldRec] = bytemuck::cast_slice(slice(6));
+        let unfold_thms: &'a [UnfoldThms] = bytemuck::cast_slice(slice(7));
+        let unfold_names: &'a [Name] = bytemuck::cast_slice(slice(8));
+        let chains: &'a [ChainRec] = bytemuck::cast_slice(slice(9));
+        let chain_members: &'a [u32] = bytemuck::cast_slice(slice(10));
+        let origins: &'a [OriginRec] = bytemuck::cast_slice(slice(11));
+        let events: &'a [EventsRec] = bytemuck::cast_slice(slice(12));
+        let dir_events: &'a [DirEvent] = bytemuck::cast_slice(slice(13));
+        let range = |x: [u32; 2]| x[0] as usize..(x[0] + x[1]) as usize;
+        let trie = |x: [u32; 2]| FlatTrie { nodes: &nodes[range(x)], vals, kids, table };
+        Some(FlatSet {
+            thms: &thms[range(r.thms)],
+            keys,
+            pre: trie(r.pre),
+            post: trie(r.post),
+            unfold: &unfold[range(r.unfold)],
+            unfold_thms: &unfold_thms[range(r.unfold_thms)],
+            unfold_names,
+            chains: &chains[range(r.chains)],
+            chain_members,
+            origins: &origins[range(r.origins)],
+            events: &events[range(r.events)],
+            dir_events,
+        })
     }
     /// Write `base` merged with `sets` to `path`, after `stamp` and [`SCHEMA`]: a header, a directory of the arrays
     /// below as byte ranges, then the arrays. Streams each array directly into the output file so restaging leaves
@@ -1048,7 +1113,7 @@ impl SimpSets {
         use std::io::{Seek, SeekFrom, Write};
 
         fn for_each_merged_chain<'a>(
-            flat: Option<&'a FlatSet<'a>>,
+            flat: Option<FlatSet<'a>>,
             added: Option<&'a SimpSet>,
             mut f: impl FnMut(&[u32]) -> std::io::Result<()>,
         ) -> std::io::Result<()> {
@@ -1070,7 +1135,7 @@ impl SimpSets {
         }
 
         fn for_each_merged_unfold_thms<'a>(
-            flat: Option<&'a FlatSet<'a>>,
+            flat: Option<FlatSet<'a>>,
             added: Option<&'a SimpSet>,
             added_ut: &mut Vec<(Name, &'a [(Vec<Name>, u32)])>,
             mut f: impl FnMut(Name, &[Name], u32) -> std::io::Result<()>,
@@ -1109,7 +1174,7 @@ impl SimpSets {
         }
 
         fn for_each_merged_events<'a>(
-            flat: Option<&'a FlatSet<'a>>,
+            flat: Option<FlatSet<'a>>,
             added: Option<&'a SimpSet>,
             added_ev: &mut Vec<(Name, &'a [DirEvent])>,
             mut f: impl FnMut(Name, &[DirEvent]) -> std::io::Result<()>,
@@ -1499,53 +1564,53 @@ impl SimpSets {
     /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // SAFETY: `simp.bin` and zygote restaged simp files are written via atomic rename and never mutated in place.
-        let mmap = unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mmap = std::sync::Arc::new(mmap);
-        // SAFETY: `mmap` lives inside the returned `SimpSets::backing` and is never mutated; `SimpSets::get` only
-        // hands out references tied to `&self`, never `'static`.
-        let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
+        let data: &[u8] = &mmap;
         let word = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
         assert_eq!(word(0), stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
         assert_eq!(word(1), SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let array = |i: usize| -> &'static [u8] {
+        let array_range = |i: usize| -> (usize, usize) {
             let off = u32::from_le_bytes(data[16 + 8 * i..16 + 8 * i + 4].try_into().unwrap()) as usize;
             let len = u32::from_le_bytes(data[16 + 8 * i + 4..16 + 8 * i + 8].try_into().unwrap()) as usize;
+            let _ = &data[off..off + len];
+            (off, len)
+        };
+        let (recs_off, recs_len) = array_range(0);
+        let recs: &[SetRec] = bytemuck::cast_slice(&data[recs_off..recs_off + recs_len]);
+        let ranges = std::array::from_fn(|i| array_range(i + 1));
+        let slice = |i: usize| -> &[u8] {
+            let (off, len) = ranges[i];
             &data[off..off + len]
         };
-        let recs: &[SetRec] = bytemuck::cast_slice(array(0));
-        let thms: &[ThmRec] = bytemuck::cast_slice(array(1));
-        let keys: &[KeyRec] = bytemuck::cast_slice(array(2));
-        let nodes: &[FlatNode] = bytemuck::cast_slice(array(3));
-        let vals = bytemuck::cast_slice(array(4));
-        let kids = bytemuck::cast_slice(array(5));
-        let table = bytemuck::cast_slice(array(6));
-        let unfold: &[UnfoldRec] = bytemuck::cast_slice(array(7));
-        let unfold_thms: &[UnfoldThms] = bytemuck::cast_slice(array(8));
-        let unfold_names: &[Name] = bytemuck::cast_slice(array(9));
-        let chains: &[ChainRec] = bytemuck::cast_slice(array(10));
-        let chain_members: &[u32] = bytemuck::cast_slice(array(11));
-        let origins: &[OriginRec] = bytemuck::cast_slice(array(12));
-        let events: &[EventsRec] = bytemuck::cast_slice(array(13));
-        let dir_events: &[DirEvent] = bytemuck::cast_slice(array(14));
-        let range = |r: [u32; 2]| r[0] as usize..(r[0] + r[1]) as usize;
-        let trie = |r: [u32; 2]| FlatTrie { nodes: &nodes[range(r)], vals, kids, table };
-        let sets = recs.iter().map(|r| (Name(r.name), FlatSet {
-            thms: &thms[range(r.thms)],
-            keys,
-            pre: trie(r.pre),
-            post: trie(r.post),
-            unfold: &unfold[range(r.unfold)],
-            unfold_thms: &unfold_thms[range(r.unfold_thms)],
-            unfold_names,
-            chains: &chains[range(r.chains)],
-            chain_members,
-            origins: &origins[range(r.origins)],
-            events: &events[range(r.events)],
-            dir_events,
-        })).collect();
-        SimpSets { sets, backing: Some(mmap), stamp }
+        let thms: &[ThmRec] = bytemuck::cast_slice(slice(0));
+        let _: &[KeyRec] = bytemuck::cast_slice(slice(1));
+        let nodes: &[FlatNode] = bytemuck::cast_slice(slice(2));
+        let _: &[u32] = bytemuck::cast_slice(slice(3));
+        let _: &[crate::meta::discr::Kid] = bytemuck::cast_slice(slice(4));
+        let _: &[u32] = bytemuck::cast_slice(slice(5));
+        let unfold: &[UnfoldRec] = bytemuck::cast_slice(slice(6));
+        let unfold_thms: &[UnfoldThms] = bytemuck::cast_slice(slice(7));
+        let _: &[Name] = bytemuck::cast_slice(slice(8));
+        let chains: &[ChainRec] = bytemuck::cast_slice(slice(9));
+        let _: &[u32] = bytemuck::cast_slice(slice(10));
+        let origins: &[OriginRec] = bytemuck::cast_slice(slice(11));
+        let events: &[EventsRec] = bytemuck::cast_slice(slice(12));
+        let _: &[DirEvent] = bytemuck::cast_slice(slice(13));
+        let check = |r: [u32; 2], len: usize| assert!((r[0] as usize) + (r[1] as usize) <= len);
+        let sets = recs.iter().map(|&r| {
+            check(r.thms, thms.len());
+            check(r.pre, nodes.len());
+            check(r.post, nodes.len());
+            check(r.unfold, unfold.len());
+            check(r.unfold_thms, unfold_thms.len());
+            check(r.chains, chains.len());
+            check(r.origins, origins.len());
+            check(r.events, events.len());
+            (Name(r.name), r)
+        }).collect();
+        SimpSets { sets, ranges, backing: Some(mmap), stamp }
     }
 }
 
@@ -1718,15 +1783,15 @@ pub struct Info {
     /// Lean's `defaultInstanceExtension`: each class's default instances with their priorities and modules, in load
     /// order; `Meta::default_instances` orders them as the current module's import adds them.
     pub default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
-    pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
+    pub classes: crate::shared::NameBitMap<ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
-    pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
-    pub matchers: crate::shared::LayeredMap<Name, MatcherInfo>,
+    pub projections: crate::shared::NameBitMap<ProjInfo>,
+    pub matchers: crate::shared::NameBitMap<MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::LayeredSet<Name>,
+    pub aux_recursors: crate::shared::NameBitSet,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
     pub no_confusion: crate::shared::LayeredSet<Name>,
@@ -2218,10 +2283,27 @@ impl Info {
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+        self.module_view_with_rank(names, modules, visible, None, true);
+    }
+
+    pub fn module_view_with_rank(
+        &mut self,
+        names: &Names,
+        modules: &crate::modules::Modules,
+        visible: &crate::modules::ModuleSet,
+        shared_rank: Option<&std::sync::Arc<[u32]>>,
+        build_instance_view: bool,
+    ) {
         self.view = Some(visible.identity());
-        self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
+        if build_instance_view {
+            let rank = match shared_rank {
+                Some(r) => r.clone(),
+                None => modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into(),
+            };
+            self.entry_rank = EntryRank { current: modules.current, rank };
+        }
         if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.instance_records {
-            self.module_view_in_lane(names, modules, visible);
+            self.module_view_in_lane(names, modules, visible, build_instance_view);
             return;
         }
         let mut views = std::mem::take(&mut self.views);
@@ -2286,19 +2368,14 @@ impl Info {
         let dep_prefix = base_prefix_key(hash.finish(), dependencies.len());
         self.extend_view(names, modules, visible, &mut views, layer, dep_prefix, &sources[split..]);
         self.views = views;
-        // `apply_view_source`'s instances: a visible module's, one on a private name only where its entries are
-        // seen at the private level.
-        let mut private = FxHashMap::default();
-        self.set_instance_view(names, |m, private_name| {
-            if m == ALWAYS { return true; }
-            if !visible.contains(m) { return false; }
-            !private_name || *private.entry(m).or_insert_with(|| modules.sees_entry(visible, m, || true))
-        });
+        if build_instance_view {
+            self.set_instance_view_from_sources(names, modules, visible);
+        }
     }
 
     /// Read-only `module_view` for a single-module forked lane: borrows inherited `self.views` without mutating or
     /// retiring cached layers, avoiding CoW across zygote view pages.
-    fn module_view_in_lane(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+    fn module_view_in_lane(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet, build_instance_view: bool) {
         use std::hash::{Hash, Hasher};
         let views = std::mem::take(&mut self.views);
         let sources = self.source_order.clone();
@@ -2360,12 +2437,56 @@ impl Info {
             self.apply_view_source(names, modules, visible, m, added, instances, shared_red);
         }
         self.views = views;
-        let mut private = FxHashMap::default();
-        self.set_instance_view(names, |m, private_name| {
-            if m == ALWAYS { return true; }
-            if !visible.contains(m) { return false; }
-            !private_name || *private.entry(m).or_insert_with(|| modules.sees_entry(visible, m, || true))
-        });
+        if build_instance_view {
+            self.set_instance_view_from_sources(names, modules, visible);
+        }
+    }
+
+    /// Fast `set_instance_view` using `self.views.sources`'s contiguous `IndexRuns` per module, setting
+    /// 64 instance visibility bits per word instead of scanning every `InstanceEntry` individually.
+    fn set_instance_view_from_sources(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+        let n = self.instances.len();
+        let (known, private) = &mut self.inst_private;
+        if *known < n {
+            let bits = std::rc::Rc::make_mut(private);
+            bits.resize(n.div_ceil(64), 0);
+            for (i, e) in self.instances.iter().enumerate().skip(*known) {
+                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
+            }
+            *known = n;
+        }
+        let private = &self.inst_private.1;
+        let mut bits = vec![0u64; n.div_ceil(64)];
+        let indexed = self.views.instances;
+        for (&m, (_, instances)) in &self.views.sources {
+            if instances.runs.is_empty() || (m != ALWAYS && !visible.contains(m)) {
+                continue;
+            }
+            let see_priv = m == ALWAYS || modules.sees_entry(visible, m, || true);
+            for &(start, len) in &instances.runs {
+                let s = start as usize;
+                let e = s + len as usize;
+                let mut cur = s;
+                while cur < e {
+                    let w = cur / 64;
+                    let lo = cur & 63;
+                    let w_end = ((w + 1) * 64).min(e);
+                    let cnt = w_end - cur;
+                    let mask = if cnt == 64 { u64::MAX } else { ((1u64 << cnt) - 1) << lo };
+                    bits[w] |= if see_priv { mask } else { mask & !private[w] };
+                    cur = w_end;
+                }
+            }
+        }
+        // Any trailing local candidates beyond `self.views.instances` (rare after `clear_local_instance_suffix`).
+        for (i, e) in self.instances.iter().enumerate().skip(indexed) {
+            if e.module != ALWAYS && !visible.contains(e.module) { continue; }
+            let private_name = private[i / 64] & (1 << (i % 64)) != 0;
+            if !private_name || e.module == ALWAYS || modules.sees_entry(visible, e.module, || true) {
+                bits[i / 64] |= 1 << (i % 64);
+            }
+        }
+        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
     /// branch points can update one view without retaining their intermediate persistent-map roots.

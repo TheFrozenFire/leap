@@ -14,9 +14,11 @@
 //! (`synthPending` while unifying): those read and filled the declaration's own cache, whose answers Lean reuses
 //! for later goals equal up to binder names, binder names included, which an answer replayed elsewhere would skip.
 //!
-//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
-//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
-//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
+//! The key assumes the instances, unification hints and reducibility statuses the answers were found under. A change
+//! to the instances or the hints clears every answer, as it drops stock's persistent tier (`Environment.synthCache`).
+//! A change to a constant's reducibility keeps the answers stored before that constant was added, which no search could
+//! have observed, as stock keeps an entry whose logged declaration changes are all about later declarations
+//! (`Environment.checkDeclChangeLog`); any other change to the reducibility statuses clears them.
 use super::Meta;
 use super::synth::Cached;
 use crate::expr::{BI, E, Expr};
@@ -57,7 +59,11 @@ impl LayeredSet {
 
 #[derive(Default)]
 pub struct XCache {
-    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
+    /// Answers by key, with the constants looked up by the declaration that found each and the number of constants the
+    /// environment had when it was stored.
+    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found, u32)>,
+    /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
+    pub(super) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
@@ -91,6 +97,13 @@ impl XCache {
     pub(super) fn has_scoped(&self, ns: &Name) -> bool {
         self.scoped.contains(ns)
     }
+    /// Keep only the answers stored while the environment had at most `index` constants: those found before the constant
+    /// at `index` was added, which no search they came from could have observed. A change to that constant's
+    /// reducibility leaves them valid, as stock's persistent tier keeps an entry whose logged declaration changes are
+    /// all about declarations added after it (`Environment.checkDeclChangeLog`).
+    pub(super) fn keep_older_than(&mut self, index: usize) {
+        self.map.retain(|_, (_, _, consts)| *consts as usize <= index);
+    }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
         self.map.clear();
@@ -107,6 +120,7 @@ struct XAnswer {
     expr: Vec<u32>,
     num_mvars: u32,
     lparams: Vec<Name>,
+    size: u32,
 }
 
 /// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
@@ -294,8 +308,9 @@ impl Meta {
                     self.ser_key(v, toks, vars, lvars, extra)?;
                 }
             } else {
+                let ty = self.mvar_ty(i);
                 let d = &self.mvars[i as usize];
-                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
+                let (kind, depth) = (d.kind, d.depth);
                 let ty = self.instantiate_mvars(ty);
                 toks.push(kind as u32);
                 toks.push(self.depth.saturating_sub(depth));
@@ -310,10 +325,14 @@ impl Meta {
     }
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
+        self.xcache_get_sized(k).map(|o| o.map(|(c, _)| c))
+    }
+
+    pub(crate) fn xcache_get_sized(&mut self, k: &XKey) -> Option<Option<(Cached, u32)>> {
         if k.generation != self.xcache.shape_generation {
             return None;
         }
-        let (a, found) = self.xcache.map.get(&k.toks)?;
+        let (a, found, _) = self.xcache.map.get(&k.toks)?;
         if !self.shared_readable(found) {
             self.xcache.refused += 1;
             return None;
@@ -323,11 +342,15 @@ impl Meta {
         Some(a.map(|a| {
             let mut p = 0;
             let expr = self.deser(&a.expr, &mut p, &k.vars, &k.lvars);
-            Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }
+            (Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }, a.size)
         }))
     }
 
     pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
+        self.xcache_put_sized(k, v, 1);
+    }
+
+    pub(crate) fn xcache_put_sized(&mut self, k: XKey, v: &Option<Cached>, size: u32) {
         // A key made before the answers were cleared names forgotten shapes, which later ones may have taken.
         if k.generation != self.xcache.shape_generation {
             return;
@@ -344,15 +367,21 @@ impl Meta {
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
                 // An answer mentioning variables the key does not determine is not reused.
-                if self.ser(c.expr, &mut toks, &mut vars, &mut lvars).is_none() || vars.len() > n || lvars.len() > ln {
+                if self.ser(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS).is_none() || vars.len() > n || lvars.len() > ln {
                     return;
                 }
-                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone() })
+                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone(), size })
             }
         };
         self.xcache.stores += 1;
         let found = self.found.clone();
-        self.xcache.map.insert(k.toks, (a, found));
+        let consts = self.env.len() as u32;
+        self.xcache.map.insert(k.toks, (a, found, consts));
+    }
+
+    #[inline]
+    pub(crate) fn xcache_len(&self) -> usize {
+        self.xcache.map.len()
     }
 
     /// `e` in a key: its shape, then the numbers in `vars` and `lvars` of its variables and universe metavariables
@@ -513,11 +542,11 @@ impl Meta {
     /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms made before the
     /// declarations by their ids; `None` for universe metavariables, and strings and large literals of the
     /// declaration.
-    pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+    pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>, max: usize) -> Option<()> {
         // A key written as a tree can be exponentially larger than its term (shared subterms, such as the let values
-        // of a well-founded definition's unfolding, are written each time): past this size the problem is not
+        // of a well-founded definition's unfolding, are written each time): past `max` tokens the problem is not
         // shared.
-        if out.len() > MAX_KEY_TOKENS {
+        if out.len() > max {
             return None;
         }
         let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
@@ -558,24 +587,24 @@ impl Meta {
             }
             E::App(f, a) => {
                 out.push(5);
-                self.ser(f, out, vars, lvars)?;
-                self.ser(a, out, vars, lvars)?;
+                self.ser(f, out, vars, lvars, max)?;
+                self.ser(a, out, vars, lvars, max)?;
             }
             E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
                 out.extend([if matches!(self.st.get(e), E::Lam(..)) { 6 } else { 7 }, x.0, bi_code(bi)]);
-                self.ser(t, out, vars, lvars)?;
-                self.ser(b, out, vars, lvars)?;
+                self.ser(t, out, vars, lvars, max)?;
+                self.ser(b, out, vars, lvars, max)?;
             }
             E::Let(x, t, v, b, nd) => {
                 out.extend([8, x.0, nd as u32]);
-                self.ser(t, out, vars, lvars)?;
-                self.ser(v, out, vars, lvars)?;
-                self.ser(b, out, vars, lvars)?;
+                self.ser(t, out, vars, lvars, max)?;
+                self.ser(v, out, vars, lvars, max)?;
+                self.ser(b, out, vars, lvars, max)?;
             }
             E::Nat(k) => out.extend([9, k as u32, (k >> 32) as u32]),
             E::Proj(s, i, x) => {
                 out.extend([12, s.0, i.small()?]);
-                self.ser(x, out, vars, lvars)?;
+                self.ser(x, out, vars, lvars, max)?;
             }
             E::BigNat(_) | E::Str(_) | E::MData(..) => return None,
         }
@@ -883,7 +912,7 @@ mod tests {
                 let mut keys = Vec::new();
                 for &e in &terms {
                     let (mut t, mut vs, mut ls) = (vec![7], vars0.to_vec(), lvars0.to_vec());
-                    m.ser(e, &mut t, &mut vs, &mut ls).unwrap();
+                    m.ser(e, &mut t, &mut vs, &mut ls, MAX_KEY_TOKENS).unwrap();
                     let (mut k, mut kvs, mut kls, mut extra) = (vec![7], vars0.to_vec(), lvars0.to_vec(), 0);
                     m.ser_key(e, &mut k, &mut kvs, &mut kls, &mut extra).unwrap();
                     assert_eq!((&vs, &ls), (&kvs, &kls));
@@ -903,5 +932,22 @@ mod tests {
         check(&mut m);
         m.lassign[ui as usize] = None;
         check(&mut m);
+    }
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::XCache;
+
+    #[test]
+    fn a_reducibility_change_keeps_the_answers_found_before_its_constant_existed() {
+        let mut c = XCache::default();
+        for (key, consts) in [(1u32, 5u32), (2, 7), (3, 10)] {
+            c.map.insert(vec![key], (None, Default::default(), consts));
+        }
+        c.keep_older_than(7);
+        let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
+        kept.sort();
+        assert_eq!(kept, [1, 2]);
     }
 }

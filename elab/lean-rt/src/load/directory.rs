@@ -1,12 +1,13 @@
 //! The linked function directory of an immutable import closure. Names and declarations are
 //! image-relative addresses. Only a name collision, a function call or a registered override
 //! needs the underlying Lean objects on a warm load.
+#![allow(unsafe_code)]
 use crate::images::Images;
 use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
 use crate::obj::*;
 use crate::region::{Error, Region};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::hash::BuildHasher;
 use std::io::{self, Write};
@@ -47,7 +48,7 @@ impl FunctionIndex {
     }
 
     #[inline]
-    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'static, crate::views::Name>) -> bool) -> Option<u32> {
+    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(Ref<'_, crate::views::Name>) -> bool) -> Option<u32> {
         if self.slots.is_empty() { return None; }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -57,7 +58,7 @@ impl FunctionIndex {
             if word == 0 { return None; }
             if word & !self.id_mask == fingerprint {
                 let id = (word & self.id_mask) - 1;
-                if matches(fns[id as usize].name) { return Some(id); }
+                if matches(fns.imported_name(id as usize)) { return Some(id); }
             }
             i = (i + 1) & mask;
         }
@@ -93,13 +94,12 @@ impl Regions {
         (offset < r.size).then_some(Location { region: region.try_into().ok()?, offset: offset as u64 })
     }
 
-    fn resolve(&self, loc: &Location) -> Option<O> {
-        if loc.region == u32::MAX { return (loc.offset == 1).then_some(bx(0)); }
+    fn resolve(&self, loc: &Location) -> Option<Ref<'static>> {
+        if loc.region == u32::MAX { return (loc.offset == 1).then_some(Ref::scalar(0)); }
         let r = self.ordered.get(loc.region as usize)?;
         let offset = usize::try_from(loc.offset).ok()?;
         // A declaration or a name follows the image header and has at least one object field.
-        if offset < 96 || offset % 8 != 0 || offset.checked_add(16)? > r.size { return None; }
-        Some((r.begin + offset) as O)
+        r.object_at(offset, 16)
     }
 }
 
@@ -188,29 +188,71 @@ impl Cache {
             return Ok(None);
         }
         let fps: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
-        let mut candidates = Vec::new();
-        for root in &im.startup_search_dirs {
-            let direct = root.join("ir-functions.bin");
-            if direct.is_file() { candidates.push(direct); }
-            let Ok(entries) = std::fs::read_dir(root) else { continue };
-            for entry in entries.flatten() {
-                let p = entry.path().join("ir-functions.bin");
-                if p.is_file() { candidates.push(p); }
-            }
-        }
         let mut best: Option<(usize, PathBuf, Directory)> = None;
-        for cand in candidates {
-            let Ok(data) = std::fs::read(&cand) else { continue };
-            let Some((header, payload)) = data.split_at_checked(64) else { continue };
-            if &header[32..] != blake3::hash(payload).as_bytes() { continue; }
-            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { continue };
+        let try_candidate = |cand: PathBuf, expected_key: Option<blake3::Hash>, best: &mut Option<(usize, PathBuf, Directory)>| {
+            let Ok(data) = std::fs::read(&cand) else { return false };
+            let Some((header, payload)) = data.split_at_checked(64) else { return false };
+            if let Some(k) = expected_key && &header[..32] != k.as_bytes() { return false; }
+            if &header[32..] != blake3::hash(payload).as_bytes() { return false; }
+            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return false };
             let p = dir.modules.len();
             if p == 0 || p > fps.len() || dir.registrations_hash != self.registrations_hash || dir.modules.as_slice() != &fps[..p] {
-                continue;
+                return false;
             }
             if best.as_ref().is_none_or(|(bp, _, _)| p > *bp) {
-                best = Some((p, cand, dir));
-                if p == fps.len() { break; }
+                *best = Some((p, cand, dir));
+                return true;
+            }
+            false
+        };
+        if !im.startup_prefix_keys.is_empty() {
+            // Check direct `<toolchain>/startup/ir-functions.bin` files first, then look up only the exact
+            // hex directory names corresponding to prefixes `modules[..p]` (longest first) instead of reading
+            // every unrelated entry in `~/.cache/leap/startup`.
+            let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(im.startup_search_dirs.len());
+            for root in &im.startup_search_dirs {
+                let direct = root.join("ir-functions.bin");
+                if direct.is_file() {
+                    try_candidate(direct, None, &mut best);
+                }
+                let mut names = FxHashSet::default();
+                if let Ok(entries) = std::fs::read_dir(root) {
+                    for entry in entries.flatten() {
+                        if let Ok(name) = entry.file_name().into_string() {
+                            names.insert(name);
+                        }
+                    }
+                }
+                root_dirs.push((root, names));
+            }
+            for p in (1..=im.startup_prefix_keys.len().min(fps.len())).rev() {
+                if best.as_ref().is_some_and(|(bp, _, _)| *bp >= p) {
+                    break;
+                }
+                let pkey = im.startup_prefix_keys[p - 1];
+                let dir_name = crate::native::hex(&pkey.as_bytes()[..16]);
+                for (root, names) in &root_dirs {
+                    if !names.contains(&dir_name) { continue; }
+                    let cand = root.join(&dir_name).join("ir-functions.bin");
+                    if cand.is_file() && try_candidate(cand, Some(pkey), &mut best) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for root in &im.startup_search_dirs {
+                let direct = root.join("ir-functions.bin");
+                if direct.is_file() {
+                    try_candidate(direct, None, &mut best);
+                }
+                let Ok(entries) = std::fs::read_dir(root) else { continue };
+                for entry in entries.flatten() {
+                    let cand = entry.path().join("ir-functions.bin");
+                    if cand.is_file() {
+                        try_candidate(cand, None, &mut best);
+                        if best.as_ref().is_some_and(|(bp, _, _)| *bp == fps.len()) { break; }
+                    }
+                }
             }
         }
         let Some((_, cand_path, dir)) = best else { return Ok(None) };
@@ -232,14 +274,18 @@ impl Cache {
             || dir.rows.iter().any(|r| r.signature as usize >= signatures.len())
         { return Ok(None); }
         // Keep the linked directory private until all its rows have been validated.
+        let sig_table = crate::ir::register_packed_signatures(signatures);
         let mut functions = Vec::with_capacity(n);
         let mut name_hashes = Vec::with_capacity(n);
         let mut row_sig_offsets = Vec::with_capacity(n);
         for Row { name, declaration, binding, signature, name_hash } in dir.rows {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
-            if is_scalar(source) { return Ok(None); }
-            // SAFETY: a mapped image's name, which outlives the interpreter.
-            let name: Ref<'static, crate::views::Name> = unsafe { Ref::from_raw(name).cast() };
+            if source.is_scalar() { return Ok(None); }
+            // SAFETY: validated locations of a mapped image's `Name` and `IrDecl`, without faulting their pages.
+            let (name, source): (Ref<'static, crate::views::Name>, Ref<'static, crate::views::IrDecl>) = (
+                name.downcast().expect("IR decl name"),
+                source.downcast().expect("IR decl"),
+            );
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
@@ -249,8 +295,7 @@ impl Cache {
                 Binding::Alias(_) | Binding::Expand(_) => return Ok(None),
             };
             // These immutable mappings outlive the interpreter.
-            let packed = signatures[signature as usize..].as_ptr();
-            functions.push(Fun::new(name, Some(unsafe { Head::from_image_packed(source, packed) }), kind, host));
+            functions.push(Fun::new(name, Some(Head::from_image_packed(source, sig_table, signature)), kind, host));
             name_hashes.push(name_hash);
             row_sig_offsets.push(signature);
         }
@@ -300,7 +345,7 @@ impl Cache {
                 head.pack_uncached(&mut packed);
                 (sig, FxBuildHasher.hash_one(crate::name::hash(f.name)))
             };
-            let (Some(name), Some(declaration)) = (regions.locate(f.name.addr()), regions.locate(head.source() as usize)) else {
+            let (Some(name), Some(declaration)) = (regions.locate(f.name.addr()), regions.locate(head.source_addr())) else {
                 return Err(Error::Format("imported IR function outside its compacted images".into()));
             };
             all_hashes.push(name_hash);
@@ -372,8 +417,10 @@ fn map_signatures(path: &std::path::Path, len: u64) -> Result<Option<&'static [u
     if file.metadata()?.len() != len || len == 0 { return Ok(None); }
     let size = usize::try_from(len).map_err(|_| Error::Format("signatures file too large".into()))?;
     // SAFETY: the file is named by its content and replaced only by rename; the mapping lives for the process.
-    let at = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
-    if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
-    if unsafe { libc::madvise(at, size, libc::MADV_RANDOM) } != 0 { return Err(io::Error::last_os_error().into()); }
-    Ok(Some(unsafe { std::slice::from_raw_parts(at as *const u8, size) }))
+    unsafe {
+        let at = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0);
+        if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
+        if libc::madvise(at, size, libc::MADV_RANDOM) != 0 { return Err(io::Error::last_os_error().into()); }
+        Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
+    }
 }

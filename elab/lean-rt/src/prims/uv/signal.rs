@@ -1,7 +1,7 @@
 //! `Std.Internal.UV.Signal`: Lean's `runtime/uv/signal.cpp`. A signal handler resolves the promise `next` gives with
 //! the signal's number, once or on every delivery when repeating.
-#![deny(unsafe_code)]
-use super::ffi::uv_handle_t;
+#![forbid(unsafe_code)]
+use leap_sys::uv::uv_handle_t;
 use super::{Handle, UvHandle, UvState, handle_ref, in_callback, new_handle, ok_value, uv_fail};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;

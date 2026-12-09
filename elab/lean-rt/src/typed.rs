@@ -80,7 +80,7 @@ impl<T> Param for Ref<'_, T> {
     const PASS: Pass = Pass::Borrowed;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Ref::from_raw(x as O).cast() }
+        unsafe { Ref::from_word(x).cast() }
     }
 }
 
@@ -88,42 +88,91 @@ impl<T> Param for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Obj::from_raw(x as O).cast() }
+        unsafe { Obj::from_word(x).cast() }
     }
 }
 
-/// Argument `i` of a raw primitive's argument words `args`, borrowed while they are. The caller asserts that it is an
-/// object the call lends: a borrowed parameter, or an owned one the interpreter releases after the call.
-#[inline(always)]
-pub unsafe fn arg(args: &[u64], i: usize) -> Ref<'_> {
-    unsafe { Ref::from_raw(args[i] as O) }
+/// A parameter type of a plain primitive (`prim!` without a signature): decoding an argument checks that it is one, so
+/// that no primitive reads an argument as what it is not, whatever the argument's Lean type. An erased object, a scalar,
+/// or a runtime container whose kind the decoding checks and whose contents are erased or scalars; a typed view comes
+/// from a generated signature.
+pub trait Plain: Param {
+    /// The argument word `w`, as the IR passes it: a trap when it is not one.
+    fn decode(w: u64) -> crate::interp::R<Self>;
 }
 
-/// Argument `i` of a raw primitive's argument words `args`, taken over. The caller asserts that it is an object the call
-/// passes owned and that it takes it once.
+/// The object word `w` a call lends, as a `T` when `is` holds of it, else a trap naming `what`.
 #[inline(always)]
-pub unsafe fn take(args: &[u64], i: usize) -> Obj {
-    unsafe { Obj::from_raw(args[i] as O) }
+pub(crate) fn lent_as<'a, T>(w: u64, is: impl FnOnce(Ref<'a>) -> bool, what: &'static str) -> crate::interp::R<Ref<'a, T>> {
+    // SAFETY: the word of an object the call lends for its duration, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Ref<'a, T> as Param>::take(w) };
+    if is(o.erase()) { Ok(o) } else { not_a(what) }
+}
+
+/// The trap of a plain primitive's argument that is not `what`.
+#[cold]
+#[inline(never)]
+fn not_a<T>(what: &'static str) -> crate::interp::R<T> {
+    crate::interp::trap(format!("a primitive's argument is not {what}"))
+}
+
+/// The object word `w` a call gives, as a `T` when `is` holds of it, else a trap naming `what` (releasing it).
+#[inline(always)]
+pub(crate) fn given_as<T>(w: u64, is: impl FnOnce(Ref<'_>) -> bool, what: &'static str) -> crate::interp::R<Obj<T>> {
+    // SAFETY: the word of an object the call gives, used as a `T` only once `is` checked it is one.
+    let o = unsafe { <Obj<T> as Param>::take(w) };
+    if is(o.borrow().erase()) { Ok(o) } else { not_a(what) }
+}
+
+impl<'a> Plain for Ref<'a> {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { lent_as(w, |_| true, "an object") }
+}
+
+impl Plain for Obj {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> { given_as(w, |_| true, "an object") }
+}
+
+/// A scalar (non-object) primitive parameter type, safely decoded from any raw `u64` word.
+pub trait ScalarParam: Sized {
+    const SCALAR_PASS: Pass;
+    fn from_word(x: u64) -> Self;
+}
+
+impl<S: ScalarParam> Param for S {
+    const PASS: Pass = S::SCALAR_PASS;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        S::from_word(x)
+    }
+}
+
+impl<S: ScalarParam> Plain for S {
+    #[inline(always)]
+    fn decode(w: u64) -> crate::interp::R<Self> {
+        Ok(S::from_word(w))
+    }
 }
 
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
 #[derive(Clone, Copy)]
 pub struct Erased;
 
-impl Param for Erased {
-    const PASS: Pass = Pass::Scalar(Ty::Erased);
+impl ScalarParam for Erased {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Erased);
     #[inline(always)]
-    unsafe fn take(_: u64) -> Self {
+    fn from_word(_: u64) -> Self {
         Erased
     }
 }
 
 macro_rules! scalar {
     ($($t:ty: $ir:ident),*) => {$(
-        impl Param for $t {
-            const PASS: Pass = Pass::Scalar(Ty::$ir);
+        impl ScalarParam for $t {
+            const SCALAR_PASS: Pass = Pass::Scalar(Ty::$ir);
             #[inline(always)]
-            unsafe fn take(x: u64) -> Self {
+            fn from_word(x: u64) -> Self {
                 x as $t
             }
         }
@@ -138,10 +187,10 @@ macro_rules! scalar {
 }
 scalar!(u8: U8, u16: U16, u32: U32, u64: U64, usize: USize);
 
-impl Param for f64 {
-    const PASS: Pass = Pass::Scalar(Ty::Float);
+impl ScalarParam for f64 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f64::from_bits(x)
     }
 }
@@ -194,12 +243,12 @@ impl<T> Give for Obj<T> {
 }
 
 /// A borrowed result (the runtime's `_borrowed` accessors): a value its caller borrows from an argument it lends.
-pub struct Lent(O);
+pub struct Lent(usize);
 
 impl Lent {
     #[inline(always)]
     pub fn of<T>(r: Ref<'_, T>) -> Lent {
-        Lent(r.raw())
+        Lent(r.addr())
     }
 }
 
@@ -220,10 +269,10 @@ impl Give for f64 {
 }
 
 /// `Float32`: its bits in the low 32 bits of the slot.
-impl Param for f32 {
-    const PASS: Pass = Pass::Scalar(Ty::Float32);
+impl ScalarParam for f32 {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::Float32);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         f32::from_bits(x as u32)
     }
 }
@@ -246,10 +295,10 @@ impl Give for bool {
 }
 
 /// `Bool` (`UInt8` in the IR).
-impl Param for bool {
-    const PASS: Pass = Pass::Scalar(Ty::U8);
+impl ScalarParam for bool {
+    const SCALAR_PASS: Pass = Pass::Scalar(Ty::U8);
     #[inline(always)]
-    unsafe fn take(x: u64) -> Self {
+    fn from_word(x: u64) -> Self {
         x as u8 != 0
     }
 }
@@ -263,7 +312,7 @@ pub trait Arg: Param {
 impl<T> Arg for Ref<'_, T> {
     #[inline(always)]
     fn word(self) -> u64 {
-        self.raw() as u64
+        self.addr() as u64
     }
 }
 
@@ -452,27 +501,21 @@ impl<S> IrFn<S> {
     }
 }
 
+/// Body of a signature primitive (`prim!`'s signature form), keeping `PrimArgs` sealed inside `typed`.
+pub trait SigImpl<H: Host, S: Signature> {
+    fn call(rt: &mut crate::interp::Rt<H>, params: S::Params<'_>) -> crate::interp::R<u64>;
+}
+
 /// A primitive replacing the function of signature `S` (`prim!`'s signature form), which [`Rt::over_sig`] registers
 /// for that function: it reads the arguments at `S`'s parameter types.
 pub struct SigFn<H: Host, S>(Prim<H>, std::marker::PhantomData<fn() -> S>);
 
 impl<H: Host, S: Signature> SigFn<H, S> {
-    /// The primitive running `f` on its arguments read at `S`'s parameter types. `f` holds no data (a closure that
-    /// captures nothing), so the primitive makes its own copy of it.
+    /// The primitive running `F::call` on its arguments read at `S`'s parameter types.
     #[inline(always)]
-    pub fn new<F>(_f: F) -> Self
-    where
-        F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
-    {
-        const { assert!(std::mem::size_of::<F>() == 0, "a signature primitive captures nothing") };
-        fn run<H: Host, S: Signature, F>(rt: &mut crate::interp::Rt<H>, args: &[u64]) -> crate::interp::R<u64>
-        where
-            F: for<'a> Fn(&mut crate::interp::Rt<H>, S::Params<'a>) -> crate::interp::R<u64> + Copy + 'static,
-        {
-            // SAFETY: `F` is zero-sized (`new` checks) and `Copy`, and `new` was given a value of it: its one value
-            // takes no bytes, so this is a copy of that value.
-            let f: F = unsafe { std::mem::MaybeUninit::<F>::uninit().assume_init() };
-            f(rt, S::unpack(PrimArgs(args)))
+    pub fn of<F: SigImpl<H, S>>() -> Self {
+        fn run<H: Host, S: Signature, F: SigImpl<H, S>>(rt: &mut crate::interp::Rt<H>, args: &[u64]) -> crate::interp::R<u64> {
+            F::call(rt, S::unpack(PrimArgs(args)))
         }
         SigFn(run::<H, S, F>, std::marker::PhantomData)
     }
@@ -547,10 +590,16 @@ impl<H: Host> crate::interp::Rt<H> {
         self.fallback_given(words.as_ref()).map(result)
     }
 
+    /// [`Rt::fallback`] on `args` lent, the running function's arguments the caller keeps: a parameter its declaration
+    /// takes owned gets a reference of its own.
+    pub fn fallback_lent<A: Args, T: Param>(&mut self, args: A) -> crate::interp::R<T> {
+        let words = args.words();
+        self.fallback(words.as_ref()).map(result)
+    }
+
     /// The closure `f` applied to `args`, all given.
     pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
-        let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
-        self.apply(f.into_raw(), &args).map(|o| result(o as u64))
+        self.apply_objs(f, args).map(|o| result(o.into_raw() as u64))
     }
 
     /// The IR of the function of generated signature `S`, for [`Rt::call_ir_sig`]: a trap when the runtime has no such
@@ -593,20 +642,59 @@ impl<H: Host> crate::interp::Rt<H> {
     /// object or a scalar) or the result is a scalar. Its result, owned (a nullary function's value, which the runtime
     /// holds, with a reference of its own).
     pub fn call_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
+        self.values_call(f, values, false)
+    }
+
+    /// [`Rt::call_values`] of `f`'s IR, not the host's replacement of it.
+    pub fn call_ir_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values.into_iter(), true)
+    }
+
+    /// [`Rt::call_ir_values`] from a fixed-length iterator without a `Vec` allocation.
+    #[inline]
+    pub fn call_ir_values_iter(&mut self, f: u32, values: impl ExactSizeIterator<Item = Value>) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values, true)
+    }
+
+    /// Function `f` returning a scalar (`bool`, `u8`, `usize`, …), called with `values`.
+    pub fn call_values_scalar(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<u64> {
+        self.values_call_scalar(f, values, false)
+    }
+
+    /// [`Rt::call_values_scalar`] of `f`'s IR, not the host's replacement of it.
+    pub fn call_ir_values_scalar(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<u64> {
+        self.values_call_scalar(f, values, true)
+    }
+
+    /// Lean's `Expr.app f a` object (never a host's handle), taking over `f` and `a`.
+    #[inline(always)]
+    pub fn expr_app_obj(&mut self, f: Obj, a: Obj) -> crate::interp::R<Obj> {
+        self.expr_app_object(f, a)
+    }
+
+    fn value_matches(ty: crate::ir::Ty, v: &Value) -> bool {
+        match ty {
+            crate::ir::Ty::Erased | crate::ir::Ty::Void => {
+                matches!(v, Value::Scalar(_)) || matches!(v, Value::Obj(o) if o.borrow().is_scalar())
+            }
+            _ => ty.is_obj() == matches!(v, Value::Obj(_)),
+        }
+    }
+
+    fn values_call_scalar(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<u64> {
         let Some(head) = self.fns[f as usize].head.as_ref() else {
             return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
         };
         if head.params.len() != values.len() {
             return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
         }
-        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| p.ty.is_obj() == matches!(v, Value::Obj(_)));
-        if !head.ret.is_obj() || !kinds_match {
-            return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values passes", self.name_of(f)));
+        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| Self::value_matches(p.ty, v));
+        if head.ret.is_obj() || !kinds_match {
+            return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values_scalar passes", self.name_of(f)));
         }
-        let nullary = head.params.is_empty();
-        let borrowed: Vec<bool> = head.params.iter().map(|p| p.borrow).collect();
-        let mut words = Vec::with_capacity(values.len());
-        let mut lent = Vec::new();
+        let borrowed: smallvec::SmallVec<[bool; 8]> = head.params.iter().map(|p| p.borrow).collect();
+        let mut words: smallvec::SmallVec<[u64; 8]> = smallvec::SmallVec::with_capacity(values.len());
+        let mut lent: smallvec::SmallVec<[Obj; 8]> = smallvec::SmallVec::new();
         for (v, borrow) in values.into_iter().zip(borrowed) {
             match v {
                 Value::Scalar(w) => words.push(w),
@@ -617,12 +705,45 @@ impl<H: Host> crate::interp::Rt<H> {
                 Value::Obj(v) => words.push(v.word()),
             }
         }
-        let r = self.call(f, &words)?;
+        let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
         drop(lent);
-        let r = r as O;
-        if nullary { inc(r); }
-        // SAFETY: `f`'s result, an object (its declaration says), owned.
-        Ok(unsafe { Obj::from_raw(r) })
+        Ok(r)
+    }
+
+    fn values_call(&mut self, f: u32, values: Vec<Value>, ir: bool) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values.into_iter(), ir)
+    }
+
+    fn values_call_iter(&mut self, f: u32, values: impl ExactSizeIterator<Item = Value>, ir: bool) -> crate::interp::R<Obj> {
+        let values: smallvec::SmallVec<[Value; 8]> = values.collect();
+        let Some(head) = self.fns[f as usize].head.as_ref() else {
+            return crate::interp::trap(format!("{} has no declaration", self.name_of(f)));
+        };
+        if head.params.len() != values.len() {
+            return crate::interp::trap(format!("{} takes {} parameters, not {}", self.name_of(f), head.params.len(), values.len()));
+        }
+        let kinds_match = head.params.iter().zip(&values).all(|(p, v)| Self::value_matches(p.ty, v));
+        if !head.ret.is_obj() || !kinds_match {
+            return crate::interp::trap(format!("{} takes or gives a value of another kind than call_values passes", self.name_of(f)));
+        }
+        let nullary = head.params.is_empty();
+        let borrowed: smallvec::SmallVec<[bool; 8]> = head.params.iter().map(|p| p.borrow).collect();
+        let mut words: smallvec::SmallVec<[u64; 8]> = smallvec::SmallVec::with_capacity(values.len());
+        let mut lent: smallvec::SmallVec<[Obj; 8]> = smallvec::SmallVec::new();
+        for (v, borrow) in values.into_iter().zip(borrowed) {
+            match v {
+                Value::Scalar(w) => words.push(w),
+                Value::Obj(v) if borrow => {
+                    words.push(v.borrow().word());
+                    lent.push(v);
+                }
+                Value::Obj(v) => words.push(v.word()),
+            }
+        }
+        let r = if ir { self.call_ir(f, &words)? } else { self.call(f, &words)? };
+        drop(lent);
+        // SAFETY: `f`'s result, an object (its declaration says); nullary functions lend their cached constant.
+        Ok(unsafe { if nullary { Ref::from_word(r).to_owned() } else { Obj::from_word(r) } })
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
@@ -638,7 +759,8 @@ impl<H: Host> crate::interp::Rt<H> {
 /// { … } }` defines `name::<H>()`, which [`Rt::over_sig`] registers for `F`'s function, its parameters `x`, `y` at the
 /// signature's types and its result the signature's.
 ///
-/// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
+/// Declare a primitive with plain parameters ([`Plain`], each checked as it is decoded): `prim! { fn name(rt, x: Ref, y: Obj,
+/// n: usize) -> Obj { … } }` defines
 /// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
 ///
 /// A primitive of one host type takes its generic parameters in brackets and names the host type:
@@ -650,49 +772,60 @@ macro_rules! prim {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::SigFn<$host, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            $crate::typed::SigFn::<$host, $sig>::new(|__rt, __params| {
-                #[allow(unused_variables, unused_mut)]
-                let ($($p,)*) = __params;
-                let __r = {
-                    let $rt = &mut *__rt;
-                    #[allow(unused_mut)]
-                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
-                    typed()?
-                };
-                #[allow(unused_imports)]
-                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
-            })
+            struct __Fn;
+            impl<$($gen)*> $crate::typed::SigImpl<$host, $sig> for __Fn {
+                #[inline(always)]
+                fn call(__rt: &mut $crate::interp::Rt<$host>, __params: <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<u64> {
+                    #[allow(unused_variables, unused_mut)]
+                    let ($($p,)*) = __params;
+                    let __r = {
+                        #[allow(unused_variables)]
+                        let $rt = &mut *__rt;
+                        #[allow(unused_mut)]
+                        let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                        typed()?
+                    };
+                    #[allow(unused_imports)]
+                    use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                    (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+                }
+            }
+            $crate::typed::SigFn::<$host, $sig>::of::<__Fn>()
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
         $vis fn $name<H: $crate::interp::Host>() -> $crate::typed::SigFn<H, $sig> {
             let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
-            $crate::typed::SigFn::<H, $sig>::new(|__rt, __params| {
-                #[allow(unused_variables, unused_mut)]
-                let ($($p,)*) = __params;
-                let __r = {
-                    let $rt = &mut *__rt;
-                    #[allow(unused_mut)]
-                    let mut typed = move || -> $crate::interp::R<$ret> { $body };
-                    typed()?
-                };
-                #[allow(unused_imports)]
-                use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
-                (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
-            })
+            struct __Fn;
+            impl<H: $crate::interp::Host> $crate::typed::SigImpl<H, $sig> for __Fn {
+                #[inline(always)]
+                fn call(__rt: &mut $crate::interp::Rt<H>, __params: <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<u64> {
+                    #[allow(unused_variables, unused_mut)]
+                    let ($($p,)*) = __params;
+                    let __r = {
+                        #[allow(unused_variables)]
+                        let $rt = &mut *__rt;
+                        #[allow(unused_mut)]
+                        let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                        typed()?
+                    };
+                    #[allow(unused_imports)]
+                    use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
+                    (&$crate::typed::Returned(std::cell::Cell::new(Some(__r)))).returned(__rt).map($crate::typed::Give::give)
+                }
+            }
+            $crate::typed::SigFn::<H, $sig>::of::<__Fn>()
         }
     };
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::Typed<$host> {
             #[allow(unused_variables, unused_mut, unused_assignments)]
-            // The arguments arrive as words of the types the signature gives.
-            #[allow(unsafe_code)]
+            // The arguments arrive as words of the types the signature gives, each checked to be one.
             let raw: $crate::interp::Prim<$host> = |__rt: &mut $crate::interp::Rt<$host>, __args: &[u64]| -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
-                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                $(let $p: $t = <$t as $crate::typed::Plain>::decode(__args[{ __i += 1; __i - 1 }])?;)*
                 let __r = { let $rt = &mut *__rt; let mut typed = move || -> $crate::interp::R<$ret> { $body }; typed()? };
                 #[allow(unused_imports)]
                 use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
@@ -711,11 +844,10 @@ macro_rules! prim {
             #[allow(unused_variables)]
             #[inline(always)]
             fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H> $(, $p: $t)*) -> $crate::interp::R<$ret> $body
-            // The arguments arrive as words of the types the signature gives.
-            #[allow(unsafe_code)]
+            // The arguments arrive as words of the types the signature gives, each checked to be one.
             fn raw<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: &[u64]) -> $crate::interp::R<u64> {
                 let mut __i = 0usize;
-                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                $(let $p: $t = <$t as $crate::typed::Plain>::decode(__args[{ __i += 1; __i - 1 }])?;)*
                 let __r = typed(__rt $(, $p)*)?;
                 #[allow(unused_imports)]
                 use $crate::typed::{ReturnedEst as _, ReturnedOther as _};
@@ -744,9 +876,9 @@ mod tests {
     struct ReturnHost;
     impl Host for ReturnHost {
         fn can_hold_local_handles(&self) -> bool { false }
-        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
-        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
-        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
         fn est_return<T>(_: &mut Rt<Self>, r: Obj<crate::view::IoResult<T>>) -> R<Obj<crate::view::IoResult<T>>> {
             SEEN.with(|s| s.set(s.get() + 1));
             Ok(r)

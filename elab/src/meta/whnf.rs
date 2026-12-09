@@ -8,6 +8,7 @@ use crate::name::Name;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 pub enum Matcher {
     Reduced(Expr),
@@ -16,9 +17,15 @@ pub enum Matcher {
     Partial,
 }
 
+#[derive(Clone, Copy)]
+enum DirectVal {
+    Expr(Expr),
+    Alt(usize),
+}
+
 impl Meta {
-    fn whnf_cache_bits(&self) -> u32 {
-        self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31)
+    pub(super) fn whnf_cache_bits(&self) -> u32 {
+        self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31) | ((self.at_matcher as u32) << 30)
     }
 
     /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
@@ -74,7 +81,7 @@ impl Meta {
             Some(false) => return None,
             Some(true) => {}
             None => {
-                if !matches!(self.find(n)?.kind, Kind::Def { .. }) || !self.can_unfold_name(n) {
+                if self.const_kind_tag(n) != Some(Kind::DEFINITION) || !self.can_unfold_name(n) {
                     return None;
                 }
             }
@@ -99,20 +106,20 @@ impl Meta {
         if c.lparams.is_empty() {
             return Some(v);
         }
-        if let Some(&r) = self.caches.const_value.get(&(n, us)) {
+        if let Some(&r) = self.syntactic.const_value.get(&(n, us)) {
             return Some(r);
         }
         if let Some(r) = self.lasting_get(v, &c.lparams, us) {
-            self.caches.const_value.insert((n, us), r);
+            self.syntactic.const_value.insert((n, us), r);
             return Some(r);
         }
-        let ps = c.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
+        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
         if ps.len() != usv.len() {
             return None;
         }
         let r = self.st.instantiate_lparams(v, &ps, &usv);
-        self.caches.const_value.insert((n, us), r);
+        self.syntactic.const_value.insert((n, us), r);
         self.lasting_note(v, &ps, us, r);
         Some(r)
     }
@@ -123,20 +130,20 @@ impl Meta {
             return Some(t);
         }
         let key = (n, us);
-        if let Some(&r) = self.caches.const_type.get(&key) {
+        if let Some(&r) = self.syntactic.const_type.get(&key) {
             return Some(r);
         }
         if let Some(r) = self.lasting_get(t, &c.lparams, us) {
-            self.caches.const_type.insert(key, r);
+            self.syntactic.const_type.insert(key, r);
             return Some(r);
         }
-        let ps = c.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
+        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
         if ps.len() != usv.len() {
             return None;
         }
         let r = self.st.instantiate_lparams(t, &ps, &usv);
-        self.caches.const_type.insert(key, r);
+        self.syntactic.const_type.insert(key, r);
         self.lasting_note(t, &ps, us, r);
         Some(r)
     }
@@ -144,14 +151,15 @@ impl Meta {
     /// The value of `n` applied to `args`, beta-reduced; `app` is the application being unfolded (`n` is its head,
     /// or the head's `_sunfold`), which keys the cache since the result is syntactic.
     pub(crate) fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
-        if let Some(&r) = self.caches.delta.get(&(n, app)) {
+        if let Some(&r) = self.syntactic.delta.get(&(n, app)) {
             return Some(r);
         }
         let ci = self.find(n)?;
         let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
             // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
-            let (v, ps) = (self.env.value(&self.st, ci)?, ci.lparams.clone());
-            let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+            let v = self.env.value(&self.st, ci)?;
+            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
             if ps.len() != usv.len() {
                 return None;
             }
@@ -160,7 +168,7 @@ impl Meta {
             let v = self.instantiate_value(n, us)?;
             self.st.beta(v, args)
         };
-        self.caches.delta.insert((n, app), r);
+        self.syntactic.delta.insert((n, app), r);
         Some(r)
     }
 
@@ -169,7 +177,7 @@ impl Meta {
     /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
     /// (`trackZetaDelta`). A declaration of the same Lean free variable as a member is that member: a context that
     /// retyped or re-created a local (an alias) still names the let variable a `simp` argument put in the set.
-    fn unfolds_let(&mut self, x: u32) -> bool {
+    pub(super) fn unfolds_let(&mut self, x: u32) -> bool {
         let member = if self.zeta_delta_set.contains(&x) {
             Some(x)
         } else if self.st.fvar_alias.is_empty() {
@@ -190,7 +198,12 @@ impl Meta {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => Ok(e),
             E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
                 Some(v) if self.unfolds_let(x) => {
-                    self.whnf_let_mvar |= self.st.has_mvar(v);
+                    let has_m = self.st.has_mvar(v);
+                    self.whnf_let_mvar |= has_m;
+                    self.infer_dep_mvar |= has_m;
+                    if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
+                        self.infer_dep_alias = true;
+                    }
                     self.whnf_core(v)
                 }
                 _ => Ok(e),
@@ -201,7 +214,17 @@ impl Meta {
             },
             E::Let(_, _, v, b, nondep) => {
                 if !self.cfg.no_zeta && (!nondep || !self.cfg.no_zeta_have) {
-                    let r = self.st.instantiate1(b, v);
+                    let mut vals = smallvec::SmallVec::<[Expr; 8]>::new();
+                    vals.push(v);
+                    let mut cur = b;
+                    while let E::Let(_, _, v2, b2, nd2) = self.st.get(cur)
+                        && (!nd2 || !self.cfg.no_zeta_have)
+                    {
+                        let v2 = self.st.instantiate_rev(v2, &vals);
+                        vals.push(v2);
+                        cur = b2;
+                    }
+                    let r = self.st.instantiate_rev(cur, &vals);
                     self.whnf_core(r)
                 } else if !self.cfg.no_zeta_unused && !(self.st.ex.lbr(b) > 0) {
                     let r = self.consume_unused_let(b, false);
@@ -255,9 +278,9 @@ impl Meta {
         if let E::Const(c, _) = self.st.get(f)
             && !self.opts.diagnostics
             && !self.info.matchers.contains_key(&c)
-            && !self.find(c).is_some_and(|ci| match ci.kind {
-                Kind::Rec { .. } | Kind::Quot(_) => true,
-                Kind::Def { .. } => self.info.aux_recursors.contains(&c),
+            && !self.const_kind_tag(c).is_some_and(|tag| match tag {
+                Kind::RECURSOR | Kind::QUOT => true,
+                Kind::DEFINITION => self.info.aux_recursors.contains(&c),
                 _ => false,
             })
         {
@@ -325,7 +348,7 @@ impl Meta {
         }
     }
 
-    fn whnf_delayed(&mut self, f: Expr, args: &[Expr]) -> Option<Expr> {
+    pub(super) fn whnf_delayed(&mut self, f: Expr, args: &[Expr]) -> Option<Expr> {
         let E::MVar(m) = self.st.get(f) else { return None };
         let d = self.dassign.get(&m)?.clone();
         if d.fvars.len() > args.len() {
@@ -416,7 +439,7 @@ impl Meta {
         }
     }
 
-    fn reduce_rec<const BETA: bool>(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
+    pub(super) fn reduce_rec<const BETA: bool>(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
         let ci = crate::or_none!(self.find(rec));
         let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
         let nlp = ci.lparams.len();
@@ -433,7 +456,12 @@ impl Meta {
             self.whnf(major)?
         };
         if k {
-            major = self.to_ctor_when_k(rec, nparams, induct, major)?;
+            let own_ctor = self.st.head_const(major).is_some_and(|c| {
+                matches!(self.find(c).map(|ci| &ci.kind), Some(Kind::Ctor { induct: i, .. }) if Some(*i) == induct)
+            });
+            if !own_ctor {
+                major = self.to_ctor_when_k(rec, nparams, induct, major)?;
+            }
         }
         major = self.to_ctor_if_lit(major)?;
         major = self.cleanup_nat_offset(major)?;
@@ -448,13 +476,13 @@ impl Meta {
         let Kind::Rec { ref rules, .. } = ci.kind else { return Ok(None) };
         let rule = crate::or_none!(rules.iter().find(|r| r.ctor == ctor));
         let (rule_rhs, nfields) = (rule.rhs, rule.nfields);
-        let rhs = match self.caches.rec_rhs.get(&(rule_rhs, us)) {
+        let rhs = match self.syntactic.rec_rhs.get(&(rule_rhs, us)) {
             Some(&r) => r,
             None => {
-                let ps = ci.lparams.clone();
-                let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
                 let r = self.st.instantiate_lparams(rule_rhs, &ps, &usv);
-                self.caches.rec_rhs.insert((rule_rhs, us), r);
+                self.syntactic.rec_rhs.insert((rule_rhs, us), r);
                 r
             }
         };
@@ -475,7 +503,7 @@ impl Meta {
     /// Lean's `RecursorVal.getMajorInduct`. Nested recursors can eliminate a type
     /// outside the mutual block named by the recursor.
     fn rec_major_induct(&mut self, ty: Expr, major_idx: usize) -> Option<Name> {
-        if let Some(&name) = self.caches.rec_major.get(&(ty, major_idx)) {
+        if let Some(&name) = self.syntactic.rec_major.get(&(ty, major_idx)) {
             return Some(name);
         }
         let mut t = ty;
@@ -485,7 +513,7 @@ impl Meta {
         }
         let E::Pi(_, _, domain, _) = self.st.get(t) else { return None };
         let name = self.st.head_const(domain)?;
-        self.caches.rec_major.insert((ty, major_idx), name);
+        self.syntactic.rec_major.insert((ty, major_idx), name);
         Some(name)
     }
 
@@ -672,7 +700,7 @@ impl Meta {
         }
     }
 
-    fn reduce_quot(&mut self, kind: u8, args: &[Expr]) -> R<Option<Expr>> {
+    pub(super) fn reduce_quot(&mut self, kind: u8, args: &[Expr]) -> R<Option<Expr>> {
         let (major_pos, arg_pos) = match kind {
             2 => (5, 3),
             3 => (4, 3),
@@ -761,7 +789,12 @@ impl Meta {
                 Err(stuck) => Matcher::Stuck(Some(stuck)),
             });
         }
-        Ok(match self.matcher_alt_of(c, us, &args, prefix, nalts)? {
+        let direct = self.try_reduce_matcher_direct(c, us, &args, prefix, nalts)?;
+        let res = match direct {
+            Some(r) => r,
+            None => self.matcher_alt_of(head, c, us, &args, prefix, nalts)?,
+        };
+        Ok(match res {
             Ok((j, rargs, local)) => {
                 if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
                 self.matcher_alt(&args, prefix, nalts, j, &rargs)
@@ -774,6 +807,360 @@ impl Meta {
             }
         })
     }
+    fn rec_dispatch_info(&mut self, rn: Name) -> Option<super::inst::RecDispatch> {
+        if let Some(r) = self.syntactic.rec_dispatch.get(&rn) {
+            return r.clone();
+        }
+        let r = self.compute_rec_dispatch_info(rn);
+        self.syntactic.rec_dispatch.insert(rn, r.clone());
+        r
+    }
+
+    fn compute_rec_dispatch_info(&mut self, rn: Name) -> Option<super::inst::RecDispatch> {
+        let (rty, rkind, rval) = {
+            let rci = self.find(rn)?;
+            let rk = match &rci.kind {
+                Kind::Rec { k, nparams, nmotives: 1, nminors, nindices, rules, .. } => {
+                    // Direct matcher dispatch passes only the constructor fields to the minor premise; reject
+                    // recursive recursors whose rules also pass induction hypotheses.
+                    let plain_rules = rules.iter().enumerate().all(|(m, rule)| {
+                        let nf = rule.nfields as usize;
+                        let total_lams = *nparams as usize + 1 + *nminors as usize + nf;
+                        let mut e = rule.rhs;
+                        let mut lams = 0usize;
+                        while lams < total_lams {
+                            match self.st.get(e) {
+                                E::Lam(_, _, _, b) => { e = b; lams += 1; }
+                                E::MData(_, b) => e = b,
+                                _ => return false,
+                            }
+                        }
+                        let (rf, rargs) = self.st.app_args(e);
+                        let minor_bv = (*nminors as usize - 1 - m + nf) as u32;
+                        self.st.get(rf) == E::BVar(minor_bv)
+                            && rargs.len() == nf
+                            && rargs.iter().enumerate().all(|(fi, &a)| self.st.get(a) == E::BVar((nf - 1 - fi) as u32))
+                    });
+                    if plain_rules {
+                        let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
+                        Some((*k, *nparams as usize, *nminors as usize, *nindices as usize, ctors))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let rv = if matches!(rci.kind, Kind::Def { .. }) && self.info.aux_recursors.contains(&rn) {
+                self.env.value(&self.st, rci)
+            } else {
+                None
+            };
+            (rci.ty, rk, rv)
+        };
+        if let Some((k, nparams, nminors, nindices, rules)) = rkind {
+            let major_pos = nparams + 1 + nminors + nindices;
+            let induct = self.rec_major_induct(rty, major_pos)?;
+            let structure_like = self.is_structure_like(induct).is_some();
+            let ctors = rules.into_iter().enumerate().map(|(m, (cn, nf))| (cn, nf, nparams + 1 + m)).collect();
+            return Some(super::inst::RecDispatch { major_pos, arity: major_pos + 1, nparams, structure_like, k, rec_name: rn, induct, ctors });
+        }
+        let mut rbody = rval?;
+        let mut r_lams = 0usize;
+        loop {
+            match self.st.get(rbody) {
+                E::Lam(_, _, _, b) => {
+                    rbody = b;
+                    r_lams += 1;
+                }
+                E::MData(_, b) => rbody = b,
+                _ => break,
+            }
+        }
+        let (rf, rargs) = self.st.app_args(rbody);
+        let E::Const(r2, _) = self.st.get(rf) else { return None };
+        let (r2ty, k, nparams, nminors, nindices, rules) = {
+            let r2ci = self.find(r2)?;
+            let Kind::Rec { k, nparams, nmotives: 1, nminors, nindices, rules, .. } = &r2ci.kind else {
+                return None;
+            };
+            let ctors: smallvec::SmallVec<[(Name, usize); 8]> = rules.iter().map(|r| (r.ctor, r.nfields as usize)).collect();
+            (r2ci.ty, *k, *nparams as usize, *nminors as usize, *nindices as usize, ctors)
+        };
+        let rec_major = nparams + 1 + nminors + nindices;
+        if rargs.len() != rec_major + 1 {
+            return None;
+        }
+        let induct = self.rec_major_induct(r2ty, rec_major)?;
+        let structure_like = self.is_structure_like(induct).is_some();
+        let E::BVar(rbv) = self.st.get(rargs[rec_major]) else { return None };
+        let rbv = rbv as usize;
+        if rbv >= r_lams { return None; }
+        let major_pos = r_lams - 1 - rbv;
+        let mut ctors = smallvec::SmallVec::with_capacity(rules.len());
+        for (m, (cn, nf)) in rules.into_iter().enumerate() {
+            let mut minor_e = rargs[nparams + 1 + m];
+            let mut mlams = 0usize;
+            loop {
+                match self.st.get(minor_e) {
+                    E::Lam(_, _, _, b) => {
+                        minor_e = b;
+                        mlams += 1;
+                    }
+                    E::MData(_, b) => minor_e = b,
+                    _ => break,
+                }
+            }
+            if mlams == 0 {
+                let E::BVar(mbv) = self.st.get(minor_e) else { return None };
+                let mbv = mbv as usize;
+                if mbv >= r_lams { return None; }
+                ctors.push((cn, nf, r_lams - 1 - mbv));
+            } else {
+                let (mf, margs) = self.st.app_args(minor_e);
+                if margs.len() != nf || mlams < nf { return None; }
+                let E::BVar(mbv) = self.st.get(mf) else { return None };
+                let mbv = mbv as usize;
+                if mbv < mlams || mbv - mlams >= r_lams { return None; }
+                // Minor forwards the `nf` constructor fields in order (ignoring any IH binders).
+                for (fi, &fa) in margs.iter().enumerate() {
+                    if self.st.get(fa) != E::BVar((mlams - 1 - fi) as u32) {
+                        return None;
+                    }
+                }
+                ctors.push((cn, nf, r_lams - 1 - (mbv - mlams)));
+            }
+        }
+        Some(super::inst::RecDispatch { major_pos, arity: r_lams, nparams, structure_like, k, rec_name: r2, induct, ctors })
+    }
+
+    fn eval_direct_val(&mut self, raw: Expr, env: &[DirectVal], ps: &[Name], usv: &[Level]) -> Option<DirectVal> {
+        if let E::BVar(bv) = self.st.get(raw) {
+            let idx = env.len().checked_sub(1 + bv as usize)?;
+            return Some(env[idx]);
+        }
+        self.eval_direct(raw, env, ps, usv).map(DirectVal::Expr)
+    }
+
+    fn eval_direct(&mut self, raw: Expr, env: &[DirectVal], ps: &[Name], usv: &[Level]) -> Option<Expr> {
+        if let E::BVar(bv) = self.st.get(raw) {
+            let idx = env.len().checked_sub(1 + bv as usize)?;
+            return match env[idx] {
+                DirectVal::Expr(e) => Some(e),
+                DirectVal::Alt(_) => None,
+            };
+        }
+        let lbr = self.st.ex.lbr(raw) as usize;
+        if lbr == 0 {
+            return Some(if ps.is_empty() { raw } else { self.st.instantiate_lparams(raw, ps, usv) });
+        }
+        if lbr > env.len() {
+            return None;
+        }
+        let base = env.len() - lbr;
+        let mut subst: smallvec::SmallVec<[Expr; 32]> = smallvec::SmallVec::with_capacity(lbr);
+        for (offset, slot) in env[base..].iter().enumerate() {
+            match *slot {
+                DirectVal::Expr(e) => subst.push(e),
+                DirectVal::Alt(_) => {
+                    let bv = (lbr - 1 - offset) as u32;
+                    if self.st.has_loose_bvar(raw, bv) {
+                        return None;
+                    }
+                    subst.push(self.st.prop());
+                }
+            }
+        }
+        Some(self.st.instantiate_rev_lparams(raw, &subst, ps, usv))
+    }
+
+    /// Directly walk a matcher's nested `casesOn`/`rec` tree without substituting into unselected branches,
+    /// motives, or creating fresh alternative locals. Returns `Ok(None)` to fall back to `matcher_alt_of`.
+    fn try_reduce_matcher_direct(
+        &mut self,
+        c: Name,
+        us: crate::level::Levels,
+        args: &[Expr],
+        prefix: usize,
+        nalts: usize,
+    ) -> R<Option<Result<(usize, crate::term::Args, bool), Option<Expr>>>> {
+        if self.opts.diagnostics || self.cfg.no_beta {
+            return Ok(None);
+        }
+        let (raw_val, ps) = {
+            let Some(ci) = self.find(c) else { return Ok(None) };
+            if ci.lparams.len() != self.st.lv.list_get(us).len() {
+                return Ok(None);
+            }
+            let Some(v) = self.env.value(&self.st, ci) else { return Ok(None) };
+            (v, ci.lparams.clone())
+        };
+        let mut body = raw_val;
+        let mut n_lams = 0usize;
+        let max_lams = prefix + nalts;
+        while n_lams < max_lams {
+            match self.st.get(body) {
+                E::Lam(_, _, _, b) => {
+                    body = b;
+                    n_lams += 1;
+                }
+                E::MData(_, b) => body = b,
+                _ => break,
+            }
+        }
+        let usv: smallvec::SmallVec<[Level; 4]> = smallvec::SmallVec::from_slice(self.st.lv.list_get(us));
+        let mut env: smallvec::SmallVec<[DirectVal; 32]> = smallvec::SmallVec::with_capacity(max_lams + 16);
+        let mut extra_tail: smallvec::SmallVec<[DirectVal; 16]> = smallvec::SmallVec::new();
+        for i in 0..max_lams {
+            let v = if i < prefix { DirectVal::Expr(args[i]) } else { DirectVal::Alt(i - prefix) };
+            if i < n_lams {
+                env.push(v);
+            } else {
+                extra_tail.push(v);
+            }
+        }
+        for _ in 0..32 {
+            loop {
+                match self.st.get(body) {
+                    E::MData(_, b) => body = b,
+                    E::Let(_, _, v, b, nd) if !self.cfg.no_zeta && (!nd || !self.cfg.no_zeta_have) => {
+                        let Some(val) = self.eval_direct_val(v, &env, &ps, &usv) else { return Ok(None) };
+                        env.push(val);
+                        body = b;
+                    }
+                    _ => break,
+                }
+            }
+            let (hf, hargs) = self.st.app_args(body);
+            // Leaf hit: `BVar` referencing one of the `nalts` alternatives.
+            if let E::BVar(bv) = self.st.get(hf)
+                && let Some(idx) = env.len().checked_sub(1 + bv as usize)
+                && let DirectVal::Alt(j) = env[idx]
+            {
+                let mut rargs = crate::term::Args::with_capacity(hargs.len() + extra_tail.len());
+                for &a in &hargs {
+                    let Some(v) = self.eval_direct(a, &env, &ps, &usv) else { return Ok(None) };
+                    rargs.push(v);
+                }
+                for &tv in &extra_tail {
+                    let DirectVal::Expr(e) = tv else { return Ok(None) };
+                    rargs.push(e);
+                }
+                return Ok(Some(Ok((j, rargs, false))));
+            }
+            // Dispatch through a recursor / `casesOn`.
+            let E::Const(rn, _) = self.st.get(hf) else {
+                return Ok(None);
+            };
+            let Some(info) = self.rec_dispatch_info(rn) else {
+                return Ok(None);
+            };
+            let total_args = hargs.len() + extra_tail.len();
+            if total_args < info.arity || info.major_pos >= hargs.len() {
+                return Ok(None);
+            }
+            let Some(major_val) = self.eval_direct(hargs[info.major_pos], &env, &ps, &usv) else {
+                return Ok(None);
+            };
+            if !info.structure_like && !info.k && let E::FVar(x) = self.st.get(major_val) {
+                let d = &self.fvars[x as usize];
+                if d.val.is_none() || d.nondep || !self.unfolds_let(x) {
+                    return Ok(Some(Err(None)));
+                }
+            }
+            let old = self.at_matcher;
+            self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+            let d2 = self.whnf(major_val);
+            self.at_matcher = old;
+            let d2 = self.to_ctor_if_lit(d2?)?;
+            let mut d2 = self.cleanup_nat_offset(d2)?;
+            let mut ctor_name = self.is_constructor_app(d2);
+            if ctor_name.is_none() && info.k {
+                let old = self.at_matcher;
+                self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+                let k2 = self.to_ctor_when_k(info.rec_name, info.nparams as u32, Some(info.induct), d2);
+                self.at_matcher = old;
+                d2 = k2?;
+                ctor_name = self.is_constructor_app(d2);
+            }
+            let Some(ctor_name) = ctor_name else {
+                if info.structure_like || info.k || self.st.ex.has_any_mvar(d2) {
+                    return Ok(None);
+                }
+                return Ok(Some(Err(None)));
+            };
+            let Some(&(_, nfields, minor_pos)) = info.ctors.iter().find(|&&(cn, _, _)| cn == ctor_name) else {
+                return Ok(None);
+            };
+            if minor_pos >= hargs.len() {
+                return Ok(None);
+            }
+            let mut applied: smallvec::SmallVec<[DirectVal; 16]> =
+                smallvec::SmallVec::with_capacity(nfields + total_args.saturating_sub(info.arity));
+            match self.st.get(d2) {
+                E::Nat(0) => {}
+                E::Nat(n) => applied.push(DirectVal::Expr(self.st.nat_lit(n - 1))),
+                E::BigNat(_) => return Ok(None),
+                _ => {
+                    let (_, cargs) = self.st.app_args(d2);
+                    if cargs.len() != info.nparams + nfields {
+                        return Ok(None);
+                    }
+                    for &ca in &cargs[info.nparams..] {
+                        applied.push(DirectVal::Expr(ca));
+                    }
+                }
+            }
+            if hargs.len() > info.arity {
+                for &ea in &hargs[info.arity..] {
+                    let Some(v) = self.eval_direct_val(ea, &env, &ps, &usv) else { return Ok(None) };
+                    applied.push(v);
+                }
+            }
+            if !extra_tail.is_empty() {
+                let skip = info.arity.saturating_sub(hargs.len());
+                applied.extend_from_slice(&extra_tail[skip..]);
+                extra_tail.clear();
+            }
+            let mut minor = hargs[minor_pos];
+            let mut consumed = 0usize;
+            while consumed < applied.len() {
+                match self.st.get(minor) {
+                    E::Lam(_, _, _, b) => {
+                        env.push(applied[consumed]);
+                        consumed += 1;
+                        minor = b;
+                    }
+                    E::MData(_, b) => minor = b,
+                    _ => break,
+                }
+            }
+            if consumed == applied.len() {
+                body = minor;
+                continue;
+            }
+            // Eta-contracted leaf or next step with remaining `applied[consumed..]`.
+            let (mf, margs) = self.st.app_args(minor);
+            if let E::BVar(bv) = self.st.get(mf)
+                && let Some(idx) = env.len().checked_sub(1 + bv as usize)
+                && let DirectVal::Alt(j) = env[idx]
+            {
+                let mut rargs = crate::term::Args::with_capacity(margs.len() + applied.len() - consumed);
+                for &a in &margs {
+                    let Some(v) = self.eval_direct(a, &env, &ps, &usv) else { return Ok(None) };
+                    rargs.push(v);
+                }
+                for &av in &applied[consumed..] {
+                    let DirectVal::Expr(e) = av else { return Ok(None) };
+                    rargs.push(e);
+                }
+                return Ok(Some(Ok((j, rargs, false))));
+            }
+            extra_tail.extend_from_slice(&applied[consumed..]);
+            body = minor;
+        }
+        Ok(None)
+    }
+
     fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
         let alt = self.st.apps(args[prefix + j], rargs);
         let res = self.st.apps(alt, &args[prefix + nalts..]);
@@ -781,13 +1168,12 @@ impl Meta {
     }
     /// The selected alternative, its arguments and whether they mention the telescope locals.
     /// On a stuck reduction keep its auxiliary application's WHNF for `getStuckMVar?`.
-    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> R<Result<(usize, crate::term::Args, bool), Option<Expr>>> {
+    fn matcher_alt_of(&mut self, head: Expr, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> R<Result<(usize, crate::term::Args, bool), Option<Expr>>> {
         let Some(mut fv) = self.instantiate_value(c, us) else { return Ok(Err(None)) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
-        let aux = self.st.apps(fv, &args[..prefix]);
-        let aux_ty = self.infer(aux)?;
+        let aux_ty = self.infer(head)?;
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -816,7 +1202,14 @@ impl Meta {
                 }
             }
         }
-        let app = self.st.apps(aux, &hs);
+        let mut all_args: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(prefix + nalts);
+        all_args.extend_from_slice(&args[..prefix]);
+        all_args.extend_from_slice(&hs);
+        let app = if !self.cfg.no_beta && matches!(self.st.get(fv), E::Lam(..)) {
+            self.st.beta(fv, &all_args)
+        } else {
+            self.st.apps(fv, &all_args)
+        };
         // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
         let old = self.at_matcher;
         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
@@ -827,27 +1220,35 @@ impl Meta {
         let (rf, rargs) = self.st.app_args(r);
         let Some(j) = hs.iter().position(|&h| rf == h) else { return Ok(Err(Some(r))) };
         let first = self.fvar_id(hs[0]);
-        let local = self.mentions_fvar_from(&rargs, first);
+        let local = self.mentions_fvar_from(&rargs, first, hs[0].0);
         Ok(Ok((j, rargs, local)))
     }
 
     /// Whether the arguments mention a free variable numbered `first` or later, sharing one traversal memo.
-    fn mentions_fvar_from(&mut self, args: &[Expr], first: u32) -> bool {
+    fn mentions_fvar_from(&mut self, args: &[Expr], first: u32, lower_bound: u32) -> bool {
+        if !args.iter().any(|&e| e.0 >= lower_bound && self.st.has_fvar(e)) {
+            return false;
+        }
         let mut seen = self.st.pool.take();
-        let r = args.iter().any(|&e| self.mff_go(e, first, &mut seen));
+        let r = args.iter().any(|&e| self.mff_go(e, first, lower_bound, &mut seen));
         self.st.pool.give(seen);
         r
     }
-    fn mff_go(&self, e: Expr, first: u32, seen: &mut crate::env::TCache) -> bool {
-        if !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+    fn mff_go(&self, e: Expr, first: u32, lower_bound: u32, seen: &mut crate::env::TCache) -> bool {
+        if e.0 < lower_bound || !self.st.has_fvar(e) {
+            return false;
+        }
+        if let E::FVar(x) = self.st.get(e) {
+            return x >= first;
+        }
+        if seen.get(e, 0).is_some() {
             return false;
         }
         let r = match self.st.get(e) {
-            E::FVar(x) => x >= first,
-            E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
-            E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
-            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, seen),
+            E::App(f, a) => self.mff_go(f, first, lower_bound, seen) || self.mff_go(a, first, lower_bound, seen),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, lower_bound, seen) || self.mff_go(b, first, lower_bound, seen),
+            E::Let(_, t, v, b, _) => self.mff_go(t, first, lower_bound, seen) || self.mff_go(v, first, lower_bound, seen) || self.mff_go(b, first, lower_bound, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, lower_bound, seen),
             _ => false,
         };
         if !r {
@@ -862,10 +1263,11 @@ impl Meta {
             return e;
         }
         let Some(c) = self.env.get(&self.st, dite) else { return e };
-        let (v, ps) = (self.env.value(&self.st, c).unwrap(), c.lparams.clone());
+        let v = self.env.value(&self.st, c).unwrap();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
         self.st.replace(e, &mut |st, x, _| match st.get(x) {
             E::Const(n, us) if n == dite => {
-                let usv: Vec<Level> = st.lv.list_get(us).to_vec();
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(st.lv.list_get(us));
                 Some(st.instantiate_lparams(v, &ps, &usv))
             }
             _ => None,
@@ -878,12 +1280,32 @@ impl Meta {
         self.info.projections.get(&n).is_some_and(|p| p.from_class)
     }
 
+    /// Direct projection target when `c` is a primitive projection function (`fun p.. self => self.i`) applied to enough arguments.
+    fn direct_proj_target(&self, c: Name, us: crate::level::Levels, args: &[Expr], nparams: usize) -> Option<(u32, Expr, usize)> {
+        if args.len() <= nparams {
+            return None;
+        }
+        let ci = self.find(c)?;
+        if ci.lparams.len() != self.st.lv.list_get(us).len() {
+            return None;
+        }
+        let mut body = self.env.value(&self.st, ci)?;
+        for _ in 0..=nparams {
+            while let E::MData(_, x) = self.st.get(body) { body = x; }
+            let E::Lam(_, _, _, b) = self.st.get(body) else { return None };
+            body = b;
+        }
+        let E::Proj(_, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
+        matches!(self.st.get(x), E::BVar(0)).then_some((i, args[nparams], nparams + 1))
+    }
+
     /// Unfold a class projection applied to an instance that reduces to a
     /// constructor (at instances transparency).
     pub fn unfold_proj_inst(&mut self, e: Expr) -> R<Option<Expr>> {
         let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-        if !self.is_proj_inst(c) {
+        let Some(pi) = self.info.projections.get(&c).copied() else { return Ok(None) };
+        if !pi.from_class {
             return Ok(None);
         }
         // Lean's `withDefault <| unfoldDefinition? e`: the default transparency, under any custom unfolding
@@ -892,6 +1314,13 @@ impl Meta {
             return Ok(None);
         }
         let (_, args) = self.st.app_args(e);
+        if let Some((i, s, tail)) = self.direct_proj_target(c, us, &args, pi.nparams as usize) {
+            let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
+            let p = crate::or_none!(self.project_core(s2, i)?);
+            let r = self.st.apps(p, &args[tail..]);
+            self.record_unfold(c);
+            return Ok(Some(self.st.head_beta(r)));
+        }
         let r = crate::or_none!(self.delta_beta(c, us, &args, e));
         let (rf, rargs) = self.st.app_args(r);
         let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) else { return Ok(None) };
@@ -903,7 +1332,7 @@ impl Meta {
     }
 
     pub fn unfold_definition(&mut self, e: Expr) -> R<Option<Expr>> {
-        if self.opts.diagnostics || self.at_matcher || self.st.ex.has_any_mvar(e) {
+        if self.opts.diagnostics || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency, self.whnf_cache_bits());
@@ -929,15 +1358,15 @@ impl Meta {
                 let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
                 // `matchConstAux` uses `getUnfoldableConst?` for applications, which throws on a missing head.
                 // With `ignoreTransparency` it instead uses the optional environment lookup.
-                let unfoldable = match self.find(c).map(|decl| &decl.kind) {
+                let unfoldable = match self.const_kind_tag(c) {
                     None if !ignore_transparency => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
                         return Err(Ex::error(ErrMsg::deferred_throw(text, msg)));
                     }
-                    Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
-                    Some(Kind::Thm { .. }) => ignore_transparency,
-                    Some(Kind::Axiom) if ignore_transparency => {
+                    Some(Kind::DEFINITION) => ignore_transparency || self.can_unfold_name(c),
+                    Some(Kind::THEOREM) => ignore_transparency,
+                    Some(Kind::AXIOM) if ignore_transparency => {
                         self.record_unfold_axiom(c);
                         false
                     }
@@ -951,16 +1380,35 @@ impl Meta {
                 }
                 let (_, args) = self.st.app_args(e);
                 if let Some(sc) = self.smart_unfolding(c)
-                    && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
+                    && self.const_kind_tag(sc) == Some(Kind::DEFINITION)
                 {
-                    let r = crate::or_none!(self.smart_unfolding_beta(sc, us, &args, e));
-                    let r = crate::or_none!(self.smart_unfolding_reduce(r)?);
+                    let mut checked_rec = false;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         if pos >= args.len() {
                             return Ok(None);
                         }
-                        // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
+                        let arg = args[pos];
+                        if !self.st.ex.has_any_mvar(arg) {
+                            if let E::FVar(x) = self.st.get(arg) {
+                                let d = &self.fvars[x as usize];
+                                if d.val.is_none() || d.nondep || !self.unfolds_let(x) {
+                                    return Ok(None);
+                                }
+                            }
+                            // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
+                            let old = self.at_matcher;
+                            self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
+                            let a = self.whnf(arg);
+                            self.at_matcher = old;
+                            crate::or_none!(self.is_constructor_app(a?));
+                            checked_rec = true;
+                        }
+                    }
+                    let r = crate::or_none!(self.smart_unfolding_beta(sc, us, &args, e));
+                    let r = crate::or_none!(self.smart_unfolding_reduce(r)?);
+                    if !checked_rec && let Some(&pos) = self.info.structural_rec.get(&c) {
+                        let pos = pos as usize;
                         let old = self.at_matcher;
                         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
                         let a = self.whnf(args[pos]);
@@ -989,12 +1437,12 @@ impl Meta {
             }
             E::Const(c, us) => {
                 let unfoldable = if ignore_transparency {
-                    matches!(self.find(c).map(|decl| &decl.kind), Some(Kind::Def { .. } | Kind::Thm { .. }))
+                    matches!(self.const_kind_tag(c), Some(Kind::DEFINITION | Kind::THEOREM))
                 } else {
                     self.unfoldable_value(c).is_some()
                 };
                 if !unfoldable {
-                    if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
+                    if self.opts.diagnostics && self.const_kind_tag(c) == Some(Kind::AXIOM) {
                         self.record_unfold_axiom(c);
                     }
                     return Ok(None);
@@ -1015,24 +1463,24 @@ impl Meta {
         if !self.smart_unfolding {
             return None;
         }
-        if let Some(&r) = self.caches.sunfold.get(&c) {
+        if let Some(&r) = self.syntactic.sunfold.get(&c) {
             return r;
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
         let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen_form::<false>(n).is_some())).then_some(n);
-        self.caches.sunfold.insert(c, r);
+        self.syntactic.sunfold.insert(c, r);
         r
     }
 
     /// `deltaBetaDefinition (preserveMData := true)`: consume the value's lambda prefix,
     /// then apply any remaining arguments outside the annotated body.
     fn smart_unfolding_beta(&mut self, aux: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
-        if let Some(&r) = self.caches.delta.get(&(aux, app)) { return Some(r); }
+        if let Some(&r) = self.syntactic.delta.get(&(aux, app)) { return Some(r); }
         if self.find(aux)?.lparams.len() != self.st.lv.list_get(us).len() { return None; }
         let body = self.instantiate_value(aux, us)?;
         let r = self.st.beta_with(body, args, crate::term::BetaMode::PreserveMData);
-        self.caches.delta.insert((aux, app), r);
+        self.syntactic.delta.insert((aux, app), r);
         Some(r)
     }
 
@@ -1247,9 +1695,6 @@ impl Meta {
     }
 
     pub fn whnf(&mut self, e: Expr) -> R<Expr> {
-        if let Some(r) = self.q_whnf(e) {
-            return r;
-        }
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return Ok(e),
             E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
@@ -1278,7 +1723,7 @@ impl Meta {
         r
     }
     /// Check the heartbeat budget and stack at `whnf` entry: throws a spent budget, returns `Ok(false)` at stack/cancel.
-    fn check_whnf_budget(&mut self) -> R<bool> {
+    pub(super) fn check_whnf_budget(&mut self) -> R<bool> {
         if !self.tick() {
             // `whnfImp`'s `checkSystem "whnf"` throws a spent budget; at the recursion limit the term stays unreduced
             // for the caller's next step to raise it.
@@ -1293,38 +1738,35 @@ impl Meta {
         // Free variables are never reused within a declaration and their declarations never change; results for
         // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
         // changes.
-        // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
-        if self.at_matcher {
+        // Diagnostic whnf bypasses caching under `at_matcher` since diagnostic keys omit it.
+        if self.at_matcher && self.opts.diagnostics {
             if !self.check_whnf_budget()? {
                 return Ok(e);
             }
             crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_NOOP_HEARTBEATS);
             let e1 = self.whnf_core(e)?;
             let reduced = e1 != e;
             return if let Some(v) = self.reduce_nat(e1)? {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 Ok(v)
             } else if let Some(e2) = self.unfold_definition_core(e1, false)? {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 self.whnf(e2)
             } else {
                 if reduced {
                     crate::units::unit(crate::units::Path::Whnf);
-                    self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 }
                 Ok(e1)
             };
         }
-        // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
+        // Keyed by the configuration (including `at_matcher`), as Lean's `whnf` cache is; under a custom
+        // unfolding predicate (when not overridden by `at_matcher`), not cached.
         // Reduction diagnostics observe when Lean would compute a whnf. Its cache
         // distinguishes the entire Meta configuration, even flags immaterial to the result.
         let diagnostics = self.opts.diagnostics;
         let bits = self.whnf_cache_bits();
         let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostics;
-        let use_cache = self.can_unfold_custom.is_none() && if diagnostics {
+        let use_cache = (self.can_unfold_custom.is_none() || self.at_matcher) && if diagnostics {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e)
         } else {
             !self.st.has_mvar(e)
@@ -1334,10 +1776,7 @@ impl Meta {
             let config = crate::core::Core::meta_config_key(self) | ((!self.opts.reducible_class_field as u64) << 63);
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
-        let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        // Lean's `useWHNFCache`: a term with free variables or metavariables is computed again each time, as its cost
-        // is charged again on a hit here.
-        let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
+        let memo_key = e.0 as u64 | (self.transparency as u64) << 32;
         if use_cache {
             crate::units::unit(crate::units::Path::Whnf);
             let cached = match diagnostic {
@@ -1345,40 +1784,25 @@ impl Meta {
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
             if let Some(&r) = cached {
-                if recomputed {
-                    self.charge_recomputed(e);
-                    if !self.check_whnf_budget()? {
-                        return Ok(e);
-                    }
-                }
                 return Ok(r);
             }
         }
-        let (k, r, ep, generation, t) = self.whnf_memo.slots[slot];
-        if !variant && k == e.0 && generation == self.whnf_memo.generation && t == self.transparency && ep == self.state_id() {
+        if !variant && let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
-            self.charge_recomputed(e);
-            if !self.check_whnf_budget()? {
-                return Ok(e);
-            }
+            self.infer_dep_mvar |= use_cache;
             return Ok(Expr(r));
         }
         if !self.check_whnf_budget()? {
             return Ok(e);
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
-        let w0 = self.work();
         crate::units::unit(crate::units::Path::Whnf);
-        self.charge(super::WHNF_NOOP_HEARTBEATS);
         let r = self.whnf_steps(e);
         let let_mvar = self.whnf_let_mvar;
-        if (recomputed || let_mvar) && r.is_ok() {
-            let cost = self.work() - w0;
-            self.caches.whnf_cost.insert((e, self.transparency), cost);
-        }
         self.whnf_let_mvar |= outer;
+        self.infer_dep_mvar |= let_mvar;
         let r = r?;
         if use_cache && !let_mvar {
             if let Some(key) = diagnostic {
@@ -1387,28 +1811,30 @@ impl Meta {
                 self.caches.whnf.insert((e, self.transparency, bits), r);
             }
         } else if !variant {
-            self.whnf_memo.slots[slot] = (e.0, r.0, self.state_id(), self.whnf_memo.generation, self.transparency);
+            self.whnf_memo.put(memo_key, (r.0, self.state_id()));
         }
         Ok(r)
     }
-    /// `whnfImp`'s step: `whnfCore`, then `Nat` reduction or an unfolding and `whnf` again.
+    /// `whnfImp`'s step: explicit-substitution WHNF closure evaluation.
     fn whnf_steps(&mut self, e: Expr) -> R<Expr> {
-        let e1 = self.whnf_core(e)?;
-        let reduced = e1 != e;
-        if let Some(v) = self.reduce_nat(e1)? {
-            crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
-            Ok(v)
-        } else if let Some(e2) = self.unfold_definition(e1)? {
-            crate::units::unit(crate::units::Path::Whnf);
-            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
-            self.whnf(e2)
-        } else {
-            if reduced {
+        let (e1, kind) = self.eval_whnf_to_expr(e)?;
+        match kind {
+            super::eval::WhnfKind::Nat => {
                 crate::units::unit(crate::units::Path::Whnf);
-                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
+                Ok(e1)
             }
-            Ok(e1)
+            super::eval::WhnfKind::Unfolded(n) => {
+                for _ in 0..n {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
+                Ok(e1)
+            }
+            super::eval::WhnfKind::Core => {
+                if e1 != e {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
+                Ok(e1)
+            }
         }
     }
     /// `whnfForall`: `e` in weak head normal form if that is a binder, `e` otherwise.
@@ -1583,58 +2009,41 @@ impl Meta {
         true
     }
 
-    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; a non-trivial cost
-    /// forces the immediately following `check_whnf_budget` to check the budget, as Lean's computation would have.
-    fn charge_recomputed(&mut self, e: Expr) {
-        let cost = self.caches.whnf_cost.get(&(e, self.transparency)).copied().unwrap_or(super::WHNF_NOOP_HEARTBEATS);
-        self.charge(cost);
-        if cost >= super::WHNF_STEP_HEARTBEATS {
-            self.caches.ticks |= 0xff;
-        }
-    }
-    /// Charge `n` heartbeats for a step of the engine's.
-    #[inline]
-    pub(crate) fn charge(&mut self, n: u64) {
-        self.hb.charged += n;
-        self.hb.work += n;
-    }
-    /// The engine's work so far, in heartbeats: its charges and its new term nodes.
-    #[inline]
-    fn work(&self) -> u64 {
-        self.hb.work + self.st.ex.made_len() as u64
-    }
-    /// `IO.getNumHeartbeats`: the meta layer's small allocations and the engine's allocations, its new term nodes and
-    /// the charges for its steps.
+    /// `IO.getNumHeartbeats`: the meta layer's Lean allocations and the engine's native work units, each at its
+    /// path's measured cost in allocations (`units::PATH_COST`; ideas/heartbeats.md, rules 2 and 3).
     pub fn heartbeats(&mut self) -> u64 {
-        let n = self.st.ex.made_nodes();
-        if n > self.hb.counted {
-            lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
-            self.hb.nodes += (n - self.hb.counted) as u64;
+        let u = crate::units::cost();
+        if u > self.hb.units {
+            let n = u - self.hb.units + self.hb.remainder;
+            lean_rt::obj::add_heartbeats(n / 1000);
+            self.hb.remainder = n % 1000;
         }
-        self.hb.counted = n;
-        lean_rt::obj::add_heartbeats(std::mem::take(&mut self.hb.charged));
+        self.hb.units = u;
         lean_rt::obj::heartbeats()
     }
 
-    /// Of `heartbeats`, the parts that are the engine's: its new term nodes and its step charges, each counted since
-    /// the build began (the rest is the meta layer's small allocations).
-    pub fn heartbeat_sources(&self) -> (u64, u64) {
-        (self.hb.nodes, self.hb.work)
+    /// `IO.setNumHeartbeats`: replace the counter and advance the native work-unit bookmark past any work prior to
+    /// the reset so unflushed units cannot leak past it.
+    pub fn set_heartbeats(&mut self, n: u64) {
+        lean_rt::obj::set_heartbeats(n);
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = 0;
     }
 
     /// Import work begins: work Lean's import does before any command runs, which leap does when a command first
-    /// needs it. What it spends (the meta layer's allocations, new term nodes, step charges and native units) belongs
+    /// needs it. What it spends (the meta layer's allocations and native units) belongs
     /// to the import, not to the command (ideas/heartbeats.md, rule 5); [`Meta::import_work_end`] takes it back out.
     pub fn import_work_begin(&mut self) -> super::ImportMark {
-        super::ImportMark { beats: self.heartbeats(), units: crate::units::by_path() }
+        let beats = self.heartbeats();
+        super::ImportMark { beats, remainder: self.hb.remainder, units: crate::units::by_path() }
     }
 
     /// Import work ends: the count returns to where it stood when it began.
     pub fn import_work_end(&mut self, mark: super::ImportMark) {
-        self.hb.counted = self.st.ex.made_nodes();
-        self.hb.charged = 0;
         lean_rt::obj::set_heartbeats(mark.beats);
         crate::units::restore(mark.units);
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = mark.remainder;
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).
@@ -1645,13 +2054,13 @@ impl Meta {
 
     pub fn enter_task_heartbeats(&mut self) -> super::Heartbeats {
         self.heartbeats();
-        std::mem::replace(&mut self.hb, super::Heartbeats { counted: self.st.ex.made_nodes(), ..Default::default() })
+        std::mem::replace(&mut self.hb, super::Heartbeats { units: crate::units::cost(), ..Default::default() })
     }
 
     pub fn leave_task_heartbeats(&mut self, mut saved: super::Heartbeats) {
-        // The task's allocations belong to its counter, including the native terms it added and its steps.
+        // The task's allocations and native units belong to its counter.
         self.heartbeats();
-        saved.counted = self.st.ex.made_nodes();
+        saved.units = crate::units::cost();
         self.hb = saved;
     }
 
@@ -2026,7 +2435,9 @@ mod tests {
         lean_rt::obj::set_heartbeats(0);
         assert_eq!(m.hb.core_init, 0);
         assert!(m.hb.synth_init.is_none());
-        m.st.nat_lit(123);
+        for n in 0..10 {
+            m.st.nat_lit(n);
+        }
         assert!(m.heartbeats() > 0);
         m.leave_task_heartbeats(saved);
         lean_rt::obj::set_heartbeats(start);

@@ -134,27 +134,6 @@ def kernel_check(out):
     return result
 
 
-def term_board(out):
-    t = text(out / 'term-board.txt')
-    m = re.search(r'^pass ([0-9]+)/([0-9]+)', t, re.M)
-    i = re.search(r'^instructions ([0-9.]+) G .*stock Lean ([0-9.]+) G', t, re.M)
-    r = {}
-    if m:
-        r['pass'] = [int(m.group(1)), int(m.group(2))]
-    if i:
-        r['instructions'], r['stock'] = float(i.group(1)), float(i.group(2))
-    return r
-
-
-def verif_board(out):
-    r = {}
-    for line in text(out / 'verif-board.txt').splitlines():
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if line.startswith('| ') and len(cells) >= 10 and fraction(cells[1]):
-            r[cells[0]] = {'pass': fraction(cells[1]), 'geomean': number(cells[9])}
-    return r
-
-
 def guards(out, sha):
     """The guard modules' instructions (perf parts, ours over compatible modules on own imports) against stock's
     baseline, and each guard closure's peak memory and 8-core span."""
@@ -238,7 +217,7 @@ def validation(out):
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files, 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files, 'kernel': kernel_check(out), 'guards': guards(out, sha),
         'selfhost': selfhost(out),
     }
 
@@ -426,16 +405,16 @@ def milestone(d, run):
 
 
 def deps_milestone(d):
-    """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its build cgroup's anon
-    peak and its process tree's Pss (deps-part.sh's memory.json) and its wall (timing.txt), against stock's runs of
+    """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its leap-elab build's
+    cgroup anon peak, its process tree's Pss and its wall time, measured alone (deps-part.sh's memory.json: peakCgroup,
+    peakTreePss, buildSeconds), against stock's runs of
     Mathlib as the workspace at the pin it built (the lane builds Mathlib's own modules, not a project over them). Its
     method and shape are `deps`: a different pipeline (dependencies.py over a dependency set), shown apart."""
     m = json.loads(text(d / 'mathlib-all/memory.json'))
     revision = text(d / 'revision').strip()
-    wall = next(int(l.split()[-2]) for l in text(d / 'timing.txt').splitlines() if l.startswith('mathlib-all:'))
     return {'source': 'milestone', 'run': f'{d.name}/mathlib-all', 'time': iso(d / 'mathlib-all.ended'), 'revision': revision,
             'main': revision, 'commitTime': commit_time(revision), 'mathlib': m['mathlib'], 'method': 'deps', 'shape': 'deps',
-            'note': '', 'leap': {'exit': 0, 'wallSeconds': wall, 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
+            'note': '', 'leap': {'exit': 0, 'wallSeconds': m['buildSeconds'], 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
             'stock': stock_milestone({'mathlib': m['mathlib'], 'shape': 'root'})}
 
 
@@ -451,7 +430,8 @@ def milestone_runs():
             if (d / shard / 'result.json').is_file():
                 yield milestone(d / shard, f'{d.name}/{shard}')
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
-        if 'mathlib-all: exit 0,' in text(d / 'timing.txt') and 'mathlib' in json.loads(text(d / 'mathlib-all/memory.json') or '{}'):
+        # Only runs whose build was measured alone (buildSeconds): earlier ones counted stock's parser export too.
+        if 'mathlib-all: exit 0,' in text(d / 'timing.txt') and 'buildSeconds' in json.loads(text(d / 'mathlib-all/memory.json') or '{}'):
             yield deps_milestone(d)
 
 

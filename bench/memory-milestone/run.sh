@@ -2,14 +2,16 @@
 # remote-run bench/memory-milestone/run.sh leap|stock root|user OUT: the memory milestone's measurement (WORKER-RULES:
 # peak memory below stock's), on a whole xlarge: a cold build of all of Mathlib at the shared Mathlib pin (ml-check's),
 # from empty caches and a dropped page cache, on 8 cores, by leap (this checkout's measured build, REMOTE_BUILD=measure,
-# in 8 lanes, over the artifact toolchain set its LeapMeta reads) or by stock's `lake build`. Shape root builds Mathlib
+# in 8 lanes, over the artifact toolchain set its LeapMeta reads, with the helper programs a release bundles) or by stock's `lake build`. Shape root builds Mathlib
 # as the workspace (a fresh checkout of it with its packages); shape user builds it as a user does, as a dependency of a
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
 # `lake update` writes it). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes), shape, the machine, and the VM's reclaim over the run (vmstat's pgsteal and
-# workingset_refault_file, pages: load from outside the build shows there).
+# peakCgroupMapped, peakPss (bytes), shape, the machine, the VM's reclaim over the run (vmstat's pgsteal and
+# workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
+# single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
+# other guests during the build).
 set -euo pipefail
 side=$1 shape=$2 out=$(realpath -m "$3")
 case $shape in root|user) ;; *) echo "run.sh leap|stock root|user OUT" >&2; exit 2 ;; esac
@@ -112,6 +114,10 @@ case $side in
     cp "$repo/elab/target/measure/leap-elab" "$repo/elab/target/measure/leap-launch" "$work/bin/"
     ln -s leap-elab "$work/bin/leap"
     HOME="$work/home" LEAP_TOOLCHAIN="$set_dir" "$repo/elab/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
+    # The helper programs a release bundles beside its binary (release/build.sh's `bundle-programs`), built with a home of
+    # their own, so that the build reads them as a user's first build does and its cache starts empty.
+    mkdir -p "$work/bundle-home"
+    HOME="$work/bundle-home" LEAP_TOOLCHAIN="$set_dir" "$work/bin/leap-elab" bundle-programs "$work/programs" > "$out/bundle.log" 2>&1
     build=(env -u LEAN_PATH -u LEAP_LEAN_PATH -u LEAN_SRC_PATH -u LEAN_SYSROOT -u LEAP_TOOLCHAIN -u LEAP_BUILD_CACHE
       -u LAKE_OVERRIDE_LEAN -u LEAP_PROFILE_BUILD HOME="$work/home" RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" ELAN_HOME="$work/elan"
       ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= TMPDIR="$work/tmp"
@@ -126,7 +132,24 @@ case $side in
 esac
 
 counters() { grep -E '^(pgsteal_kswapd|pgsteal_direct|workingset_refault_file) ' /proc/vmstat; }
+# The VM's speed around the build (bench/gate/verdict.py scales the wall time by it): calibrate, the seconds a fixed
+# single-core workload takes on core 0 (the best of three), before the build and after it; steal, the build's CPU time
+# the hypervisor gave other guests (/proc/stat's steal, over all cores: steal, then all ticks).
+calibrate() {
+  taskset -c 0 python3 -c '
+import time
+best = None
+for _ in range(3):
+    t, x = time.perf_counter(), 0
+    for i in range(20_000_000):
+        x += i * i % 7
+    best = min(best or 1e9, time.perf_counter() - t)
+print(f"{best:.4f}")'
+}
+steal() { awk '$1 == "cpu" {print $9, $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9}' /proc/stat; }
+calibrated=$(calibrate)
 counters > "$work/before"
+steal > "$work/steal-before"
 sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
 start=$(date +%s)
 status=0
@@ -141,10 +164,14 @@ XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$rep
     exit "$status"' _ "${build[@]}" || status=$?
 wall=$(( $(date +%s) - start ))
 counters > "$work/after"
-python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" <<'RESULT'
+steal > "$work/steal-after"
+calibrated="$calibrated $(calibrate)"
+python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
+  "$work/steal-before" "$work/steal-after" <<'RESULT'
 import json, sys
 from pathlib import Path
-out, side, shape, revision, mathlib, status, wall, before, after = sys.argv[1:]
+out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after = sys.argv[1:]
+(s0, t0), (s1, t1) = (map(int, Path(p).read_text().split()) for p in (steal_before, steal_after))
 out = Path(out)
 peak = [int(x) for x in (out / 'peak').read_text().split()]
 read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().splitlines())}
@@ -156,6 +183,8 @@ cpu = next((l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text(
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
     'machine': {'cpu': cpu, 'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')])},
     'reclaimPages': {k: b[k] - a[k] for k in a},
+    'calibrationSeconds': [float(c) for c in calibrated.split()],
+    'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
 }, indent=1) + '\n')
 print((out / 'result.json').read_text())
 RESULT

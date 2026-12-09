@@ -98,6 +98,34 @@ fn traversal_visits_a_shared_subterm_once_and_counts_the_hit() {
     assert!(shared > once && shared <= once + 3, "{once} {shared}");
 }
 
+/// A traversal counts the same units whatever traversals ran before it and however its terms are numbered
+/// (ideas/heartbeats.md, rule 6).
+#[test]
+fn traversal_units_do_not_depend_on_earlier_traversals() {
+    let count = |m: &mut Meta, open: Expr, v: Expr| {
+        let before = by_path();
+        m.st.instantiate1(open, v);
+        since(before, Path::Traverse)
+    };
+    let mut m = meta();
+    let v = m.st.nat_lit(5);
+    let bvar = m.st.bvar(0);
+    let open = spine(&mut m, 3000, bvar);
+    let fresh = count(&mut m, open, v);
+    let mut m = meta();
+    let w = m.st.nat_lit(6);
+    let bvar = m.st.bvar(0);
+    let g = m.n("g");
+    let g = m.st.cnst(g, &[]);
+    // Other terms first, so that the spine's terms are numbered differently, and a large traversal that grows the
+    // pooled cache.
+    let other = (0..4000).fold(bvar, |e, i| { let c = m.st.nat_lit(1000 + i); m.st.apps(g, &[c, e]) });
+    m.st.instantiate1(other, w);
+    let v = m.st.nat_lit(5);
+    let open = spine(&mut m, 3000, bvar);
+    assert_eq!(count(&mut m, open, v), fresh);
+}
+
 /// `d0 := 0` and `d(i+1) := d(i)`, reducible.
 fn definition_chain(m: &mut Meta, n: u32) -> Expr {
     let nat = m.st.cnst(m.k.nat, &[]);
@@ -265,14 +293,11 @@ fn a_declaration_counts_its_first_use_of_an_earlier_persisted_term_once() {
     for _ in 0..2 {
         // The next declaration.
         m.st.ex.rewind();
-        let made = m.st.ex.made_nodes();
         let before = by_path();
         assert_eq!(m.st.app(f, a), persisted);
-        assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
         assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
         let before = by_path();
         assert_eq!(m.st.app(f, a), persisted);
-        assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
         assert_eq!(since(before, Path::Store), 1, "a lookup");
     }
 }
@@ -290,9 +315,9 @@ fn a_declaration_does_not_count_its_own_persisted_terms_again() {
         crate::expr::E::App(f, a) => (f, a),
         _ => unreachable!(),
     };
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(f, a), persisted);
-    assert_eq!(m.st.ex.made_nodes(), made, "the declaration made it");
+    assert_eq!(since(before, Path::Store), 1, "a lookup: the declaration made it");
 }
 
 /// A closed node made in the persistent segment counts as made once in its declaration, and a later declaration's use
@@ -303,19 +328,21 @@ fn a_closed_node_counts_once_per_declaration_that_uses_it() {
     m.st.ex.persist_closed();
     let one = m.st.nat_lit(1);
     let two = m.st.nat_lit(2);
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     let app = m.st.app(one, two);
     assert!(m.st.ex.is_persisted(app));
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "made");
+    assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use in the declaration is a hit");
+    assert_eq!(since(before, Path::Store), 1, "a later use in the declaration is a lookup");
     // The next declaration.
     m.st.ex.rewind();
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "its first use counts as made");
+    assert_eq!(since(before, Path::Store), 2, "its first use counts as making it");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), app);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+    assert_eq!(since(before, Path::Store), 1, "once");
 }
 
 /// A term decoded from an imported constant during the declaration is not the declaration's: its first use counts as
@@ -330,9 +357,172 @@ fn a_term_decoded_during_the_declaration_counts_at_its_first_use() {
     m.st.ex.rewind();
     let node = crate::expr::Node::of(crate::expr::E::App(one, two));
     let decoded = m.st.ex.intern_persisted_shared(&m.st.lv, node).unwrap();
-    let made = m.st.ex.made_nodes();
+    let before = by_path();
     assert_eq!(m.st.app(one, two), decoded);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+    assert_eq!(since(before, Path::Store), 2, "the first use counts as making it");
+    let before = by_path();
     assert_eq!(m.st.app(one, two), decoded);
-    assert_eq!(m.st.ex.made_nodes(), made + 1, "once");
+    assert_eq!(since(before, Path::Store), 1, "once");
+}
+
+/// Returning to a saved state counts a unit per assignment it undoes.
+#[test]
+fn state_units_grow_with_the_assignments_a_restore_undoes() {
+    for n in [20u64, 40] {
+        let mut m = meta();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let saved = m.save();
+        let zero = m.st.nat_lit(0);
+        for _ in 0..n {
+            let x = m.new_mvar(nat, MKind::Natural);
+            let E::MVar(i) = m.st.get(x) else { unreachable!() };
+            m.assign(i, zero);
+        }
+        let before = by_path();
+        m.restore(saved);
+        assert!(since(before, Path::State) >= n, "{n}: {}", since(before, Path::State));
+    }
+}
+
+/// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at two sizes to
+/// show it does not grow with the case. A case's instructions less the other paths' units at their costs (measured by
+/// the cases before it) are its path's own; its cost is its own instructions per unit of its path. Prints a row per case
+/// and a `cost` row per path, at the larger size. Run with `--ignored --nocapture` on the fixed VM.
+#[test]
+#[ignore]
+fn r1_instructions_per_unit_by_path() {
+    // The cases recurse as deep as their terms.
+    std::thread::Builder::new().stack_size(1 << 30).spawn(r1_cases).unwrap().join().unwrap();
+}
+
+fn r1_cases() {
+    // The cases' terms are deeper than the default recursion limit.
+    fn deep() -> Meta {
+        let mut m = meta();
+        m.opts.max_rec_depth = u32::MAX;
+        m
+    }
+    type Case = Box<dyn FnOnce()>;
+    fn row(cost: &[Option<f64>], path: Path, n: u32, setup: &mut dyn FnMut(u32) -> Case) -> f64 {
+        let run = setup(n);
+        let (i0, u0) = (crate::instr::count(), by_path());
+        run();
+        let instructions = crate::instr::count() - i0;
+        let mut own = instructions as f64;
+        for &p in crate::units::PATHS.iter().filter(|&&p| p != path) {
+            let units = since(u0, p);
+            if units > 0 {
+                own -= units as f64 * cost[p as usize].unwrap_or_else(|| panic!("{}: {} is measured later", path.name(), p.name()));
+            }
+        }
+        let units = since(u0, path);
+        let per_unit = own / units as f64;
+        println!("r1 {:8} {n:7} instructions {instructions:12} units {units:9} own per unit {per_unit:9.1}", path.name());
+        per_unit
+    }
+    let mut cost = [None::<f64>; crate::units::PATHS.len()];
+    let mut measure = |path: Path, sizes: [u32; 2], setup: &mut dyn FnMut(u32) -> Case| {
+        row(&cost, path, sizes[0], setup);
+        cost[path as usize] = Some(row(&cost, path, sizes[1], setup));
+    };
+    // Store: making new nodes, then looking up the same nodes again.
+    measure(Path::Store, [20_000, 200_000], &mut |n| {
+        let mut m = deep();
+        let x = m.st.nat_lit(0);
+        Box::new(move || {
+            spine(&mut m, n, x);
+            spine(&mut m, n, x);
+        })
+    });
+    // Traverse: instantiating a deep open term.
+    measure(Path::Traverse, [5_000, 50_000], &mut |n| {
+        let mut m = deep();
+        let (v, bvar) = (m.st.nat_lit(5), m.st.bvar(0));
+        let open = spine(&mut m, n, bvar);
+        Box::new(move || {
+            m.st.instantiate1(open, v);
+        })
+    });
+    // Eqv: two equal deep spines that are distinct terms, as their binder names differ at the bottom.
+    measure(Path::Eqv, [5_000, 50_000], &mut |n| {
+        let mut m = deep();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let (x, y) = (m.n("x"), m.n("y"));
+        let body = m.st.bvar(0);
+        let (a, b) = (m.st.lam(x, BI::Default, nat, body), m.st.lam(y, BI::Default, nat, body));
+        let (a, b) = (spine(&mut m, n, a), spine(&mut m, n, b));
+        Box::new(move || assert!(super::defeq::eqv(&m.st, a, b)))
+    });
+    // Whnf: a chain of reducible definitions.
+    measure(Path::Whnf, [2_000, 20_000], &mut |n| {
+        let mut m = deep();
+        let top = definition_chain(&mut m, n);
+        Box::new(move || {
+            m.whnf(top).unwrap();
+        })
+    });
+    // Infer: a deep lambda telescope.
+    measure(Path::Infer, [500, 5_000], &mut |n| {
+        let mut m = deep();
+        let e = lambdas(&mut m, n, "x");
+        Box::new(move || {
+            m.infer(e).unwrap();
+        })
+    });
+    // Defeq: two spines whose every level differs in an argument equal once a definition unfolds, so that a level's
+    // structural comparison stops at once.
+    measure(Path::Defeq, [1_000, 10_000], &mut |n| {
+        let mut m = deep();
+        let unfolds = definition_chain(&mut m, 1);
+        let zero = m.st.nat_lit(0);
+        spine(&mut m, 0, zero);
+        let f = m.n("f");
+        let f = m.st.cnst(f, &[]);
+        let (a, b) = (0..n).fold((zero, zero), |(a, b), _| (m.st.apps(f, &[unfolds, a]), m.st.apps(f, &[zero, b])));
+        Box::new(move || assert!(m.is_def_eq(a, b).unwrap()))
+    });
+    // Discr: the key of a deep term, as an insertion computes it.
+    measure(Path::Discr, [500, 5_000], &mut |n| {
+        let mut m = deep();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        Box::new(move || {
+            m.dt_path(e).unwrap();
+        })
+    });
+    // State: undoing assignments.
+    measure(Path::State, [10_000, 100_000], &mut |n| {
+        let mut m = deep();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let saved = m.save();
+        let zero = m.st.nat_lit(0);
+        for _ in 0..n {
+            let x = m.new_mvar(nat, MKind::Natural);
+            let E::MVar(i) = m.st.get(x) else { unreachable!() };
+            m.assign(i, zero);
+        }
+        Box::new(move || m.restore(saved))
+    });
+    // Order: the term order between two spines that differ at the bottom, which takes steps exponential in their depth.
+    measure(Path::Order, [6, 9], &mut |n| {
+        let mut m = deep();
+        m.opts.max_heartbeats = 0;
+        let (one, two) = (m.st.nat_lit(1), m.st.nat_lit(2));
+        let (a, b) = (spine(&mut m, n, one), spine(&mut m, n, two));
+        let mut el = crate::elab::Elab::new(m);
+        Box::new(move || {
+            el.ac_lt(a, b).unwrap();
+        })
+    });
+    // Synth: a chain of local instances.
+    measure(Path::Synth, [20, 100], &mut |n| {
+        let mut m = deep();
+        let goal = instance_chain(&mut m, n);
+        Box::new(move || assert!(m.synth_instance(goal).unwrap().is_some()))
+    });
+    for p in crate::units::PATHS {
+        if let Some(c) = cost[p as usize] {
+            println!("r1 cost {:8} {c:9.1}", p.name());
+        }
+    }
 }

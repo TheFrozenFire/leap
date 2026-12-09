@@ -1,7 +1,8 @@
 //! `Std.Internal.UV.UDP.Socket`: Lean's `runtime/uv/udp.cpp`.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 use super::addr::{ip_addr_ntop, of_sockaddr, to_sockaddr};
-use super::ffi::{Req, SockAddr, UV_ENOBUFS, UV_UDP_SEND, Writes, buffers, set_buf, uv_buf_t, uv_handle_t, uv_req_t};
+use super::handles::buffers;
+use leap_sys::uv::{Req, SockAddr, UV_ENOBUFS, UV_UDP_SEND, Writes, set_buf, uv_buf_t, uv_handle_t, uv_req_t};
 use super::tcp::name_of;
 use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, resolve_with_code, uv_error, uv_fail,
     uv_status};
@@ -82,7 +83,8 @@ extern "C" fn on_send<H: Host>(req: *mut uv_req_t, status: i32) {
 }
 crate::prim! {
     /// `Socket.send (socket : @&) (data : Array ByteArray) (addr : @& Option SocketAddress)`: the promise of the send.
-    pub(crate) fn udp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<ByteArray>>, addr: Ref<Opt<Any>>, _w: Erased) -> Obj {
+    pub(crate) fn udp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<Any>>, addr: Ref<Opt<Any>>, _w: Erased) -> Obj {
+        let data = data.downcast_elements::<ByteArray>().map_err(crate::interp::Trap)?;
         let s = sock.state();
         let promise = new_promise(rt);
         if data.borrow().is_empty() {

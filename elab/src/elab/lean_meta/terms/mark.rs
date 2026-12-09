@@ -1,7 +1,7 @@
 //! Grind's nested-subsingleton traversal, with Lean's pointer map and binder/preprocessing helpers.
 #![forbid(unsafe_code)]
 use super::*;
-use super::super::metam::{MetaArgs, meta_call};
+use super::super::metam::MetaArgs;
 use super::sharing::PointerMap;
 use lean_rt::typed::Erased;
 use lean_rt::view::{IoResult, StRef};
@@ -58,12 +58,23 @@ fn cache<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<StRef<Map>>, e: E, value: Obj<lea
     cell.modify(rt, |map| (sharing::pointer_insert(map, e.to_owned(), value), ()))
 }
 
+/// Native `Lean.Meta.Grind.isMarkedSubsingletonApp`: `App (App (Const `Lean.Grind.nestedProof|`Lean.Grind.nestedDecidable _) _) _`.
+fn is_marked_subsingleton_app<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<bool> {
+    let ExprView::App(a) = e.view(rt)? else { return Ok(false); };
+    let f1 = a.fn_(rt)?;
+    let ExprView::App(b) = f1.view(rt)? else { return Ok(false); };
+    let f2 = b.fn_(rt)?;
+    let ExprView::Const(c) = f2.view(rt)? else { return Ok(false); };
+    let name = c.decl_name(rt)?;
+    Ok(super::is_lean_grind_const(name, b"nestedProof") || super::is_lean_grind_const(name, b"nestedDecidable"))
+}
+
 fn traverse<C: Core>(rt: &mut Rt<H<C>>, e: E, ctx: Context<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    if lean_rt::calls::is_marked_subsingleton_app(rt, e)? { return Ok(io_ok(e.to_owned())); }
+    if is_marked_subsingleton_app(rt, e)? { return Ok(io_ok(e.to_owned())); }
     if let Some(value) = sharing::pointer_find(ctx.map.get(rt), e) {
         return Ok(io_ok(value.to_owned()));
     }
-    let result = meta_call!(rt, lean_rt::calls::grind_is_proof_or_decidable, ctx.meta, e.to_owned())?;
+    let result = super::classify::grind_proof_in(rt, e, ctx.meta)?;
     let Some(classified) = result.borrow().ok() else { return Ok(result.rethrow()); };
     let nested = match classified.view() {
         ProofOrDecidableResultView::No => None,

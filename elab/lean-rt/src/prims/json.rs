@@ -1,4 +1,5 @@
 //! Lean JSON string parsing and compact printing.
+#![forbid(unsafe_code)]
 use crate::obj::*;
 
 mod printer;
@@ -65,81 +66,62 @@ fn body(source: &str, at: &mut usize, acc: &str) -> Result<String, Error> {
     }
 }
 
-/// Owned accumulator and `(String, String.Pos)` input, as strCore's IR ABI supplies them.
+/// `strCore`'s body on the accumulator `acc` and the `(String, String.Pos)` input `input`, both owned, as its IR ABI
+/// supplies them: `Parsec`'s result, the input at the position reached and the string or the error.
 #[inline(never)]
-pub fn string_body(acc: O, input: O) -> O {
-    unsafe {
-        let source = ctor_get(input, 0);
-        let mut at = unbx(ctor_get(input, 1));
-        let value = body(str_ref(source), &mut at, str_ref(acc));
-        let state = if is_exclusive(input) { input } else { let copy = copy_ctor(input); dec(input); copy };
-        dec(ctor_get(state, 1));
-        ctor_set(state, 1, bx(at));
-        dec(acc);
-        let (kind, value) = match value {
-            Ok(value) => (0, mk_string(&value)),
-            Err(Error::Eof) => (1, bx(0)),
-            Err(Error::Other(message)) => {
-                let error = alloc_ctor(1, 1, 0);
-                ctor_set(error, 0, mk_string(message));
-                (1, error)
-            }
-        };
-        let result = alloc_ctor(kind, 2, 0);
-        ctor_set(result, 0, state);
-        ctor_set(result, 1, value);
-        result
-    }
+pub fn string_body(acc: Obj, input: Obj) -> Obj {
+    let mut at = input.borrow().field(1).unbox();
+    let value = body(input.borrow().field(0).str(), &mut at, acc.borrow().str());
+    drop(acc);
+    let mut state = input.unshared();
+    state.set(1, Obj::scalar(at));
+    let (kind, value) = match value {
+        Ok(value) => (0, Obj::string(&value)),
+        Err(Error::Eof) => (1, Obj::scalar(0)),
+        Err(Error::Other(message)) => (1, Obj::ctor(1, [Obj::string(message)], 0)),
+    };
+    Obj::ctor(kind, [state, value], 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::typed::Value;
 
     pub(super) struct NoHost;
     impl crate::interp::Host for NoHost {
         fn can_hold_local_handles(&self) -> bool { false }
-        fn ext_tag(_: &mut crate::interp::Rt<Self>, _: O) -> crate::interp::R<usize> {
+        fn ext_tag(_: &mut crate::interp::Rt<Self>, _: Ref<'_>) -> crate::interp::R<usize> {
             crate::interp::trap("external object")
         }
-        fn ext_proj(_: &mut crate::interp::Rt<Self>, _: O, _: usize) -> crate::interp::R<O> {
+        fn ext_proj<'a>(_: &mut crate::interp::Rt<Self>, _: Ref<'a>, _: usize) -> crate::interp::R<Ref<'a>> {
             crate::interp::trap("external object")
         }
-        fn ext_sproj(_: &mut crate::interp::Rt<Self>, _: O, _: usize, _: usize) -> crate::interp::R<u64> {
+        fn ext_sproj(_: &mut crate::interp::Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> crate::interp::R<u64> {
             crate::interp::trap("external object")
         }
     }
 
-    fn input(source: &str, at: usize) -> O {
-        unsafe {
-            let state = alloc_ctor(0, 2, 0);
-            ctor_set(state, 0, mk_string(source));
-            ctor_set(state, 1, bx(at));
-            state
-        }
+    fn input(source: &str, at: usize) -> Obj {
+        Obj::ctor(0, [Obj::string(source), Obj::scalar(at)], 0)
     }
 
-    unsafe fn result(value: O) -> (u8, usize, String, Option<String>) {
-        unsafe {
-            let state = ctor_get(value, 0);
-            let parsed = ctor_get(value, 1);
-            let text = if tag(value) == 0 { Some(str_ref(parsed).to_owned()) }
-                else if is_scalar(parsed) { None }
-                else { Some(str_ref(ctor_get(parsed, 0)).to_owned()) };
-            (tag(value), unbx(ctor_get(state, 1)), str_ref(ctor_get(state, 0)).to_owned(), text)
-        }
+    fn result(value: Obj) -> (usize, usize, String, Option<String>) {
+        let value = value.borrow();
+        let (state, parsed) = (value.field(0), value.field(1));
+        let text = if value.obj_tag() == 0 { Some(parsed.str().to_owned()) }
+            else if parsed.is_scalar() { None }
+            else { Some(parsed.field(0).str().to_owned()) };
+        (value.obj_tag(), state.field(1).unbox(), state.field(0).str().to_owned(), text)
     }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the Lean core images of elab/lean-meta/lean-toolchain"]
     fn string_parser_matches_lean_ir() {
         let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
-        let root = crate::images::mk_name("Lean.Data.Json.Parser");
+        let root = Obj::<crate::views::Name>::of_str("Lean.Data.Json.Parser").persist();
         let (mut rt, _images) = crate::load::load(NoHost, crate::images::Images::imported(search, &[root], &mut |_| None).unwrap(), &[], |_| {}).unwrap();
-        dec(root);
-        let name = crate::images::mk_name("Lean.Json.Parser.strCore");
-        let f = rt.find(name).unwrap();
-        dec(name);
+        let f = rt.find_str("Lean.Json.Parser.strCore").unwrap();
         // Keep all recursive calls on the reference IR, including when the builtin is installed: its code is decoded,
         // its calls resolved by name, before it is renamed out of the builtin's reach.
         rt.code_of(f);
@@ -159,28 +141,18 @@ mod tests {
             for prefix in ["", "skipα"] {
                 let source = format!("{prefix}{case}");
                 let state = input(&source, prefix.len());
-                inc(state);
-                let native = string_body(mk_string("accα"), state);
-                let interpreted = rt.call(f, &[mk_string("accα") as u64, input(&source, prefix.len()) as u64]).unwrap() as O;
-                unsafe {
-                    assert_eq!(result(native), result(interpreted), "{source:?}");
-                    assert_eq!(unbx(ctor_get(state, 1)), prefix.len(), "shared input was mutated");
-                }
-                dec(native);
-                dec(interpreted);
-                dec(state);
+                let native = string_body(Obj::string("accα"), state.clone());
+                let interpreted = rt.call_values(f, vec![Value::Obj(Obj::string("accα")), Value::Obj(input(&source, prefix.len()))]).unwrap();
+                assert_eq!(result(native), result(interpreted), "{source:?}");
+                assert_eq!(state.borrow().field(1).unbox(), prefix.len(), "shared input was mutated");
             }
         }
         rt.fns[f as usize].name = saved_name;
-        let name = crate::images::mk_name("Lean.Json.Parser.str");
-        let wrapper = rt.find(name).unwrap();
-        dec(name);
+        let wrapper = rt.find_str("Lean.Json.Parser.str").unwrap();
         for source in ["abc\"rest", "\\ud800\\u0061\"", "\\q", "", "α😀\""] {
-            let dispatched = rt.call(wrapper, &[input(source, 0) as u64]).unwrap() as O;
-            let native = string_body(mk_string(""), input(source, 0));
-            unsafe { assert_eq!(result(dispatched), result(native)); }
-            dec(dispatched);
-            dec(native);
+            let dispatched = rt.call_values(wrapper, vec![Value::Obj(input(source, 0))]).unwrap();
+            let native = string_body(Obj::string(""), input(source, 0));
+            assert_eq!(result(dispatched), result(native));
         }
     }
 

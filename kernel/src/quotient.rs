@@ -66,7 +66,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
         input.check_quotient_member(quot, kind, display)?;
     }
     crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
-    input.env.insert(d)
+    input.insert_decl(d)
 }
 /// The first constructor of `n`, when `n` is an installed inductive type with one.
 fn first_constructor(input: &Input, n: Name) -> Option<Name> {
@@ -136,8 +136,8 @@ fn single_constant(input: &Input, ty: Expr, wanted: impl Fn(&Kind) -> bool) -> O
         if !seen.insert(e) {
             continue;
         }
-        match input.t.nodes[e as usize] {
-            Node::Const(n, _) => {
+        match input.t.view_node(e) {
+            NodeView::Const(n, _) => {
                 if input.env.decls().get(&n).is_some_and(|d| wanted(&d.kind)) {
                     if found.is_some_and(|f| f != n) {
                         return None;
@@ -145,16 +145,16 @@ fn single_constant(input: &Input, ty: Expr, wanted: impl Fn(&Kind) -> bool) -> O
                     found = Some(n);
                 }
             }
-            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+            NodeView::App(a, b) | NodeView::Pi(a, b) | NodeView::Lam(a, b) => {
                 todo.push(a);
                 todo.push(b);
             }
-            Node::Let(a, b, c) => {
+            NodeView::Let(a, b, c) => {
                 todo.push(a);
                 todo.push(b);
                 todo.push(c);
             }
-            Node::Proj(_, _, a) => todo.push(a),
+            NodeView::Proj(_, _, a) => todo.push(a),
             _ => {}
         }
     }

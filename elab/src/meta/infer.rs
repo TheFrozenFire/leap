@@ -26,54 +26,54 @@ impl Meta {
         if self.st.ex.lbr(e) <= off {
             return e;
         }
+        let n = args.len() as u32;
+        if let E::BVar(i) = self.st.get(e) {
+            return if i < off + n {
+                let v = args[(n - 1 - (i - off)) as usize];
+                self.st.lift_loose(v, 0, off)
+            } else {
+                self.st.bvar(i - n)
+            };
+        }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let n = args.len() as u32;
         let r = match self.st.get(e) {
-            E::BVar(i) => {
-                if i < off + n {
-                    let v = args[(n - 1 - (i - off)) as usize];
-                    self.st.lift_loose(v, 0, off)
-                } else {
-                    self.st.bvar(i - n)
-                }
-            }
-            E::App(..) => {
-                let (f, xs) = self.st.app_args(e);
-                if let E::BVar(_) = self.st.get(f) {
+            E::App(af, aa) => {
+                if matches!(self.st.get(self.st.app_fn(e)), E::BVar(_)) {
+                    let (f, xs) = self.st.app_args(e);
                     let f2 = self.ibr(f, off, args, cache);
-                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
+                    let xs2: smallvec::SmallVec<[Expr; 8]> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
                     self.st.beta(f2, &xs2)
                 } else {
-                    let f2 = self.ibr(f, off, args, cache);
-                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
-                    self.st.apps(f2, &xs2)
+                    let f2 = self.ibr(af, off, args, cache);
+                    let a2 = self.ibr(aa, off, args, cache);
+                    if f2 == af && a2 == aa { e } else { self.st.app(f2, a2) }
                 }
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.ibr(t, off, args, cache);
                 let v2 = self.ibr(v, off, args, cache);
                 let b2 = self.ibr(b, off + 1, args, cache);
-                self.st.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(s, i, x) => {
                 let x2 = self.ibr(x, off, args, cache);
-                self.st.mk(E::Proj(s, i, x2))
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
             E::MData(kv, x) => {
                 let x2 = self.ibr(x, off, args, cache);
-                self.st.mdata(kv, x2)
+                if x2 == x { e } else { self.st.mdata(kv, x2) }
             }
             _ => e,
         };
@@ -82,9 +82,6 @@ impl Meta {
     }
 
     pub fn infer(&mut self, e: Expr) -> R<Expr> {
-        if let Some(r) = self.q_infer(e) {
-            return r;
-        }
         // `inferType`'s `withIncRecDepth`.
         self.with_inc_rec_depth(|me| me.infer_go(e))
     }
@@ -95,13 +92,25 @@ impl Meta {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
-                Some(y) => Ok(self.fvars[y as usize].ty),
+                Some(y) => {
+                    let ty = self.fvars[y as usize].ty;
+                    if self.st.ex.has_any_mvar(ty) {
+                        self.infer_dep_mvar = true;
+                    }
+                    if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
+                        self.infer_dep_alias = true;
+                    }
+                    Ok(ty)
+                }
                 None => err(format!("unknown free variable `{}`", self.st.names.display(self.fvars[x as usize].name))),
             },
             E::MVar(m) if !self.mvars[m as usize].declared() => {
                 err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
             }
-            E::MVar(m) => Ok(self.mvars[m as usize].ty),
+            E::MVar(m) => {
+                self.infer_dep_mvar = true;
+                Ok(self.mvar_ty(m))
+            }
             E::Sort(l) => {
                 let l2 = self.st.lv.succ(l);
                 Ok(self.st.sort(l2))
@@ -119,29 +128,62 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
-                // A free variable can depend on assignments through its declaration.
-                let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
-                let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+                let has_mvar = self.st.ex.has_any_mvar(e);
+                let has_fvar = self.st.ex.has_fvar(e);
+                let cache_closed = !has_mvar && !has_fvar;
+                let cache_fvar = !has_mvar && has_fvar && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty();
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;
                 // Inference unfolds as reducibility has it: a status changed since clears the caches.
                 self.sync_reducibility();
-                if cache {
+                if cache_closed {
                     if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
                     }
+                    if !self.eta_struct && self.config_stashable()
+                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
+                        && let Some(&t) = c.infer.get(&(e, all))
+                    {
+                        return Ok(t);
+                    }
+                } else if cache_fvar {
+                    let ver = self.st.fvar_alias_ver;
+                    let fkey = (e, self.lctx, all);
+                    if let Some(&(t, v)) = self.caches.infer_fvar.get(&fkey) && v == ver {
+                        return Ok(t);
+                    }
+                    if !self.eta_struct && self.config_stashable()
+                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
+                        && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
+                        && v == ver
+                    {
+                        return Ok(t);
+                    }
+                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
+                        self.infer_dep_mvar = true;
+                        return Ok(Expr(t));
+                    }
                 } else {
-                    let (k, t, ep, generation, at_all) = self.infer_memo.slots[slot];
-                    if k == e.0 && generation == self.infer_memo.generation && ep == self.state_id() && at_all == all {
+                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
                         return Ok(Expr(t));
                     }
                 }
-                let t = self.with_infer_type_config(|m| m.infer_core(e))?;
-                if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
+                let outer_mvar = std::mem::replace(&mut self.infer_dep_mvar, false);
+                let outer_alias = std::mem::replace(&mut self.infer_dep_alias, false);
+                let res = self.with_infer_type_config(|m| m.infer_core(e));
+                let dep_mvar = self.infer_dep_mvar;
+                let dep_alias = self.infer_dep_alias;
+                self.infer_dep_mvar = outer_mvar | dep_mvar;
+                self.infer_dep_alias = outer_alias | dep_alias;
+                let t = res?;
+                if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
-                } else if !cache {
-                    self.infer_memo.slots[slot] = (e.0, t.0, self.state_id(), self.infer_memo.generation, all);
+                } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
+                    let ver = self.st.fvar_alias_ver;
+                    self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
+                } else {
+                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
                 }
                 Ok(t)
             }
@@ -280,15 +322,30 @@ impl Meta {
                 ct
             }
         };
-        for k in 0..i {
-            ct = self.whnf(ct)?;
-            let E::Pi(_, _, _, b) = self.st.get(ct) else { return Err(invalid(self)) };
-            ct = if self.st.ex.closed(b) {
-                b
+        let mut projs: smallvec::SmallVec<[Expr; 8]> = smallvec::SmallVec::new();
+        let mut k = 0u32;
+        while k < i {
+            if let E::Pi(_, _, _, b) = self.st.get(ct) {
+                if self.st.ex.closed(b) {
+                    projs.clear();
+                } else {
+                    projs.push(self.st.proj(s, k, x));
+                }
+                ct = b;
+                k += 1;
             } else {
-                let p = self.st.proj(s, k, x);
-                self.st.instantiate1(b, p)
-            };
+                if !projs.is_empty() {
+                    ct = self.st.instantiate_rev(ct, &projs);
+                    projs.clear();
+                }
+                ct = self.whnf(ct)?;
+                if !matches!(self.st.get(ct), E::Pi(..)) {
+                    return Err(invalid(self));
+                }
+            }
+        }
+        if !projs.is_empty() {
+            ct = self.st.instantiate_rev(ct, &projs);
         }
         ct = self.whnf(ct)?;
         let E::Pi(_, _, d, _) = self.st.get(ct) else { return Err(invalid(self)) };
@@ -391,7 +448,7 @@ impl Meta {
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
             E::FVar(x) if self.fvars[x as usize].home != super::UNDECLARED => Some((self.fvars[x as usize].ty, LSub::default())),
-            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvars[m as usize].ty, LSub::default())),
+            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvar_ty(m), LSub::default())),
             _ => None,
         }
     }
@@ -402,8 +459,10 @@ impl Meta {
     fn sub_head(&mut self, e: Expr, sub: &LSub) -> Expr {
         match self.st.get(e) {
             E::Const(c, us) if !sub.0.is_empty() => {
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.instantiate(l, &sub.0, &sub.1)).collect();
+                let mut v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                for l in &mut v {
+                    *l = self.st.lv.instantiate(*l, &sub.0, &sub.1);
+                }
                 self.st.cnst(c, &v)
             }
             _ => e,
@@ -560,7 +619,7 @@ impl Meta {
                     };
                     let Some(c) = self.st.const_name(head) else { break None };
                     if self.info.is_class(c) { break Some(c); }
-                    if matches!(self.const_kind(c), Some(Kind::Def { .. })) {
+                    if self.const_kind_tag(c) == Some(Kind::DEFINITION) {
                         // The quick test of a definition depends on transparency.
                         if self.info.red(c) == crate::info::Red::Reducible {
                             break self.is_class_reducing(ty)?;

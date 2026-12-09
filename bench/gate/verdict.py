@@ -4,9 +4,13 @@ OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when n
 of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing;
-every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
+every case of stock .olean reuse (OUT/stock-olean, the checks shard's) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
 deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
-bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads)."""
+bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads).
+A failing verdict ends with the commands that run exactly its failing items again in a built checkout (rerun.sh).
+verdict.py --rerun OUT PART [ITEM...]: the same judgement of rerun.sh's results in OUT, for PART alone; exit status 0
+when they pass."""
+import shlex
 import json, sys
 from pathlib import Path
 
@@ -23,11 +27,11 @@ def first_line(text):
     return (text or '').strip().splitlines()[0][:240] if (text or '').strip() else ''
 
 
-def core(out, failures):
+def core(out, failures, parts=('core', 'lean')):
     """Lean core: each part's statuses (shard-core-tests.sh's OUT/core/PART/status.jsonl) against its plan; an IR
     difference of a recorded IR deviation (bench/file-build/ir-deviations.tsv) is not a failure."""
     ir_deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/file-build/ir-deviations.tsv').read_text().splitlines())
-    for part in ('core', 'lean'):
+    for part in parts:
         d = out / 'core' / part
         status = rows(d / 'status.jsonl')
         summary = json.loads((d / 'summary.json').read_text()) if (d / 'summary.json').is_file() else {}
@@ -85,20 +89,6 @@ def cold(out, name, failures):
             failures.append((name, r['module'], 'messages differ: ' + first_line(str(r.get('firstMessageDifference')))))
 
 
-def verus(out, failures):
-    """The kernel's Verus gate (shard-verus.sh's OUT/verus/verus.json): every check passed on unchanged inputs."""
-    path = out / 'verus/verus.json'
-    if not path.is_file():
-        failures.append(('verus', '', 'no Verus results (see verus/check_formal.log)'))
-        return
-    record = json.loads(path.read_text())
-    if not record.get('inputs_unchanged'):
-        failures.append(('verus', '', 'its inputs changed while it ran'))
-    for r in record.get('results', []):
-        if not r.get('passed'):
-            failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
-
-
 STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-redarg', 'mix-io', 'mix-closure', 'mix-module', 'mix-specialised', 'mix-chain', 'mix-hygienic', 'mix-hygienic-extern', 'mix-aux-other', 'mix-undefined', 'mix-again', 'dep-set', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
@@ -128,7 +118,7 @@ def checkpoints(out, failures):
 
 
 def ignored(out, failures):
-    """The elaborator's ignored tests (bench/gate/shard-ignored.sh's OUT/ignored/ignored.jsonl): some ran, and each passed."""
+    """The elaborator's ignored tests (rerun.sh's OUT/ignored/ignored.jsonl, bench/ignored-tests.sh's): some ran, and each passed."""
     path = out / 'ignored/ignored.jsonl'
     rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
     if not rows:
@@ -136,6 +126,32 @@ def ignored(out, failures):
     for r in rows:
         if not r['pass']:
             failures.append(('ignored', r['test'], 'failed (see ignored/ignored/' + r['test'] + '.log)'))
+
+
+def projects(out, failures, items=None):
+    """The projects' guard modules (shard-projects.sh's OUT/files/P, as guard-results.py judges a guard run): each one
+    built, and it and each project module of its import closure compatible with stock on own imports."""
+    sys.path.insert(0, str(REPO / 'bench'))
+    from performance import files, own
+    built = files(out)
+    want = set(items) if items else None
+    listed = {}
+    for line in (REPO / 'bench/file-build/guards.txt').read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            project, module = line.split()
+            listed[module] = project
+            if (want is None or module in want) and module not in built.get(project, {}):
+                failures.append(('projects', module, 'not built'))
+    if want is not None:
+        all_built = {m for rows in built.values() for m in rows}
+        for module in sorted(want - set(listed)):
+            if module not in all_built:
+                failures.append(('projects', module, 'not built'))
+    for project, rows in built.items():
+        for module, row in sorted(rows.items()):
+            if not own(row):
+                reason = 'on stand-ins' if row.get('onStandIns') else (row.get('reason') or row.get('firstDifference') or row.get('status'))
+                failures.append(('projects', module, first_line(str(reason))))
 
 
 def lsp(out, failures):
@@ -175,7 +191,9 @@ def tests(out, failures):
 MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
 # The memory milestone's shards (bench/memory-milestone/run.sh leap, OUT/NAME/result.json), each measure's name and the
 # increase over the previous night's that fails the nightly, in percent: the peak's anonymous memory and the process
-# tree's Pss at it by 5%, the cold build's wall time by 10% (VM to VM it varies more).
+# tree's Pss at it by 5%, the cold build's wall time by 10%, in units of the VM's speed at the time (run.sh's
+# calibrationSeconds, their mean): a slower VM or a busier host is not a slower build. A wall time is judged only
+# against a night that has a calibration too.
 MILESTONE = ('memory-milestone', 'memory-milestone-user')
 MILESTONE_LIMITS = {'peakCgroup': ('anon', 5), 'peakPss': ('pss', 5), 'wallSeconds': ('wall', 10)}
 
@@ -186,9 +204,17 @@ def milestone_regressions(before, after):
     found = {}
     for key, (label, percent) in MILESTONE_LIMITS.items():
         a, b = before.get(key), after.get(key)
-        if a and b and 100 * (b - a) > percent * a:
-            unit = (lambda v: f'{v / 2**30:.2f} GiB') if key != 'wallSeconds' else (lambda v: f'{v} s')
-            found[label] = f'{label} {unit(a)} -> {unit(b)} (+{100 * (b - a) / a:.0f}%, over its {percent}%)'
+        if not (a and b):
+            continue
+        if key == 'wallSeconds':
+            ca, cb = (sum(r['calibrationSeconds']) / 2 if r.get('calibrationSeconds') else None for r in (before, after))
+            if not (ca and cb):
+                continue
+            if 100 * (b / cb - a / ca) > percent * (a / ca):
+                found[label] = (f'{label} {a} s -> {b} s, at the VM\'s speed (calibration {ca:.2f} s -> {cb:.2f} s, steal '
+                                f'{after.get("stealPercent")}%) +{100 * (b / cb - a / ca) / (a / ca):.0f}%, over its {percent}%')
+        elif 100 * (b - a) > percent * a:
+            found[label] = f'{label} {a / 2**30:.2f} GiB -> {b / 2**30:.2f} GiB (+{100 * (b - a) / a:.0f}%, over its {percent}%)'
     return found
 
 
@@ -212,7 +238,50 @@ def milestone(out, name, failures):
         failures.append((name, label, f'{text} against {previous[0].name}'))
 
 
+# The parts rerun.sh runs again item by item, and the items of a failure that name none of them (a whole part's).
+ITEMIZED = ('core', 'tests', 'ignored', 'projects')
+WHOLE = {'', 'core', 'lean', 'session'}
+
+
+def reruns(failures):
+    """The commands that run the failures' items again (rerun.sh PART [ITEM...]), a part's items, or the whole
+    part when a failure of it names no item (a shard that did not complete); none for the gate's own failures."""
+    parts = {}
+    for part, item, _ in failures:
+        if part == 'gate':
+            continue
+        whole = item in WHOLE or item.startswith('shard ') or ' ' in item or not (part in ITEMIZED or part.startswith('mathlib'))
+        parts.setdefault(part, set())
+        parts[part] = None if whole or parts[part] is None else parts[part] | {item}
+    return [' '.join(['bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+            for part, items in parts.items()]
+
+
+def rerun(out, part, items):
+    """rerun.sh's results for PART (its ITEMs, or the whole part) judged as the gate judges them."""
+    failures = []
+    if part.startswith('mathlib'):
+        cold(out, part, failures)
+    elif part == 'core':
+        core(out, failures, [p for p in ('core', 'lean') if (out / 'core' / p).is_dir()])
+    elif part == 'core-tests':
+        core(out, failures)
+        tests(out, failures)
+    elif part == 'checks':
+        for check in (stock_olean, checkpoints, lsp):
+            check(out, failures)
+    elif part == 'projects':
+        projects(out, failures, items)
+    else:
+        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
+    print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
+                     [f'  {p} {i}: {f}' for p, i, f in failures]))
+    sys.exit(0 if not failures else 1)
+
+
 def main():
+    if sys.argv[1] == '--rerun':
+        rerun(Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
     out = Path(sys.argv[1])
     failures = []
     # The shards the run started (gate.sh's or nightly.sh's OUT/shards.txt: name, exit status, seconds, cold or warm), each judged
@@ -237,15 +306,15 @@ def main():
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):
             cold(out, name, failures)
-        if name == 'verus':
-            verus(out, failures)
         if name in MILESTONE:
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
+    if any(name == 'projects' for name, *_ in shards):
+        projects(out, failures)
     if any(name == 'ignored' for name, *_ in shards):
         ignored(out, failures)
-    if any(name == 'core-tests' for name, *_ in shards):
+    if any(name == 'checks' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)
         lsp(out, failures)
@@ -255,6 +324,10 @@ def main():
     lines = [f"gate {'PASSES' if not failures else 'FAILS'} at {verdict['revision'][:12]}: {len(failures)} failures"]
     lines += [f'  {p} {i}: {f}' for p, i, f in failures]
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
+    commands = reruns(failures)
+    if commands:
+        lines += ['To run the failing items again in a built checkout (on your VM or with REMOTE_TYPE=xlarge remote-run COMMAND):']
+        lines += [f'  {c}' for c in commands]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))
     sys.exit(0 if not failures else 1)

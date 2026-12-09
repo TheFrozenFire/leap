@@ -2,6 +2,7 @@
 //! (`LeapExport`, `ParseExport`) wrote of it, decoded through the generated views once each value read is checked to be
 //! the type it is read as (`Shapes`). Nothing here reads a field by a hand-written position, and a value that is not what
 //! the views read it as is an error naming it, never a read outside it.
+#![forbid(unsafe_code)]
 use super::MetaHost;
 use super::lend::Lend as _;
 use super::syntax::native_name_ref;
@@ -132,7 +133,7 @@ fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Cons
         V::CtorInfo(c) => c.val().to_constant_val(),
         V::RecInfo(c) => c.val().to_constant_val(),
     };
-    let what = lean_rt::name::name_string(cv.name().raw());
+    let what = lean_rt::name::to_string(cv.name());
     let name = native_name_ref(h, cv.name());
     let lparams = names(h, cv.level_params());
     let ty = expr(h, cv.type_())?;
@@ -194,7 +195,7 @@ fn entries_of<'a, T: lean_rt::verified::Shape>(data: Ref<'a, lean::ModuleData>, 
     let mut out = Vec::new();
     for pair in data.entries().iter() {
         let (n, es) = (pair.fst(), pair.snd());
-        if lean_rt::name::name_string(n.raw()) != ext { continue; }
+        if lean_rt::name::to_string(n) != ext { continue; }
         for e in es.iter() {
             out.push(e.check_shape::<T>().map_err(|e| format!("an entry of {ext}: {e}"))?);
         }

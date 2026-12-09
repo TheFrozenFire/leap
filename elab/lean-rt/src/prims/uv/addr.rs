@@ -1,8 +1,8 @@
 //! `Std.Net` addresses: Lean's `runtime/uv/net_addr.cpp`. An `IPv4Addr` is its four octets (an array of `UInt8`), an
 //! `IPv6Addr` its eight segments (`UInt16`); an `IPAddr` and a `SocketAddress` tag 0 for IPv4 and 1 for IPv6, a socket
 //! address's fields its address and its port (a `UInt16`).
-#![deny(unsafe_code)]
-use super::ffi::{self, IpAddr, SockAddr};
+#![forbid(unsafe_code)]
+use leap_sys::uv::{self as ffi, IpAddr, SockAddr};
 use super::ok_value;
 use crate::obj::*;
 use crate::prims::io::invalid_argument;

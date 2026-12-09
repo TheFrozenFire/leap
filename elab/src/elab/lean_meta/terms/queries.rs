@@ -3,16 +3,27 @@
 use super::*;
 use lean_rt::typed::Erased;
 use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
-use lean_rt::views::{AssocListView, TreeImpl, TreeImplView};
+use lean_rt::views::{AssocListView, TreeImpl, TreeImplMut, TreeImplView};
 
 /// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
 /// from the tree.
 fn name_tree_value<'a, V>(mut tree: Ref<'a, TreeImpl<lean::Name, V>>, key: Ref<lean::Name>) -> Option<Ref<'a, V>> {
+    let hk = key.hash();
     while let TreeImplView::Inner(n) = tree.view() {
-        match key.quick_cmp(n.k()) {
-            std::cmp::Ordering::Less => tree = n.l(),
-            std::cmp::Ordering::Greater => tree = n.r(),
-            std::cmp::Ordering::Equal => return Some(n.v()),
+        let k = n.k();
+        let hb = k.hash();
+        if hk < hb {
+            tree = n.l();
+        } else if hk > hb {
+            tree = n.r();
+        } else if key.same(k) {
+            return Some(n.v());
+        } else {
+            match lean_rt::name::quick_cmp_same_hash(key, k) {
+                std::cmp::Ordering::Less => tree = n.l(),
+                std::cmp::Ordering::Greater => tree = n.r(),
+                std::cmp::Ordering::Equal => return Some(n.v()),
+            }
         }
     }
     None
@@ -49,6 +60,420 @@ lean_rt::prim! {
     /// `NameMap.contains`'s tree lookup.
     fn name_tree_contains[C: Core](_rt: H<C>) for lean_rt::overrides::DTreeMapImplContainsAtredArg => (key, tree) -> bool {
         Ok(name_tree_value(tree, key).is_some())
+    }
+}
+
+const TREE_DELTA: usize = 3;
+const TREE_RATIO: usize = 2;
+
+#[inline(always)]
+fn tree_leaf<V>() -> Obj<TreeImpl<lean::Name, V>> {
+    Obj::<TreeImpl<lean::Name, V>>::leaf()
+}
+
+#[inline(always)]
+fn tree_size<V>(t: Ref<'_, TreeImpl<lean::Name, V>>) -> Option<usize> {
+    match t.view() {
+        TreeImplView::Leaf => Some(0),
+        TreeImplView::Inner(n) => n.size().to_machine(),
+    }
+}
+
+#[inline(always)]
+fn tree_inner<V>(
+    sz: usize,
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Obj<TreeImpl<lean::Name, V>> {
+    Obj::<TreeImpl<lean::Name, V>>::inner(Obj::small(sz), k, v, l, r)
+}
+
+#[inline(always)]
+fn mut_inner<V>(m: &lean_rt::views::TreeImplInnerMut<lean::Name, V>) -> lean_rt::views::TreeImplInner<'_, lean::Name, V> {
+    let TreeImplView::Inner(n) = m.get().view() else { unreachable!() };
+    n
+}
+
+#[inline]
+fn unpack_tree_inner<V>(
+    t: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<(usize, Obj<lean::Name>, Obj<V>, Obj<TreeImpl<lean::Name, V>>, Obj<TreeImpl<lean::Name, V>>)> {
+    if matches!(t.borrow().view(), TreeImplView::Leaf) {
+        return None;
+    }
+    if t.is_exclusive() {
+        let TreeImplMut::Inner(mut m) = t.into_mut() else { unreachable!() };
+        let sz = mut_inner(&m).size().to_machine()?;
+        let k = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+        let v = mut_inner(&m).v().to_owned();
+        let l = m.replace_l(tree_leaf());
+        let r = m.replace_r(tree_leaf());
+        Some((sz, k, v, l, r))
+    } else {
+        let TreeImplView::Inner(n) = t.borrow().view() else { unreachable!() };
+        let sz = n.size().to_machine()?;
+        Some((sz, n.k().to_owned(), n.v().to_owned(), n.l().to_owned(), n.r().to_owned()))
+    }
+}
+
+#[inline]
+fn is_leaf_children<V>(t: Ref<'_, TreeImpl<lean::Name, V>>) -> bool {
+    let TreeImplView::Inner(n) = t.view() else { return false };
+    matches!(n.l().view(), TreeImplView::Leaf) && matches!(n.r().view(), TreeImplView::Leaf)
+}
+
+/// Lean's `Std.DTreeMap.Internal.Impl.balanceL!` (`delta = 3`, `ratio = 2`).
+fn balance_l<V>(
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<Obj<TreeImpl<lean::Name, V>>> {
+    let rs = tree_size(r.borrow())?;
+    let ls = tree_size(l.borrow())?;
+    if rs == 0 {
+        if ls == 0 {
+            return Some(tree_inner(1, k, v, tree_leaf(), tree_leaf()));
+        }
+        if is_leaf_children(l.borrow()) {
+            return Some(tree_inner(2, k, v, l, tree_leaf()));
+        }
+        let (_, lk, lv, ll, lr) = unpack_tree_inner(l)?;
+        let lls = tree_size(ll.borrow())?;
+        let lrs = tree_size(lr.borrow())?;
+        if lls == 0 {
+            let (_, lrk, lrv, _, _) = unpack_tree_inner(lr)?;
+            return Some(tree_inner(
+                3,
+                lrk,
+                lrv,
+                tree_inner(1, lk, lv, tree_leaf(), tree_leaf()),
+                tree_inner(1, k, v, tree_leaf(), tree_leaf()),
+            ));
+        }
+        if lrs == 0 {
+            return Some(tree_inner(3, lk, lv, ll, tree_inner(1, k, v, tree_leaf(), tree_leaf())));
+        }
+        return Some(tree_inner(1 + ls, lk, lv, ll, tree_inner(1 + lrs, k, v, lr, tree_leaf())));
+    }
+    if ls == 0 {
+        return Some(tree_inner(1 + rs, k, v, tree_leaf(), r));
+    }
+    if ls > TREE_DELTA * rs {
+        let (_, lk, lv, ll, lr) = unpack_tree_inner(l)?;
+        let lls = tree_size(ll.borrow())?;
+        let lrs = tree_size(lr.borrow())?;
+        if lls == 0 || lrs == 0 {
+            return None;
+        }
+        if lrs < TREE_RATIO * lls {
+            return Some(tree_inner(1 + ls + rs, lk, lv, ll, tree_inner(1 + rs + lrs, k, v, lr, r)));
+        }
+        let (_, lrk, lrv, lrl, lrr) = unpack_tree_inner(lr)?;
+        let lrls = tree_size(lrl.borrow())?;
+        let lrrs = tree_size(lrr.borrow())?;
+        return Some(tree_inner(
+            1 + ls + rs,
+            lrk,
+            lrv,
+            tree_inner(1 + lls + lrls, lk, lv, ll, lrl),
+            tree_inner(1 + rs + lrrs, k, v, lrr, r),
+        ));
+    }
+    Some(tree_inner(1 + ls + rs, k, v, l, r))
+}
+
+/// Lean's `Std.DTreeMap.Internal.Impl.balanceR!` (`delta = 3`, `ratio = 2`).
+fn balance_r<V>(
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+    l: Obj<TreeImpl<lean::Name, V>>,
+    r: Obj<TreeImpl<lean::Name, V>>,
+) -> Option<Obj<TreeImpl<lean::Name, V>>> {
+    let ls = tree_size(l.borrow())?;
+    let rs = tree_size(r.borrow())?;
+    if ls == 0 {
+        if rs == 0 {
+            return Some(tree_inner(1, k, v, tree_leaf(), tree_leaf()));
+        }
+        if is_leaf_children(r.borrow()) {
+            return Some(tree_inner(2, k, v, tree_leaf(), r));
+        }
+        let (_, rk, rv, rl, rr) = unpack_tree_inner(r)?;
+        let rls = tree_size(rl.borrow())?;
+        let rrs = tree_size(rr.borrow())?;
+        if rls == 0 {
+            return Some(tree_inner(3, rk, rv, tree_inner(1, k, v, tree_leaf(), tree_leaf()), rr));
+        }
+        if rrs == 0 {
+            let (_, rlk, rlv, _, _) = unpack_tree_inner(rl)?;
+            return Some(tree_inner(
+                3,
+                rlk,
+                rlv,
+                tree_inner(1, k, v, tree_leaf(), tree_leaf()),
+                tree_inner(1, rk, rv, tree_leaf(), tree_leaf()),
+            ));
+        }
+        return Some(tree_inner(1 + rs, rk, rv, tree_inner(1 + rls, k, v, tree_leaf(), rl), rr));
+    }
+    if rs == 0 {
+        return Some(tree_inner(1 + ls, k, v, l, tree_leaf()));
+    }
+    if rs > TREE_DELTA * ls {
+        let (_, rk, rv, rl, rr) = unpack_tree_inner(r)?;
+        let rls = tree_size(rl.borrow())?;
+        let rrs = tree_size(rr.borrow())?;
+        if rls == 0 || rrs == 0 {
+            return None;
+        }
+        if rls < TREE_RATIO * rrs {
+            return Some(tree_inner(1 + ls + rs, rk, rv, tree_inner(1 + ls + rls, k, v, l, rl), rr));
+        }
+        let (_, rlk, rlv, rll, rlr) = unpack_tree_inner(rl)?;
+        let rlls = tree_size(rll.borrow())?;
+        let rlrs = tree_size(rlr.borrow())?;
+        return Some(tree_inner(
+            1 + ls + rs,
+            rlk,
+            rlv,
+            tree_inner(1 + ls + rlls, k, v, l, rll),
+            tree_inner(1 + rrs + rlrs, rk, rv, rlr, rr),
+        ));
+    }
+    Some(tree_inner(1 + ls + rs, k, v, l, r))
+}
+
+fn name_tree_upsert_rec<V, A>(
+    tree: Obj<TreeImpl<lean::Name, V>>,
+    k: Obj<lean::Name>,
+    arg: A,
+    on_new: fn(A) -> Obj<V>,
+    on_existing: fn(A, Obj<V>) -> Obj<V>,
+) -> Option<(Obj<TreeImpl<lean::Name, V>>, bool)> {
+    match tree.into_mut() {
+        TreeImplMut::Leaf => Some((tree_inner(1, k, on_new(arg), tree_leaf(), tree_leaf()), true)),
+        TreeImplMut::Inner(mut m) => {
+            let ord = k.borrow().quick_cmp(mut_inner(&m).k());
+            match ord {
+                std::cmp::Ordering::Equal => {
+                    m.set_k(k);
+                    m.update_v(|old| on_existing(arg, old));
+                    Some((m.into_obj(), false))
+                }
+                std::cmp::Ordering::Less => {
+                    let l = m.replace_l(tree_leaf());
+                    let (l2, grew) = name_tree_upsert_rec(l, k, arg, on_new, on_existing)?;
+                    if !grew {
+                        m.set_l(l2);
+                        return Some((m.into_obj(), false));
+                    }
+                    let ls2 = tree_size(l2.borrow())?;
+                    let rs = tree_size(mut_inner(&m).r())?;
+                    if (rs > 0 && ls2 <= TREE_DELTA * rs) || (rs == 0 && ls2 == 1) {
+                        m.set_l(l2);
+                        m.set_size(Obj::small(1 + ls2 + rs));
+                        return Some((m.into_obj(), true));
+                    }
+                    let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                    let nv = mut_inner(&m).v().to_owned();
+                    let r = m.replace_r(tree_leaf());
+                    drop(m);
+                    Some((balance_l(nk, nv, l2, r)?, true))
+                }
+                std::cmp::Ordering::Greater => {
+                    let r = m.replace_r(tree_leaf());
+                    let (r2, grew) = name_tree_upsert_rec(r, k, arg, on_new, on_existing)?;
+                    if !grew {
+                        m.set_r(r2);
+                        return Some((m.into_obj(), false));
+                    }
+                    let ls = tree_size(mut_inner(&m).l())?;
+                    let rs2 = tree_size(r2.borrow())?;
+                    if (ls > 0 && rs2 <= TREE_DELTA * ls) || (ls == 0 && rs2 == 1) {
+                        m.set_r(r2);
+                        m.set_size(Obj::small(1 + ls + rs2));
+                        return Some((m.into_obj(), true));
+                    }
+                    let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                    let nv = mut_inner(&m).v().to_owned();
+                    let l = m.replace_l(tree_leaf());
+                    drop(m);
+                    Some((balance_r(nk, nv, l, r2)?, true))
+                }
+            }
+        }
+    }
+}
+
+/// Insert `(k, v)` into a `NameMap` (`Std.DTreeMap.Internal.Impl Name V` ordered by `Name.quickCmp`).
+pub(in crate::elab::lean_meta) fn name_tree_insert<V>(
+    tree: Obj<TreeImpl<lean::Name, V>>,
+    k: Obj<lean::Name>,
+    v: Obj<V>,
+) -> R<Obj<TreeImpl<lean::Name, V>>> {
+    name_tree_upsert_rec(tree, k, v, |v| v, |v, _| v)
+        .map(|(t, _)| t)
+        .ok_or_else(|| lean_rt::interp::Trap("NameMap.insert: unbalanced tree".into()))
+}
+
+fn name_set_insert_rec(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+) -> Option<(Obj<NameTree>, bool)> {
+    if matches!(tree.borrow().view(), TreeImplView::Leaf) {
+        return Some((tree_inner(1, k, Obj::scalar(0), tree_leaf(), tree_leaf()), true));
+    }
+    if tree.is_exclusive() {
+        let TreeImplMut::Inner(mut m) = tree.into_mut() else { unreachable!() };
+        match k.borrow().quick_cmp(mut_inner(&m).k()) {
+            std::cmp::Ordering::Equal => Some((m.into_obj(), false)),
+            std::cmp::Ordering::Less => {
+                let l = m.replace_l(tree_leaf());
+                let (l2, grew) = name_set_insert_rec(l, k)?;
+                if !grew {
+                    m.set_l(l2);
+                    return Some((m.into_obj(), false));
+                }
+                let ls2 = tree_size(l2.borrow())?;
+                let rs = tree_size(mut_inner(&m).r())?;
+                if (rs > 0 && ls2 <= TREE_DELTA * rs) || (rs == 0 && ls2 == 1) {
+                    m.set_l(l2);
+                    m.set_size(Obj::small(1 + ls2 + rs));
+                    return Some((m.into_obj(), true));
+                }
+                let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                let nv = mut_inner(&m).v().to_owned();
+                let r = m.replace_r(tree_leaf());
+                drop(m);
+                Some((balance_l(nk, nv, l2, r)?, true))
+            }
+            std::cmp::Ordering::Greater => {
+                let r = m.replace_r(tree_leaf());
+                let (r2, grew) = name_set_insert_rec(r, k)?;
+                if !grew {
+                    m.set_r(r2);
+                    return Some((m.into_obj(), false));
+                }
+                let ls = tree_size(mut_inner(&m).l())?;
+                let rs2 = tree_size(r2.borrow())?;
+                if (ls > 0 && rs2 <= TREE_DELTA * ls) || (ls == 0 && rs2 == 1) {
+                    m.set_r(r2);
+                    m.set_size(Obj::small(1 + ls + rs2));
+                    return Some((m.into_obj(), true));
+                }
+                let nk = m.replace_k(Obj::<lean::Name>::anonymous_impl());
+                let nv = mut_inner(&m).v().to_owned();
+                let l = m.replace_l(tree_leaf());
+                drop(m);
+                Some((balance_r(nk, nv, l, r2)?, true))
+            }
+        }
+    } else {
+        let ord = {
+            let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+            k.borrow().quick_cmp(n.k())
+        };
+        match ord {
+            std::cmp::Ordering::Equal => Some((tree, false)),
+            std::cmp::Ordering::Less => {
+                let l = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    n.l().to_owned()
+                };
+                let (l2, grew) = name_set_insert_rec(l, k)?;
+                if !grew {
+                    return Some((tree, false));
+                }
+                let (nk, nv, r) = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    (n.k().to_owned(), n.v().to_owned(), n.r().to_owned())
+                };
+                drop(tree);
+                Some((balance_l(nk, nv, l2, r)?, true))
+            }
+            std::cmp::Ordering::Greater => {
+                let r = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    n.r().to_owned()
+                };
+                let (r2, grew) = name_set_insert_rec(r, k)?;
+                if !grew {
+                    return Some((tree, false));
+                }
+                let (nk, nv, l) = {
+                    let TreeImplView::Inner(n) = tree.borrow().view() else { unreachable!() };
+                    (n.k().to_owned(), n.v().to_owned(), n.l().to_owned())
+                };
+                drop(tree);
+                Some((balance_r(nk, nv, l, r2)?, true))
+            }
+        }
+    }
+}
+
+/// Insert `k` into a `NameSet` in a single traversal, returning `tree` unchanged without copying if `k` is already present.
+pub(in crate::elab::lean_meta) fn name_set_insert_obj(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+) -> R<Obj<NameTree>> {
+    name_set_insert_rec(tree, k)
+        .map(|(t, _)| t)
+        .ok_or_else(|| lean_rt::interp::Trap("NameSet.insert: unbalanced tree".into()))
+}
+
+/// Prepend `elem` to the list bound to `k` in a `TokenMap` (`Std.TreeMap Name (List E) Name.quickCmp`) in one walk.
+pub(in crate::elab::lean_meta) fn name_tree_prepend<E>(
+    tree: Obj<TreeImpl<lean::Name, List<E>>>,
+    k: Obj<lean::Name>,
+    elem: Obj<E>,
+) -> R<Obj<TreeImpl<lean::Name, List<E>>>> {
+    name_tree_upsert_rec(
+        tree,
+        k,
+        elem,
+        |e| Obj::<List<E>>::cons(e, Obj::list_of(std::iter::empty())),
+        |e, old| Obj::<List<E>>::cons(e, old),
+    )
+    .map(|(t, _)| t)
+    .ok_or_else(|| lean_rt::interp::Trap("TokenMap.insert: unbalanced tree".into()))
+}
+
+/// Type-erased `TokenMap.insert` (`Std.TreeMap Name (List α) Name.quickCmp`), prepending `elem` in one walk.
+pub(in crate::elab::lean_meta) fn name_tree_prepend_any(
+    tree: Obj<NameTree>,
+    k: Obj<lean::Name>,
+    elem: Obj,
+) -> R<Obj<NameTree>> {
+    name_tree_upsert_rec(
+        tree,
+        k,
+        elem,
+        |e| Obj::ctor(1, [e, Obj::scalar(0)], 0),
+        |e, old| Obj::ctor(1, [e, old], 0),
+    )
+    .map(|(t, _)| t)
+    .ok_or_else(|| lean_rt::interp::Trap("TokenMap.insert: unbalanced tree".into()))
+}
+
+lean_rt::prim! {
+    /// `Lean.NameMap.insert`.
+    fn name_map_insert[C: Core](_rt: H<C>) for lean_rt::overrides::NameMapInsert => (_a, tree, key, value) -> Obj<NameTree> {
+        name_tree_insert(tree, key, value)
+    }
+}
+lean_rt::prim! {
+    /// `Lean.NameSet.insert`.
+    fn name_set_insert[C: Core](_rt: H<C>) for lean_rt::overrides::NameSetInsert => (tree, key) -> Obj<NameTree> {
+        name_set_insert_obj(tree, key)
+    }
+}
+lean_rt::prim! {
+    /// `Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg`.
+    fn name_tree_insert_prim[C: Core](_rt: H<C>) for lean_rt::overrides::DTreeMapImplInsertAtredArg => (key, value, tree) -> Obj<NameTree> {
+        name_tree_insert(tree, key, value)
     }
 }
 lean_rt::prim! {
@@ -129,20 +554,66 @@ lean_rt::prim! {
     }
 }
 
+#[inline]
+fn level_normalized_native(lv: &crate::level::LevelStore, mut l: crate::level::Level) -> bool {
+    loop {
+        match lv.get(l) {
+            crate::level::LNode::Zero | crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => return true,
+            crate::level::LNode::Succ(u) => l = u,
+            crate::level::LNode::Max(..) | crate::level::LNode::IMax(..) => return false,
+        }
+    }
+}
+
+/// Whether universe level `u` is a successor chain over zero, a parameter or a metavariable (`isAlreadyNormalizedCheap`).
+pub(super) fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Level>) -> R<bool> {
+    if let Some((k, _)) = u.erase().external_word() && k & 0xff == super::super::handles::K_LEVEL {
+        let l = crate::level::Level((k >> 32) as u32);
+        return Ok(level_normalized_native(&rt.elab().m.st_ref().lv, l));
+    }
+    loop {
+        match u.view(rt)? {
+            LevelView::Zero | LevelView::Param(_) | LevelView::Mvar(_) => return Ok(true),
+            LevelView::Succ(v) => u = v.field0(rt)?,
+            LevelView::Max(_) | LevelView::Imax(_) => return Ok(false),
+        }
+    }
+}
+
 /// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
 /// metavariable.
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: E) -> R<bool> {
-    fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Level>) -> R<bool> {
-        loop {
-            match u.view(rt)? {
-                LevelView::Zero | LevelView::Param(_) | LevelView::Mvar(_) => return Ok(true),
-                LevelView::Succ(v) => u = v.field0(rt)?,
-                LevelView::Max(_) | LevelView::Imax(_) => return Ok(false),
+    let native = if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        Some(crate::expr::Expr((k >> 32) as u32))
+    } else {
+        super::super::lazy_value::type_term(&mut rt.host, root.erase())
+    };
+    if let Some(root_expr) = native {
+        let st = rt.elab().m.st_ref();
+        let mut seen = FxHashSet::default();
+        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![root_expr];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) { continue; }
+            match st.get(e) {
+                crate::expr::E::Sort(l) => {
+                    if !level_normalized_native(&st.lv, l) { return Ok(false); }
+                }
+                crate::expr::E::Const(_, us) => {
+                    for &l in st.lv.list_get(us) {
+                        if !level_normalized_native(&st.lv, l) { return Ok(false); }
+                    }
+                }
+                crate::expr::E::App(f, a) => todo.extend([a, f]),
+                crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => todo.extend([b, t]),
+                crate::expr::E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                crate::expr::E::Proj(_, _, y) | crate::expr::E::MData(_, y) => todo.push(y),
+                _ => {}
             }
         }
+        return Ok(true);
     }
     let mut seen = FxHashSet::default();
-    let mut todo = vec![root];
+    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![root];
     while let Some(e) = todo.pop() {
         if !seen.insert(e.addr()) { continue; }
         let v = e.view(rt)?;
@@ -173,6 +644,30 @@ lean_rt::prim! {
 pub(in super::super) fn expr_eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
     if a.same(b) {
         return Ok(true);
+    }
+    let (ae, be) = (a.erase(), b.erase());
+    if !ae.is_external() && !be.is_external() {
+        if ae.obj_tag() != be.obj_tag()
+            || ae.scalar_field::<u64>(ae.num_objs(), 0) as u32 != be.scalar_field::<u64>(be.num_objs(), 0) as u32
+        {
+            return Ok(false);
+        }
+        return eq(rt, a, b, binders);
+    }
+    if let (Some((ka, _)), Some((kb, _))) = (ae.external_word(), be.external_word())
+        && ka & 0xff == super::super::handles::K_EXPR
+        && kb & 0xff == super::super::handles::K_EXPR
+    {
+        let (xa, xb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+        if xa == xb {
+            return Ok(true);
+        }
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+            return Ok(false);
+        }
+        if rt.host.hs.fvar_alts().is_empty() {
+            return Ok(rt.elab().m.st_ref().expr_equal(xa, xb, binders));
+        }
     }
     // Lean rejects unequal cached hashes before traversing either expression.
     if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
@@ -205,6 +700,101 @@ lean_rt::prim! {
 /// `AlphaShareCommon.alphaEq`: equality up to physically shared children.
 pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
     if x.same(y) { return Ok(true); }
+    let (rx, ry) = (x.erase(), y.erase());
+    if !rx.is_external() && !ry.is_external() {
+        let tx = rx.obj_tag();
+        if tx != ry.obj_tag() { return Ok(false); }
+        return match tx {
+            5 => Ok(rx.field(0).same(ry.field(0)) && rx.field(1).same(ry.field(1))),
+            6 | 7 => Ok(rx.field(1).same(ry.field(1)) && rx.field(2).same(ry.field(2))),
+            8 => Ok(rx.scalar_field::<u8>(4, 8) == ry.scalar_field::<u8>(4, 8)
+                && rx.field(2).same(ry.field(2))
+                && rx.field(3).same(ry.field(3))),
+            10 => {
+                if !rx.field(1).same(ry.field(1)) { return Ok(false); }
+                lean_rt::calls::kvmap_eqv(
+                    rt,
+                    rx.field(0).downcast().map_err(Trap)?,
+                    ry.field(0).downcast().map_err(Trap)?,
+                )
+            }
+            11 => Ok(rx.field(2).same(ry.field(2))
+                && rx.field(0).downcast::<lean::Name>().map_err(Trap)?.eq(ry.field(0).downcast::<lean::Name>().map_err(Trap)?)
+                && rx.field(1).downcast::<Nat>().map_err(Trap)?.eq(ry.field(1).downcast::<Nat>().map_err(Trap)?)),
+            _ => {
+                if rx.scalar_field::<u64>(rx.num_objs(), 0) as u32 != ry.scalar_field::<u64>(ry.num_objs(), 0) as u32 {
+                    return Ok(false);
+                }
+                eq(rt, x, y, false)
+            }
+        };
+    }
+    // Fast pre-check when at least one side is a K_EXPR handle: compare tags and native child IDs
+    // without projecting temporary child handles on mismatches.
+    let (xe, ye) = (rx.is_external(), ry.is_external());
+    if xe != ye {
+        let (h_ref, p_ref) = if xe { (rx, ry) } else { (ry, rx) };
+        if let Some((kh, dh)) = h_ref.external_word() && kh & 0xff == super::super::handles::K_EXPR {
+            let th = super::super::handles::handle_tag(kh);
+            let tp = p_ref.obj_tag();
+            if th != tp { return Ok(false); }
+            let eh = crate::expr::Expr((kh >> 32) as u32);
+            if th <= CONST || th == 9 {
+                if let Some(hd) = rt.host.hs.slot_data(dh)
+                    && hd as u32 != p_ref.scalar_field::<u64>(p_ref.num_objs(), 0) as u32
+                {
+                    return Ok(false);
+                }
+                return super::eq_native_lean(rt, eh, p_ref.downcast().map_err(Trap)?, false);
+            }
+            // A K_EXPR handle's projected child is always a K_EXPR handle with the native child's store ID.
+            // If the plain Lean Expr's corresponding child is not an external K_EXPR handle with that exact ID,
+            // pointer equality (`same`) is guaranteed false without ever projecting.
+            let same_child_id = |child: crate::expr::Expr, pf: Ref<'_>| -> bool {
+                pf.external_word().is_some_and(|(k, _)| k & 0xff == super::super::handles::K_EXPR && (k >> 32) as u32 == child.0)
+            };
+            let matches_ids = match rt.elab().m.st_ref().get(eh) {
+                crate::expr::E::App(f, a) => same_child_id(f, p_ref.field(0)) && same_child_id(a, p_ref.field(1)),
+                crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => same_child_id(t, p_ref.field(1)) && same_child_id(b, p_ref.field(2)),
+                crate::expr::E::Let(_, _, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
+                crate::expr::E::MData(_, b) => same_child_id(b, p_ref.field(1)),
+                crate::expr::E::Proj(_, _, b) => same_child_id(b, p_ref.field(2)),
+                _ => false,
+            };
+            if !matches_ids { return Ok(false); }
+        }
+    } else if let (Some((kx, dx)), Some((ky, dy))) = (rx.external_word(), ry.external_word())
+        && kx & 0xff == super::super::handles::K_EXPR
+        && ky & 0xff == super::super::handles::K_EXPR
+    {
+        let tx = super::super::handles::handle_tag(kx);
+        let ty = super::super::handles::handle_tag(ky);
+        if tx != ty { return Ok(false); }
+        let (ex, ey) = (crate::expr::Expr((kx >> 32) as u32), crate::expr::Expr((ky >> 32) as u32));
+        if tx <= CONST || tx == 9 {
+            if ex == ey { return Ok(true); }
+            if let (Some(dx_data), Some(dy_data)) = (rt.host.hs.slot_data(dx), rt.host.hs.slot_data(dy))
+                && dx_data as u32 != dy_data as u32
+            {
+                return Ok(false);
+            }
+            if rt.host.hs.fvar_alts().is_empty() {
+                return Ok(rt.elab().m.st_ref().expr_equal(ex, ey, false));
+            }
+        } else if ex != ey {
+            let st = rt.elab().m.st_ref();
+            let same_kids = match (st.get(ex), st.get(ey)) {
+                (crate::expr::E::App(fx, ax), crate::expr::E::App(fy, ay)) => fx == fy && ax == ay,
+                (crate::expr::E::Lam(_, _, tx, bx), crate::expr::E::Lam(_, _, ty, by))
+                | (crate::expr::E::Pi(_, _, tx, bx), crate::expr::E::Pi(_, _, ty, by)) => tx == ty && bx == by,
+                (crate::expr::E::Let(_, _, vx, bx, ndx), crate::expr::E::Let(_, _, vy, by, ndy)) => ndx == ndy && vx == vy && bx == by,
+                (crate::expr::E::MData(_, bx), crate::expr::E::MData(_, by)) => bx == by,
+                (crate::expr::E::Proj(sx, ix, bx), crate::expr::E::Proj(sy, iy, by)) => sx == sy && ix == iy && bx == by,
+                _ => false,
+            };
+            if !same_kids { return Ok(false); }
+        }
+    }
     let (vx, vy) = (x.view(rt)?, y.view(rt)?);
     let t = expr_kind(vx);
     if t <= CONST || t == 9 { return eq(rt, x, y, false); }
@@ -253,7 +843,7 @@ lean_rt::prim! {
 
 /// `Core.instantiateTypeLevelParams c us` from the Core state's cache: the cached type when its levels are `us`, else
 /// Lean's code, which instantiates the type and caches it.
-fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, info: Ref<lean::ConstantVal>, us: Ref<List<lean::Level>>, state: Ref<StRef<lean::CoreState>>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+pub(in super::super) fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, info: Ref<lean::ConstantVal>, us: Ref<List<lean::Level>>, state: Ref<StRef<lean::CoreState>>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
     let name = info.name();
     let map = state.get(rt).cache().inst_level_type().to_owned();
     let found = super::super::phm::phm_find(map.borrow(), name.hash(), |other| Ok::<_, lean_rt::interp::Trap>(name.eq(other)))?;
@@ -325,10 +915,20 @@ lean_rt::prim! {
     }
 }
 
+/// `Sym.isUnfoldReducibleCandidate env declName`: reducible, not a grind gadget, and not a projection function.
+pub(super) fn is_unfold_reducible_candidate<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
+    if super::super::boundary::reducibility_status_cached(rt, env, name)? != 0 {
+        return Ok(false);
+    }
+    if is_grind_internal(name) {
+        return Ok(false);
+    }
+    Ok(!super::super::boundary::is_projection_fn_cached(rt, env, name)?)
+}
+
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
-    let mut constants = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut todo = vec![root];
     while let Some(e) = todo.pop() {
@@ -336,20 +936,10 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
         let v = e.view(rt)?;
         if let ExprView::Const(c) = v {
             let name = c.decl_name(rt)?;
-            let key = NameKey(name);
-            let candidate = match constants.get(&key) {
-                Some(&value) => value,
-                None => {
-                    let mut candidate = lean_rt::calls::get_reducibility_status_core(rt, env.clone(), name.to_owned())? == 0;
-                    if candidate && is_grind_internal(name) { candidate = false; }
-                    if candidate {
-                        candidate = lean_rt::calls::get_projection_fn_info(rt, env.clone(), name.to_owned())?.borrow().get().is_none();
-                    }
-                    constants.insert(key, candidate);
-                    candidate
-                }
-            };
-            if candidate { return Ok(true); }
+            if is_unfold_reducible_candidate(rt, env.borrow(), name)? {
+                return Ok(true);
+            }
+            continue;
         }
         // Children in reverse, so that the walk visits them in order.
         todo.extend(children(rt, v)?.into_iter().rev());
@@ -418,6 +1008,9 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(name_map_contains::<C>());
     rt.over_sig(name_set_contains::<C>());
     rt.over_sig(name_tree_contains::<C>());
+    rt.over_sig(name_map_insert::<C>());
+    rt.over_sig(name_set_insert::<C>());
+    rt.over_sig(name_tree_insert_prim::<C>());
     rt.over_sig(unfold_target_full::<C>());
     rt.over_sig(unfold_target_reduced::<C>());
     rt.over_sig(collect_deps::<C>());

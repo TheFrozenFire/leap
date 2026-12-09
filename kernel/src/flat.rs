@@ -5,27 +5,32 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const NODES: usize = 1;
-pub(crate) const NODES_ESC: usize = 2;
-pub(crate) const META: usize = 3;
-pub(crate) const META_ESC: usize = 4;
-pub(crate) const LEVELS: usize = 5;
-pub(crate) const NAMES: usize = 6;
-pub(crate) const DECLS: usize = 7;
-pub(crate) const WORDS: usize = 8;
-pub(crate) const BYTES: usize = 9;
-pub(crate) const HINTS: usize = 10;
-pub(crate) const HINT_TABLE: usize = 11;
-pub(crate) const LEVEL_TABLE: usize = 12;
-pub(crate) const NAME_TABLE: usize = 13;
-pub(crate) const DISPLAY_TABLE: usize = 14;
-pub(crate) const DECL_INDEX: usize = 15;
-pub(crate) const FREE_NAMES: usize = 16;
-pub(crate) const BOOTSTRAP: usize = 17;
-const SECTIONS: usize = 17;
-const WIDTHS: [u64; SECTIONS] = [12, 12, 4, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
+pub(crate) const PACKED_NODES: usize = 1;
+pub(crate) const EXTRA: usize = 2;
+pub(crate) const LEVEL_ARGS: usize = 3;
+pub(crate) const WIDE_MASKS: usize = 4;
+pub(crate) const NATS: usize = 5;
+pub(crate) const STRS: usize = 6;
+pub(crate) const LEVELS: usize = 7;
+pub(crate) const NAMES: usize = 8;
+pub(crate) const DECLS: usize = 9;
+pub(crate) const WORDS: usize = 10;
+pub(crate) const BYTES: usize = 11;
+pub(crate) const HINTS: usize = 12;
+pub(crate) const HINT_TABLE: usize = 13;
+pub(crate) const LEVEL_TABLE: usize = 14;
+pub(crate) const NAME_TABLE: usize = 15;
+pub(crate) const DISPLAY_TABLE: usize = 16;
+pub(crate) const DECL_INDEX: usize = 17;
+pub(crate) const FREE_NAMES: usize = 18;
+pub(crate) const FREE_BOUNDS: usize = 19;
+pub(crate) const BOOTSTRAP: usize = 20;
+const SECTIONS: usize = 20;
+const WIDTHS: [u64; SECTIONS] = [
+    16, 8, 4, 8, 12, 12, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 8, 1,
+];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 9;
+const VERSION: u64 = 10;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
@@ -76,19 +81,8 @@ pub(crate) struct Image {
     pub count: usize,
     pub sections: Vec<Data>,
 }
-fn bad(message: &str) -> io::Error {
+pub(crate) fn bad(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-pub(crate) fn identity(path: &std::path::Path) -> io::Result<(u64, u64)> {
-    let metadata = path.metadata()?;
-    let modified = metadata
-        .modified()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| bad("export timestamp predates epoch"))?;
-    Ok((
-        metadata.len(),
-        u64::try_from(modified.as_nanos()).map_err(|_| bad("export timestamp out of range"))?,
-    ))
 }
 fn fingerprint() -> u64 {
     u64::from_str_radix(env!("KERNEL_BASE_ABI"), 16).expect("kernel ABI fingerprint")
@@ -216,15 +210,17 @@ pub(crate) fn read_directory(all: &[u8], source: (u64, u64), fingerprint: u64) -
         i += 1;
     }
     if end != file_len
-        || counts[NODES - 1] != counts[META - 1]
-        || counts[NODES_ESC - 1] > counts[NODES - 1]
-        || counts[META_ESC - 1] > counts[META - 1]
-        || counts[META_ESC - 1] >= (1 << 31)
+        || counts[EXTRA - 1] > u32::MAX as usize
+        || counts[LEVEL_ARGS - 1] >= (1 << 31)
+        || counts[WIDE_MASKS - 1] >= (1 << 31) - 1
+        || counts[NATS - 1] > u32::MAX as usize
+        || counts[STRS - 1] > u32::MAX as usize
+        || counts[FREE_BOUNDS - 1] > counts[PACKED_NODES - 1]
         || counts[DECL_INDEX - 1] != counts[NAMES - 1]
         || counts[LEVELS - 1] == 0
         || counts[NAMES - 1] == 0
         || counts[DECLS - 1] > counts[NAMES - 1]
-        || counts[NODES - 1] >= u32::MAX as usize
+        || counts[PACKED_NODES - 1] >= u32::MAX as usize
         || counts[NAMES - 1] > u32::MAX as usize
         || counts[LEVELS - 1] > u32::MAX as usize
     {
@@ -232,7 +228,7 @@ pub(crate) fn read_directory(all: &[u8], source: (u64, u64), fingerprint: u64) -
     }
     // The hint index's directory has a bucket offset per key and one past the last, which counts its records.
     let directory_end = ends[HINT_TABLE - 1];
-    if counts[HINT_TABLE - 1] != crate::hint_index::keys(counts[NODES - 1] as u32, counts[NAMES - 1] as u32) + 1 {
+    if counts[HINT_TABLE - 1] != crate::hint_index::keys(counts[PACKED_NODES - 1] as u32, counts[NAMES - 1] as u32) + 1 {
         return Err(Rejection::HintIndex);
     }
     let last = &all[directory_end - 4..directory_end];
@@ -284,17 +280,6 @@ impl Image {
     }
     pub(crate) fn records(&self, id: usize) -> usize {
         self.sections[id - 1].bytes().len() / WIDTHS[id - 1] as usize
-    }
-    /// Read a base file into aligned heap storage and load it.
-    #[cfg(test)]
-    pub(crate) fn read(path: &std::path::Path, source: (u64, u64)) -> io::Result<Arc<Self>> {
-        let mut f = std::fs::File::open(path)?;
-        let len = usize::try_from(f.metadata()?.len()).map_err(|_| bad("kernel base too large"))?;
-        let mut words = Vec::new();
-        words.try_reserve_exact(len.div_ceil(8)).map_err(io::Error::other)?;
-        words.resize(len.div_ceil(8), 0u64);
-        f.read_exact(&mut bytemuck::cast_slice_mut(words.as_mut_slice())[..len])?;
-        Self::load(Arc::new(Words(words, len)), source)
     }
     /// Validate a base's envelope and section directory. Its sections are
     /// ranges of `backing`, which must start 8-byte aligned and must not change.

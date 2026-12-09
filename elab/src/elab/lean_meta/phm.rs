@@ -17,12 +17,6 @@ type Entry<K, V> = PhmEntry<K, V, PhmNode<K, V>>;
 
 fn null<K, V>() -> Obj<Entry<K, V>> { Obj::<Entry<K, V>>::null() }
 
-/// The key of an `entry`.
-fn entry_key<K, V>(e: Ref<Entry<K, V>>) -> Ref<K> {
-    let PhmEntryView::Entry(x) = e.view() else { unreachable!("an entry") };
-    x.key()
-}
-
 /// Lean's `insertAux`, on owned nodes, keys and values. Collision expansion preserves array order.
 pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, depth: u64, key: Obj<K>, value: Obj<V>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
     match node.into_mut() {
@@ -47,22 +41,86 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
         }
         PhmNodeMut::Entries(e) => {
             let i = (hash & 31) as usize;
-            e.try_update_es(|entries| entries.try_update(i, |entry| Ok(match entry.into_mut() {
-                PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
-                PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
-                PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
-                    x.set_key(key);
-                    x.set_val(value);
-                    x.into_obj()
-                }
-                PhmEntryMut::Entry(x) => {
-                    let PhmEntryView::Entry(old) = x.get().view() else { unreachable!("an entry") };
+            e.try_update_es(|entries| entries.try_update(i, |entry| {
+                if let PhmEntryView::Entry(old) = entry.borrow().view() && !keys.equal(key.borrow(), old.key())? {
                     let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
-                    drop(x);
+                    drop(entry);
                     let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
-                    Obj::<Entry<K, V>>::ref_(collision)
+                    return Ok(Obj::<Entry<K, V>>::ref_(collision));
                 }
-            }))).map(|e| e.into_obj())
+                Ok(match entry.into_mut() {
+                    PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
+                    PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
+                    PhmEntryMut::Entry(mut x) => {
+                        x.set_key(key);
+                        x.set_val(value);
+                        x.into_obj()
+                    }
+                })
+            })).map(|e| e.into_obj())
+        }
+    }
+}
+
+
+/// Single-pass update of `key` in `node`: calls `update(old_value)` once and stores its result,
+/// preserving Lean's collision expansion order.
+pub fn phm_modify<K, V, S: Keys<K>>(
+    keys: &mut S,
+    node: Obj<PhmNode<K, V>>,
+    hash: u64,
+    depth: u64,
+    key: Obj<K>,
+    update: impl FnOnce(Option<Obj<V>>) -> Obj<V>,
+) -> Result<Obj<PhmNode<K, V>>, S::Error> {
+    match node.into_mut() {
+        PhmNodeMut::Collision(mut c) => {
+            let (mut ks, mut vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
+            let n = ks.borrow().len();
+            let mut i = 0;
+            while i < n && !keys.equal(key.borrow(), ks.borrow().get(i).expect("a key"))? { i += 1; }
+            if i < n {
+                ks.put(i, key);
+                vs.update(i, |old| update(Some(old)));
+            } else {
+                ks = ks.push(key);
+                vs = vs.push(update(None));
+            }
+            let size = ks.borrow().len();
+            if depth >= 7 || size < 4 {
+                c.set_ks(ks); c.set_vs(vs);
+                return Ok(c.into_obj());
+            }
+            drop(c);
+            let mut root = Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| null())));
+            for (k, v) in ks.borrow().iter().zip(vs.borrow().iter()) {
+                let h = keys.hash(k)? >> (5 * (depth - 1));
+                root = phm_insert(keys, root, h, depth, k.to_owned(), v.to_owned())?;
+            }
+            Ok(root)
+        }
+        PhmNodeMut::Entries(e) => {
+            let i = (hash & 31) as usize;
+            e.try_update_es(|entries| entries.try_update(i, |entry| {
+                if let PhmEntryView::Entry(old) = entry.borrow().view() && !keys.equal(key.borrow(), old.key())? {
+                    let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
+                    drop(entry);
+                    let collision = Obj::<PhmNode<K, V>>::collision(
+                        Obj::array_of([old_key, key].into_iter()),
+                        Obj::array_of([old_value, update(None)].into_iter()),
+                    );
+                    return Ok(Obj::<Entry<K, V>>::ref_(collision));
+                }
+                Ok(match entry.into_mut() {
+                    PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, update(None)),
+                    PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_modify(keys, node, hash >> 5, depth + 1, key, update))?.into_obj(),
+                    PhmEntryMut::Entry(mut x) => {
+                        x.set_key(key);
+                        x.update_val(|old| update(Some(old)));
+                        x.into_obj()
+                    }
+                })
+            })).map(|e| e.into_obj())
         }
     }
 }
@@ -114,6 +172,7 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
         PhmNodeView::Entries(e) => match e.es().get(index).expect("a node of 32 entries").view() {
             PhmEntryView::Null => return Ok(node),
             PhmEntryView::Entry(x) if !keys.equal(key, x.key())? => return Ok(node),
+            PhmEntryView::Ref(r) if phm_find(r.node(), hash >> 5, |k| keys.equal(key, k))?.is_none() => return Ok(node),
             _ => {}
         },
     }
@@ -184,27 +243,69 @@ pub type Change<'a, 'b, K, V> = (Ref<'a, K>, Ref<'a, V>, Option<Ref<'b, V>>);
 
 /// The entries of node `new` that node `old` lacks or maps to another value, skipping subtrees the two share;
 /// `removed` when `old` has keys `new` lacks.
+fn phm_all_added<'a, 'b, K, V>(n: Ref<'a, PhmNode<K, V>>, out: &mut Vec<Change<'a, 'b, K, V>>) {
+    match n.view() {
+        PhmNodeView::Entries(e) => for entry in e.es().iter() {
+            match entry.view() {
+                PhmEntryView::Null => {}
+                PhmEntryView::Entry(x) => out.push((x.key(), x.val(), None)),
+                PhmEntryView::Ref(r) => phm_all_added(r.node(), out),
+            }
+        },
+        PhmNodeView::Collision(c) => {
+            for (k, v) in c.ks().iter().zip(c.vs().iter()) {
+                out.push((k, v, None));
+            }
+        }
+    }
+}
+
 pub fn phm_diff<'a, 'b, K, V>(old: Option<Ref<'b, PhmNode<K, V>>>, new: Ref<'a, PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, 'b, K, V>>, removed: &mut bool) {
-    if old.is_some_and(|o| o.same(new)) { return; }
-    if let Some(o) = old
-        && let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (o.view(), new.view())
+    let Some(o) = old else {
+        phm_all_added(new, out);
+        return;
+    };
+    if o.same(new) { return; }
+    if let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (o.view(), new.view())
         && eo.es().len() == en.es().len()
     {
         for (a, b) in eo.es().iter().zip(en.es().iter()) {
             if a.same(b) { continue; }
-            if let (PhmEntryView::Ref(x), PhmEntryView::Ref(y)) = (a.view(), b.view()) {
-                phm_diff(Some(x.node()), y.node(), eq, out, removed);
-                continue;
+            match (a.view(), b.view()) {
+                (PhmEntryView::Ref(x), PhmEntryView::Ref(y)) => {
+                    phm_diff(Some(x.node()), y.node(), eq, out, removed);
+                }
+                (PhmEntryView::Null, PhmEntryView::Entry(y)) => {
+                    out.push((y.key(), y.val(), None));
+                }
+                (PhmEntryView::Null, PhmEntryView::Ref(y)) => {
+                    phm_all_added(y.node(), out);
+                }
+                (PhmEntryView::Entry(_), PhmEntryView::Null) => {
+                    *removed = true;
+                }
+                (PhmEntryView::Entry(x), PhmEntryView::Entry(y)) => {
+                    if eq(x.key(), y.key()) {
+                        if !x.val().same(y.val()) {
+                            out.push((y.key(), y.val(), Some(x.val())));
+                        }
+                    } else {
+                        *removed = true;
+                        out.push((y.key(), y.val(), None));
+                    }
+                }
+                _ => {
+                    let (mut xa, mut xb) = (Vec::new(), Vec::new());
+                    entry_all(a, &mut xa);
+                    entry_all(b, &mut xb);
+                    diff_lists(&xa, &xb, eq, out, removed);
+                }
             }
-            let (mut xa, mut xb) = (Vec::new(), Vec::new());
-            entry_all(a, &mut xa);
-            entry_all(b, &mut xb);
-            diff_lists(&xa, &xb, eq, out, removed);
         }
         return;
     }
     let (mut xa, mut xb) = (Vec::new(), Vec::new());
-    if let Some(o) = old { phm_all(o, &mut xa); }
+    phm_all(o, &mut xa);
     phm_all(new, &mut xb);
     diff_lists(&xa, &xb, eq, out, removed);
 }
@@ -244,12 +345,64 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
                     *changes += 1;
                     if *changes >= limit { return false; }
                 }
-                _ => {
-                    let (mut old, mut new) = (Vec::new(), Vec::new());
-                    entry_all(a, &mut old);
-                    entry_all(b, &mut new);
-                    if !extension_lists(&old, &new, eq, removable, limit, changes) { return false; }
+                (PhmEntryView::Null, PhmEntryView::Ref(y)) => {
+                    if !phm_visit(y.node(), &mut |_, _| {
+                        *changes += 1;
+                        *changes < limit
+                    }) { return false; }
                 }
+                (PhmEntryView::Ref(x), PhmEntryView::Null) => {
+                    if !phm_visit(x.node(), &mut |k, _| {
+                        if !removable(k) { return false; }
+                        *changes += 1;
+                        *changes < limit
+                    }) { return false; }
+                }
+                (PhmEntryView::Ref(x), PhmEntryView::Entry(y)) => {
+                    let (yk, yv) = (y.key(), y.val());
+                    let mut found = false;
+                    if !phm_visit(x.node(), &mut |k, v| {
+                        if eq(k, yk) {
+                            found = true;
+                            if !v.same(yv) {
+                                *changes += 1;
+                                return *changes < limit;
+                            }
+                            true
+                        } else {
+                            if !removable(k) { return false; }
+                            *changes += 1;
+                            *changes < limit
+                        }
+                    }) { return false; }
+                    if !found {
+                        *changes += 1;
+                        if *changes >= limit { return false; }
+                    }
+                }
+                (PhmEntryView::Entry(x), PhmEntryView::Ref(y)) => {
+                    let (xk, xv) = (x.key(), x.val());
+                    let mut found = false;
+                    if !phm_visit(y.node(), &mut |k, v| {
+                        if eq(k, xk) {
+                            found = true;
+                            if !v.same(xv) {
+                                *changes += 1;
+                                return *changes < limit;
+                            }
+                            true
+                        } else {
+                            *changes += 1;
+                            *changes < limit
+                        }
+                    }) { return false; }
+                    if !found {
+                        if !removable(xk) { return false; }
+                        *changes += 1;
+                        if *changes >= limit { return false; }
+                    }
+                }
+                (PhmEntryView::Null, PhmEntryView::Null) => {}
             }
         }
         true
@@ -258,6 +411,27 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
         phm_all(old, &mut a);
         phm_all(new, &mut b);
         extension_lists(&a, &b, eq, removable, limit, changes)
+    }
+}
+
+fn phm_visit<K, V>(n: Ref<'_, PhmNode<K, V>>, f: &mut impl FnMut(Ref<'_, K>, Ref<'_, V>) -> bool) -> bool {
+    match n.view() {
+        PhmNodeView::Entries(e) => {
+            for entry in e.es().iter() {
+                match entry.view() {
+                    PhmEntryView::Entry(x) => if !f(x.key(), x.val()) { return false; }
+                    PhmEntryView::Ref(r) => if !phm_visit(r.node(), f) { return false; }
+                    PhmEntryView::Null => {}
+                }
+            }
+            true
+        }
+        PhmNodeView::Collision(c) => {
+            for (k, v) in c.ks().iter().zip(c.vs().iter()) {
+                if !f(k, v) { return false; }
+            }
+            true
+        }
     }
 }
 

@@ -3,9 +3,10 @@
 //! the sets' states (shared subtrees skipped by identity); the simprocs and the discharger of `Simp.mkMethods`
 //! that the native simp does not implement are Lean functions it calls back. A context that does not map (other
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
+#![deny(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
-use super::handles::{expr, to_expr};
-use super::syntax::{native_name, native_name_ref};
+use super::handles::to_expr;
+use super::syntax::native_name_ref;
 use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -13,18 +14,19 @@ use crate::elab::simp::{SRes, SimpCfg, SimpCtx, Step};
 use crate::meta::discr::Key;
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::name::NameKey;
+use lean_rt::name::NameRef;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::hash::{Hash, Hasher};
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+use super::phm::{phm_all, phm_diff, phm_empty, phm_extension, phm_find};
 use lean_rt::view::{Array, IoResult, Nat, Opt, Prod, StRef};
 use lean_rt::typed::Erased;
 use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralView, PhmNode, SimpOriginView, TreeImplView};
 
 type H<C> = MetaHost<C>;
 
+#[allow(unsafe_code)]
 pub(super) mod trie;
 
 pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
@@ -140,7 +142,7 @@ fn origin_eq(a: Ref<'_, lean::SimpOrigin>, b: Ref<'_, lean::SimpOrigin>) -> bool
     match (a.view(), b.view()) {
         (SimpOriginView::Decl(x), SimpOriginView::Decl(y)) => x.decl_name().eq(y.decl_name()) && x.inv() == y.inv(),
         (SimpOriginView::Fvar(x), SimpOriginView::Fvar(y)) => x.fvar_id().eq(y.fvar_id()),
-        (SimpOriginView::Stx(x), SimpOriginView::Stx(y)) => x.id().eq(y.id()),
+        (SimpOriginView::Stx(x), SimpOriginView::Stx(y)) => x.id_().eq(y.id_()),
         (SimpOriginView::Other(x), SimpOriginView::Other(y)) => x.name().eq(y.name()),
         _ => false,
     }
@@ -277,11 +279,11 @@ pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> V
 
 /// The state `σ` of a `ScopedEnvExtension` in `env`, when built: `PersistentEnvExtensionState.state` is the
 /// `StateStack`, whose first `State` holds it.
-fn scoped_state<C: Core, A, B, S>(rt: &mut Rt<H<C>>, sext: Ref<'_, lean::ScopedEnvExtension<A, B, S>>, env: O) -> R<Option<Obj<S>>> {
+fn scoped_state<C: Core, A: lean_rt::verified::Shape, B: lean_rt::verified::Shape, S: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, sext: Ref<'_, lean::ScopedEnvExtension<A, B, S>>, env: Ref<'_>) -> R<Option<Obj<S>>> {
     let ext = sext.ext().to_env_extension();
-    let Some(ps) = env::built_state(rt, ext.raw(), env)? else { return Ok(None) };
-    // SAFETY: the state of extension `ext` in `env`, of the type `ext`'s declaration gives it.
-    let ps: Ref<'_, lean::PersistentEnvExtensionState<lean::ScopedEntry<A>, lean::ScopedStateStack<A, B, S>>> = unsafe { ps.ref_handle().cast() };
+    let Some(ps) = env::built_state(rt, ext.erase(), super::env::Env::of(env)?)? else { return Ok(None) };
+    let ps: Ref<'_, lean::PersistentEnvExtensionState<lean::ScopedEntry<A>, lean::ScopedStateStack<A, B, S>>> =
+        ps.ref_handle().downcast().map_err(lean_rt::interp::Trap)?;
     Ok(ps.state().state_stack().uncons().map(|(top, _)| top.state().to_owned()))
 }
 
@@ -293,12 +295,25 @@ type ExtensionMapRef<A, B, S> = Obj<StRef<lean::HashMapRaw<lean::Name, lean::Sco
 type Bases<S> = Vec<(Obj<lean::Name>, Obj<S>)>;
 
 /// The built states of the extensions in the extension map `map`.
-fn bases<C: Core, A, B, S>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env: O) -> R<Bases<S>> {
+fn bases<C: Core, A: lean_rt::verified::Shape, B: lean_rt::verified::Shape, S: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, map: ExtensionMapRef<A, B, S>, env: Ref<'_>) -> R<Bases<S>> {
     let m = map.borrow().get_owned();
     let mut v = Vec::new();
     for (n, ext) in hashmap_entries(m.borrow()) {
         if let Some(s) = scoped_state(rt, ext, env)? {
             v.push((n.to_owned(), s));
+        }
+    }
+    Ok(v)
+}
+
+/// The built states of all simp sets exported to native indices (`Leap.simpSets`), including `grind` and `norm_cast`.
+fn simp_bases<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Bases<lean::MetaSimpTheorems>> {
+    let sets = lean_rt::calls::simp_sets(rt, Erased)?;
+    let sets = super::io_value(rt, sets, "Leap.simpSets")?;
+    let mut v = Vec::new();
+    for pair in sets.borrow().iter() {
+        if let Some(s) = scoped_state(rt, pair.snd(), env)? {
+            v.push((pair.fst().to_owned(), s));
         }
     }
     Ok(v)
@@ -310,6 +325,7 @@ trait ErasingSet: Sized {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool;
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool;
 }
 
 /// `SimpTheorems`: `lemmaNames` and `erased`, by origin.
@@ -318,6 +334,7 @@ impl ErasingSet for lean::MetaSimpTheorems {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool { trie::map::origin_in(erased, k) }
 }
 
 /// `Simprocs`: `simprocNames` and `erased`, by name.
@@ -326,30 +343,64 @@ impl ErasingSet for lean::MetaSimpSimprocs {
     fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.simproc_names() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { a.eq(b) }
+    fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool {
+        phm_find(erased, k.hash(), |g| Ok::<_, std::convert::Infallible>(g.eq(k))).unwrap().is_some()
+    }
 }
 
 /// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
 /// erased (`SimpTheorems.erase` and `Simprocs.erase` take an erased name out of the names they keep), and ties follow
 /// the registry order, unless the state itself matches.
+/// Number of non-null top-level `PhmNode::Entries` slots shared by pointer with `target`.
+fn shared_root_slots<K, V>(base: Ref<'_, PhmNode<K, V>>, target: Ref<'_, PhmNode<K, V>>) -> usize {
+    use lean::{PhmEntryView, PhmNodeView};
+    if base.same(target) {
+        return usize::MAX;
+    }
+    let (PhmNodeView::Entries(eb), PhmNodeView::Entries(et)) = (base.view(), target.view()) else { return 0 };
+    if eb.es().len() != et.es().len() {
+        return 0;
+    }
+    eb.es().iter().zip(et.es().iter())
+        .filter(|&(a, b)| a.same(b) && !matches!(a.view(), PhmEntryView::Null))
+        .count()
+}
+
 fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) -> Option<usize> {
     if let Some(i) = bases.iter().position(|(_, b)| b.borrow().same(t)) {
         return Some(i);
     }
-    let mut gone = Vec::new();
-    phm_all(S::erased(t), &mut gone);
-    let removable = |k: Ref<'_, S::K>| gone.iter().any(|&(g, _)| S::key_eq(g, k));
-    let mut best = None;
-    let mut limit = usize::MAX;
+    let erased = S::erased(t);
+    let removable = |k: Ref<'_, S::K>| S::is_erased(erased, k);
     let target = S::names(t);
-    for (i, (_, base)) in bases.iter().enumerate() {
-        let base = base.borrow();
+    // Test candidates sharing the most top-level PHM subtrees with `target` first so the true base
+    // establishes a small `limit` immediately instead of walking huge unrelated sets under `usize::MAX`.
+    let mut order: smallvec::SmallVec<[(usize, usize); 32]> = bases.iter().enumerate()
+        .map(|(i, (_, base))| (shared_root_slots(S::names(base.borrow()), target), i))
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut best: Option<(usize, usize)> = None;
+    for (_, i) in order {
+        let limit = match best {
+            None => usize::MAX,
+            Some((best_i, best_changes)) => {
+                if best_changes == 0 && i > best_i { continue; }
+                if i < best_i { best_changes.saturating_add(1) } else { best_changes }
+            }
+        };
+        let base = bases[i].1.borrow();
         let mut changes = 0;
         if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
-        if changes == 0 { return Some(i); }
-        best = Some(i);
-        limit = changes;
+        let better = match best {
+            None => true,
+            Some((best_i, best_changes)) => changes < best_changes || (changes == best_changes && i < best_i),
+        };
+        if better {
+            best = Some((i, changes));
+            if changes == 0 && i == 0 { break; }
+        }
     }
-    best
+    best.map(|(i, _)| i)
 }
 
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
@@ -385,7 +436,7 @@ fn origin_key(o: Ref<'_, lean::SimpOrigin>) -> Ref<'_, lean::Name> {
     match o.view() {
         SimpOriginView::Decl(x) => x.decl_name(),
         SimpOriginView::Fvar(x) => x.fvar_id(),
-        SimpOriginView::Stx(x) => x.id(),
+        SimpOriginView::Stx(x) => x.id_(),
         SimpOriginView::Other(x) => x.name(),
     }
 }
@@ -544,7 +595,7 @@ fn native_simproc(name: &str) -> bool {
 
 fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
     let (sctx, methods) = (args.ctx.borrow(), args.methods.borrow());
-    let env = args.m.csref.with_value(rt, |st| st.env().raw());
+    let env = args.m.csref.with_value(rt, |st| st.env().to_owned());
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     // `Simp.mkMethods`: the default procedures over one simprocs array, and a discharger.
     let procs = [methods.pre(), methods.post(), methods.dpre(), methods.dpost()];
@@ -567,12 +618,32 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     // declarations to unfold.
     let thms = sctx.simp_theorems();
     let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
-    let simp_bases = bases(rt, map, env).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let simp_bases = if let Some((ce, cm, cb)) = &rt.host.simp_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
+        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        rt.host.simp_closest_cache.clear();
+        built
+    };
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
     for (i, t) in thms.iter().enumerate() {
-        let base = closest(&simp_bases, t);
+        let base = if let Some((_, cached)) = rt.host.simp_closest_cache.get(&t.addr()) {
+            *cached
+        } else {
+            let found = closest(&simp_bases, t);
+            if rt.host.simp_closest_cache.len() >= 64 {
+                rt.host.simp_closest_cache.clear();
+            }
+            rt.host.simp_closest_cache.insert(t.addr(), (t.to_owned(), found));
+            found
+        };
         // SAFETY: a base of the simp extensions is a `SimpTheorems`.
         let b = base.map(|j| simp_bases[j].1.borrow());
         if let (Some(j), Some(state)) = (base, b) {
@@ -586,6 +657,28 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
                 rt.elab().add_set_state(&mut ctx, n);
+                // `Leap.localSimpRecords` omits `SimpUnfold` when `SimpUnfoldThms` is present for the same declaration;
+                // mirror any such local `unfold_thms` key that is actually in Lean's `t.to_unfold()`.
+                let candidates: Vec<(Name, u64)> = {
+                    let m = &rt.elab().m;
+                    let names = &m.st_ref().names;
+                    m.info().simp_data.get(&n)
+                        .map(|s| {
+                            s.unfold_thms.keys().copied()
+                                .filter(|u| !ctx.unfold.contains(u))
+                                .map(|u| (u, names.lean_hash(u)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                if !candidates.is_empty() {
+                    let to_unfold = t.to_unfold();
+                    for (u, h) in candidates {
+                        if phm_find(to_unfold, h, |k: Ref<'_, lean::Name>| Ok::<_, ()>(native_name_ref(&mut rt.host, k) == u)).unwrap_or(None).is_some() {
+                            ctx.unfold.insert(u);
+                        }
+                    }
+                }
             } else if !(phm_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
                 return Err(format!("simp set {} with no native index", rt.elab().m.st_ref().names.display(n)));
             }
@@ -657,7 +750,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
         phm_diff(b.map(|b| b.to_unfold()), t.to_unfold(), &|x: Ref<'_, lean::Name>, y| x.eq(y), &mut unfold, &mut removed);
         // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
-            match rt.host.hs.fvar_of.get(&NameKey::of(n)) {
+            match rt.host.hs.fvar_of.get(&NameRef(n)) {
                 Some(&id) => {
                     ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 }
@@ -673,7 +766,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     let (zeta_delta, init_used) = (sctx.zeta_delta_set(), sctx.init_used_zeta_delta());
     tree_keys(zeta_delta, &mut zd);
     for x in zd {
-        match rt.host.hs.fvar_of.get(&NameKey::of(x)) {
+        match rt.host.hs.fvar_of.get(&NameRef(x)) {
             Some(&id) => {
                 ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 ctx.index_zeta_set.insert(id);
@@ -684,7 +777,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     }
     let mut used = Vec::new();
     tree_keys(init_used, &mut used);
-    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey::of(x)).copied()));
+    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameRef(x)).copied()));
     ctx.congr_view = Some(congr_view(rt, sctx.congr_theorems().to_owned()).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
@@ -701,10 +794,20 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
 /// called back in the run's context (`SimpCtx::lean_env`): their erasures too, and the native ones on when the array
 /// has the default set.
-fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: O) -> Result<(), String> {
+fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>>, env: Obj) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
-    let sp_bases = bases(rt, map, env).map_err(tr)?;
+    let m_val = map.borrow().get_owned();
+    let sp_bases = if let Some((ce, cm, cb)) = &rt.host.simproc_bases_cache
+        && ce.borrow().same(env.borrow())
+        && cm.borrow().same(m_val.borrow().erase())
+    {
+        cb.clone()
+    } else {
+        let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
+        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        built
+    };
     for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
@@ -826,9 +929,10 @@ type MainOut = Obj<lean::EstOut<Any, Any, Prod<lean::MetaSimpResult, lean::MetaS
 
 fn main_ir<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, why: String) -> R<MainOut> {
     let m = args.m;
-    let t = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t = if prof { crate::instr::count() } else { 0 };
     let r = rt.fallback_fn((args.e.clone(), args.ctx.clone(), args.s.clone(), args.methods.clone(), m.ctx, m.sref, m.cctx, m.csref, Erased));
-    let d = crate::instr::count() - t;
+    let d = if prof { crate::instr::count() - t } else { 0 };
     if rt.trace_frames {
         eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
     }
@@ -881,9 +985,10 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         ms_ref: refs.sref.to_owned(), core_ctx: refs.cctx.to_owned(), cs_ref: refs.csref.to_owned() };
     let old = refs.enter(rt)?;
     let senv = Rc::new(env);
-    let t0 = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t0 = if prof { crate::instr::count() } else { 0 };
     let mapped = map(rt, args, &senv, cfg);
-    rt.host.simp_counts.mapping += crate::instr::count() - t0;
+    if prof { rt.host.simp_counts.mapping += crate::instr::count() - t0; }
     let mut m = match mapped {
         Ok(m) => m,
         Err(why) => {
@@ -894,7 +999,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     };
     let run = senv.id();
     state::run_entered(rt, run);
-    let t = crate::instr::count();
+    let t = if prof { crate::instr::count() } else { 0 };
     m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
     // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
     // it is the one the last run returned.
@@ -903,12 +1008,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         m.ctx.set_caches(caches);
     }
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
-    let outer_core = rt.host.core_state.replace(Some(refs.csref.raw()));
+    let outer_core = rt.host.replace_core_state(Some(refs.csref.to_owned()));
     // In the caller's options (`diagnostics` decides what the run counts).
     let r = lean_rt::calls::core_options(rt, refs.cctx)
         .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, args.e.borrow())));
-    rt.host.core_state.set(outer_core);
-    let t_simp = crate::instr::count();
+    rt.host.replace_core_state(outer_core);
+    let t_simp = if prof { crate::instr::count() } else { 0 };
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     let caches = rec.is_some().then(|| m.ctx.take_caches());
     drop(m);
@@ -929,7 +1034,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     };
     boundary::leave_from(rt, old, &roots, v0)?;
     rt.host.simp_counts.native.0 += 1;
-    let d = crate::instr::count() - t;
+    let d = if prof { crate::instr::count() - t } else { 0 };
     rt.host.simp_counts.native.1 += d;
     if rt.trace_frames {
         eprintln!("[simp] native {}: {:.1} M ({:.1} M in the native simp)", if r.is_ok() { "ok" } else { "error" }, d as f64 / 1e6, (t_simp - t) as f64 / 1e6);
@@ -1163,7 +1268,7 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let c = rt.elab().m.lctx();
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: false })?;
-        let env0 = env::State(spec.borrow().env().to_owned().into_raw());
+        let env0 = env::State::of(spec.borrow().env());
         let config = lean_config(&ctx.cfg);
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1193,8 +1298,12 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let (core_ctx, t) = (t.fst(), t.snd());
         let (cs_ref, t) = (t.fst(), t.snd());
         let env = SimpEnv {
-            methods: methods.to_owned(), sctx: sctx.to_owned(), sref: boundary::io_ref(sref).to_owned(), meta_ctx: meta_ctx.to_owned(),
-            ms_ref: boundary::io_ref(ms_ref).to_owned(), core_ctx: core_ctx.to_owned(), cs_ref: boundary::io_ref(cs_ref).to_owned(),
+            methods: methods.to_owned(), sctx: sctx.to_owned(),
+            sref: sref.as_st_ref::<lean::MetaSimpState>().map_err(lean_rt::interp::Trap)?.to_owned(),
+            meta_ctx: meta_ctx.to_owned(),
+            ms_ref: ms_ref.as_st_ref::<lean::MetaState>().map_err(lean_rt::interp::Trap)?.to_owned(),
+            core_ctx: core_ctx.to_owned(),
+            cs_ref: cs_ref.as_st_ref::<lean::CoreState>().map_err(lean_rt::interp::Trap)?.to_owned(),
         };
         if current.is_none() {
             ctx.lean_thms = Some(LeanThms {
@@ -1204,18 +1313,17 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         drop(result);
         let senv = Rc::new(env);
         state::run_entered(rt, senv.id());
-        let outer_core = rt.host.core_state.replace(Some(senv.cs_ref.borrow().raw()));
+        let outer_core = rt.host.replace_core_state(Some(senv.cs_ref.clone()));
         let result = callback_in(rt, f, &senv, ctx, root);
-        rt.host.core_state.set(outer_core);
+        rt.host.replace_core_state(outer_core);
         state::run_dropped(rt, senv.id());
         if result.is_ok() {
             let env = boundary::state_env(senv.cs_ref.borrow());
-            if env != env0.0 || rt.host.exts.newest_epoch() != epoch0 {
-                let env = env::State::retain(env);
-                super::frame::finish_environment(rt, &env0, env.0, epoch0)?;
+            if !env.borrow().same(env0.ref_handle()) || rt.host.exts.newest_epoch() != epoch0 {
+                super::frame::finish_environment(rt, &env0, env.borrow(), epoch0)?;
             }
         }
-        super::messages::finish_core(rt, initial_messages, senv.cs_ref.borrow().raw())?;
+        super::messages::finish_core(rt, initial_messages, senv.cs_ref.borrow())?;
         result
     })();
     state::stash_callback(rt, outer);
@@ -1304,17 +1412,16 @@ fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [Obj; 5]) -> R<Obj> 
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");
-    Ok(super::closure_of(f, arity, fixed.into()))
+    Ok(lean_rt::obj::Obj::closure_of(f, arity, fixed.into()))
 }
 
 /// Call `h` on `root` with its `SimpM` context, a Lean function giving a `T`.
 fn callback<C: Core, T>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: &mut SimpCtx, root: Expr) -> R<crate::meta::R<Obj<T>>> {
     match ctx.lean_env.clone() {
         Some(e) => {
-            let core_ref = e.0.cs_ref.borrow().raw();
-            let initial = super::messages::resume_core(rt, core_ref)?;
+            let initial = super::messages::resume_core(rt, e.0.cs_ref.borrow())?;
             let result = callback_in(rt, &h.f, &e.0, ctx, root);
-            super::messages::finish_core(rt, initial, core_ref)?;
+            super::messages::finish_core(rt, initial, e.0.cs_ref.borrow())?;
             result
         }
         None => native_callback(rt, &h.f, ctx, root),
@@ -1324,13 +1431,14 @@ fn callback<C: Core, T>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: &mut SimpCtx, root: 
 /// Call `f` on `root` in the context `e`: the value of its result, a `T`.
 fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mut SimpCtx, root: Expr) -> R<crate::meta::R<Obj<T>>> {
     let depth = ctx.discharge_depth;
-    let t0 = crate::instr::count();
+    let prof = rt.profile.is_some() || rt.trace_frames;
+    let t0 = if prof { crate::instr::count() } else { 0 };
     let root_only = [root];
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
     let ms = e.ms_ref.borrow();
-    super::postponed::write_state(rt, ms, &postponed, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
+    super::postponed::write_state(rt, ms, &postponed, None, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     ms.modify(rt, |st| {
         let mut st = st.into_mut();
@@ -1349,7 +1457,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         s.set_in_d_simp(ctx.in_dsimp);
         let arg = boundary::lean_expr(&mut rt.host, root);
         let core_ctx = boundary::core_at_depth(e.core_ctx.borrow(), rt.elab().m.recursion_depth().current);
-        let t1 = crate::instr::count();
+        let t1 = if prof { crate::instr::count() } else { 0 };
         let used0 = simp_used_count(rt, e.sref.borrow())?;
         // The run's context goes with the callback, for the steps it continues the run with; it comes back after.
         rt.host.simp_runs.push(ActiveRun { methods: e.methods.borrow().addr(), ctx: std::mem::take(ctx) });
@@ -1363,21 +1471,23 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         for o in simp_used_since(rt, e.sref.borrow(), used0)? {
             ctx.stats.used.insert(o);
         }
-        let t2 = crate::instr::count();
+        let t2 = if prof { crate::instr::count() } else { 0 };
         let mctx = ms.with_value(rt, |st| st.mctx().to_owned());
-        state::sync(rt, mctx.borrow().raw())?;
+        state::sync(rt, mctx.borrow())?;
         Ok((r, t1, t2))
     })();
     rt.elab().m.set_lctx(c);
     state::run_callback_left(rt, e.id(), checkpoint, result.is_ok());
     let (r, t1, t2) = result?;
-    let postponed = super::postponed::read_state(rt, ms)?;
+    let (_, postponed) = super::postponed::read_state(rt, ms)?;
     rt.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;
-    cb.1 += t1 - t0;
-    cb.2 += t2 - t1;
-    cb.3 += crate::instr::count() - t2;
+    if prof {
+        cb.1 += t1 - t0;
+        cb.2 += t2 - t1;
+        cb.3 += crate::instr::count() - t2;
+    }
     match r.into_result() {
         Ok(v) => Ok(Ok(v)),
         Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow())?)),
@@ -1403,11 +1513,11 @@ fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::SimpOrigin>) -> R<
     use crate::elab::simp_stats::Origin;
     Ok(match o.view() {
         SimpOriginView::Decl(d) => Origin::Decl { name: native_name_ref(&mut rt.host, d.decl_name()), post: d.post() != 0, inv: d.inv() != 0 },
-        SimpOriginView::Fvar(x) => match rt.host.hs.fvar_of.get(&NameKey::of(x.fvar_id())) {
+        SimpOriginView::Fvar(x) => match rt.host.hs.fvar_of.get(&NameRef(x.fvar_id())) {
             Some(&id) => Origin::Fvar(id),
             None => Origin::Other(native_name_ref(&mut rt.host, x.fvar_id())),
         },
-        SimpOriginView::Stx(x) => Origin::Stx { id: native_name_ref(&mut rt.host, x.id()), stx: super::syntax::of_lean(&mut rt.host, x.ref_().erase())? },
+        SimpOriginView::Stx(x) => Origin::Stx { id: native_name_ref(&mut rt.host, x.id_()), stx: super::syntax::of_lean(&mut rt.host, x.ref_().erase())? },
         SimpOriginView::Other(x) => Origin::Other(native_name_ref(&mut rt.host, x.name())),
     })
 }
@@ -1437,7 +1547,6 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<crate::meta::R<()>> {
             let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
-            let env = env_root.0;
             if ctx.user_congr {
                 let state = lean_rt::calls::simp_congr_theorems_in(rt, env_root.ref_handle().to_owned())?;
                 ctx.congr_view = Some(congr_view(rt, state)?);
@@ -1453,7 +1562,7 @@ impl<C: Core> Elab<C> {
                 lean::ExceptView::Ok(v) => v.field0(),
             };
             let map = lean_rt::calls::simproc_extension_map_ref(rt)?;
-            let sp_bases = bases(rt, map, env)?;
+            let sp_bases = bases(rt, map, env_root.ref_handle())?;
             for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,

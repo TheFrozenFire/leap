@@ -380,13 +380,17 @@ impl<C: Core> Elab<C> {
     /// proof (`defeq` and `backward_defeq` theorems count), the tag `backward_defeq`, and `defeq` too when the
     /// equation is definitionally true at implicit transparency.
     pub(in crate::elab) fn infer_defeq_attr(&mut self, decl: Name, ty: Expr, value: Expr) -> R<()> {
+        self.infer_defeq_attr_ext(decl, ty, value, false)
+    }
+
+    pub(in crate::elab) fn infer_defeq_attr_ext(&mut self, decl: Name, ty: Expr, value: Expr, validated_rfl: bool) -> R<()> {
         if !self.is_rfl_proof(ty, value, true) {
             return Ok(());
         }
         let strict = self.with_exporting(false, |me| me.strict_defeq(ty))?;
         if strict {
             self.tag_defeq(decl);
-        } else {
+        } else if !validated_rfl {
             let public = !self.m.st_ref().names.is_private(decl);
             if let Err(ex) = self.with_exporting(public, |me| me.validate_defeq_attr(decl)) {
                 let message = ex.into_error()?;

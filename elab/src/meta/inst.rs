@@ -1,6 +1,6 @@
 //! Metavariable instantiation and abstraction over free variables
 //! (Lean's `instantiateMVars` and `MetavarContext.mkBinding`).
-use super::{Ctx, MKind, Meta, R, Transparency};
+use super::{Ctx, MKind, Meta, R};
 use crate::env::TCache;
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, Levels};
@@ -8,29 +8,61 @@ use crate::name::Name;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-pub struct Caches {
-    pub whnf: super::termcache::TermCache<Expr>,
-    /// What computing a cached or memoized `whnf` result cost in heartbeats, by term and transparency, for a term
-    /// Lean's `whnf` cache leaves out (free variables or metavariables): Lean computes it again, and a hit charges it.
-    pub whnf_cost: FxHashMap<(Expr, super::Transparency), u64>,
-    pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
-    /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
-    pub infer: FxHashMap<(Expr, bool), Expr>,
+/// Environment-dependent caches whose results are purely syntactic and independent of
+/// `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility settings.
+#[derive(Clone)]
+pub struct RecDispatch {
+    pub major_pos: usize,
+    pub arity: usize,
+    pub nparams: usize,
+    pub structure_like: bool,
+    pub k: bool,
+    pub rec_name: Name,
+    pub induct: Name,
+    /// `(ctor_name, nfields, minor_arg_pos)`.
+    pub ctors: smallvec::SmallVec<[(Name, usize, usize); 8]>,
+}
+
+#[derive(Default)]
+pub struct SyntacticCaches {
     pub const_type: FxHashMap<(Name, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     /// The inductive head of the major binder in a recursor telescope.
     pub rec_major: FxHashMap<(Expr, usize), Name>,
     /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
-    pub unfold: super::termcache::TermCache<Option<Expr>>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
+    pub sunfold: FxHashMap<Name, Option<Name>>,
+    pub rec_dispatch: FxHashMap<Name, Option<RecDispatch>>,
+}
+
+impl SyntacticCaches {
+    pub fn clear(&mut self) {
+        crate::shared::clear_map(&mut self.const_type);
+        crate::shared::clear_map(&mut self.const_value);
+        crate::shared::clear_map(&mut self.rec_major);
+        crate::shared::clear_map(&mut self.rec_rhs);
+        crate::shared::clear_map(&mut self.delta);
+        crate::shared::clear_map(&mut self.sunfold);
+        crate::shared::clear_map(&mut self.rec_dispatch);
+    }
+}
+
+pub struct Caches {
+    pub whnf: super::termcache::TermCache<Expr>,
+    pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
+    /// Inferred types by term and whether `inferType`'s transparency is `all` (at least `default` otherwise).
+    pub infer: FxHashMap<(Expr, bool), Expr>,
+    /// Inferred types for metavariable-free terms with free variables whose inference depended on neither
+    /// metavariables nor aliased locals, tagged with `Store::fvar_alias_ver`.
+    pub infer_fvar: FxHashMap<(Expr, super::Ctx, bool), (Expr, u64)>,
+    pub unfold: super::termcache::TermCache<Option<Expr>>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.
     pub matcher: super::termcache::MatcherCache,
     /// `is_class` answers, with the `environment_generation` they were found in: a class or reducibility record,
     /// or a restored environment, changes them.
     pub is_class: FxHashMap<Expr, (u64, Option<Name>)>,
-    pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
     pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
     pub defeq_local: super::defeq::LocalDefEqCache,
@@ -57,18 +89,12 @@ impl Caches {
     /// Forget the declaration's entries, retaining ordinary scratch-table capacity.
     pub fn clear(&mut self) {
         self.whnf.clear();
-        self.whnf_cost.clear();
         self.diagnostic_whnf.clear();
         crate::shared::clear_map(&mut self.infer);
-        crate::shared::clear_map(&mut self.const_type);
-        crate::shared::clear_map(&mut self.const_value);
-        crate::shared::clear_map(&mut self.rec_major);
-        crate::shared::clear_map(&mut self.rec_rhs);
+        crate::shared::clear_map(&mut self.infer_fvar);
         self.unfold.clear();
-        crate::shared::clear_map(&mut self.delta);
         self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
-        crate::shared::clear_map(&mut self.sunfold);
         self.clear_defeq_per_call();
         crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
@@ -84,18 +110,12 @@ impl Default for Caches {
     fn default() -> Self {
         Caches {
             whnf: Default::default(),
-            whnf_cost: FxHashMap::default(),
             diagnostic_whnf: Default::default(),
             infer: FxHashMap::default(),
-            const_type: FxHashMap::default(),
-            const_value: FxHashMap::default(),
-            rec_major: FxHashMap::default(),
-            rec_rhs: FxHashMap::default(),
+            infer_fvar: FxHashMap::default(),
             unfold: Default::default(),
-            delta: FxHashMap::default(),
             matcher: Default::default(),
             is_class: FxHashMap::default(),
-            sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
             defeq_local: Default::default(),
             defeq_closed: FxHashMap::default(),
@@ -126,21 +146,16 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        if let Some(r) = self.q_imv(e) {
-            return r;
-        }
-        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
-            return e;
-        }
-        let (k, v, ep, uep) = self.imv_memo[slot];
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
-        if k == e.0 && uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))) {
+        if let Some((v, ep, uep)) = self.imv_memo.get(e.0)
+            && ((uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
+                || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
+        {
             return Expr(v);
         }
         let mut cache = self.st.pool.take();
-        let r = self.imv_uncached(e, &mut cache, slot);
+        let r = self.imv_uncached(e, &mut cache);
         self.st.pool.give(cache);
         r
     }
@@ -158,15 +173,30 @@ impl Meta {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
         }
+        let lepoch = self.last_lassign_change;
         if let Some(&(epoch, r)) = self.caches.inst_levels.get(&us)
-            && epoch == self.assign_epoch
+            && epoch == lepoch
         {
             return r;
         }
-        let v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
-        let w: SmallVec<[Level; 8]> = v.iter().map(|&l| self.instantiate_level(l)).collect();
-        let r = if w == v { us } else { self.st.lv.list(&w) };
-        self.caches.inst_levels.insert(us, (self.assign_epoch, r));
+        let slice = self.st.lv.list_get(us);
+        let r = if slice.len() == 1 {
+            let l = slice[0];
+            let l2 = self.instantiate_level(l);
+            if l2 == l { us } else { self.st.lv.list(&[l2]) }
+        } else {
+            let mut w: SmallVec<[Level; 8]> = SmallVec::from_slice(slice);
+            let mut changed = false;
+            for l in &mut w {
+                let l2 = self.instantiate_level(*l);
+                if l2 != *l {
+                    *l = l2;
+                    changed = true;
+                }
+            }
+            if !changed { us } else { self.st.lv.list(&w) }
+        };
+        self.caches.inst_levels.insert(us, (lepoch, r));
         r
     }
     #[inline]
@@ -177,25 +207,22 @@ impl Meta {
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
-        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
-        if self.imv_done[slot] == (e.0, self.assign_epoch) {
-            cache.put(e, 0, e);
-            return e;
-        }
         // A shared subterm may already be instantiated by a different traversal in this epoch.
-        let (k, v, epoch, undo) = self.imv_memo[slot];
-        if k == e.0 && epoch == self.assign_epoch && undo == self.undo_epoch {
+        if let Some((v, epoch, undo)) = self.imv_memo.get(e.0)
+            && ((epoch == self.assign_epoch && undo == self.undo_epoch)
+                || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
+        {
             let r = Expr(v);
             cache.put(e, 0, r);
             return r;
         }
-        let r = self.imv_uncached(e, cache, slot);
+        let r = self.imv_uncached(e, cache);
         cache.put(e, 0, r);
         r
     }
     /// Visit an expression with metavariables after its epoch caches miss. Only recursive
     /// calls need the traversal-local cache, which starts empty at the root.
-    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache, slot: usize) -> Expr {
+    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -211,7 +238,7 @@ impl Meta {
             },
             // These heads cannot become lambdas. Walking the shared prefixes keeps the same left-to-right
             // instantiation order while memoizing each prefix instead of flattening it at every occurrence.
-            E::App(f, a) if matches!(self.st.get(self.st.app_fn(e)), E::Const(..) | E::FVar(_) | E::BVar(_)) => {
+            E::App(f, a) if !self.st.ex.has_mvar(f) || !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
                 let f2 = self.imv(f, cache);
                 let a2 = self.imv(a, cache);
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
@@ -292,9 +319,11 @@ impl Meta {
             }
             _ => e,
         };
-        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
+        self.imv_memo.put(e.0, r.0, self.assign_epoch, self.undo_epoch);
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
-        self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);
+        if r != e && self.st.ex.has_any_mvar(r) {
+            self.imv_memo.put(r.0, r.0, self.assign_epoch, self.undo_epoch);
+        }
         r
     }
 
@@ -360,7 +389,7 @@ impl Meta {
                     }
                     out.push(m);
                 }
-                let t = self.mvars[m as usize].ty;
+                let t = self.mvar_ty(m);
                 let t = self.instantiate_mvars(t);
                 self.collect_mvars_go(t, out, seen);
             }
@@ -392,17 +421,28 @@ impl Meta {
     /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders; with `used_let_only`, a let
     /// variable `e` does not use is left out (`usedLetOnly`).
     pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, used_let_only: bool, generalize_nondep: bool) -> R<Expr> {
-        let xs: Vec<super::binding::Bound> = xs.iter().map(|&x| super::binding::Bound::FVar(x)).collect();
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let xs: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(x)).collect();
         let o = super::binding::BindingOpts { lambda, used_only, used_let_only, eta_reduce: false, generalize_nondep, mvar_bi: BI::Implicit };
         self.mk_binding_vars(&xs, e, o, &[])
     }
     pub fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
-        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
-        self.mk_binding(true, &ids, e, false)
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let bounds: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(self.fvar_id(x))).collect();
+        let o = super::binding::BindingOpts { lambda: true, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit };
+        self.mk_binding_vars(&bounds, e, o, &[])
     }
     pub fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
-        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
-        self.mk_binding(false, &ids, e, false)
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let bounds: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(self.fvar_id(x))).collect();
+        let o = super::binding::BindingOpts { lambda: false, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit };
+        self.mk_binding_vars(&bounds, e, o, &[])
     }
 
     /// Eliminate dependencies of metavariables of `e` on `xs` (`elimMVarDeps`).

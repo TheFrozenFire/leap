@@ -16,9 +16,9 @@ from pathlib import Path
 
 S = Path.home() / 'code/leap-scratch'
 HERE = Path(__file__).resolve().parent
-# The core and test parts share a gate VM's ~15 minutes: the core slice at Init and Std's ~2.8 G/s, the tests at the suite's ~2.9 G/s
-# per shard (of two).
-CORE_BUDGET, TESTS_BUDGET = 1800, 2400
+# The core and test parts share a gate VM's ~15 minutes: the core slice at Init and Std's ~2.8 G/s, the tests capped at
+# 600 G (~95% of historical failure causes, ~5 minutes across two shards; the slow tail stays with the nightly).
+CORE_BUDGET, TESTS_BUDGET = 1800, 600
 # Each Mathlib shard builds in one project's workspace (they pin the same Mathlib): up to BUDGETS[K] G of Mathlib's
 # causes' representatives, then its projects' (their failure causes in validation's file builds, chosen together) up to
 # PROJECT_BUDGETS[K] G more, and for Clean the Lean package worker's subset (no history yet). CompStark's causes mostly
@@ -41,9 +41,9 @@ MISSES = HERE / 'misses.tsv'
 
 
 def mathlib_graph():
-    names = (S / 'snap/mathlib/modules.txt').read_text().split()
+    names = (S / 'term-elab/mathlib-modules/modules.txt').read_text().split()
     imports = [[int(re.match(r'\d+', t).group()) for t in line.split()]
-               for line in (S / 'snap/mathlib/imports.txt').read_text().splitlines()]
+               for line in (S / 'term-elab/mathlib-modules/imports.txt').read_text().splitlines()]
     return names, {m: i for i, m in enumerate(names)}, imports
 
 

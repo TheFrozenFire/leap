@@ -84,7 +84,7 @@ impl InstalledRows {
             addresses,
             input.env.names().len(),
             input.t.u.levels.len(),
-            input.t.nodes.len(),
+            input.t.node_len(),
         ))
     }
 
@@ -528,4 +528,4 @@ fn replay(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

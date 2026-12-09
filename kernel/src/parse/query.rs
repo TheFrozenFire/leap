@@ -4,7 +4,6 @@
 //! term itself, and a refusal is the kernel's structured exception.
 use super::Input;
 use crate::check::{Checker, Result};
-use crate::expr_ast::Node;
 use crate::nbe::Store;
 use crate::term::{Expr, Name};
 use rustc_hash::FxHashSet;
@@ -54,9 +53,20 @@ impl Input {
     /// query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
+        if params.len() > 1 && super::has_duplicates(&params) {
+            return Err(crate::error::duplicate_universe(&self.env, &params));
+        }
         match query {
-            Query::Whnf(e) | Query::Infer(e) => self.check_string_literals(e)?,
+            Query::Whnf(e) | Query::Infer(e) => {
+                if self.t.has_free_at(e) {
+                    return Err("query term contains free locals".into());
+                }
+                self.check_string_literals(e)?;
+            }
             Query::DefEq(a, b) => {
+                if self.t.has_free_at(a) || self.t.has_free_at(b) {
+                    return Err("query term contains free locals".into());
+                }
                 self.check_string_literals(a)?;
                 self.check_string_literals(b)?;
             }
@@ -109,15 +119,15 @@ fn open(ck: &mut Checker<'_>, es: &[Expr], n: usize) -> Result<(Vec<Expr>, Vec<E
         let mut body = e;
         let mut i = 0;
         while i < n {
-            body = match ck.en.t.nodes[body as usize] {
-                Node::Lam(ty, b) => {
+            body = match ck.en.t.view_node(body) {
+                crate::term::NodeView::Lam(ty, b) => {
                     if q == 0 {
                         let ty = ck.en.t.subst_many(ty, &locals);
                         locals.push(ck.local(ty, None, None));
                     }
                     b
                 }
-                Node::Let(ty, v, b) => {
+                crate::term::NodeView::Let(ty, v, b) => {
                     if q == 0 {
                         let ty = ck.en.t.subst_many(ty, &locals);
                         let v = ck.en.t.subst_many(v, &locals);
@@ -144,36 +154,43 @@ fn check_levels(ck: &Checker<'_>, root: Expr) -> Result<()> {
         if !seen.insert(expr) {
             continue;
         }
-        match &t.nodes[expr as usize] {
-            Node::Sort(level) => {
-                if !t.u.level_allowed(*level, params) {
-                    return Err(crate::error::undefined_universe(ck.en.env, &t.u.levels, *level, params));
+        match t.view_node(expr) {
+            crate::term::NodeView::Sort(level) => {
+                if !t.u.level_allowed(level, params) {
+                    return Err(crate::error::undefined_universe(ck.en.env, &t.u.levels, level, params));
                 }
             }
-            Node::Const(_, levels) => {
-                let ls = levels.as_slice();
-                let mut i = 0;
-                while i < ls.len() {
-                    let level = ls[i];
-                    if !t.u.level_allowed(level, params) {
-                        return Err(crate::error::undefined_universe(ck.en.env, &t.u.levels, level, params));
+            crate::term::NodeView::Const(_, empty) => {
+                if !empty {
+                    let ls = t.const_universe_args(expr);
+                    let mut i = 0;
+                    while i < ls.len() {
+                        let level = ls[i];
+                        if !t.u.level_allowed(level, params) {
+                            return Err(crate::error::undefined_universe(ck.en.env, &t.u.levels, level, params));
+                        }
+                        i += 1;
                     }
-                    i += 1;
                 }
             }
-            Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                todo.push(*a);
-                todo.push(*b);
+            crate::term::NodeView::Pi(a, b)
+            | crate::term::NodeView::Lam(a, b)
+            | crate::term::NodeView::App(a, b) => {
+                todo.push(a);
+                todo.push(b);
             }
-            Node::Let(a, b, c) => {
-                todo.push(*a);
-                todo.push(*b);
-                todo.push(*c);
+            crate::term::NodeView::Let(a, b, c) => {
+                todo.push(a);
+                todo.push(b);
+                todo.push(c);
             }
-            Node::Proj(_, _, s) => {
-                todo.push(*s);
+            crate::term::NodeView::Proj(_, _, s) => {
+                todo.push(s);
             }
-            Node::Bound(_) | Node::Free(_) | Node::Nat(_) | Node::Str(_) => {}
+            crate::term::NodeView::Bound(_)
+            | crate::term::NodeView::Free(_)
+            | crate::term::NodeView::Nat
+            | crate::term::NodeView::Str => {}
         }
     }
     Ok(())
@@ -184,6 +201,7 @@ mod tests {
     use super::*;
     use crate::declaration::{Declaration, Safety, Signature};
     use crate::env::Hints;
+    use crate::expr_ast::Node;
     use std::num::NonZeroUsize;
 
     #[test]
@@ -260,5 +278,27 @@ mod tests {
         assert!(input.infer_under(vec![], under, 1).is_err());
         assert!(input.whnf_under(vec![u], under, 1).is_ok());
         assert!(input.infer_under(vec![u], under, 1).is_ok());
+    }
+
+    #[test]
+    fn queries_reject_free_locals_and_duplicate_universe_params() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let free0 = input.t.node(Node::Free(0));
+        let under_free = input.t.node(Node::Lam(type0, free0));
+        // A caller-supplied `Node::Free(0)` must not alias the opened local under `n = 1`.
+        assert!(input.infer_under(vec![], under_free, 1).is_err());
+        assert!(input.whnf_under(vec![], under_free, 1).is_err());
+        assert!(input.is_def_eq_under(vec![], under_free, under_free, 1).is_err());
+        let bound0 = input.t.node(Node::Bound(0));
+        let valid_under = input.t.node(Node::Lam(type0, bound0));
+        assert!(input.is_def_eq_under(vec![], valid_under, under_free, 1).is_err());
+        assert!(input.infer_under(vec![], free0, 0).is_err());
+        // Duplicate universe parameters are refused on all query entry points.
+        let u = input.env.str_name(0, "u");
+        assert!(input.infer_under(vec![u, u], type0, 0).is_err());
+        assert!(input.whnf_under(vec![u, u], type0, 0).is_err());
+        assert!(input.is_def_eq_under(vec![u, u], type0, type0, 0).is_err());
     }
 }

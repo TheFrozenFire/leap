@@ -1,15 +1,10 @@
 //! `Array`: `lean.h`'s array functions, over the typed array container (`containers.rs`). Updates are in place when
 //! the array is unshared.
+#![forbid(unsafe_code)]
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
 use crate::view::{Array, List};
-
-/// An array of the raw objects `v`, whose references it takes over.
-pub fn mk_array(v: &[O]) -> O {
-    // SAFETY: the caller hands over one reference to each object of `v`.
-    Obj::<Array<Any>>::array_of(v.iter().map(|&o| unsafe { Obj::from_raw(o) })).into_raw()
-}
 
 crate::prim! {
     /// `Array.mkEmpty`/`Array.emptyWithCapacity {α} (c : @& Nat)`.
@@ -120,7 +115,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `Array.mk` consumes the list.
-    pub(crate) fn a_mk(rt, _t: Erased, l: Obj<List<Any>>) -> Obj<Array<Any>> {
+    pub(crate) fn a_mk(rt) for crate::overrides::ArrayMk => (_t, l) -> Obj<Array<Any>> {
         let v: Vec<Obj> = l.borrow().iter().map(Ref::to_owned).collect();
         Ok(Obj::array_of(v.into_iter()))
     }

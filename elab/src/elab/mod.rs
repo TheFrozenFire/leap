@@ -1,4 +1,5 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+#![deny(unsafe_code)]
 pub mod ac;
 pub mod app;
 mod app_builder;
@@ -55,6 +56,7 @@ pub mod native_macros;
 pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
+#[allow(unsafe_code)]
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
@@ -162,6 +164,8 @@ pub trait ParserFrontend<C: crate::core::Core> {
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
     /// Apply the parser registrations and scopes of the selected environment.
     fn select_layers(&mut self, e: &mut Elab<C>, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String>;
+    /// Recover the concrete frontend after the command finishes.
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
 }
 
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
@@ -1176,6 +1180,8 @@ impl<C: Core> Elab<C> {
         self.do_action_base += self.do_actions.len();
         self.do_actions.clear();
         self.term_reader = Default::default();
+        self.section_fvars.clear();
+        self.let_recs_to_lift.clear();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
@@ -3219,8 +3225,6 @@ impl<C: Core> Elab<C> {
 /// Return the pages of memory this process has freed to the system (mimalloc's `mi_collect(true)`), those of the
 /// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
 /// works on its pages, which a process that then mostly waits does not.
-pub(crate) fn return_freed_memory() {
-    unsafe extern "C" { fn mi_collect(force: bool); }
-    // SAFETY: `mi_collect` takes no pointers and only releases memory no live allocation holds.
-    unsafe { mi_collect(true); }
-}
+pub(crate) fn return_freed_memory() { crate::kernel::worker::collect_pages(); }
+
+pub(crate) fn allocator_after_fork() { crate::kernel::worker::allocator_after_fork(); }

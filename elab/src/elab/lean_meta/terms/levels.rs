@@ -1,4 +1,5 @@
 //! Lean's universe-parameter substitution, on expression objects and native handles.
+#![forbid(unsafe_code)]
 use super::*;
 use lean_rt::view::Array;
 
@@ -121,6 +122,42 @@ fn mk_imax<C: Core>(rt: &mut Rt<H<C>>, u: Obj<lean::Level>, v: Obj<lean::Level>)
     constructors::mk_level_max(rt, true, u, v)
 }
 
+/// Lean's `mkLevelMaxCore` (`Lean.mkLevelMax'` when `fallback` is `None`, `Lean.simpLevelMax'` when `Some(d)`).
+fn mk_level_max_core<C: Core>(
+    rt: &mut Rt<H<C>>, u: Obj<lean::Level>, v: Obj<lean::Level>, fallback: Option<Ref<lean::Level>>,
+) -> R<Obj<lean::Level>> {
+    let (x, y) = (u.borrow(), v.borrow());
+    if level_eq(rt, x, y)? { return Ok(u); }
+    if is_zero(rt, x)? { return Ok(v); }
+    if is_zero(rt, y)? { return Ok(u); }
+    let ((xb, xk), (yb, yk)) = (offset(rt, x)?, offset(rt, y)?);
+    let x_explicit = matches!(xb.view(rt)?, LevelView::Zero);
+    let y_explicit = matches!(yb.view(rt)?, LevelView::Zero);
+    if (y_explicit && xk >= yk) || max_has(rt, x, y)? { return Ok(u); }
+    if (x_explicit && yk >= xk) || max_has(rt, y, x)? { return Ok(v); }
+    if level_eq(rt, xb, yb)? {
+        return Ok(if xk >= yk { u } else { v });
+    }
+    match fallback {
+        Some(d) => Ok(d.to_owned()),
+        None => constructors::mk_level_max(rt, false, u, v),
+    }
+}
+
+/// Lean's `mkLevelIMaxCore` (`Lean.mkLevelIMax'` when `fallback` is `None`, `Lean.simpLevelIMax'` when `Some(d)`).
+fn mk_level_imax_core<C: Core>(
+    rt: &mut Rt<H<C>>, u: Obj<lean::Level>, v: Obj<lean::Level>, fallback: Option<Ref<lean::Level>>,
+) -> R<Obj<lean::Level>> {
+    let (x, y) = (u.borrow(), v.borrow());
+    if is_never_zero(rt, y)? { return mk_level_max_core(rt, u, v, None); }
+    if is_zero(rt, y)? || is_zero(rt, x)? { return Ok(v); }
+    if level_eq(rt, x, y)? { return Ok(u); }
+    match fallback {
+        Some(d) => Ok(d.to_owned()),
+        None => constructors::mk_level_max(rt, true, u, v),
+    }
+}
+
 /// Universe parameter names and their levels, borrowed from the caller's lists or arrays.
 type Params<'a> = smallvec::SmallVec<[(Ref<'a, lean::Name>, Ref<'a, lean::Level>); 4]>;
 
@@ -131,6 +168,7 @@ struct Subst<'a, const CACHE: bool> {
 
 impl<const CACHE: bool> Subst<'_, CACHE> {
     fn level<C: Core>(&mut self, rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<Obj<lean::Level>> {
+        if u.is_scalar() { return Ok(u.to_owned()); }
         match u.view(rt)? {
             LevelView::Param(v) => {
                 let n = v.field0(rt)?;
@@ -158,16 +196,15 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
     }
 
     /// `updateMax!` (`updateIMax!` when `imax`) of `u` with its children `old_a` and `old_b` substituted: it simplifies
-    /// even when they are unchanged.
+    /// even when they are unchanged, matching Lean's `mkLevelMax'` / `simpLevelMax'` / `mkLevelIMax'` / `simpLevelIMax'`.
     fn update<C: Core>(&mut self, rt: &mut Rt<H<C>>, imax: bool, u: Ref<lean::Level>, old_a: Ref<lean::Level>, old_b: Ref<lean::Level>) -> R<Obj<lean::Level>> {
         let a = self.level(rt, old_a)?;
         let b = self.level(rt, old_b)?;
-        let unchanged = a.borrow().same(old_a) && b.borrow().same(old_b);
-        match (imax, unchanged) {
-            (false, false) => lean_rt::calls::mk_level_max(rt, a, b),
-            (false, true) => lean_rt::calls::simp_level_max(rt, a.borrow(), b.borrow(), u),
-            (true, false) => lean_rt::calls::mk_level_imax(rt, a, b),
-            (true, true) => lean_rt::calls::simp_level_imax(rt, a, b, u),
+        let fallback = (a.borrow().same(old_a) && b.borrow().same(old_b)).then_some(u);
+        if imax {
+            mk_level_imax_core(rt, a, b, fallback)
+        } else {
+            mk_level_max_core(rt, a, b, fallback)
         }
     }
 
@@ -187,7 +224,7 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
             }
             ExprView::Const(v) => {
                 let mut changed = false;
-                let mut levels = Vec::new();
+                let mut levels = smallvec::SmallVec::<[Obj<lean::Level>; 4]>::new();
                 for u in v.us(rt)?.iter() {
                     let w = self.level(rt, u)?;
                     changed |= !u.same(w.borrow());
@@ -268,7 +305,7 @@ impl<'a, const CACHE: bool> Subst<'a, CACHE> {
 }
 
 /// `instantiateLevelParams e ps us` on the lists `ps` and `us`.
-fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref<List<lean::Name>>, us: Ref<List<lean::Level>>) -> R<Obj<lean::Expr>> {
+pub(super) fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref<List<lean::Name>>, us: Ref<List<lean::Level>>) -> R<Obj<lean::Expr>> {
     if ps.is_scalar() || us.is_scalar() || (expr_flags(rt, e)? >> 43) & 1 == 0 {
         return Ok(e.to_owned());
     }
@@ -292,11 +329,8 @@ pub(super) fn constant_val(info: Ref<lean::ConstantInfo>) -> Ref<lean::ConstantV
         V::DefnInfo(v) => v.val().to_constant_val(),
         V::ThmInfo(v) => {
             let val = v.val();
-            if val.is_external() {
-                unsafe {
-                    let cv = *((val.raw() as *const u8).add(lean_rt::layout::EXTERNAL_FIELDS as usize) as *const lean_rt::obj::O);
-                    Ref::from_raw(cv).cast()
-                }
+            if let Some(cv) = val.erase().external_field(0) {
+                cv.downcast().expect("TheoremVal.toConstantVal")
             } else {
                 val.to_constant_val()
             }

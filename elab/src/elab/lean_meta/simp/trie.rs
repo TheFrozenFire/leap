@@ -1,18 +1,20 @@
 //! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
 //! value replaces the first equal value, as `DiscrTree.insertVal` does.
+#![deny(unsafe_code)]
 use super::H;
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::{Any, Identity, Obj, Ref};
-use lean_rt::name::name_quick_cmp;
+use lean_rt::name::quick_cmp as name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
+#[allow(unsafe_code)]
 pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
-trait Value {
-    type Lean;
+pub(super) trait Value: 'static {
+    type Lean: 'static;
     /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
     const LAZY: bool = false;
     /// Whether inserting a value under a root value defers ([`lazy::defers`]).
@@ -28,18 +30,18 @@ trait Value {
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean>;
 }
 
-struct SimpTheorem;
+pub(super) struct SimpTheorem;
 struct Simproc;
-struct InstanceEntry;
+pub(super) struct InstanceEntry;
 
 impl Value for SimpTheorem {
     type Lean = lean::MetaSimpTheorem;
     const LAZY: bool = true;
-    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers(&rt.host.exts.lazy_tries, child) }
+    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers::<Self>(&rt.host.exts.lazy_tries, child) }
     fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
-        lazy::defer(rt, child, keys, value)
+        lazy::defer::<C, Self>(rt, child, keys, value)
     }
-    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned(rt, node) }
+    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.proof(), b.proof(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.theorems }
 }
@@ -54,44 +56,83 @@ impl Value for Simproc {
 
 impl Value for InstanceEntry {
     type Lean = lean::MetaInstanceEntry;
+    const LAZY: bool = true;
+    fn defers<C: Core>(rt: &mut Rt<H<C>>, child: Option<Ref<DiscrTrie<Self::Lean>>>) -> bool { lazy::defers::<Self>(&rt.host.exts.lazy_tries, child) }
+    fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
+        lazy::defer::<C, Self>(rt, child, keys, value)
+    }
+    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.val(), b.val(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.instances }
 }
 
 /// Lean's `DiscrTree.Key.lt`, including the name hash order and literal/arity tie breakers.
-pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
-    use lean_rt::views::{DiscrKeyView, LiteralView};
-    let (ta, tb) = (a.obj_tag(), b.obj_tag());
-    if ta != tb { return ta < tb; }
-    let nat_cmp = |x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>| {
-        match (x.small(), y.small()) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            _ => x.big().cmp(&y.big()),
-        }
-    };
-    match (a.view(), b.view()) {
-        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
-            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_cmp(a.val(), b.val()).is_lt(),
-            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes() < b.val().bytes(),
-            (LiteralView::NatVal(_), LiteralView::StrVal(_)) => true,
-            (LiteralView::StrVal(_), LiteralView::NatVal(_)) => false,
-        },
-        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
-            if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
-        }
-        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
-            if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
-        }
-        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
-            let cmp = name_quick_cmp(a.field0().erase(), b.field0().erase());
-            if !cmp.is_eq() { return cmp.is_lt(); }
-            let cmp = nat_cmp(a.field1(), b.field1());
-            if cmp.is_eq() { nat_cmp(a.field2(), b.field2()).is_lt() } else { cmp.is_lt() }
-        }
+#[inline]
+fn nat_cmp_ref(x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>) -> std::cmp::Ordering {
+    match (x.small(), y.small()) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => x.big().cmp(&y.big()),
+    }
+}
+
+#[inline]
+fn nat_eq_ref(x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>) -> bool {
+    match (x.small(), y.small()) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => x.big() == y.big(),
         _ => false,
     }
+}
+
+pub(in crate::elab::lean_meta) fn key_cmp_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> std::cmp::Ordering {
+    use lean_rt::views::{DiscrKeyView, LiteralView};
+    if a.same(b) { return std::cmp::Ordering::Equal; }
+    let (ta, tb) = (a.obj_tag(), b.obj_tag());
+    if ta != tb { return ta.cmp(&tb); }
+    match (a.view(), b.view()) {
+        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
+            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_cmp_ref(a.val(), b.val()),
+            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes().cmp(b.val().bytes()),
+            (LiteralView::NatVal(_), LiteralView::StrVal(_)) => std::cmp::Ordering::Less,
+            (LiteralView::StrVal(_), LiteralView::NatVal(_)) => std::cmp::Ordering::Greater,
+        },
+        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
+            name_quick_cmp(a.field0(), b.field0()).then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+        }
+        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
+            name_quick_cmp(a.field0(), b.field0()).then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+        }
+        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
+            name_quick_cmp(a.field0(), b.field0())
+                .then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+                .then_with(|| nat_cmp_ref(a.field2(), b.field2()))
+        }
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+#[inline]
+pub(in crate::elab::lean_meta) fn key_eq_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
+    use lean_rt::views::{DiscrKeyView, LiteralView};
+    if a.same(b) { return true; }
+    if a.obj_tag() != b.obj_tag() { return false; }
+    match (a.view(), b.view()) {
+        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0()),
+        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0()),
+        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
+            nat_eq_ref(a.field2(), b.field2()) && nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0())
+        }
+        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
+            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_eq_ref(a.val(), b.val()),
+            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes() == b.val().bytes(),
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
+pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
+    key_cmp_typed(a, b).is_lt()
 }
 
 lean_rt::prim! {
@@ -102,10 +143,7 @@ lean_rt::prim! {
         };
         let key = k.fst();
         let found = children.bin_search(lo_index, hi_index, |entry| {
-            let other = entry.fst();
-            if key_lt_typed(other, key) { std::cmp::Ordering::Less }
-            else if key_lt_typed(key, other) { std::cmp::Ordering::Greater }
-            else { std::cmp::Ordering::Equal }
+            key_cmp_typed(entry.fst(), key)
         });
         Ok(match found { Some(entry) => Obj::some(entry.to_owned()), None => Obj::none() })
     }

@@ -4,7 +4,8 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
-# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version).
+# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version);
+# LEAN_TOOLCHAINS the toolchains it installs besides (lib.sh's: the version branches').
 # SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch, CACHED_PACKAGES the Lake packages
 # whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
@@ -62,6 +63,9 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/$LEAN_ELAN ] || $H/.elan/bin/elan toolchain install $LEAN_TOOLCHAIN
+for t in $LEAN_TOOLCHAINS; do
+  [ -d $H/.elan/toolchains/leanprover--lean4---v${t#leanprover/lean4:v} ] || $H/.elan/bin/elan toolchain install $t
+done
 # The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
 # can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
 [ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml
@@ -121,7 +125,7 @@ chmod +x $H/.local/remote-bin/systemd-run $H/code/leap-scratch/heavy-run
 cat > $H/.remote-env <<SH
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-# Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
+# Every build on a VM is for one target, whichever processor the VM runs on (validate-build.sh and probe.sh set the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
 # A worker's own VM (OWN=1, remote-run's REMOTE_VM; marked by $H/.worker-vm) keeps its disk as the worker keeps it,
@@ -136,11 +140,13 @@ SH
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
   # project package at another revision keeps a build of its own, fetched the same way.
   export PATH=$H/.elan/bin:$PATH
-  # A kernel VM has no shared data, so no ml-check.
-  [ ! -d $s/ml-check ] || [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
-  for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
-    [ -d "$s/$d" ] || continue
-    CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$(git -C $s/ml-check rev-parse HEAD)" <<'PY'
+  # A kernel VM or a worker VM with partial shared-roots may have no ml-check.
+  if [ -f "$s/ml-check/lake-manifest.json" ]; then
+    [ -e "$s/ml-check/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/ml-check" && lake exe cache get > /dev/null 2>&1)
+    ml_rev=$(git -C "$s/ml-check" rev-parse HEAD)
+    for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+      [ -f "$s/$d/lake-manifest.json" ] || continue
+      CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$ml_rev" <<'PY'
 import json, os, shutil, sys
 ml, project, ml_rev = sys.argv[1:]
 cached = set(os.environ['CACHED_PACKAGES'].split())
@@ -160,8 +166,9 @@ for p in json.load(open(f'{project}/lake-manifest.json'))['packages']:
         shutil.rmtree(own)
     os.symlink(common, own)
 PY
-    [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
-  done
+      [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
+    done
+  fi
 ) || true
 [ ! -e $H/.worker-vm ] || exit 0
 # Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for

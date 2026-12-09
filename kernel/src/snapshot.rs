@@ -1,23 +1,23 @@
-//! Kernel-owned producer and loader for trusted stock-export bases.
+//! Kernel-owned producer and loader for bootstrap dependency images and in-memory frozen bases.
 //!
-//! `create` ingests stock's export once and atomically replaces its base.
-//! `load` validates and bulk-copies it, leaving all export-index maps and value
-//! stores fresh. Snapshots are trusted local state, not an untrusted input format.
+//! `write_bootstrap` records a committed module-artifact replay; `load_bootstrap_mapped`
+//! validates and maps it back without per-object decoding at load time.
+//! `freeze` and `thaw` keep the same base state in memory across sessions.
+//! Images are trusted local state, not an untrusted input format.
 use crate::{
     env::{Decl, Hints, Identity, Kind, NameKey, Rule},
-    flat::{self, Data, Image, *},
+    flat::{self, Image, *},
     parse::{
         Input,
         artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
     },
-    scope_backend::Meta,
     storage::{Decoder, StableHash, table},
-    term::{Node, Univ, level_record},
+    term::{Univ, level_record},
 };
 use num_bigint::BigUint;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, BufWriter, Seek, Write},
+    io::{self, BufWriter, Seek, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::Arc,
@@ -31,16 +31,12 @@ mod encode;
 mod pages;
 #[path = "snapshot/thaw.rs"]
 mod thaw;
-use decode::*;
 use encode::encode;
 use thaw::from_image;
 pub use thaw::{Frozen, freeze, thaw};
 
-/// Bases kept per export: the current kernel's and the most recent other one.
-const KEPT_BASES: usize = 2;
-
-/// The trusted base of `export` for this kernel build, keyed by its ABI
-/// fingerprint so that binaries of different kernel builds keep separate bases.
+/// The base file path for `export` keyed by this kernel build's ABI fingerprint,
+/// so binaries of different kernel builds keep separate images.
 pub fn path(export: &Path) -> PathBuf {
     let mut path = export.as_os_str().to_os_string();
     path.push(".kernelbase-");
@@ -48,134 +44,54 @@ pub fn path(export: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Remove the oldest bases of `export` beyond `KEPT_BASES`, never the current one.
-fn prune_bases(export: &Path) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (export.parent(), export.file_name()) else {
-        return Ok(());
+/// Encode `input` into a fresh temporary file beside `destination`, synced to disk and not yet renamed into place.
+fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u64, u64)) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = encode(input, bootstrap, source, BufWriter::with_capacity(1 << 22, file))?;
+    let file = match writer.into_inner() {
+        Ok(file) => file,
+        Err(error) => return Err(error.into_error()),
     };
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    let mut prefix = name.to_os_string();
-    prefix.push(".kernelbase-");
-    let prefix = prefix.to_string_lossy().into_owned();
-    let current = path(export);
-    let mut bases = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let file = entry.file_name().to_string_lossy().into_owned();
-        if !file.starts_with(&prefix) || file.ends_with(".tmp") || entry.path() == current {
-            continue;
-        }
-        bases.push((entry.metadata()?.modified()?, entry.path()));
-    }
-    bases.sort();
-    while bases.len() + 1 > KEPT_BASES {
-        let (_, oldest) = bases.remove(0);
-        let _ = fs::remove_file(oldest);
-    }
-    Ok(())
-}
-
-/// Build the trusted base next to an export. Unsafe and partial constants retain
-/// their safety flags; the stock export is trusted rather than rechecked.
-pub fn create(export: &Path) -> io::Result<PathBuf> {
-    let source = flat::identity(export)?;
-    let file = File::open(export)?;
-    let mut input = Input::new(NonZeroUsize::MIN);
-    input
-        .read_trusted(BufReader::with_capacity(1 << 22, file), Some(source.0))
-        .map_err(|e| io::Error::other(e.to_string()))?;
-    if flat::identity(export)? != source {
-        return Err(io::Error::other("export changed while reading"));
-    }
-    write(&input, export)?;
-    Ok(path(export))
-}
-
-/// Write a quiescent reader's state as a trusted base. Export indices and all
-/// evaluation/substitution caches are excluded from the format.
-pub(crate) fn write(input: &Input, export: &Path) -> io::Result<()> {
-    input.ensure_quiescent()?;
-    let source = flat::identity(export)?;
-    let destination = path(export);
-    write_image(&destination, |w| encode(input, &[], source, w), || {
-        if flat::identity(export)? != source {
-            return Err(io::Error::other("export changed while snapshotting"));
-        }
-        Ok(())
-    })?;
-    prune_bases(export)
-}
-
-fn write_image(
-    destination: &Path,
-    encode: impl FnOnce(BufWriter<File>) -> io::Result<BufWriter<File>>,
-    before_rename: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
-    let mut temp = destination.as_os_str().to_os_string();
-    temp.push(format!(".{}.tmp", std::process::id()));
-    let temp = PathBuf::from(temp);
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let mut staged = Staged { path: &temp, renamed: false };
-    let result = (|| {
-        encode(BufWriter::with_capacity(1 << 22, file))?
-            .into_inner()
-            .map_err(|e| e.into_error())?
-            .sync_all()?;
-        before_rename()?;
-        fs::rename(&temp, destination)
-    })();
-    staged.renamed = result.is_ok();
-    result
+    file.sync_all()?;
+    Ok(staged)
 }
 
 /// The temporary file of a base being written, removed unless it was renamed into place: on an error and on a panic
 /// inside the encoder alike.
-struct Staged<'a> {
-    path: &'a Path,
+struct Staged {
+    path: PathBuf,
     renamed: bool,
 }
 
-impl Drop for Staged<'_> {
+impl Staged {
+    /// A new temporary file beside `destination`, named for this process.
+    fn create(destination: &Path) -> io::Result<(Staged, File)> {
+        let mut temp = destination.as_os_str().to_os_string();
+        temp.push(format!(".{}.tmp", std::process::id()));
+        let path = PathBuf::from(temp);
+        let file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+        Ok((Staged { path, renamed: false }, file))
+    }
+
+    /// Rename the temporary file into place at `destination`.
+    fn rename(mut self, destination: &Path) -> io::Result<()> {
+        fs::rename(&self.path, destination)?;
+        self.renamed = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
     fn drop(&mut self) {
         if !self.renamed {
-            let _ = fs::remove_file(self.path);
+            let _ = fs::remove_file(&self.path);
         }
     }
 }
 
-/// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
-/// of the file at [`path`] that does not change while the input lives.
+/// The bytes of a base file, for [`load_bootstrap_mapped`]: an 8-byte aligned mapping
+/// of the image file that does not change while the input lives.
 pub(crate) type Backing = flat::Backing;
-
-/// [`load_mapped`] from a heap copy of the base file, for tests.
-#[cfg(test)]
-pub(crate) fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
-    from_export_image(Image::read(&path(export), flat::identity(export)?)?, threads)
-}
-
-/// Load an existing base with fresh NDJSON indices from the caller's mapping of
-/// the base file at [`path`]: the term, level, name and declaration records stay
-/// in the mapping and are decoded when touched. The display-name index shares
-/// the same backing. This never reads or parses the export body.
-pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
-    from_export_image(Image::load(backing, flat::identity(export)?)?, threads)
-}
-
-fn from_export_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
-    if !image.bootstrap().is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "expected an export base"));
-    }
-    let input = from_image(image, threads)?;
-    input.check_quotient_members().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    Ok(input)
-}
 
 const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
 
@@ -191,7 +107,7 @@ pub fn write_bootstrap(
     input.ensure_quiescent()?;
     let registry = encode_bootstrap_registry(input, sections, toolchain)
         .map_err(|error| io::Error::other(error.to_string()))?;
-    write_image(destination, |w| encode(input, &registry, BOOTSTRAP_SOURCE, w), || Ok(()))
+    write_staged(destination, input, &registry, BOOTSTRAP_SOURCE)?.rename(destination)
 }
 
 /// Load a recorded dependency replay from its immutable mapping and check its
@@ -224,8 +140,11 @@ pub fn load_bootstrap_mapped_root(
 
 #[cfg(test)]
 mod tests {
+    use super::decode::*;
     use super::thaw::freeze_within;
     use super::*;
+    use crate::flat::Data;
+    use crate::term::Node;
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]
     fn frozen_is_send_and_sync() {
@@ -244,13 +163,13 @@ mod tests {
         let (_, root) = freeze(thaw(&frozen, NonZeroUsize::MIN).into_root()).map(|_| ()).unwrap_err();
         assert!(root.is_root());
         let mut open = thaw(&frozen, NonZeroUsize::MIN);
-        let nodes = open.t.nodes.len();
+        let nodes = open.t.node_len();
         let checkpoint = open.checkpoint().unwrap();
         let sort = open.t.node(Node::Sort(1));
         let (_, mut open) = freeze(open).map(|_| ()).unwrap_err();
-        assert_eq!(open.t.nodes[sort as usize], Node::Sort(1));
+        assert_eq!(open.t.unpack(sort), Node::Sort(1));
         open.rollback(checkpoint).unwrap();
-        assert_eq!(open.t.nodes.len(), nodes);
+        assert_eq!(open.t.node_len(), nodes);
         assert!(freeze(open).is_ok());
     }
 
@@ -258,12 +177,12 @@ mod tests {
     #[test]
     fn a_refused_freeze_seals_nothing() {
         let mut input = fixture();
-        assert!(input.t.scope.nodes.freeze());
-        let (fork, lease) = input.t.scope.nodes.fork_leased();
+        input.t.freeze();
+        let (fork, lease) = input.t.fork_leased();
         let (_, mut input) = freeze(input).map(|_| ()).unwrap_err();
-        assert!(input.t.nodes.base().can_rewind(0) && input.t.meta.base().can_rewind(0));
+        assert!(input.t.packed_base().can_rewind(0) && input.t.extra_base().can_rewind(0));
         drop(fork);
-        input.t.scope.nodes.retire(lease);
+        input.t.retire(lease);
         assert!(freeze(input).is_ok());
     }
 
@@ -277,12 +196,12 @@ mod tests {
         let _other = thaw(&frozen, NonZeroUsize::MIN);
         assert!(one.env.name_intern.iter().count() > 0);
         assert!(frozen.name_intern.shared_page_bytes() > 0);
-        let last = one.t.nodes.len() - 1;
-        let _ = &one.t.nodes[last];
-        let decoded = one.t.nodes.base().pages().unwrap().bytes();
-        assert!(decoded > 0 && frozen.nodes.shared_page_bytes() == decoded);
+        let last = (one.t.node_len() - 1) as u32;
+        let _ = *one.t.packed_ref(last);
+        let decoded = one.t.packed_base().pages().unwrap().bytes();
+        assert!(decoded > 0 && frozen.storage.packed_base().shared_page_bytes() == decoded);
         crate::parse::pages::trim(&mut one, 0);
-        assert_eq!(one.t.nodes.base().pages().unwrap().bytes(), decoded);
+        assert_eq!(one.t.packed_base().pages().unwrap().bytes(), decoded);
     }
 
     /// Past the budget, a freeze gives the new base fresh image caches; the inputs of the old base keep reading
@@ -293,21 +212,21 @@ mod tests {
         let first = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
         let reader = thaw(&first, NonZeroUsize::MIN);
         let installer = thaw(&first, NonZeroUsize::MIN);
-        let last = installer.t.nodes.len() - 1;
-        assert_eq!(reader.t.nodes[last], installer.t.nodes[last]);
-        let decoded = reader.t.nodes.base().pages().unwrap();
+        let last = (installer.t.node_len() - 1) as u32;
+        assert_eq!(*reader.t.packed_ref(last), *installer.t.packed_ref(last));
+        let decoded = reader.t.packed_base().pages().unwrap();
         assert!(decoded.bytes() > 0 && decoded.is_shared());
         let second = freeze_within(installer, 0).unwrap_or_else(|(e, _)| panic!("{e}"));
-        let renewed = second.nodes.pages().unwrap();
+        let renewed = second.storage.packed_base().pages().unwrap();
         assert!(!renewed.same_cache(decoded));
         assert_eq!(renewed.bytes(), 0);
-        assert!(first.nodes.pages().unwrap().same_cache(decoded));
+        assert!(first.storage.packed_base().pages().unwrap().same_cache(decoded));
         let next = thaw(&second, NonZeroUsize::MIN);
-        assert_eq!(next.t.nodes[last], reader.t.nodes[last]);
+        assert_eq!(*next.t.packed_ref(last), *reader.t.packed_ref(last));
         drop(first);
-        assert!(!reader.t.nodes.base().pages().unwrap().is_shared());
+        assert!(!reader.t.packed_base().pages().unwrap().is_shared());
         drop(next);
-        assert!(!second.nodes.pages().unwrap().is_shared());
+        assert!(!second.storage.packed_base().pages().unwrap().is_shared());
     }
 
     /// `input` encoded into memory through the base writer, and loaded back.
@@ -353,7 +272,7 @@ mod tests {
         });
         let flushed = input.flush();
         assert!(declared.is_err() || flushed.is_err(), "the ill-typed definition is rejected");
-        assert!(write(&input, &fixture.0).is_err());
+        assert!(write_bootstrap(&input, &fixture.0, &[], [0; 32]).is_err());
     }
 
     /// The fixture's image with its kernel ABI fingerprint zeroed (the header's word after the hash name, which every
@@ -363,7 +282,7 @@ mod tests {
     fn the_fixture_image_has_its_golden_digest() {
         let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         bytes[40..48].fill(0);
-        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ef02df41ea055aa9d006247c23d8b236459e2af29a76be26413d0a5af083c8b4");
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "6fb4ea308b8707d43fefc43a8f24d637b8738bc10841eb9b69c8abf51e52ae0f");
     }
 
     /// An input loaded from an image encodes to the image's own bytes.
@@ -376,7 +295,7 @@ mod tests {
         assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
     }
 
-    /// A base written into a sink that fails part way, or by an encoder that panics, leaves neither its temporary file
+    /// A staged base dropped before its rename, after a partial write or a panic, leaves neither its temporary file
     /// nor anything under its name.
     #[test]
     fn a_failed_write_leaves_no_file() {
@@ -384,13 +303,16 @@ mod tests {
         let dir = f.0.parent().unwrap();
         let destination = dir.join("base");
         let temp = dir.join(format!("base.{}.tmp", std::process::id()));
-        let failed = write_image(&destination, |mut w| {
-            w.write_all(&[0; 4096])?;
-            Err(io::Error::other("the sink failed"))
-        }, || Ok(()));
-        assert!(failed.is_err());
+        {
+            let (_staged, mut file) = Staged::create(&destination).unwrap();
+            file.write_all(&[0; 4096]).unwrap();
+            assert!(temp.exists());
+        }
         assert!(!destination.exists() && !temp.exists());
-        let panicked = std::panic::catch_unwind(|| write_image(&destination, |_| panic!("the encoder panicked"), || Ok(())));
+        let panicked = std::panic::catch_unwind(|| {
+            let (_staged, _file) = Staged::create(&destination).unwrap();
+            panic!("the encoder panicked")
+        });
         assert!(panicked.is_err());
         assert!(!destination.exists() && !temp.exists());
     }
@@ -407,7 +329,7 @@ mod tests {
         let out_of_order = std::panic::catch_unwind(|| {
             let mut w = flat::Writer::new(io::Cursor::new(Vec::new())).unwrap();
             w.u32s(LEVELS, &[0; 3]).unwrap();
-            let _ = w.u32s(NODES, &[0; 3]);
+            let _ = w.u32s(PACKED_NODES, &[0; 4]);
         });
         assert!(out_of_order.is_err());
     }
@@ -496,24 +418,20 @@ mod tests {
     }
     #[test]
     fn loading_restores_canonical_free_variable_nodes() {
-        let f = Fixture::new();
         let mut original = fixture();
         let free = original.t.free_variable(5).unwrap();
-        write(&original, &f.0).unwrap();
-        let mut loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        let mut loaded = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         assert_eq!(loaded.t.free_names.get(&(5, 0, 0)), Some(free));
-        let len = loaded.t.nodes.len();
+        let len = loaded.t.node_len();
         assert_eq!(loaded.t.free_variable(5), Some(free));
-        assert_eq!(loaded.t.nodes.len(), len);
+        assert_eq!(loaded.t.node_len(), len);
     }
 
     #[test]
     fn loading_restores_every_free_variable_pair() {
-        let f = Fixture::new();
         let mut original = fixture();
         let free: Vec<_> = [5, 7, 9].into_iter().map(|v| (v, original.t.free_variable(v).unwrap())).collect();
-        write(&original, &f.0).unwrap();
-        let loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        let loaded = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         for (v, node) in free {
             assert_eq!(loaded.t.free_names.get(&(v, 0, 0)), Some(node));
         }
@@ -572,7 +490,7 @@ mod tests {
         input.t.node(sort.clone());
         input.t.node(Node::Bound((fingerprint(&sort) as u32).wrapping_sub(fingerprint(&Node::Bound(0)) as u32)));
         input.t.freeze();
-        let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
+        let nodes: Vec<Node> = (0..input.t.node_len()).map(|i| input.t.unpack(i as u32)).collect();
         let mut loaded = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
         let mut reloaded = from_image(encoded(&loaded), NonZeroUsize::MIN).unwrap();
         let mut checked = 0;
@@ -587,7 +505,7 @@ mod tests {
     #[test]
     fn a_malformed_hint_index_is_a_miss() {
         let input = fixture();
-        let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
+        let nodes: Vec<Node> = (0..input.t.node_len()).map(|i| input.t.unpack(i as u32)).collect();
         let mut image = Arc::try_unwrap(encoded(&input)).ok().expect("a fresh image");
         let keys = image.u32s(HINT_TABLE).len();
         let records = image.u32s(HINTS).len() / 2;
@@ -597,7 +515,7 @@ mod tests {
         let mut loaded = from_image(Arc::new(image), NonZeroUsize::MIN).unwrap();
         for n in nodes.into_iter().filter(|n| !matches!(n, Node::Free(_))) {
             let id = loaded.t.node(n.clone());
-            assert_eq!(loaded.t.nodes[id as usize], n);
+            assert_eq!(loaded.t.unpack(id), n);
         }
     }
     #[test]
@@ -614,18 +532,18 @@ mod tests {
         input.env.insert(decl).unwrap();
         input.t.freeze();
 
-        for i in 0..original.t.nodes.len() {
-            assert_eq!(input.t.nodes[i], original.t.nodes[i]);
-            assert_eq!(input.t.meta[i], original.t.meta[i]);
+        for i in 0..original.t.node_len() {
+            assert_eq!(input.t.unpack(i as u32), original.t.unpack(i as u32));
+            assert_eq!(input.t.meta_at(i as u32), original.t.meta_at(i as u32));
         }
         // A view of a fork holds the pages it reads through the first trim.
         let (fork, lease) = input.t.fork_leased();
         let frozen = fork.frozen();
-        let held = &frozen.nodes()[17];
-        let bytes = frozen.nodes().pages().unwrap().bytes() + frozen.meta().pages().unwrap().bytes();
+        let held = frozen.packed()[17];
+        let bytes = frozen.packed().pages().unwrap().bytes();
         assert!(bytes > 0);
         crate::parse::pages::trim(&mut input, bytes);
-        assert_eq!(held, &original.t.nodes[17]);
+        assert_eq!(held, *original.t.packed_ref(17));
         assert_eq!(input.env.decls().pages().unwrap().bytes(), 0);
         assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
 
@@ -634,47 +552,44 @@ mod tests {
         drop(fork);
         input.t.retire(lease);
         crate::parse::pages::trim(&mut input, 0);
-        assert_eq!(input.t.nodes.base().decoded_pages(), 0);
-        assert_eq!(input.t.meta.base().decoded_pages(), 0);
+        assert_eq!(input.t.packed_base().decoded_pages(), 0);
+        assert_eq!(input.t.extra_base().decoded_pages(), 0);
         assert_eq!(input.t.node(Node::Bound(9999)), added_term);
         assert_eq!(input.env.name("extension"), added_name);
         assert_eq!(input.env.get(added_name).unwrap().name, added_name);
         assert_eq!(input.env.get(base_decl).unwrap().name, base_decl);
-        for i in 0..original.t.nodes.len() {
-            assert_eq!(input.t.nodes[i], original.t.nodes[i]);
-            assert_eq!(input.t.meta[i], original.t.meta[i]);
+        for i in 0..original.t.node_len() {
+            assert_eq!(input.t.unpack(i as u32), original.t.unpack(i as u32));
+            assert_eq!(input.t.meta_at(i as u32), original.t.meta_at(i as u32));
         }
         // A second round includes pages decoded again after eviction.
         crate::parse::pages::trim(&mut input, bytes / 2);
-        let nodes = input.t.nodes.base().pages().unwrap();
-        let meta = input.t.meta.base().pages().unwrap();
-        assert!(nodes.bytes() + meta.bytes() <= bytes / 2);
-        assert!(nodes.bytes() + meta.bytes() > 0);
+        let packed = input.t.packed_base().pages().unwrap();
+        assert!(packed.bytes() <= bytes / 2);
+        assert!(packed.bytes() > 0);
     }
 
     #[test]
     fn oversized_literal_payload_counts_toward_the_page_budget() {
         let mut original = Input::new(NonZeroUsize::MIN);
         let s = Arc::new("x".repeat(65536));
-        let id = original.t.node(Node::Str(s.clone())) as usize;
+        let id = original.t.node(Node::Str(s.clone()));
         let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
-        assert_eq!(input.t.nodes[id], Node::Str(s.clone()));
+        assert_eq!(input.t.unpack(id), Node::Str(s.clone()));
         crate::parse::pages::trim(&mut input, s.len() / 2);
-        assert_eq!(input.t.nodes.base().decoded_pages(), 0);
-        assert_eq!(input.t.nodes[id], Node::Str(s));
+        assert_eq!(input.t.strs_base().decoded_pages(), 0);
+        assert_eq!(input.t.unpack(id), Node::Str(s));
     }
 
     #[test]
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
-        let f = Fixture::new();
         let original = fixture();
-        write(&original, &f.0).unwrap();
-        let mut loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
-        assert_eq!(loaded.t.nodes.base().decoded_pages(),0);
+        let mut loaded = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
+        assert_eq!(loaded.t.packed_base().decoded_pages(), 0);
         assert_eq!(original.count, loaded.count);
-        for i in 0..original.t.nodes.len() {
-            assert_eq!(original.t.nodes[i], loaded.t.nodes[i]);
-            assert_eq!(original.t.meta[i], loaded.t.meta[i]);
+        for i in 0..original.t.node_len() {
+            assert_eq!(original.t.unpack(i as u32), loaded.t.unpack(i as u32));
+            assert_eq!(original.t.meta_at(i as u32), loaded.t.meta_at(i as u32));
         }
         for i in 0..original.t.u.levels.len() {
             assert_eq!(original.t.u.levels[i], loaded.t.u.levels[i]);
@@ -694,18 +609,18 @@ mod tests {
         let prefix = original.env.name_map()["test"];
         assert_eq!(loaded.t.constant(prefix, &[0, 1]), 1);
         let frozen_overlay = loaded.t.app(1, 0);
-        let expected = loaded.t.nodes[frozen_overlay as usize].clone();
+        let expected = loaded.t.unpack(frozen_overlay);
         let checkpoint = loaded.t.checkpoint();
         loaded.t.freeze();
         let (mut fork, fork_lease) = loaded.t.fork_leased();
-        assert_eq!(fork.nodes[frozen_overlay as usize], expected);
-        assert!(fork.nodes.try_get(usize::MAX).is_none());
-        assert!(fork.nodes.try_get(checkpoint.0).is_none());
+        assert_eq!(fork.unpack(frozen_overlay), expected);
+        assert!(fork.try_view_node(u32::MAX).is_none());
+        assert!(fork.try_view_node(checkpoint.storage.packed as u32).is_none());
         let added = fork.app(0, 0);
-        assert_eq!(fork.nodes[added as usize], Node::App(0, 0));
-        assert_eq!(loaded.t.nodes.len(), checkpoint.0);
+        assert_eq!(fork.unpack(added), Node::App(0, 0));
+        assert_eq!(loaded.t.node_len(), checkpoint.storage.packed);
         fork.rewind(checkpoint);
-        assert_eq!(fork.nodes.len(), checkpoint.0);
+        assert_eq!(fork.node_len(), checkpoint.storage.packed);
         assert_eq!(fork.app(0, 1), added);
         drop(fork);
         loaded.t.retire(fork_lease);
@@ -722,50 +637,45 @@ mod tests {
     }
     #[test]
     fn loader_rejects_bad_envelopes_before_records_are_decoded() {
-        let f = Fixture::new();
-        write(&fixture(), &f.0).unwrap();
-        let good = fs::read(path(&f.0)).unwrap();
+        let good = encode(&fixture(), &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
         // Magic, version, hash, ABI, source identity, section id/width/count/offset.
         for offset in [0, 8, 16, 40, 48, 88, 96, 104, 112] {
             let mut damaged = good.clone();
             damaged[offset] ^= 0x80;
-            fs::write(path(&f.0), &damaged).unwrap();
-            assert!(load(&f.0, NonZeroUsize::MIN).is_err(), "offset {offset}");
+            assert!(Image::load(flat::owned(&damaged), (0, 0)).is_err(), "offset {offset}");
         }
-        fs::write(path(&f.0), &good[..good.len() - 1]).unwrap();
-        assert!(load(&f.0, NonZeroUsize::MIN).is_err());
+        assert!(Image::load(flat::owned(&good[..good.len() - 1]), (0, 0)).is_err());
         let mut appended = good;
         appended.push(0);
-        fs::write(path(&f.0), appended).unwrap();
-        assert!(load(&f.0, NonZeroUsize::MIN).is_err());
+        assert!(Image::load(flat::owned(&appended), (0, 0)).is_err());
     }
     #[test]
     fn fresh_export_indices_and_checked_extension_survive_loading() {
-        let f = Fixture::new();
         let text=b"{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Dependency\"}}\n{\"ie\":0,\"sort\":0}\n{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}\n";
-        fs::write(&f.0, text).unwrap();
-        create(&f.0).unwrap();
-        let mut input = load(&f.0, NonZeroUsize::MIN).unwrap();
+        let mut original = Input::new(NonZeroUsize::MIN);
+        original.read(&text[..], None).unwrap();
+        let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         let extension=b"{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Extension\"}}\n{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Dependency\"}}\n{\"ie\":0,\"sort\":0}\n{\"ie\":1,\"const\":{\"name\":2,\"us\":[]}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":1,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n";
         input.read(&extension[..], None).unwrap();
         assert_eq!(input.count, 2);
         assert!(input.env.get(input.env.name_map()["Extension"]).is_ok());
     }
     #[test]
-    fn trusted_definitions_keep_unsafe_and_partial_flags() {
-        let f = Fixture::new();
-        let mut text = String::from(
-            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n",
-        );
-        for (i, safety) in [(1, "unsafe"), (2, "partial")] {
-            text.push_str(&format!(
-                "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"{safety}\"}}}}\n"
-            ));
-            text.push_str(&format!("{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":0,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"{safety}\",\"all\":[{i}]}}}}\n"));
+    fn uninterpreted_definitions_keep_unsafe_and_partial_flags() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        let mut original = Input::new(NonZeroUsize::MIN);
+        let prop = original.t.node(Node::Sort(0));
+        for (label, safety) in [("unsafe", Safety::Unsafe), ("partial", Safety::Partial)] {
+            let name = original.env.name(label);
+            original.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty: prop },
+                value: prop,
+                hints: Hints::Abbrev,
+                safety,
+            }).unwrap();
         }
-        fs::write(&f.0, text).unwrap();
-        create(&f.0).unwrap();
-        let input = load(&f.0, NonZeroUsize::MIN).unwrap();
+        original.flush().unwrap();
+        let input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         let unsafe_decl = input.env.get(input.env.name_map()["unsafe"]).unwrap();
         assert!(unsafe_decl.unsafe_);
         assert!(!unsafe_decl.partial);
@@ -775,16 +685,13 @@ mod tests {
     }
     #[test]
     fn encoding_a_mapped_base_does_not_populate_decoded_pages() {
-        let f = Fixture::new();
-        write(&fixture(), &f.0).unwrap();
-        let original = fs::read(path(&f.0)).unwrap();
-        let loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
-        let reencoded = encode(&loaded, &[], flat::identity(&f.0).unwrap(), io::Cursor::new(Vec::new()))
+        let original = encode(&fixture(), &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let loaded = from_image(Image::load(flat::owned(&original), (0, 0)).unwrap(), NonZeroUsize::MIN).unwrap();
+        let reencoded = encode(&loaded, &[], (0, 0), io::Cursor::new(Vec::new()))
             .unwrap()
             .into_inner();
         assert_eq!(reencoded, original);
-        assert_eq!(loaded.t.nodes.base().decoded_pages(), 0);
-        assert_eq!(loaded.t.meta.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.decoded_pages_counts(), [0; 6]);
         assert_eq!(loaded.t.u.levels.base().decoded_pages(), 0);
         assert_eq!(loaded.env.names().base().decoded_pages(), 0);
         assert_eq!(loaded.env.name_keys().base().decoded_pages(), 0);
@@ -804,12 +711,17 @@ mod tests {
 
             let sort = input.t.node(Node::Sort(l_max));
             let c_empty = input.t.constant(s_name, &[]);
+            let c_one = input.t.constant(s_name, &[l_new]);
             let c_args = input.t.constant(s_name, &[0, l_new, l_max]);
             let b0 = input.t.node(Node::Bound(0));
             let b29 = input.t.node(Node::Bound(29));
+            let b45 = input.t.node(Node::Bound(45));
             let b70 = input.t.node(Node::Bound(70));
+            let b70k = input.t.node(Node::Bound(70_000));
             let app = input.t.app(c_args, b29);
+            let _app_one = input.t.app(c_one, b45);
             let _app_hi = input.t.app(c_empty, b70);
+            let _app_wide = input.t.app(c_empty, b70k);
             let _lam = input.t.node(Node::Lam(sort, app));
             let _pi = input.t.node(Node::Pi(sort, b0));
             let _let0 = input.t.node(Node::Let(sort, c_empty, 0));
@@ -821,6 +733,8 @@ mod tests {
             let _str0 = input.t.node(Node::Str(Arc::new(String::new())));
             let _str1 = input.t.node(Node::Str(Arc::new("dense-utf8-λ".into())));
             let _free = input.t.free_variable(42).unwrap();
+            let free_sat = input.t.free_variable(200).unwrap();
+            let _app_free_sat = input.t.app(c_empty, free_sat);
 
             // Add a node whose low 32-bit fingerprint collides with base Node::Sort(0).
             let colliding = Node::Bound(
@@ -862,8 +776,7 @@ mod tests {
         extend(&mut incremental);
 
         let decoded_before = (
-            incremental.t.nodes.base().decoded_pages(),
-            incremental.t.meta.base().decoded_pages(),
+            incremental.t.decoded_pages_counts(),
             incremental.t.u.levels.base().decoded_pages(),
             incremental.env.names().base().decoded_pages(),
             incremental.env.name_keys().base().decoded_pages(),
@@ -874,8 +787,7 @@ mod tests {
 
         // Prefix byte-copy did not populate any additional decoded page cache on `incremental`.
         let decoded_after = (
-            incremental.t.nodes.base().decoded_pages(),
-            incremental.t.meta.base().decoded_pages(),
+            incremental.t.decoded_pages_counts(),
             incremental.t.u.levels.base().decoded_pages(),
             incremental.env.names().base().decoded_pages(),
             incremental.env.name_keys().base().decoded_pages(),
@@ -885,20 +797,23 @@ mod tests {
 
         let full_img = Image::load(flat::owned(&full_bytes), (7, 8)).unwrap();
         let inc_img = Image::load(flat::owned(&inc_bytes), (7, 8)).unwrap();
-        for sec in [META, META_ESC, LEVELS, HINTS, HINT_TABLE, LEVEL_TABLE, NAME_TABLE, DISPLAY_TABLE, DECL_INDEX, FREE_NAMES] {
+        for sec in [
+            PACKED_NODES, EXTRA, LEVEL_ARGS, WIDE_MASKS, LEVELS, HINTS, HINT_TABLE,
+            LEVEL_TABLE, NAME_TABLE, DISPLAY_TABLE, DECL_INDEX, FREE_NAMES, FREE_BOUNDS,
+        ] {
             assert_eq!(inc_img.section_bytes(sec), full_img.section_bytes(sec), "section {sec} mismatch");
         }
 
         let mut from_full = from_image(full_img, NonZeroUsize::MIN).unwrap();
         let mut from_inc = from_image(inc_img, NonZeroUsize::MIN).unwrap();
         assert_eq!(from_inc.count, from_full.count);
-        assert_eq!(from_inc.t.nodes.len(), from_full.t.nodes.len());
-        assert_eq!(from_full.t.nodes.len(), full.t.nodes.len());
-        for i in 0..from_full.t.nodes.len() {
-            assert_eq!(from_full.t.nodes[i], full.t.nodes[i], "full truth node {i}");
-            assert_eq!(from_full.t.meta[i], full.t.meta[i], "full truth meta {i}");
-            assert_eq!(from_inc.t.nodes[i], from_full.t.nodes[i], "node {i}");
-            assert_eq!(from_inc.t.meta[i], from_full.t.meta[i], "meta {i}");
+        assert_eq!(from_inc.t.node_len(), from_full.t.node_len());
+        assert_eq!(from_full.t.node_len(), full.t.node_len());
+        for i in 0..from_full.t.node_len() as u32 {
+            assert_eq!(from_full.t.unpack(i), full.t.unpack(i), "full truth node {i}");
+            assert_eq!(from_full.t.meta_at(i), full.t.meta_at(i), "full truth meta {i}");
+            assert_eq!(from_inc.t.unpack(i), from_full.t.unpack(i), "node {i}");
+            assert_eq!(from_inc.t.meta_at(i), from_full.t.meta_at(i), "meta {i}");
         }
         for i in 0..from_full.t.u.levels.len() {
             assert_eq!(from_inc.t.u.levels[i], from_full.t.u.levels[i], "level {i}");
@@ -911,6 +826,7 @@ mod tests {
             assert_eq!(format!("{d:?}"), format!("{:?}", from_inc.env.decls()[name]), "decl {name}");
         }
         assert_eq!(from_inc.t.free_variable(42), from_full.t.free_variable(42));
+        assert_eq!(from_inc.t.free_variable(100), from_full.t.free_variable(100));
 
         // Shadow and remove base decls on an image-backed input and verify re-encoding reflects both.
         let decl0 = from_inc.env.name_map()["decl0"];
@@ -925,51 +841,140 @@ mod tests {
     }
 
     #[test]
-    fn malformed_dense_node_and_meta_escapes_are_rejected() {
+    fn malformed_packed_nodes_and_side_indices_are_rejected() {
+        use crate::scope_backend::{ALL_VARIABLES, PackedKind};
+        const WIDE_BIT_TEST: u32 = 1 << 31;
         let mut image = Arc::try_unwrap(encoded(&fixture())).ok().expect("fresh image");
-        let mut bad_nodes = image.u32s(NODES).to_vec();
-        bad_nodes[0] = 7 | NODE_ESC_BIT;
-        bad_nodes[1] = u32::MAX;
-        bad_nodes[2] = 0;
-        image.sections[NODES - 1] = Data::U32(Arc::new(bad_nodes));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_node(&image, 0))).is_err());
+        let orig = image.u32s(PACKED_NODES).to_vec();
 
-        let mut bad_pad = image.u32s(NODES).to_vec();
-        bad_pad[0] = 7 | NODE_ESC_BIT;
-        bad_pad[1] = 0;
-        bad_pad[2] = 1;
-        image.sections[NODES - 1] = Data::U32(Arc::new(bad_pad));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_node(&image, 0))).is_err());
+        // Invalid PackedKind discriminant (11).
+        let mut bad = orig.clone();
+        bad[3] = 11;
+        image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
 
-        let mut bad_meta = image.u32s(META).to_vec();
-        bad_meta[0] = META_ESC_BIT | (u32::MAX & !META_ESC_BIT);
-        image.sections[META - 1] = Data::U32(Arc::new(bad_meta));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_meta(&image, 0))).is_err());
+        // Out-of-bounds EXTRA index on Let.
+        let mut bad = orig.clone();
+        bad[1] = u32::MAX;
+        bad[3] = u32::from(PackedKind::Let.to_u8());
+        image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
+
+        // Out-of-bounds WIDE_MASKS index.
+        let mut bad = orig.clone();
+        bad[2] = WIDE_BIT_TEST | 0x00FF_FFFF;
+        bad[3] = u32::from(PackedKind::Sort.to_u8());
+        image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
+
+        // Non-canonical WideMask values: below (1 << 31), equal to ALL_VARIABLES, and rng > 64.
+        let orig_wide = image.u64s(WIDE_MASKS).to_vec();
+        for (mask_val, rng_val) in [
+            (0u64, 1u32),
+            ((1u64 << 31) - 1, 31u32),
+            (ALL_VARIABLES, 64u32),
+            (1u64 << 35, 65u32),
+        ] {
+            image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(vec![mask_val]));
+            let mut bad = orig.clone();
+            bad[0] = 0;
+            bad[1] = 0;
+            bad[2] = WIDE_BIT_TEST; // WideMask(0)
+            bad[3] = u32::from(PackedKind::Sort.to_u8()) | (rng_val << 16);
+            image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err(),
+                "expected reject for WideMask({mask_val:#x}, rng={rng_val})"
+            );
+        }
+        // Invalid WideBound tag (rng == u16::MAX with u == U_ALL or without WIDE_BIT) and value < u16::MAX.
+        image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(vec![u64::from(u16::MAX) - 1]));
+        for u_val in [0u32, u32::MAX, WIDE_BIT_TEST] {
+            let mut bad = orig.clone();
+            bad[0] = 0;
+            bad[1] = 0;
+            bad[2] = u_val;
+            bad[3] = u32::from(PackedKind::Sort.to_u8()) | (u32::from(u16::MAX) << 16);
+            image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err(),
+                "expected reject for WideBound(u={u_val:#x})"
+            );
+        }
+        image.sections[WIDE_MASKS - 1] = Data::U64(Arc::new(orig_wide));
+
+        // Out-of-bounds LEVEL_ARGS offset on Const.
+        let mut bad = orig.clone();
+        bad[1] = 0x00FF_FFFF;
+        bad[3] = u32::from(PackedKind::Const.to_u8());
+        image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
+
+        // Out-of-bounds NATS / STRS indices.
+        for kind in [PackedKind::Nat, PackedKind::Str] {
+            let mut bad = orig.clone();
+            bad[0] = u32::MAX;
+            bad[1] = 0;
+            bad[3] = u32::from(kind.to_u8());
+            image.sections[PACKED_NODES - 1] = Data::U32(Arc::new(bad));
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_packed_node(&image, 0))).is_err());
+        }
     }
 
     #[test]
-    fn image_load_rejects_inconsistent_escape_counts_and_rewind_encodes_cleanly() {
-        // Negative Image::load count check: corrupt NODES_ESC count above NODES count.
+    fn freeze_thaw_preserves_unfrozen_saturated_free_nodes() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let sort = input.t.node(Node::Sort(0));
+        // Push unfrozen saturated free nodes (free = 127 and 201) without calling `input.t.freeze()`.
+        let f126 = input.t.free_variable(126).unwrap();
+        let f200 = input.t.free_variable(200).unwrap();
+        let app = input.t.app(sort, f200);
+
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+        let len_after_thaw = thawed.t.node_len();
+
+        assert_eq!(thawed.t.free_at(f126), 127);
+        assert_eq!(thawed.t.free_at(f200), 201);
+        assert_eq!(thawed.t.free_at(app), 201);
+        assert_eq!(thawed.t.meta_at(f126).free, 127);
+        assert_eq!(thawed.t.meta_at(f200).free, 201);
+        assert_eq!(thawed.t.meta_at(app).free, 201);
+        // Inherited `free_names` returns the exact saturated node without reallocating.
+        assert_eq!(thawed.t.free_variable(126), Some(f126));
+        assert_eq!(thawed.t.free_variable(200), Some(f200));
+        assert_eq!(thawed.t.node_len(), len_after_thaw);
+
+        // Encoding the thawed input also preserves all saturated bounds.
+        let reloaded = from_image(encoded(&thawed), NonZeroUsize::MIN).unwrap();
+        assert_eq!(reloaded.t.free_at(f126), 127);
+        assert_eq!(reloaded.t.free_at(f200), 201);
+        assert_eq!(reloaded.t.free_at(app), 201);
+    }
+
+    #[test]
+    fn image_load_rejects_inconsistent_counts_and_rewind_encodes_cleanly() {
+        // Negative Image::load count check: corrupt FREE_BOUNDS count above PACKED_NODES count.
         let mut bytes = encode(&fixture(), b"reg", (1, 2), io::Cursor::new(Vec::new())).unwrap().into_inner();
-        // Header layout: 8B magic + 4B version + 32B hash + 6*8B metadata = 92B, then 17 * 32B section entries.
-        // Section 2 (NODES_ESC) entry starts at 92 + 32 = 124; its `n` field is at offset +16 = 140.
+        // Header: 8B magic + 8B version + 24B hash + 6*8B metadata = 88B, then 20 * 32B section entries.
+        // Section 19 (FREE_BOUNDS, index 18) starts at 88 + 18 * 32 = 664; its `n` field is at +16 = 680.
         let bad_n = (u32::MAX as u64).to_le_bytes();
-        bytes[140..148].copy_from_slice(&bad_n);
+        bytes[680..688].copy_from_slice(&bad_n);
         assert!(Image::load(flat::owned(&bytes), (1, 2)).is_err());
 
         // Rewind-then-encode on an image-backed input preserves exact prefix and remaining suffix.
         let mut inc = image_backed();
-        let base_nodes = inc.t.nodes.len();
+        let base_nodes = inc.t.node_len();
         let kept = inc.t.node(Node::Bound(4242));
         let cp = inc.t.checkpoint();
         let _discarded = inc.t.node(Node::Bound(4243));
         inc.t.rewind(cp);
         inc.t.freeze();
-        assert_eq!(inc.t.nodes.len(), base_nodes + 1);
+        assert_eq!(inc.t.node_len(), base_nodes + 1);
         let roundtripped = from_image(encoded(&inc), NonZeroUsize::MIN).unwrap();
-        assert_eq!(roundtripped.t.nodes.len(), base_nodes + 1);
-        assert_eq!(roundtripped.t.nodes[kept as usize], inc.t.nodes[kept as usize]);
-        assert_eq!(roundtripped.t.meta[kept as usize], inc.t.meta[kept as usize]);
+        assert_eq!(roundtripped.t.node_len(), base_nodes + 1);
+        assert_eq!(roundtripped.t.unpack(kept), inc.t.unpack(kept));
+        assert_eq!(roundtripped.t.meta_at(kept), inc.t.meta_at(kept));
     }
 
     /// A frozen base carries the native verdicts of the operations it declares into every input thawed from it.

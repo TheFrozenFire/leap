@@ -16,11 +16,11 @@
 //! load, since another thread may change a shared count;
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
-use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_raw_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::name::{NameKey, NameMap, NameRef, to_string as name_string};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name_of, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
-use lean_rt::views::IrDecl;
+use lean_rt::views::{IrDecl, Name};
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
@@ -49,6 +49,7 @@ const CELL_CONTEXT: u32 = std::mem::offset_of!(NativeCtx, cell_context) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
+const ADDR_USES: u32 = std::mem::offset_of!(NativeCtx, addr_uses) as u32;
 const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
 const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
 const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
@@ -65,7 +66,7 @@ const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
 /// A callee of the module.
 struct Slot {
-    name: O,
+    name: Obj<Name>,
     /// The arguments of its full applications, when it has any (its stub's arity).
     arity: Option<usize>,
 }
@@ -73,17 +74,19 @@ struct Slot {
 #[derive(Default)]
 struct Slots {
     slots: Vec<Slot>,
-    by_name: FxHashMap<NameKey, u32>,
+    by_name: NameMap<u32>,
 }
 
 impl Resolve for Slots {
-    fn fun(&mut self, name: O) -> u32 {
-        if let Some(&k) = self.by_name.get(&NameKey(name)) {
+    fn fun(&mut self, name: Ref<'_, Name>) -> u32 {
+        if let Some(&k) = self.by_name.get(&NameRef(name)) {
             return k;
         }
         let k = self.slots.len() as u32;
-        self.slots.push(Slot { name, arity: None });
-        self.by_name.insert(NameKey(name), k);
+        let owned = name.to_owned();
+        let key = NameKey::from_owned(owned.clone());
+        self.slots.push(Slot { name: owned, arity: None });
+        self.by_name.insert(key, k);
         k
     }
 }
@@ -104,6 +107,10 @@ enum Form {
     RefTake,
     /// `ST.Prim.Ref.put` into a cell of the current cell context, which takes the value as it is.
     RefPut,
+    /// `ST.Prim.Ref.swap` on a cell of the current cell context, returning its previous value.
+    RefSwap,
+    /// `Lean.Expr.eqv` / `Lean.Expr.equal`: pointer equality and non-external hash inequality inline.
+    ExprEqv,
     /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
     BytesSize { string: bool },
     /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
@@ -111,6 +118,7 @@ enum Form {
     ByteGet { string: bool, usize: bool },
     Push,
     Set { usize: bool },
+    ArraySwap,
     GetD { owned: bool },
     /// `UIntN.ofNat` of a small number.
     OfNat(u8),
@@ -128,13 +136,14 @@ impl Form {
             return Some(format!("H:{bi:?}"));
         }
         Some(match self {
-            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
+            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
             | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
-            Form::RefPut => "--bo-",
+            Form::RefPut | Form::RefSwap => "--bo-",
             Form::Set { .. } => "-o-o",
+            Form::ArraySwap => "-o--",
             _ => return None,
         }.to_string())
     }
@@ -146,10 +155,11 @@ impl Form {
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "Lean.Expr.eqv" | "Lean.Expr.equal" if nargs == 2 => return Some(Form::ExprEqv),
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
         "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
-        "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
+        "String.Pos.Raw.get'" | "String.decodeChar" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
         "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
         "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
@@ -164,7 +174,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     }
     let bi = builtin(name)?;
     Some(match bi {
-        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
         Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
         | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) if nargs == 2 => Form::Bi(bi),
         Bi::ToNat(_) | Bi::Trunc(_) if nargs == 1 => Form::Bi(bi),
@@ -175,8 +185,10 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         Bi::RefGet if nargs == 4 => Form::RefGet,
         Bi::RefTake if nargs == 4 => Form::RefTake,
         Bi::RefPut if nargs == 5 => Form::RefPut,
+        Bi::RefSwap if nargs == 5 => Form::RefSwap,
         Bi::Push if nargs == 3 => Form::Push,
         Bi::Set { usize } if nargs >= 4 => Form::Set { usize },
+        Bi::Swap if nargs >= 4 => Form::ArraySwap,
         Bi::GetD { owned } if nargs == 4 => Form::GetD { owned },
         Bi::MixHash if nargs == 2 => Form::MixHash,
         Bi::ExprData if nargs == 1 => Form::Host(bi),
@@ -392,7 +404,7 @@ impl Fun<'_> {
         self.live(o);
         self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
     }
-    fn dec(&mut self, o: &str) {
+    fn dec_obj(&mut self, o: &str) {
         self.live(o);
         self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
     }
@@ -796,6 +808,23 @@ impl Fun<'_> {
                         self.line(&format!("{r} = select i1 {z}, i64 {}, i64 {q}", if bi == Bi::NatDiv { "0".to_string() } else { x.clone() }));
                         self.bx(&r)
                     }
+                    Bi::NatLand | Bi::NatLor | Bi::NatXor => {
+                        let op = match bi { Bi::NatLand => "and", Bi::NatLor => "or", _ => "xor" };
+                        let r = self.t();
+                        self.line(&format!("{r} = {op} i64 {x}, {y}"));
+                        self.bx(&r)
+                    }
+                    Bi::NatShr => {
+                        let big = self.t();
+                        self.line(&format!("{big} = icmp uge i64 {y}, 63"));
+                        let cy = self.t();
+                        self.line(&format!("{cy} = select i1 {big}, i64 0, i64 {y}"));
+                        let sh = self.t();
+                        self.line(&format!("{sh} = lshr i64 {x}, {cy}"));
+                        let r = self.t();
+                        self.line(&format!("{r} = select i1 {big}, i64 0, i64 {sh}"));
+                        self.bx(&r)
+                    }
                     Bi::NatAdd | Bi::NatMul => {
                         let r = self.t();
                         let o = self.t();
@@ -836,7 +865,19 @@ impl Fun<'_> {
             _ => {}
         }
         match form {
-            Form::PtrAddr => return vs[1].clone(),
+            Form::PtrAddr => {
+                // `obj::note_addr_use`, through the context's pointer to the thread's count.
+                let cp = self.t();
+                self.line(&format!("{cp} = getelementptr i8, ptr %ctx, i64 {ADDR_USES}"));
+                let cell = self.t();
+                self.line(&format!("{cell} = load ptr, ptr {cp}"));
+                let n = self.t();
+                self.line(&format!("{n} = load i64, ptr {cell}"));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.line(&format!("store i64 {n1}, ptr {cell}"));
+                return vs[1].clone();
+            }
             Form::BytesSize { string } => {
                 // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
                 // terminator.
@@ -1001,6 +1042,40 @@ impl Fun<'_> {
                 self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{objects} ], [ 0, %{hashes} ], [ {r}, %{call_end} ]"));
                 return v;
             }
+            Form::ExprEqv => {
+                // Identical pointer => true; two non-external expressions with unequal 32-bit hashes => false.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (check_ext, hashes, call, done) = (self.l(), self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{check_ext}"));
+                self.begin(&check_ext);
+                let ea = self.is_external(a);
+                let eb = self.is_external(b);
+                let either_ext = self.t();
+                self.line(&format!("{either_ext} = or i1 {ea}, {eb}"));
+                self.line(&format!("br i1 {either_ext}, label %{call}, label %{hashes}"));
+                self.begin(&hashes);
+                let da = self.expr_data(a);
+                let db = self.expr_data(b);
+                let ha = self.t();
+                let hb = self.t();
+                self.line(&format!("{ha} = trunc i64 {da} to i32"));
+                self.line(&format!("{hb} = trunc i64 {db} to i32"));
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i32 {ha}, {hb}"));
+                let hashes_end = self.cur();
+                self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
+                self.begin(&call);
+                let r = self.call_slot(k, vs, false);
+                let call_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{hashes_end} ], [ {r}, %{call_end} ]"));
+                return v;
+            }
             Form::MixHash => {
                 // `lean_uint64_mix_hash`.
                 let m = 0xc6a4a7935bd1e995u64;
@@ -1072,7 +1147,30 @@ impl Fun<'_> {
                 self.line(&format!("{local} = icmp sgt i32 {rc}, 0"));
                 local
             }
-            Form::RefPut => {
+            Form::ArraySwap => {
+                let both_sc = self.t();
+                self.line(&format!("{both_sc} = and i64 {}, {}", vs[2], vs[3]));
+                let sc = self.is_scalar(&both_sc);
+                let ok = self.l();
+                self.line(&format!("br i1 {sc}, label %{ok}, label %{slow}"));
+                self.begin(&ok);
+                let i = self.unbx(&vs[2]);
+                let j = self.unbx(&vs[3]);
+                let rc = self.load_rc(&vs[1]);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
+                let inbi = self.t();
+                self.line(&format!("{inbi} = icmp ult i64 {i}, {n}"));
+                let inbj = self.t();
+                self.line(&format!("{inbj} = icmp ult i64 {j}, {n}"));
+                let inb = self.t();
+                self.line(&format!("{inb} = and i1 {inbi}, {inbj}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {inb}"));
+                c
+            }
+            Form::RefPut | Form::RefSwap => {
                 // A cell of this thread with a context word, then that word against the host's current context.
                 let rc = self.load_rc(&vs[2]);
                 let local = self.t();
@@ -1143,8 +1241,28 @@ impl Fun<'_> {
                 self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
                 let old = self.t();
                 self.line(&format!("{old} = load i64, ptr {p}"));
-                self.dec(&old);
+                self.dec_obj(&old);
                 self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                vs[1].clone()
+            }
+            Form::ArraySwap => {
+                let i = self.unbx(&vs[2]);
+                let j = self.unbx(&vs[3]);
+                let offi = self.t();
+                let offj = self.t();
+                self.line(&format!("{offi} = shl i64 {i}, 3"));
+                self.line(&format!("{offj} = shl i64 {j}, 3"));
+                let base = self.at(&vs[1], layout::ARRAY_DATA);
+                let pi = self.t();
+                let pj = self.t();
+                self.line(&format!("{pi} = getelementptr i8, ptr {base}, i64 {offi}"));
+                self.line(&format!("{pj} = getelementptr i8, ptr {base}, i64 {offj}"));
+                let vi = self.t();
+                let vj = self.t();
+                self.line(&format!("{vi} = load i64, ptr {pi}"));
+                self.line(&format!("{vj} = load i64, ptr {pj}"));
+                self.line(&format!("store i64 {vj}, ptr {pi}"));
+                self.line(&format!("store i64 {vi}, ptr {pj}"));
                 vs[1].clone()
             }
             Form::RefPut => {
@@ -1158,10 +1276,17 @@ impl Fun<'_> {
                 let (rel, after) = (self.l(), self.l());
                 self.line(&format!("br i1 {some}, label %{rel}, label %{after}"));
                 self.begin(&rel);
-                self.dec(&old);
+                self.dec_obj(&old);
                 self.line(&format!("br label %{after}"));
                 self.begin(&after);
                 "1".to_string()
+            }
+            Form::RefSwap => {
+                let p = self.at(&vs[2], layout::CELL_VALUE);
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                old
             }
             Form::RefGet | Form::RefTake => {
                 let p = self.at(&vs[2], layout::CELL_VALUE);
@@ -1330,7 +1455,15 @@ impl Fun<'_> {
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
         // The host's applications of external objects, without the slot's call.
-        let s = if bi == Bi::ExprApp { helper_ctx(self, EXPR_APP, &vs[0], &vs[1]) } else { self.call_slot(k, vs, false) };
+        let s = if bi == Bi::ExprApp {
+            helper_ctx(self, EXPR_APP, &vs[0], &vs[1])
+        } else {
+            let f = self.rt_fn(EXT_SPROJ);
+            let r = self.t();
+            self.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {}, i64 0, i64 0)", vs[0]));
+            self.check();
+            r
+        };
         let slow_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&done);
@@ -1359,7 +1492,7 @@ impl Fun<'_> {
                 && i + 1 == n
                 && returned == Some(*x)
                 && !ys.is_empty()
-                && inline_form(&name_string(self.slots[*g as usize].name), ys.len()).is_none()
+                && inline_form(&name_string(self.slots[*g as usize].name.borrow()), ys.len()).is_none()
             {
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
                 if *g == self.me {
@@ -1416,7 +1549,7 @@ impl Fun<'_> {
             }
             Instr::Dec(x, _, _) => {
                 let o = self.rd(*x);
-                self.dec(&o);
+                self.dec_obj(&o);
             }
             Instr::Del(x) => {
                 let o = self.rd(*x);
@@ -1461,12 +1594,12 @@ impl Fun<'_> {
                 self.begin(&excl);
                 for i in 0..*n {
                     let f = self.load("i64", &o, layout::ctor_word(i as u64));
-                    self.dec(&f);
+                    self.dec_obj(&f);
                 }
                 let excl_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&shared);
-                self.dec(&o);
+                self.dec_obj(&o);
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
                 self.phi((&o, &excl_end), ("1", &shared))
@@ -1531,7 +1664,7 @@ impl Fun<'_> {
                     return self.constant(*g);
                 }
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
-                let name = name_string(self.slots[*g as usize].name);
+                let name = name_string(self.slots[*g as usize].name.borrow());
                 if let Some(form) = inline_form(&name, ys.len()) {
                     if let Some(rule) = form.rule() && !self.prims.iter().any(|p| p.0 == name) { self.prims.push((name, rule)); }
                     return match form {
@@ -1657,7 +1790,7 @@ impl Fun<'_> {
             }
             Term::Case(tid, x, ty, alts) => {
                 let v = self.rd(*x);
-                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(*tid).as_str());
+                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(tid.borrow()).as_str());
                 let tg = if !ty.is_obj() { v.clone() } else if plain { self.plain_tag(&v) } else { self.obj_tag(&v) };
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
@@ -1790,7 +1923,14 @@ last:
   br i1 %one, label %free, label %shared
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %free, label %done, !prof !0
+  br i1 %mt, label %atomic, label %done, !prof !0
+atomic:
+  %old = atomicrmw add ptr %p, i32 1 acq_rel
+  %dead = icmp eq i32 %old, -1
+  br i1 %dead, label %free_mt, label %done, !prof !0
+free_mt:
+  store i32 1, ptr %p
+  br label %free
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp
@@ -1843,7 +1983,7 @@ pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &F
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
@@ -1865,7 +2005,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
                 && !ys.is_empty()
             {
                 let s = &mut slots[*g as usize];
-                assert!(s.arity.is_none_or(|a| a == ys.len()), "{} applied to {} and {:?} arguments", name_string(s.name), ys.len(), s.arity);
+                assert!(s.arity.is_none_or(|a| a == ys.len()), "{} applied to {} and {:?} arguments", name_string(s.name.borrow()), ys.len(), s.arity);
                 s.arity = Some(ys.len());
             }
         }
@@ -1904,7 +2044,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
     for (k, s) in slots.slots.iter().enumerate() {
         let k = k as u32;
         if direct.contains_key(&k) { continue; }
-        let n = name_string(s.name);
+        let n = name_string(s.name.borrow());
         if let Some(&arity) = layout.exported.get(&n) && s.arity == Some(arity) {
             let sym = direct_symbol(&n, layout);
             externs.push((sym.clone(), arity));
@@ -2004,7 +2144,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        funs.push((sym_name, sym, off, head.params.len(), head.name()));
+        funs.push((sym_name, sym, off, head.params.len(), head.name().to_owned()));
     }
     // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
     let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
@@ -2021,7 +2161,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
         arities.insert(n);
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
         let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
-            symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
+            symbol_of(&name_string(s.name.borrow()), "#stub"), SLOT_WORDS * k);
     }
     for n in arities {
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
@@ -2038,12 +2178,12 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
         let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
-    cstr(&mut out, "mod.name", &encode_raw_name(name), "lean_load");
+    cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
         // A name in the module's image is read there.
-        let at = (s.name as usize).wrapping_sub(image.0);
-        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name(s.name) };
+        let at = s.name.borrow().addr().wrapping_sub(image.0);
+        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name_of(s.name.borrow()) };
         cstr(&mut out, &format!("slot.name.{k}"), &bytes, "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
@@ -2058,7 +2198,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
     let nf = funs.len();
     if matches!(source, Source::Declarations) {
         for (i, f) in funs.iter().enumerate() {
-            cstr(&mut out, &format!("fun.name.{i}"), &encode_raw_name(f.4), "lean_load");
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4.borrow()), "lean_load");
         }
     }
     let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
@@ -2071,7 +2211,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
-        rel(&symbol_of(&name_string(s.name), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
+        rel(&symbol_of(&name_string(s.name.borrow()), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
     } else { "i64 0".into() }).collect();
     let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x i64] [{}], section \"lean_lazy\"", stubs.join(", "));
     let nl = lits.items.len();
@@ -2114,10 +2254,10 @@ pub fn emit_index(symbols: &[String]) -> String {
 /// `decls`: a function of the symbol's name and the C type of each of its parameters (scalars as their fixed-width
 /// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
 /// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
-pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Result<String, String> {
-    let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
+pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::views::Name>, String)]) -> Result<String, String> {
+    let heads: NameMap<DeclHead> = decls.iter().map(|&d| {
         let h = decode_head(d);
-        (NameKey(h.name()), h)
+        (NameKey::of(h.name()), h)
     }).collect();
     let c_ty = |t: Ty| match t {
         Ty::U8 => Ok("i8"), Ty::U16 => Ok("i16"), Ty::U32 => Ok("i32"), Ty::Float => Ok("double"), Ty::Float32 => Ok("float"),
@@ -2126,11 +2266,11 @@ pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Resul
     };
     let mut out = String::from("declare i64 @leap_call_export(ptr, ptr, i32)\n");
     for (i, (decl, sym)) in exports.iter().enumerate() {
-        let what = || format!("@[export {sym}] {}", name_string(*decl));
-        let head = heads.get(&NameKey(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
+        let what = || format!("@[export {sym}] {}", lean_rt::name::to_string(*decl));
+        let head = heads.get(&NameRef(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
         let ret = c_ty(head.ret).map_err(|t| format!("{} returns a {t}", what()))?;
         let params = head.params.iter().map(|p| c_ty(p.ty)).collect::<Result<Vec<_>, _>>().map_err(|t| format!("{} takes a {t}", what()))?;
-        let name = encode_raw_name(*decl);
+        let name = encode_name(*decl);
         let _ = writeln!(out, "@export.{i} = private unnamed_addr constant [{} x i8] c\"{}\"", name.len(), bytes_lit(&name));
         let ps: Vec<String> = params.iter().enumerate().map(|(j, t)| format!("{t} %a{j}")).collect();
         let _ = writeln!(out, "define {ret} @\"{}\"({}) {{", bytes_lit(sym.as_bytes()), ps.join(", "));
