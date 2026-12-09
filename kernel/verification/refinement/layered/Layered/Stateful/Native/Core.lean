@@ -3,6 +3,7 @@ import LeapRefinement.Terms.Store
 import Layered.Terms.MetaCell
 import Layered.Nbe.Physical.InitEngine
 import Layered.Nbe.Sound.DerivesSound
+import Layered.Check.RowNodesCongr
 
 /-!
 # Native Arithmetic Verifier Bridge — Core State, Builders, and `holds → ClosedCheck`
@@ -159,6 +160,148 @@ theorem cfootprint_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 �
   | ofSpelling hs => exact .ofSpelling hs
   | step _ he ih => exact .step ih (cRowEdge_vext hext he)
 
+/-! ### Reading a row's declaration terms in a grown store -/
+
+section Grown
+
+/-- Some `ExprDenotes` over `nodes` reads the handle `e`. -/
+private def ReadAt {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+    (B : BindingTable E pre) (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
+    (ps : List U32) (hnd : ps.Nodup) (e : U32) : Prop :=
+  ∃ (n m : Nat) (Ξ : LocalTele ζ ps.length n m) (φ : U32 → Option (Var n)) (t : Expr ζ ps.length n),
+    ExprDenotes E K B nodes levels ps hnd Ξ φ e t
+
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+  {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+  {ps : List U32} {hnd : ps.Nodup}
+
+private theorem readAt_children {p : U32} {x : expr_ast.Node} (h : ReadAt E K B nodes levels ps hnd p)
+    (hc : nodes p.val = some x) :
+    match x with
+    | .App f a => ReadAt E K B nodes levels ps hnd f ∧ ReadAt E K B nodes levels ps hnd a
+    | .Lam d b => ReadAt E K B nodes levels ps hnd d ∧ ReadAt E K B nodes levels ps hnd b
+    | .Pi d b => ReadAt E K B nodes levels ps hnd d ∧ ReadAt E K B nodes levels ps hnd b
+    | .Let a v b => ReadAt E K B nodes levels ps hnd a ∧ ReadAt E K B nodes levels ps hnd v ∧
+        ReadAt E K B nodes levels ps hnd b
+    | .Proj _ _ s => ReadAt E K B nodes levels ps hnd s
+    | _ => True := by
+  obtain ⟨n, m, Ξ, φ, t, hd⟩ := h
+  cases hd with
+  | bound _ hcell => rw [hcell] at hc; cases hc; trivial
+  | free hcell _ => rw [hcell] at hc; cases hc; trivial
+  | sort hcell _ => rw [hcell] at hc; cases hc; trivial
+  | const hcell _ _ _ _ => rw [hcell] at hc; cases hc; trivial
+  | app hcell hf ha => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, hf⟩, ⟨_, _, _, _, _, ha⟩⟩
+  | lam hcell ht hb => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | pi hcell ht hb => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | letE hcell ht hv hb =>
+    rw [hcell] at hc; cases hc
+    exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hv⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | natLit hcell _ => rw [hcell] at hc; cases hc; trivial
+  | strLit hcell _ => rw [hcell] at hc; cases hc; trivial
+  | proj hcell _ _ _ _ _ _ hs _ _ _ => rw [hcell] at hc; cases hc; exact ⟨_, _, _, _, _, hs⟩
+
+private theorem readAt_cell {p : U32} (h : ReadAt E K B nodes levels ps hnd p) : ∃ x, nodes p.val = some x := by
+  obtain ⟨n, m, Ξ, φ, t, hd⟩ := h
+  cases hd <;> exact ⟨_, ‹_›⟩
+
+private theorem nodesV_some {p : U32} {X : Leap.SessionTheory.NodeView U32}
+    (h : Layered.Session.nodesV nodes (Layered.Session.index p) = some X) :
+    ∃ Y, nodes p.val = some Y ∧ Layered.Session.nodeV Y = X :=
+  Option.map_eq_some_iff.mp h
+
+/-- Every slot the cell walks from a read handle reach is read. -/
+private theorem readAt_below {t : U32} (ht : ReadAt E K B nodes levels ps hnd t) :
+    ∀ {h : U32}, Layered.Check.SlotBelow Layered.Session.index (Layered.Session.nodesV nodes) t h →
+      ReadAt E K B nodes levels ps hnd h := by
+  intro h hb
+  induction hb with
+  | refl => exact ht
+  | appF _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.app.inj hv
+    exact (readAt_children ih hY).1
+  | appA _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.app.inj hv
+    exact (readAt_children ih hY).2
+  | lamD _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.lam.inj hv
+    exact (readAt_children ih hY).1
+  | lamB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.lam.inj hv
+    exact (readAt_children ih hY).2
+  | piD _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.pi.inj hv
+    exact (readAt_children ih hY).1
+  | piB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.pi.inj hv
+    exact (readAt_children ih hY).2
+  | letT _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).1
+  | letV _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).2.1
+  | letB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).2.2
+  | projS _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, -, rfl⟩ := Leap.SessionTheory.NodeView.proj.inj hv
+    exact readAt_children ih hY
+
+end Grown
+
+/-- A row a store reads keeps its reading in a grown store. -/
+private theorem rowReadsAsC_vext {v w : native.Verifier} (hext : VExt v w) {L : LogicalWorld}
+    {d : DeclInfo} {occ : Occurrence} (h : RowReadsAsC (withTerms L v.en.t) d occ) :
+    RowReadsAsC (withTerms L w.en.t) d occ := by
+  have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
+  obtain ⟨rc, hnd, ty₀, u, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  have hA : ∀ hh, Layered.Check.SlotBelow Layered.Session.index
+      (Layered.Session.nodesV (termCell v.en.t.scope)) d.ty hh →
+      Layered.Session.nodesV (termCell w.en.t.scope) (Layered.Session.index hh) =
+        Layered.Session.nodesV (termCell v.en.t.scope) (Layered.Session.index hh) := by
+    intro hh hb
+    obtain ⟨x, hx⟩ := readAt_cell (readAt_below ⟨_, _, _, _, _, h2⟩ hb)
+    have hx' : termCell v.en.t.scope hh.val = some x := hx
+    simp only [Layered.Session.nodesV, Layered.Session.index, hx', hn _ _ hx']
+  refine ⟨rc, hnd, ty₀, u, h1, ExprDenotes.mono_nodes hn h2, ExprProjTeleOK.mono_nodes hn h3, h4, h5, ?_, h7,
+    ?_, ?_, h10⟩
+  · intro val hints hk hs
+    obtain ⟨v₀, a, b, c, e⟩ := h6 val hints hk hs
+    exact ⟨v₀, ExprDenotes.mono_nodes hn a, ExprProjTeleOK.mono_nodes hn b, c, e⟩
+  · intro ind np nf hk
+    obtain ⟨ι, η, sSort, c, occInd, e1, e2, e3, e4, e5, f⟩ := h8 ind np nf hk
+    refine ⟨ι, η, sSort, c, occInd, e1, e2, e3, e4, e5, fun hz hc hi dec hdec => ?_⟩
+    obtain ⟨hEq, hw⟩ := f hz hc hi dec hdec
+    exact ⟨hEq, Layered.Check.writtenCtorTele_below hA hw⟩
+  · intro np ni nm nmin rules k ind hk
+    obtain ⟨ι, η, sSort, dec, occInd, hpsLen, e1, e2, e3, e4, e5, e6, e7, e8, e9, f⟩ :=
+      h9 np ni nm nmin rules k ind hk
+    refine ⟨ι, η, sSort, dec, occInd, hpsLen, e1, e2, e3, e4, e5, e6, e7, e8, e9, ?_⟩
+    intro _ _ r hr
+    obtain ⟨c, occC, rhs₀, a1, a2, a3, a4, a5, a6, a7⟩ := f r hr
+    exact ⟨c, occC, rhs₀, a1, a2, a3, ExprDenotes.mono_nodes hn a4, ExprProjTeleOK.mono_nodes hn a5, a6, a7⟩
+
 /-- `VExt` lifts a `WorldAgreesC` witness on `natFreeWorld` from `v` to `w` (provided `K` is
 invariant, e.g. names constants of existing rows / spellings). -/
 theorem worldAgreesC_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 → Prop}
@@ -168,7 +311,33 @@ theorem worldAgreesC_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 
     (hclosed : ∀ n m, CRowEdge (natFreeWorld w.en.t w.en.env w.en.known) n m →
       CRowEdge (natFreeWorld v.en.t v.en.env v.en.known) n m) :
     WorldAgreesC (natFreeWorld w.en.t w.en.env w.en.known) g K (withTerms L w.en.t) := by
-  sorry
+  have hW : natFreeWorld w.en.t w.en.env w.en.known =
+      { natFreeWorld v.en.t v.en.env v.en.known with node := fun e => termCell w.en.t.scope e.val } := by
+    unfold natFreeWorld
+    rw [hext.envEq, hext.knownEq, hext.uEq]
+  rw [hW] at hclosed ⊢
+  have back : ∀ {n : U32}, CFootprint { natFreeWorld v.en.t v.en.env v.en.known with
+      node := fun e => termCell w.en.t.scope e.val } g K n →
+      CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K n := by
+    intro n h
+    induction h with
+    | ofKey hk => exact .ofKey hk
+    | ofSpelling hs => exact .ofSpelling hs
+    | step _ he ih => exact .step ih (hclosed _ _ he)
+  exact
+    { declSound := fun n d occ hdn hocc => rowReadsAsC_vext hext (hL.declSound n d occ hdn hocc)
+      resolveSafe := hL.resolveSafe
+      resolvesSafeFoot := fun n d hfoot hdn hs => hL.resolvesSafeFoot n d (back hfoot) hdn hs
+      spellingsAgree := hL.spellingsAgree
+      knownMatch := by obtain ⟨⟩ := hL.knownMatch; constructor <;> assumption
+      nodesAgree := fun _ _ h => h
+      nodesAgreeInv := fun _ _ h => h
+      ctorCoordKind := hL.ctorCoordKind
+      srcLevelsAgree := hL.srcLevelsAgree
+      levelsAgree := hL.levelsAgree
+      reservedBuiltins := hL.reservedBuiltins
+      nativeSound := fun _ _ _ _ _ _ _ _ _ hauth => by simp [natFreeWorld] at hauth
+      propProjMotiveOK := hL.propProjMotiveOK }
 
 /-! ### 2. Closed head denotations, Peano/Bools coupling, and open placeholder readings -/
 
