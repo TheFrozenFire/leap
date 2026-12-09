@@ -154,19 +154,33 @@ impl Meta {
         if let Some(&r) = self.syntactic.delta.get(&(n, app)) {
             return Some(r);
         }
-        let ci = self.find(n)?;
-        let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
-            // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
-            let v = self.env.value(&self.st, ci)?;
-            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
-            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
-            if ps.len() != usv.len() {
-                return None;
+        if let Some(pi) = self.info.projections.get(&n).copied() {
+            let nparams = pi.nparams as usize;
+            let us_len = self.st.lv.list_get(us).len();
+            if args.len() > nparams
+                && let Some((sn, proj_i)) = self.eval_direct_proj_struct(n, nparams, us_len)
+            {
+                let proj = self.st.mk(E::Proj(sn, ProjIndex::Small(proj_i), args[nparams]));
+                let r = self.st.apps(proj, &args[nparams + 1..]);
+                self.syntactic.delta.insert((n, app), r);
+                return Some(r);
             }
-            self.st.beta_lparams(v, args, &ps, &usv)
-        } else {
-            let v = self.instantiate_value(n, us)?;
+        }
+        let r = if let Some(&v) = self.syntactic.const_value.get(&(n, us)) {
             self.st.beta(v, args)
+        } else {
+            let ci = self.find(n)?;
+            let v = self.env.value(&self.st, ci)?;
+            if ci.lparams.is_empty() {
+                self.st.beta(v, args)
+            } else {
+                let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                if ps.len() != usv.len() {
+                    return None;
+                }
+                self.st.beta_lparams(v, args, &ps, &usv)
+            }
         };
         self.syntactic.delta.insert((n, app), r);
         Some(r)
@@ -212,43 +226,11 @@ impl Meta {
                 Some(v) => self.whnf_core(v),
                 None => Ok(e),
             },
-            E::Let(_, _, v, b, nondep) => {
-                if !self.cfg.no_zeta && (!nondep || !self.cfg.no_zeta_have) {
-                    let mut vals = smallvec::SmallVec::<[Expr; 8]>::new();
-                    vals.push(v);
-                    let mut cur = b;
-                    while let E::Let(_, _, v2, b2, nd2) = self.st.get(cur)
-                        && (!nd2 || !self.cfg.no_zeta_have)
-                    {
-                        let v2 = self.st.instantiate_rev(v2, &vals);
-                        vals.push(v2);
-                        cur = b2;
-                    }
-                    let r = self.st.instantiate_rev(cur, &vals);
-                    self.whnf_core(r)
-                } else if !self.cfg.no_zeta_unused && !(self.st.ex.lbr(b) > 0) {
-                    let r = self.consume_unused_let(b, false);
-                    self.whnf_core(r)
-                } else {
-                    Ok(e)
-                }
-            }
+            E::Let(..) => self.eval_whnf_core_to_expr(e),
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(..) if self.cfg.proj_none => Ok(e),
-            E::Proj(_, ProjIndex::Small(i), c) => {
-                let c2 = if self.cfg.proj_yes {
-                    self.whnf_core(c)?
-                } else if self.cfg.proj_i {
-                    self.whnf_at_most_i(c)?
-                } else {
-                    self.whnf(c)?
-                };
-                match self.project_core(c2, i)? {
-                    Some(r) => self.whnf_core(r),
-                    None => Ok(e),
-                }
-            }
+            E::Proj(_, ProjIndex::Small(_), _) => self.eval_whnf_core_to_expr(e),
             E::Proj(..) => Ok(e),
         }
     }
@@ -286,66 +268,7 @@ impl Meta {
         {
             return Ok(e);
         }
-        let (f, args) = self.st.app_args(e);
-        if args.is_empty() {
-            let E::MData(_, x) = self.st.get(e) else { unreachable!("an application has arguments") };
-            return self.whnf_core(x);
-        }
-        let f2 = self.whnf_core(f)?;
-        // With `beta := false`, only a head that reduced to a lambda is applied.
-        if let E::Lam(..) = self.st.get(f2)
-            && (!self.cfg.no_beta || !matches!(self.st.get(f), E::Lam(..)))
-        {
-            let r = self.st.beta(f2, &args);
-            return self.whnf_core(r);
-        }
-        if let Some(r) = self.whnf_delayed(f2, &args) {
-            return self.whnf_core(r);
-        }
-        let e = if f2 == f { e } else { self.st.apps(f2, &args) };
-        if self.cfg.no_iota {
-            return Ok(e);
-        }
-        match self.reduce_matcher(e)? {
-            Matcher::Reduced(r) => return self.whnf_core(r),
-            Matcher::Partial | Matcher::Stuck(_) => return Ok(e),
-            Matcher::NotMatcher => {}
-        }
-        // The head reduced to may be an application itself: its function's constant, the new term's arguments.
-        let (h, args) = self.st.app_args(e);
-        let E::Const(c, us) = self.st.get(h) else { return Ok(e) };
-        let Some(ci) = self.find(c) else { return Ok(e) };
-        match &ci.kind {
-            Kind::Rec { .. } => match self.reduce_rec::<true>(c, us, &args)? {
-                Some(r) => {
-                    self.record_unfold(c);
-                    self.whnf_core(r)
-                }
-                None => Ok(e),
-            },
-            Kind::Quot(k) => {
-                let k = *k;
-                match self.reduce_quot(k, &args)? {
-                    Some(r) => {
-                        self.record_unfold(c);
-                        self.whnf_core(r)
-                    }
-                    None => Ok(e),
-                }
-            }
-            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => {
-                self.record_unfold(c);
-                match self.delta_beta(c, us, &args, e) {
-                    Some(r) => self.whnf_core(r),
-                    None => Ok(e),
-                }
-            }
-            Kind::Axiom => {
-                self.record_unfold_axiom(c);
-                Ok(e)
-            }
-            _ => Ok(e),
-        }
+        self.eval_whnf_core_to_expr(e)
     }
 
     pub(super) fn whnf_delayed(&mut self, f: Expr, args: &[Expr]) -> Option<Expr> {
@@ -1426,8 +1349,7 @@ impl Meta {
                 if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, ProjIndex::Small(i), s) = self.st.get(rf) {
-                        let s2 = self.with_transparency(T::Instances, |m| m.whnf(s))?;
-                        if let Some(p) = self.project_core(s2, i)? {
+                        if let Some(p) = self.eval_project_expr(s, i, true, Some(T::Instances))? {
                             let r2 = self.st.apps(p, &rargs);
                             return Ok(Some(self.st.head_beta(r2)));
                         }

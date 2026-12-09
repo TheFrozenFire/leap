@@ -391,7 +391,7 @@ impl Meta {
     }
 
     /// Check if `c` is a primitive projection function `fun p.. self => self.i` with `nparams` params.
-    fn eval_direct_proj(&self, c: Name, nparams: usize, us_len: usize) -> Option<u32> {
+    pub(super) fn eval_direct_proj_struct(&self, c: Name, nparams: usize, us_len: usize) -> Option<(Name, u32)> {
         let ci = self.find(c)?;
         if ci.lparams.len() != us_len {
             return None;
@@ -404,8 +404,12 @@ impl Meta {
             let E::Lam(_, _, _, b) = self.st.get(body) else { return None };
             body = b;
         }
-        let E::Proj(_, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
-        matches!(self.st.get(x), E::BVar(0)).then_some(i)
+        let E::Proj(sn, ProjIndex::Small(i), x) = self.st.get(body) else { return None };
+        matches!(self.st.get(x), E::BVar(0)).then_some((sn, i))
+    }
+
+    fn eval_direct_proj(&self, c: Name, nparams: usize, us_len: usize) -> Option<u32> {
+        self.eval_direct_proj_struct(c, nparams, us_len).map(|(_, i)| i)
     }
 
     /// Extract field `i` from a closure outcome if its head is a constructor.
@@ -880,6 +884,24 @@ impl Meta {
         let mark = self.eval_arena.mark();
         let r = self.eval_loop(Val::closed(e), Spine::new(), Some(e), true)
             .map(|out| (self.quote_val_spine(out.val, &out.spine, out.orig), out.kind));
+        self.eval_arena.truncate(mark);
+        r
+    }
+
+    /// Evaluate `e` under `whnf_core` (no delta unfolding) in closures, materializing only the final head-normal form.
+    pub(super) fn eval_whnf_core_to_expr(&mut self, e: Expr) -> R<Expr> {
+        let mark = self.eval_arena.mark();
+        let r = self.eval_loop(Val::closed(e), Spine::new(), Some(e), false)
+            .map(|out| self.quote_val_spine(out.val, &out.spine, out.orig));
+        self.eval_arena.truncate(mark);
+        r
+    }
+
+    /// Extract projection field `i` of `s` in closures, materializing only the surviving field.
+    pub(super) fn eval_project_expr(&mut self, s: Expr, i: u32, unfold: bool, proj_trans: Option<T>) -> R<Option<Expr>> {
+        let mark = self.eval_arena.mark();
+        let r = self.eval_project_val(Val::closed(s), i, unfold, proj_trans)
+            .map(|opt| opt.map(|v| self.quote_val(v)));
         self.eval_arena.truncate(mark);
         r
     }

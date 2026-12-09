@@ -371,6 +371,25 @@ pub enum Own {
     Typed(&'static crate::typed::Sig),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimpMethodConst {
+    ContinueNone,
+    DoneResultSame,
+    DoneExprSame,
+    OptionNone,
+    Custom,
+}
+
+#[derive(Clone, Debug)]
+enum ConstSym {
+    Param0,
+    World,
+    Erased,
+    Other,
+    Scalar(u64),
+    Ctor { cidx: u32, objs: Vec<ConstSym>, sbyte0: Option<u8> },
+}
+
 pub enum Kind<H: Host> {
     Ir,
     Prim(Prim<H>, Own),
@@ -1656,6 +1675,146 @@ impl<H: Host> Rt<H> {
         let c = self.inline_body_of(g).map(Rc::new);
         self.inline_bodies.insert(g, c.clone());
         c
+    }
+
+    fn decode_small_ir(&mut self, g: u32) -> Option<Code> {
+        let fun = &self.fns[g as usize];
+        if !matches!(fun.kind, Kind::Ir) {
+            return None;
+        }
+        let h = fun.head.as_ref()?;
+        if h.ext.is_some() {
+            return None;
+        }
+        if !h.body().is_some_and(|b| crate::inline::within_budget(b, 32)) {
+            return None;
+        }
+        struct Res<'a, H: Host>(&'a mut Rt<H>);
+        impl<H: Host> Resolve for Res<'_, H> {
+            fn fun(&mut self, name: Ref<'_, crate::views::Name>) -> u32 {
+                self.0.fun_id_of(name)
+            }
+        }
+        let head = self.fns[g as usize].head.as_ref().unwrap().clone();
+        Some(decode_code(&head, &mut Res(self)))
+    }
+
+    fn eval_const_ir(&mut self, f: u32, param_syms: &[ConstSym], depth: u8) -> Option<ConstSym> {
+        let code = self.decode_small_ir(f)?;
+        if !code.jps.is_empty() || code.params.len() != param_syms.len() {
+            return None;
+        }
+        let Term::Ret(ret_arg) = *code.body.term else {
+            return None;
+        };
+        let mut env: Vec<Option<ConstSym>> = vec![None; code.nvars as usize];
+        for (&p, sym) in code.params.iter().zip(param_syms) {
+            env[p as usize] = Some(sym.clone());
+        }
+        let get_arg = |env: &[Option<ConstSym>], a: Arg| -> Option<ConstSym> {
+            match a {
+                Arg::Erased => Some(ConstSym::Erased),
+                Arg::Var(v) => env.get(v as usize)?.clone(),
+            }
+        };
+        for instr in &code.body.instrs {
+            match instr {
+                Instr::Inc(..) | Instr::Dec(..) | Instr::Del(..) => {}
+                Instr::VDecl(x, _, expr) => {
+                    let val = match expr {
+                        Expr::Ctor(info, args) => {
+                            if info.size == 0 && info.usize == 0 && info.ssize == 0 {
+                                ConstSym::Scalar(info.cidx as u64)
+                            } else if info.usize == 0 && info.ssize <= 1 {
+                                let mut objs = Vec::with_capacity(args.len());
+                                for &a in args {
+                                    objs.push(get_arg(&env, a)?);
+                                }
+                                ConstSym::Ctor { cidx: info.cidx, objs, sbyte0: (info.ssize == 1).then_some(0) }
+                            } else {
+                                return None;
+                            }
+                        }
+                        Expr::Lit(Lit::Num(n)) => ConstSym::Scalar(n.small()? as u64),
+                        Expr::Box(_, v) => env.get(*v as usize)?.clone()?,
+                        Expr::Fap(g, args) => {
+                            if depth >= 3 {
+                                return None;
+                            }
+                            let mut call_args = Vec::with_capacity(args.len());
+                            for &a in args {
+                                call_args.push(get_arg(&env, a)?);
+                            }
+                            self.eval_const_ir(*g, &call_args, depth + 1)?
+                        }
+                        _ => return None,
+                    };
+                    env[*x as usize] = Some(val);
+                }
+                Instr::SSet(x, n, off, y, _) => {
+                    if *n != 2 || *off != 0 {
+                        return None;
+                    }
+                    let Some(ConstSym::Scalar(v)) = env.get(*y as usize).and_then(|o| o.as_ref()) else {
+                        return None;
+                    };
+                    let v = *v as u8;
+                    let Some(Some(ConstSym::Ctor { sbyte0: Some(slot), .. })) = env.get_mut(*x as usize) else {
+                        return None;
+                    };
+                    *slot = v;
+                }
+                _ => return None,
+            }
+        }
+        get_arg(&env, ret_arg)
+    }
+
+    /// Classify a 0-capture `SimpM` method (`pre`, `post`, `dpre`, `dpost`, `discharge?`) by pure IR inspection.
+    /// Recognizes side-effect-free constant defaults (`return .continue`, `return .done { expr := e }`, `return .done e`, `return none`).
+    pub fn classify_simp_method(&mut self, f: u32) -> SimpMethodConst {
+        if self.arity(f) != Some(9) {
+            return SimpMethodConst::Custom;
+        }
+        let params = [
+            ConstSym::Param0,
+            ConstSym::Other, ConstSym::Other, ConstSym::Other, ConstSym::Other,
+            ConstSym::Other, ConstSym::Other, ConstSym::Other,
+            ConstSym::World,
+        ];
+        let Some(ConstSym::Ctor { cidx: 0, objs, sbyte0: None }) = self.eval_const_ir(f, &params, 0) else {
+            return SimpMethodConst::Custom;
+        };
+        let ok_world = objs.len() == 1 || (objs.len() == 2 && matches!(objs[1], ConstSym::World | ConstSym::Erased));
+        if !ok_world {
+            return SimpMethodConst::Custom;
+        }
+        match &objs[0] {
+            ConstSym::Ctor { cidx: 2, objs: inner, sbyte0: None }
+                if inner.len() == 1 && matches!(inner[0], ConstSym::Scalar(0)) =>
+            {
+                SimpMethodConst::ContinueNone
+            }
+            ConstSym::Ctor { cidx: 1, objs: inner, sbyte0: None }
+                if inner.len() == 1
+                    && matches!(
+                        &inner[0],
+                        ConstSym::Ctor { cidx: 0, objs: r_objs, sbyte0: Some(1) }
+                            if r_objs.len() == 2
+                                && matches!(r_objs[0], ConstSym::Param0)
+                                && matches!(r_objs[1], ConstSym::Scalar(0))
+                    ) =>
+            {
+                SimpMethodConst::DoneResultSame
+            }
+            ConstSym::Ctor { cidx: 0, objs: inner, sbyte0: None }
+                if inner.len() == 1 && matches!(inner[0], ConstSym::Param0) =>
+            {
+                SimpMethodConst::DoneExprSame
+            }
+            ConstSym::Scalar(0) => SimpMethodConst::OptionNone,
+            _ => SimpMethodConst::Custom,
+        }
     }
 
     fn inline_body_of(&mut self, g: u32) -> Option<Code> {
