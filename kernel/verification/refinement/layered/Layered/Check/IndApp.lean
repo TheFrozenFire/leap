@@ -30,7 +30,7 @@ private theorem forall2_mem_right {α β : Type} {R : α → β → Prop} :
 
 private theorem slice_index_from {s s' : Slice U32} {k : Usize}
     (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := k } =
-      ok s') : s'.val = s.val.drop k.val := by
+      Result.ok s') : s'.val = s.val.drop k.val := by
   simp only [Slice.index_SliceIndexRangeFromUsizeSliceInst,
     core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
   split at h
@@ -40,7 +40,7 @@ private theorem slice_index_from {s s' : Slice U32} {k : Usize}
 theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {i : Usize} {idxs : alloc.vec.Vec U32} {raw : RawTerm}
     (hw : TermStoreWF ck.en.t.scope) (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
-    (h : inductive.ind_app ck e inds params levels = ok (some (i, idxs), ck')) :
+    (h : inductive.ind_app ck e inds params levels = Result.ok (some (i, idxs), ck')) :
     ck' = ck ∧ ∃ ind, inds.val[i.val]? = some ind ∧
       (RawTerm.spine raw).1 = .const ind.d.name levels.val ∧
       (RawTerm.spine raw).2.length = params.val.length + ind.indices.val ∧
@@ -51,9 +51,9 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
       ∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine raw).2.drop params.val.length,
           ¬ Occ ns.val
-            (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
+            (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = Result.ok true)
             (inductive.literal_has_occ ck.en.env (Array.to_slice term.STRING_LITERAL_NAMES) ns
-              = ok true) r := by
+              = Result.ok true) r := by
   sorry
 
 #print axioms ind_app_some

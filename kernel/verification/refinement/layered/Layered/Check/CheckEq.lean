@@ -33,12 +33,12 @@ theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     (hti : RawTermDenotes (termCell ck.en.t.scope) eqi.ty TI)
     (htc : RawTermDenotes (termCell ck.en.t.scope) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
-    (h : quotient.check_eq ck eq eu eqi eqc = ok (r, ck')) :
+    (h : quotient.check_eq ck eq eu eqi eqc = Result.ok (r, ck')) :
     Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
       LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       (ScopeOnly ck.en.t ck'.en.t ∨ ∃ t5 e ps us r', ScopeOnly ck.en.t t5 ∧
-        term.Terms.instantiate_levels t5 e ps us = ok (r', ck'.en.t)) ∧
+        term.Terms.instantiate_levels t5 e ps us = Result.ok (r', ck'.en.t)) ∧
       (r = .Ok () → TI = eqTypeRaw eu ∧
         RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu)) := by
   sorry
@@ -51,7 +51,7 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     (hti : RawTermDenotes (termCell ck.en.t.scope) eqi.ty TI)
     (htc : RawTermDenotes (termCell ck.en.t.scope) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
-    (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
+    (h : quotient.check_eq ck eq eu eqi eqc = Result.ok (.Ok (), ck')) :
     TI = eqTypeRaw eu ∧
       RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) ∧
       Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧

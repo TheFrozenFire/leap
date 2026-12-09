@@ -28,7 +28,7 @@ theorem storeInv_of_guard {s : nbe.Store} {ev : env.Environment}
   obtain ⟨vs0, hent⟩ : ∃ vs0 : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global,
       vs0.contents.entries = [] := by
     have hspec := KernelModel.map_clear_spec s.native
-    rw [show std.collections.hash.map.HashMap.clear s.native = ok _ from rfl, WP.spec_ok] at hspec
+    rw [show std.collections.hash.map.HashMap.clear s.native = Result.ok _ from rfl, WP.spec_ok] at hspec
     exact ⟨_, hspec⟩
   have h0 := guard (worldWithoutNative W) ev (fun _ _ _ _ _ hop => by cases hop)
   exact ⟨vs0, h0.mono_world_with_native (worldWithoutNative_extends W) (fun _ _ hm => by simp [hent] at hm)⟩
@@ -41,7 +41,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     (guard : ∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev')
     (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (h : parse.Input.record_package_verdicts inp = ok recorded) :
+    (h : parse.Input.record_package_verdicts inp = Result.ok recorded) :
     recorded.context.live = false ∧ EnvOK recorded.t inp.env recorded.context rows ∧
       VerdictsOK recorded.t inp.env recorded.context recorded.package_verdicts.2 ∧
       ∃ G, StoreInv (staticWorld recorded.t inp.env recorded.context recorded.context.known) G recorded.checks
@@ -61,7 +61,7 @@ theorem record_package_store_inv (vf : VerifierFrame) {inp recorded : parse.Inpu
     rw [hue] at this; exact this
   have hxN : TermArenasExtend inp.t.scope recorded.t.scope := fun i x h => by rw [hcells]; exact h
   have hxL : ArenaExtends inp.t.u.levels recorded.t.u.levels := fun i x h => by rw [hlev]; exact h
-  have hnat : synthetic.Context.impl.known ctx = ok inp.package_verdicts.1 →
+  have hnat : synthetic.Context.impl.known ctx = Result.ok inp.package_verdicts.1 →
       NativeOK (staticWorld recorded.t inp.env ctx ctx.known) ⟨inp.checks, inp.env⟩ := by
     intro hk
     unfold synthetic.Context.impl.known at hk

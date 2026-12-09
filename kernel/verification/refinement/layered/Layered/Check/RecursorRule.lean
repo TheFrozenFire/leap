@@ -54,7 +54,7 @@ theorem rule_loop_ok (self : inductive.Recursors) (N0 : scope_backend.Storage)
     (hMi : List.Forall₂ (RawTermDenotes (termCell N0)) self.minors.val Mi) :
     ∀ (iter : core.slice.iter.Iter (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
       (ck : check.Checker) (ihs : alloc.vec.Vec U32) (res : check.Checker × alloc.vec.Vec U32),
-      inductive.Recursors.rule_loop self iter ck ihs = ok res →
+      inductive.Recursors.rule_loop self iter ck ihs = Result.ok res →
       ∀ D, List.Forall₂ (RecDecoded self N0 locals) (sliceRest iter) D →
       StoreOK ck.en.t.u.levels ck.en.t.scope → TermArenasExtend N0 ck.en.t.scope → ck.en.locals = locals →
       res.1 = { ck with en := { ck.en with t := res.1.en.t } } ∧
@@ -91,7 +91,7 @@ theorem rule_ok {self : inductive.Recursors} {ck ck' : check.Checker} {ctor mino
     (hsmall : self.params.val.length < 2 ^ 32 ∧ self.motives.val.length < 2 ^ 32 ∧
       self.minors.val.length < 2 ^ 32 ∧ fields.val.length < 2 ^ 32)
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hx0 : TermArenasExtend N0 ck.en.t.scope)
-    (h : inductive.Recursors.rule self ck ctor fields recursive minor = ok (row, ck')) :
+    (h : inductive.Recursors.rule self ck ctor fields recursive minor = Result.ok (row, ck')) :
     row.ctor = ctor ∧ row.nfields = Slice.len fields ∧ ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ck'.en.t.u = ck.en.t.u ∧

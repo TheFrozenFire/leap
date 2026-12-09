@@ -21,7 +21,7 @@ private abbrev MemberIterator :=
   core.iter.adapters.map.Map (core.slice.iter.ChunksExact U32) json.Value.members.closure
 
 private def cowKey : alloc.borrow.Cow Str String → Result Str
-  | .Borrowed key => ok key
+  | .Borrowed key => Result.ok key
   | .Owned text => StdModel.strOfString text
 
 private def chunkKey (v : json.Value) (chunk : Slice U32) : Option Str :=
@@ -36,9 +36,9 @@ private def memberKeys (m : MemberIterator) : List Str :=
   m.iter.chunks.filterMap (chunkKey m.f)
 
 private theorem mapper_keeps_value {v v' : json.Value} {chunk : Slice U32} {pair}
-    (call : memberMapper.call_mut v chunk = ok (pair, v')) : v' = v := by
+    (call : memberMapper.call_mut v chunk = Result.ok (pair, v')) : v' = v := by
   change json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorDiagnosticValue.call_mut
-    v chunk = ok (pair, v') at call
+    v chunk = Result.ok (pair, v') at call
   unfold json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorDiagnosticValue.call_mut at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -49,12 +49,12 @@ private theorem mapper_keeps_value {v v' : json.Value} {chunk : Slice U32} {pair
   exact ((Prod.mk.inj (Result.ok_injective call)).2).symm
 
 private theorem matching_chunk_key {v : json.Value} {chunk : Slice U32} {pair v'}
-    {key next : Str} (member : memberMapper.call_mut v chunk = ok (pair, v'))
-    (compared : memberPredicate.call_mut key pair = ok (true, next)) :
+    {key next : Str} (member : memberMapper.call_mut v chunk = Result.ok (pair, v'))
+    (compared : memberPredicate.call_mut key pair = Result.ok (true, next)) :
     chunkKey v chunk = some key := by
   rcases pair with ⟨found, child⟩
   change json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorDiagnosticValueBool.call_mut
-    key (found, child) = ok (true, next) at compared
+    key (found, child) = Result.ok (true, next) at compared
   cases found with
   | Err err => simp [json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorDiagnosticValueBool.call_mut,
       core.result.Result.as_ref, core.result.Result.is_ok_and, bind_ok] at compared
@@ -66,18 +66,18 @@ private theorem matching_chunk_key {v : json.Value} {chunk : Slice U32} {pair v'
     obtain ⟨answer, test, compared⟩ := bind_eq_ok compared
     have answerTrue := (Prod.mk.inj (Result.ok_injective compared)).1
     subst answer
-    change (do let s ← cowKey raw; ok (decide (s = key))) = ok true at test
+    change (do let s ← cowKey raw; Result.ok (decide (s = key))) = Result.ok true at test
     obtain ⟨s, read, test⟩ := bind_eq_ok test
     have h := Result.ok_injective test
     simp only [decide_eq_true_eq] at h
     change json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorDiagnosticValue.call_mut
-      v chunk = ok ((.Ok raw, child), v') at member
+      v chunk = Result.ok ((.Ok raw, child), v') at member
     simp only [chunkKey, member, read, Result.match.ok, h]
 
 private theorem member_predicate_keeps_key {key next : Str} {pair b}
-    (call : memberPredicate.call_mut key pair = ok (b, next)) : next = key := by
+    (call : memberPredicate.call_mut key pair = Result.ok (b, next)) : next = key := by
   change json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorDiagnosticValueBool.call_mut
-    key pair = ok (b, next) at call
+    key pair = Result.ok (b, next) at call
   unfold json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorDiagnosticValueBool.call_mut at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -86,16 +86,16 @@ private theorem member_predicate_keeps_key {key next : Str} {pair b}
 private theorem member_find_key :
     ∀ m key pair tail,
       StdModel.find (StdModel.mapIterator (core.iter.traits.iterator.IteratorChunksExact U32)
-        memberMapper) memberPredicate m key = ok (some pair, tail) → key ∈ memberKeys m := by
+        memberMapper) memberPredicate m key = Result.ok (some pair, tail) → key ∈ memberKeys m := by
   partial_induct StdModel.find
   intro loop ih m key pair tail call
   dsimp! only at call
   obtain ⟨⟨found, next⟩, step, call⟩ := bind_eq_ok call
   change StdModel.mapNext (core.iter.traits.iterator.IteratorChunksExact U32)
-    memberMapper m = ok (found, next) at step
+    memberMapper m = Result.ok (found, next) at step
   unfold StdModel.mapNext at step
   obtain ⟨⟨chunk, iter⟩, popped, step⟩ := bind_eq_ok step
-  change core.slice.iter.IteratorChunksExact.next m.iter = ok (chunk, iter) at popped
+  change core.slice.iter.IteratorChunksExact.next m.iter = Result.ok (chunk, iter) at popped
   cases h : m.iter.chunks with
   | nil =>
     simp only [core.slice.iter.IteratorChunksExact.next, h] at popped
@@ -121,7 +121,7 @@ private theorem member_find_key :
       cases chunkKey m.f hd <;> simp_all [memberKeys]
 
 private theorem get_key {v : json.Value} {m : MemberIterator} {key : Str} {child : json.Value}
-    (members : v.members = ok m) (call : v.get key = ok (some child)) :
+    (members : v.members = Result.ok m) (call : v.get key = Result.ok (some child)) :
     key ∈ memberKeys m := by
   unfold json.Value.get at call
   rw [members, bind_ok] at call
@@ -143,7 +143,7 @@ termination_by bytes.length
 decreasing_by simp only [List.length_drop]; omega
 
 private theorem member_count_le {v : json.Value} {m : MemberIterator}
-    (len : v.len = ok 4#usize) (members : v.members = ok m) :
+    (len : v.len = Result.ok 4#usize) (members : v.members = Result.ok m) :
     (memberKeys m).length ≤ 4 := by
   unfold json.Value.len at len
   obtain ⟨item, itemAt, len⟩ := bind_eq_ok len
@@ -157,7 +157,7 @@ private theorem member_count_le {v : json.Value} {m : MemberIterator}
             v.doc.links {start := first, «end» := first.wrapping_add width}
           let chunks ← core.slice.Slice.chunks_exact links 2#usize
           core.iter.traits.iterator.Iterator.map.default
-            (core.iter.traits.iterator.IteratorChunksExact U32) memberMapper chunks v) = ok m) :
+            (core.iter.traits.iterator.IteratorChunksExact U32) memberMapper chunks v) = Result.ok m) :
         m.iter.chunks.length ≤ 4 := by
       obtain ⟨links, sliced, read⟩ := bind_eq_ok read
       obtain ⟨chunks, chunked, read⟩ := bind_eq_ok read
@@ -202,8 +202,8 @@ private theorem member_count_le {v : json.Value} {m : MemberIterator}
   exact (List.length_filterMap_le _ _).trans chunksBound
 
 private theorem exact_fields {v accepted : json.Value} {keys : Slice Str}
-    (call : ingest.exactly v keys = ok (.Ok accepted)) :
-    v.len = ok keys.len ∧ ∀ k ∈ keys.val, ∃ out, v.get k = ok (some out) := by
+    (call : ingest.exactly v keys = Result.ok (.Ok accepted)) :
+    v.len = Result.ok keys.len ∧ ∀ k ∈ keys.val, ∃ out, v.get k = Result.ok (some out) := by
   unfold ingest.exactly at call
   obtain ⟨len, lenAt, call⟩ := bind_eq_ok call
   dsimp! only at call
@@ -232,11 +232,11 @@ private theorem exact_fields {v accepted : json.Value} {keys : Slice Str}
       refine ⟨sameLength ▸ lenAt, ?_⟩
       have all := any_false slice_pops
         (pred := ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool)
-        (Q := fun key => ∃ out, v.get key = ok (some out)) (p0 := v)
+        (Q := fun key => ∃ out, v.get key = Result.ok (some out)) (p0 := v)
         (by
           intro key answer next read
           change ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut v key =
-            ok (answer, next) at read
+            Result.ok (answer, next) at read
           unfold ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut at read
           obtain ⟨found, lookup, read⟩ := bind_eq_ok read
           obtain ⟨flag, same⟩ := Prod.mk.inj (Result.ok_injective read)
@@ -252,8 +252,8 @@ private def quotientKeys : List Str :=
 
 /-- The four required quotient fields exhaust the member slots of a valid quotient record. -/
 theorem ndjson_quotient_no_unsafe {v accepted : json.Value} {keys : Slice Str} {value : Option json.Value}
-    (exactly : ingest.exactly v keys = ok (.Ok accepted)) (keyList : keys.val = [toStr "name", toStr "levelParams", toStr "type", toStr "kind"])
-    (lookup : v.get (toStr "isUnsafe") = ok value) : value = none := by
+    (exactly : ingest.exactly v keys = Result.ok (.Ok accepted)) (keyList : keys.val = [toStr "name", toStr "levelParams", toStr "type", toStr "kind"])
+    (lookup : v.get (toStr "isUnsafe") = Result.ok value) : value = none := by
   cases value with
   | none => rfl
   | some field =>
@@ -263,7 +263,7 @@ theorem ndjson_quotient_no_unsafe {v accepted : json.Value} {keys : Slice Str} {
     unfold json.Value.get at lookup'
     obtain ⟨m, members, _⟩ := bind_eq_ok lookup'
     have unexpected := get_key members lookup
-    have lenFour : v.len = ok 4#usize := by
+    have lenFour : v.len = Result.ok 4#usize := by
       have count : keys.len = 4#usize := UScalar.eq_of_val_eq (by simp [Slice.len, keyList, quotientKeys])
       simpa only [count] using len
     have bound := member_count_le lenFour members

@@ -33,7 +33,7 @@ theorem verifier_term_step {en : nbe.Engine} {t : term.Terms} {rows : U32 → Op
       (envOK.grow growN levels.mem levels'.mem growL) known _ (fun _ h => False.elim h)
   have prefixMatch := engineWorld_matches_prefix_with_authorization (M := en) (F := en')
     _ _ world store levels nodes metas envOK growN growL rfl rfl rfl ext
-  exact ⟨Inv.withLocals (inv.mono_world ext (fun _ _ h => h) prefixMatch) t en.locals en.local_binders []
+  exact ⟨Inv.withLocals (inv.mono_world ext (fun _ _ h => h) prefixMatch) t en.locals en.local_binders ([] : List _)
     (by simp) world, ext⟩
 
 end Layered.Check

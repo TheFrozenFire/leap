@@ -529,7 +529,7 @@ relates the physical table `B_phys` and its safe projection `B_safe` at `inp`'s 
 2. Unsafe and partial rows carry `B_phys.coordPhys occ = none`.
 3. `B_safe` is the exact safe projection of `B_phys` (keeping only occurrences with a `RoleCoord`).
 4. `B_phys.supportPhys` binds a fixed spelling `sp ∈ fixedSpellings` at key `n` iff `n` is installed,
-   visible in `inp.views`, and NOT routed to a copy (`visible_constant inp n = ok n`). -/
+   visible in `inp.views`, and NOT routed to a copy (`visible_constant inp n = Result.ok n`). -/
 def BindingTableAtView {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     (inp : parse.Input) (rows : U32 → Option env.Decl)
     (B_phys : PhysicalBindingTable ζ) (B_safe : BindingTable E pre) : Prop :=
@@ -546,8 +546,8 @@ def BindingTableAtView {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.pu
       (rows n).isSome ∧ ViewVisible inp n ∧ parse.views.Input.visible_constant inp n = Result.ok n))
 
 /-- Exact characterization of `parse.views.Input.spelling` (`parse/views.rs:797-800`):
-returns `some n` iff `nameGet inp.env text = ok (some n)`, `n` is installed in `rows`,
-`ViewVisible inp n`, and `visible_constant inp n = ok n` (never routed to a copy). -/
+returns `some n` iff `nameGet inp.env text = Result.ok (some n)`, `n` is installed in `rows`,
+`ViewVisible inp n`, and `visible_constant inp n = Result.ok n` (never routed to a copy). -/
 theorem input_spelling_iff {inp : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK inp.t inp.env ctx rows) (text : Str) (n : U32) :
     parse.views.Input.spelling inp text = Result.ok (some n) ↔
@@ -965,7 +965,7 @@ private theorem cTermNames_nodes_agree {W : World} {L : LogicalWorld}
 given global `WorldAgreesC W g K L` (where `L.B` may contain rows owned by non-imported modules),
 whenever:
 1. `hEdgeVis`: visible declarations are closed under `CRowEdge` (module import DAG closure),
-2. `hProt`: visible safe fixed spellings are unshadowed (`visible_constant inp n = ok n`),
+2. `hProt`: visible safe fixed spellings are unshadowed (`visible_constant inp n = Result.ok n`),
 3. `hLitVis`: any literal/builtin support spelling bound in `L.B` that is used by visible rows is
    visible in `inp.views`, and
 4. `hNatVis`: for any visible authorized native op, its referenced builtin rows are visible,

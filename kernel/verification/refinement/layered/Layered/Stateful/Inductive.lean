@@ -211,14 +211,14 @@ def saveDeclsReply (ev : env.Environment) (reply : DeclMapReply) :
     let (label, ml) ← env.MapLedger.hold ev.decls_ledger
     let a := get_mut_back none
     let a1 ← lift (alloc.sync.Arc.clone a)
-    ok ({ map := some a1, label }, { ev with decls := a, decls_ledger := ml })
+    Result.ok ({ map := some a1, label }, { ev with decls := a, decls_ledger := ml })
   | some decls =>
     let decls1 ←
       storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash decls
     let i ← lift (Std.Usize.wrapping_add ev.saved_decls_undo 1#usize)
     let a := get_mut_back (some decls1)
-    ok ({ map := none, label := ev.decls_ledger.label },
+    Result.ok ({ map := none, label := ev.decls_ledger.label },
       { ev with decls := a, saved_decls_undo := i })
 
 /-- Extraction pin: `env.Environment.save_decls` factors through `saveDeclsReply` at its
@@ -401,10 +401,10 @@ def withSavedDeclsReply {α : Type} (reply : DeclMapReply)
   | .Ok _ =>
     let e1 ← env.Environment.restore_decls s1.env saved
     let s2 ← parse.views.Input.refresh_context { s1 with env := e1 } false
-    ok (r, s2)
+    Result.ok (r, s2)
   | .Err _ =>
     let e1 ← env.Environment.discard_decls s1.env saved
-    ok (r, { s1 with env := e1 })
+    Result.ok (r, { s1 with env := e1 })
 
 /-- Extraction pin: at `deviceReply`, `withSavedDeclsReply` equals `parse.Input.with_saved_decls`
 (`Funs.lean:122418-122440`). -/
@@ -474,10 +474,10 @@ def withSavedDeclsGenAuxReply (reply : DeclMapReply) (s : parse.Input)
   | .Ok _ =>
     let e1 ← env.Environment.restore_decls s1.env saved
     let s2 ← parse.views.Input.refresh_context { s1 with env := e1 } false
-    ok (r, s2, (checks1, nested, inds, ctors, auxrecnames, recmap))
+    Result.ok (r, s2, (checks1, nested, inds, ctors, auxrecnames, recmap))
   | .Err _ =>
     let e1 ← env.Environment.discard_decls s1.env saved
-    ok (r, { s1 with env := e1 }, (checks1, nested, inds, ctors, auxrecnames, recmap))
+    Result.ok (r, { s1 with env := e1 }, (checks1, nested, inds, ctors, auxrecnames, recmap))
 
 /-- Extraction pin: at `deviceReply`, `withSavedDeclsGenAuxReply` equals the extracted
 monomorphized `with_saved_decls0Tuple...` (`Funs.lean:74366-74388`). -/
@@ -1484,7 +1484,7 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
             Bool × Bool × Std.Usize × Std.U32 × (alloc.vec.Vec Std.U32))
             (error_ast.Error error.Diagnostic)) × _ × _) ←
             match records with
-            | inductive.BlockRecords.Generated => ok (Sum.inl checks1)
+            | inductive.BlockRecords.Generated => Result.ok (Sum.inl checks1)
             | inductive.BlockRecords.Export _ =>
               do
               let i ← core.slice.Slice.iter inds
@@ -1498,8 +1498,8 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
                   core.convert.IntoFrom.into
                     error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
                     (toStr "nested inductive count mismatch")
-                ok (Sum.inr (core.result.Result.Err e, input2, checks1))
-              else ok (Sum.inl checks1)
+                Result.ok (Sum.inr (core.result.Result.Err e, input2, checks1))
+              else Result.ok (Sum.inl checks1)
           match s with
           | Sum.inl checks2 =>
             if nnested = 0#usize
@@ -1508,7 +1508,7 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
                 core.convert.IntoFrom.into
                   error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
                   (toStr "nested inductive block had no nested occurrences")
-              ok (core.result.Result.Err e, input2, checks2)
+              Result.ok (core.result.Result.Err e, input2, checks2)
             else
               let nested ← inductive.Nested.set_nested_count val1 nnested
               let (r3, input3) ←
@@ -1614,52 +1614,52 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
                                     let (input13, checks9) ←
                                       inductive.install_rules input12 checks8
                                         s7
-                                    ok (core.result.Result.Ok (restored,
+                                    Result.ok (core.result.Result.Ok (restored,
                                       recursive, reflexive, nnested, result,
                                       index_levels), input13, checks9)
                                   | core.result.Result.Err e =>
-                                    ok (core.result.Result.Err e, input12,
+                                    Result.ok (core.result.Result.Err e, input12,
                                       checks8)
                                 | core.result.Result.Err e =>
-                                  ok (core.result.Result.Err e, input11,
+                                  Result.ok (core.result.Result.Err e, input11,
                                     checks7)
                               | core.result.Result.Err e =>
-                                ok (core.result.Result.Err e, input10, checks6)
+                                Result.ok (core.result.Result.Err e, input10, checks6)
                             | core.result.Result.Err e =>
-                              ok (core.result.Result.Err e, input9, checks6)
+                              Result.ok (core.result.Result.Err e, input9, checks6)
                           | core.result.Result.Err e =>
-                            ok (core.result.Result.Err e, input9, checks6)
+                            Result.ok (core.result.Result.Err e, input9, checks6)
                         | core.result.Result.Err e =>
-                          ok (core.result.Result.Err e, input8, checks6)
+                          Result.ok (core.result.Result.Err e, input8, checks6)
                       | core.result.Result.Err e =>
-                        ok (core.result.Result.Err e, input7, checks5)
+                        Result.ok (core.result.Result.Err e, input7, checks5)
                     | core.result.Result.Err e =>
-                      ok (core.result.Result.Err e, input6, checks4)
+                      Result.ok (core.result.Result.Err e, input6, checks4)
                   | core.result.Result.Err e =>
                     let (checks3, _, _, _, _, _) := c
-                    ok (core.result.Result.Err e, input5, checks3)
+                    Result.ok (core.result.Result.Err e, input5, checks3)
                 | core.result.Result.Err e =>
                   let (checks3, _, _, _, _, _) := c
-                  ok (core.result.Result.Err e, input4, checks3)
+                  Result.ok (core.result.Result.Err e, input4, checks3)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, input3, checks2)
-          | Sum.inr t => ok t
+                Result.ok (core.result.Result.Err e, input3, checks2)
+          | Sum.inr t => Result.ok t
         | core.result.Result.Err e =>
-          ok (core.result.Result.Err e, input2, checks1)
+          Result.ok (core.result.Result.Err e, input2, checks1)
       | core.result.Result.Err e =>
-        ok (core.result.Result.Err e, input2, checks1)
+        Result.ok (core.result.Result.Err e, input2, checks1)
     | core.result.Result.Err e =>
-      ok (core.result.Result.Err e, input1, checks1)
+      Result.ok (core.result.Result.Err e, input1, checks1)
   else
     let (r, input1, checks1) ←
       inductive.generate input checks inds ctors recnames
     match r with
     | core.result.Result.Ok val =>
       let (generated, recursive, reflexive, result, index_levels) := val
-      ok (core.result.Result.Ok (generated, recursive, reflexive, 0#usize,
+      Result.ok (core.result.Result.Ok (generated, recursive, reflexive, 0#usize,
         result, index_levels), input1, checks1)
     | core.result.Result.Err e =>
-      ok (core.result.Result.Err e, input1, checks1)
+      Result.ok (core.result.Result.Err e, input1, checks1)
 
 /-- Extraction pin: at `deviceReply`, `generateNestedReply` equals `inductive.generate_nested`
 verbatim for every `records : inductive.BlockRecords` (by unfolding and
@@ -1726,9 +1726,9 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
           let r2 ← inductive.reserve_names input1 s5 s6 s7
           match r2 with
           | core.result.Result.Ok val =>
-            ok (Sum.inl (input1, inductive.BlockRecords.Generated, val))
+            Result.ok (Sum.inl (input1, inductive.BlockRecords.Generated, val))
           | core.result.Result.Err e =>
-            ok (Sum.inr (core.result.Result.Err e, input1, checks))
+            Result.ok (Sum.inr (core.result.Result.Err e, input1, checks))
         | inductive.BlockRecords.Export recs =>
           do
           let s5 := alloc.vec.Vec.deref inds
@@ -1736,9 +1736,9 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
           let s7 := alloc.vec.Vec.deref recs
           let r2 ← inductive.reserve_names input1 s5 s6 s7
           match r2 with
-          | core.result.Result.Ok val => ok (Sum.inl (input1, recursors, val))
+          | core.result.Result.Ok val => Result.ok (Sum.inl (input1, recursors, val))
           | core.result.Result.Err e =>
-            ok (Sum.inr (core.result.Result.Err e, input1, checks))
+            Result.ok (Sum.inr (core.result.Result.Err e, input1, checks))
       match s4 with
       | Sum.inl t =>
         let (input2, recursors1, used) := t
@@ -1801,7 +1801,7 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
                       core.result.Result.map_err
                         inductive.check_block_with_store.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
                         r7 (input6, inds, ctors, generated)
-                    ok (r8, input6, checks1)
+                    Result.ok (r8, input6, checks1)
                   | inductive.BlockRecords.Export recs =>
                     let s21 := alloc.vec.Vec.deref inds
                     let i1 ← core.slice.Slice.iter s21
@@ -1819,7 +1819,7 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
                           error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
                           (toStr "recursion metadata mismatch")
                       let e1 ← inductive.package_error input4 s22 s23 s24 e
-                      ok (core.result.Result.Err e1, input4, checks1)
+                      Result.ok (core.result.Result.Err e1, input4, checks1)
                     else
                       let s22 := alloc.vec.Vec.deref recs
                       let s23 := alloc.vec.Vec.deref generated
@@ -1842,17 +1842,17 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
                           core.result.Result.map_err
                             inductive.check_block_with_store.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
                             r9 (input7, inds, ctors, generated)
-                        ok (r10, input7, checks1)
-                      | core.result.Result.Err _ => ok (r8, input5, checks1)
+                        Result.ok (r10, input7, checks1)
+                      | core.result.Result.Err _ => Result.ok (r8, input5, checks1)
                 | core.result.Result.Err e =>
-                  ok (core.result.Result.Err e, input4, checks1)
-              | core.result.Result.Err _ => ok (r5, input3, checks)
-            | core.result.Result.Err _ => ok (r4, input2, checks)
-          | core.result.Result.Err _ => ok (r3, input2, checks)
-        | core.result.Result.Err _ => ok (r2, input2, checks)
-      | Sum.inr t => ok t
-    | core.result.Result.Err _ => ok (r1, input1, checks)
-  | core.result.Result.Err _ => ok (r, input, checks)
+                  Result.ok (core.result.Result.Err e, input4, checks1)
+              | core.result.Result.Err _ => Result.ok (r5, input3, checks)
+            | core.result.Result.Err _ => Result.ok (r4, input2, checks)
+          | core.result.Result.Err _ => Result.ok (r3, input2, checks)
+        | core.result.Result.Err _ => Result.ok (r2, input2, checks)
+      | Sum.inr t => Result.ok t
+    | core.result.Result.Err _ => Result.ok (r1, input1, checks)
+  | core.result.Result.Err _ => Result.ok (r, input, checks)
 
 /-- Extraction pin: at `deviceReply`, `checkBlockWithStoreReply` equals
 `inductive.check_block_with_store` verbatim for every `recursors : inductive.BlockRecords`
@@ -1875,7 +1875,7 @@ def checkBlockReply (reply : env.Environment → DeclMapReply) (input : parse.In
   let (result, input2, checks1) ←
     checkBlockWithStoreReply reply input1 checks inds ctors header recursors
   let input3 ← parse.Input.return_package_verdicts input2 checks1
-  ok (result, input3)
+  Result.ok (result, input3)
 
 /-- Extraction pin: at `deviceReply`, `checkBlockReply` equals `inductive.check_block` verbatim
 for every `recursors : inductive.BlockRecords` (by unfolding and
@@ -2440,8 +2440,8 @@ def addTypedLoop0Reply (reply : env.Environment → DeclMapReply)
       | core.result.Result.Ok val1 =>
         checkBlockReply reply input1 inds val1 val
           inductive.BlockRecords.Generated
-      | core.result.Result.Err e => ok (core.result.Result.Err e, input1)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, input1)
+      | core.result.Result.Err e => Result.ok (core.result.Result.Err e, input1)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, input1)
   | some i1 =>
     let s := alloc.vec.Vec.deref i1.constructors
     let i2 ← core.slice.Slice.iter s
@@ -2487,8 +2487,8 @@ def addTypedLoop0Reply (reply : env.Environment → DeclMapReply)
           i1.indices i1.unsafe_ i1.signature.name
       match s1 with
       | Sum.inl v1 => addTypedLoop0Reply reply iter1 input i names inds1 v1
-      | Sum.inr r1 => ok (r1, input)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, input)
+      | Sum.inr r1 => Result.ok (r1, input)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, input)
 partial_fixpoint
 
 /-- Verbatim body-level extraction of `inductive.add_typed` (`Funs.lean:84448-84468`) with only
@@ -2601,7 +2601,7 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
   match r with
   | core.result.Result.Ok val =>
     if val
-    then ok (core.result.Result.Ok (), self)
+    then Result.ok (core.result.Result.Ok (), self)
     else
       match declaration1 with
       | declaration.Declaration.Axiom signature unsafe_ =>
@@ -2611,27 +2611,27 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
         match r1 with
         | core.result.Result.Ok val1 =>
           parse.Input.declaration self val1 none false
-        | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+        | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
       | declaration.Declaration.Definition signature value hints safety =>
         let r1 ← declaration.Input.valid_expr self value
         match r1 with
         | core.result.Result.Ok _ =>
           let b ←
             match safety with
-            | declaration.Safety.Unsafe => ok true
-            | _ => ok false
+            | declaration.Safety.Unsafe => Result.ok true
+            | _ => Result.ok false
           let b1 ←
             match safety with
-            | declaration.Safety.Partial => ok true
-            | _ => ok false
+            | declaration.Safety.Partial => Result.ok true
+            | _ => Result.ok false
           let r2 ←
             declaration.Signature.into_decl signature self (env.Kind.Definition
               value hints) b b1
           match r2 with
           | core.result.Result.Ok val1 =>
             parse.Input.declaration self val1 (some value) false
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-        | core.result.Result.Err _ => ok (r1, self)
+          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
+        | core.result.Result.Err _ => Result.ok (r1, self)
       | declaration.Declaration.Theorem signature value =>
         let r1 ← declaration.Input.valid_expr self value
         match r1 with
@@ -2642,8 +2642,8 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
           match r2 with
           | core.result.Result.Ok val1 =>
             parse.Input.typed_theorem self val1 value
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-        | core.result.Result.Err _ => ok (r1, self)
+          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
+        | core.result.Result.Err _ => Result.ok (r1, self)
       | declaration.Declaration.Opaque signature value unsafe_ =>
         let r1 ← declaration.Input.valid_expr self value
         match r1 with
@@ -2654,8 +2654,8 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
           match r2 with
           | core.result.Result.Ok val1 =>
             parse.Input.declaration self val1 (some value) false
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-        | core.result.Result.Err _ => ok (r1, self)
+          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
+        | core.result.Result.Err _ => Result.ok (r1, self)
       | declaration.Declaration.Inductive block =>
         let (result, self1) ← addTypedReply reply self block
         parse.Input.finish_package self1 result
@@ -2671,10 +2671,10 @@ def declareInnerReply (reply : env.Environment → DeclMapReply)
         | core.result.Result.Ok val1 =>
           let (result, self1) ← quotient.declare self val1 kind1
           parse.Input.finish_package self1 result
-        | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+        | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
       | declaration.Declaration.MutualDefinitions defs safety =>
         declaration.Input.mutual_definition_block self defs safety
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Verbatim body-level extraction of `declaration.Input.declare.closure_1::call_once`
 (`Funs.lean:86527-86546`) with only `declaration.Input.declare_inner` replaced by
@@ -2686,17 +2686,17 @@ def declareClosure1Reply (reply : env.Environment → DeclMapReply)
   let (b, v, i, d) := c
   if b
   then let (r, i1) ← declareInnerReply reply i d
-       ok (r, (b, v, i1, d))
+       Result.ok (r, (b, v, i1, d))
   else
     let s : _root_.Sum (core.result.Result Unit (error_ast.Error
       error.Diagnostic)) Unit ←
       declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop
         v i 0#usize
     match s with
-    | Sum.inl r => ok (r, c)
+    | Sum.inl r => Result.ok (r, c)
     | Sum.inr _ =>
       let (r, i1) ← declareInnerReply reply i d
-      ok (r, (b, v, i1, d))
+      Result.ok (r, (b, v, i1, d))
 
 /-- Verbatim body-level extraction of
 `core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1` (`Funs.lean:86553-86572`)
@@ -2712,12 +2712,12 @@ def declareAndThenReply (reply : env.Environment → DeclMapReply)
     | core.result.Result.Ok _ =>
       do
       let (r1, c) ← declareClosure1Reply reply op ()
-      ok (r1, false, let (_, _, i1, _) := c
+      Result.ok (r1, false, let (_, _, i1, _) := c
                      i1)
-    | core.result.Result.Err _ => ok (self, true, i)
+    | core.result.Result.Err _ => Result.ok (self, true, i)
   if b1
-  then ok (r, (b, v, back, d))
-  else ok (r, (b, v, back, d))
+  then Result.ok (r, (b, v, back, d))
+  else Result.ok (r, (b, v, back, d))
 
 /-- Verbatim body-level extraction of `declaration.Input.declare` (`Funs.lean:106945-107001`) with
 only `and_thenTupleErrorDiagnosticTupledeclareclosure_1` replaced by `declareAndThenReply reply`. -/
@@ -2743,9 +2743,9 @@ def declareReply (reply : env.Environment → DeclMapReply)
         let s2 := alloc.vec.Vec.deref names
         let r1 ← declaration.Input.root_declaration self s2 (¬ b)
         match r1 with
-        | core.result.Result.Ok _ => ok (Sum.inl ())
-        | core.result.Result.Err _ => ok (Sum.inr (r1, self))
-      else ok (Sum.inl ())
+        | core.result.Result.Ok _ => Result.ok (Sum.inl ())
+        | core.result.Result.Err _ => Result.ok (Sum.inr (r1, self))
+      else Result.ok (Sum.inl ())
     match s1 with
     | Sum.inl _ =>
       let s2 := alloc.vec.Vec.deref names
@@ -2772,8 +2772,8 @@ def declareReply (reply : env.Environment → DeclMapReply)
       else
         let (_, _, self1, _) := c
         parse.transaction.Input.transaction_result self1 result
-    | Sum.inr p => ok p
-  | core.result.Result.Err _ => ok (r, self)
+    | Sum.inr p => Result.ok p
+  | core.result.Result.Err _ => Result.ok (r, self)
 
 /-- Extraction pins for `declareInnerReply`, `declareClosure1Reply`, `declareAndThenReply`, and
 `declareReply` at `deviceReply`. -/

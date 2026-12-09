@@ -20,7 +20,7 @@ namespace Layered.Check
 /-- `verified_level_scope::allowed`: an allowed level reads over the parameters. -/
 theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
     (hnd : params.val.Nodup) (hw : InMemoryArenaWF source) :
-    ∀ {idx : U32}, verified_level_scope.allowed source idx params = ok true →
+    ∀ {idx : U32}, verified_level_scope.allowed source idx params = Result.ok true →
       ∃ r, RawUnivDenotes (arenaCell source) params.val hnd idx r := by
   partial_induct verified_level_scope.allowed
   intro loop ih idx h
@@ -61,8 +61,8 @@ theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Uni
         cases Result.ok_injective h
     | Max a b =>
       cases Result.ok_injective hs
-      change (if a < idx then if b < idx then (do let b1 ← loop a; if b1 = true then loop b else ok false)
-        else ok false else ok false) = ok true at h
+      change (if a < idx then if b < idx then (do let b1 ← loop a; if b1 = true then loop b else Result.ok false)
+        else Result.ok false else Result.ok false) = Result.ok true at h
       by_cases ha : a < idx
       · by_cases hb : b < idx
         · simp only [ha, hb, ↓reduceIte] at h
@@ -79,8 +79,8 @@ theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Uni
         cases Result.ok_injective h
     | IMax a b =>
       cases Result.ok_injective hs
-      change (if a < idx then if b < idx then (do let b1 ← loop a; if b1 = true then loop b else ok false)
-        else ok false else ok false) = ok true at h
+      change (if a < idx then if b < idx then (do let b1 ← loop a; if b1 = true then loop b else Result.ok false)
+        else Result.ok false else Result.ok false) = Result.ok true at h
       by_cases ha : a < idx
       · by_cases hb : b < idx
         · simp only [ha, hb, ↓reduceIte] at h
@@ -190,7 +190,7 @@ theorem scopeClosed_levelsOK {t : term.Terms} {P : U32 → Prop} {F : U32 → Pr
       exact ih (hch _ (by simp [nodeChildren]))
 
 theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
-    {l : U32} {b : Bool} (h : term.Universes.level_allowed t.u l ps = ok b) (hb : b = true) :
+    {l : U32} {b : Bool} (h : term.Universes.level_allowed t.u l ps = Result.ok b) (hb : b = true) :
     InScope (arenaCell t.u.levels) ps.val hnd l := by
   subst hb
   unfold term.Universes.level_allowed at h
@@ -199,9 +199,9 @@ theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (
 
 theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
     {us : expr_ast.universe_args.UniverseArgs} {s2 : Slice U32} {i2 i' : core.slice.iter.Iter U32}
-    (hs2 : expr_ast.universe_args.UniverseArgs.as_slice us = ok s2) (hi : core.slice.Slice.iter s2 = ok i2)
+    (hs2 : expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok s2) (hi : core.slice.Slice.iter s2 = Result.ok i2)
     {b : Bool} (ha : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
-      inductive.params_within.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool i2 (t, ps) = ok (b, i'))
+      inductive.params_within.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool i2 (t, ps) = Result.ok (b, i'))
     (hb : ¬b = true) :
     ∀ l ∈ UniverseArgs.toList us, InScope (arenaCell t.u.levels) ps.val hnd l := by
   have hbf : b = false := by simpa using hb
@@ -221,7 +221,7 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hl
 theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (r : Bool),
-      inductive.params_within_loop ps todo t seen = ok r → r = true →
+      inductive.params_within_loop ps todo t seen = Result.ok r → r = true →
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
       PWalkOK t (InScope (arenaCell t.u.levels) ps.val hnd) seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧ (∀ x, NonPoly t x → F x) ∧
@@ -248,7 +248,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
   rw [cast_usize_val] at hmc
   have finish : ∀ (todo2 : alloc.vec.Vec U32)
       (seen2 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
-      loop todo2 t seen2 = ok r → (∀ x, SetMem seen x → SetMem seen2 x) →
+      loop todo2 t seen2 = Result.ok r → (∀ x, SetMem seen x → SetMem seen2 x) →
       PWalkOK t (InScope (arenaCell t.u.levels) ps.val hnd) seen2 todo2.val →
       (∀ x ∈ todo1.val, x ∈ todo2.val) → (SetMem seen2 e ∨ NonPoly t e) →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧ (∀ x, NonPoly t x → F x) ∧
@@ -308,7 +308,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
               subst h2
               exact .inl he1
           · exact .inr (.inr h1)
-      have key : ∀ (todo2 : alloc.vec.Vec U32) (extra : List U32), loop todo2 t seen1 = ok r →
+      have key : ∀ (todo2 : alloc.vec.Vec U32) (extra : List U32), loop todo2 t seen1 = Result.ok r →
           todo2.val = todo1.val ++ extra → NodeLevelsOK (InScope (arenaCell t.u.levels) ps.val hnd) n →
           (∀ c ∈ nodeChildren n, c ∈ extra) →
           ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧ (∀ x, NonPoly t x → F x) ∧
@@ -336,19 +336,19 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
-          | exact key _ [] h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
+          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
               (by simp [nodeChildren])
       | Const c us =>
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
           | (subst_vars
-             exact key _ [] h (by simp)
+             exact key _ ([] : List _) h (by simp)
               (const_allowed hnd hlw (by assumption) (by assumption) (by assumption) (by assumption))
               (by simp [nodeChildren]))
       | _ =>
         unwind h
-        exact key _ [] h (by simp) trivial (by simp [nodeChildren])
+        exact key _ ([] : List _) h (by simp) trivial (by simp [nodeChildren])
     · rename_i hb
       have he0 : SetMem seen e := hbf (by simpa using hb)
       refine finish todo1 seen1 h hsub1 (fun x hx => ?_) (fun _ hx => hx) (.inl he1)
@@ -366,7 +366,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
 parameters. -/
 theorem params_within_levelsOK {t : term.Terms} {e : U32} {ps : Slice U32} {raw : RawTerm}
     (hnd : ps.val.Nodup) (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
-    (h : inductive.params_within t e ps = ok true) (hr : RawTermDenotes (termCell t.scope) e raw) :
+    (h : inductive.params_within t e ps = Result.ok true) (hr : RawTermDenotes (termCell t.scope) e raw) :
     raw.LevelsOK (fun l => ∃ u, UnivDenotes (arenaCell t.u.levels) ps.val hnd l u) := by
   unfold inductive.params_within at h
   obtain ⟨y, hy, h⟩ := bind_eq_ok h

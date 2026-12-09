@@ -27,9 +27,9 @@ theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U
     (hold : ∀ n, (rows n).isSome → (rows3 n).isSome)
     (hnew : ∀ n, (rows3 n).isSome → (rows n).isSome ∨ n ∈ added)
     (hk1 : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o →
-      parse.views.Input.spelling E1 text = ok o)
+      parse.views.Input.spelling E1 text = Result.ok o)
     (hk3 : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k3)[i]? = some o →
-      parse.views.Input.spelling E3 text = ok o) :
+      parse.views.Input.spelling E3 text = Result.ok o) :
     ∀ (i : Nat) text o1 o3, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o1 →
       (knownOptions k3)[i]? = some o3 →
       o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ added, o3 = some n ∧ arenaCell E3.env.names n.val = some text) := by
@@ -41,7 +41,7 @@ theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U
   cases o1 with
   | some key =>
     obtain ⟨lookup, present, routed, visible⟩ := spelling_positive hr1 (hk1 i text (some key) ht h1)
-    have kept : parse.views.Input.spelling E3 text = ok (some key) := by
+    have kept : parse.views.Input.spelling E3 text = Result.ok (some key) := by
       rw [spelling_rows hr3 (raw.trans lookup)]
       simp [spellingWithRows, route key, routed, hold key present, views, visible, bind_ok, core.bool.Bool.then_some]
     exact .inl (Result.ok_injective ((hk3 i text o3 ht h3).symm.trans kept))
@@ -51,7 +51,7 @@ theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U
     | some key =>
       obtain ⟨lookup, present, routed, visible⟩ := spelling_positive hr3 (hk3 i text (some key) ht h3)
       rcases hnew key present with old | new
-      · have kept : parse.views.Input.spelling E1 text = ok (some key) := by
+      · have kept : parse.views.Input.spelling E1 text = Result.ok (some key) := by
           rw [spelling_rows hr1 (raw.symm.trans lookup)]
           simp [spellingWithRows, ← route key, routed, old, ← views, visible, bind_ok, core.bool.Bool.then_some]
         cases Result.ok_injective ((hk1 i text none ht h1).symm.trans kept)
@@ -63,7 +63,7 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
     (hsrc : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation))
     (hr : EnvRows inp.env rows) (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
     (unpacked : inp.env.name_map.flat = none) :
     ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some (some m) →
@@ -94,13 +94,13 @@ rows extend. -/
 theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0 rows1 : U32 → Option env.Decl}
     {k1 : nbe.Known} {i : Nat} {nm : Lean.Name}
     (hk1 : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k1)[i]? = some o →
-      parse.views.Input.spelling E1 text = ok o)
+      parse.views.Input.spelling E1 text = Result.ok o)
     (hi : (knownOptions k1)[i]? = some none) (ht : (knownTexts.map toStr)[i]? = some (toStr (nm.toStringWithSep "." false)))
     (hr0 : EnvRows ev0 rows0) (hr1 : EnvRows E1.env rows1) (hsub : ∀ n, (rows0 n).isSome → (rows1 n).isSome)
     (hget : nameGet E1.env (toStr (nm.toStringWithSep "." false)) = nameGet ev0 (toStr (nm.toStringWithSep "." false)))
     (idle1 : E1.views.current = none)
     (localLen1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash E1.views.local = ok 0#usize) :
+      U32.Insts.Leap_kernelStorageStableHash E1.views.local = Result.ok 0#usize) :
     ¬ Spelled ev0 nm := by
   rintro ⟨n, d, hn, -, hd⟩
   have hrow0 : rows0 n = some d := by
@@ -119,7 +119,7 @@ theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
     (hsrc : inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation))
     (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = ok o := by
+      (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o := by
   intro i text o htext hi
   have fixed := known_spelling (List.mem_of_getElem? htext)
   obtain ⟨result, spelling⟩ := spelling_returns table unpacked route fixed
@@ -132,7 +132,7 @@ theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem PackageCapture.spellings {entry : parse.Input} (p : PackageCapture entry) (T : CacheTracked entry)
     {rows : U32 → Option env.Decl} (table : EnvRows p.taken.env rows) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling p.taken text = ok o := by
+      (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling p.taken text = Result.ok o := by
   intro i text o ht hi
   have scope := p.spelling_agrees T.cached T.flat T.route (p.fields.2.1 ▸ table)
   rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
@@ -142,7 +142,7 @@ theorem PackageCapture.spellings {entry : parse.Input} (p : PackageCapture entry
 theorem slot_of_spelling {inp : parse.Input} {rows : U32 → Option env.Decl} {k : nbe.Known}
     (table : EnvRows inp.env rows)
     (known : ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = ok o) :
+      (knownOptions k)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o) :
     ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions k)[i]? = some (some m) → nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
   intro i text m ht hi

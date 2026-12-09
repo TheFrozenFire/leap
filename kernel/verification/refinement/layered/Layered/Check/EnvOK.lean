@@ -23,7 +23,7 @@ namespace Layered.Check
 /-- A row that a reserved name resolves to is safe. -/
 theorem EnvOK.reservedResolved {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows) {text : Str} {n : U32} {d : env.Decl}
-    (ht : text ∈ reservedTexts) (hr : synthetic.resolve ev ctx text = ok (some n)) (hd : rows n = some d) :
+    (ht : text ∈ reservedTexts) (hr : synthetic.resolve ev ctx text = Result.ok (some n)) (hd : rows n = some d) :
     d.unsafe_ = false ∧ d.«partial» = false :=
   h.reservedSafe n d text hd (h.reservedNamed text n ht hr) ht
 
@@ -38,7 +38,7 @@ theorem arenaCell_of_lt {α : Type} [ArenaRecord α] {a : verified_arena.Arena �
 variable {ev : env.Environment} {rows : U32 → Option env.Decl}
 
 private theorem slice_get_val {α : Type} {s : Slice α} {i : Usize} {o : Option α}
-    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = Result.ok o) :
     o = s.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
   dsimp only at h
@@ -46,13 +46,13 @@ private theorem slice_get_val {α : Type} {s : Slice α} {i : Usize} {o : Option
   exact (Result.ok_injective h).symm
 
 private theorem err_ne_ok {α : Type} {x : Result α} {d : env.Decl}
-    (h : (do let e ← x; ok (core.result.Result.Err (T := env.Decl) e)) = ok (.Ok d)) : False := by
+    (h : (do let e ← x; Result.ok (core.result.Result.Err (T := env.Decl) e)) = Result.ok (.Ok d)) : False := by
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
 
 /-- `Environment::get` reads the rows. -/
 theorem env_get_rows (h : EnvRows ev rows) (n : U32) (d : env.Decl) :
-    env.Environment.get ev n = ok (.Ok d) ↔ rows n = some d := by
+    env.Environment.get ev n = Result.ok (.Ok d) ↔ rows n = some d := by
   sorry
 
 /-! ### The engine world's declarations -/
@@ -60,7 +60,7 @@ theorem env_get_rows (h : EnvRows ev rows) (n : U32) (d : env.Decl) :
 variable {en : nbe.Engine}
 
 theorem view_decl_rows (h : EnvRows en.env rows) (n : U32) (d : env.Decl) :
-    nbe.View.decl (engineView en) n = ok (some d) ↔ rows n = some d := by
+    nbe.View.decl (engineView en) n = Result.ok (some d) ↔ rows n = some d := by
   sorry
 
 theorem engineWorld_decl_rows (h : EnvRows en.env rows) (n : U32) :
@@ -109,7 +109,7 @@ theorem type_fits : "type".toByteArray.size ≤ U32.max := by
   omega
 
 /-- A `String` converts to `Str` its bytes, so conversion is injective on texts that fit. -/
-theorem strOfString_eq_toStr {a b : String} {x : Str} (hx : StdModel.strOfString a = ok x)
+theorem strOfString_eq_toStr {a b : String} {x : Str} (hx : StdModel.strOfString a = Result.ok x)
     (hb : b.toByteArray.size ≤ U32.max) : x = toStr b ↔ a = b := by
   unfold StdModel.strOfString at hx
   dsimp only at hx
@@ -140,7 +140,7 @@ theorem strOfString_eq_toStr {a b : String} {x : Str} (hx : StdModel.strOfString
 /-- Literal conversion is injective on texts that fit. -/
 theorem toStr_eq_iff {a b : String} (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
     toStr a = toStr b ↔ a = b := by
-  obtain ⟨x, hx⟩ : ∃ x, StdModel.strOfString a = ok x := by
+  obtain ⟨x, hx⟩ : ∃ x, StdModel.strOfString a = Result.ok x := by
     unfold StdModel.strOfString
     dsimp only
     split
@@ -154,8 +154,8 @@ theorem toStr_eq_iff {a b : String} (ha : a.toByteArray.size ≤ U32.max) (hb : 
   exact strOfString_eq_toStr hx hb
 
 /-- A string converted from bytes converts back to the same bytes. -/
-theorem strOfString_stringOfStr {x : Str} {text : String} (h : StdModel.stringOfStr x = ok text) :
-    StdModel.strOfString text = ok x := by
+theorem strOfString_stringOfStr {x : Str} {text : String} (h : StdModel.stringOfStr x = Result.ok text) :
+    StdModel.strOfString text = Result.ok x := by
   unfold StdModel.stringOfStr at h
   split at h
   · rename_i text' htx
@@ -186,26 +186,26 @@ theorem strOfString_stringOfStr {x : Str} {text : String} (h : StdModel.stringOf
   · simp at h
 
 private theorem str_eq_val {a b : Str} :
-    Str.Insts.CoreCmpPartialEqStr.eq a b = ok (decide (a = b)) := by
+    Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a = b)) := by
   unfold Str.Insts.CoreCmpPartialEqStr.eq; rfl
 
 private theorem kind_class (k : env.Kind) (c : nbe.Class)
     (h : (match k with
-      | env.Kind.Definition _ _ => ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => ok nbe.Class.Recursor
+      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
+      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
+      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
+      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
       | env.Kind.Quot kind => do
         let s ← alloc.string.String.as_str kind
         let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then ok nbe.Class.QuotLift
+        if b then Result.ok nbe.Class.QuotLift
         else
           let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then ok nbe.Class.QuotInd
+          if b1 then Result.ok nbe.Class.QuotInd
           else
             let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then ok nbe.Class.QuotMk else ok nbe.Class.Opaque
-      | _ => ok nbe.Class.Opaque : Result nbe.Class) = ok c) (d : env.Decl) (hk : d.kind = k) :
+            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
+      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c) (d : env.Decl) (hk : d.kind = k) :
     c = classOf (some (declInfo d)) := by
   simp only [classOf, declInfo, hk]
   cases k with
@@ -233,34 +233,34 @@ private theorem kind_class (k : env.Kind) (c : nbe.Class)
 
 /-- `View::class` on a view of an environment reads the class of the row. -/
 theorem view_class_rows_env (h : EnvRows ev rows) {vw : nbe.View} {n : U32} {c : nbe.Class}
-    (hvw : vw.env = ev) (hc : nbe.View.class vw n = ok c) :
+    (hvw : vw.env = ev) (hc : nbe.View.class vw n = Result.ok c) :
     c = classOf ((rows n).map declInfo) := by
   sorry
 
 /-- `View::class` reads the class of the row. -/
 theorem view_class_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32} {c : nbe.Class}
-    (hvw : nbe.Engine.view en = ok vw) (hc : nbe.View.class vw n = ok c) :
+    (hvw : nbe.Engine.view en = Result.ok vw) (hc : nbe.View.class vw n = Result.ok c) :
     c = classOf ((rows n).map declInfo) :=
   view_class_rows_env h (by rw [view_eq hvw]; rfl) hc
 
 private theorem kind_class_total (k : env.Kind)
-    (hq : ∀ q, k = .Quot q → ∃ x, StdModel.strOfString q = ok x) :
+    (hq : ∀ q, k = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x) :
     ∃ c, (match k with
-      | env.Kind.Definition _ _ => ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => ok nbe.Class.Recursor
+      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
+      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
+      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
+      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
       | env.Kind.Quot kind => do
         let s ← alloc.string.String.as_str kind
         let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then ok nbe.Class.QuotLift
+        if b then Result.ok nbe.Class.QuotLift
         else
           let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then ok nbe.Class.QuotInd
+          if b1 then Result.ok nbe.Class.QuotInd
           else
             let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then ok nbe.Class.QuotMk else ok nbe.Class.Opaque
-      | _ => ok nbe.Class.Opaque : Result nbe.Class) = ok c := by
+            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
+      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c := by
   cases k with
   | Quot q =>
     obtain ⟨x, hx⟩ := hq q rfl
@@ -274,17 +274,17 @@ private theorem kind_class_total (k : env.Kind)
 
 /-- `View::class` answers on every name of an environment with the invariant. -/
 theorem view_class_total {t : term.Terms} {ctx : synthetic.Context} (h : EnvOK t ev ctx rows) {vw : nbe.View}
-    (hvw : vw.env = ev) (n : U32) : ∃ c, nbe.View.class vw n = ok c := by
+    (hvw : vw.env = ev) (n : U32) : ∃ c, nbe.View.class vw n = Result.ok c := by
   sorry
 
 /-- `Environment::contains_decl` answers whether the name has a row. -/
 theorem contains_decl_rows {ev : env.Environment} (h : EnvRows ev rows) {n : U32} {b : Bool}
-    (hc : env.Environment.contains_decl ev n = ok b) : b = true ↔ (rows n).isSome := by
+    (hc : env.Environment.contains_decl ev n = Result.ok b) : b = true ↔ (rows n).isSome := by
   sorry
 
 /-- `Environment::contains_decl` answers on every name. -/
 theorem contains_decl_total {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
-    ∃ b, env.Environment.contains_decl ev n = ok b := by
+    ∃ b, env.Environment.contains_decl ev n = Result.ok b := by
   sorry
 
 /-- The interned constant heads of a store stay valid when the environment gains rows: their names
@@ -297,7 +297,7 @@ theorem HeadsTableOK.env_grow {s : nbe.Store} {ev ev' : env.Environment} {t t' :
 
 /-- `View::nonrec_structure` answers for the row. -/
 theorem view_nonrec_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32}
-    (hvw : nbe.Engine.view en = ok vw) (hc : nbe.View.nonrec_structure vw n = ok true) :
+    (hvw : nbe.Engine.view en = Result.ok vw) (hc : nbe.View.nonrec_structure vw n = Result.ok true) :
     NonrecRow (rows n) := by
   sorry
 
@@ -305,14 +305,14 @@ theorem view_nonrec_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32}
 
 theorem engineWorld_cls (h : EnvRows en.env rows) :
     ∀ (vw : nbe.View) (n : U32) (c : nbe.Class),
-      nbe.Engine.view en = ok vw → nbe.View.class vw n = ok c → c = (engineWorld en).cls n := by
+      nbe.Engine.view en = Result.ok vw → nbe.View.class vw n = Result.ok c → c = (engineWorld en).cls n := by
   intro vw n c hvw hc
   rw [World.cls, engineWorld_decl_rows h]
   exact view_class_rows h hvw hc
 
 theorem engineWorld_nonrecStructure (h : EnvRows en.env rows) :
-    ∀ (vw : nbe.View) (n : U32), nbe.Engine.view en = ok vw →
-      nbe.View.nonrec_structure vw n = ok true → NonrecStructure (engineWorld en) n := by
+    ∀ (vw : nbe.View) (n : U32), nbe.Engine.view en = Result.ok vw →
+      nbe.View.nonrec_structure vw n = Result.ok true → NonrecStructure (engineWorld en) n := by
   intro vw n hvw hc
   have hn := view_nonrec_rows h hvw hc
   rcases hr : rows n with _ | d
@@ -366,8 +366,8 @@ theorem engineWorld_ctorFieldsFitU32 (h : EnvOK en.t en.env ctx rows) :
 constant. -/
 theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str} {n : U32}
     {en' : nbe.Engine}
-    (hres : synthetic.resolve en.env en.context what = ok k)
-    (hkn : nbe.Engine.impl.known en k what = ok (.Ok n, en')) :
+    (hres : synthetic.resolve en.env en.context what = Result.ok k)
+    (hkn : nbe.Engine.impl.known en k what = Result.ok (.Ok n, en')) :
     k = some n ∧ ∃ d, rows n = some d := by
   sorry
 
@@ -379,7 +379,7 @@ theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
        k = en.known.nat_succ ∧ what = toStr "Nat.succ" ∨
        k = en.known.bool_true ∧ what = toStr "Bool.true" ∨
        k = en.known.bool_false ∧ what = toStr "Bool.false") →
-      nbe.Engine.impl.known en k what = ok (.Ok n, en') →
+      nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).ReservedSafe k n := by
   sorry
 
@@ -392,7 +392,7 @@ theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.
        k = en.known.list ∧ what = toStr "List" ∨
        k = en.known.list_nil ∧ what = toStr "List.nil" ∨
        k = en.known.list_cons ∧ what = toStr "List.cons") →
-      nbe.Engine.impl.known en k what = ok (.Ok n, en') →
+      nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).Known k n := by
   sorry
 

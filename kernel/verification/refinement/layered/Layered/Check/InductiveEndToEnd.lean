@@ -32,9 +32,9 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
 2. **Universe, Type-Former, Elimination-into-`Prop`, K-Like, Admission & `SetSupported` Bridges (§2):**
    - `former_binders_distinct_of_pairwise`: turns `FormerCert`'s strictly-increasing `VarOK` list
      into `FormerCertClean`'s full pairwise binder distinctness.
-   - `level_eq_zero_of_terms_level_eq`: `universe.Terms.level_eq t res 0#u32 = ok true` +
+   - `level_eq_zero_of_terms_level_eq`: `universe.Terms.level_eq t res 0#u32 = Result.ok true` +
      `LvlEval` + `LvlDenotes` → `∀ ν, lv.eval ν = 0`.
-   - `one_le_of_terms_positive`: `term.Terms.positive t res = ok true` + `LvlEval` +
+   - `one_le_of_terms_positive`: `term.Terms.positive t res = Result.ok true` + `LvlEval` +
      `LvlDenotes` → `Level.one ≤ lv`.
    - `kLike_of_generate_inner`: discharges `rowReadsAsC_new_recursor`'s `hkProp` directly from
      `generate_inner_ok`'s K-like biconditional.
@@ -511,7 +511,7 @@ private theorem level_eval_cast {n m : Nat} (h : n = m) (l : Level n) (ν : Para
     (h ▸ l).eval (fun i => ν (i.cast h.symm)) = l.eval ν := by
   subst h; rfl
 
-/-- `universe.Terms.level_eq t res 0#u32 = ok true` certifies that the denoted `Metalean.Level`
+/-- `universe.Terms.level_eq t res 0#u32 = Result.ok true` certifies that the denoted `Metalean.Level`
 evaluates to `0` under every valuation (`∀ ν, lv.eval ν = 0`). -/
 theorem level_eq_zero_of_terms_level_eq {t : term.Terms} {res : U32} {ul : Lvl}
     {ps : List U32} (hnd : ps.Nodup) {lv : Level ps.length}
@@ -530,7 +530,7 @@ theorem level_eq_zero_of_terms_level_eq {t : term.Terms} {res : U32} {ul : Lvl}
   have hev := hDen ν φ hφ
   simpa [Lvl.zero] using hev
 
-/-- `term.Terms.positive t res = ok true` certifies that the denoted `Metalean.Level` is strictly
+/-- `term.Terms.positive t res = Result.ok true` certifies that the denoted `Metalean.Level` is strictly
 positive (`Level.one ≤ lv`). -/
 theorem one_le_of_terms_positive {t : term.Terms} {res : U32} {ul : Lvl}
     {ps : List U32} (hnd : ps.Nodup) {lv : Level ps.length}
@@ -549,7 +549,7 @@ theorem one_le_of_terms_positive {t : term.Terms} {res : U32} {ul : Lvl}
   simpa [Level.one] using Nat.succ_le_of_lt h2
 
 /-- Discharges `rowReadsAsC_new_recursor`'s K-like obligation directly from `generate_inner_ok`'s
-K-like biconditional (`k = true ↔ inds.length = 1 ∧ level_eq res 0 = ok true ∧ ∃ c, ctors = [c] ∧ c.fields = 0`). -/
+K-like biconditional (`k = true ↔ inds.length = 1 ∧ level_eq res 0 = Result.ok true ∧ ∃ c, ctors = [c] ∧ c.fields = 0`). -/
 theorem kLike_of_generate_inner {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     {t : term.Terms} {res : U32} {ul : Lvl} {ps : List U32} (hnd : ps.Nodup)
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {k : Bool}

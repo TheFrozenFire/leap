@@ -23,7 +23,7 @@ theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context}
 
 theorem decls_mut_back_installs {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment}
-    (h : env.Environment.decls_mut ev = ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
+    (h : env.Environment.decls_mut ev = Result.ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
     (back m').synthetic_installs = ev.synthetic_installs := by
   unfold env.Environment.decls_mut at h
   obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
@@ -32,7 +32,7 @@ theorem decls_mut_back_installs {ev : env.Environment} {m : storage.Map U32 (all
   rfl
 
 theorem env_put_installs {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
-    (h : env.Environment.put ev d = ok ev') : ev'.synthetic_installs = ev.synthetic_installs := by
+    (h : env.Environment.put ev d = Result.ok ev') : ev'.synthetic_installs = ev.synthetic_installs := by
   unfold env.Environment.put at h
   split at h
   · obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
@@ -49,7 +49,7 @@ theorem env_put_installs {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl
     exact decls_mut_back_installs hdm m2
 
 /-- A name that is not a spelling has a text that is not a kernel spelling. -/
-theorem is_spelling_false {ev : env.Environment} {n : U32} (h : synthetic.is_spelling ev n = ok false) :
+theorem is_spelling_false {ev : env.Environment} {n : U32} (h : synthetic.is_spelling ev n = Result.ok false) :
     ∀ text, arenaCell ev.names n.val = some text → ¬ SpellingText text := by
   intro text hc hs
   have hcv : (UScalar.cast .Usize n).val = n.val := by simp
@@ -67,7 +67,7 @@ theorem is_spelling_false {ev : env.Environment} {n : U32} (h : synthetic.is_spe
 
 /-- A written row bumps the install counter, unless its name is not a spelling. -/
 theorem env_insert_installs {ev ev' : env.Environment} {d : env.Decl}
-    (hi : env.Environment.insert ev d = ok (.Ok (), ev')) :
+    (hi : env.Environment.insert ev d = Result.ok (.Ok (), ev')) :
     ev'.synthetic_installs.val = (ev.synthetic_installs.val + 1) % 2 ^ 64 ∨
     ((∀ text, arenaCell ev.names d.name.val = some text → ¬ SpellingText text) ∧
       ev'.synthetic_installs = ev.synthetic_installs) := by
@@ -101,12 +101,12 @@ theorem env_insert_installs {ev ev' : env.Environment} {d : env.Decl}
 theorem spelling_idle_rows {inp : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows inp.env rows)
     (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize)
-    {text : Str} {o : Option U32} (hn : nameGet inp.env text = ok o) :
-    parse.views.Input.spelling inp text = ok (o.bind fun n => if (rows n).isSome then some n else none) := by
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
+    {text : Str} {o : Option U32} (hn : nameGet inp.env text = Result.ok o) :
+    parse.views.Input.spelling inp text = Result.ok (o.bind fun n => if (rows n).isSome then some n else none) := by
   unfold parse.views.Input.spelling
   simp only [env.Environment.impl.name_map, bind_ok]
-  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = ok o from hn, bind_ok]
+  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = Result.ok o from hn, bind_ok]
   cases o with
   | none => rfl
   | some val =>
@@ -132,10 +132,10 @@ structure SpellTrack (e0 e : env.Environment) (rows0 rows : U32 → Option env.D
   present : ∀ n ∈ N, (rows n).isSome
   installs : e.synthetic_installs.val = (e0.synthetic_installs.val + N.length) % 2 ^ 64
   names : ∀ text, SpellingText text → nameGet e text = nameGet e0 text
-  rows : ∀ text n, SpellingText text → nameGet e0 text = ok (some n) → n ∉ N →
+  rows : ∀ text n, SpellingText text → nameGet e0 text = Result.ok (some n) → n ∉ N →
     (rows n).isSome = (rows0 n).isSome
 
-theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows [] :=
+theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) : SpellTrack e e rows rows ([] : List _) :=
   ⟨List.nodup_nil, (fun _ h => nomatch h),
     by rw [List.length_nil, Nat.add_zero, Nat.mod_eq_of_lt (by simpa using e.synthetic_installs.hBounds)],
     (fun _ _ => rfl), (fun _ _ _ _ _ => rfl)⟩
@@ -143,7 +143,7 @@ theorem SpellTrack.refl (e : env.Environment) (rows : U32 → Option env.Decl) :
 /-- Writing a row keeps the track, adding the row when its name has a spelling. -/
 theorem SpellTrack.insert {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl} {N : List U32}
     {d : env.Decl} (T : SpellTrack e0 e rows0 rows N) (hr : EnvRows e rows) (hnt : NameTablesOK e)
-    (hi : env.Environment.insert e d = ok (.Ok (), e')) :
+    (hi : env.Environment.insert e d = Result.ok (.Ok (), e')) :
     ∃ N', SpellTrack e0 e' rows0 (Function.update rows d.name (some d)) N' := by
   obtain ⟨hnone, -, -, hm, -, -⟩ := env_insert_rows hr hi
   have hng : ∀ text, nameGet e' text = nameGet e text := fun text => by unfold nameGet; rw [hm]
@@ -213,7 +213,7 @@ theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option e
         omega
     subst hN
     obtain ⟨o', hn0⟩ := nameGet_total unpacked text
-    have hn : nameGet inp.env text = ok o' := (T.names text hst).trans hn0
+    have hn : nameGet inp.env text = Result.ok o' := (T.names text hst).trans hn0
     have hsp : parse.views.Input.spelling inp text = parse.views.Input.spelling cap text := by
       rw [spelling_rows hr hn, spelling_rows hr0 hn0]
       cases o' with
@@ -260,7 +260,7 @@ theorem CacheTrack.start {inp : parse.Input} {rows : U32 → Option env.Decl} (c
 
 /-- A capture from a tracked input starts a track at its output. -/
 theorem CacheTrack.capture {cap inp out : parse.Input} {ctx : synthetic.Context} (T : CacheTrack cap inp)
-    (h : parse.views.Input.context inp = ok (ctx, out)) :
+    (h : parse.views.Input.context inp = Result.ok (ctx, out)) :
     CacheTrack out out := by
   obtain ⟨hreset, hsrc, cache⟩ := input_context_cached T.cached h
   obtain ⟨shape, -⟩ := input_context_progress h
@@ -283,7 +283,7 @@ theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (
 
 /-- Writing a row keeps the track. -/
 theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Environment} (T : CacheTrack cap inp)
-    (hi : env.Environment.insert inp.env d = ok (.Ok (), e)) : CacheTrack cap { inp with env := e } := by
+    (hi : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) : CacheTrack cap { inp with env := e } := by
   obtain ⟨rows0, rows, N, hr0, hrw, S⟩ := T.track
   obtain ⟨-, hrw', hn, hm, hk, hint⟩ := env_insert_rows hrw hi
   obtain ⟨N', S'⟩ := S.insert hrw T.tables hi
@@ -294,7 +294,7 @@ theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Enviro
 /-- A row write, refused or not, keeps the track. -/
 theorem CacheTrack.insertAny {cap inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)
-    (hi : env.Environment.insert inp.env d = ok (r, e)) : CacheTrack cap { inp with env := e } := by
+    (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : CacheTrack cap { inp with env := e } := by
   cases r with
   | Ok u => cases u; exact T.insert hi
   | Err x => rw [env_insert_err hi]; exact T

@@ -31,9 +31,9 @@ theorem map_entry_vacant_flat {K V : Type} {P : storage.PageRecord (K × V)} {H 
     {C : core.clone.Clone K} {CV : core.clone.Clone V} {m : storage.Map K V} {k kk : K} {v : V}
     {ve ve1 ve2 : storage.VacantEntry K V} {back : storage.Entry K V → storage.Map K V}
     {wkb : storage.VacantEntry K V → storage.VacantEntry K V}
-    (he : storage.Map.entry H E S C CV P m k = ok (.Vacant ve, back))
-    (hwk : storage.VacantEntry.with_key H E S C ve = ok ((kk, ve1), wkb))
-    (hins : storage.VacantEntry.insert H E S C P ve1 v = ok ve2) :
+    (he : storage.Map.entry H E S C CV P m k = Result.ok (.Vacant ve, back))
+    (hwk : storage.VacantEntry.with_key H E S C ve = Result.ok ((kk, ve1), wkb))
+    (hins : storage.VacantEntry.insert H E S C P ve1 v = Result.ok ve2) :
     (back (.Vacant (wkb ve2))).flat = m.flat := by
   sorry
 
@@ -41,7 +41,7 @@ theorem map_entry_vacant_flat {K V : Type} {P : storage.PageRecord (K × V)} {H 
 theorem map_entry_occupied_flat {K V : Type} {P : storage.PageRecord (K × V)} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {CV : core.clone.Clone V} {m : storage.Map K V}
     {k : K} {x : V} {back : storage.Entry K V → storage.Map K V}
-    (he : storage.Map.entry H E S C CV P m k = ok (.Occupied x, back)) :
+    (he : storage.Map.entry H E S C CV P m k = Result.ok (.Occupied x, back)) :
     (back (.Occupied x)).flat = m.flat := by
   sorry
 

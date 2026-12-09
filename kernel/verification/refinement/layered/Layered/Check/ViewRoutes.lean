@@ -10,7 +10,7 @@ namespace Layered.Check
 
 theorem visible_owned {views : parse.views.ModuleViews} {cur owner row n : U32}
     (hCurrent : views.current = some cur)
-    (hOwner : storage.packed.OwnerMap.lookup_entry views.owners n = ok (some (owner, row))) :
+    (hOwner : storage.packed.OwnerMap.lookup_entry views.owners n = Result.ok (some (owner, row))) :
     parse.views.ModuleViews.visible views n = parse.views.ModuleViews.includes views cur owner := by
   unfold parse.views.ModuleViews.visible storage.packed.OwnerMap.owner
   simp [hCurrent, hOwner, core.option.Option.map,
@@ -19,25 +19,25 @@ theorem visible_owned {views : parse.views.ModuleViews} {cur owner row n : U32}
 private theorem includes_total {views : parse.views.ModuleViews} {cur owner : U32}
     {closure : alloc.vec.Vec U64}
     (hClosure : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-      (UScalar.cast .Usize cur) = ok closure) :
-    ∃ b, parse.views.ModuleViews.includes views cur owner = ok b := by
+      (UScalar.cast .Usize cur) = Result.ok closure) :
+    ∃ b, parse.views.ModuleViews.includes views cur owner = Result.ok b := by
   sorry
 
 theorem visible_total {views : parse.views.ModuleViews} {n : U32}
-    (ownerLookup : ∃ entry, storage.packed.OwnerMap.lookup_entry views.owners n = ok entry)
+    (ownerLookup : ∃ entry, storage.packed.OwnerMap.lookup_entry views.owners n = Result.ok entry)
     (hClosure : ∀ cur, views.current = some cur →
       ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-        (UScalar.cast .Usize cur) = ok closure) :
-    ∃ b, parse.views.ModuleViews.visible views n = ok b := by
+        (UScalar.cast .Usize cur) = Result.ok closure) :
+    ∃ b, parse.views.ModuleViews.visible views n = Result.ok b := by
   sorry
 
 /-- The unpacked local map supplies a returning route for any raw key,
 including one whose declaration is still absent. -/
 theorem visible_constant_total {inp : parse.Input} (hLocal : inp.views.local.flat = none) (n : U32) :
-    ∃ dst, parse.views.Input.visible_constant inp n = ok dst := by
+    ∃ dst, parse.views.Input.visible_constant inp n = Result.ok dst := by
   unfold parse.views.Input.visible_constant
   have hLen : ∃ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok len := by
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok len := by
     simp only [storage.Map.impl.len, hLocal, core.option.Option.is_none, Option.isNone,
       ↓reduceIte, std.collections.hash.map.HashMap.len]
     exact ⟨_, rfl⟩

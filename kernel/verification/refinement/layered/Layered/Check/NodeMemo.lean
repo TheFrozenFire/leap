@@ -26,13 +26,13 @@ def MemoTailClear (memo : node_memo.NodeMemo Bool) : Prop :=
   ∀ j : Nat, memo.len.val ≤ j → memoFlag memo j = false
 
 theorem memo_cover_flag {memo covered : node_memo.NodeMemo Bool} {size : Usize}
-    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = ok covered) :
+    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = Result.ok covered) :
     ∀ index, memoFlag covered index = memoFlag memo index := by
   unfold node_memo.NodeMemo.cover at h
   split at h <;> (cases Result.ok_injective h; exact fun _ => rfl)
 
 theorem memo_cover_len {memo covered : node_memo.NodeMemo Bool} {size : Usize}
-    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = ok covered) :
+    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = Result.ok covered) :
     memo.len.val ≤ covered.len.val := by
   unfold node_memo.NodeMemo.cover at h
   split at h
@@ -43,24 +43,24 @@ theorem memo_cover_len {memo covered : node_memo.NodeMemo Bool} {size : Usize}
     exact Nat.le_refl _
 
 theorem memo_cover_tail {memo covered : node_memo.NodeMemo Bool} {size : Usize}
-    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = ok covered)
+    (h : node_memo.NodeMemo.cover core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo size = Result.ok covered)
     (htail : MemoTailClear memo) : MemoTailClear covered :=
   fun _ hj => (memo_cover_flag h _).trans (htail _ ((memo_cover_len h).trans hj))
 
-private theorem memo_div {index page : Usize} (h : index / node_memo.PAGE = ok page) :
+private theorem memo_div {index page : Usize} (h : index / node_memo.PAGE = Result.ok page) :
     page.val = index.val / 4096 := by
   obtain ⟨q, hq, hv⟩ := UScalar.div_spec index (y := node_memo.PAGE) (by rw [page_size_val]; decide)
   have : q = page := Result.ok_injective (hq.symm.trans h)
   simpa only [this, page_size_val] using hv
 
-private theorem memo_rem {index offset : Usize} (h : index % node_memo.PAGE = ok offset) :
+private theorem memo_rem {index offset : Usize} (h : index % node_memo.PAGE = Result.ok offset) :
     offset.val = index.val % 4096 := by
   have hs := UScalar.rem_spec index (y := node_memo.PAGE) (by rw [page_size_val]; decide)
   rw [h, WP.spec_ok, page_size_val] at hs
   exact hs
 
 private theorem vec_read {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = Result.ok x) :
     v.val[i.val]? = some x := by
   rw [alloc.vec.Vec.index_slice_index] at h
   obtain ⟨hi, rfl⟩ := vec_index_val h
@@ -68,7 +68,7 @@ private theorem vec_read {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
 
 private theorem vec_write {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     {back : α → alloc.vec.Vec α}
-    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = Result.ok (x, back)) :
     v.val[i.val]? = some x ∧ ∀ y, (back y).val = v.val.set i.val y := by
   simp only [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize] at h
   obtain ⟨old, read, h⟩ := bind_eq_ok h
@@ -77,7 +77,7 @@ private theorem vec_write {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α
   exact ⟨List.getElem?_eq_getElem hi, alloc.vec.Vec.set_val_eq v i⟩
 
 theorem memo_get_flag {memo : node_memo.NodeMemo Bool} {index : Usize} {flag : Bool}
-    (h : node_memo.NodeMemo.get core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo index = ok flag) :
+    (h : node_memo.NodeMemo.get core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo index = Result.ok flag) :
     flag = memoFlag memo index.val := by
   unfold node_memo.NodeMemo.get at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -104,7 +104,7 @@ theorem memo_get_flag {memo : node_memo.NodeMemo Bool} {index : Usize} {flag : B
 /-- Extending the page directory with empty slots preserves its lookup. -/
 theorem memo_extend_pages {α : Type} (page : Usize) :
     ∀ (memo extended : node_memo.NodeMemo α),
-      node_memo.NodeMemo.replace_loop memo page = ok extended →
+      node_memo.NodeMemo.replace_loop memo page = Result.ok extended →
       extended.len = memo.len ∧
         ∀ j : Nat, (extended.pages.val[j]?).join = (memo.pages.val[j]?).join := by
   partial_induct node_memo.NodeMemo.replace_loop
@@ -128,7 +128,7 @@ theorem memo_extend_pages {α : Type} (page : Usize) :
 theorem memo_replace_flag {memo updated : node_memo.NodeMemo Bool}
     {index : Usize} {value old : Bool}
     (h : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo index value =
-      ok (old, updated)) :
+      Result.ok (old, updated)) :
     old = memoFlag memo index.val ∧ updated.len = memo.len ∧
       ∀ j : Nat, memoFlag updated j = if j = index.val then value else memoFlag memo j := by
   unfold node_memo.NodeMemo.replace at h
@@ -210,7 +210,7 @@ theorem memo_replace_flag {memo updated : node_memo.NodeMemo Bool}
 theorem memo_replace_in_range {memo updated : node_memo.NodeMemo Bool}
     {index : Usize} {value old : Bool}
     (h : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo index value =
-      ok (old, updated)) :
+      Result.ok (old, updated)) :
     index.val < memo.len.val := by
   unfold node_memo.NodeMemo.replace at h
   obtain ⟨_, guard, _⟩ := bind_eq_ok h
@@ -220,7 +220,7 @@ theorem memo_replace_in_range {memo updated : node_memo.NodeMemo Bool}
 theorem memo_replace_tail {memo updated : node_memo.NodeMemo Bool}
     {index : Usize} {value old : Bool}
     (h : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo index value =
-      ok (old, updated)) (htail : MemoTailClear memo) : MemoTailClear updated := by
+      Result.ok (old, updated)) (htail : MemoTailClear memo) : MemoTailClear updated := by
   obtain ⟨_, hlen, hflag⟩ := memo_replace_flag h
   intro j hj
   rw [hlen] at hj

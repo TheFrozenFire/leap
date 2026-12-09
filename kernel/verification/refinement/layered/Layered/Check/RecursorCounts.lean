@@ -53,7 +53,7 @@ are at most `2 ^ 32`. -/
 theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
-    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = ok (.Ok decls, ck'))
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
@@ -101,7 +101,7 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
 /-- `Nested::restore_recursor` keeps a recursor's four counts. -/
 theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input} {d d' : env.Decl}
     {recmap : Slice (U32 × U32)} {pqs : List (U32 × RawTerm)}
-    (h : inductive.Nested.restore_recursor nst inp d recmap = ok (.Ok d', inp'))
+    (h : inductive.Nested.restore_recursor nst inp d recmap = Result.ok (.Ok d', inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hd : RowOK inp.t inp.env d) (hc : CountsBelow d) : CountsBelow d' := by
   unfold inductive.Nested.restore_recursor at h
@@ -148,7 +148,7 @@ theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : indu
     (pqs : List (U32 × RawTerm)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Decl) (input : parse.Input) (restored : alloc.vec.Vec env.Decl)
       (out : (core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)) × parse.Input),
-      inductive.Nested.restore_recursors_loop recmap iter self input restored = ok out →
+      inductive.Nested.restore_recursors_loop recmap iter self input restored = Result.ok out →
       StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ p ∈ recmap.val, RecGood input.env p.2) →
       (∀ d ∈ iter.val, RowOK input.t input.env d) → (∀ d ∈ restored.val, RowOK input.t input.env d) →
@@ -197,7 +197,7 @@ theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : indu
 `2 ^ 32`, so are every restored recursor's. -/
 theorem restore_recursors_counts {nst : inductive.Nested} {inp inp' : parse.Input}
     {generated restored : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
-    (h : inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp'))
+    (h : inductive.Nested.restore_recursors nst inp generated recmap = Result.ok (.Ok restored, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hnst : NestedRestoreOK inp.t nst)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hrows : ∀ d ∈ generated.val, RowOK inp.t inp.env d)
     (hc : ∀ d ∈ generated.val, CountsBelow d) : ∀ d ∈ restored.val, CountsBelow d := by

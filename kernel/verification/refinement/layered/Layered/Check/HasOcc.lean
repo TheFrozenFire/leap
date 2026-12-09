@@ -107,13 +107,13 @@ theorem closedClean_no_occ {N : Nat → Option expr_ast.Node} {names : List U32}
     cases ho with | strLit h => exact hcl h
 
 theorem contains_val {names : Slice U32} {x : U32} {b : Bool}
-    (h : core.slice.Slice.contains core.cmp.PartialEqU32 names x = ok b) : b = decide (x ∈ names.val) := by
+    (h : core.slice.Slice.contains core.cmp.PartialEqU32 names x = Result.ok b) : b = decide (x ∈ names.val) := by
   rw [Leap.Refinement.Levels.slice_contains_u32_spec] at h
   exact (Result.ok_injective h).symm
 
 private theorem literal_seen {ev : env.Environment} {lits : Slice Str}
-    {names : Slice U32} {b : Bool} (h : inductive.literal_has_occ ev lits names = ok b) :
-    (inductive.literal_has_occ ev lits names = ok true ↔ b = true) := by
+    {names : Slice U32} {b : Bool} (h : inductive.literal_has_occ ev lits names = Result.ok b) :
+    (inductive.literal_has_occ ev lits names = Result.ok true ↔ b = true) := by
   rw [h]
   exact ⟨fun e => (Result.ok_injective e), fun e => by rw [e]⟩
 
@@ -124,7 +124,7 @@ def WalkOK (N : Nat → Option expr_ast.Node) (clean : expr_ast.Node → Prop)
   ∀ x, SetMem seen x → ∃ n, N x.val = some n ∧ clean n ∧ ∀ c ∈ nodeChildren n, SetMem seen c ∨ c ∈ todo
 
 theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
-    (h : alloc.vec.Vec.pop alloc.alloc.Global v = ok (o, v')) :
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = Result.ok (o, v')) :
     (o = none ∧ v.val = []) ∨ ∃ e, o = some e ∧ v.val = v'.val ++ [e] := by
   unfold alloc.vec.Vec.pop at h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -141,7 +141,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit str
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (out : Bool × alloc.vec.Vec U32 ×
         std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
-      inductive.has_occ_walk_loop names todo t seen natLit strLit = ok out → out.1 = false →
+      inductive.has_occ_walk_loop names todo t seen natLit strLit = Result.ok out → out.1 = false →
       WalkOK (termCell t.scope) (NodeClean names.val (¬ natLit = true) (¬ strLit = true))
         seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
@@ -153,9 +153,9 @@ certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
     {names : Slice U32} {raw : RawTerm} (hw : TermStoreWF t.scope)
     (hr : RawTermDenotes (termCell t.scope) e raw)
-    (h : inductive.has_occ t ev e names = ok false) :
-    ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-      (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) raw := by
+    (h : inductive.has_occ t ev e names = Result.ok false) :
+    ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
+      (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) raw := by
   sorry
 
 #print axioms has_occ_false

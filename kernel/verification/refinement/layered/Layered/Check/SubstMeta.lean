@@ -29,7 +29,7 @@ private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args 
       intro a e d r b t inv he hr call
       obtain ⟨inv', ext⟩ := C.saveBlock_spec inv he hr call
       refine ⟨inv', ext, ?_⟩
-      change scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block a e d r = ok b at call
+      change scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block a e d r = Result.ok b at call
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
@@ -38,7 +38,7 @@ private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args 
       intro a e v d r b te tv inv he hv hr call
       obtain ⟨inv', ext⟩ := C.saveSubst_spec inv he hv hr call
       refine ⟨inv', ext, ?_⟩
-      change scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst a e v d r = ok b at call
+      change scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst a e v d r = Result.ok b at call
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       split at call
@@ -54,7 +54,7 @@ private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : s
     {e v depth : U32} {o : Option U32} {te tv : RawTerm}
     (hok : StoreOK L a) (he : RawTermDenotes (arenaCell a.nodes) e te)
     (hv : RawTermDenotes (arenaCell a.nodes) v tv)
-    (call : scope_backend.Storage.single a e v depth = ok (o, b)) :
+    (call : scope_backend.Storage.single a e v depth = Result.ok (o, b)) :
     StorageGrowth a b := by
   obtain ⟨args, hargs⟩ := values_args hok.values
   have result := scope_engine_subst_sound (growthStoreContract L args) v a e depth o b call
@@ -62,7 +62,7 @@ private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : s
   exact result.2.1.2
 
 private theorem set_arguments_arenas {a b : scope_backend.Storage} {vs : alloc.vec.Vec U32}
-    (call : scope_backend.Storage.set_arguments a vs = ok b) : b.nodes = a.nodes ∧ b.«meta» = a.«meta» := by
+    (call : scope_backend.Storage.set_arguments a vs = Result.ok b) : b.nodes = a.nodes ∧ b.«meta» = a.«meta» := by
   unfold scope_backend.Storage.set_arguments at call
   iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
@@ -74,7 +74,7 @@ private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : sco
     {e : U32} {vs : alloc.vec.Vec U32} {o : Option U32} {te : RawTerm} {args : List RawTerm}
     (hok : StoreOK L a) (he : RawTermDenotes (arenaCell a.nodes) e te)
     (hv : List.Forall₂ (RawTermDenotes (arenaCell a.nodes)) vs.val args)
-    (call : scope_backend.Storage.many a e vs = ok (o, b)) :
+    (call : scope_backend.Storage.many a e vs = Result.ok (o, b)) :
     StorageGrowth a b := by
   unfold scope_backend.Storage.many at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -103,7 +103,7 @@ theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
     (he : RawTermDenotes (termCell a.scope) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
-    (call : term.Terms.subst_many a e vs = ok (i, b)) :
+    (call : term.Terms.subst_many a e vs = Result.ok (i, b)) :
     StorageGrowth a.scope b.scope := by
   unfold term.Terms.subst_many term.scope_adapter.many at call
   dsimp only at call
@@ -127,7 +127,7 @@ theorem terms_subst_many_meta_ext {a b : term.Terms} {e i : U32} {vs : Slice U32
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
     (he : RawTermDenotes (termCell a.scope) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
-    (call : term.Terms.subst_many a e vs = ok (i, b)) :
+    (call : term.Terms.subst_many a e vs = Result.ok (i, b)) :
     ArenaExtends a.scope.«meta» b.scope.«meta» :=
   (terms_subst_many_growth hok he hv call).2.cells hok.terms.metasWF (terms_subst_many_ok hok he hv call).2.1.terms.metasWF
 

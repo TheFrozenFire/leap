@@ -144,7 +144,7 @@ theorem register_view_owner {before after : parse.views.ModuleViews} {environmen
 /-- The order of actual registrations, including the display supplied
 to the owner map at each call. -/
 inductive OwnerRegistrations : List U32 → parse.views.ModuleViews → parse.views.ModuleViews → Prop where
-  | nil {views} : OwnerRegistrations [] views views
+  | nil {views} : OwnerRegistrations ([] : List _) views views
   | cons {key display rest before middle after environment}
       (write : before.register key display environment = Result.ok middle)
       (remaining : OwnerRegistrations rest middle after) :

@@ -408,7 +408,7 @@ theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
     (journal : Journaled before.artifacts (snapshots ++ [mapSnap saved.artifacts]))
     (backing : before.artifacts.flat = saved.artifacts.flat) :
     (∀ key, moduleMapGet after.artifacts key = moduleMapGet saved.artifacts key) ∧
-      after.partial_definitions.val = (if mark.current = none then [] else before.partial_definitions.val) ∧
+      after.partial_definitions.val = (if mark.current = none then ([] : List _) else before.partial_definitions.val) ∧
       after.installed_blocks.val = before.installed_blocks.val.take mark.blocks.val ∧
       Journaled after.artifacts snapshots := by
   unfold parse.views.ModuleViews.rollback at call
@@ -418,7 +418,7 @@ theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
   obtain ⟨blocks, truncated, call⟩ := bind_eq_ok call
   obtain ⟨⟨direct, mask⟩, maskAt, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
-  have maskContents : mask.val = (if mark.current = none then [] else before.partial_definitions.val) := by
+  have maskContents : mask.val = (if mark.current = none then ([] : List _) else before.partial_definitions.val) := by
     cases current : mark.current with
     | none =>
       simp only [current, core.option.Option.is_none, Option.isNone, ↓reduceIte] at maskAt ⊢

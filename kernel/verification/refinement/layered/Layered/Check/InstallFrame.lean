@@ -76,7 +76,7 @@ theorem InputInstallCoreEq.trans {a b c : parse.Input}
 /-- Capturing the context leaves every field but the cached context, its source and reset flag, and the generation
 counter, which make progress. -/
 theorem input_context_frame {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = ok (ctx, out)) :
+    (h : parse.views.Input.context inp = Result.ok (ctx, out)) :
     out.t = inp.t ∧ out.env = inp.env ∧ out.package_verdicts = inp.package_verdicts ∧ out.defer_submit = inp.defer_submit ∧
       InputOuterEq out inp ∧ ContextProgress out inp := by
   obtain ⟨shape, hctx, -, hgen, hprog⟩ := input_context_progress h
@@ -223,7 +223,7 @@ theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
 
 theorem params_within_fast_install_core {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
-    (h : parse.Input.params_within_fast self root params = ok (b, self')) :
+    (h : parse.Input.params_within_fast self root params = Result.ok (b, self')) :
     InputInstallCoreEq self' self := by
   change InputInstallCoreEq (restoreUniverseScopeCaches self self') self
   rw [params_within_fast_frame h]
@@ -430,7 +430,7 @@ private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environ
     {ctx : synthetic.Context} {d : env.Decl}
     (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
       (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
-        (UScalar.cast .Usize d.name) = ok s →
+        (UScalar.cast .Usize d.name) = Result.ok s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
@@ -616,7 +616,7 @@ private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environ
 /-- A validated definition preserves the term store. -/
 theorem builtins_validate_definition_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {value : U32} {hints : env.Hints}
-    (definition : d.kind = .Definition value hints) (call : builtins.validate t ev ctx d = ok (.Ok (), t')) :
+    (definition : d.kind = .Definition value hints) (call : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t :=
   builtins_validate_plain_eq (.inl ⟨_, _, definition⟩) call
 

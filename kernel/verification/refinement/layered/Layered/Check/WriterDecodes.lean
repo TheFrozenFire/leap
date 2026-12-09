@@ -835,7 +835,7 @@ def u8ListToUInt8 (bs : List U8) : List UInt8 :=
   bs.map (fun b => UInt8.ofNat b.val)
 
 /-- Installed-module and declaration-ownership invariants of `input` for `sections`
-(discharged from `RepViews.artifactsMatch`/`ownersMatch`, `NoUnowned`, and `SectionsMatch`). -/
+(discharged from `RepViews.artifactsMatch`/`ownersMatch`, `NoUnowned`, `SectionsMatch`, and the level arena's representation). -/
 structure BootstrapViewsOK (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) : Prop where
   modulesOK : ∀ (ord : Nat) (hord : ord < sections.val.length),
@@ -886,6 +886,8 @@ structure BootstrapViewsOK (input : parse.Input)
       decodeArtifactTables (arenaLen input.env.names) (u8ListToUInt8 tblBytes.val) =
         some (names, levels, terms, rows) ∧
       (rows[r]'hr).name = k.val
+  /-- Every level cell that reads lies below the level arena's length. -/
+  levelsBelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u → i < arenaLen input.t.u.levels
 
 /-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry` encodes
 from `input`, `sections`, and `toolchain`. -/
@@ -926,7 +928,7 @@ def EncodeBootstrapRegistrySpec : Prop :=
         ∀ V : ImageProjection,
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
 
 /-! ### 5. Single-base-image coherence & extending-branch invariants -/
@@ -1175,7 +1177,7 @@ def FreshWriterDecodes : Prop :=
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1210,7 +1212,7 @@ def ExtendingWriterDecodes : Prop :=
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
-          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1232,7 +1234,7 @@ def WriterDecodesAny : Prop :=
     WriterStoreOK input →
     (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
       ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    encodeReply r wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    encodeReply r wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d V,
@@ -1281,13 +1283,13 @@ theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWr
     cases bimg with
     | none =>
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        hf hk hb wi si abs input (Slice.from [] (by simp)) source w0 w val false none
+        hf hk hb wi si abs input (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
     | some img =>
       have hbi : baseOpt = some img := shared_base_image_reply_coherent hcoh hbimg
       obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
-        he hk hb wi si abs input img (Slice.from [] (by simp)) source w0 w val false none
+        he hk hb wi si abs input img (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst (hbase img hbi) hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
 
@@ -1302,7 +1304,7 @@ def WriterDecodes : Prop :=
     WriterStoreOK input →
     (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
       ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    snapshot.encode.encode wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    snapshot.encode.encode wi si input (Slice.from ([] : List _) (by simp)) source w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ r, Leap.Image.decode (formatOf source fp) (bytesOfL (abs w).bytes) = some r ∧
@@ -1310,7 +1312,7 @@ def WriterDecodes : Prop :=
 
 theorem writerDecodes_of_any (hany : WriterDecodesAny) : WriterDecodes := by
   intro hk hb W wi si abs input source w0 w fp hs hfp hst hbase henc hchk
-  obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from [] (by simp)) source w0 (.Ok w) henc
+  obtain ⟨r, hr⟩ := encode_eq_some_reply wi si input (Slice.from ([] : List _) (by simp)) source w0 (.Ok w) henc
   obtain ⟨_, V, _, hdec, _, hrows⟩ := hany hk hb r wi si abs input source w0 w hs hfp hst hbase hr hchk
   exact ⟨V.rows, hdec, hrows⟩
 

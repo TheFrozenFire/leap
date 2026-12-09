@@ -18,9 +18,9 @@ inductive NativeMatch : term.Terms → env.Environment → synthetic.Context →
   | run {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
       {rows : U32 → Option env.Decl} {k : nbe.Known} {vs vs' : NativeVerdicts} {n : U32} :
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
-      nbe.Known.new ev ctx = ok k → KnownResolutions ev ctx k → DeclsClosed t ev →
+      nbe.Known.new ev ctx = Result.ok k → KnownResolutions ev ctx k → DeclsClosed t ev →
       (∀ m, (m, true) ∈ vs.contents.entries → NativeMatch t ev ctx m) →
-      native.verify t ev ctx vs n = ok (true, t', vs') → NativeMatch t ev ctx n
+      native.verify t ev ctx vs n = Result.ok (true, t', vs') → NativeMatch t ev ctx n
   | grow {ts tt : term.Terms} {evs evt : env.Environment} {ctxs ctxt : synthetic.Context} {n : U32} :
       TermArenasExtend ts.scope tt.scope → ArenaExtends ts.u.levels tt.u.levels →
       IndexExtends evs.name_keys evt.name_keys → IndexExtends evs.names evt.names →
@@ -38,7 +38,7 @@ def VerdictsOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context)
 /-- The positive resolutions recorded by a verifier cache key. -/
 def HeadsAt (ev : env.Environment) (ctx : synthetic.Context) (hs : nbe.Known) : Prop :=
   ∀ (i : Nat) text m, (knownTexts.map toStr)[i]? = some text →
-    (knownOptions hs)[i]? = some (some m) → synthetic.resolve ev ctx text = ok (some m)
+    (knownOptions hs)[i]? = some (some m) → synthetic.resolve ev ctx text = Result.ok (some m)
 
 /-- Each positive map entry has a receipt in every context matching the holder's key. -/
 def HolderOK (t : term.Terms) (ev : env.Environment) (hs : nbe.Known) (vs : NativeVerdicts) : Prop :=

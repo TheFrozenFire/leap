@@ -19,12 +19,12 @@ def TableOutput {α β : Type} (read : Leap.EndStatement.ModuleWire.Field α)
     ∀ tail, reads (readMany sources.length read) (bytes ++ tail) rows tail
 
 theorem TableOutput.empty {α β : Type} (read : Leap.EndStatement.ModuleWire.Field α)
-    (related : β → α → Prop) (writer : Writer) : TableOutput read related [] writer writer :=
+    (related : β → α → Prop) (writer : Writer) : TableOutput read related ([] : List _) writer writer :=
   ⟨[], [], by simp, Nat.zero_le _, .nil, fun _ => rfl⟩
 
 theorem TableOutput.cons {α β : Type} {read : Leap.EndStatement.ModuleWire.Field α}
     {related : β → α → Prop} {source : β} {sources : List β}
-    {before middle after : Writer} {row : α} (emptyInput : read [] = none)
+    {before middle after : Writer} {row : α} (emptyInput : read ([] : List _) = none)
     (matched : related source row) (head : FieldOutput before middle read row)
     (rest : TableOutput read related sources middle after) :
     TableOutput read related (source :: sources) before after := by
@@ -33,7 +33,7 @@ theorem TableOutput.cons {α β : Type} {read : Leap.EndStatement.ModuleWire.Fie
   have positive : 0 < first.length := by
     cases first with
     | nil =>
-      have impossible := firstRead []
+      have impossible := firstRead ([] : List _)
       simp only [reads, List.nil_append, emptyInput] at impossible
       cases impossible
     | cons => simp
@@ -66,23 +66,23 @@ theorem TableOutput.append {α β : Type} {read : Leap.EndStatement.ModuleWire.F
       readMany_append_of_reads (readPrefix (suffix ++ tail)) (readSuffix tail)
 
 def NameTextsDecode (env : env.Environment) : Prop :=
-  ∀ source parent component, env.name_key source = ok (.Str parent component) →
+  ∀ source parent component, env.name_key source = Result.ok (.Str parent component) →
     ∃ spelling, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.deref component) = some spelling
 
 def NameRecordWritten (encoder : Encoder) : env.NameKey → NameRec → Prop
   | .Root, .root => True
   | .Str parent part, .str ref text => ∃ id,
-      nameRowIndex encoder parent = ok id ∧ wireRow (ownRow id) = ref ∧
+      nameRowIndex encoder parent = Result.ok id ∧ wireRow (ownRow id) = ref ∧
       Leap.EndStatement.strToUTF8? (alloc.sync.Arc.deref part) = some text
   | .Num parent value, .num ref words => ∃ id,
-      nameRowIndex encoder parent = ok id ∧ wireRow (ownRow id) = ref ∧
+      nameRowIndex encoder parent = Result.ok id ∧ wireRow (ownRow id) = ref ∧
       words = (num_bigint.biguint.BigUint.digits value.val).map UScalar.val
   | _, _ => False
 
 /-- The source name and the exact operand selected before its row was emitted. -/
 def NameSourceAt (input : parse.Input) (source : U32) (row : NameRec) : Prop :=
   ∃ (before : Encoder) (key : env.NameKey),
-    before.input = input ∧ before.input.env.name_key source = ok key ∧ NameRecordWritten before key row
+    before.input = input ∧ before.input.env.name_key source = Result.ok key ∧ NameRecordWritten before key row
 
 private def NameGrowth (before after : Encoder) : Prop :=
   ∃ sources : List U32, after.rows.names.val = before.rows.names.val ++ sources ∧
@@ -146,20 +146,20 @@ theorem NameWriteSteps.decoded {before after : Encoder} (writes : NameWriteSteps
 def LevelRecordWritten (before : Encoder) : Universe → LevelRec → Prop
   | .Zero, .zero => True
   | .Param parameter, .param ref => ∃ row named,
-      before.name parameter = ok (.Ok row, named) ∧ wireRow row = ref
+      before.name parameter = Result.ok (.Ok row, named) ∧ wireRow row = ref
   | .Succ child, .succ ref => ∃ id,
-      levelRowIndex before child = ok id ∧ wireRow (ownRow id) = ref
+      levelRowIndex before child = Result.ok id ∧ wireRow (ownRow id) = ref
   | .Max left right, .max a b | .IMax left right, .imax a b => ∃ l r,
-      levelRowIndex before left = ok l ∧ levelRowIndex before right = ok r ∧
+      levelRowIndex before left = Result.ok l ∧ levelRowIndex before right = Result.ok r ∧
       wireRow (ownRow l) = a ∧ wireRow (ownRow r) = b
   | _, _ => False
 
 /-- The emitted universe row carries the flag computed at its actual write. -/
 def LevelSourceAt (input : parse.Input) (source : U32 × Bool) (row : LevelRec) : Prop :=
   ∃ (before written : Encoder) (node : Universe),
-    before.input = input ∧ levelNode before source.1 = ok node ∧
+    before.input = input ∧ levelNode before source.1 = Result.ok node ∧
     LevelFieldWrites before node written ∧ LevelRecordWritten before node row ∧
-      levelFlag written node = ok source.2
+      levelFlag written node = Result.ok source.2
 
 private def LevelOutput (before after : Encoder) : Prop :=
   ∃ sources : List (U32 × Bool),
@@ -307,7 +307,7 @@ private theorem ArgumentWrites.frame {before after : Encoder} {args : List U32} 
 
 private theorem literal_support_section {before after : Encoder} {isString : Bool}
     (mode : before.addresses = none)
-    (call : before.address_literal_support isString = ok (.Ok (), after)) : after = before := by
+    (call : before.address_literal_support isString = Result.ok (.Ok (), after)) : after = before := by
   unfold parse.artifact.arena.Encoder.address_literal_support at call
   simp only [mode, core.option.Option.is_none] at call
   exact (congrArg Prod.snd (Result.ok_injective call)).symm
@@ -317,13 +317,13 @@ assigned by the writer at the corresponding operand calls. -/
 def TermRecordWritten (before after : Encoder) : Node → TermRec → Prop
   | .Bound index, .bound value => value = index.val
   | .Sort level, .sort operand => ∃ row encoded,
-      wireRow row = operand ∧ before.level level = ok (.Ok row, encoded)
+      wireRow row = operand ∧ before.level level = Result.ok (.Ok row, encoded)
   | .Const head levels, .const operand operands => ∃ row encoded tag headEnd countEnd args refs,
       wireRow row = operand ∧ refs.map wireRow = operands ∧
-      before.declaration head = ok (.Ok row, encoded) ∧
-      encoded.terms.byte 2#u8 = ok tag ∧ tag.row row = ok headEnd ∧
-      expr_ast.universe_args.UniverseArgs.as_slice levels = ok args ∧
-      headEnd.count (Slice.len args) = ok (.Ok (), countEnd) ∧
+      before.declaration head = Result.ok (.Ok row, encoded) ∧
+      encoded.terms.byte 2#u8 = Result.ok tag ∧ tag.row row = Result.ok headEnd ∧
+      expr_ast.universe_args.UniverseArgs.as_slice levels = Result.ok args ∧
+      headEnd.count (Slice.len args) = Result.ok (.Ok (), countEnd) ∧
       ArgumentWrites { encoded with terms := countEnd } args.val refs after
   | .App left right, .app a b | .Lam left right, .lam a b | .Pi left right, .pi a b =>
       a = wireRow (ownRow left) ∧ b = wireRow (ownRow right)
@@ -331,18 +331,18 @@ def TermRecordWritten (before after : Encoder) : Node → TermRec → Prop
       t = wireRow (ownRow ty) ∧ v = wireRow (ownRow value) ∧ b = wireRow (ownRow body)
   | .Proj parent field child, .proj owner i subject => ∃ row encoded,
       wireRow row = owner ∧ i = field.val ∧ subject = wireRow (ownRow child) ∧
-      before.declaration parent = ok (.Ok row, encoded)
+      before.declaration parent = Result.ok (.Ok row, encoded)
   | .Nat value, .natLit words =>
       words = (num_bigint.biguint.BigUint.digits value.val).map UScalar.val
   | .Str value, .strLit text => ∃ string,
-      alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string ∧
+      alloc.string.String.as_str (alloc.sync.Arc.deref value) = Result.ok string ∧
       Leap.EndStatement.strToUTF8? string = some text
   | _, _ => False
 
 theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     (fields : TermFieldWrites before node after) (mode : before.addresses = none)
     (utf8 : ∀ value string, node = .Str value →
-      alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string →
+      alloc.string.String.as_str (alloc.sync.Arc.deref value) = Result.ok string →
       ∃ s, Leap.EndStatement.strToUTF8? string = some s) :
     ∃ row : TermRec, TermRecordWritten before after node row ∧ FieldOutput before.terms after.terms readTerm row := by
   cases fields with
@@ -365,7 +365,7 @@ theorem TermFieldWrites.decoded {before after : Encoder} {node : Node}
     have frame := encoder_section_declaration_frame mode source
     have terms : encoded.terms = before.terms := congrArg (·.terms) frame
     have same : countStart = args := by
-      change expr_ast.universe_args.UniverseArgs.as_slice levels = ok countStart at countSource
+      change expr_ast.universe_args.UniverseArgs.as_slice levels = Result.ok countStart at countSource
       exact Result.ok_injective (countSource.symm.trans arguments)
     subst countStart
     obtain ⟨bytes, appended, width, readArgs⟩ := wrote.decoded
@@ -467,8 +467,8 @@ private theorem TermFieldWrites.frame {before after : Encoder} {node : Node}
 
 /-- String bytes of terms in the actual emitter's source arena. -/
 def TermTextsDecode (e : Encoder) : Prop :=
-  ∀ source value string, termNode e source = ok (.Str value) →
-    alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string →
+  ∀ source value string, termNode e source = Result.ok (.Str value) →
+    alloc.string.String.as_str (alloc.sync.Arc.deref value) = Result.ok string →
     ∃ text, Leap.EndStatement.strToUTF8? string = some text
 
 private theorem TermTextsDecode.of_input {before after : Encoder}
@@ -478,9 +478,9 @@ private theorem TermTextsDecode.of_input {before after : Encoder}
   simpa only [termNode, same] using node
 
 private theorem term_text_at {before : Encoder} {source : U32} {node key : Node}
-    (actual : termNode before source = ok node) (keyed : TermKeyFields before node key)
+    (actual : termNode before source = Result.ok node) (keyed : TermKeyFields before node key)
     (utf8 : TermTextsDecode before) :
-    ∀ value string, key = .Str value → alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string →
+    ∀ value string, key = .Str value → alloc.string.String.as_str (alloc.sync.Arc.deref value) = Result.ok string →
       ∃ s, Leap.EndStatement.strToUTF8? string = some s := by
   intro value string isString textAt
   subst key
@@ -491,7 +491,7 @@ private theorem term_text_at {before : Encoder} {source : U32} {node key : Node}
 for one independently decoded term record. -/
 def TermSourceAt (input : parse.Input) (source : U32) (record : TermRec) : Prop :=
   ∃ (before written : Encoder) (node key : Node),
-    before.input = input ∧ termNode before source = ok node ∧
+    before.input = input ∧ termNode before source = Result.ok node ∧
     TermKeyFields before node key ∧ TermRecordWritten before written key record
 
 /-- An emitted suffix keeps its source handles and the corresponding term
@@ -547,7 +547,7 @@ theorem TermKeySteps.decoded {before after : Encoder} (writes : TermKeySteps bef
       have positive : 0 < first.length := by
         cases first with
         | nil =>
-          have impossible := firstRead []
+          have impossible := firstRead ([] : List _)
           simp only [reads, List.nil_append, show readTerm [] = none by rfl] at impossible
           cases impossible
         | cons => simp
@@ -687,8 +687,8 @@ encoder module's import closure, or was present at the start of the write. -/
 def SparseGrowth (before after : Encoder) : Prop :=
   after.module = before.module ∧
   ∀ entry ∈ after.imported.val, entry ∈ before.imported.val ∨
-    ∃ dependency, parse.views.Input.artifact_imports before.input before.module dependency = ok true ∧
-      moduleMapGet before.input.views.artifacts dependency = ok (some entry)
+    ∃ dependency, parse.views.Input.artifact_imports before.input before.module dependency = Result.ok true ∧
+      moduleMapGet before.input.views.artifacts dependency = Result.ok (some entry)
 
 private theorem SparseGrowth.of_eq {before after : Encoder} (sameMod : after.module = before.module)
     (same : after.imported = before.imported) :
@@ -769,7 +769,7 @@ theorem EncoderTextsDecode.of_growth {before after : Encoder}
 
 theorem name_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none) (utf8 : EncoderTextsDecode before)
-    (call : before.name source = ok (.Ok row, after)) : EncoderTableGrowth before after := by
+    (call : before.name source = Result.ok (.Ok row, after)) : EncoderTableGrowth before after := by
   obtain ⟨steps, _, _⟩ := name_write_steps call
   obtain ⟨input, terms, termRows, _, _, levels, address⟩ := steps.term_frame
   exact ⟨input, address.trans mode, steps.decoded utf8.1,
@@ -780,7 +780,7 @@ theorem name_table_growth {before after : Encoder} {source : U32} {row : Row}
 
 theorem level_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none) (utf8 : EncoderTextsDecode before)
-    (call : before.level source = ok (.Ok row, after)) : EncoderTableGrowth before after := by
+    (call : before.level source = Result.ok (.Ok row, after)) : EncoderTableGrowth before after := by
   obtain ⟨steps, _, _⟩ := level_write_steps call
   obtain ⟨input, terms, termRows, address⟩ := steps.term_frame
   exact ⟨input, address.trans mode, steps.name_growth utf8.1, steps.decoded,
@@ -789,14 +789,14 @@ theorem level_table_growth {before after : Encoder} {source : U32} {row : Row}
 
 theorem term_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none) (utf8 : EncoderTextsDecode before)
-    (call : before.term source = ok (.Ok row, after)) : EncoderTableGrowth before after := by
+    (call : before.term source = Result.ok (.Ok row, after)) : EncoderTableGrowth before after := by
   obtain ⟨steps, _, _⟩ := term_write_steps call
   obtain ⟨names, levels, input, address⟩ := steps.name_level_growth mode utf8.1
   exact ⟨input, address, names, levels, steps.decoded mode utf8.2, steps.sparse_growth mode⟩
 
 theorem declaration_table_growth {before after : Encoder} {source : U32} {row : Row}
     (mode : before.addresses = none)
-    (call : before.declaration source = ok (.Ok row, after)) : EncoderTableGrowth before after := by
+    (call : before.declaration source = Result.ok (.Ok row, after)) : EncoderTableGrowth before after := by
   have frame := encoder_section_declaration_frame mode call
   exact ⟨congrArg (·.input) frame, (congrArg (·.addresses) frame).trans mode,
     NameGrowth.of_eq (congrArg (·.rows.names.val) frame) (congrArg (·.names) frame),

@@ -2960,7 +2960,7 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
           .inr (by rw [fjb2]; exact hSubOk rfl)⟩
     obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, hokC, hlwC, hinstC, hpNC, hpMC, hpLC,
       hwNC, hwKC, hagC, hccC, hjC, hpC, hpbC, hjbC⟩ := hCState
-    -- `transaction_result c res = ok (.Err e, inp')` sets `transaction_failed := true`:
+    -- `transaction_result c res = Result.ok (.Err e, inp')` sets `transaction_failed := true`:
     unfold parse.transaction.Input.transaction_result at h
     obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
     have hResErr : res = .Err e := by
@@ -4571,7 +4571,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                       | Ok _ =>
                         let cnt' := self4.count.wrapping_add 1#usize
                         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        -- Unfold `submit inpMid sb = ok (.Ok (), self4)` with idle `pending`/`pending_batch` and non-empty `vJobs`!
+                        -- Unfold `submit inpMid sb = Result.ok (.Ok (), self4)` with idle `pending`/`pending_batch` and non-empty `vJobs`!
                         have hsub' : parse.Input.submit inpMid sb = Result.ok (.Ok (), self4) := by
                           dsimp only [inpMid]; rw [← hds] at hsub; exact hsub
                         unfold parse.Input.submit at hsub'
@@ -5147,7 +5147,7 @@ theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
       obtain ⟨rScr, -, h⟩ := bind_eq_ok h
       obtain ⟨⟨res, c⟩, hand, h⟩ := bind_eq_ok h
       obtain ⟨bOk, hbOk, h⟩ := bind_eq_ok h
-      -- Extract `res = .Ok ()` and `declare_inner inp decl = ok (.Ok (), self1)`:
+      -- Extract `res = .Ok ()` and `declare_inner inp decl = Result.ok (.Ok (), self1)`:
       have hResOk : ∃ self1, res = .Ok () ∧ c = (decide (¬ bEx = true), names, self1, decl) ∧
           declaration.Input.declare_inner inp decl = Result.ok (.Ok (), self1) := by
         have htxResOk : ∀ s, parse.transaction.Input.transaction_result s res = Result.ok (.Ok (), inp') →
@@ -5226,7 +5226,7 @@ theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
         have hbeF : be = false := by unfold core.result.Result.is_err at hbe; exact (Result.ok_injective hbe).symm
         rw [hbeF] at htr; simp only [Bool.false_eq_true, ↓reduceIte] at htr
         exact (Prod.mk.inj (Result.ok_injective htr)).2.symm
-      -- Unfold `declare_inner inp decl = ok (.Ok (), self1)`:
+      -- Unfold `declare_inner inp decl = Result.ok (.Ok (), self1)`:
       unfold declaration.Input.declare_inner at hdi
       obtain ⟨rid, hrid, hdi⟩ := bind_eq_ok hdi
       cases rid with
@@ -5391,7 +5391,7 @@ theorem m4_declare_safe_in_view_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrO
 /-- **Coupled In-View `parse.transaction.Input.checkpoint`:**
 works BOTH inside and outside an active module view! On an idle input, pushes `[inp.env]` onto
 `EnvJournaled` and `[inp.views]` onto `ViewsJournaled`, records `cp.views.{current, closures,
-repeated, base}`, `cp.names.val = arenaLen inp.env.names`, `term.Terms.checkpoint inp'.t = ok cp.terms`,
+repeated, base}`, `cp.names.val = arenaLen inp.env.names`, `term.Terms.checkpoint inp'.t = Result.ok cp.terms`,
 and preserves `M4InputCoupled` and `WorldAgreesC`! -/
 theorem m4_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
@@ -7747,12 +7747,12 @@ theorem commit_hashed_artifact_nonempty_coupled
 /-- **End-to-End Non-Empty In-View Chain (`begin_module_artifact → declare → flush → commit_hashed_artifact`):**
 composes all four real Rust entry points in sequence inside a live module view (`inp1.views.current.isSome = true`)
 with a non-empty queued declaration (`inp2.jobs.val`) flushed via `m4_flush_nonempty_coupled`:
-1. `begin_module_artifact inp0 module = ok (.Ok cp, inp1)` opens nested checkpoints and enters the view,
-2. `declaration.Input.declare inp1 decl = ok (.Ok (), inp2)` installs and registers a safe declaration
+1. `begin_module_artifact inp0 module = Result.ok (.Ok cp, inp1)` opens nested checkpoints and enters the view,
+2. `declaration.Input.declare inp1 decl = Result.ok (.Ok (), inp2)` installs and registers a safe declaration
    in the active view,
-3. `parse.Input.flush inp2 = ok (.Ok (), inp3)` checks the non-empty batch in-view and advances
+3. `parse.Input.flush inp2 = Result.ok (.Ok (), inp3)` checks the non-empty batch in-view and advances
    `T → T₁ := ⟨T₁_base, T.isRoot⟩` with `EnvWF T₁.base.E`,
-4. `commit_hashed_artifact inst inp3 cp module prov hasher = ok (.Ok sec, inp4)` closes the view,
+4. `commit_hashed_artifact inst inp3 cp module prov hasher = Result.ok (.Ok sec, inp4)` closes the view,
    encodes the module section, registers `installed` in `inp4.views.artifacts` at `module.index`,
    pops both `EnvJournaled` and `ViewsJournaled` frames, and delivers `M4InputCoupled inp4 T₁` and
    `WorldAgreesC` on `inp4`! -/

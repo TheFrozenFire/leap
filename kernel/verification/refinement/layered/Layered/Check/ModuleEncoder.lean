@@ -20,8 +20,8 @@ private noncomputable abbrev encoderGet {α : Type}
 /-- A previously assigned declaration operand keeps its reference without advancing the encoder. -/
 theorem encoder_declaration_hit {e e' : parse.artifact.arena.Encoder} {key : U32}
     {ref old : parse.artifact.wire.Row}
-    (seen : encoderGet e.declarations key = ok (some old))
-    (h : e.declaration key = ok (.Ok ref, e')) :
+    (seen : encoderGet e.declarations key = Result.ok (some old))
+    (h : e.declaration key = Result.ok (.Ok ref, e')) :
     ref = old ∧ e' = e := by
   unfold parse.artifact.arena.Encoder.declaration at h
   unfold encoderGet at seen
@@ -32,14 +32,14 @@ theorem encoder_declaration_hit {e e' : parse.artifact.arena.Encoder} {key : U32
 /-- A new section reference uses the exact declaration row of a dependency. A new sparse slot
 appends that dependency, and an existing sparse slot retains the installed list. -/
 theorem encoder_section_declaration_miss {e e' : parse.artifact.arena.Encoder} {key : U32}
-    {ref : parse.artifact.wire.Row} (miss : encoderGet e.declarations key = ok none)
+    {ref : parse.artifact.wire.Row} (miss : encoderGet e.declarations key = Result.ok none)
     (sectionMode : e.addresses = none)
-    (h : e.declaration key = ok (.Ok ref, e')) :
+    (h : e.declaration key = Result.ok (.Ok ref, e')) :
     ∃ dep installed, parse.artifact.imported_declaration e.input e.module key =
-      ok (some (dep, ref.index, installed)) ∧
-      (encoderGet e.import_slots dep = ok (some ref.slot) ∧ e'.imported = e.imported ∨
-        encoderGet e.import_slots dep = ok none ∧
-        parse.artifact.wire.index32 e.imported.len = ok (.Ok ref.slot) ∧
+      Result.ok (some (dep, ref.index, installed)) ∧
+      (encoderGet e.import_slots dep = Result.ok (some ref.slot) ∧ e'.imported = e.imported ∨
+        encoderGet e.import_slots dep = Result.ok none ∧
+        parse.artifact.wire.index32 e.imported.len = Result.ok (.Ok ref.slot) ∧
         e'.imported.val = e.imported.val ++ [installed]) ∧
       e' = { e with declarations := e'.declarations, imported := e'.imported, import_slots := e'.import_slots } := by
   unfold parse.artifact.arena.Encoder.declaration at h
@@ -79,7 +79,7 @@ theorem encoder_section_declaration_miss {e e' : parse.artifact.arena.Encoder} {
 /-- Section declaration operands leave the three syntax tables and source input unchanged. -/
 theorem encoder_section_declaration_frame {e e' : parse.artifact.arena.Encoder} {key : U32}
     {ref : parse.artifact.wire.Row} (sectionMode : e.addresses = none)
-    (call : e.declaration key = ok (.Ok ref, e')) :
+    (call : e.declaration key = Result.ok (.Ok ref, e')) :
     e' = { e with
       declarations := e'.declarations, imported := e'.imported, import_slots := e'.import_slots } := by
   have observed := call
@@ -97,11 +97,11 @@ theorem encoder_section_declaration_frame {e e' : parse.artifact.arena.Encoder} 
 dependency selected by that operand in the encoder module's import closure. -/
 theorem encoder_section_sparse_entries {e e' : parse.artifact.arena.Encoder} {key : U32}
     {ref : parse.artifact.wire.Row} (sectionMode : e.addresses = none)
-    (call : e.declaration key = ok (.Ok ref, e')) :
+    (call : e.declaration key = Result.ok (.Ok ref, e')) :
     e'.module = e.module ∧
     ∀ entry ∈ e'.imported.val, entry ∈ e.imported.val ∨
-      ∃ dependency, parse.views.Input.artifact_imports e.input e.module dependency = ok true ∧
-        moduleMapGet e.input.views.artifacts dependency = ok (some entry) := by
+      ∃ dependency, parse.views.Input.artifact_imports e.input e.module dependency = Result.ok true ∧
+        moduleMapGet e.input.views.artifacts dependency = Result.ok (some entry) := by
   have frame := encoder_section_declaration_frame sectionMode call
   refine ⟨congrArg (·.module) frame, ?_⟩
   have observed := call

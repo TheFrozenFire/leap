@@ -14,7 +14,7 @@ abbrev WorkerVerdict := core.result.Result Unit (error_ast.Error error.Diagnosti
 /-- The inequality test of two terms checkpoints decides their equality. -/
 theorem terms_checkpoint_ne {a b : term.TermsCheckpoint} {r : Bool}
     (h : core.cmp.PartialEq.ne.trait_default
-      term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint a b = ok r) :
+      term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint a b = Result.ok r) :
     (r = true ↔ a ≠ b) := by
   obtain ⟨⟨p, e, l, w, n, s⟩, v⟩ := a
   obtain ⟨⟨p', e', l', w', n', s'⟩, v'⟩ := b
@@ -27,11 +27,11 @@ theorem terms_checkpoint_ne {a b : term.TermsCheckpoint} {r : Bool}
 
 /-- Signature validation returns its verdict with the terms selected by the checkpoint test. -/
 theorem validate_signature_calls {t ev ctx decl r out}
-    (run : parse.validate_signature t ev ctx decl = ok (r, out)) :
+    (run : parse.validate_signature t ev ctx decl = Result.ok (r, out)) :
     ∃ base checked mark,
-      term.Terms.checkpoint t = ok base ∧ builtins.validate t ev ctx decl = ok (r, checked) ∧
-      term.Terms.checkpoint checked = ok mark ∧
-      ((mark = base ∧ out = checked) ∨ (mark ≠ base ∧ term.Terms.rewind checked base = ok out)) := by
+      term.Terms.checkpoint t = Result.ok base ∧ builtins.validate t ev ctx decl = Result.ok (r, checked) ∧
+      term.Terms.checkpoint checked = Result.ok mark ∧
+      ((mark = base ∧ out = checked) ∨ (mark ≠ base ∧ term.Terms.rewind checked base = Result.ok out)) := by
   unfold parse.validate_signature at run
   obtain ⟨base, hb, run⟩ := bind_eq_ok run
   obtain ⟨⟨verdict, checked⟩, hv, run⟩ := bind_eq_ok run
@@ -49,10 +49,10 @@ theorem validate_signature_calls {t ev ctx decl r out}
 
 /-- A job selects the store of its context and checks its declaration. -/
 theorem worker_job_calls {t ev store job out}
-    (run : parse.check_job t ev store job = ok out) :
-    ∃ selected, nbe.Store.for_context store job.context = ok selected ∧
+    (run : parse.check_job t ev store job = Result.ok out) :
+    ∃ selected, nbe.Store.for_context store job.context = Result.ok selected ∧
       check.check_declaration t ev job.context selected job.decl job.value job.theorem
-        job.limits = ok out := by
+        job.limits = Result.ok out := by
   unfold parse.check_job at run
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at run
   obtain ⟨selected, hs, run⟩ := bind_eq_ok run
@@ -63,13 +63,13 @@ def WorkerAttempt (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl
     (value : Option U32) (thm : Bool) (lim : limits.Limits) (t : term.Terms) (s : nbe.Store)
     (nextTerms : term.Terms) (saved : nbe.Store) (r : WorkerVerdict) (wanted : Option U32) : Prop :=
   ∃ frozen ps en demand depth limited budget inner checked,
-    term.Terms.frozen t = ok frozen ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok ps ∧
-    nbe.Engine.new t (some frozen) ev ctx s ps d.unsafe_ d.partial = ok en ∧
-    nbe.Engine.native_on_demand en = ok demand ∧ limits.Limits.impl.max_rec_depth lim = ok depth ∧
-    nbe.Engine.limit_recursion demand depth = ok limited ∧ limits.Budget.from lim = ok budget ∧
-    check.check_typed {limited with budget} d value thm = ok (inner, checked) ∧
-    limits.Budget.finish checked.budget inner = ok r ∧ nbe.Engine.impl.wanted checked = ok wanted ∧
-    nbe.Engine.into_parts checked = ok (nextTerms, saved)
+    term.Terms.frozen t = Result.ok frozen ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok ps ∧
+    nbe.Engine.new t (some frozen) ev ctx s ps d.unsafe_ d.partial = Result.ok en ∧
+    nbe.Engine.native_on_demand en = Result.ok demand ∧ limits.Limits.impl.max_rec_depth lim = Result.ok depth ∧
+    nbe.Engine.limit_recursion demand depth = Result.ok limited ∧ limits.Budget.from lim = Result.ok budget ∧
+    check.check_typed {limited with budget} d value thm = Result.ok (inner, checked) ∧
+    limits.Budget.finish checked.budget inner = Result.ok r ∧ nbe.Engine.impl.wanted checked = Result.ok wanted ∧
+    nbe.Engine.into_parts checked = Result.ok (nextTerms, saved)
 
 /-- Each retry starts with the terms and the verdict map returned by its authorization. -/
 inductive WorkerAttempts (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
@@ -80,13 +80,13 @@ inductive WorkerAttempts (ev : env.Environment) (ctx : synthetic.Context) (d : e
       WorkerAttempts ev ctx d value thm lim t s (nextTerms, saved, r)
   | retry {t s nextTerms saved r op vs back b resumed updated out} :
       WorkerAttempt ev ctx d value thm lim t s nextTerms saved r (some op) →
-      nbe.Store.verdicts saved = ok (vs, back) →
-      native.authorized nextTerms ev ctx vs op = ok (b, resumed, updated) →
+      nbe.Store.verdicts saved = Result.ok (vs, back) →
+      native.authorized nextTerms ev ctx vs op = Result.ok (b, resumed, updated) →
       WorkerAttempts ev ctx d value thm lim resumed (back updated) out →
       WorkerAttempts ev ctx d value thm lim t s out
 
 theorem worker_attempts_of_loop (ev ctx d value thm lim) :
-    ∀ t s out, check.check_declaration_loop t ev ctx s d value thm lim = ok out →
+    ∀ t s out, check.check_declaration_loop t ev ctx s d value thm lim = Result.ok out →
       WorkerAttempts ev ctx d value thm lim t s out := by
   partial_induct check.check_declaration_loop
   intro loop ih t s out run
@@ -113,13 +113,13 @@ theorem worker_attempts_of_loop (ev ctx d value thm lim) :
 
 /-- The outer call attaches a diagnostic after the last pass on a refusal. -/
 theorem worker_declaration_calls {t ev ctx s d value thm lim nextTerms saved r}
-    (run : check.check_declaration t ev ctx s d value thm lim = ok (nextTerms, saved, r)) :
-    synthetic.Context.impl.live ctx = ok false ∧
+    (run : check.check_declaration t ev ctx s d value thm lim = Result.ok (nextTerms, saved, r)) :
+    synthetic.Context.impl.live ctx = Result.ok false ∧
     ∃ last, WorkerAttempts ev ctx d value thm lim t s (nextTerms, saved, last) ∧
       (match last with
         | .Ok () => r = .Ok ()
-        | .Err e => ∃ diag attached, check.declaration_error e nextTerms d value = ok diag ∧
-            error.ErrorDiagnostic.attach diag nextTerms ev = ok attached ∧ r = .Err attached) := by
+        | .Err e => ∃ diag attached, check.declaration_error e nextTerms d value = Result.ok diag ∧
+            error.ErrorDiagnostic.attach diag nextTerms ev = Result.ok attached ∧ r = .Err attached) := by
   unfold check.check_declaration at run
   obtain ⟨live, test, run⟩ := bind_eq_ok run
   obtain ⟨_, guard, run⟩ := bind_eq_ok run

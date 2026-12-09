@@ -27,17 +27,17 @@ private theorem err_ne_ok {α β : Type} {e : β} {x : α} : (core.result.Result
 
 private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} (hU : d.unsafe_ = true)
-    (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
       (e : env.Environment) (c : Usize),
       inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = ok (ctx, self3) ∧
-      parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
+      parse.views.Input.context self2 = Result.ok (ctx, self3) ∧
+      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
+      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = Result.ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = Result.ok (.Ok (), e) := by
   unfold parse.Input.install at h
   simp only [hU, lift, alloc.sync.Arc.deref, bind_ok, ↓reduceIte] at h
   unwind h using [check_uninterpreted_expr_install_core, fingerprint_of_install_core]
@@ -66,17 +66,17 @@ private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value
 
 private theorem install_partial_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} (hU : d.unsafe_ = false) (hP : d.«partial» = true)
-    (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
       (e : env.Environment) (c : Usize),
       inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = ok (ctx, self3) ∧
-      parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
+      parse.views.Input.context self2 = Result.ok (ctx, self3) ∧
+      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
+      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = Result.ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = Result.ok (.Ok (), e) := by
   unfold parse.Input.install at h
   simp only [hU, hP, lift, alloc.sync.Arc.deref, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
   unwind h using [check_uninterpreted_expr_install_core, fingerprint_of_install_core]
@@ -108,24 +108,24 @@ in the input's store, the row is the declaration with its kind and an identity, 
 into the input's environment after passes that keep the input's core fields. -/
 theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (hu : d.unsafe_ = true ∨ d.«partial» = true)
-    (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms)
       (e : env.Environment) (c : Usize),
       inp' = { self3 with t := t1, env := e, count := c } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = ok (ctx, self3) ∧
-      parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = ok (.Ok ())) ∧
+      parse.views.Input.context self2 = Result.ok (ctx, self3) ∧
+      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
+      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate self3.t self3.env ctx d' = ok (.Ok (), t1) ∧
-      env.Environment.insert self3.env d' = ok (.Ok (), e) := by
+      builtins.validate self3.t self3.env ctx d' = Result.ok (.Ok (), t1) ∧
+      env.Environment.insert self3.env d' = Result.ok (.Ok (), e) := by
   by_cases hU : d.unsafe_ = true
   · exact install_unsafe_eq hU h
   · exact install_partial_eq (by simpa using hU) (by simpa [hU] using hu) h
 
 /-- `validate` accepts a row with a reserved name only when it is safe. -/
 theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
-    (hw : InMemoryArenaWF ev.names) (hv : builtins.validate t ev ctx d = ok (.Ok (), t')) :
+    (hw : InMemoryArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
   intro text hc ht
@@ -144,13 +144,13 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
     (hu : d.unsafe_ = true ∨ d.«partial» = true) (hnamed : d.name.val < arenaLen inp.env.names)
     (hk : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
-    (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     rows d.name = none ∧ ∃ (inp1 inp2 : parse.Input) (ctx' : synthetic.Context) (d' : env.Decl),
-      InputInstallCoreEq inp1 inp ∧ parse.views.Input.context inp1 = ok (ctx', inp2) ∧
+      InputInstallCoreEq inp1 inp ∧ parse.views.Input.context inp1 = Result.ok (ctx', inp2) ∧
       inp' = { inp2 with t := inp'.t, env := inp'.env, count := inp'.count } ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
-      builtins.validate inp.t inp.env ctx' d' = ok (.Ok (), inp'.t) ∧
+      builtins.validate inp.t inp.env ctx' d' = Result.ok (.Ok (), inp'.t) ∧
       EnvOK inp.t inp'.env ctx (Function.update rows d.name (some d')) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
@@ -183,7 +183,7 @@ row, keeping the name tables. -/
 theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names : alloc.vec.Vec U32)
     (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
-      parse.Input.mutual_definitions_loop0_loop0 iter self names scope = ok out →
+      parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok out →
       ∀ rows, EnvOK t self.env ctx rows → (∀ p ∈ iter.val, RowOK t self.env p.1) →
       ∀ inp', out = .inl inp' →
         inp' = { self with env := inp'.env, count := inp'.count } ∧
@@ -226,7 +226,7 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
 
 theorem mutual_insert_loop_err (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
-      parse.Input.mutual_definitions_loop0_loop0 iter self names scope = ok out → ∀ x, out ≠ .inr (.Ok (), x) := by
+      parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok out → ∀ x, out ≠ .inr (.Ok (), x) := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter self out h x hx
   subst hx
@@ -267,7 +267,7 @@ theorem SPCapture.of_sp {a b : parse.Input} (h : SPOnly a b) : SPCapture a b := 
   exact ⟨sp, b.context, b.context_source, b.context_reset, b.generations, rfl⟩
 
 theorem SPCapture.of_capture {a b : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context b = ok (ctx, a)) : SPCapture a b := by
+    (h : parse.views.Input.context b = Result.ok (ctx, a)) : SPCapture a b := by
   obtain ⟨shape, -⟩ := input_context_progress h
   exact ⟨b.string_package, a.context, a.context_source, a.context_reset, a.generations, shape⟩
 
@@ -319,14 +319,14 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
     (decls : alloc.vec.Vec (env.Decl × U32)) (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen env0.names) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,
-      parse.Input.mutual_definitions_loop0 self decls names scope iter = ok res →
+      parse.Input.mutual_definitions_loop0 self decls names scope iter = Result.ok res →
       self.t = t0 → self.env = env0 → (∀ p ∈ sliceRest iter, p ∈ decls.val) →
       (∀ p ∈ decls.val, p ∈ sliceRest iter ∨ RowOK t0 env0 p.1) →
       ∀ inp', (res = .inr inp' ∨ res = .inl (.Ok (), inp')) →
       ∃ (selfE : parse.Input) (iter2 : alloc.vec.into_iter.IntoIter (env.Decl × U32)),
         SPCapture selfE self ∧ (∀ p ∈ decls.val, RowOK t0 env0 p.1) ∧
-        alloc.vec.IntoIteratorVec.into_iter decls = ok iter2 ∧
-        parse.Input.mutual_definitions_loop0_loop0 iter2 selfE names scope = ok (.inl inp') := by
+        alloc.vec.IntoIteratorVec.into_iter decls = Result.ok iter2 ∧
+        parse.Input.mutual_definitions_loop0_loop0 iter2 selfE names scope = Result.ok (.inl inp') := by
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h ht he hsub hinv inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
@@ -366,10 +366,10 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
     obtain ⟨⟨hints, hkd⟩, hnm⟩ := hdecl _ hpd
     have key : ∀ x, s = .inr (.inl x) → ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (t' : term.Terms),
         x = ({ self3 with t := t' }, decls, names, scope, iter1) ∧ SPOnly self2 self ∧
-        parse.Input.check_closed self d.name d.ty = ok (.Ok ()) ∧
-        parse.Input.check_closed self d.name value = ok (.Ok ()) ∧
-        parse.views.Input.context self2 = ok (ctx, self3) ∧
-        builtins.validate self3.t self3.env ctx d = ok (.Ok (), t') := by
+        parse.Input.check_closed self d.name d.ty = Result.ok (.Ok ()) ∧
+        parse.Input.check_closed self d.name value = Result.ok (.Ok ()) ∧
+        parse.views.Input.context self2 = Result.ok (ctx, self3) ∧
+        builtins.validate self3.t self3.env ctx d = Result.ok (.Ok (), t') := by
       intro x hx
       subst hx
       simp only [lift, alloc.sync.Arc.deref, bind_ok] at hs
@@ -438,7 +438,7 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen inp.env.names)
-    (h : parse.Input.mutual_definitions inp decls = ok (.Ok (), inp')) :
+    (h : parse.Input.mutual_definitions inp decls = Result.ok (.Ok (), inp')) :
     ∃ selfE : parse.Input, SPCapture selfE inp ∧
       inp' = { selfE with env := inp'.env, count := inp'.count } ∧
       EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
@@ -447,8 +447,8 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
   have fin : ∀ (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
       (iter : core.slice.iter.Iter (env.Decl × U32)) res,
-      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global decls = ok iter →
-      parse.Input.mutual_definitions_loop0 inp decls names scope iter = ok res →
+      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global decls = Result.ok iter →
+      parse.Input.mutual_definitions_loop0 inp decls names scope iter = Result.ok res →
       (res = .inr inp' ∨ res = .inl (.Ok (), inp')) →
       ∃ selfE : parse.Input, SPCapture selfE inp ∧
         inp' = { selfE with env := inp'.env, count := inp'.count } ∧
@@ -495,7 +495,7 @@ def FromDef (ev : env.Environment) (u p : Bool) (m : declaration.MutualDefinitio
 theorem mutual_block_loop_err :
     ∀ (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) (s : parse.Input) (sf : declaration.Safety)
       (u p : Bool) (ds : alloc.vec.Vec (env.Decl × U32)) res,
-      declaration.Input.mutual_definition_block_loop iter s sf u p ds = ok res → ∀ r, res = .inr r → r ≠ .Ok () := by
+      declaration.Input.mutual_definition_block_loop iter s sf u p ds = Result.ok res → ∀ r, res = .inr r → r ≠ .Ok () := by
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter s sf u p ds res h r hr
   subst hr
@@ -508,11 +508,11 @@ theorem mutual_block_loop_err :
 theorem mutual_block_loop_ok :
     ∀ (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) (s : parse.Input) (sf : declaration.Safety)
       (u p : Bool) (ds : alloc.vec.Vec (env.Decl × U32)) res,
-      declaration.Input.mutual_definition_block_loop iter s sf u p ds = ok res →
+      declaration.Input.mutual_definition_block_loop iter s sf u p ds = Result.ok res →
       ∀ inp', res = .inl (.Ok (), inp') →
       ∃ (ds' : alloc.vec.Vec (env.Decl × U32)) (new : List (env.Decl × U32)), ds'.val = ds.val ++ new ∧
         List.Forall₂ (FromDef s.env u p) iter.val new ∧
-        parse.Input.mutual_definitions s ds' = ok (.Ok (), inp') := by
+        parse.Input.mutual_definitions s ds' = Result.ok (.Ok (), inp') := by
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter s sf u p ds res h inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
@@ -559,7 +559,7 @@ name tables stay. -/
 theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
     {sf : declaration.Safety} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
-    (h : declaration.Input.mutual_definition_block inp defs sf = ok (.Ok (), inp')) :
+    (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
     ∃ (u p : Bool) (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
       ((sf = .Unsafe ∧ u = true ∧ p = false) ∨ (sf = .Partial ∧ u = false ∧ p = true)) ∧
       List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
@@ -569,9 +569,9 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows) n = some d := by
   have fin : ∀ (u p : Bool) (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) res,
-      alloc.vec.IntoIteratorVec.into_iter defs = ok iter →
+      alloc.vec.IntoIteratorVec.into_iter defs = Result.ok iter →
       declaration.Input.mutual_definition_block_loop iter inp sf u p
-        (alloc.vec.Vec.with_capacity (env.Decl × U32) (alloc.vec.Vec.len defs)) = ok res →
+        (alloc.vec.Vec.with_capacity (env.Decl × U32) (alloc.vec.Vec.len defs)) = Result.ok res →
       res = .inl (.Ok (), inp') →
       ∃ (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
         List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
@@ -616,7 +616,7 @@ store, the views, the dependency tables and the ingest tables among them, stays.
 theorem mutual_definition_block_frame {inp inp' : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
     {sf : declaration.Safety} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
-    (h : declaration.Input.mutual_definition_block inp defs sf = ok (.Ok (), inp')) :
+    (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
     inp' = { inp with
       env := inp'.env
       count := inp'.count

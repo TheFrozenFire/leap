@@ -85,7 +85,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn (hF : NativeAuthorizedFrame)
 theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame) {A : Bool}
     {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
     {t' : term.Terms} {r : RawTerm} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (hr : RawOfNode (termCell en.t.scope) n r) (h : term.Terms.node en.t n = ok (i, t')) :
+    (hr : RawOfNode (termCell en.t.scope) n r) (h : term.Terms.node en.t n = Result.ok (i, t')) :
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧

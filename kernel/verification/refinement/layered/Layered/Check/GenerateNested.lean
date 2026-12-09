@@ -49,7 +49,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
     (hi0 : inds.val[0]? = some i0) :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp inp' : parse.Input),
-      inductive.declare_inductives_loop inds iter inp recursive result names = ok (.Ok (), inp') →
+      inductive.declare_inductives_loop inds iter inp recursive result names = Result.ok (.Ok (), inp') →
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
@@ -126,7 +126,7 @@ environment changes. -/
 theorem declare_inductives_ok {ctx : synthetic.Context} {t : term.Terms} {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {rows : U32 → Option env.Decl} {i0 : inductive.Ind}
-    (h : inductive.declare_inductives inp inds recursive result index_levels = ok (.Ok (), inp'))
+    (h : inductive.declare_inductives inp inds recursive result index_levels = Result.ok (.Ok (), inp'))
     (hE : EnvOK t inp.env ctx rows) (hres : result.val < arenaLen t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
@@ -171,7 +171,7 @@ change. -/
 def OriginalCtorsFrame : Prop :=
   ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (inds : Slice inductive.Ind)
     (ctors : Slice inductive.Ctor) (result : U32),
-    inductive.Nested.check_original_ctors nst inp inds ctors result = ok (.Ok (), inp') →
+    inductive.Nested.check_original_ctors nst inp inds ctors result = Result.ok (.Ok (), inp') →
     inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t
 
 /-- `Nested::check_occurrences` (`inductive.rs:2592-2640`) checks the nested occurrences on a checker
@@ -179,7 +179,7 @@ continuing from the nested pass's locals: only the terms, which grow and keep th
 checking store change. -/
 def OccurrencesFrame : Prop :=
   ∀ (nst : inductive.Nested) (inp inp' : parse.Input),
-    inductive.Nested.check_occurrences nst inp = ok (.Ok (), inp') →
+    inductive.Nested.check_occurrences nst inp = Result.ok (.Ok (), inp') →
     inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t
 
 /-- `inductive::check_all_restored` (`inductive.rs:2845-2860`) checks the restored recursors' types and
@@ -187,7 +187,7 @@ rule right-hand sides on fresh checkers: only the terms, which grow and keep the
 checking store change. -/
 def RestoredFrame : Prop :=
   ∀ (inp inp' : parse.Input) (restored : Slice env.Decl),
-    inductive.check_all_restored inp restored = ok (.Ok (), inp') →
+    inductive.check_all_restored inp restored = Result.ok (.Ok (), inp') →
     inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t
 
 /-- The tail of `inductive::generate_nested` on a nested block (`inductive.rs:2885-2917`): on the input
@@ -206,16 +206,16 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     (hfs : ∀ i ∈ inds.val, DeclFacts input4.t input4.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input4.t input4.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hdi : inductive.declare_inductives { input4 with checks := s1 } inds recursive result
-      (alloc.vec.Vec.deref ils) = ok (.Ok (), input5))
-    (hoc : inductive.Nested.check_original_ctors nst input5 inds ctors result = ok (.Ok (), input6))
-    (hocc : inductive.Nested.check_occurrences nst input6 = ok (.Ok (), input7))
-    (hdc : inductive.declare_constructors input7 ctors i0.params = ok (.Ok (), input8))
-    (hdctx : parse.views.Input.context input8 = ok (depCtx, inputD))
-    (hwr : inductive.without_rules (alloc.vec.Vec.deref restored) = ok v)
-    (hdcl : inductive.declare inputD (alloc.vec.Vec.deref v) = ok (.Ok (), input9))
-    (hcar : inductive.check_all_restored input9 (alloc.vec.Vec.deref restored) = ok (.Ok (), input10))
-    (hcr : inductive.check_computation_rules input10 (alloc.vec.Vec.deref restored) = ok (.Ok (), input11))
-    (hir : inductive.install_rules input11 (alloc.vec.Vec.deref restored) = ok input12)
+      (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), input5))
+    (hoc : inductive.Nested.check_original_ctors nst input5 inds ctors result = Result.ok (.Ok (), input6))
+    (hocc : inductive.Nested.check_occurrences nst input6 = Result.ok (.Ok (), input7))
+    (hdc : inductive.declare_constructors input7 ctors i0.params = Result.ok (.Ok (), input8))
+    (hdctx : parse.views.Input.context input8 = Result.ok (depCtx, inputD))
+    (hwr : inductive.without_rules (alloc.vec.Vec.deref restored) = Result.ok v)
+    (hdcl : inductive.declare inputD (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input9))
+    (hcar : inductive.check_all_restored input9 (alloc.vec.Vec.deref restored) = Result.ok (.Ok (), input10))
+    (hcr : inductive.check_computation_rules input10 (alloc.vec.Vec.deref restored) = Result.ok (.Ok (), input11))
+    (hir : inductive.install_rules input11 (alloc.vec.Vec.deref restored) = Result.ok input12)
     (hrows : ∀ d ∈ restored.val, RowOK input4.t input4.env d) :
     ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) result) (inds.val.zip ils.val) ds ∧
       TermsGrow input4.t input12.t ∧ input12.env.names = input4.env.names ∧
@@ -313,7 +313,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
 
 private theorem map_err_eq {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
     {r : core.result.Result T E} {op : O} {r' : core.result.Result T F}
-    (h : core.result.Result.map_err inst r op = ok r') (v : T) (hv : r' = .Ok v) : r = .Ok v := by
+    (h : core.result.Result.map_err inst r op = Result.ok r') (v : T) (hv : r' = .Ok v) : r = .Ok v := by
   unfold core.result.Result.map_err at h
   cases r with
   | Ok w => rw [hv] at h; cases Result.ok_injective h; rfl
@@ -328,13 +328,13 @@ theorem generate_auxiliary_split {inp out : parse.Input} {nst : inductive.Nested
     {ctors : Slice inductive.Ctor} {auxrecnames : Slice U32} {recmap : Slice (U32 × U32)}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32} {restored : alloc.vec.Vec env.Decl}
     (h : inductive.generate_auxiliary inp nst inds ctors auxrecnames recmap =
-      ok (.Ok (recursive, reflexive, res, ils, restored), out)) :
+      Result.ok (.Ok (recursive, reflexive, res, ils, restored), out)) :
     ∃ (inpA inpB : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32),
       inductive.generate_inner inp (alloc.vec.Vec.deref nst.inds) (alloc.vec.Vec.deref nst.ctors) auxrecnames
-        = ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
-      inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB) ∧
+        = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
+      inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB) ∧
       ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
-      inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok restored, out) := by
+      inductive.Nested.restore_recursors nst inpB generated recmap = Result.ok (.Ok restored, out) := by
   unfold inductive.generate_auxiliary at h
   obtain ⟨⟨ra, inpA⟩, hgen, g1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at g1
@@ -389,7 +389,7 @@ private theorem with_saved_decls_ok_full {T T1 : Type}
     {inst : core.ops.function.FnOnce T1 parse.Input
       (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
     {inp inp' : parse.Input} {f : T1} {x : T}
-    (h : parse.Input.with_saved_decls inst inp f = ok (.Ok x, inp')) :
+    (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp')) :
     ∃ inp0 inp1, inp0.env.decls = inp.env.decls ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
       inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
       inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧
@@ -398,7 +398,7 @@ private theorem with_saved_decls_ok_full {T T1 : Type}
       inp0.views = inp.views ∧ inp0.context = inp.context ∧ inp0.context_reset = inp.context_reset ∧
       inp0.context_source = inp.context_source ∧ inp0.generations = inp.generations ∧
       inp0.base_verdicts = inp.base_verdicts ∧
-      inst.call_once f inp0 = ok (.Ok x, inp1) ∧
+      inst.call_once f inp0 = Result.ok (.Ok x, inp1) ∧
       inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.package_verdicts = inp1.package_verdicts := by
@@ -444,17 +444,17 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
     {nst nst1 : inductive.Nested}
     (h : inductive.generate_nested input inds ctors recnames .Generated =
-      ok (.Ok (decls, recursive, reflexive, nested, res, ils), out))
-    (hnew : inductive.Nested.new input inds ctors = ok (.Ok nst, inp1))
-    (hrc : inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2)) (hmap : nst1.mapping.val ≠ []) :
+      Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out))
+    (hnew : inductive.Nested.new input inds ctors = Result.ok (.Ok nst, inp1))
+    (hrc : inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2)) (hmap : nst1.mapping.val ≠ []) :
     ∃ (nst2 : inductive.Nested) (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32))
       (input3 inp0 inpA inpB inpC input4 input5 input6 input7 input8 input9 input10 input11 : parse.Input)
       (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32) (s1 : nbe.Store) (v : alloc.vec.Vec env.Decl)
       (i0 : inductive.Ind) (depCtx : synthetic.Context) (known : nbe.Known) (inputD : parse.Input),
       nested.val = nst1.mapping.val.length ∧
-      (∃ order, inductive.Nested.group_order nst1 inp2 = ok (.Ok order)) ∧
-      inductive.Nested.set_nested_count nst1 nested = ok nst2 ∧
-      inductive.Nested.recursor_names nst2 inp2 inds recnames = ok (.Ok (auxrecnames, recmap), input3) ∧
+      (∃ order, inductive.Nested.group_order nst1 inp2 = Result.ok (.Ok order)) ∧
+      inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 ∧
+      inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), input3) ∧
       inp0.env.decls = input3.env.decls ∧ inp0.env.checking_cache = input3.env.checking_cache ∧
       inp0.env.names = input3.env.names ∧ inp0.env.name_map = input3.env.name_map ∧
       inp0.env.name_keys = input3.env.name_keys ∧ inp0.env.name_intern = input3.env.name_intern ∧
@@ -464,27 +464,27 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       inp0.context_source = input3.context_source ∧ inp0.generations = input3.generations ∧
       inp0.base_verdicts = input3.base_verdicts ∧
       inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
-        (alloc.vec.Vec.deref auxrecnames) = ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
-      inductive.Nested.check_container_levels nst2 inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB) ∧
+        (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
+      inductive.Nested.check_container_levels nst2 inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB) ∧
       ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
-      inductive.Nested.restore_recursors nst2 inpB generated (alloc.vec.Vec.deref recmap) = ok (.Ok decls, inpC) ∧
+      inductive.Nested.restore_recursors nst2 inpB generated (alloc.vec.Vec.deref recmap) = Result.ok (.Ok decls, inpC) ∧
       input4.env.decls = input3.env.decls ∧ input4.env.checking_cache = none ∧
       input4.env.names = inpC.env.names ∧ input4.env.name_map = inpC.env.name_map ∧
       input4.env.name_keys = inpC.env.name_keys ∧ input4.env.name_intern = inpC.env.name_intern ∧
       input4.t = inpC.t ∧ input4.package_verdicts = inpC.package_verdicts ∧
-      nbe.Store.reset_keeping_verdicts input4.checks = ok s1 ∧ inds.val[0]? = some i0 ∧
+      nbe.Store.reset_keeping_verdicts input4.checks = Result.ok s1 ∧ inds.val[0]? = some i0 ∧
       inductive.declare_inductives { input4 with checks := s1 } inds recursive res
-        (alloc.vec.Vec.deref ils) = ok (.Ok (), input5) ∧
-      inductive.Nested.check_original_ctors nst2 input5 inds ctors res = ok (.Ok (), input6) ∧
-      inductive.Nested.check_occurrences nst2 input6 = ok (.Ok (), input7) ∧
-      inductive.declare_constructors input7 ctors i0.params = ok (.Ok (), input8) ∧
-      parse.views.Input.context input8 = ok (depCtx, inputD) ∧ synthetic.Context.impl.known depCtx = ok known ∧
-      inductive.dependencies.check inputD known inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
-      inductive.without_rules (alloc.vec.Vec.deref decls) = ok v ∧
-      inductive.declare inputD (alloc.vec.Vec.deref v) = ok (.Ok (), input9) ∧
-      inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = ok (.Ok (), input10) ∧
-      inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = ok (.Ok (), input11) ∧
-      inductive.install_rules input11 (alloc.vec.Vec.deref decls) = ok out := by
+        (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), input5) ∧
+      inductive.Nested.check_original_ctors nst2 input5 inds ctors res = Result.ok (.Ok (), input6) ∧
+      inductive.Nested.check_occurrences nst2 input6 = Result.ok (.Ok (), input7) ∧
+      inductive.declare_constructors input7 ctors i0.params = Result.ok (.Ok (), input8) ∧
+      parse.views.Input.context input8 = Result.ok (depCtx, inputD) ∧ synthetic.Context.impl.known depCtx = Result.ok known ∧
+      inductive.dependencies.check inputD known inds ctors (alloc.vec.Vec.deref decls) = Result.ok (.Ok ()) ∧
+      inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok v ∧
+      inductive.declare inputD (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input9) ∧
+      inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input10) ∧
+      inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11) ∧
+      inductive.install_rules input11 (alloc.vec.Vec.deref decls) = Result.ok out := by
   unfold inductive.generate_nested at h
   obtain ⟨⟨r, inp1'⟩, hnew', h1⟩ := bind_eq_ok h
   rw [hnew] at hnew'
@@ -687,16 +687,16 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
     (hk4 : input4.env.name_keys = inpC.env.name_keys) (hi4 : input4.env.name_intern = inpC.env.name_intern)
     (ht4 : input4.t = inpC.t)
     (hdi : inductive.declare_inductives { input4 with checks := s1 } inds recursive res
-      (alloc.vec.Vec.deref ils) = ok (.Ok (), input5))
-    (hoc : inductive.Nested.check_original_ctors nst input5 inds ctors res = ok (.Ok (), input6))
-    (hocc : inductive.Nested.check_occurrences nst input6 = ok (.Ok (), input7))
-    (hdc : inductive.declare_constructors input7 ctors i0.params = ok (.Ok (), input8))
-    (hdctx : parse.views.Input.context input8 = ok (depCtx, inputD))
-    (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = ok v)
-    (hdcl : inductive.declare inputD (alloc.vec.Vec.deref v) = ok (.Ok (), input9))
-    (hcar : inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = ok (.Ok (), input10))
-    (hcr : inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = ok (.Ok (), input11))
-    (hir : inductive.install_rules input11 (alloc.vec.Vec.deref decls) = ok out) :
+      (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), input5))
+    (hoc : inductive.Nested.check_original_ctors nst input5 inds ctors res = Result.ok (.Ok (), input6))
+    (hocc : inductive.Nested.check_occurrences nst input6 = Result.ok (.Ok (), input7))
+    (hdc : inductive.declare_constructors input7 ctors i0.params = Result.ok (.Ok (), input8))
+    (hdctx : parse.views.Input.context input8 = Result.ok (depCtx, inputD))
+    (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok v)
+    (hdcl : inductive.declare inputD (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input9))
+    (hcar : inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input10))
+    (hcr : inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11))
+    (hir : inductive.install_rules input11 (alloc.vec.Vec.deref decls) = Result.ok out) :
     ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) res) (inds.val.zip ils.val) ds ∧
       TermsGrow input3.t out.t ∧ TermsGrow inpC.t out.t ∧ res.val < arenaLen out.t.u.levels ∧
       out.env.names = inpC.env.names ∧ out.env.name_map = inpC.env.name_map ∧
@@ -742,7 +742,7 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
 /-- Substituting universe arguments of the arena into a level of the arena keeps the term invariants
 and only grows the levels. -/
 theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
-    (h : term.Terms.subst_level t l ps us = ok (r, t1))
+    (h : term.Terms.subst_level t l ps us = Result.ok (r, t1))
     (hus : StoreOK t.u.levels t.scope → ∀ x ∈ us.val, x.val < arenaLen t.u.levels) :
     t1 = { t with u := t1.u } ∧ TermsGrow t t1 := by
   unfold term.Terms.subst_level at h
@@ -762,7 +762,7 @@ theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
       cases Result.ok_injective hi0
       obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
       have hc := arena_index_cell hw.mem
-        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels _ = ok node from hget)
+        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels _ = Result.ok node from hget)
       rw [cast_usize_val] at hc
       exact arenaCell_some_lt hw.mem hc
     · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'
@@ -777,7 +777,7 @@ only the terms change, and they grow. -/
 theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive.Nested) (result : U32) :
     ∀ (iter : core.slice.iter.Iter (U32 × U32)) (inp : parse.Input)
       (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input),
-      inductive.Nested.check_container_levels_loop0 index_levels iter n inp result = ok out →
+      inductive.Nested.check_container_levels_loop0 index_levels iter n inp result = Result.ok out →
       out.2 = { inp with t := out.2.t } ∧ TermsGrow inp.t out.2.t := by
   partial_induct inductive.Nested.check_container_levels_loop0
   intro loop ih iter inp out h
@@ -866,7 +866,7 @@ levels with their containers' universe levels: only the terms, which grow and ke
 change. -/
 theorem check_container_levels_ok {nst : inductive.Nested} {inp inp' : parse.Input} {res : U32}
     {ils : Slice U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.Nested.check_container_levels nst inp res ils = ok (r, inp')) :
+    (h : inductive.Nested.check_container_levels nst inp res ils = Result.ok (r, inp')) :
     inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t := by
   unfold inductive.Nested.check_container_levels at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
@@ -885,8 +885,8 @@ theorem generate_nested_middle_ok
     (hxA : ArenaExtends input3.env.names inpA.env.names) (hntA : NameTablesOK inpA.env)
     (hresA : res.val < arenaLen inpA.t.u.levels) (hrowsA : ∀ d ∈ generated.val, RowOK inpA.t inpA.env d)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inpA.env p.2) (hnst : NestedRestoreOK inpA.t nst)
-    (hccl : inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB))
-    (hrr : inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok decls, inpC)) :
+    (hccl : inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB))
+    (hrr : inductive.Nested.restore_recursors nst inpB generated recmap = Result.ok (.Ok decls, inpC)) :
     TermsGrow input3.t inpC.t ∧ ArenaExtends input3.env.names inpC.env.names ∧ NameTablesOK inpC.env ∧
       res.val < arenaLen inpC.t.u.levels ∧ ∀ d ∈ decls.val, RowOK inpC.t inpC.env d := by
   obtain ⟨hinpB, hgB⟩ := check_container_levels_ok hccl

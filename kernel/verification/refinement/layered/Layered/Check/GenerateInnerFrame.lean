@@ -29,7 +29,7 @@ private theorem PackageProgress.trans {a b c} (ab : PackageProgress a b) (bc : P
   · rw [same]; exact ab.context
   · exact .inr (Nat.lt_of_le_of_lt ab.generations fresh)
 
-private theorem capture_progress {a b ctx} (h : parse.views.Input.context a = ok (ctx, b)) :
+private theorem capture_progress {a b ctx} (h : parse.views.Input.context a = Result.ok (ctx, b)) :
     PackageProgress a b := by
   obtain ⟨shape, same, _, count, choice⟩ := input_context_progress h
   exact ⟨by rw [shape], count, same ▸ choice⟩
@@ -41,7 +41,7 @@ private theorem PackageCapture.progress {a : parse.Input} (p : PackageCapture a)
   exact (capture_progress p.capture).trans (fixed_fields rfl)
 
 private theorem declare_progress_loop :
-    ∀ it inp res, inductive.declare_loop it inp = ok res → PackageProgress inp res.2 := by
+    ∀ it inp res, inductive.declare_loop it inp = Result.ok res → PackageProgress inp res.2 := by
   partial_induct inductive.declare_loop
   intro loop ih it inp res h
   obtain ⟨⟨o, it'⟩, _, h⟩ := bind_eq_ok h
@@ -55,7 +55,7 @@ private theorem declare_progress_loop :
     | Ok _ => exact (fixed_fields (a := inp) (b := {inp with env := ev}) rfl).trans (ih _ _ _ h)
 
 private theorem ctor_progress_loop (np : Usize) :
-    ∀ it inp res, inductive.declare_constructors_loop it inp np = ok res → PackageProgress inp res.2 := by
+    ∀ it inp res, inductive.declare_constructors_loop it inp np = Result.ok res → PackageProgress inp res.2 := by
   partial_induct inductive.declare_constructors_loop
   intro loop ih it inp res h
   obtain ⟨⟨o, it'⟩, _, h⟩ := bind_eq_ok h
@@ -70,7 +70,7 @@ private theorem ctor_progress_loop (np : Usize) :
 
 private theorem former_progress_loop (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) (names : Slice U32) :
     ∀ it inp recursive result out,
-      inductive.declare_checked_inductives_loop inds ctors names it inp recursive result = ok out →
+      inductive.declare_checked_inductives_loop inds ctors names it inp recursive result = Result.ok out →
       PackageProgress inp (match out with | .inl i => i | .inr p => p.2) := by
   partial_induct inductive.declare_checked_inductives_loop
   intro loop ih it inp recursive result out h
@@ -96,7 +96,7 @@ private theorem former_progress_loop (inds : Slice inductive.Ind) (ctors : Slice
       exact step.trans (ih _ _ _ _ _ h)
 
 private theorem former_progress {inp out inds ctors names recursive result levels r}
-    (h : inductive.declare_checked_inductives inp inds ctors names recursive result levels = ok (r, out)) :
+    (h : inductive.declare_checked_inductives inp inds ctors names recursive result levels = Result.ok (r, out)) :
     PackageProgress inp out := by
   unfold inductive.declare_checked_inductives at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -115,7 +115,7 @@ private theorem former_progress {inp out inds ctors names recursive result level
     | inr p => cases Result.ok_injective h; exact progress
 
 private theorem installed_progress_loop :
-    ∀ it inp out, inductive.install_rules_loop it inp = ok out → PackageProgress inp out := by
+    ∀ it inp out, inductive.install_rules_loop it inp = Result.ok out → PackageProgress inp out := by
   partial_induct inductive.install_rules_loop
   intro loop ih it inp out h
   obtain ⟨⟨o, it'⟩, _, h⟩ := bind_eq_ok h
@@ -133,12 +133,12 @@ private theorem installed_progress_loop :
     exact step.trans (ih _ _ _ h)
 
 private theorem selection_progress {inp captured taken ctx store}
-    (cap : parse.views.Input.context inp = ok (ctx, captured))
-    (sel : parse.Input.package_store captured ctx = ok (store, taken)) :
+    (cap : parse.views.Input.context inp = Result.ok (ctx, captured))
+    (sel : parse.Input.package_store captured ctx = Result.ok (store, taken)) :
     PackageProgress inp taken :=
   PackageCapture.progress ⟨ctx, captured, store, taken, cap, sel⟩
 
-private theorem install_progress {inp recs out} (install : inductive.install_rules inp recs = ok out) :
+private theorem install_progress {inp recs out} (install : inductive.install_rules inp recs = Result.ok out) :
     PackageProgress inp out := by
   unfold inductive.install_rules at install
   obtain ⟨_, _, install⟩ := bind_eq_ok install
@@ -149,7 +149,7 @@ private theorem install_progress {inp recs out} (install : inductive.install_rul
 
 /-- Each returning stage exposes the complete input frame, including an early Rust error. -/
 theorem generate_inner_progress {inp out : parse.Input} {inds ctors names verdict}
-    (run : inductive.generate_inner inp inds ctors names = ok (verdict, out)) : PackageProgress inp out := by
+    (run : inductive.generate_inner inp inds ctors names = Result.ok (verdict, out)) : PackageProgress inp out := by
   unfold inductive.generate_inner at run
   simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run

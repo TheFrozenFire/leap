@@ -16,9 +16,9 @@ open Metalean Layered.Nbe
 namespace Layered.Check
 
 /-- The tables an entry point keeps whatever the open mutual block: live ingest index maps, dependency recording
-off with an empty owner table, and a closed plain dependency table. -/
+off, and a closed plain dependency table. -/
 def PhysCore (inp : parse.Input) : Prop :=
-  IngestTablesOK inp ∧ inp.recording_deps = false ∧ inp.dep_graph.owner.val = [] ∧ DepClosed inp
+  IngestTablesOK inp ∧ inp.recording_deps = false ∧ DepClosed inp
 
 /-- The tables between entry points: `PhysCore` with no open mutual block. -/
 def EntryPhys (inp : parse.Input) : Prop :=

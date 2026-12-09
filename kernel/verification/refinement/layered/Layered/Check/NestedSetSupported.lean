@@ -25,7 +25,7 @@ namespace Layered.Check
 
 /-! ### 1. Level-Equality Bridge -/
 
-/-- `universe.Terms.level_eq t l₁ l₂ = ok true` certifies pointwise semantic equality of the
+/-- `universe.Terms.level_eq t l₁ l₂ = Result.ok true` certifies pointwise semantic equality of the
 denoted `Metalean.Level`s under every level valuation. -/
 theorem level_eval_eq_of_terms_level_eq {t : term.Terms} {l₁ l₂ : U32} {ul₁ ul₂ : Lvl}
     {ps : List U32} (hnd : ps.Nodup) {lv₁ lv₂ : Level ps.length}
@@ -191,9 +191,9 @@ private theorem check_container_levels_loop_cert (ils : Slice U32) (nst : induct
       cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- **Rust `Nested::check_container_levels` certificate extraction:** when
-`inductive.Nested.check_container_levels nst inp res ils = ok (.Ok (), inp')`, `inp.t` grows
+`inductive.Nested.check_container_levels nst inp res ils = Result.ok (.Ok (), inp')`, `inp.t` grows
 monotonically and every `(aux, occ) ∈ nst.mapping.val` has a verified `ContainerLevelCert`
-witnessing `universe.Terms.level_eq tMid level res = ok true`. -/
+witnessing `universe.Terms.level_eq tMid level res = Result.ok true`. -/
 theorem check_container_levels_cert {nst : inductive.Nested} {inp inp' : parse.Input}
     {res : U32} {ils : Slice U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)

@@ -25,17 +25,17 @@ section-local indices selected from the writer's term map. -/
 def TermKeyFields (encoder : Encoder) (source key : Node) : Prop :=
   match source, key with
   | .App a b, .App x y | .Lam a b, .Lam x y | .Pi a b, .Pi x y =>
-    lookupTermId encoder a = ok x ∧ lookupTermId encoder b = ok y
+    lookupTermId encoder a = Result.ok x ∧ lookupTermId encoder b = Result.ok y
   | .Let a b c, .Let x y z =>
-    lookupTermId encoder a = ok x ∧ lookupTermId encoder b = ok y ∧
-      lookupTermId encoder c = ok z
+    lookupTermId encoder a = Result.ok x ∧ lookupTermId encoder b = Result.ok y ∧
+      lookupTermId encoder c = Result.ok z
   | .Proj parent field child, .Proj parent' field' row =>
-    parent = parent' ∧ field = field' ∧ lookupTermId encoder child = ok row
+    parent = parent' ∧ field = field' ∧ lookupTermId encoder child = Result.ok row
   | .App .., _ | .Lam .., _ | .Pi .., _ | .Let .., _ | .Proj .., _ => False
   | _, _ => source = key
 
 theorem term_key_fields {encoder : Encoder} {source key : Node}
-    (call : encoder.term_key source = ok key) : TermKeyFields encoder source key := by
+    (call : encoder.term_key source = Result.ok key) : TermKeyFields encoder source key := by
   cases source with
   | App a b | Lam a b | Pi a b =>
     unfold parse.artifact.arena.Encoder.term_key at call
@@ -84,19 +84,19 @@ abbrev rememberTermKey (keys : TermKeyMap) (key : Node) (id : U32) :
 key and appends its source handle at the next local index. -/
 inductive TermRecording (before : Encoder) (source : U32) (key : Node) :
     U32 → Encoder → Prop
-  | reused {id} (lookup : lookupTermKey before.term_keys key = ok (some id)) :
+  | reused {id} (lookup : lookupTermKey before.term_keys key = Result.ok (some id)) :
       TermRecording before source key id before
   | added {id written handles previous keys}
-      (lookup : lookupTermKey before.term_keys key = ok none)
+      (lookup : lookupTermKey before.term_keys key = Result.ok none)
       (idAt : id.val = before.rows.terms.val.length)
-      (write : before.write_term key = ok (.Ok (), written))
+      (write : before.write_term key = Result.ok (.Ok (), written))
       (handlesAt : handles.val = written.rows.terms.val ++ [source])
-      (remember : rememberTermKey written.term_keys key id = ok (previous, keys)) :
+      (remember : rememberTermKey written.term_keys key id = Result.ok (previous, keys)) :
       TermRecording before source key id
         { written with rows := { written.rows with terms := handles }, term_keys := keys }
 
 theorem record_term_fields {before after : Encoder} {source id : U32} {key : Node}
-    (call : before.record_term source key = ok (.Ok id, after)) :
+    (call : before.record_term source key = Result.ok (.Ok id, after)) :
     TermRecording before source key id after := by
   unfold parse.artifact.arena.Encoder.record_term at call
   obtain ⟨found, lookup, call⟩ := bind_eq_ok call
@@ -139,20 +139,20 @@ their canonical local keys and memoize the row selected for each source handle. 
 inductive TermKeySteps : Encoder → Encoder → Prop
   | nil {encoder} : TermKeySteps encoder encoder
   | cons {encoder written final source node key id previous memo}
-      (fresh : termIdPresent encoder source = ok false)
-      (reads : termNode encoder source = ok node)
+      (fresh : termIdPresent encoder source = Result.ok false)
+      (reads : termNode encoder source = Result.ok node)
       (fields : TermKeyFields encoder node key)
       (recorded : TermRecording encoder source key id written)
-      (remember : rememberTermId written source id = ok (previous, memo))
+      (remember : rememberTermId written source id = Result.ok (previous, memo))
       (following : TermKeySteps { written with term_ids := memo } final) :
       TermKeySteps encoder final
 
 private theorem term_loop_steps :
     ∀ pending encoder root row final,
       parse.artifact.arena.Encoder.term_loop pending encoder root =
-        ok (.Ok row, final) →
+        Result.ok (.Ok row, final) →
       TermKeySteps encoder final ∧
-        row.slot = parse.artifact.wire.SELF_SLOT ∧ lookupTermId final root = ok row.index := by
+        row.slot = parse.artifact.wire.SELF_SLOT ∧ lookupTermId final root = Result.ok row.index := by
   partial_induct parse.artifact.arena.Encoder.term_loop
   intro rec ih pending encoder root row final call
   dsimp only at call
@@ -192,7 +192,7 @@ private theorem term_loop_steps :
           dsimp! only at call
           simp only [bind_ok] at call
           obtain ⟨following, slot, atRoot⟩ := ih _ _ _ _ _ call
-          have reads : termNode encoder source = ok node := by
+          have reads : termNode encoder source = Result.ok node := by
             simp only [termNode, deref, cast, read, bind_ok]
           exact ⟨.cons present reads (term_key_fields keyed) (record_term_fields recorded)
             remember following, slot, atRoot⟩
@@ -223,9 +223,9 @@ private theorem term_loop_steps :
 /-- A root returned by the term encoder is the local index in its final source
 memo, reached by the ordered key-recording steps. -/
 theorem term_write_steps {encoder final : Encoder} {root : U32} {row}
-    (call : encoder.term root = ok (.Ok row, final)) :
+    (call : encoder.term root = Result.ok (.Ok row, final)) :
     TermKeySteps encoder final ∧
-      row.slot = parse.artifact.wire.SELF_SLOT ∧ lookupTermId final root = ok row.index := by
+      row.slot = parse.artifact.wire.SELF_SLOT ∧ lookupTermId final root = Result.ok row.index := by
   unfold parse.artifact.arena.Encoder.term at call
   simp only [lift, bind_ok] at call
   exact term_loop_steps _ _ _ _ _ call

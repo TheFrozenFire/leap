@@ -14,7 +14,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check
 
-theorem bind_of_ok {α β : Type} {x : Result α} {v : α} {f : α → Result β} (hx : x = ok v) :
+theorem bind_of_ok {α β : Type} {x : Result α} {v : α} {f : α → Result β} (hx : x = Result.ok v) :
     (x >>= f) = f v := by
   rw [hx]
   exact bind_ok v f
@@ -25,8 +25,8 @@ theorem NativeMatch.mono_ctx {ts tt : term.Terms} {evs evt : env.Environment}
     {ctxs ctxt : synthetic.Context} {n : U32}
     (hxN : TermArenasExtend ts.scope tt.scope) (hxL : ArenaExtends ts.u.levels tt.u.levels)
     (hK : IndexExtends evs.name_keys evt.name_keys) (hM : IndexExtends evs.names evt.names)
-    (hres : ∀ text m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m))
-    (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
+    (hres : ∀ text m, synthetic.resolve evs ctxs text = Result.ok (some m) → synthetic.resolve evt ctxt text = Result.ok (some m))
+    (hdecl : ∀ n d, lookupDeclInMap evs.decls n = Result.ok (some d) → lookupDeclInMap evt.decls n = Result.ok (some d))
     (h : NativeMatch ts evs ctxs n) : NativeMatch tt evt ctxt n := by
   exact .grow hxN hxL hK hM (fun text _ => hres text)
     (fun m d hd => ⟨d, hdecl m d hd, RowKept.refl d⟩) h
@@ -35,8 +35,8 @@ theorem NativeMatch.mono_ctx {ts tt : term.Terms} {evs evt : env.Environment}
 theorem NativeMatch.mono {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {n : U32}
     (hxN : TermArenasExtend ts.scope tt.scope) (hxL : ArenaExtends ts.u.levels tt.u.levels)
     (hK : IndexExtends evs.name_keys evt.name_keys) (hM : IndexExtends evs.names evt.names)
-    (hres : ∀ text m, synthetic.resolve evs ctx text = ok (some m) → synthetic.resolve evt ctx text = ok (some m))
-    (hdecl : ∀ n d, lookupDeclInMap evs.decls n = ok (some d) → lookupDeclInMap evt.decls n = ok (some d))
+    (hres : ∀ text m, synthetic.resolve evs ctx text = Result.ok (some m) → synthetic.resolve evt ctx text = Result.ok (some m))
+    (hdecl : ∀ n d, lookupDeclInMap evs.decls n = Result.ok (some d) → lookupDeclInMap evt.decls n = Result.ok (some d))
     (h : NativeMatch ts evs ctx n) : NativeMatch tt evt ctx n :=
   NativeMatch.mono_ctx hxN hxL hK hM hres hdecl h
 

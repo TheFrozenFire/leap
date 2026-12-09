@@ -50,7 +50,7 @@ def FreeClean (idxs : List U32) : expr_ast.Node → Prop
 
 /-- A handle the walk skips: `Storage::free_at` bounds its free locals by `first`. -/
 def FreeAtMost (s : scope_backend.Storage) (first x : U32) : Prop :=
-  ∃ i, scope_backend.Storage.free_at s x = ok i ∧ i.val ≤ first.val
+  ∃ i, scope_backend.Storage.free_at s x = Result.ok i ∧ i.val ≤ first.val
 
 /-- A set of handles each either skipped (`B`) or a node that is not one of `idxs` with its children in
 the set. -/
@@ -73,7 +73,7 @@ def IndepWalkOK (N : Nat → Option expr_ast.Node) (B : U32 → Prop) (idxs : Li
     SetMem seen c ∨ c ∈ todo ∨ B c
 
 private theorem vec_pop_spec' {v v' : alloc.vec.Vec U32} {o : Option U32}
-    (h : alloc.vec.Vec.pop alloc.alloc.Global v = ok (o, v')) :
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = Result.ok (o, v')) :
     (o = none ∧ v.val = []) ∨ ∃ e, o = some e ∧ v.val = v'.val ++ [e] := by
   unfold alloc.vec.Vec.pop at h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -87,7 +87,7 @@ private theorem vec_pop_spec' {v v' : alloc.vec.Vec U32} {o : Option U32}
 private theorem independent_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms) (e : U32) (indices : alloc.vec.Vec U32) (first : U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
-      inductive.independent_loop todo t e indices first seen = ok r → r = Sum.inl () →
+      inductive.independent_loop todo t e indices first seen = Result.ok r → r = Sum.inl () →
       TermStoreWF t.scope →
       IndepWalkOK (termCell t.scope) (FreeAtMost t.scope first) indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
@@ -108,7 +108,7 @@ term mentions none of the free locals the field handles are. -/
 theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Terms} {e : U32}
     {fields : Slice U32} {raw : RawTerm} (hok : TermStoreOK L t.scope)
     (hr : RawTermDenotes (termCell t.scope) e raw)
-    (h : inductive.independent t e fields = ok (.Ok ())) :
+    (h : inductive.independent t e fields = Result.ok (.Ok ())) :
     ∀ x ∈ fields.val, ∀ i, termCell t.scope x.val = some (.Free i) → ¬ FreeIn i raw := by
   sorry
 

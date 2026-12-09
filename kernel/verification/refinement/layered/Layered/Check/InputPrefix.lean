@@ -51,13 +51,13 @@ keeps it current, `parse/views.rs:815-824`). -/
 def CachedContextOK (inp : parse.Input) : Prop :=
   KnownResolutions inp.env inp.context inp.context.known ∧
   inp.context.live = false ∧ inp.context.generation.val ≤ inp.generations.val ∧
-  ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
-    synthetic.resolve inp.env inp.context text = ok o
+  ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = Result.ok o →
+    synthetic.resolve inp.env inp.context text = Result.ok o
 
 /-- The input's context is the one `Context::new` builds from its generation and names, at a generation the
 input has issued. -/
 def ContextBuilt (inp : parse.Input) : Prop :=
-  synthetic.Context.new inp.context.generation inp.context.names = ok inp.context ∧
+  synthetic.Context.new inp.context.generation inp.context.names = Result.ok inp.context ∧
     inp.context.generation.val ≤ inp.generations.val
 
 /-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing

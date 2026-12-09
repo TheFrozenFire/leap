@@ -8,10 +8,10 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Layered.Check
 /-- A successful checker returns the store at its original checkpoint or clears its term-dependent caches before rewinding. -/
 theorem check_one_checkpoint {t t' ev s s' job base b b'}
-    (run : parse.check_one t ev s job base b = ok ((t', s', .Ok ()), b')) :
-    ∃ next keep, parse.check_job t ev s job = ok (next, keep, .Ok ()) ∧
-      ((t' = next ∧ s' = keep ∧ term.Terms.checkpoint next = ok base) ∨
-       (term.Terms.rewind next base = ok t' ∧ (nbe.Store.release_values keep = ok s' ∨ nbe.Store.clear keep = ok s'))) := by
+    (run : parse.check_one t ev s job base b = Result.ok ((t', s', .Ok ()), b')) :
+    ∃ next keep, parse.check_job t ev s job = Result.ok (next, keep, .Ok ()) ∧
+      ((t' = next ∧ s' = keep ∧ term.Terms.checkpoint next = Result.ok base) ∨
+       (term.Terms.rewind next base = Result.ok t' ∧ (nbe.Store.release_values keep = Result.ok s' ∨ nbe.Store.clear keep = Result.ok s'))) := by
   unfold parse.check_one at run
   obtain ⟨_, _, run⟩ := bind_eq_ok run
   obtain ⟨⟨next, keep, verdict⟩, jobRun, run⟩ := bind_eq_ok run

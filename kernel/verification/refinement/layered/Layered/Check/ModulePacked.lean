@@ -11,9 +11,9 @@ namespace Layered.Check.ModuleCodec
 
 private theorem committed_displays (input : parse.Input) (rows : parse.artifact.arena.Rows) :
     ∀ (i : Usize) (before after : alloc.vec.Vec U32),
-      parse.artifact.InstalledRows.from_owned_loop input rows before i = ok after →
+      parse.artifact.InstalledRows.from_owned_loop input rows before i = Result.ok after →
       ∃ displays, after.val = before.val ++ displays ∧
-        List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
+        List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = Result.ok display)
           (rows.declarations.val.drop i.val) displays := by
   intro i before after
   generalize length : rows.declarations.val.length - i.val = remaining
@@ -52,16 +52,16 @@ private theorem committed_displays (input : parse.Input) (rows : parse.artifact.
 from the committed input, and pool IDs are checked against that input's arena extents. -/
 theorem installed_rows_pack {input : parse.Input} {rows : parse.artifact.arena.Rows}
     {addresses : Slice (Array U8 32#usize × U32)} {installed : parse.artifact.InstalledRows}
-    (call : parse.artifact.InstalledRows.from_owned input rows addresses = ok installed) :
+    (call : parse.artifact.InstalledRows.from_owned input rows addresses = Result.ok installed) :
     ∃ (displays : alloc.vec.Vec U32) (nameBound levelBound termBound : Usize),
-      List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
+      List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = Result.ok display)
         rows.declarations.val displays.val ∧
-      verified_arena.Arena.len input.env.names = ok nameBound ∧
-      verified_arena.Arena.len input.t.u.levels = ok levelBound ∧
-      verified_arena.Arena.len input.t.scope = ok termBound ∧
+      verified_arena.Arena.len input.env.names = Result.ok nameBound ∧
+      verified_arena.Arena.len input.t.u.levels = Result.ok levelBound ∧
+      verified_arena.Arena.len input.t.scope = Result.ok termBound ∧
       storage.packed.MappedArtifactRows.from_owned rows.names.deref rows.levels.deref
         rows.level_parameters.deref rows.terms.deref rows.declarations.deref displays.deref
-        addresses nameBound levelBound termBound = ok installed := by
+        addresses nameBound levelBound termBound = Result.ok installed := by
   unfold parse.artifact.InstalledRows.from_owned at call
   obtain ⟨displays, readDisplays, call⟩ := bind_eq_ok call
   obtain ⟨listed, displayList, displayed⟩ := committed_displays input rows 0#usize _ displays readDisplays
@@ -87,7 +87,7 @@ private theorem packed_row {α : Type} (out : storage.packed.MappedArtifactRows)
     {width : Nat} (positive : 0 < width) (size : ∀ entry, (encode entry).length = width)
     (backing : out.bytes = prefixBytes ++ entries.flatMap encode ++ suffixBytes)
     (offset : Nat) (start : prefixBytes.length = offset) (i : Usize) :
-    out.row (offset, offset + width * entries.length) width i = ok (entries[i.val]?.map encode) := by
+    out.row (offset, offset + width * entries.length) width i = Result.ok (entries[i.val]?.map encode) := by
   by_cases within : i.val < entries.length
   · rw [List.getElem?_eq_getElem within, Option.map_some]
     let before := (entries.take i.val).flatMap encode
@@ -137,13 +137,13 @@ theorem packed_rows {names levels terms declarations displays : Slice U32} {para
     {addresses : Slice (Array U8 32#usize × U32)} {nb lb tb : Usize}
     {out : storage.packed.MappedArtifactRows}
     (call : storage.packed.MappedArtifactRows.from_owned names levels params terms declarations
-      displays addresses nb lb tb = ok out) :
+      displays addresses nb lb tb = Result.ok out) :
     out.nameBound = nb ∧ out.levelBound = lb ∧ out.termBound = tb ∧
-    (∀ i : Usize, out.row out.names 4 i = ok (names.val[i.val]?.map (fun key => wordBytes key.val))) ∧
-    (∀ i : Usize, out.row out.levels 5 i = ok ((levels.val.zip params.val)[i.val]?.map packedLevel)) ∧
-    (∀ i : Usize, out.row out.terms 4 i = ok (terms.val[i.val]?.map (fun key => wordBytes key.val))) ∧
+    (∀ i : Usize, out.row out.names 4 i = Result.ok (names.val[i.val]?.map (fun key => wordBytes key.val))) ∧
+    (∀ i : Usize, out.row out.levels 5 i = Result.ok ((levels.val.zip params.val)[i.val]?.map packedLevel)) ∧
+    (∀ i : Usize, out.row out.terms 4 i = Result.ok (terms.val[i.val]?.map (fun key => wordBytes key.val))) ∧
     (∀ i : Usize, out.row out.declarations 44 i =
-      ok (((declarations.val.zip displays.val).zip addresses.val)[i.val]?.map packedDeclaration)) ∧
+      Result.ok (((declarations.val.zip displays.val).zip addresses.val)[i.val]?.map packedDeclaration)) ∧
     levels.val.length = params.val.length ∧ declarations.val.length = displays.val.length ∧
       declarations.val.length = addresses.val.length := by
   unfold storage.packed.MappedArtifactRows.from_owned at call
@@ -209,7 +209,7 @@ theorem packed_rows {names levels terms declarations displays : Slice U32} {para
       · intro i
         rw [dRange]
         simpa only [declCount] using packed_row out
-          (wordBytes n ++ nData ++ wordBytes l ++ lData ++ wordBytes t ++ tData ++ wordBytes d) []
+          (wordBytes n ++ nData ++ wordBytes l ++ lData ++ wordBytes t ++ tData ++ wordBytes d) ([] : List _)
           ((declarations.val.zip displays.val).zip addresses.val)
           packedDeclaration (by decide) packedDeclaration_length
           (by simp only [bytes, List.append_nil]; rfl)
@@ -229,18 +229,18 @@ private theorem readWord_append (word : U32) (rest : List U8) :
 
 /-- A packed name projection checks the actual slot bound. -/
 theorem packed_name_of_row {out : storage.packed.MappedArtifactRows} {i : Usize} {key : U32}
-    (read : out.row out.names 4 i = ok (some (wordBytes key.val))) :
-    out.name i = ok (storage.packed.MappedArtifactRows.boundedId key out.nameBound) := by
+    (read : out.row out.names 4 i = Result.ok (some (wordBytes key.val))) :
+    out.name i = Result.ok (storage.packed.MappedArtifactRows.boundedId key out.nameBound) := by
   unfold storage.packed.MappedArtifactRows.name
   rw [read, bind_ok]
-  change ok (storage.packed.MappedArtifactRows.boundedId (readWord (wordBytes key.val)) out.nameBound) = _
+  change Result.ok (storage.packed.MappedArtifactRows.boundedId (readWord (wordBytes key.val)) out.nameBound) = _
   rw [← List.append_nil (wordBytes key.val), readWord_append]
 
 /-- A packed level projection returns its recorded parameter bit if the ID
 falls within its bound. -/
 theorem packed_level_of_row {out : storage.packed.MappedArtifactRows} {i : Usize} {key : U32} {param : Bool}
-    (read : out.row out.levels 5 i = ok (some (packedLevel (key, param)))) :
-    out.level i = ok ((storage.packed.MappedArtifactRows.boundedId key out.levelBound).map
+    (read : out.row out.levels 5 i = Result.ok (some (packedLevel (key, param)))) :
+    out.level i = Result.ok ((storage.packed.MappedArtifactRows.boundedId key out.levelBound).map
       (fun id => (id, param))) := by
   unfold storage.packed.MappedArtifactRows.level
   rw [read, bind_ok]
@@ -255,19 +255,19 @@ theorem packed_level_of_row {out : storage.packed.MappedArtifactRows} {i : Usize
 
 /-- A packed term projection checks the actual slot bound. -/
 theorem packed_term_of_row {out : storage.packed.MappedArtifactRows} {i : Usize} {key : U32}
-    (read : out.row out.terms 4 i = ok (some (wordBytes key.val))) :
-    out.term i = ok (storage.packed.MappedArtifactRows.boundedId key out.termBound) := by
+    (read : out.row out.terms 4 i = Result.ok (some (wordBytes key.val))) :
+    out.term i = Result.ok (storage.packed.MappedArtifactRows.boundedId key out.termBound) := by
   unfold storage.packed.MappedArtifactRows.term
   rw [read, bind_ok]
-  change ok (storage.packed.MappedArtifactRows.boundedId (readWord (wordBytes key.val)) out.termBound) = _
+  change Result.ok (storage.packed.MappedArtifactRows.boundedId (readWord (wordBytes key.val)) out.termBound) = _
   rw [← List.append_nil (wordBytes key.val), readWord_append]
 
 /-- The packed declaration and address projections recover the actual row key
 and the stored address, and the intervening word recovers its display. -/
 theorem packed_decl_of_row {out : storage.packed.MappedArtifactRows} {i : Usize}
     {key display member : U32} {digest : Array U8 32#usize}
-    (read : out.row out.declarations 44 i = ok (some (packedDeclaration ((key, display), (digest, member))))) :
-    out.declaration i = ok (some key) ∧ out.address i = ok (some (digest, member)) ∧
+    (read : out.row out.declarations 44 i = Result.ok (some (packedDeclaration ((key, display), (digest, member))))) :
+    out.declaration i = Result.ok (some key) ∧ out.address i = Result.ok (some (digest, member)) ∧
       readWord ((packedDeclaration ((key, display), (digest, member))).drop 4) = display := by
   let fields := packedDeclaration ((key, display), (digest, member))
   let names := wordBytes key.val ++ wordBytes display.val
@@ -294,7 +294,7 @@ theorem packed_decl_of_row {out : storage.packed.MappedArtifactRows} {i : Usize}
   · unfold storage.packed.MappedArtifactRows.address
     rw [read, bind_ok]
     change (if h : ((fields.drop 8).take 32).length = (32#usize).val then
-      ok (some (Array.from ((fields.drop 8).take 32) h, readWord (fields.drop 40)))
+      Result.ok (some (Array.from ((fields.drop 8).take 32) h, readWord (fields.drop 40)))
       else fail .panic) = _
     rw [memberAt]
     split
@@ -307,15 +307,15 @@ theorem packed_decl_of_row {out : storage.packed.MappedArtifactRows} {i : Usize}
 /-- The key and member-address getters read the same packed declaration
 record. A successful key lookup supplies a complete address. -/
 theorem packed_address_of_declaration {table : parse.artifact.InstalledRows} {index : Usize} {key : U32}
-    (call : table.get .Declarations index = ok (some key)) :
-    ∃ address, table.address index = ok (some address) := by
+    (call : table.get .Declarations index = Result.ok (some key)) :
+    ∃ address, table.address index = Result.ok (some address) := by
   change table.declaration index = _ at call
   unfold storage.packed.MappedArtifactRows.declaration at call
   obtain ⟨read, readAt, call⟩ := bind_eq_ok call
   cases read with
   | none => cases Result.ok_injective call
   | some raw =>
-    change ∃ address, storage.packed.MappedArtifactRows.address table index = ok (some address)
+    change ∃ address, storage.packed.MappedArtifactRows.address table index = Result.ok (some address)
     unfold storage.packed.MappedArtifactRows.address
     rw [readAt, bind_ok]
     have width := storage.packed.MappedArtifactRows.row_length readAt
@@ -323,15 +323,15 @@ theorem packed_address_of_declaration {table : parse.artifact.InstalledRows} {in
       simp [List.length_take, List.length_drop, width]
     refine ⟨(Array.from _ digestWidth, readWord (raw.drop 40)), ?_⟩
     change (if h : ((raw.drop 8).take 32).length = (32#usize).val then
-      ok (some (Array.from ((raw.drop 8).take 32) h, readWord (raw.drop 40)))
+      Result.ok (some (Array.from ((raw.drop 8).take 32) h, readWord (raw.drop 40)))
       else fail .panic) = _
     rw [dite_eq_left digestWidth]
 
 private theorem displays_at {input : parse.Input} {keys displays : List U32}
-    (ordered : List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
+    (ordered : List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = Result.ok display)
       keys displays)
     {i : Nat} {key : U32} (keyAt : keys[i]? = some key) :
-    ∃ display, displays[i]? = some display ∧ parse.views.Input.committed_display_name input key = ok display := by
+    ∃ display, displays[i]? = some display ∧ parse.views.Input.committed_display_name input key = Result.ok display := by
   induction ordered generalizing i with
   | nil => simp at keyAt
   | cons displayAt _ ih =>
@@ -353,10 +353,10 @@ theorem RegistryBinds.packed_member_at {before after : parse.Input} {cp : parse.
     {index : Usize} {key : U32} {address : Array U8 32#usize × U32}
     (keyAt : rows.declarations.val[index.val]? = some key)
     (addressAt : addresses.val[index.val]? = some address) :
-    binds.packed.get .Declarations index = ok (some key) ∧
-    binds.packed.address index = ok (some address) ∧
-    ∃ display, parse.views.Input.committed_display_name before key = ok display ∧
-      ∃ raw, binds.packed.row binds.packed.declarations 44 index = ok (some raw) ∧
+    binds.packed.get .Declarations index = Result.ok (some key) ∧
+    binds.packed.address index = Result.ok (some address) ∧
+    ∃ display, parse.views.Input.committed_display_name before key = Result.ok display ∧
+      ∃ raw, binds.packed.row binds.packed.declarations 44 index = Result.ok (some raw) ∧
         readWord (raw.drop 4) = display := by
   obtain ⟨displays, _, _, _, ordered, _, _, _, packed⟩ := installed_rows_pack binds.pack
   obtain ⟨display, displayAt, committed⟩ := displays_at ordered keyAt
@@ -365,7 +365,7 @@ theorem RegistryBinds.packed_member_at {before after : parse.Input} {cp : parse.
     List.getElem?_zip_eq_some.mpr ⟨List.getElem?_zip_eq_some.mpr ⟨keyAt, displayAt⟩, addressAt⟩
   have read := (packed_rows packed).2.2.2.2.2.2.1 index
   have read : binds.packed.row binds.packed.declarations 44 index =
-      ok (some (packedDeclaration ((key, display), address))) := by
+      Result.ok (some (packedDeclaration ((key, display), address))) := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val, entryAt, Option.map_some] using read
   have recovered := packed_decl_of_row read
   exact ⟨recovered.1, recovered.2.1, display, committed, _, read, recovered.2.2⟩
@@ -375,31 +375,31 @@ packing input. The declaration display is the stored word at each entry. -/
 def PackedRowsAt (input : parse.Input) (rows : parse.artifact.arena.Rows)
     (addresses : Slice (Array U8 32#usize × U32)) (installed : parse.artifact.InstalledRows) : Prop :=
     ∃ (displays : List U32) (nameBound levelBound termBound : Usize),
-      verified_arena.Arena.len input.env.names = ok nameBound ∧
-      verified_arena.Arena.len input.t.u.levels = ok levelBound ∧
-      verified_arena.Arena.len input.t.scope = ok termBound ∧
-      List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
+      verified_arena.Arena.len input.env.names = Result.ok nameBound ∧
+      verified_arena.Arena.len input.t.u.levels = Result.ok levelBound ∧
+      verified_arena.Arena.len input.t.scope = Result.ok termBound ∧
+      List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = Result.ok display)
         rows.declarations.val displays ∧
       (∀ i : Usize, installed.get .Names i =
-        ok (rows.names.val[i.val]?.bind (fun key => MappedArtifactRows.boundedId key nameBound))) ∧
+        Result.ok (rows.names.val[i.val]?.bind (fun key => MappedArtifactRows.boundedId key nameBound))) ∧
       (∀ i : Usize, installed.level i =
-        ok ((rows.levels.val.zip rows.level_parameters.val)[i.val]?.bind fun (key, param) =>
+        Result.ok ((rows.levels.val.zip rows.level_parameters.val)[i.val]?.bind fun (key, param) =>
           (MappedArtifactRows.boundedId key levelBound).map (fun id => (id, param)))) ∧
       (∀ i : Usize, installed.get .Levels i = (do
         let level ← installed.level i
-        ok (level.map Prod.fst))) ∧
+        Result.ok (level.map Prod.fst))) ∧
       (∀ i : Usize, installed.get .Terms i =
-        ok (rows.terms.val[i.val]?.bind (fun key => MappedArtifactRows.boundedId key termBound))) ∧
-      (∀ i : Usize, installed.get .Declarations i = ok rows.declarations.val[i.val]?) ∧
-      (∀ i : Usize, installed.address i = ok addresses.val[i.val]?) ∧
+        Result.ok (rows.terms.val[i.val]?.bind (fun key => MappedArtifactRows.boundedId key termBound))) ∧
+      (∀ i : Usize, installed.get .Declarations i = Result.ok rows.declarations.val[i.val]?) ∧
+      (∀ i : Usize, installed.address i = Result.ok addresses.val[i.val]?) ∧
       (∀ (i : Usize) (display : U32), displays[i.val]? = some display →
-        ∃ bytes, installed.row installed.declarations 44 i = ok (some bytes) ∧ readWord (bytes.drop 4) = display)
+        ∃ bytes, installed.row installed.declarations 44 i = Result.ok (some bytes) ∧ readWord (bytes.drop 4) = display)
 
 /-- Every packed projection, including a miss beyond its vector, is fixed by
 the actual construction. -/
 theorem installed_rows_fields {input : parse.Input} {rows : parse.artifact.arena.Rows}
     {addresses : Slice (Array U8 32#usize × U32)} {installed : parse.artifact.InstalledRows}
-    (call : parse.artifact.InstalledRows.from_owned input rows addresses = ok installed) :
+    (call : parse.artifact.InstalledRows.from_owned input rows addresses = Result.ok installed) :
     PackedRowsAt input rows addresses installed := by
   obtain ⟨displays, names, levels, terms, displayFor, namesAt, levelsAt, termsAt, packed⟩ :=
     installed_rows_pack call
@@ -421,7 +421,7 @@ theorem installed_rows_fields {input : parse.Input} {rows : parse.artifact.arena
     cases selected : (rows.levels.val.zip rows.level_parameters.val)[i.val]? with
     | none =>
       rw [selected, Option.map_none] at read
-      change MappedArtifactRows.level installed i = ok none
+      change MappedArtifactRows.level installed i = Result.ok none
       unfold MappedArtifactRows.level
       rw [read, bind_ok]
       rfl
@@ -437,7 +437,7 @@ theorem installed_rows_fields {input : parse.Input} {rows : parse.artifact.arena
     | none => rfl
     | some level =>
       obtain ⟨key, param⟩ := level
-      change Std.bind (ok key) (fun mapped => ok (some mapped)) = ok (some key)
+      change Std.bind (Result.ok key) (fun mapped => Result.ok (some mapped)) = Result.ok (some key)
       rw [bind_ok]
   · intro i
     change installed.term i = _
@@ -448,10 +448,10 @@ theorem installed_rows_fields {input : parse.Input} {rows : parse.artifact.arena
       rw [selected, Option.map_some] at read
       simpa only [termBound, Option.bind_some] using packed_term_of_row read
   have member (i : Usize) :
-      installed.get .Declarations i = ok rows.declarations.val[i.val]? ∧
-      installed.address i = ok addresses.val[i.val]? ∧
+      installed.get .Declarations i = Result.ok rows.declarations.val[i.val]? ∧
+      installed.address i = Result.ok addresses.val[i.val]? ∧
       (∀ display, displays.val[i.val]? = some display →
-        ∃ bytes, installed.row installed.declarations 44 i = ok (some bytes) ∧
+        ∃ bytes, installed.row installed.declarations 44 i = Result.ok (some bytes) ∧
           readWord (bytes.drop 4) = display) := by
     have read := declRows i
     by_cases inRange : i.val < rows.declarations.val.length

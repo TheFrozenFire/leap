@@ -9,7 +9,7 @@ namespace Layered.Check
 
 /-- A positive native receipt retains a declaration through each permitted transport. -/
 theorem NativeMatch.has_decl {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
-    ∃ d, lookupDeclInMap ev.decls n = ok (some d) := by
+    ∃ d, lookupDeclInMap ev.decls n = Result.ok (some d) := by
   induction receipt with
   | run =>
     rename_i checker _
@@ -26,7 +26,7 @@ theorem NativeMatch.has_decl {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
 /-- A positive entry held by a store refers to a declaration in its environment. -/
 theorem HolderOK.has_decl {t ev key cache n} (holder : HolderOK t ev key cache)
     (hit : (n, true) ∈ cache.contents.entries) :
-    ∃ d, lookupDeclInMap ev.decls n = ok (some d) := by
+    ∃ d, lookupDeclInMap ev.decls n = Result.ok (some d) := by
   obtain ⟨ctx, heads⟩ := exists_headsAt ev key
   exact (holder ctx heads n hit).has_decl
 

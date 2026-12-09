@@ -82,13 +82,13 @@ theorem NestedRestoreAt.mono {a b : scope_backend.Storage} {nst : inductive.Nest
 
 theorem slice_find_mem {T P : Type} {inst : core.ops.function.FnMut P T Bool} {p : P} :
     ∀ {it it' : core.slice.iter.Iter T} {x : T},
-      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find inst it p = ok (some x, it') →
+      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find inst it p = Result.ok (some x, it') →
       x ∈ sliceRest it := by
   intro it it' x h
   unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at h
   revert h
   suffices ∀ (it it' : core.slice.iter.Iter T) (p : P) (o : Option T),
-      StdModel.find (core.iter.traits.iterator.IteratorSliceIter T) inst it p = ok (o, it') →
+      StdModel.find (core.iter.traits.iterator.IteratorSliceIter T) inst it p = Result.ok (o, it') →
       ∀ x, o = some x → x ∈ sliceRest it from fun h => this _ _ _ _ h x rfl
   intro it it' p o h
   revert h
@@ -124,7 +124,7 @@ theorem forall₂_choose {α β : Type} {R : α → β → Prop} {Q : β → Pro
       · exact hqs z hz⟩
 
 theorem slice_index_from_mem {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = ok sl) :
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = Result.ok sl) :
     ∀ x ∈ sl.val, x ∈ s.val := by
   unfold core.slice.index.Slice.index at h
   dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice] at h
@@ -137,7 +137,7 @@ theorem slice_index_from_mem {s sl : Slice U32} {a : Usize}
   · simp at h
 
 theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = ok sl) :
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = Result.ok sl) :
     ∀ x ∈ sl.val, x ∈ s.val := by
   unfold core.slice.index.Slice.index at h
   dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at h
@@ -151,7 +151,7 @@ theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
   · simp at h
 
 theorem checker_new_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
-    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = ok ck) : ck.en.t = t := by
+    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = Result.ok ck) : ck.en.t = t := by
   unfold check.Checker.new check.Checker.with_safety at h
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h

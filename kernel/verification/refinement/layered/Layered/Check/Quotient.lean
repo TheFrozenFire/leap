@@ -52,7 +52,7 @@ def quotSigRaw (kind : Str) (quot mk eq u v : U32) : RawTerm :=
     (Array.to_slice (Array.make n l h)).val = l := by
   simp [Array.val_to_slice, Array.make]
 
-theorem str_eq_ok {a b : Str} {r : Bool} (h : Str.Insts.CoreCmpPartialEqStr.eq a b = ok r) :
+theorem str_eq_ok {a b : Str} {r : Bool} (h : Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok r) :
     r = decide (a = b) := by
   unfold Str.Insts.CoreCmpPartialEqStr.eq at h
   exact (Result.ok_injective h).symm
@@ -79,12 +79,12 @@ theorem check_quotient_type_frame {ck ck' : check.Checker} {d : env.Decl} {kind 
     {quot mk eq u v : U32} {T : RawTerm} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (r, ck')) :
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (r, ck')) :
     ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
       ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
       RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
       ((ck' = ck6 ∧ ∃ e, r = .Err e) ∨
-        (T = quotSigRaw kind quot mk eq u v ∧ ∃ r', check.Checker.infer_sort ck6 d.ty true = ok (r', ck') ∧
+        (T = quotSigRaw kind quot mk eq u v ∧ ∃ r', check.Checker.infer_sort ck6 d.ty true = Result.ok (r', ck') ∧
           (r = .Ok () → ∃ l, r' = .Ok l))) := by
   sorry
 
@@ -93,12 +93,12 @@ quotient signature, and acceptance is the type's `infer_sort` succeeding on the 
 theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
     {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
       ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
         ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
         RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
-        check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
+        check.Checker.infer_sort ck6 d.ty true = Result.ok (.Ok l, ck') := by
   obtain ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, hc⟩ := check_quotient_type_frame hok hty h
   rcases hc with ⟨-, e, he⟩ | ⟨hTE, r', hinf, hr⟩
   · cases he
@@ -117,7 +117,7 @@ theorem check_quotient_type_sound (W : World)
         (lb : alloc.vec.Vec (U32 × U32)),
       WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
       Inv W G Δ { ck.en with t := t', locals := lv, local_binders := lb })
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
       ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ (WorldMatches W ck6.en → ¬ HasFree W d.ty →
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧

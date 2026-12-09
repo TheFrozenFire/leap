@@ -266,7 +266,7 @@ private theorem usize_max_ge_2 : 2 ≤ Usize.max := by
   · rw [U64.max_eq]; decide
 
 private def vec0 {α : Type} : alloc.vec.Vec α :=
-  alloc.vec.Vec.from [] (by simp)
+  alloc.vec.Vec.from ([] : List _) (by simp)
 
 private def vec1 {α : Type} (x : α) : alloc.vec.Vec α :=
   alloc.vec.Vec.from [x] (by have := usize_max_ge_2; simp; omega)
@@ -1902,7 +1902,7 @@ private theorem usize_max_ge_2 : 2 ≤ Usize.max := by
   · rw [U64.max_eq]; decide
 
 private def vec0 {α : Type} : alloc.vec.Vec α :=
-  alloc.vec.Vec.from [] (by simp)
+  alloc.vec.Vec.from ([] : List _) (by simp)
 
 private def vec1 {α : Type} (x : α) : alloc.vec.Vec α :=
   alloc.vec.Vec.from [x] (by have := usize_max_ge_2; simp; omega)

@@ -32,7 +32,7 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
     | split at $h:ident))
 
 theorem register_artifact_keeps_view_fields {before after : parse.Input} {key display : U32}
-    (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
+    (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     moduleViewFields after.views = moduleViewFields before.views := by
   unfold parse.views.Input.register_artifact_declaration at call
   obtain ⟨_, registered, call⟩ := bind_eq_ok call
@@ -40,7 +40,7 @@ theorem register_artifact_keeps_view_fields {before after : parse.Input} {key di
   exact (register_view_fields registered).1
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
-    (call : quotient.check_replayed input row display = ok (.Ok (), after)) :
+    (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
     Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ queuedWork after = queuedWork input := by
   unfold quotient.check_replayed at call
   cases kind : row.kind <;> simp only [kind] at call
@@ -136,7 +136,7 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
                 all_goals exact ⟨kept, rfl, rfl⟩
 
 theorem register_artifact_keeps_input {before after : parse.Input} {key display : U32}
-    (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
+    (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     after = { before with views := after.views } := by
   unfold parse.views.Input.register_artifact_declaration at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -147,7 +147,7 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
     ∀ iter input result tail,
       block.read_block_loop0_loop0 iter number input reader group size start index partialGroup =
-        ok (result, tail) → tail = reader ∧ result.env = input.env ∧
+        Result.ok (result, tail) → tail = reader ∧ result.env = input.env ∧
         moduleViewFields result.views = moduleViewFields input.views ∧
         OwnerRegistrations iter.iter.val input.views result.views ∧
         result.t = input.t ∧ queuedWork result = queuedWork input := by
@@ -178,7 +178,7 @@ private def insertCursor : InsertReturn → Reader
 private theorem insert_registration_outputs {directory : Directory} {reader : Reader} {start : Usize} :
     ∀ declarations input index (result : InsertReturn),
       parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory declarations input reader start index =
-        ok result → insertCursor result = reader ∧
+        Result.ok result → insertCursor result = reader ∧
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
           OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ queuedWork out = queuedWork input) := by
@@ -228,7 +228,7 @@ private theorem partial_names_in_order {declarations : alloc.vec.Vec env.Decl}
     {m : PartialNameMap} {names : alloc.vec.Vec U32}
     (sourceAt : Layered.Check.sliceRest m.iter = declarations.val)
     (collected : core.iter.traits.iterator.Iterator.collect.default partialNameIterator
-      (core.iter.traits.collect.FromIteratorVec U32) m = ok names) :
+      (core.iter.traits.collect.FromIteratorVec U32) m = Result.ok names) :
     names.val = declarations.val.map env.Decl.name := by
   unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
     alloc.vec.FromIteratorVec.from_iter at collected
@@ -240,7 +240,7 @@ private theorem partial_names_in_order {declarations : alloc.vec.Vec env.Decl}
         intro closure row key after called
         cases closure
         cases Result.ok_injective called
-        exact ⟨rfl, rfl⟩)) m [] list elements
+        exact ⟨rfl, rfl⟩)) m ([] : List _) list elements
   split at collected
   · cases Result.ok_injective collected
     simpa [alloc.vec.Vec.from_val, sourceAt] using order
@@ -261,7 +261,7 @@ def RecheckedDefinition (row : env.Decl) (checked : env.Decl × U32) : Prop :=
 
 private theorem partial_definition_list :
     ∀ (m : PartialDefinitionMap) (acc out : List (env.Decl × U32)),
-      alloc.vec.FromIteratorVec.iterToList partialDefinitionIterator m acc = ok out →
+      alloc.vec.FromIteratorVec.iterToList partialDefinitionIterator m acc = Result.ok out →
       ∃ remaining, out = acc.reverse ++ remaining ∧
         List.Forall₂ RecheckedDefinition m.iter.val remaining := by
   partial_induct alloc.vec.FromIteratorVec.iterToList
@@ -271,7 +271,7 @@ private theorem partial_definition_list :
   simp only [core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
     StdModel.mapIterator, StdModel.mapNext] at nextAt
   obtain ⟨⟨source, remaining⟩, nativeNext, nextAt⟩ := bind_eq_ok nextAt
-  change alloc.vec.into_iter.IteratorIntoIter.next m.iter = ok (source, remaining) at nativeNext
+  change alloc.vec.into_iter.IteratorIntoIter.next m.iter = Result.ok (source, remaining) at nativeNext
   unfold alloc.vec.into_iter.IteratorIntoIter.next at nativeNext
   split at nativeNext
   · rename_i empty
@@ -305,13 +305,13 @@ private theorem partial_definitions_in_order {declarations : alloc.vec.Vec env.D
     {m : PartialDefinitionMap} {defs : alloc.vec.Vec (env.Decl × U32)}
     (sourceAt : m.iter = declarations)
     (collected : core.iter.traits.iterator.Iterator.collect.default partialDefinitionIterator
-      (core.iter.traits.collect.FromIteratorVec (env.Decl × U32)) m = ok defs) :
+      (core.iter.traits.collect.FromIteratorVec (env.Decl × U32)) m = Result.ok defs) :
     List.Forall₂ RecheckedDefinition declarations.val defs.val := by
   unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
     alloc.vec.FromIteratorVec.from_iter at collected
   simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at collected
   obtain ⟨list, elements, collected⟩ := bind_eq_ok collected
-  obtain ⟨remaining, rfl, paired⟩ := partial_definition_list m [] list elements
+  obtain ⟨remaining, rfl, paired⟩ := partial_definition_list m ([] : List _) list elements
   split at collected
   · cases Result.ok_injective collected
     rw [← sourceAt]
@@ -323,9 +323,9 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
     (declarations : alloc.vec.Vec env.Decl) (reader tail : Reader) (start : Usize) : Prop
   | rechecked {defs : alloc.vec.Vec (env.Decl × U32)} {checked : parse.Input}
       (partialGroup : group = .Partial)
-      (mask : parse.views.Input.has_partial_axioms input = ok true)
+      (mask : parse.views.Input.has_partial_axioms input = Result.ok true)
       (operands : List.Forall₂ RecheckedDefinition declarations.val defs.val)
-      (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
+      (check : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), checked))
       (post : output.env = checked.env)
       (saved : moduleViewFields output.views = moduleViewFields checked.views)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
@@ -338,12 +338,12 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (kept : Layered.Check.DeclsKept input.env checked.env)
       (saved : checked.views = input.views)
       (checking : checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
-        quotient.check_replayed input row display = ok (.Ok (), checked))
+        quotient.check_replayed input row display = Result.ok (.Ok (), checked))
       (terms : output.t = checked.t)
       (work : queuedWork output = queuedWork input)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
-        { checked with count } reader start 0#usize = ok (.inl (output, tail))) :
+        { checked with count } reader start 0#usize = Result.ok (.inl (output, tail))) :
       BlockPublication input output group declarations reader tail start
 
 set_option maxHeartbeats 600000 in
@@ -352,7 +352,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
     (call : block.read_block_loop0 number input reader group size start declarations size =
-      ok (.Ok (), output, tail)) :
+      Result.ok (.Ok (), output, tail)) :
     tail = reader ∧ BlockPublication input output group declarations reader tail start := by
   rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at call
   simp only [lt_irrefl, ↓reduceIte] at call
@@ -450,7 +450,7 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
               checked.views = input.views ∧ queuedWork checked = queuedWork input ∧
               (checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
-                quotient.check_replayed input row display = ok (.Ok (), checked)) := by
+                quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
             split at quotientAt
             · obtain ⟨row, first, quotientAt⟩ := bind_eq_ok quotientAt
               obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
@@ -508,7 +508,7 @@ theorem block_publication_cursor {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
     (call : block.read_block_loop0 number input reader group size start declarations size =
-      ok (.Ok (), output, tail)) : tail = reader :=
+      Result.ok (.Ok (), output, tail)) : tail = reader :=
   (block_publication_calls call).1
 
 end Layered.Check.ModuleCodec

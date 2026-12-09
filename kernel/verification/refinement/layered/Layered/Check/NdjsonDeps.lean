@@ -22,7 +22,7 @@ namespace Layered.Check
 
 /-- A constant the input declares and its views make visible, as `get_dependency` checks. -/
 def Declared (inp : parse.Input) (n : U32) : Prop :=
-  ∃ d, parse.views.Input.get_dependency inp n = ok (.Ok d)
+  ∃ d, parse.views.Input.get_dependency inp n = Result.ok (.Ok d)
 
 /-- A walk from the worklist `todo` that turns the marks `M` into `M'` marks only nodes inside every set
 that contains the worklist and is closed under children. -/
@@ -36,7 +36,7 @@ theorem declared_congr {inp inp' : parse.Input} (hv : inp'.views = inp.views) (h
   rw [hv, he]
 
 theorem string_literal_support_package {self self1 : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = ok (r, self1)) :
+    (h : parse.Input.string_literal_support self = Result.ok (r, self1)) :
     ∃ b, self1 = { self with string_package := b } := by
   unfold parse.Input.string_literal_support at h
   split at h
@@ -54,7 +54,7 @@ theorem string_literal_support_package {self self1 : parse.Input} {r : core.resu
         cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨self.string_package, rfl⟩
 
 private theorem push_val {v v' : alloc.vec.Vec U32} {x : U32}
-    (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
   split at h
@@ -77,7 +77,7 @@ structure ClosedB (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Nod
 
 /-- With nothing pending, a reached node names only declared constants at and below it. -/
 theorem ClosedB.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
-    (h : ClosedB declared nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
+    (h : ClosedB declared nodes deps ([] : List _)) {u n : U32} (hr : ConstReach nodes u n) :
     MarkedB deps u → declared n := by
   induction hr with
   | here hx hn =>
@@ -111,7 +111,7 @@ theorem MarkStep.trans {d1 d2 d3 : node_memo.NodeMemo Bool} {t1 t2 t3 : List U32
 /-- Setting a node's flag in the plain walk's table reaches it and keeps every other reached node. -/
 theorem bool_mark {deps after : node_memo.NodeMemo Bool} {c : U32} {old : Bool}
     (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
-      deps (UScalar.cast .Usize c) true = ok (old, after)) :
+      deps (UScalar.cast .Usize c) true = Result.ok (old, after)) :
     memoFlag deps c.val = old ∧ ∀ u, MarkedB after u ↔ u = c ∨ MarkedB deps u := by
   obtain ⟨hOld, _, hMark⟩ := memo_replace_flag hm
   rw [U32.cast_Usize_val_eq] at hOld hMark
@@ -127,18 +127,18 @@ theorem bool_mark {deps after : node_memo.NodeMemo Bool} {c : U32} {old : Bool}
 and push it onto the worklist when it was not reached before; then continue with `K`. -/
 theorem mark_tail {α : Type} {deps after : node_memo.NodeMemo Bool} {c : U32} {b1 : Bool}
     (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
-      deps (UScalar.cast .Usize c) true = ok (b1, after))
+      deps (UScalar.cast .Usize c) true = Result.ok (b1, after))
     {tr : Bool} {undo : alloc.vec.Vec Usize} {todo : alloc.vec.Vec U32}
     {K : node_memo.NodeMemo Bool → alloc.vec.Vec Usize → alloc.vec.Vec U32 → Result α} {r : α}
     (h : (if b1 then K after undo todo else do
         let v3 ← if tr then do
             let i2 ← lift (UScalar.cast .Usize c)
             alloc.vec.Vec.push undo i2
-          else ok undo
+          else Result.ok undo
         let todo4 ← alloc.vec.Vec.push todo c
-        K after v3 todo4) = ok r) :
+        K after v3 todo4) = Result.ok r) :
     ∃ v v1 todo', MarkStep deps todo.val v todo'.val ∧ (∀ u ∈ todo'.val, u ∈ todo.val ∨ u = c) ∧
-      MarkedB v c ∧ K v v1 todo' = ok r := by
+      MarkedB v c ∧ K v v1 todo' = Result.ok r := by
   obtain ⟨hget, hmk⟩ := bool_mark hm
   have hmono : ∀ u, MarkedB deps u → MarkedB after u := fun u hu => (hmk u).mpr (.inr hu)
   cases b1 with
@@ -196,14 +196,14 @@ theorem closedB_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.N
 /-- The literal check made when the plain dependency walk pops a node. Checking a string can also set the package cache. -/
 def WalkLiteral (a b : parse.Input) : expr_ast.Node → Prop
   | .Nat _ => b.string_package = a.string_package ∧
-      parse.Input.literal_dependencies a (Array.to_slice term.NAT_LITERAL_NAMES) = ok (.Ok ())
-  | .Str _ => ∃ c, parse.Input.string_literal_support a = ok (.Ok (), c) ∧ b.string_package = c.string_package
+      parse.Input.literal_dependencies a (Array.to_slice term.NAT_LITERAL_NAMES) = Result.ok (.Ok ())
+  | .Str _ => ∃ c, parse.Input.string_literal_support a = Result.ok (.Ok (), c) ∧ b.string_package = c.string_package
   | _ => b.string_package = a.string_package
 
 /-- Induction over the nodes actually popped by a successful plain dependency walk. Each step supplies its literal check, declared constants and the marks made on its children. -/
 theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (P : parse.Input → List U32 → Prop)
-    (done_ : ∀ a, out.2.1 = a → P a [])
+    (done_ : ∀ a, out.2.1 = a → P a ([] : List _))
     (step : ∀ (a b : parse.Input) (tail next : List U32) (e : U32) (nd : expr_ast.Node),
       termCell a.t.scope e.val = some nd →
       b.t = a.t → b.env = a.env → b.views = a.views → b.recording_deps = a.recording_deps → b.base_verdicts = a.base_verdicts →
@@ -211,7 +211,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       (∀ u ∈ next, u ∈ tail ∨ u ∈ nodeChildren nd) →
       (∀ n ∈ nodeConsts nd, Declared a n) → (∀ c ∈ nodeChildren nd, MarkedB b.dependencies c) →
       P b next → P a (tail ++ [e])) :
-    ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
+    ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
       TermStoreWF self.t.scope → P self todo.val := by
   sorry
 
@@ -219,19 +219,19 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
 names only declared constants at and below it, and the nodes reached before stay reached. -/
 theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
-      parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
+      parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
       TermStoreWF self.t.scope →
       ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   intro todo self out run accepted wf
   let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
   apply depB_loop_induct (out := out) P _ _ todo self run accepted wf
@@ -259,7 +259,7 @@ theorem depB_loop_ok :
 #print axioms depB_loop_ok
 
 theorem mark_dependency_ok {self self1 : parse.Input} {e : U32} {b : Bool}
-    (h : parse.Input.mark_dependency self e = ok (b, self1)) :
+    (h : parse.Input.mark_dependency self e = Result.ok (b, self1)) :
     self1.t = self.t ∧ self1.env = self.env ∧ self1.views = self.views ∧
       self1.recording_deps = self.recording_deps ∧ memoFlag self.dependencies e.val = b ∧
       (∀ u, MarkedB self1.dependencies u ↔ u = e ∨ MarkedB self.dependencies u) ∧
@@ -293,7 +293,7 @@ theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.
 
 theorem string_literal_support_deps {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = ok (r, self')) : self'.dependencies = self.dependencies := by
+    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : self'.dependencies = self.dependencies := by
   obtain ⟨b, rfl⟩ := string_literal_support_package h
   rfl
 
@@ -313,7 +313,7 @@ structure ClosedS (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Nod
 
 /-- With nothing pending, a checked node names only declared constants at and below it. -/
 theorem ClosedS.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {sm : parse.StreamMemo}
-    (h : ClosedS declared nodes sm []) {u n : U32} (hr : ConstReach nodes u n) :
+    (h : ClosedS declared nodes sm ([] : List _)) {u n : U32} (hr : ConstReach nodes u n) :
     MarkedS sm u → declared n := by
   induction hr with
   | here hx hn =>
@@ -329,20 +329,20 @@ theorem ClosedS.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast
 
 /-- `StreamMemo::deps_ok` (`parse.rs:297-302`) reads a node's bit. -/
 theorem deps_ok_iff {sm : parse.StreamMemo} {e : U32} {b : Bool}
-    (h : parse.StreamMemo.impl.deps_ok sm e = ok b) : b = true ↔ MarkedS sm e := by
+    (h : parse.StreamMemo.impl.deps_ok sm e = Result.ok b) : b = true ↔ MarkedS sm e := by
   sorry
 
 /-- `StreamMemo::set_deps_ok` (`parse.rs:309-316`) sets a node's bit and keeps every other bit and the
 parameter table. -/
 theorem set_deps_ok_spec {sm sm' : parse.StreamMemo} {e : U32}
-    (h : parse.StreamMemo.set_deps_ok sm e = ok sm') :
+    (h : parse.StreamMemo.set_deps_ok sm e = Result.ok sm') :
     (∀ u, MarkedS sm' u ↔ u = e ∨ MarkedS sm u) ∧ sm'.param_ok = sm.param_ok := by
   sorry
 
 /-- `StreamMemo::test_and_set_deps_ok` (`parse.rs:318-329`) answers a node's old bit, sets it, and keeps
 every other bit and the parameter table. -/
 theorem test_and_set_deps_ok_spec {sm sm' : parse.StreamMemo} {e : U32} {b : Bool}
-    (h : parse.StreamMemo.test_and_set_deps_ok sm e = ok (b, sm')) :
+    (h : parse.StreamMemo.test_and_set_deps_ok sm e = Result.ok (b, sm')) :
     (b = true ↔ MarkedS sm e) ∧ (∀ u, MarkedS sm' u ↔ u = e ∨ MarkedS sm u) ∧
       sm'.param_ok = sm.param_ok := by
   sorry
@@ -352,13 +352,13 @@ node names only declared constants at and below it, the nodes checked before sta
 checks only nodes below its worklist. -/
 theorem depS_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
-      parse.Input.check_dependencies_monotonic_loop_loop todo self = ok out → out.1 = .Ok () →
+      parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok out → out.1 = .Ok () →
       TermStoreWF self.t.scope →
       ClosedS (Declared self) (termCell self.t.scope) self.stream_memo todo.val →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ out.2.1.dependencies = self.dependencies ∧
         out.2.1.stream_memo.param_ok = self.stream_memo.param_ok ∧
-        ClosedS (Declared out.2.1) (termCell self.t.scope) out.2.1.stream_memo [] ∧
+        ClosedS (Declared out.2.1) (termCell self.t.scope) out.2.1.stream_memo ([] : List _) ∧
         (∀ u, MarkedS self.stream_memo u → MarkedS out.2.1.stream_memo u) ∧
         MarksBound (termCell self.t.scope) (MarkedS self.stream_memo) (MarkedS out.2.1.stream_memo)
           todo.val := by
@@ -368,8 +368,8 @@ theorem depS_loop_ok :
 table empty, and the plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
-    ClosedS (Declared inp) (termCell inp.t.scope) inp.stream_memo [] ∧ ∀ j, memoFlag inp.dependencies j = false
-  else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies []
+    ClosedS (Declared inp) (termCell inp.t.scope) inp.stream_memo ([] : List _) ∧ ∀ j, memoFlag inp.dependencies j = false
+  else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies ([] : List _)
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=
@@ -379,7 +379,7 @@ def DepMarked (inp : parse.Input) (u : U32) : Prop :=
 `root` is declared, the dependency table stays closed, and every node it newly marks lies in every
 child-closed set containing `root`. -/
 theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t.scope)
-    (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = ok (.Ok (), self')) :
+    (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧

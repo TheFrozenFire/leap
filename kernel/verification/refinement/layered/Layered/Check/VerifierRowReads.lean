@@ -12,7 +12,7 @@ namespace Layered.Check
 
 theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {op bitwise f : U32} (table : EnvRows ev rows) (wf : TermStoreWF t.scope)
-    (call : native.bitwise_function t ev op bitwise = ok (some f)) :
+    (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
     ∃ d v hints head us, rows op = some d ∧ d.kind = .Definition v hints ∧
       termCell t.scope v.val = some (.App head f) ∧
       termCell t.scope head.val = some (.Const bitwise us) := by
@@ -47,12 +47,12 @@ theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32
 theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {unary f : U32} {over : Bool} {domain : Option U32}
     (table : EnvRows ev rows) (wf : TermStoreWF t.scope)
-    (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
+    (call : native.fix_functional t ev unary over = Result.ok (some (domain, f))) :
     ∃ d v hints body head args sl, rows unary = some d ∧ d.kind = .Definition v hints ∧
       ((over = false ∧ domain = none ∧ body = v) ∨
        (over = true ∧ ∃ dom, domain = some dom ∧ termCell t.scope v.val = some (.Lam dom body))) ∧
-      term.Terms.spine t body = ok (head, args) ∧
-      small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok sl ∧
+      term.Terms.spine t body = Result.ok (head, args) ∧
+      small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = Result.ok sl ∧
       sl.val.length = 4 ∧ sl.val[3]? = some f := by
   unfold native.fix_functional at call
   simp only [env.Environment.impl.decls, bind_ok] at call
@@ -97,8 +97,8 @@ private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
     {args : small_args.Arguments} {sl : Slice U32} {raw : RawTerm}
     (wf : TermStoreWF t.scope)
     (value : RawTermDenotes (termCell t.scope) body raw)
-    (spine : term.Terms.spine t body = ok (head, args))
-    (sliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok sl)
+    (spine : term.Terms.spine t body = Result.ok (head, args))
+    (sliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = Result.ok sl)
     (four : sl.val.length = 4) (last : sl.val[3]? = some f) :
     ∃ left right, raw = .app left right ∧ RawTermDenotes (termCell t.scope) f right := by
   obtain ⟨okArgs, headRead, all⟩ := terms_spine_spec wf value spine
@@ -123,7 +123,7 @@ The bitwise verifier wraps that domain and argument together before applying the
 theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {unary f : U32} {over : Bool} {domain : Option U32}
     (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
-    (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
+    (call : native.fix_functional t ev unary over = Result.ok (some (domain, f))) :
     ∃ d v hints left right, rows unary = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) f right ∧
       ((over = false ∧ domain = none ∧ RawTermDenotes (termCell t.scope) v (.app left right)) ∨
@@ -142,7 +142,7 @@ theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synt
 theorem bitwise_function_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {op bitwise f : U32}
     (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
-    (call : native.bitwise_function t ev op bitwise = ok (some f)) :
+    (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
     ∃ d v hints us rf, rows op = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) v (.app (.const bitwise us) rf) ∧
       RawTermDenotes (termCell t.scope) f rf := by

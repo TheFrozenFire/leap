@@ -21,7 +21,7 @@ namespace Layered.Check
 
 private theorem quotient_name_of {x : Str}
     (hx : x = toStr "Quot" ∨ x = toStr "Quot.mk" ∨ x = toStr "Quot.lift" ∨ x = toStr "Quot.ind") :
-    builtins.quotient_name x = ok true := by
+    builtins.quotient_name x = Result.ok true := by
   unfold builtins.quotient_name
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   rcases hx with rfl | rfl | rfl | rfl <;> simp
@@ -29,10 +29,10 @@ private theorem quotient_name_of {x : Str}
 /-- `Checker::new` over a term store and environment, without overlays. -/
 private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = ok ck) :
+    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
-      nbe.Known.new ev synthetic.Context.LIVE = ok ck.en.known ∧
+      nbe.Known.new ev synthetic.Context.LIVE = Result.ok ck.en.known ∧
       ck.en.packed.val = [] ∧ ck.en.extra.val = [] ∧
       ck.en.locals.val = [] ∧ ck.en.s.verdict_known = ck.en.known ∧
       (s.verdict_known = ck.en.known → ck.en.s.native = s.native) ∧
@@ -42,8 +42,8 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
 /-- The private checker of a quotient primitive starts with no native verdicts. -/
 private theorem checker_new_default_native {t : term.Terms} {ev : env.Environment}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (hs : nbe.Store.Insts.CoreDefaultDefault.default = ok s)
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = ok ck) :
+    (hs : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
+    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.s.native.contents.entries = [] := by
   sorry
 
@@ -51,15 +51,15 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
-    (hks : ∃ x, StdModel.strOfString k = ok x)
+    (hks : ∃ x, StdModel.strOfString k = Result.ok x)
     (hroot : inp.root = false)
-    (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
+    (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
-       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = ok (quot, eA))) ∧
-      env.Environment.name eA (toStr "Quot.mk") = ok (mk, eB) ∧
-      env.Environment.name eB (toStr "Eq") = ok (eq, e3) ∧
+       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
+      env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
+      env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
       ((kind = toStr "type" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot")) ∨
        (kind = toStr "ctor" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot.mk")) ∨
        (kind = toStr "lift" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot.lift")) ∨
@@ -88,7 +88,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         inp'.env.name_keys = e3.name_keys ∧
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
-        nbe.Known.new e3 synthetic.Context.LIVE = ok ck6.en.known ∧
+        nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
         ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧

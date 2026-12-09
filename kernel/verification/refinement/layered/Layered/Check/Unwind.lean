@@ -3,10 +3,10 @@ import LeapRefinement.Fixpoint
 /-!
 # Unwinding an Accepted Call
 
-`unwind h` decomposes a hypothesis `h : e = ok v` about an extracted function body into the cases in
+`unwind h` decomposes a hypothesis `h : e = Result.ok v` about an extracted function body into the cases in
 which it returns: it binds each opaque step, reduces binds of values and reassociates nested binds,
 splits branches, and names the components of tuples bound by `let (a, b) := …`. `unwind h using
-[l₁, …]` also records, for each opaque step `f … = ok x`, what the lemmas `lᵢ` about `f` conclude
+[l₁, …]` also records, for each opaque step `f … = Result.ok x`, what the lemmas `lᵢ` about `f` conclude
 from it.
 -/
 
@@ -66,7 +66,7 @@ def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
     evalTactic (← `(tactic| first | simp only at $h:ident | split at $h:ident))
 
 open Lean Elab Tactic Meta in
-/-- The function a lemma's last hypothesis `f .. = ok ..` is about. -/
+/-- The function a lemma's last hypothesis `f .. = Result.ok ..` is about. -/
 def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext do
   let ty ← match (← getLCtx).findFromUserName? n with
     | some ld => instantiateMVars ld.type
@@ -77,7 +77,7 @@ def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext do
     return l.consumeMData.getAppFn.constName?
 
 open Lean Elab Tactic Meta in
-/-- One step of decomposing an accepted call `h : e = ok v`: reduce or reassociate a bind of a value
+/-- One step of decomposing an accepted call `h : e = Result.ok v`: reduce or reassociate a bind of a value
 or of a bind, split a bound or outer branch, or bind an opaque first step and split the bound value
 into its components; fails once `e` is a value or an opaque call. -/
 def unwindStepCore (h : Ident) (lems : Array Ident) (ty : Expr) : TacticM Unit := withMainContext do
@@ -120,7 +120,7 @@ elab "unwind_step " h:ident lems:ident* : tactic => withMainContext do
   unwindStepCore h lems (← instantiateMVars (← getLocalDeclFromUserName h.getId).type)
 
 open Lean Elab Tactic Meta in
-/-- Clear the recorded steps `e = ok v` of an unwound call. -/
+/-- Clear the recorded steps `e = Result.ok v` of an unwound call. -/
 elab "clear_steps" : tactic => withMainContext do
   for ld in (← getLCtx) do
     if ld.isImplementationDetail then continue

@@ -16,37 +16,37 @@ open Leap.EndStatement (arenaCell)
 namespace Layered.Check
 
 theorem reserved_shape_nat :
-    builtins.reserved_shape (toStr "Nat") = ok (some (0#usize, .Inductive 0#usize 0#usize .Nat)) := by
+    builtins.reserved_shape (toStr "Nat") = Result.ok (some (0#usize, .Inductive 0#usize 0#usize .Nat)) := by
   unfold builtins.reserved_shape
   simp (disch := (rw [U32.max_eq]; decide)) [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, toStr_eq_iff]
 
 theorem reserved_shape_natZero :
-    builtins.reserved_shape (toStr "Nat.zero") = ok (some (0#usize, .Constructor (toStr "Nat") 0#usize 0#usize)) := by
+    builtins.reserved_shape (toStr "Nat.zero") = Result.ok (some (0#usize, .Constructor (toStr "Nat") 0#usize 0#usize)) := by
   unfold builtins.reserved_shape
   simp (disch := (rw [U32.max_eq]; decide)) [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, toStr_eq_iff]
 
 theorem reserved_shape_natSucc :
-    builtins.reserved_shape (toStr "Nat.succ") = ok (some (0#usize, .Constructor (toStr "Nat") 0#usize 1#usize)) := by
+    builtins.reserved_shape (toStr "Nat.succ") = Result.ok (some (0#usize, .Constructor (toStr "Nat") 0#usize 1#usize)) := by
   unfold builtins.reserved_shape
   simp (disch := (rw [U32.max_eq]; decide)) [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, toStr_eq_iff]
 
 theorem reserved_shape_boolTrue :
-    builtins.reserved_shape (toStr "Bool.true") = ok (some (0#usize, .Constructor (toStr "Bool") 0#usize 0#usize)) := by
+    builtins.reserved_shape (toStr "Bool.true") = Result.ok (some (0#usize, .Constructor (toStr "Bool") 0#usize 0#usize)) := by
   unfold builtins.reserved_shape
   simp (disch := (rw [U32.max_eq]; decide)) [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, toStr_eq_iff]
 
 theorem reserved_shape_boolFalse :
-    builtins.reserved_shape (toStr "Bool.false") = ok (some (0#usize, .Constructor (toStr "Bool") 0#usize 0#usize)) := by
+    builtins.reserved_shape (toStr "Bool.false") = Result.ok (some (0#usize, .Constructor (toStr "Bool") 0#usize 0#usize)) := by
   unfold builtins.reserved_shape
   simp (disch := (rw [U32.max_eq]; decide)) [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, toStr_eq_iff]
 
-theorem sliceEq_u32_true {a b : Slice U32} (h : StdModel.sliceEq core.cmp.PartialEqU32 a b = ok true) :
+theorem sliceEq_u32_true {a b : Slice U32} (h : StdModel.sliceEq core.cmp.PartialEqU32 a b = Result.ok true) :
     a.val = b.val := by
   unfold StdModel.sliceEq at h
   split at h
   · rename_i hlen
     have key : ∀ (xs ys : List U32), xs.length = ys.length →
-        List.allM (fun (p : U32 × U32) => core.cmp.PartialEqU32.eq p.1 p.2) (xs.zip ys) = ok true → xs = ys := by
+        List.allM (fun (p : U32 × U32) => core.cmp.PartialEqU32.eq p.1 p.2) (xs.zip ys) = Result.ok true → xs = ys := by
       intro xs
       induction xs with
       | nil => intro ys hl _; cases ys <;> simp_all
@@ -59,7 +59,7 @@ theorem sliceEq_u32_true {a b : Slice U32} (h : StdModel.sliceEq core.cmp.Partia
           obtain ⟨c, hc, hall⟩ := bind_eq_ok hall
           have hc' : c = decide (x = y) := by
             have := Result.ok_injective (hc.symm.trans (by simp [core.cmp.impls.PartialEqU32.eq, liftFun2] :
-              core.cmp.PartialEqU32.eq x y = ok (decide (x = y))))
+              core.cmp.PartialEqU32.eq x y = Result.ok (decide (x = y))))
             exact this
           subst hc'
           by_cases hxy : x = y
@@ -75,7 +75,7 @@ theorem sliceEq_u32_true {a b : Slice U32} (h : StdModel.sliceEq core.cmp.Partia
 def ShapeKind (ev : env.Environment) (d : env.Decl) : builtins.Shape → Prop
   | .Inductive np ni expected => ∃ params indices ctors r1 r2 r3 all r4 r5,
       d.kind = .Inductive params indices ctors r1 r2 r3 all r4 r5 ∧ params = np ∧ indices = ni ∧
-      all.val = [d.name] ∧ builtins.ctors_match ev (alloc.vec.Vec.deref ctors) expected = ok true
+      all.val = [d.name] ∧ builtins.ctors_match ev (alloc.vec.Vec.deref ctors) expected = Result.ok true
   | .Constructor _ _ _ => ∃ induct params fields, d.kind = .Constructor induct params fields
   | .Axiom => True
 
@@ -84,9 +84,9 @@ shape's kind; an inductive is its own single-member family with the reserved con
 theorem validate_shape_kind {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {nm : alloc.sync.Arc Str} {a : Usize} {sh : builtins.Shape}
     (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
-      (UScalar.cast .Usize d.name) = ok nm)
-    (hs : builtins.reserved_shape nm = ok (some (a, sh)))
-    (h : builtins.validate t ev ctx d = ok (.Ok (), t')) : ShapeKind ev d sh := by
+      (UScalar.cast .Usize d.name) = Result.ok nm)
+    (hs : builtins.reserved_shape nm = Result.ok (some (a, sh)))
+    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) : ShapeKind ev d sh := by
   obtain ⟨hu, hp⟩ := validate_shape_safe hname hs h
   unfold builtins.validate at h
   simp only [env.Environment.impl.names, lift, bind_ok, hname, alloc.sync.Arc.as_ref, hs] at h
@@ -171,11 +171,11 @@ theorem validate_shape_kind {t t' : term.Terms} {ev : env.Environment} {ctx : sy
 
 /-- An accepting `ctors_match` loop reads, at every remaining position, the expected constructor name. -/
 theorem ctors_match_loop_inr (ctors : Slice U32) (ev : env.Environment) (exp : builtins.Ctors) :
-    ∀ (i : Usize), builtins.ctors_match_loop ctors ev exp i = ok (Sum.inr ()) →
+    ∀ (i : Usize), builtins.ctors_match_loop ctors ev exp i = Result.ok (Sum.inr ()) →
       ∀ (j : Usize), i.val ≤ j.val → j.val < ctors.val.length →
         ∃ c nm, ctors.val[j.val]? = some c ∧
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize c) = ok nm ∧
-          builtins.Ctors.name exp j = ok nm := by
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize c) = Result.ok nm ∧
+          builtins.Ctors.name exp j = Result.ok nm := by
   partial_induct builtins.ctors_match_loop
   intro loop ih i h j hij hj
   beta_reduce at h
@@ -186,7 +186,7 @@ theorem ctors_match_loop_inr (ctors : Slice U32) (ev : env.Environment) (exp : b
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    have hne : core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr a1 s1 = ok (!decide (a1 = s1)) := by
+    have hne : core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr a1 s1 = Result.ok (!decide (a1 = s1)) := by
       simp [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default, Str.Insts.CoreCmpPartialEqStr.eq]
     rw [hne, bind_ok] at h
     by_cases hsame : a1 = s1
@@ -213,12 +213,12 @@ theorem ctors_match_loop_inr (ctors : Slice U32) (ev : env.Environment) (exp : b
 
 /-- The constructor names `ctors_match` accepts for the reserved `Nat` family. -/
 theorem ctors_match_nat {ev : env.Environment} {ctors : Slice U32}
-    (h : builtins.ctors_match ev ctors .Nat = ok true) :
+    (h : builtins.ctors_match ev ctors .Nat = Result.ok true) :
     ∃ z s, ctors.val = [z, s] ∧
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize z) =
-        ok (toStr "Nat.zero") ∧
+        Result.ok (toStr "Nat.zero") ∧
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names (UScalar.cast .Usize s) =
-        ok (toStr "Nat.succ") := by
+        Result.ok (toStr "Nat.succ") := by
   unfold builtins.ctors_match at h
   simp only [builtins.Ctors.len, bind_ok] at h
   split at h

@@ -10,10 +10,10 @@ namespace Layered.Check
 /-- An occupied inductive row supplies its first constructor to the visibility check. -/
 theorem first_constructor_of_row {inp : parse.Input} {n ctor : U32} {d : env.Decl}
     {params indices ctors recursive reflexive nested all result index}
-    (get : env.Environment.get inp.env n = ok (.Ok d))
+    (get : env.Environment.get inp.env n = Result.ok (.Ok d))
     (kind : d.kind = .Inductive params indices ctors recursive reflexive nested all result index)
     (first : ctors.val.head? = some ctor) :
-    quotient.first_constructor inp n = ok (some ctor) := by
+    quotient.first_constructor inp n = Result.ok (some ctor) := by
   unfold quotient.first_constructor
   simp only [get, bind_ok, kind]
   cases values : ctors.val with
@@ -25,9 +25,9 @@ theorem first_constructor_of_row {inp : parse.Input} {n ctor : U32} {d : env.Dec
 
 /-- The selected constructor is the head of the stored inductive row. -/
 theorem row_of_first_constructor {inp : parse.Input} {n ctor : U32}
-    (call : quotient.first_constructor inp n = ok (some ctor)) :
+    (call : quotient.first_constructor inp n = Result.ok (some ctor)) :
     ∃ d params indices ctors recursive reflexive nested all result index,
-      env.Environment.get inp.env n = ok (.Ok d) ∧
+      env.Environment.get inp.env n = Result.ok (.Ok d) ∧
       d.kind = .Inductive params indices ctors recursive reflexive nested all result index ∧
       ctors.val.head? = some ctor := by
   unfold quotient.first_constructor at call
@@ -54,11 +54,11 @@ noncomputable abbrev copyBucket (inp : parse.Input) (display : U32) :=
 
 /-- The selected slice preserves bucket order, including an empty bucket. -/
 theorem quotient_member_slice {inp : parse.Input} {quot display : U32} {kind : Str} {out : Option U32}
-    (call : parse.views.Input.quotient_member inp quot kind display = ok out) :
+    (call : parse.views.Input.quotient_member inp quot kind display = Result.ok out) :
     ∃ candidates : Slice U32,
-      ((copyBucket inp display = ok none ∧ candidates.val = [display]) ∨
-       ∃ copies, copyBucket inp display = ok (some copies) ∧ candidates.val = copies.val) ∧
-      parse.views.Input.quotient_member_among inp candidates quot kind = ok out := by
+      ((copyBucket inp display = Result.ok none ∧ candidates.val = [display]) ∨
+       ∃ copies, copyBucket inp display = Result.ok (some copies) ∧ candidates.val = copies.val) ∧
+      parse.views.Input.quotient_member_among inp candidates quot kind = Result.ok out := by
   unfold parse.views.Input.quotient_member at call
   obtain ⟨bucket, selected, call⟩ := bind_eq_ok call
   cases bucket with
@@ -73,14 +73,14 @@ theorem quotient_member_slice {inp : parse.Input} {quot display : U32} {kind : S
 
 /-- Success requires the family's current owner and absence of an existing member. -/
 theorem check_quotient_member_ok {inp : parse.Input} {quot display : U32} {kind : Str}
-    (call : parse.views.Input.check_quotient_member inp quot kind display = ok (.Ok ())) :
-    storage.packed.OwnerMap.owner inp.views.owners quot = ok inp.views.current ∧
-    parse.views.Input.quotient_member inp quot kind display = ok none := by
+    (call : parse.views.Input.check_quotient_member inp quot kind display = Result.ok (.Ok ())) :
+    storage.packed.OwnerMap.owner inp.views.owners quot = Result.ok inp.views.current ∧
+    parse.views.Input.quotient_member inp quot kind display = Result.ok none := by
   unfold parse.views.Input.check_quotient_member at call
   obtain ⟨owner, found, call⟩ := bind_eq_ok call
   obtain ⟨other, test, call⟩ := bind_eq_ok call
   change (do let b ← core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 owner inp.views.current
-             ok (!b)) = ok other at test
+             Result.ok (!b)) = Result.ok other at test
   rw [Leap.Refinement.Models.option_eq_u32_spec, bind_ok] at test
   cases Result.ok_injective test
   by_cases same : owner = inp.views.current
@@ -102,13 +102,13 @@ noncomputable abbrev memberRow (inp : parse.Input) (candidate : U32) :=
     PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord inp.env.decls candidate
 
 def QuotientMemberAt (inp : parse.Input) (quot : U32) (kind : Str) (candidate : U32) : Prop :=
-  ∃ (d : env.Decl) (k : String), memberRow inp candidate = ok (some d) ∧ d.kind = .Quot k ∧
-    alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind = ok true ∧
-    quotient.family inp d = ok (some quot)
+  ∃ (d : env.Decl) (k : String), memberRow inp candidate = Result.ok (some d) ∧ d.kind = .Quot k ∧
+    alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind = Result.ok true ∧
+    quotient.family inp d = Result.ok (some quot)
 
 private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kind : Str)
     (xs : Slice U32) : ∀ i out,
-    parse.views.Input.quotient_member_among_loop xs kind inp quot i = ok out →
+    parse.views.Input.quotient_member_among_loop xs kind inp quot i = Result.ok out →
     out = (xs.val.drop i.val).find? (fun n => @decide (QuotientMemberAt inp quot kind n) (Classical.propDecidable _)) := by
   classical
   partial_induct parse.views.Input.quotient_member_among_loop
@@ -120,7 +120,7 @@ private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kin
     obtain ⟨cand, indexed, call⟩ := bind_eq_ok call
     simp only [indexed, bind_ok] at call
     obtain ⟨row, found, call⟩ := bind_eq_ok call
-    change memberRow inp cand = ok row at found
+    change memberRow inp cand = Result.ok row at found
     obtain ⟨choice, selected, call⟩ := bind_eq_ok call
     have hc : choice = (if QuotientMemberAt inp quot kind cand then Sum.inr (some cand) else Sum.inl ()) := by
       cases row with
@@ -145,11 +145,11 @@ private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kin
             by_cases yes : family = some quot
             · subst family
               have hit : QuotientMemberAt inp quot kind cand := ⟨_, _, found, hk, hs, hf⟩
-              simp only [decide_true, ↓reduceIte, ok.injEq] at hb
+              simp only [decide_true, ↓reduceIte, Result.ok.injEq] at hb
               subst branch
               simpa [hit] using (Result.ok_injective selected).symm
             · have miss : ¬ QuotientMemberAt inp quot kind cand := by simp [QuotientMemberAt, found, hk, hf, yes]
-              simp only [decide_eq_false yes, Bool.false_eq_true, ↓reduceIte, ok.injEq] at hb
+              simp only [decide_eq_false yes, Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hb
               subst branch
               simpa [miss] using (Result.ok_injective selected).symm
         | _ =>
@@ -174,7 +174,7 @@ private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kin
 
 theorem quotient_member_among_first {inp : parse.Input} {quot : U32} {kind : Str}
     {xs : Slice U32} {out : Option U32}
-    (call : parse.views.Input.quotient_member_among inp xs quot kind = ok out) :
+    (call : parse.views.Input.quotient_member_among inp xs quot kind = Result.ok out) :
     out = xs.val.find? (fun n => @decide (QuotientMemberAt inp quot kind n) (Classical.propDecidable _)) := by
   simpa using quotient_member_loop_first inp quot kind xs 0#usize out call
 
@@ -186,10 +186,10 @@ private theorem guardChoice {α : Type} {enabled : Bool} {test : Result Verdict}
     (call : (if enabled then do
           let r ← test
           match r with
-          | .Ok _ => ok (Sum.inl x)
-          | .Err _ => ok (Sum.inr (r, inp))
-        else ok (Sum.inl x)) = ok stage) :
-    (stage = .inl x ∧ (enabled = true → test = ok (.Ok ()))) ∨
+          | .Ok _ => Result.ok (Sum.inl x)
+          | .Err _ => Result.ok (Sum.inr (r, inp))
+        else Result.ok (Sum.inl x)) = Result.ok stage) :
+    (stage = .inl x ∧ (enabled = true → test = Result.ok (.Ok ()))) ∨
     ∃ err, stage = .inr (.Err err, inp) := by
   cases enabled with
   | false => cases Result.ok_injective call; exact .inl ⟨rfl, by simp⟩
@@ -201,13 +201,13 @@ private theorem guardChoice {α : Type} {enabled : Bool} {test : Result Verdict}
 
 private theorem ctorChoice {ctor : Option U32} {inp : parse.Input} {stage : Sum Unit (Verdict × parse.Input)}
     (call : (match ctor with
-        | none => ok (Sum.inl ())
+        | none => Result.ok (Sum.inl ())
         | some c => do
           let r ← parse.views.Input.check_dependency_visibility inp c
           match r with
-          | .Ok _ => ok (Sum.inl ())
-          | .Err _ => ok (Sum.inr (r, inp))) = ok stage) :
-    (stage = .inl () ∧ (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility inp c = ok (.Ok ()))) ∨
+          | .Ok _ => Result.ok (Sum.inl ())
+          | .Err _ => Result.ok (Sum.inr (r, inp))) = Result.ok stage) :
+    (stage = .inl () ∧ (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility inp c = Result.ok (.Ok ()))) ∨
     ∃ err, stage = .inr (.Err err, inp) := by
   cases ctor with
   | none => cases Result.ok_injective call; exact .inl ⟨rfl, by simp⟩
@@ -219,27 +219,27 @@ private theorem ctorChoice {ctor : Option U32} {inp : parse.Input} {stage : Sum 
 
 /-- Successful declaration preserves the actual arguments, environments and returned terms of each admission check. -/
 theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
-    (call : quotient.declare inp d kind = ok (.Ok (), out)) :
+    (call : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
     ∃ spelling display first quot selected mk atMk eq atEq ctor checked t,
-    parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
-    quotient.primitive_name kind = ok (.Ok spelling) ∧
+    parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
+    quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
     ((inp.root = false ∧ first = inp ∧ display = d.name) ∨
-      (inp.root = true ∧ parse.views.Input.display_name inp d.name = ok (display, first))) ∧
+      (inp.root = true ∧ parse.views.Input.display_name inp d.name = Result.ok (display, first))) ∧
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord first.env.names
-        (UScalar.cast .Usize display) = ok spelling ∧
+        (UScalar.cast .Usize display) = Result.ok spelling ∧
     ((kind = toStr "type" ∧ quot = d.name ∧ selected = first) ∨
-     (kind ≠ toStr "type" ∧ quotient.prerequisite first (toStr "Quot") = ok (quot, selected))) ∧
-    quotient.prerequisite selected (toStr "Quot.mk") = ok (mk, atMk) ∧
-    (kind ≠ toStr "type" → parse.views.Input.check_dependency_visibility atMk quot = ok (.Ok ())) ∧
-    ((kind = toStr "lift" ∨ kind = toStr "ind") → parse.views.Input.check_dependency_visibility atMk mk = ok (.Ok ())) ∧
-    quotient.prerequisite atMk (toStr "Eq") = ok (eq, atEq) ∧
-    parse.views.Input.check_dependency_visibility atEq eq = ok (.Ok ()) ∧
-    quotient.first_constructor atEq eq = ok ctor ∧
-    (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility atEq c = ok (.Ok ())) ∧
-    quotient.check_primitive atEq d kind quot mk (some eq) = ok (.Ok (), checked) ∧
-    (kind ≠ toStr "type" → parse.views.Input.check_quotient_member checked quot kind display = ok (.Ok ())) ∧
-    builtins.validate checked.t checked.env synthetic.Context.LIVE d = ok (.Ok (), t) ∧
-    parse.Input.insert_decl_arc {checked with t} d = ok (.Ok (), out) := by
+     (kind ≠ toStr "type" ∧ quotient.prerequisite first (toStr "Quot") = Result.ok (quot, selected))) ∧
+    quotient.prerequisite selected (toStr "Quot.mk") = Result.ok (mk, atMk) ∧
+    (kind ≠ toStr "type" → parse.views.Input.check_dependency_visibility atMk quot = Result.ok (.Ok ())) ∧
+    ((kind = toStr "lift" ∨ kind = toStr "ind") → parse.views.Input.check_dependency_visibility atMk mk = Result.ok (.Ok ())) ∧
+    quotient.prerequisite atMk (toStr "Eq") = Result.ok (eq, atEq) ∧
+    parse.views.Input.check_dependency_visibility atEq eq = Result.ok (.Ok ()) ∧
+    quotient.first_constructor atEq eq = Result.ok ctor ∧
+    (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility atEq c = Result.ok (.Ok ())) ∧
+    quotient.check_primitive atEq d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
+    (kind ≠ toStr "type" → parse.views.Input.check_quotient_member checked quot kind display = Result.ok (.Ok ())) ∧
+    builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
+    parse.Input.insert_decl_arc {checked with t} d = Result.ok (.Ok (), out) := by
   unfold quotient.declare at call
   obtain ⟨r, closed, call⟩ := bind_eq_ok call
   cases r with
@@ -252,7 +252,7 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
   simp only [parse.Input.is_root, bind_ok] at call
   obtain ⟨⟨first, display⟩, shown, call⟩ := bind_eq_ok call
   have route : (inp.root = false ∧ first = inp ∧ display = d.name) ∨
-      (inp.root = true ∧ parse.views.Input.display_name inp d.name = ok (display, first)) := by
+      (inp.root = true ∧ parse.views.Input.display_name inp d.name = Result.ok (display, first)) := by
     cases hr : inp.root with
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at shown
@@ -275,7 +275,7 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
     subst nm
     obtain ⟨⟨selected, quot⟩, choose, call⟩ := bind_eq_ok call
     have family : (kind = toStr "type" ∧ quot = d.name ∧ selected = first) ∨
-        (kind ≠ toStr "type" ∧ quotient.prerequisite first (toStr "Quot") = ok (quot, selected)) := by
+        (kind ≠ toStr "type" ∧ quotient.prerequisite first (toStr "Quot") = Result.ok (quot, selected)) := by
       by_cases ty : kind = toStr "type"
       · simp [ty] at choose
         exact .inl ⟨ty, choose.2.symm, choose.1.symm⟩
@@ -332,8 +332,8 @@ set_option maxHeartbeats 1500000 in
 -- The primitive checker inlines the guards for the family, constructor and equality rows.
 theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk eq : U32}
-    (run : quotient.check_primitive inp d kind quot mk (some eq) = ok (.Ok (), out)) :
-    ∃ ctor, quotient.first_constructor inp eq = ok (some ctor) := by
+    (run : quotient.check_primitive inp d kind quot mk (some eq) = Result.ok (.Ok (), out)) :
+    ∃ ctor, quotient.first_constructor inp eq = Result.ok (some ctor) := by
   unfold quotient.check_primitive at run
   obtain ⟨b, liftFlag, run⟩ := bind_eq_ok run
   simp only [liftFlag, bind_ok] at run
@@ -428,8 +428,8 @@ theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl}
 
 
 theorem quotient_prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n : U32}
-    (hroot : inp.root = false) (h : quotient.prerequisite inp text = ok (n, inp')) :
-    ∃ e', env.Environment.name inp.env text = ok (n, e') ∧ inp' = { inp with env := e' } := by
+    (hroot : inp.root = false) (h : quotient.prerequisite inp text = Result.ok (n, inp')) :
+    ∃ e', env.Environment.name inp.env text = Result.ok (n, e') ∧ inp' = { inp with env := e' } := by
   unfold quotient.prerequisite at h
   obtain ⟨⟨n0, e'⟩, hnm, h⟩ := bind_eq_ok h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -443,27 +443,27 @@ theorem quotient_prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n :
 /-- For a session input, each executed lookup threads its returned name table. The last visibility
 test is forced by the one-constructor check on Eq in the successful primitive admission. -/
 theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
-    (root : inp.root = false) (call : quotient.declare inp d kind = ok (.Ok (), out)) :
+    (root : inp.root = false) (call : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
     ∃ spelling quot mk eq ctor eA eB eC checked t,
-    parse.Input.check_closed inp d.name d.ty = ok (.Ok ()) ∧
-    quotient.primitive_name kind = ok (.Ok spelling) ∧
+    parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
+    quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names
-        (UScalar.cast .Usize d.name) = ok spelling ∧
+        (UScalar.cast .Usize d.name) = Result.ok spelling ∧
     ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
-     (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = ok (quot, eA))) ∧
-    env.Environment.name eA (toStr "Quot.mk") = ok (mk, eB) ∧
-    env.Environment.name eB (toStr "Eq") = ok (eq, eC) ∧
-    (kind ≠ toStr "type" → parse.views.Input.check_dependency_visibility {inp with env := eB} quot = ok (.Ok ())) ∧
+     (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
+    env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
+    env.Environment.name eB (toStr "Eq") = Result.ok (eq, eC) ∧
+    (kind ≠ toStr "type" → parse.views.Input.check_dependency_visibility {inp with env := eB} quot = Result.ok (.Ok ())) ∧
     ((kind = toStr "lift" ∨ kind = toStr "ind") →
-      parse.views.Input.check_dependency_visibility {inp with env := eB} mk = ok (.Ok ())) ∧
-    parse.views.Input.check_dependency_visibility {inp with env := eC} eq = ok (.Ok ()) ∧
-    quotient.first_constructor {inp with env := eC} eq = ok (some ctor) ∧
-    parse.views.Input.check_dependency_visibility {inp with env := eC} ctor = ok (.Ok ()) ∧
-    quotient.check_primitive {inp with env := eC} d kind quot mk (some eq) = ok (.Ok (), checked) ∧
-    (kind ≠ toStr "type" → storage.packed.OwnerMap.owner checked.views.owners quot = ok checked.views.current ∧
-      parse.views.Input.quotient_member checked quot kind d.name = ok none) ∧
-    builtins.validate checked.t checked.env synthetic.Context.LIVE d = ok (.Ok (), t) ∧
-    parse.Input.insert_decl_arc {checked with t} d = ok (.Ok (), out) := by
+      parse.views.Input.check_dependency_visibility {inp with env := eB} mk = Result.ok (.Ok ())) ∧
+    parse.views.Input.check_dependency_visibility {inp with env := eC} eq = Result.ok (.Ok ()) ∧
+    quotient.first_constructor {inp with env := eC} eq = Result.ok (some ctor) ∧
+    parse.views.Input.check_dependency_visibility {inp with env := eC} ctor = Result.ok (.Ok ()) ∧
+    quotient.check_primitive {inp with env := eC} d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
+    (kind ≠ toStr "type" → storage.packed.OwnerMap.owner checked.views.owners quot = Result.ok checked.views.current ∧
+      parse.views.Input.quotient_member checked quot kind d.name = Result.ok none) ∧
+    builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
+    parse.Input.insert_decl_arc {checked with t} d = Result.ok (.Ok (), out) := by
   obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, oc, checked, t,
     closed, primName, route, named, family, nameMk, qvis, mvis, nameEq, eqvis, firstCtor,
     cvis, primitive, member, validate, inserted⟩ := quotient_declare_calls call
@@ -472,7 +472,7 @@ theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {k
   subst first display
   have pick : ∃ eA, selected = {inp with env := eA} ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
-       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = ok (quot, eA))) := by
+       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) := by
     rcases family with ⟨ty, key, rfl⟩ | ⟨other, get⟩
     · exact ⟨_, rfl, .inl ⟨ty, key, rfl⟩⟩
     · obtain ⟨eA, found, rfl⟩ := quotient_prerequisite_nonroot root get
@@ -487,27 +487,27 @@ theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {k
 
 
 unseal Result in
-private theorem failed_replay {α : Type} {v : α} (h : Result.fail .panic = ok v) : False := vis_not_ok h
+private theorem failed_replay {α : Type} {v : α} (h : Result.fail .panic = Result.ok v) : False := vis_not_ok h
 
 /-- A replayed primitive gets its family from the declaration and its eliminator
 dependencies from that family and the row's type. The member check sees the
 returned primitive state, before the artifact reader installs the row. -/
 theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display : U32}
-    (call : quotient.check_replayed inp d display = ok (.Ok (), out)) :
+    (call : quotient.check_replayed inp d display = Result.ok (.Ok (), out)) :
     ∃ k kind spelling quot e mk eq,
-      d.kind = .Quot k ∧ StdModel.strOfString k = ok kind ∧
-      quotient.primitive_name kind = ok (.Ok spelling) ∧
+      d.kind = .Quot k ∧ StdModel.strOfString k = Result.ok kind ∧
+      quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names
-        (UScalar.cast .Usize display) = ok spelling ∧
-      quotient.family inp d = ok (some quot) ∧
+        (UScalar.cast .Usize display) = Result.ok spelling ∧
+      quotient.family inp d = Result.ok (some quot) ∧
       (((kind = toStr "lift" ∨ kind = toStr "ind") ∧ ∃ mkDisplay,
-         env.Environment.name inp.env (toStr "Quot.mk") = ok (mkDisplay, e) ∧
-         parse.views.Input.quotient_member {inp with env := e} quot (toStr "ctor") mkDisplay = ok (some mk)) ∨
+         env.Environment.name inp.env (toStr "Quot.mk") = Result.ok (mkDisplay, e) ∧
+         parse.views.Input.quotient_member {inp with env := e} quot (toStr "ctor") mkDisplay = Result.ok (some mk)) ∨
        (kind ≠ toStr "lift" ∧ kind ≠ toStr "ind" ∧ e = inp.env ∧ mk = 0#u32)) ∧
-      ((kind = toStr "lift" ∧ ∃ n, eq = some n ∧ quotient.single_inductive {inp with env := e} d.ty = ok (some n)) ∨
+      ((kind = toStr "lift" ∧ ∃ n, eq = some n ∧ quotient.single_inductive {inp with env := e} d.ty = Result.ok (some n)) ∨
        (kind ≠ toStr "lift" ∧ eq = none)) ∧
-      quotient.check_primitive {inp with env := e} d kind quot mk eq = ok (.Ok (), out) ∧
-      (kind ≠ toStr "type" → parse.views.Input.check_quotient_member out quot kind display = ok (.Ok ())) := by
+      quotient.check_primitive {inp with env := e} d kind quot mk eq = Result.ok (.Ok (), out) ∧
+      (kind ≠ toStr "type" → parse.views.Input.check_quotient_member out quot kind display = Result.ok (.Ok ())) := by
   unfold quotient.check_replayed at call
   cases dk : d.kind <;> simp only [dk] at call <;> try exact (failed_replay call).elim
   rename_i k
@@ -515,7 +515,7 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
   obtain ⟨nm, named, call⟩ := bind_eq_ok call
   simp only [alloc.sync.Arc.as_ref] at call
   obtain ⟨kind, encoded, call⟩ := bind_eq_ok call
-  change StdModel.strOfString k = ok kind at encoded
+  change StdModel.strOfString k = Result.ok kind at encoded
   simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref, encoded, bind_ok] at call
   obtain ⟨r, spelling, call⟩ := bind_eq_ok call
   cases r with
@@ -545,8 +545,8 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
     obtain ⟨stage, choice, call⟩ := bind_eq_ok call
     have picked : (∃ e mk, stage = .inl (e, mk) ∧
         (((kind = toStr "lift" ∨ kind = toStr "ind") ∧ ∃ m,
-          env.Environment.name inp.env (toStr "Quot.mk") = ok (m, e) ∧
-          parse.views.Input.quotient_member {inp with env := e} quot (toStr "ctor") m = ok (some mk)) ∨
+          env.Environment.name inp.env (toStr "Quot.mk") = Result.ok (m, e) ∧
+          parse.views.Input.quotient_member {inp with env := e} quot (toStr "ctor") m = Result.ok (some mk)) ∨
          (kind ≠ toStr "lift" ∧ kind ≠ toStr "ind" ∧ e = inp.env ∧ mk = 0#u32))) ∨
         ∃ err j, stage = .inr (.Err err, j) := by
       by_cases elim : kind = toStr "lift" ∨ kind = toStr "ind"
@@ -569,7 +569,7 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
       encoded, bind_ok, uncurry_apply_pair] at call
     obtain ⟨stage, chooseEq, call⟩ := bind_eq_ok call
     have pickedEq : (∃ eq, stage = .inl eq ∧
-        ((kind = toStr "lift" ∧ ∃ n, eq = some n ∧ quotient.single_inductive {inp with env := e} d.ty = ok (some n)) ∨
+        ((kind = toStr "lift" ∧ ∃ n, eq = some n ∧ quotient.single_inductive {inp with env := e} d.ty = Result.ok (some n)) ∨
           (kind ≠ toStr "lift" ∧ eq = none))) ∨ ∃ err j, stage = .inr (.Err err, j) := by
       by_cases lift : kind = toStr "lift"
       · simp only [lift, decide_true, ↓reduceIte] at chooseEq
@@ -606,8 +606,8 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
 
 
 def BucketKind (inp : parse.Input) (kind : Str) (n : U32) (d : env.Decl) : Prop :=
-  memberRow inp n = ok (some d) ∧ ∃ k, d.kind = .Quot k ∧
-    alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind = ok true
+  memberRow inp n = Result.ok (some d) ∧ ∃ k, d.kind = .Quot k ∧
+    alloc.string.String.Insts.CoreCmpPartialEqStr.eq k kind = Result.ok true
 
 noncomputable abbrev MemberOwner (inp : parse.Input) (n : U32) := storage.packed.OwnerMap.owner inp.views.owners n
 
@@ -615,35 +615,35 @@ noncomputable abbrev MemberOwner (inp : parse.Input) (n : U32) := storage.packed
 family, owner, and duplicate tests and the diagnostic produced at that branch. -/
 inductive BucketScan (inp : parse.Input) (kind : Str) :
     List U32 → List U32 → core.result.Result Unit (error_ast.Error error.Diagnostic) → Prop where
-  | done {seen} : BucketScan inp kind seen [] (.Ok ())
+  | done {seen} : BucketScan inp kind seen ([] : List _) (.Ok ())
   | skip {n ns seen r} (absent : ∀ d, ¬ BucketKind inp kind n d)
       (rest : BucketScan inp kind seen ns r) : BucketScan inp kind seen (n :: ns) r
   | keep {n ns seen d q owner r} (row : BucketKind inp kind n d)
-      (family : quotient.family inp d = ok (some q))
-      (memberOwner : MemberOwner inp n = ok owner) (familyOwner : MemberOwner inp q = ok owner)
+      (family : quotient.family inp d = Result.ok (some q))
+      (memberOwner : MemberOwner inp n = Result.ok owner) (familyOwner : MemberOwner inp q = Result.ok owner)
       (fresh : q ∉ seen) (rest : BucketScan inp kind (seen ++ [q]) ns r) :
       BucketScan inp kind seen (n :: ns) r
-  | missingFamily {n ns seen d err} (row : BucketKind inp kind n d) (family : quotient.family inp d = ok none)
+  | missingFamily {n ns seen d err} (row : BucketKind inp kind n d) (family : quotient.family inp d = Result.ok none)
       (diag : error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
-        (toStr "quotient primitive names no single Quot") = ok err) :
+        (toStr "quotient primitive names no single Quot") = Result.ok err) :
       BucketScan inp kind seen (n :: ns) (.Err err)
   | wrongOwner {n ns seen d q owner other err} (row : BucketKind inp kind n d)
-      (family : quotient.family inp d = ok (some q))
-      (memberOwner : MemberOwner inp n = ok owner) (familyOwner : MemberOwner inp q = ok other)
+      (family : quotient.family inp d = Result.ok (some q))
+      (memberOwner : MemberOwner inp n = Result.ok owner) (familyOwner : MemberOwner inp q = Result.ok other)
       (mismatch : owner ≠ other) (diag : core.convert.IntoFrom.into
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-        (toStr "quotient primitive outside the module of its Quot") = ok err) :
+        (toStr "quotient primitive outside the module of its Quot") = Result.ok err) :
       BucketScan inp kind seen (n :: ns) (.Err err)
   | duplicate {n ns seen d q owner err} (row : BucketKind inp kind n d)
-      (family : quotient.family inp d = ok (some q))
-      (memberOwner : MemberOwner inp n = ok owner) (familyOwner : MemberOwner inp q = ok owner)
+      (family : quotient.family inp d = Result.ok (some q))
+      (memberOwner : MemberOwner inp n = Result.ok owner) (familyOwner : MemberOwner inp q = Result.ok owner)
       (repeated : q ∈ seen) (diag : core.convert.IntoFrom.into
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
-        (toStr "second quotient primitive of its kind for one Quot") = ok err) :
+        (toStr "second quotient primitive of its kind for one Quot") = Result.ok err) :
       BucketScan inp kind seen (n :: ns) (.Err err)
 
 private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
-    parse.views.Input.check_quotient_bucket_loop xs kind inp seen i = ok r →
+    parse.views.Input.check_quotient_bucket_loop xs kind inp seen i = Result.ok r →
     BucketScan inp kind seen.val (xs.val.drop i.val) r := by
   partial_induct parse.views.Input.check_quotient_bucket_loop
   intro loop ih inp seen i r h
@@ -653,7 +653,7 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
     obtain ⟨cand, indexed, h⟩ := bind_eq_ok h
     simp only [indexed, bind_ok] at h
     obtain ⟨row, found, h⟩ := bind_eq_ok h
-    change memberRow inp cand = ok row at found
+    change memberRow inp cand = Result.ok row at found
     obtain ⟨stage, selectRow, h⟩ := bind_eq_ok h
     obtain ⟨lt, eq⟩ := Leap.Refinement.Models.slice_index_val indexed
     rw [List.drop_eq_getElem_cons lt, ← eq]
@@ -704,7 +704,7 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
         obtain ⟨other, otherEq, selectRow⟩ := bind_eq_ok selectRow
         obtain ⟨different, compareEq, selectRow⟩ := bind_eq_ok selectRow
         change (do let b ← core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 owner other
-                   ok (!b)) = ok different at compareEq
+                   Result.ok (!b)) = Result.ok different at compareEq
         rw [Leap.Refinement.Models.option_eq_u32_spec, bind_ok] at compareEq
         cases Result.ok_injective compareEq
         by_cases same : owner = other
@@ -733,8 +733,8 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
     exact .done
 
 theorem quotient_bucket_scan {inp : parse.Input} {kind : Str} {xs : Slice U32} {r}
-    (call : parse.views.Input.check_quotient_bucket inp xs kind = ok r) :
-    BucketScan inp kind [] xs.val r := by
+    (call : parse.views.Input.check_quotient_bucket inp xs kind = Result.ok r) :
+    BucketScan inp kind ([] : List _) xs.val r := by
   simpa using bucketLoopScan xs kind inp (alloc.vec.Vec.new U32) 0#usize r call
 
 
@@ -746,23 +746,23 @@ noncomputable abbrev displayLookup (inp : parse.Input) (text : Str) :=
     PairArcStrU32.Insts.Leap_kernelStoragePageRecord inp.env.name_map text
 
 def BucketSelected (inp : parse.Input) (display : U32) (candidates : List U32) : Prop :=
-  (copyBucket inp display = ok none ∧ candidates = [display]) ∨
-    ∃ copies, copyBucket inp display = ok (some copies) ∧ candidates = copies.val
+  (copyBucket inp display = Result.ok none ∧ candidates = [display]) ∨
+    ∃ copies, copyBucket inp display = Result.ok (some copies) ∧ candidates = copies.val
 
 inductive ImageMemberScan (inp : parse.Input) :
     List (Str × Str) → core.result.Result Unit (error_ast.Error error.Diagnostic) → Prop where
-  | done : ImageMemberScan inp [] (.Ok ())
-  | skip {kind text rest r} (absent : displayLookup inp text = ok none)
+  | done : ImageMemberScan inp ([] : List _) (.Ok ())
+  | skip {kind text rest r} (absent : displayLookup inp text = Result.ok none)
       (next : ImageMemberScan inp rest r) : ImageMemberScan inp ((kind, text) :: rest) r
-  | pass {kind text rest display xs r} (found : displayLookup inp text = ok (some display))
-      (bucket : BucketSelected inp display xs) (accepted : BucketScan inp kind [] xs (.Ok ()))
+  | pass {kind text rest display xs r} (found : displayLookup inp text = Result.ok (some display))
+      (bucket : BucketSelected inp display xs) (accepted : BucketScan inp kind ([] : List _) xs (.Ok ()))
       (next : ImageMemberScan inp rest r) : ImageMemberScan inp ((kind, text) :: rest) r
-  | reject {kind text rest display xs err} (found : displayLookup inp text = ok (some display))
-      (bucket : BucketSelected inp display xs) (rejected : BucketScan inp kind [] xs (.Err err)) :
+  | reject {kind text rest display xs err} (found : displayLookup inp text = Result.ok (some display))
+      (bucket : BucketSelected inp display xs) (rejected : BucketScan inp kind ([] : List _) xs (.Err err)) :
       ImageMemberScan inp ((kind, text) :: rest) (.Err err)
 
 private theorem imageMemberLoop (inp : parse.Input) : ∀ (iter : core.array.iter.IntoIter (Str × Str) 3#usize) r,
-    parse.views.Input.check_quotient_members_loop iter inp = ok r →
+    parse.views.Input.check_quotient_members_loop iter inp = Result.ok r →
     ImageMemberScan inp iter.remaining r := by
   partial_induct parse.views.Input.check_quotient_members_loop
   intro loop ih iter r h
@@ -778,18 +778,18 @@ private theorem imageMemberLoop (inp : parse.Input) : ∀ (iter : core.array.ite
     simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
       StdModel.arrayNext, bind_ok, uncurry_apply_pair, env.Environment.impl.name_map] at h
     obtain ⟨o, named, h⟩ := bind_eq_ok h
-    change displayLookup inp text = ok o at named
+    change displayLookup inp text = Result.ok o at named
     cases o with
     | none => exact .skip named (ih ⟨rest⟩ r h)
     | some display =>
       obtain ⟨bucket, found, h⟩ := bind_eq_ok h
-      change copyBucket inp display = ok bucket at found
+      change copyBucket inp display = Result.ok bucket at found
       obtain ⟨stage, checked, h⟩ := bind_eq_ok h
       have useSlice (xs : Slice U32) (selected : BucketSelected inp display xs.val)
           (call : (do let outcome ← parse.views.Input.check_quotient_bucket inp xs kind
                       match outcome with
-                      | .Ok _ => ok (Sum.inl (⟨rest⟩ : core.array.iter.IntoIter (Str × Str) 3#usize))
-                      | .Err _ => ok (Sum.inr outcome)) = ok stage) :
+                      | .Ok _ => Result.ok (Sum.inl (⟨rest⟩ : core.array.iter.IntoIter (Str × Str) 3#usize))
+                      | .Err _ => Result.ok (Sum.inr outcome)) = Result.ok stage) :
           ImageMemberScan inp ((kind, text) :: rest) r := by
         obtain ⟨outcome, called, call⟩ := bind_eq_ok call
         cases outcome with
@@ -812,7 +812,7 @@ private theorem imageMemberLoop (inp : parse.Input) : ∀ (iter : core.array.ite
 
 /-- The image checks one independent candidate slice for each named kind, in reader order. -/
 theorem image_quotient_members_scan {inp : parse.Input} {r}
-    (call : parse.views.Input.check_quotient_members inp = ok r) :
+    (call : parse.views.Input.check_quotient_members inp = Result.ok r) :
     ImageMemberScan inp [(toStr "ctor", toStr "Quot.mk"), (toStr "lift", toStr "Quot.lift"),
       (toStr "ind", toStr "Quot.ind")] r := by
   unfold parse.views.Input.check_quotient_members at call
@@ -822,8 +822,8 @@ theorem image_quotient_members_scan {inp : parse.Input} {r}
 
 def FamilyAssignment (inp : parse.Input) (kind : Str) (candidate : U32) : Option U32 → Prop
   | none => ∀ d, ¬ BucketKind inp kind candidate d
-  | some q => ∃ d owner, BucketKind inp kind candidate d ∧ quotient.family inp d = ok (some q) ∧
-      MemberOwner inp candidate = ok owner ∧ MemberOwner inp q = ok owner
+  | some q => ∃ d owner, BucketKind inp kind candidate d ∧ quotient.family inp d = Result.ok (some q) ∧
+      MemberOwner inp candidate = Result.ok owner ∧ MemberOwner inp q = Result.ok owner
 
 /-- On an accepted bucket the assigned families of all matching rows are distinct,
 including across different positions in the same copies slice. -/
@@ -852,8 +852,8 @@ theorem BucketScan.unique_families {inp kind seen xs}
 
 private theorem ImageMemberScan.assigned {inp pairs} (scan : ImageMemberScan inp pairs (.Ok ())) :
     ∀ kind text, (kind, text) ∈ pairs →
-      displayLookup inp text = ok none ∨ ∃ display xs families,
-        displayLookup inp text = ok (some display) ∧ BucketSelected inp display xs ∧
+      displayLookup inp text = Result.ok none ∨ ∃ display xs families,
+        displayLookup inp text = Result.ok (some display) ∧ BucketSelected inp display xs ∧
         List.Forall₂ (FamilyAssignment inp kind) xs families ∧ (families.filterMap id).Nodup := by
   generalize result : core.result.Result.Ok () = r at scan
   induction scan with
@@ -875,11 +875,11 @@ private theorem ImageMemberScan.assigned {inp pairs} (scan : ImageMemberScan inp
 /-- Each named canonical bucket has owner-matched and pairwise distinct families
 after successful validation of the image. -/
 theorem image_quotient_members_unique {inp : parse.Input}
-    (call : parse.views.Input.check_quotient_members inp = ok (.Ok ())) {kind text : Str}
+    (call : parse.views.Input.check_quotient_members inp = Result.ok (.Ok ())) {kind text : Str}
     (pair : (kind, text) ∈ [(toStr "ctor", toStr "Quot.mk"), (toStr "lift", toStr "Quot.lift"),
       (toStr "ind", toStr "Quot.ind")]) :
-    displayLookup inp text = ok none ∨ ∃ display xs families,
-      displayLookup inp text = ok (some display) ∧ BucketSelected inp display xs ∧
+    displayLookup inp text = Result.ok none ∨ ∃ display xs families,
+      displayLookup inp text = Result.ok (some display) ∧ BucketSelected inp display xs ∧
       List.Forall₂ (FamilyAssignment inp kind) xs families ∧ (families.filterMap id).Nodup :=
   (image_quotient_members_scan call).assigned kind text pair
 

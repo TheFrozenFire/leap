@@ -17,7 +17,7 @@ lemmas for non-inductive declarations matching `stateful-layer-plan.md` §3.4 an
 - `quotient.{check_eq, check_quotient_type, check_primitive, declare}` (`quotient_declare_sim`).
 
 The top-level body-level `save_decls` chain (`addTypedReply` → `declareInnerReply` → `declareReply`,
-`inductive_add_typed_body_{ok,err}`, `declare_body_sim`, and their source corollaries at
+`inductive_add_typed_body_{Result.ok,err}`, `declare_body_sim`, and their source corollaries at
 `deviceReply`) lives at the end of `Layered/Stateful/Inductive.lean` after `checkBlockReply`.
 The top-level flush/checkpoint/commit simulation theorems (`check_queued_with_order_sim`,
 `flush_with_order_sim`, `flush_sim`, `checkpoint_sim`, `commit_checkpoint_owned_sim`) live at the

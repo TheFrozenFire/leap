@@ -3804,7 +3804,7 @@ theorem m1_chain_declare_quot_type
           | letTy h _ | letVal h _ | letBody h _ => rw [h6] at h; cases h
           | piDom h hct4 => rw [h6] at h; cases h; exact hNoLeaf (.inr (.inr (.inr h7))) hct4
           | piBody h hct4 => rw [h6] at h; cases h; exact hNoLeaf (.inr (.inl h8)) hct4
-  -- Helper: `nbe.Known.new inp.env LIVE = ok kn` with `hNoKnown` forces all 14 fields of `kn` to `none`!
+  -- Helper: `nbe.Known.new inp.env LIVE = Result.ok kn` with `hNoKnown` forces all 14 fields of `kn` to `none`!
   have hKnownNoneOfEnv : ∀ (kn : nbe.Known),
       nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn →
       kn.nat = none ∧ kn.nat_zero = none ∧ kn.nat_succ = none ∧ kn.string = none ∧

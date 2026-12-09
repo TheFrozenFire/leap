@@ -14,7 +14,7 @@ namespace Layered.Check
 private theorem source_eq_of_ne_false (a b : U64 × Option U32 × U64)
     (h : TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne core.cmp.PartialEqU64
       (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-      core.cmp.PartialEqU64 a b = ok false) : a = b := by
+      core.cmp.PartialEqU64 a b = Result.ok false) : a = b := by
   obtain ⟨i, o, j⟩ := a
   obtain ⟨i', o', j'⟩ := b
   cases o <;> cases o' <;>
@@ -28,7 +28,7 @@ private theorem source_eq_of_ne_false (a b : U64 × Option U32 × U64)
     | exact ⟨UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption)⟩
 
 private theorem matching_names {ctx : synthetic.Context} {names : Array (Option U32) spellingSlotCount}
-    (h : synthetic.Context.resolves_as ctx names = ok true) : ctx.names = names := by
+    (h : synthetic.Context.resolves_as ctx names = Result.ok true) : ctx.names = names := by
   unfold synthetic.Context.resolves_as core.array.equality.PartialEqArray.eq at h
   have hl := ctx.names.property.trans names.property.symm
   simp only [hl, ↓reduceIte] at h
@@ -54,7 +54,7 @@ private theorem matching_names {ctx : synthetic.Context} {names : Array (Option 
         exact List.cons.injEq _ _ _ _ |>.mpr ⟨hxy, ih ys (by simpa using hl) h⟩
 
 theorem spelling_position {text : Str} (member : SpellingText text) :
-    ∃ i : Usize, synthetic.position text = ok (some i) ∧ synthetic.SPELLINGS.val[i.val]? = some text := by
+    ∃ i : Usize, synthetic.position text = Result.ok (some i) ∧ synthetic.SPELLINGS.val[i.val]? = some text := by
   obtain ⟨j, hj⟩ := member
   have bound : j < 25 := by
     obtain ⟨hl, _⟩ := List.getElem?_eq_some_iff.mp hj
@@ -94,8 +94,8 @@ private theorem refresh_context_loop_spellings (self : parse.Input) :
 
 private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context} (dead : ctx.live = false)
     (slots : SpellingNames inp ctx.names) {text : Str} (member : SpellingText text)
-    {o : Option U32} (spelling : parse.views.Input.spelling inp text = ok o) :
-    synthetic.resolve inp.env ctx text = ok o := by
+    {o : Option U32} (spelling : parse.views.Input.spelling inp text = Result.ok o) :
+    synthetic.resolve inp.env ctx text = Result.ok o := by
   obtain ⟨i, pos, atText⟩ := spelling_position member
   obtain ⟨value, read, hvalue⟩ := slots _ _ atText
   cases Result.ok_injective (hvalue.symm.trans spelling)
@@ -108,7 +108,7 @@ private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context}
 lowers the counter, and leaves a built context whose cache is clean: it reuses the previous context when
 that resolves the current spellings, and builds a fresh one otherwise. -/
 theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : ContextBuilt inp)
-    (h : parse.views.Input.refresh_context inp force = ok out) :
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     out = { inp with context := out.context, generations := out.generations } ∧
       inp.generations.val ≤ out.generations.val ∧ ContextBuilt out ∧ CachedContextOK out := by
   sorry
@@ -123,7 +123,7 @@ private theorem reserved_spelling {text : Str} (member : text ∈ reservedTexts)
   · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
 
 theorem nameGet_total {ev : env.Environment} (unpacked : ev.name_map.flat = none) (text : Str) :
-    ∃ o, nameGet ev text = ok o := by
+    ∃ o, nameGet ev text = Result.ok o := by
   unfold nameGet storage.Map.get
   simp only [alloc.sync.Arc.deref]
   rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str _ text, bind_ok]
@@ -135,13 +135,13 @@ theorem nameGet_total {ev : env.Environment} (unpacked : ev.name_map.flat = none
 visibility even for an absent identity-routed key makes this fact
 independent of the row table while provisional declarations are added. -/
 def SpellingRouteTotal (inp : parse.Input) : Prop :=
-  ∀ text, SpellingText text → ∀ key, nameGet inp.env text = ok (some key) →
-    ∃ routed, parse.views.Input.visible_constant inp key = ok routed ∧
-      (routed = key → ∃ visible, parse.views.ModuleViews.visible inp.views key = ok visible)
+  ∀ text, SpellingText text → ∀ key, nameGet inp.env text = Result.ok (some key) →
+    ∃ routed, parse.views.Input.visible_constant inp key = Result.ok routed ∧
+      (routed = key → ∃ visible, parse.views.ModuleViews.visible inp.views key = Result.ok visible)
 
 theorem SpellingRouteTotal.idle {inp : parse.Input} (idle : inp.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize) :
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize) :
     SpellingRouteTotal inp := by
   intro _ _ key _
   exact ⟨key, by simp [parse.views.Input.visible_constant, localLen, bind_ok],
@@ -150,11 +150,11 @@ theorem SpellingRouteTotal.idle {inp : parse.Input} (idle : inp.views.current = 
 /-- The active view's route is total when the local routing map is unpacked
 and the owner lookup and occupied closure read return at each needed key. -/
 theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.views.local.flat = none)
-    (ownerLookup : ∀ text, SpellingText text → ∀ key, nameGet inp.env text = ok (some key) →
-      ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = ok entry)
+    (ownerLookup : ∀ text, SpellingText text → ∀ key, nameGet inp.env text = Result.ok (some key) →
+      ∃ entry, storage.packed.OwnerMap.lookup_entry inp.views.owners key = Result.ok entry)
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
-        (UScalar.cast .Usize current) = ok words) :
+        (UScalar.cast .Usize current) = Result.ok words) :
     SpellingRouteTotal inp := by
   intro text fixed key raw
   obtain ⟨routed, read⟩ := visible_constant_total localMap key
@@ -164,17 +164,17 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
 index with words supplies a return for every key, including a miss. -/
 theorem owner_lookup_total {owners : storage.packed.OwnerMap}
     (index : ∀ base, owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = ok slots)
-    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = ok entry := by
+      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
+    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = Result.ok entry := by
   sorry
 
 theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (localMap : inp.views.local.flat = none)
     (index : ∀ base, inp.views.owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = ok slots)
+      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
-        (UScalar.cast .Usize current) = ok words) :
+        (UScalar.cast .Usize current) = Result.ok words) :
     SpellingRouteTotal inp := by
   sorry
 
@@ -191,32 +191,32 @@ theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : Spelli
 /-- Resolve a raw spelling key in the actual view and declaration table. -/
 noncomputable def spellingWithRows (inp : parse.Input) (rows : U32 → Option env.Decl) :
     Option U32 → Result (Option U32)
-  | none => ok none
+  | none => Result.ok none
   | some key => do
     let routed ← parse.views.Input.visible_constant inp key
     if routed = key then
       if (rows key).isSome then
         let visible ← parse.views.ModuleViews.visible inp.views key
         core.bool.Bool.then_some visible key
-      else ok none
-    else ok none
+      else Result.ok none
+    else Result.ok none
 
 /-- Spelling returns the exact raw key when the view routes it to itself
 and the declaration exists and is visible. -/
 theorem spelling_rows {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {raw : Option U32}
-    (table : EnvRows inp.env rows) (lookup : nameGet inp.env text = ok raw) :
+    (table : EnvRows inp.env rows) (lookup : nameGet inp.env text = Result.ok raw) :
     parse.views.Input.spelling inp text = spellingWithRows inp rows raw := by
   sorry
 
 theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {key : U32}
-    (table : EnvRows inp.env rows) (read : parse.views.Input.spelling inp text = ok (some key)) :
-    nameGet inp.env text = ok (some key) ∧ (rows key).isSome ∧
-      parse.views.Input.visible_constant inp key = ok key ∧ parse.views.ModuleViews.visible inp.views key = ok true := by
+    (table : EnvRows inp.env rows) (read : parse.views.Input.spelling inp text = Result.ok (some key)) :
+    nameGet inp.env text = Result.ok (some key) ∧ (rows key).isSome ∧
+      parse.views.Input.visible_constant inp key = Result.ok key ∧ parse.views.ModuleViews.visible inp.views key = Result.ok true := by
   have observed := read
   unfold parse.views.Input.spelling at observed
   simp only [env.Environment.impl.name_map, bind_ok] at observed
   obtain ⟨raw, atRaw, _⟩ := bind_eq_ok observed
-  change nameGet inp.env text = ok raw at atRaw
+  change nameGet inp.env text = Result.ok raw at atRaw
   rw [spelling_rows table atRaw] at read
   cases raw with
   | none => cases Result.ok_injective read
@@ -239,7 +239,7 @@ theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Optio
 theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
     (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
     {text : Str} (fixed : SpellingText text) :
-    ∃ result, parse.views.Input.spelling inp text = ok result := by
+    ∃ result, parse.views.Input.spelling inp text = Result.ok result := by
   obtain ⟨raw, lookup⟩ := nameGet_total unpacked text
   rw [spelling_rows table lookup]
   cases raw with
@@ -260,7 +260,7 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
     (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
-    (capture : parse.views.Input.context inp = ok ctx) : EnvOK t inp.env ctx rows := by
+    (capture : parse.views.Input.context inp = Result.ok ctx) : EnvOK t inp.env ctx rows := by
   sorry
 
 end Layered.Check

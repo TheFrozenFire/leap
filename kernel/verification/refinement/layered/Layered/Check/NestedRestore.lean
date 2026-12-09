@@ -27,7 +27,7 @@ mentions only them, on a fresh checker over its saved locals: the result is clos
 theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : U32} {lambda : Bool}
     {pqs : List (U32 × RawTerm)} (hok : StoreOK inp.t.u.levels inp.t.scope)
     (hn : NestedRestoreAt inp.t.scope nst pqs) (he : RawScoped inp.t.scope e (paramsF pqs))
-    (h : inductive.Nested.bind nst inp e lambda = ok (r, inp')) :
+    (h : inductive.Nested.bind nst inp e lambda = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ RawScoped inp'.t.scope r (fun _ => False) := by
   unfold inductive.Nested.bind at h
   obtain ⟨⟨ctx, inp1⟩, hctx, h⟩ := bind_eq_ok h
@@ -78,7 +78,7 @@ def RestoreAllLoopSpec
   ∀ {iter : core.slice.iter.Iter U32} {nst : inductive.Nested} {inp : parse.Input} {out : alloc.vec.Vec U32}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)} {inp' : parse.Input}
     {pqs : List (U32 × RawTerm)},
-    fn iter nst inp out = ok (r, inp') →
+    fn iter nst inp out = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
     (∀ x ∈ out.val, RawScoped inp.t.scope x (paramsF pqs)) →
@@ -90,7 +90,7 @@ def RestoreSpec
       Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
   ∀ {nst : inductive.Nested} {inp : parse.Input} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
-    fn nst inp e = ok (r, inp') →
+    fn nst inp e = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
     RawScoped inp.t.scope e (paramsF pqs) →
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs)
@@ -103,7 +103,7 @@ def RestoreAllSpec
   ∀ {nst : inductive.Nested} {inp : parse.Input} {es : Slice U32}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)} {inp' : parse.Input}
     {pqs : List (U32 × RawTerm)},
-    fn nst inp es = ok (r, inp') →
+    fn nst inp es = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
     (∀ x ∈ es.val, RawScoped inp.t.scope x (paramsF pqs)) →
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → ∀ x ∈ v.val, RawScoped inp'.t.scope x (paramsF pqs)
@@ -118,7 +118,7 @@ def RestoreLoopSpec
     {us : expr_ast.universe_args.UniverseArgs} {aux nf template template1 : U32} {s s1 : Slice U32}
     {iter : core.slice.iter.Iter U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
-    fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = ok (r, inp') →
+    fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope n pqs →
     ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs)) →
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
@@ -150,9 +150,9 @@ theorem restore_pair
         match r1 with
         | core.result.Result.Ok val1 =>
           let (i2, t1) ← term.Terms.node input2.t (mk val val1)
-          ok (core.result.Result.Ok i2, { input2 with t := t1 })
-        | core.result.Result.Err _ => ok (r1, input2)
-      | core.result.Result.Err _ => ok (r, input1)) = ok (r, inp')) :
+          Result.ok (core.result.Result.Ok i2, { input2 with t := t1 })
+        | core.result.Result.Err _ => Result.ok (r1, input2)
+      | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
   obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
   obtain ⟨hst1, hv1⟩ := hr hr1 hok hn ha
@@ -190,7 +190,7 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
     (hf : ∀ i, FreeIn i raw → paramsF pqs i.val)
     (h : (do
       let (i2, t1) ← term.Terms.node t n
-      ok (core.result.Result.Ok i2, { inp with t := t1 })) = ok (r, inp')) :
+      Result.ok (core.result.Result.Ok i2, { inp with t := t1 })) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
   obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -638,7 +638,7 @@ parameters, restores the body and binds the parameters back. -/
 theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nested) (lambda : Bool) :
     ∀ (iter : core.slice.iter.Iter U32) (i : parse.Input) (e : U32)
       (out : (core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input),
-      inductive.Nested.restore_binders_loop recmap iter n i e lambda = ok out →
+      inductive.Nested.restore_binders_loop recmap iter n i e lambda = Result.ok out →
       ∀ pqs, StoreOK i.t.u.levels i.t.scope → NestedRestoreAt i.t.scope n pqs →
       (∀ x ∈ sliceRest iter, x ∈ n.params.val) → RawScoped i.t.scope e (paramsF pqs) →
       RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope v (fun _ => False) := by
@@ -705,7 +705,7 @@ theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nes
 a closed term. -/
 theorem restore_binders_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e : U32}
     {recmap : Slice (U32 × U32)} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_binders nst inp e recmap = ok (r, inp'))
+    {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_binders nst inp e recmap = Result.ok (r, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (he : RawScoped inp.t.scope e (paramsF pqs)) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (fun _ => False) := by
@@ -726,7 +726,7 @@ theorem restore_recursor_loop_ok (recmap : Slice (U32 × U32)) (self : inductive
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Rule) (input : parse.Input) (newrules : alloc.vec.Vec env.Rule)
       (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
         ((core.result.Result env.Decl (error_ast.Error error.Diagnostic)) × parse.Input)),
-      inductive.Nested.restore_recursor_loop recmap iter self input newrules = ok out →
+      inductive.Nested.restore_recursor_loop recmap iter self input newrules = Result.ok out →
       StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ rule ∈ iter.val, TermClosed input.t rule.rhs) → (∀ rule ∈ newrules.val, TermClosed input.t rule.rhs) →
       match out with
@@ -769,7 +769,7 @@ theorem restore_recursor_loop_ok (recmap : Slice (U32 × U32)) (self : inductive
 admissible recursor over the grown terms, renamed to an unreserved interned name. -/
 theorem restore_recursor_ok {nst : inductive.Nested} {inp inp' : parse.Input} {d : env.Decl}
     {recmap : Slice (U32 × U32)} {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
-    {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_recursor nst inp d recmap = ok (r, inp'))
+    {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_recursor nst inp d recmap = Result.ok (r, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hd : RowOK inp.t inp.env d) :
     RestoreStep inp inp' ∧ ∀ d', r = .Ok d' → RowOK inp'.t inp.env d' := by
@@ -836,7 +836,7 @@ theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductiv
     (pqs : List (U32 × RawTerm)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Decl) (input : parse.Input) (restored : alloc.vec.Vec env.Decl)
       (out : (core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)) × parse.Input),
-      inductive.Nested.restore_recursors_loop recmap iter self input restored = ok out →
+      inductive.Nested.restore_recursors_loop recmap iter self input restored = Result.ok out →
       StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ p ∈ recmap.val, RecGood input.env p.2) →
       (∀ d ∈ iter.val, RowOK input.t input.env d) → (∀ d ∈ restored.val, RowOK input.t input.env d) →
@@ -888,7 +888,7 @@ admissible generated recursors restore to admissible recursors over the grown te
 unreserved interned names. -/
 theorem restore_recursors_ok {nst : inductive.Nested} {inp inp' : parse.Input}
     {generated restored : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
-    (h : inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp'))
+    (h : inductive.Nested.restore_recursors nst inp generated recmap = Result.ok (.Ok restored, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hnst : NestedRestoreOK inp.t nst)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hrows : ∀ d ∈ generated.val, RowOK inp.t inp.env d) :
     inp' = { inp with

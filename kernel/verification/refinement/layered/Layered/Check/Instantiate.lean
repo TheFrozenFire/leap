@@ -304,7 +304,7 @@ theorem levelSubst_id {levels : Nat → Option level_ast.Univ} {ps : List U32} {
 theorem levelInst_subst {u0 u1 : term.Universes} {ps us : Slice U32} {l res : U32}
     (hw : LevelArenaWF u0.levels) (hx : ArenaExtends u0.levels u1.levels) (hl : l.val < arenaLen u0.levels)
     (hus : ∀ u ∈ us.val, u.val < arenaLen u0.levels)
-    (h : term.Universes.subst_level u0 l ps us = ok (res, u1)) :
+    (h : term.Universes.subst_level u0 l ps us = Result.ok (res, u1)) :
     LevelInst (arenaCell u1.levels) ps.val us.val l res :=
   ⟨u0.levels, hw, hx, hl, hus, fun _ _ _ _ hσ _ hlv => (universes_subst_level_spec rfl hw hσ hlv h).2.2⟩
 
@@ -346,7 +346,7 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
 /-! ### `subst_levels` -/
 
 theorem universe_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
-    (h : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) : sl.val = UniverseArgs.toList us := by
+    (h : expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl) : sl.val = UniverseArgs.toList us := by
   unfold expr_ast.universe_args.UniverseArgs.as_slice at h
   cases us with
   | none =>
@@ -359,7 +359,7 @@ theorem universe_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Sli
     rfl
 
 private theorem vec_push_val'' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
   split at h
@@ -370,7 +370,7 @@ private theorem vec_push_val'' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 theorem subst_levels_loop_ok (ps us : Slice U32) (vals : List Lvl) :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
       (res : term.Terms × alloc.vec.Vec U32),
-      term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = ok res →
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = Result.ok res →
       LevelArenaWF t.u.levels → List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals →
       (∀ l ∈ iter.slice.val.drop iter.i, l.val < arenaLen t.u.levels) →
       res.1 = { t with u := res.1.u } ∧ LevelArenaWF res.1.u.levels ∧
@@ -421,7 +421,7 @@ theorem subst_levels_loop_ok (ps us : Slice U32) (vals : List Lvl) :
 
 theorem subst_levels_ok {t t1 : term.Terms} {ls ps us : Slice U32} {vals : List Lvl}
     {ua : expr_ast.universe_args.UniverseArgs}
-    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = ok (ua, t1))
+    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = Result.ok (ua, t1))
     (hw : LevelArenaWF t.u.levels) (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals)
     (hin : ∀ l ∈ ls.val, l.val < arenaLen t.u.levels) :
     t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ ArenaExtends t.u.levels t1.u.levels ∧
@@ -493,7 +493,7 @@ theorem CacheInst.mono {t t' : term.Terms} {ps us : List U32} {vals : List Lvl} 
 private theorem inst_get {cache : InstMap} {e : U32} {o : Option U32}
     (h : std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket U32)
-      U32.Insts.CoreHashHash core.cmp.EqU32 cache e = ok o) :
+      U32.Insts.CoreHashHash core.cmp.EqU32 cache e = Result.ok o) :
     o = cache.contents.lookup e := by
   unfold std.collections.hash.map.HashMap.get at h
   rw [KernelModel.search_spec _ _ id ⟨fun _ => rfl, Leap.Refinement.Models.eqSpec_u32⟩] at h
@@ -504,7 +504,7 @@ private theorem inst_get {cache : InstMap} {e : U32} {o : Option U32}
 theorem CacheInst.insert {t : term.Terms} {ps us : List U32} {vals : List Lvl} {c c' : InstMap}
     {e r : U32} {old : Option U32} {raw raw' : RawTerm} (h : CacheInst t ps us vals c)
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c e r = ok (old, c'))
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c e r = Result.ok (old, c'))
     (he : RawTermDenotes (termCell t.scope) e raw)
     (hr : RawTermDenotes (termCell t.scope) r raw')
     (hm : RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw') : CacheInst t ps us vals c' := by
@@ -537,7 +537,7 @@ theorem CacheInst.insert {t : term.Terms} {ps us : List U32} {vals : List Lvl} {
     exact h e' r' hl
 
 private theorem terms_node_shape {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
-    (h : term.Terms.node t n = ok (i, t')) : t' = { t with scope := t'.scope } := by
+    (h : term.Terms.node t n = Result.ok (i, t')) : t' = { t with scope := t'.scope } := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, s⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -548,7 +548,7 @@ private theorem terms_node_shape {t t' : term.Terms} {n : expr_ast.Node} {i : U3
 store invariant and the memo. -/
 theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
     ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
-      term.Terms.instantiate_levels.go t e ps us cache = ok out →
+      term.Terms.instantiate_levels.go t e ps us cache = Result.ok out →
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
       List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
       InstGrow t out.2.1 ∧ StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
@@ -574,7 +574,7 @@ theorem substOf_params {ps : List U32} {vals : List Lvl}
       simp only [this]
       exact ih
 
-theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf [] vals φ = φ := by
+theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf ([] : List _) vals φ = φ := by
   funext q; rfl
 
 /-- In a store whose level arena is well formed, every term decodes with decodable levels. -/
@@ -586,12 +586,12 @@ theorem raw_levels_eval {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
     (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw)
 
 private theorem slice_eq_u32 {a b : Slice U32} {r : Bool}
-    (h : StdModel.sliceEq core.cmp.PartialEqU32 a b = ok r) : r = true ↔ a.val = b.val := by
+    (h : StdModel.sliceEq core.cmp.PartialEqU32 a b = Result.ok r) : r = true ↔ a.val = b.val := by
   unfold StdModel.sliceEq at h
   split at h
   · rename_i hlen
     have key : ∀ (xs ys : List U32), xs.length = ys.length →
-        ∀ r, List.allM (fun (p : U32 × U32) => core.cmp.PartialEqU32.eq p.1 p.2) (xs.zip ys) = ok r →
+        ∀ r, List.allM (fun (p : U32 × U32) => core.cmp.PartialEqU32.eq p.1 p.2) (xs.zip ys) = Result.ok r →
           (r = true ↔ xs = ys) := by
       intro xs
       induction xs with
@@ -621,7 +621,7 @@ private theorem slice_eq_u32 {a b : Slice U32} {r : Bool}
 
 theorem vec_ne_u32 {v : alloc.vec.Vec U32} {sl : Slice U32} {b : Bool}
     (h : alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne alloc.alloc.Global core.cmp.PartialEqU32 v sl
-      = ok b) : b = true ↔ v.val ≠ sl.val := by
+      = Result.ok b) : b = true ↔ v.val ≠ sl.val := by
   unfold alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne at h
   obtain ⟨eq, heq, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -635,7 +635,7 @@ theorem vec_ne_u32 {v : alloc.vec.Vec U32} {sl : Slice U32} {b : Bool}
     simp [h1]
 
 private theorem slice_index_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
+    (h : Slice.index_usize s i = Result.ok x) : s.val[i.val]? = some x := by
   unfold Slice.index_usize at h
   cases hg : s[i]? with
   | none => rw [hg] at h; exact absurd h (by simp)
@@ -646,7 +646,7 @@ private theorem slice_index_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
 
 theorem identity_loop_ok (params args : Slice U32) :
     ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize),
-      verified_level_subst.identity_loop params args source i = ok (.inr ()) →
+      verified_level_subst.identity_loop params args source i = Result.ok (.inr ()) →
       InMemoryArenaWF source →
       ∀ k, i.val ≤ k → k < params.val.length → ∃ (hk : k < args.val.length),
         ∃ (hp : k < params.val.length),
@@ -700,7 +700,7 @@ theorem identity_loop_ok (params args : Slice U32) :
     omega
 
 theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32}
-    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = ok true) :
+    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = Result.ok true) :
     params.val.length = args.val.length ∧
       ∀ k (hk : k < args.val.length) (hp : k < params.val.length),
         arenaCell source (args.val[k]'hk).val = some (.Param (params.val[k]'hp)) := by
@@ -723,7 +723,7 @@ theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args 
 answers that the substitution is the identity. -/
 theorem identity_loop_cells (params args : Slice U32) :
     ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize) r,
-      verified_level_subst.identity_loop params args source i = ok r → InMemoryArenaWF source →
+      verified_level_subst.identity_loop params args source i = Result.ok r → InMemoryArenaWF source →
       (∀ k, i.val ≤ k → ∀ hk : k < params.val.length, ∃ hka : k < args.val.length,
         arenaCell source (args.val[k]'hka).val = some (.Param (params.val[k]'hk))) →
       r = .inr () := by
@@ -770,7 +770,7 @@ theorem identity_loop_cells (params args : Slice U32) :
   · exact (Result.ok_injective h).symm
 
 theorem identity_cells {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32} {b : Bool}
-    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = ok b)
+    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = Result.ok b)
     (hc : List.Forall₂ (fun l p => arenaCell source l.val = some (.Param p)) args.val params.val) : b = true := by
   have hlen : args.val.length = params.val.length := hc.length_eq
   unfold verified_level_subst.identity at h
@@ -791,7 +791,7 @@ term unchanged. -/
 theorem instantiate_levels_identity {t t' : term.Terms} {e r : U32} {ps us : Slice U32}
     (hw : LevelArenaWF t.u.levels)
     (hc : List.Forall₂ (fun l p => arenaCell t.u.levels l.val = some (.Param p)) us.val ps.val)
-    (h : term.Terms.instantiate_levels t e ps us = ok (r, t')) : r = e ∧ t' = t := by
+    (h : term.Terms.instantiate_levels t e ps us = Result.ok (r, t')) : r = e ∧ t' = t := by
   sorry
 
 theorem params_of_identity {levels : Nat → Option level_ast.Univ} {ps us : List U32}
@@ -823,7 +823,7 @@ theorem forall2_lvl_functional {levels : Nat → Option level_ast.Univ} :
   | _, _, _, .cons h1 t1, .cons h2 t2 => by rw [LvlEval.functional h1 h2, forall2_lvl_functional t1 t2]
 
 private theorem extend_val {v v' : alloc.vec.Vec U32} {sl : Slice U32}
-    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v sl = ok v') : v'.val = v.val ++ sl.val := by
+    (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v sl = Result.ok v') : v'.val = v.val ++ sl.val := by
   unfold alloc.vec.Vec.extend_from_slice at h
   split at h
   · obtain ⟨s', hs', h⟩ := bind_eq_ok h
@@ -846,7 +846,7 @@ lists (`LevelMapped`). -/
 theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32} {vals : List Lvl}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels)
     (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals) (hinst : InstOK t)
-    (h : term.Terms.instantiate_levels t e ps us = ok (r, t')) :
+    (h : term.Terms.instantiate_levels t e ps us = Result.ok (r, t')) :
     TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels ∧
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
@@ -880,15 +880,15 @@ theorem InstOK.level_grow {t : term.Terms} {u : term.Universes} (h : InstOK t)
   sorry
 
 theorem terms_node_scope {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
-    (h : term.Terms.node t n = ok (i, t')) : ScopeOnly t t' := terms_node_shape h
+    (h : term.Terms.node t n = Result.ok (i, t')) : ScopeOnly t t' := terms_node_shape h
 
 theorem abstract_range_go_scope (p : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
-      term.Terms.abstract_range.go t e p depth cache = ok out → ScopeOnly t out.2.1 := by
+      term.Terms.abstract_range.go t e p depth cache = Result.ok out → ScopeOnly t out.2.1 := by
   sorry
 
 theorem abstract_range_scope {t t' : term.Terms} {e lo hi r : U32}
-    (h : term.Terms.abstract_range t e lo hi = ok (r, t')) : ScopeOnly t t' := by
+    (h : term.Terms.abstract_range t e lo hi = Result.ok (r, t')) : ScopeOnly t t' := by
   unfold term.Terms.abstract_range at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨i, t1, c⟩, hgo, h⟩ := bind_eq_ok h
@@ -896,12 +896,12 @@ theorem abstract_range_scope {t t' : term.Terms} {e lo hi r : U32}
   exact abstract_range_go_scope _ _ _ _ _ _ hgo
 
 theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
-    (h : term.Terms.abstract_free t e var depth = ok (r, t')) : ScopeOnly t t' := by
+    (h : term.Terms.abstract_free t e var depth = Result.ok (r, t')) : ScopeOnly t t' := by
   sorry
 
 theorem apps_loop_scope :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
-      term.Terms.apps_loop iter t f = ok out → ScopeOnly t out.2 := by
+      term.Terms.apps_loop iter t f = Result.ok out → ScopeOnly t out.2 := by
   partial_induct term.Terms.apps_loop
   intro loop ih iter t f out h
   obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
@@ -913,7 +913,7 @@ theorem apps_loop_scope :
     exact (terms_node_scope happ).trans (ih _ _ _ _ h)
 
 theorem apps_scope {t t' : term.Terms} {f i : U32} {args : Slice U32}
-    (h : term.Terms.apps t f args = ok (i, t')) : ScopeOnly t t' := by
+    (h : term.Terms.apps t f args = Result.ok (i, t')) : ScopeOnly t t' := by
   unfold term.Terms.apps SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
   obtain ⟨iter, _, h⟩ := bind_eq_ok h
   exact apps_loop_scope _ _ _ _ h
@@ -921,7 +921,7 @@ theorem apps_scope {t t' : term.Terms} {f i : U32} {args : Slice U32}
 /-- `Terms::level` interns one level node, keeping the store invariant and the instantiation memo. -/
 theorem terms_level_ok {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (h : term.Terms.level t n = ok (r, t')) :
+    (h : term.Terms.level t n = Result.ok (r, t')) :
     t' = { t with u := t'.u } ∧ StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels r.val = some n := by
   unfold term.Terms.level at h
@@ -934,7 +934,7 @@ theorem terms_level_ok {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
 inductive LevelSteps (t : term.Terms) : term.Terms → Prop where
   | refl : LevelSteps t t
   | step {t1 t2 : term.Terms} {n : level_ast.Univ} {r : U32} :
-      LevelSteps t t1 → term.Terms.level t1 n = ok (r, t2) → LevelSteps t t2
+      LevelSteps t t1 → term.Terms.level t1 n = Result.ok (r, t2) → LevelSteps t t2
 
 theorem LevelSteps.trans {a b c : term.Terms} (h1 : LevelSteps a b) (h2 : LevelSteps b c) : LevelSteps a c := by
   induction h2 with

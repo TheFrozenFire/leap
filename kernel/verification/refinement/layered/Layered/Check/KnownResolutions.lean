@@ -19,8 +19,8 @@ theorem synthetic_resolve_eq_context_new_call_framing {ev : env.Environment}
   congr 1
 
 private theorem resolved_calls {T : Type} (f : core.ops.function.Fn T Str (Option U32))
-    {x : T} {k : nbe.Known} (h : nbe.Known.resolved f x = ok k) :
-    List.Forall₂ (fun text o => f.call x text = ok o) (knownTexts.map toStr) (knownOptions k) := by
+    {x : T} {k : nbe.Known} (h : nbe.Known.resolved f x = Result.ok k) :
+    List.Forall₂ (fun text o => f.call x text = Result.ok o) (knownTexts.map toStr) (knownOptions k) := by
   unfold nbe.Known.resolved at h
   iterate 14 obtain ⟨_, hcall, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -39,7 +39,7 @@ private theorem call_at {R : Str → Option U32 → Prop} {xs ys} (calls : List.
 
 /-- A captured key records all fourteen resolutions in the constructed context. -/
 theorem knownResolutions_of_context_new {ev : env.Environment} {gen names ctx}
-    (hc : synthetic.Context.new gen names = ok ctx) : KnownResolutions ev ctx ctx.known := by
+    (hc : synthetic.Context.new gen names = Result.ok ctx) : KnownResolutions ev ctx ctx.known := by
   unfold synthetic.Context.new at hc
   obtain ⟨k, hk, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
@@ -48,7 +48,7 @@ theorem knownResolutions_of_context_new {ev : env.Environment} {gen names ctx}
   exact call_at (resolved_calls _ hk) ht ho
 
 theorem knownResolutions_of_captured_key {ev : env.Environment} {gen names ctx k}
-    (hc : synthetic.Context.new gen names = ok ctx) (hk : synthetic.Context.impl.known ctx = ok k) :
+    (hc : synthetic.Context.new gen names = Result.ok ctx) (hk : synthetic.Context.impl.known ctx = Result.ok k) :
     KnownResolutions ev ctx k := by
   unfold synthetic.Context.impl.known at hk
   obtain ⟨_, _, hk⟩ := bind_eq_ok hk
@@ -57,7 +57,7 @@ theorem knownResolutions_of_captured_key {ev : env.Environment} {gen names ctx k
 
 /-- A query resolves its live key in the input returned by its flush and guard. -/
 theorem knownResolutions_of_live_known {inp : parse.Input} {k : nbe.Known}
-    (hk : parse.Input.live_known inp = ok k) : KnownResolutions inp.env synthetic.Context.LIVE k := by
+    (hk : parse.Input.live_known inp = Result.ok k) : KnownResolutions inp.env synthetic.Context.LIVE k := by
   simp only [parse.Input.live_known, nbe.Known.new, synthetic.known, synthetic.Context.LIVE, ↓reduceIte] at hk
   intro i text o ht ho
   obtain ⟨idx, hi, _⟩ := synthetic_position_total_framing text
@@ -68,7 +68,7 @@ theorem knownResolutions_of_live_known {inp : parse.Input} {k : nbe.Known}
 
 /-- Reading the context returns the input's current context. -/
 theorem input_context_eq {inp : parse.Input} {ctx : alloc.sync.Arc synthetic.Context}
-    (h : parse.views.Input.context inp = ok ctx) : ctx = inp.context := by
+    (h : parse.views.Input.context inp = Result.ok ctx) : ctx = inp.context := by
   unfold parse.views.Input.context at h
   exact (Result.ok_injective h).symm
 
@@ -84,7 +84,7 @@ private theorem u64_checked_add_expect {a b z : U64} {m : Str}
     exact hadd.2.1
 
 private theorem context_new_generation {gen : U64} {names : Array (Option U32) 25#usize}
-    {c : synthetic.Context} (hc : synthetic.Context.new gen names = ok c) : c.generation = gen := by
+    {c : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok c) : c.generation = gen := by
   unfold synthetic.Context.new at hc
   obtain ⟨_, _, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
@@ -94,7 +94,7 @@ private theorem context_new_generation {gen : U64} {names : Array (Option U32) 2
 context or constructs one at the incremented generation, whose fourteen resolutions follow from the
 constructor. -/
 theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
-    (h : parse.views.Input.refresh_context inp force = ok out) :
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     out = { inp with context := out.context, generations := out.generations } ∧
     (KnownResolutions inp.env inp.context inp.context.known →
       KnownResolutions out.env out.context out.context.known) ∧
@@ -107,8 +107,8 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
   obtain ⟨names1, -, h⟩ := bind_eq_ok h
   have fresh : ∀ (i1 : U64) (c : synthetic.Context),
       core.option.Option.expect (U64.checked_add inp.generations 1#u64)
-        (toStr "spelling context generation overflow") = ok i1 →
-      synthetic.Context.new i1 names1 = ok c →
+        (toStr "spelling context generation overflow") = Result.ok i1 →
+      synthetic.Context.new i1 names1 = Result.ok c →
       out = { inp with context := alloc.sync.Arc.new c, generations := i1 } →
       out = { inp with context := out.context, generations := out.generations } ∧
       (KnownResolutions inp.env inp.context inp.context.known →
@@ -141,7 +141,7 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
 
 theorem refresh_context_fields {inp out : parse.Input} {force : Bool}
     (cached : KnownResolutions inp.env inp.context inp.context.known)
-    (h : parse.views.Input.refresh_context inp force = ok out) :
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     out = { inp with context := out.context, generations := out.generations } ∧
     KnownResolutions out.env out.context out.context.known ∧
     inp.generations.val ≤ out.generations.val ∧

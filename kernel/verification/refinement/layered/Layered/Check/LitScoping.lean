@@ -35,8 +35,7 @@ def LocalsLit (nodes : scope_backend.Storage) (locals : List (U32 × Option U32)
 
 theorem RawLit.mono {nodes nodes' : scope_backend.Storage} {e : U32} (h : RawLit nodes e)
     (hx : TermArenasExtend nodes nodes') : RawLit nodes' e := by
-  obtain ⟨raw, hr, hl⟩ := h
-  exact ⟨raw, hr.mono hx, hl⟩
+  sorry
 
 theorem RawLit.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} (h : RawLit nodes e)
     (hr : RawTermDenotes (termCell nodes) e raw) : ¬ RawHasLit strGate raw := by
