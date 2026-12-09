@@ -85,10 +85,9 @@ pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: Ref<'_, Promis
 }
 
 crate::prim! {
-    /// `Std.Internal.UV.Loop.configure (options)`: { accumulateIdleTime, blockSigProfSignal : Bool }.
-    pub(crate) fn loop_configure(rt, options: crate::obj::Obj, _w: crate::typed::Erased) -> crate::obj::Obj {
-        let o = options.borrow();
-        let r = ffi::loop_configure(o.scalar_field::<u8>(0, 0) != 0, o.scalar_field::<u8>(0, 1) != 0);
+    /// `Std.Internal.UV.Loop.configure (options : @&)`: { accumulateIdleTime, blockSigProfSignal : Bool }.
+    pub(crate) fn loop_configure(rt, options: crate::obj::Ref, _w: crate::typed::Erased) -> crate::obj::Obj {
+        let r = ffi::loop_configure(options.scalar_field::<u8>(0, 0) != 0, options.scalar_field::<u8>(0, 1) != 0);
         if r != 0 { return uv_fail(r); }
         Ok(crate::obj::Obj::scalar(0))
     }

@@ -1420,12 +1420,7 @@ impl<H: Host> Rt<H> {
     /// The address of the C function an `extern` declaration `f` names, when a loaded native library defines it.
     fn foreign_address(&self, f: u32) -> Option<usize> {
         let ext = self.fns[f as usize].head.as_ref()?.ext.clone()?;
-        ext.iter().find_map(|sym| {
-            let sym = std::ffi::CString::new(sym.as_str()).ok()?;
-            // SAFETY: `sym` is a valid NUL-terminated C string passed to `dlsym(RTLD_DEFAULT, ...)`.
-            let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym.as_ptr()) };
-            (!p.is_null()).then_some(p as usize)
-        })
+        ext.iter().find_map(|sym| crate::capi::symbol_address(sym))
     }
 
     /// Call the C function at `p` that `extern` declaration `f` names, as stock's `emitSimpleExternalCall` does: with

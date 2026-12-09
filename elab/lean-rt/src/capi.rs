@@ -131,6 +131,14 @@ pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
     unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_str(Ref::from_word(t as u64).cast()).into_raw() }
 }
 
+/// Cold path of inline `lean_string_push`: `s` owned, `c` Unicode scalar value.
+#[unsafe(no_mangle)]
+pub extern "C" fn lean_string_push_cold(s: O, c: u32) -> O {
+    let ch = char::from_u32(c).unwrap_or('\u{fffd}');
+    // SAFETY: the C ABI passes `s` as an owned string object.
+    unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_char(ch).into_raw() }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_array_push(a: O, v: O) -> O {
     // SAFETY: the C ABI passes `a`, an array, and `v` owned.
@@ -329,6 +337,29 @@ pub fn load_global_lazy(lib: &std::path::Path) -> Result<(), String> {
     load_library(lib, true)
 }
 
+/// Initialize the linked CaDiCaL external class once before any `lean_cadical_*` call.
+pub fn ensure_cadical_init() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        unsafe extern "C" {
+            fn initialize_cadical();
+        }
+        // SAFETY: `initialize_cadical` is linked from `cadical.cpp.o` and registers one C external class.
+        unsafe { initialize_cadical(); }
+    });
+}
+
+/// Resolve an exported C symbol in this process (initializing CaDiCaL on first `lean_cadical_*` lookup).
+pub fn symbol_address(name: &str) -> Option<usize> {
+    if name.starts_with("lean_cadical_") {
+        ensure_cadical_init();
+    }
+    let sym = std::ffi::CString::new(name).ok()?;
+    // SAFETY: `sym` is a valid NUL-terminated C string passed to `dlsym(RTLD_DEFAULT, ...)`.
+    let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym.as_ptr()) };
+    (!p.is_null()).then_some(p as usize)
+}
+
 macro_rules! lean_apply_fns {
     ($( $name:ident ( $($arg:ident),+ ) );* $(;)?) => {
         $(
@@ -397,5 +428,37 @@ mod tests {
         assert!(c_class(handle.borrow().external_word().unwrap().0).is_none());
         let host = Obj::external_word(73, 0);
         assert!(c_class(host.borrow().external_word().unwrap().0).is_none());
+    }
+
+    #[test]
+    fn string_push_cold_and_cadical_in_process() {
+        ensure_cadical_init();
+        unsafe extern "C" {
+            fn lean_cadical_signature(u: O) -> O;
+            fn lean_cadical_solver_new() -> O;
+            fn lean_cadical_solver_add(s: O, lit: u32) -> O;
+            fn lean_cadical_solver_solve(s: O) -> u8;
+            fn lean_cadical_solver_val(s: O, lit: u32) -> u32;
+        }
+        unsafe {
+            let s = Obj::<crate::view::Str>::string_of("hi");
+            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), '!' as u32) as u64).cast::<crate::view::Str>();
+            let s = Obj::from_word(lean_string_push_cold(s.into_raw(), 'λ' as u32) as u64).cast::<crate::view::Str>();
+            assert_eq!(s.borrow().as_str(), "hi!λ");
+
+            let sig = Obj::from_word(lean_cadical_signature(bx(0)) as u64).cast::<crate::view::Str>();
+            assert!(sig.borrow().as_str().contains("cadical"), "unexpected CaDiCaL signature: {}", sig.borrow().as_str());
+
+            let sp = lean_cadical_solver_new();
+            // Clauses: [1] and [-1, 2] -> SAT with x1 = 1, x2 = 2.
+            for lit in [1u32, 0, (-1i32) as u32, 2, 0] {
+                let _ = Obj::from_word(lean_cadical_solver_add(sp, lit) as u64);
+            }
+            let status = lean_cadical_solver_solve(sp);
+            assert_eq!(status, 0, "expected SolveResult.sat (0), got {status}");
+            assert_eq!(lean_cadical_solver_val(sp, 1) as i32, 1);
+            assert_eq!(lean_cadical_solver_val(sp, 2) as i32, 2);
+            drop(Obj::from_word(sp as u64));
+        }
     }
 }
