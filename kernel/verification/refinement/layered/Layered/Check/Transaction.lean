@@ -291,7 +291,7 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
 
 /-! ### Agreeing inputs read the same world -/
 
-theorem arena_index_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+theorem arena_index_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
     (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i =
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
