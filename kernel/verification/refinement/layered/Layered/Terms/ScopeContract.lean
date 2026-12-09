@@ -185,10 +185,10 @@ theorem save_subst_ok {s s' : scope_backend.Storage} {e v d r : U32} {te tv : Ra
   · obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨key c c1 (fun _ _ _ _ hh => absurd hh (cache_clear_empty hc)) hc1, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+    exact ⟨key c c1 (fun _ _ _ _ hh => absurd hh (cache_clear_empty hc)) hc1, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
   · obtain ⟨c, hc, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨key _ c (fun _ _ _ _ hh => hh) hc, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+    exact ⟨key _ c (fun _ _ _ _ hh => hh) hc, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
 
 theorem save_block_ok {s s' : scope_backend.Storage} {e d r : U32} {t : RawTerm} {args : List RawTerm}
     (hok : StoreOK L s) (hargs : List.Forall₂ (RawTermDenotes (termCell s)) s.values.val args)
@@ -199,7 +199,7 @@ theorem save_block_ok {s s' : scope_backend.Storage} {e d r : U32} {t : RawTerm}
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   refine ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl, ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs, ?_,
-    hok.values⟩, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+    hok.values⟩, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
   intro e' d' r' hh
   rcases cache_insert_has hc hh with ⟨rfl, -, rfl, rfl⟩ | hold
   · exact ⟨t, args, he, hargs, hr⟩
