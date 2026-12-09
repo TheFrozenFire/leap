@@ -1,5 +1,8 @@
 import Model.Step
 import Layered.Stateful.Native.Sound
+import Layered.Check.FootprintRustBridge
+import Layered.Check.WorkerJobSound
+import Layered.Check.QuoteMotive
 
 /-!
 # Shared Physical-to-Model Host Bridge (`Layered/Stateful/HostBridge.lean`)
@@ -14,7 +17,7 @@ on a packed `Kernel` world `W` to host-parametric model evidence (`Model.ConstCh
 2. **Finding 2 (Option 2A, masked-world transfer):** flagged builtins (such as `unsafe axiom And`,
    `outParam`, `String`, etc.) and unrelated/post-`idx` declarations lie outside `C` and are masked
    out via `Strengthen.derives_strengthen_stage1`, keeping `Model.cone`, `CRowEdge`, and `WorldAgreesC`
-   unchanged. Safe checks only mention safe declared names (`derives_infer_full_safe_names`), and
+   unchanged. Safe checks only mention safe declared names (`derives_safeCheck`), and
    `Nat`/`Bool` builtins resolved from `before` stay in `C` via `spelledNames` (`fixedSpellings`).
 3. **Finding 3 (native verifier discharge):** `WorldAgreesC.nativeSound` is discharged via
    `Layered.Stateful.Native.worldAgrees_nativeSound_of_verified` from `VerifiedClosed` witnesses
@@ -122,82 +125,85 @@ structure KeepClosed (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop where
     (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
       r ∈ rules.val → TermHasStr W.node r.rhs → StringKnownKept W keep)
 
-/-- R3 safety extraction for safe full inference (`nbe.rs:5014-5019`): any closed term accepted by
-`Derives W Δ (.infer .full CEnv.empty e τ)` with `Δ.unsafe_ = false` and `NoLocals Δ` mentions
-only declared safe constants, and if it contains a `.Str` literal then all 10 string/char/list/nat
-builtins resolve to safe declarations in `W`. -/
-theorem derives_infer_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
-    {e : U32} {τ : CVal}
-    (hsafe : Δ.unsafe_ = false) (hloc : NoLocals Δ)
-    (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
-    (∀ c, CTermNames W.node e c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
-    (TermHasStr W.node e →
-      ∀ n, (W.known.string = some n ∨ W.known.string_of_list = some n ∨
-            W.known.char_ = some n ∨ W.known.char_of_nat = some n ∨
-            W.known.list = some n ∨ W.known.list_nil = some n ∨ W.known.list_cons = some n) →
-        ∃ d, W.decl n = some d ∧ d.Safe) := by
+/-- The ten string-literal support slots resolved in `W.known` (`String`, `String.ofList`, `Char`,
+`Char.ofNat`, `List`, `List.nil`, `List.cons`, `Nat`, `Nat.zero`, `Nat.succ`) are safe declarations
+(`StringTypeSchema`, `nbe/string_schema.rs:140-146`). -/
+def StringSupportSafe (W : Layered.Nbe.World) : Prop :=
+  ∀ n, (W.known.string = some n ∨ W.known.string_of_list = some n ∨
+        W.known.char_ = some n ∨ W.known.char_of_nat = some n ∨
+        W.known.list = some n ∨ W.known.list_nil = some n ∨ W.known.list_cons = some n ∨
+        W.known.nat = some n ∨ W.known.nat_zero = some n ∨ W.known.nat_succ = some n) →
+    ∃ d, W.decl n = some d ∧ d.Safe
+
+/-- What a safe full check establishes about a term DAG `e` it accepts: every constant and
+projection owner in `e` is a safe declaration (`check_constant`, `nbe.rs:5002-5038`), every
+universe level in `e` uses only the parameters `ps`, and a string literal in `e` has safe string
+support. -/
+def SafeTerm (W : Layered.Nbe.World) (ps : List U32) (e : U32) : Prop :=
+  (∀ c, CTermNames W.node e c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
+  Layered.Check.TermLevelsIn W ps e ∧
+  (TermHasStr W.node e → StringSupportSafe W)
+
+/-- Motive of `derives_safeCheck`: a full inference under a substitution-free environment in a safe
+context accepts only `SafeTerm`s, and a safe `checkValue` against a `SafeTerm` type accepts only
+`SafeTerm` values. -/
+def SafeCheckMotive (W : Layered.Nbe.World) (Δ : Layered.Nbe.Ctx) : Layered.Nbe.Form → Prop
+  | .infer g σ e _ => g = .full → Δ.unsafe_ = false → σ.noSubst = true → SafeTerm W Δ.params e
+  | .checkValue _ σ v t => Δ.unsafe_ = false → σ.noSubst = true →
+      SafeTerm W Δ.params t → SafeTerm W Δ.params v
+  | _ => True
+
+/-- Every derivation satisfies `SafeCheckMotive` (induction on `Derives`). The non-congruence cases
+are `inferConst` (its `.full` premise gives `d.Safe` and the level scope), `inferSort` (level scope),
+`inferProj` (the owner's `d.Safe` from the `projType` premise), `inferStr` (`stringFullSchema`'s
+`StringTypeSchema`), and `checkValueLamSame` (the shared domain is safe as part of the type). -/
+theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : Layered.Nbe.Form}
+    (h : Derives W Δ f) : SafeCheckMotive W Δ f := by
   sorry
 
-/-- R3 safety extraction for safe `checkValue`: given that `ty` itself passes full safe inference,
-`v` mentions only declared safe constants, and string literals in `v` require safe string builtins. -/
-theorem derives_checkValue_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
-    {allSame : Bool} {v ty : U32}
-    (hsafe : Δ.unsafe_ = false) (hloc : NoLocals Δ)
-    (hinfTy : ∃ τ, Derives W Δ (.infer .full CEnv.empty ty τ))
+theorem safeTerm_of_infer_full {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
+    (hsafe : Δ.unsafe_ = false) (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
+    SafeTerm W Δ.params e := by
+  sorry
+
+theorem safeTerm_of_checkValue {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
+    {allSame : Bool} {v ty : U32} {τ : CVal}
+    (hsafe : Δ.unsafe_ = false) (hinfTy : Derives W Δ (.infer .full CEnv.empty ty τ))
     (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
-    (∀ c, CTermNames W.node v c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
-    (TermHasStr W.node v →
-      ∀ n, (W.known.string = some n ∨ W.known.string_of_list = some n ∨
-            W.known.char_ = some n ∨ W.known.char_of_nat = some n ∨
-            W.known.list = some n ∨ W.known.list_nil = some n ∨ W.known.list_cons = some n) →
-        ∃ d, W.decl n = some d ∧ d.Safe) := by
+    SafeTerm W Δ.params v := by
   sorry
 
-/-- Stage-1 strengthening adapter (`Layered.Check.derives_strengthen_stage1`, Option 2A + R2):
-transfers closed-term `infer .full`, `level`, `isProp`, `checkValue`, `eval`, `whnf`, and
-`conv` derivations from `W` to `restrictWorld W keep` under `KeepClosed` + `KnownKept`. -/
-theorem derives_restrict_infer_full {W : Layered.Nbe.World} {keep : U32 → Bool}
-    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
-    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
-    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
+/-- Restricting `W` to a `KeepClosed` set is a closed subworld with the dropped rows as `S_new`. -/
+theorem worldSubClosed_restrict {W : Layered.Nbe.World} {keep : U32 → Bool}
+    (hclosed : KeepClosed W keep) :
+    Layered.Check.WorldSubClosed (restrictWorld W keep) W (fun n => !keep n) := by
+  sorry
+
+theorem knownClean_restrict {W : Layered.Nbe.World} {keep : U32 → Bool}
+    (hknown : KnownKept W keep) :
+    Layered.Check.KnownClean (restrictWorld W keep) (fun n => !keep n) := by
+  sorry
+
+theorem cleanTerm_restrict {W : Layered.Nbe.World} {keep : U32 → Bool} {e : U32}
+    (hnoFree : NoFree W.node e)
     (hnames : ∀ c, CTermNames W.node e c → keep c = true)
-    (hstr : TermHasStr W.node e → StringKnownKept W keep)
-    (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
-    Derives (restrictWorld W keep) Δ (.infer .full CEnv.empty e τ) := by
+    (hstr : TermHasStr W.node e → StringKnownKept W keep) :
+    Layered.Check.CleanTerm (restrictWorld W keep) (fun n => !keep n) (fun _ => False) e := by
   sorry
 
-theorem derives_restrict_checkValue_full {W : Layered.Nbe.World} {keep : U32 → Bool}
-    {Δ : Layered.Nbe.Ctx} {allSame : Bool} {v ty : U32}
+/-- A worker certificate in `W` is one in the restriction of `W` to a `KeepClosed` set holding
+every name the declaration mentions (`Layered.Check.declDerivesCert_strengthen`). -/
+theorem declDerivesCert_restrict {W : Layered.Nbe.World} {keep : U32 → Bool}
+    {d : env.Decl} {value : Option U32} {thm : Bool}
     (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
-    (hloc : NoLocals Δ) (hnoFreeV : NoFree W.node v) (hnoFreeT : NoFree W.node ty)
-    (hnamesV : ∀ c, CTermNames W.node v c → keep c = true)
-    (hnamesT : ∀ c, CTermNames W.node ty c → keep c = true)
-    (hstrV : TermHasStr W.node v → StringKnownKept W keep)
-    (hstrT : TermHasStr W.node ty → StringKnownKept W keep)
-    (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
-    Derives (restrictWorld W keep) Δ (.checkValue allSame CEnv.empty v ty) := by
-  sorry
-
-theorem derives_restrict_level {W : Layered.Nbe.World} {keep : U32 → Bool}
-    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal} {u : Lvl}
-    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
-    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
-    (hnames : ∀ c, CTermNames W.node e c → keep c = true)
-    (hstr : TermHasStr W.node e → StringKnownKept W keep)
-    (hinf : Derives W Δ (.infer .full CEnv.empty e τ))
-    (hlvl : Derives W Δ (.level τ u)) :
-    Derives (restrictWorld W keep) Δ (.level τ u) := by
-  sorry
-
-theorem derives_restrict_isProp {W : Layered.Nbe.World} {keep : U32 → Bool}
-    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal} {b : Bool}
-    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
-    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
-    (hnames : ∀ c, CTermNames W.node e c → keep c = true)
-    (hstr : TermHasStr W.node e → StringKnownKept W keep)
-    (hinf : Derives W Δ (.infer .full CEnv.empty e τ))
-    (hprop : Derives W Δ (.isProp τ b)) :
-    Derives (restrictWorld W keep) Δ (.isProp τ b) := by
+    (hcert : Layered.Check.DeclDerivesCert W d value thm)
+    (hnoFreeTy : NoFree W.node d.ty)
+    (hnamesTy : ∀ c, CTermNames W.node d.ty c → keep c = true)
+    (hstrTy : TermHasStr W.node d.ty → StringKnownKept W keep)
+    (hval : ∀ v, value = some v →
+      NoFree W.node v ∧ (∀ c, CTermNames W.node v c → keep c = true) ∧
+      (TermHasStr W.node v → StringKnownKept W keep)) :
+    Layered.Check.DeclDerivesCert (restrictWorld W keep) d value thm := by
   sorry
 
 /-! ### 2. Physical-to-Model environment coupling (`PhysTermTree`, `PhysRowCoupled`, `PhysWorldCoupled`) -/
@@ -406,6 +412,12 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   /-- Any `.natLit` (resp. `.strLit`) occurring in a row of `C` has its literal support safely
   resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
   `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
+  /-- Every universe level in a row of `C` uses only the row's parameters (`check_universe_scope`
+  at install, `parse.rs:1793-1797`; generated block rows, `Model/Inductive/Generate.lean:346-350`). -/
+  coneLevelsScoped : ∀ r ∈ C, r.type.LevelsIn r.params ∧
+    (∀ v hs, r.kind = .definition v hs → v.LevelsIn r.params) ∧
+    (∀ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind →
+      ∀ rl ∈ rules, rl.rhs.LevelsIn r.params)
   natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
   strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
 
@@ -755,13 +767,24 @@ theorem predBindingTable_litN_eq {P : Model.Pred} {ν : Model.Renaming} {W : Lay
 
 /-! ### 4. Tree-to-DAG reading equivalences & native soundness adapter -/
 
-/-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes`. -/
+/-- A physical term whose levels use only `psH` decodes to a model term whose levels use only the
+decoded `psN`. -/
+theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
+    {psH : List U32} {psN : List Model.Name} {e : U32} {t : Model.Term}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    (hlv : Layered.Check.TermLevelsIn W psH e) :
+    t.LevelsIn psN := by
+  sorry
+
+/-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes` for a
+level whose parameters are among `psN`. -/
 theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
     {decodeName : U32 → Option Model.Name}
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     {l : U32} {u : Model.ULevel} {lv : Level psH.length}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    (hl : PhysLevelTree srcLevels decodeName l u) :
+    (hl : PhysLevelTree srcLevels decodeName l u) (hu : u.ParamsIn psN) :
     UnivDenotes srcLevels psH hndH l lv ↔
       Model.LvlDenotes psN u (hps.length_eq ▸ lv) := by
   sorry
@@ -785,8 +808,8 @@ theorem exprDenotes_to_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered
   sorry
 
 /-- Reverse term reading transfer (`Model.Reads` → `ExprDenotes`): requires every mentioned
-constant to lie in `C` and any `.natLit`/`.strLit` in `t` to have its literal support resolved
-in `g` and kept in `C`. -/
+constant to lie in `C`, every universe parameter of `t` to be among `psN`, and any
+`.natLit`/`.strLit` in `t` to have its literal support resolved in `g` and kept in `C`. -/
 theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
@@ -797,6 +820,7 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
     (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm)
+    (hlv : t.LevelsIn psN)
     (hnat : TermHasNatTree t → NatLitInCone W g C decodeName)
     (hstr : TermHasStrTree t → StrLitInCone W g C decodeName)
     (hreads : Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
@@ -1077,35 +1101,35 @@ theorem worldAgreesC_of_hosts {P : Model.Pred} {ν : Model.Renaming} {W : Layere
 /-! ### 6. Direct end-consumer corollaries (`Flush`, `Declare`, `Inductive`, `Query`) -/
 
 /-- End-to-end constant checking bridge (feeds `Flush.check_typed_sound` and `Declare.quotient_declare_sim`):
-turns safe `Derives W Δ` judgments from `check.check_typed` into `Nonempty (Model.ConstCheckEv P ...)`
-for any host `(P, ν)` of a `ConeRefsClosed` cone `C`. -/
+a worker certificate for a safe declaration `d` in `W` gives `Model.ConstCheckEv` in any host
+`(P, ν)` of a `ConeRefsClosed` cone `C` that holds every safe name `d` mentions. The route is
+`declDerivesCert_restrict` → `DeclDerivesCert.metalean_sound` on `predLogicalWorld` (with
+`worldAgreesC_of_hosts`) → `exprDenotes_to_reads`; the uniqueness clause of `TypedReads` uses
+`reads_to_exprDenotes`, whose level, literal and mention side conditions come from
+`safeTerm_of_infer_full` / `safeTerm_of_checkValue` and `PhysWorldCoupled`. -/
 theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
-    {Δ : Layered.Nbe.Ctx} {sig : Model.Signature} {val : Option Model.Term} {isThm : Bool}
-    {psH : List U32} {tyH : U32} {valH : Option U32} {τ : CVal} {u : Lvl}
+    {d : env.Decl} {valH : Option U32} {sig : Model.Signature} {val : Option Model.Term}
+    {isThm : Bool}
     (hc : PhysWorldCoupled W g decodeName C)
     (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     (hKeepClosed : KeepClosed W (keepOfCone C decodeName))
     (hNatVer : ConeNativeVerified P ν W g decodeName C hc)
-    (hΔ : Δ.unsafe_ = false ∧ NoLocals Δ ∧ Δ.params = psH)
-    (hndH : psH.Nodup) (hndN : sig.params.Nodup)
-    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH sig.params)
-    (hty : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName tyH sig.type)
-    (hnoFreeTy : NoFree W.node tyH)
-    (hmentionsTy : ∀ c d, CTermNames W.node tyH c → W.decl c = some d → d.Safe →
+    (hcert : Layered.Check.DeclDerivesCert W d valH isThm)
+    (hndH : d.params.val.Nodup)
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) d.params.val sig.params)
+    (hty : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d.ty sig.type)
+    (hnoFreeTy : NoFree W.node d.ty)
+    (hmentionsTy : ∀ c dc, CTermNames W.node d.ty c → W.decl c = some dc → dc.Safe →
       ∃ r ∈ C, decodeName c = some r.name)
     (hvalMatch : match valH, val with
       | none, none => True
       | some vh, some vt =>
           PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh vt ∧
           NoFree W.node vh ∧
-          ∀ c d, CTermNames W.node vh c → W.decl c = some d → d.Safe →
+          ∀ c dc, CTermNames W.node vh c → W.decl c = some dc → dc.Safe →
             ∃ r ∈ C, decodeName c = some r.name
-      | _, _ => False)
-    (hinf : Derives W Δ (.infer .full CEnv.empty tyH τ))
-    (hlvl : Derives W Δ (.level τ u))
-    (hprop : isThm = true → Derives W Δ (.isProp τ true))
-    (hval : ∀ vh, valH = some vh → ∃ allSame, Derives W Δ (.checkValue allSame CEnv.empty vh tyH)) :
+      | _, _ => False) :
     Nonempty (Model.ConstCheckEv P (sig.rename ν) (val.map (·.rename ν)) isThm) := by
   sorry
 
