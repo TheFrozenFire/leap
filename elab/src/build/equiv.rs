@@ -314,7 +314,15 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 }
             };
         }
-        if self.binders_inv.contains_key(&b) {
+        if let Some(&x) = self.binders_inv.get(&b) {
+            // Stock's persistent instance cache can reuse an instance carrying an earlier declaration's quotation
+            // context hash while ours carries the current declaration's: two hygienic binders of stock's with the same
+            // base name and different quotation-context hashes may pair with one of ours.
+            if same_hyg_base_different_ctx(names, x, a) {
+                self.binders.insert(a, b);
+                self.trail.push(Undo::BinderMap(a));
+                return true;
+            }
             return false;
         }
         self.binders.insert(a, b);
@@ -1094,6 +1102,21 @@ fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
     Some(s[..i + 5].to_string())
 }
 
+/// Whether two macro-scoped names share their user-visible base name but come from different quotation contexts
+/// (`base._@.<mod>.<hash>._hygCtx.…` with different `<mod>.<hash>`).
+fn same_hyg_base_different_ctx(names: &crate::name::Names, a: Name, b: Name) -> bool {
+    let split = |n: Name| -> Option<(String, String)> {
+        let s = names.display(n).to_string();
+        let (base, rest) = s.split_once("._@.")?;
+        let (ctx, _) = rest.split_once("._hygCtx.")?;
+        Some((base.to_string(), ctx.to_string()))
+    };
+    match (split(a), split(b)) {
+        (Some((b1, c1)), Some((b2, c2))) => b1 == b2 && c1 != c2,
+        _ => false,
+    }
+}
+
 /// Whether record `v` mentions a name of `names` (as canonical name arrays).
 fn mentions(v: &serde_json::Value, names: &FxHashSet<String>) -> bool {
     use serde_json::Value;
@@ -1774,6 +1797,15 @@ mod diagnostic_tests {
         // Two of stock's as one of ours, or ours of another name: different.
         assert!(differs(distinct, collapsed).is_some());
         assert!(differs(shared, foreign).is_some());
+
+        // Two of stock's from different quotation contexts (e.g., persistent instance cache reuse across
+        // declarations) with the same base name may pair with one of ours.
+        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
+        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
+        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
+        let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        assert_eq!(differs(st.app(l1, l2), st.app(l1, l1)), None);
+        assert!(differs(st.app(l1, l1_other), st.app(l1, l1)).is_some());
     }
 
     /// An environment in which the argument of a value's root application is a proof, with the heights of the
