@@ -12,7 +12,7 @@ matching `stateful-layer-plan.md` §3.4 and `stateful-layer-m3-inductive.md` §1
 - `quotient.declare` (immediate quotient declarations `.type`/`.ctor`/`.lift`/`.ind`);
 - `inductive.add_typed` §1 ↔ §2 contract (`IndFailCore`, `inductive_add_typed_ok`,
   `inductive_add_typed_err`);
-- `parse.Input.flush` and `parse.Input.submit_jobs` (M4 simulation contract);
+- `parse.Input.check_queued_with_order`, `parse.Input.flush_with_order`, and `parse.Input.flush` (M4 S1 simulation contract);
 - Top-level uniform 3.4 simulation theorem `declare_sim` across all declaration kinds.
 -/
 
@@ -112,7 +112,7 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
     {nm root : U32} {tm : Model.Term}
     (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
     (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
-    root.val < arenaLen s.t.scope.nodes := by
+    root.val < termLen s.t.scope := by
   sorry
 
 /-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
@@ -136,7 +136,7 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
 theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {root nm : U32} {params : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hroot : root.val < arenaLen s.t.scope.nodes)
+    (hrep : Rep s k g ctr) (hroot : root.val < termLen s.t.scope)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr := by
   sorry
@@ -328,25 +328,42 @@ theorem declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat
         k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
   sorry
 
-/-- Milestone 4 worker-batch submission contract (`parse.Input.submit_jobs`):
-drains `s.jobs` across worker forks (with `Terms.fork_leased` / `retire` and `Env.snapshot_for_checking`
-/ `retire_snapshot`), returns pooled stores satisfying `StorePoolEntryOK ∧ StorePhysOK`, and
-on `.Ok ()` proves `k.FlushOK` and restores `Rep` at `k.flushed`; on `.Err _` (including cold
-`recheck` of a failed reordered batch), preserves `IndFailCore`. -/
-theorem submit_jobs_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {budget : Usize} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+/-- Milestone 4 queued-batch checking contract (`parse.Input.check_queued_with_order`):
+runs `dispatch_batch` + `settle_batch` on a stack-local `parse.Batch` (with `Terms.fork_leased` /
+`retire` and `Env.snapshot_for_checking` / `retire_snapshot`), returns pooled stores satisfying
+`StorePoolEntryOK ∧ StorePhysOK`, and on `.Ok ()` proves `k.FlushOK`, restores `Rep` at
+`k.flushed`, and empties `s'.jobs`; on `.Err _` (including cold `recheck`), preserves
+`IndFailCore`. -/
+theorem check_queued_with_order_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {store_budget : Usize × Usize} {use_ns_lex : Bool}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.Input.submit_jobs s budget = .ok (r, s')) :
+    (hcall : parse.Input.check_queued_with_order s store_budget use_ns_lex = .ok (r, s')) :
     ArenasExtend s s' ∧
-    (r = .Ok () → k.FlushOK ∧ Rep s' k.flushed g ctr ∧ s'.jobs.val = []) ∧
+    (r = .Ok () → k.FlushOK ∧ ArenasExtend s' s ∧ Rep s' k.flushed g ctr ∧ s'.jobs.val = []) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   sorry
 
-/-- Uniform 3.4 simulation theorem for `parse.Input.flush` (M4 entry point):
+/-- Uniform 3.4 simulation theorem for `parse.Input.flush_with_order`: runs
+`transaction_ready`, `check_queued_with_order`, `clique_complete`, and `transaction_result`:
 - on `.Ok ()`, establishes `k.FlushOK` (`Model.Step.flush`) and restores `Rep s' k.flushed g ctr`
   with `s'.jobs.val = []`;
 - on `.Err _`, poisons (`k' = { k with failed := true }`, `Model.Step.flushRefused`) and
   establishes `RepFailed s' k' g' ctr`. -/
+theorem flush_with_order_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {use_ns_lex : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hcall : parse.Input.flush_with_order s use_ns_lex = .ok (r, s')) :
+    ∃ k' g',
+      Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
+      ArenasExtend s s' ∧
+      (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
+        s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+  sorry
+
+/-- Uniform 3.4 simulation theorem for `parse.Input.flush` (direct corollary of
+`flush_with_order_sim` at `use_ns_lex := false`). -/
 theorem flush_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -356,8 +373,8 @@ theorem flush_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
       ArenasExtend s s' ∧
       (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
         s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
-  sorry
+      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) :=
+  flush_with_order_sim hrep hinv (by simpa [parse.Input.flush] using hcall)
 
 /-- Full `checkpoint` simulation (`flush` + `checkpoint_after_flush`) on an unpoisoned input:
 - on `.Ok cp`, flushes `k` (`Model.Step.checkpoint`), pushes `m` onto `g.marks`, preserves exact

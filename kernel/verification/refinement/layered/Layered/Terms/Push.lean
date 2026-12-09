@@ -309,4 +309,414 @@ theorem arenas_transfer {sc S S' : scope_backend.Storage} {node : expr_ast.Node}
   · obtain ⟨a, b, c, d, e, f, g⟩ := hx
     exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g⟩
 
+theorem usize_checked_add_some {x y z : Usize} (h : Usize.checked_add x y = some z) :
+    z.val = x.val + y.val := by
+  have := Usize.checked_add_bv_spec x y
+  rw [h] at this
+  exact this.2.1
+
+theorem slice_index_usize_val {α : Type} {sl : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize sl i = ok x) : sl.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  split at h
+  · exact (vis_not_ok h).elim
+  · rename_i y hy
+    cases Result.ok_injective h
+    simpa using hy
+
+/-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
+a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
+theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {i : U32} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.pack_and_push sc node mt = ok (some i, s')) :
+    TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧ termLen s' = termLen sc + 1 ∧
+      i.val = termLen sc := by
+  unfold scope_backend.Storage.pack_and_push at h
+  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have hlenv := arena_len_spec hwf.packed hlen
+  cases o with
+  | none => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | some val =>
+  obtain ⟨hval, -, hroom⟩ := next_index_some ho
+  rw [hlenv] at hval hroom
+  dsimp only at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inr p =>
+    have hp : p.1 = none := by
+      cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
+        first | (cases Result.ok_injective hst <;> rfl) | skip
+    cases Result.ok_injective h
+    cases hp
+  | inl t =>
+    obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
+    have plan : index = val ∧ (∀ pair, pe = some pair → b.val = arenaLen sc.extra) ∧
+        (∀ us, pl = some us → b.val = arenaLen sc.level_args + 1 ∧
+          arenaLen sc.level_args + 1 + (UniverseArgs.toList us).length < 2 ^ 31) ∧
+        (∀ v, pn = some v → a.val = arenaLen sc.nats) ∧ (∀ v, ps = some v → a.val = arenaLen sc.strs) ∧
+        ∀ (S : scope_backend.Storage) (u : U32) (flags : U8) (rng : U16),
+          (∀ pair, pe = some pair → arenaCell S.extra b.val = some pair) →
+          (∀ us, pl = some us → constLevels S ⟨a, b, u, kind, flags, rng⟩ = some (UniverseArgs.toList us)) →
+          (∀ v, pn = some v → arenaCell S.nats a.val = some v) →
+          (∀ v, ps = some v → arenaCell S.strs a.val = some v) →
+          ∃ old, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some old ∧ NodeSame old node := by
+      cases node with
+      | Bound x | Free x | «Sort» x | App x y | Lam x y | Pi x y =>
+        cases Result.ok_injective hst
+        exact ⟨rfl, by simp, by simp, by simp, by simp, fun _ _ _ _ _ _ _ _ => ⟨_, rfl, NodeSame.refl _⟩⟩
+      | Const n us =>
+        obtain ⟨sl, hsl, hst⟩ := bind_eq_ok hst
+        have hslv := as_slice_val hsl
+        obtain ⟨emp, hemp, hst⟩ := bind_eq_ok hst
+        simp only [core.slice.Slice.is_empty] at hemp
+        cases Result.ok_injective hemp
+        obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+        cases s1 with
+        | inr p => cases Result.ok_injective hst
+        | inl t1 =>
+          obtain ⟨n1, b1, o1⟩ := t1
+          dsimp only at hst
+          cases Result.ok_injective hst
+          by_cases hz : sl.length = 0
+          · simp only [hz, decide_true, ↓reduceIte] at hs1
+            cases Result.ok_injective hs1
+            have hnil : UniverseArgs.toList us = [] := by
+              rw [← hslv]; exact List.eq_nil_of_length_eq_zero (by simpa using hz)
+            refine ⟨rfl, by simp, by simp, by simp, by simp, fun S u flags rng _ _ _ _ =>
+              ⟨_, by simp only [packedTerm, constLevels, universeArgsOfList, ↓reduceIte]; rfl,
+                by simp only [NodeSame, true_and]; rw [hnil]; rfl⟩⟩
+          · simp only [hz, decide_false, Bool.false_eq_true, ↓reduceIte] at hs1
+            have hlenpos : 0 < (UniverseArgs.toList us).length := by
+              rw [← hslv]; exact Nat.pos_of_ne_zero (by simpa using hz)
+            have hne : UniverseArgs.toList us ≠ [] := List.ne_nil_of_length_pos hlenpos
+            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+            have hs3e : s3 = .inl (a, b, pl) := by
+              cases s3 <;> exact Result.ok_injective hs1
+            subst hs3e
+            cases s2 with
+            | inr t2 =>
+              cases Result.ok_injective hs3
+              split at hs2
+              · rename_i hone
+                obtain ⟨l, hl, hs2⟩ := bind_eq_ok hs2
+                rw [wide_bit_eq, bind_ok] at hs2
+                split at hs2
+                · rename_i hlt
+                  obtain ⟨l2, hl2, hs2⟩ := bind_eq_ok hs2
+                  simp only [lift, bind_ok] at hs2
+                  cases Result.ok_injective hs2
+                  have hl0 := slice_index_usize_val hl
+                  have hl20 := slice_index_usize_val hl2
+                  rw [hl0] at hl20
+                  cases hl20
+                  have hsl1 : sl.val = [l] := by
+                    have hlen1 : sl.val.length = 1 := by
+                      have := congrArg UScalar.val hone; simpa [Slice.len] using this
+                    match hv : sl.val, hlen1 with
+                    | [x], _ => rw [hv] at hl0; simp at hl0; rw [hl0]
+                  have hlt' : l.val < 2 ^ 31 := by
+                    have : l < 2147483648#u32 := hlt
+                    scalar_tac
+                  obtain ⟨hwide, hlow⟩ := wide_or_low hlt'
+                  have h1 : [l].length ≤ Usize.max := by
+                    simp only [List.length_singleton]; scalar_tac
+                  refine ⟨rfl, by simp, by simp, by simp, by simp, fun S u flags rng _ _ _ _ =>
+                    ⟨.Const a (some ⟨Slice.from [l] h1⟩), ?_, ?_⟩⟩
+                  · simp only [packedTerm, constLevels]
+                    rw [if_neg (by intro h0; apply hwide; rw [h0]; rfl), if_pos hwide, hlow]
+                    simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
+                      ↓reduceIte, List.length_singleton]
+                    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+                    rfl
+                  · simp only [NodeSame, true_and]
+                    rw [← hslv, hsl1]; rfl
+                · cases Result.ok_injective hs2
+              · cases Result.ok_injective hs2
+            | inl _ =>
+              simp only at hs3
+              obtain ⟨r, hr, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨o1, ho1, hs3⟩ := bind_eq_ok hs3
+              cases r with
+              | Err _ =>
+                simp only [core.result.Result.ok] at ho1
+                cases Result.ok_injective ho1
+                cases Result.ok_injective hs3
+              | Ok cnt =>
+                simp only [core.result.Result.ok] at ho1
+                cases Result.ok_injective ho1
+                obtain ⟨hcnt, -⟩ := try_from_ok hr
+                obtain ⟨off, hoff, hs3⟩ := bind_eq_ok hs3
+                have hoffv := arena_len_spec hwf.level_args hoff
+                simp only [lift, bind_ok] at hs3
+                cases ho2 : Usize.checked_add off 1#usize with
+                | none => rw [ho2] at hs3; cases Result.ok_injective hs3
+                | some val1 =>
+                  rw [ho2] at hs3
+                  have hv1 := usize_checked_add_some ho2
+                  dsimp only at hs3
+                  cases ho3 : Usize.checked_add val1 sl.len with
+                  | none => rw [ho3] at hs3; cases Result.ok_injective hs3
+                  | some val2 =>
+                    rw [ho3] at hs3
+                    have hv2 := usize_checked_add_some ho3
+                    dsimp only at hs3
+                    simp only [wide_bit_eq, lift, bind_ok] at hs3
+                    split at hs3
+                    · cases Result.ok_injective hs3
+                    · rename_i hle
+                      obtain ⟨r1, hr1, hs3⟩ := bind_eq_ok hs3
+                      obtain ⟨o4, ho4, hs3⟩ := bind_eq_ok hs3
+                      cases r1 with
+                      | Err _ =>
+                        simp only [core.result.Result.ok] at ho4
+                        cases Result.ok_injective ho4
+                        cases Result.ok_injective hs3
+                      | Ok val3 =>
+                        simp only [core.result.Result.ok] at ho4
+                        cases Result.ok_injective ho4
+                        cases Result.ok_injective hs3
+                        obtain ⟨hval3, -⟩ := try_from_ok hr1
+                        have hcast : (UScalar.cast .Usize (2147483648#u32 : U32)).val = 2147483648 := by
+                          simp
+                        have hsub : (Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize).val =
+                            2147483647 := by
+                          rw [show Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize =
+                              UScalar.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize from rfl,
+                            uscalar_wrapping_sub_val _ _ (by rw [hcast]; simp)]
+                          rw [hcast]; simp
+                        have hle' : val2.val ≤ 2147483647 := by
+                          have h' : ¬ (Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize).val <
+                              val2.val := hle
+                          omega
+                        have hadd : (Usize.wrapping_add off 1#usize).val = off.val + 1 := by
+                          have : off.val + 1 ≤ Usize.max := by scalar_tac
+                          exact usize_wrapping_add_val off 1#usize (by simpa using this)
+                        have hslen : (UniverseArgs.toList us).length = sl.len.val := by
+                          rw [← hslv]; simp [Slice.len]
+                        refine ⟨rfl, by simp, fun us' hus' => ?_, by simp, by simp,
+                          fun S u flags rng _ hcl _ _ => ?_⟩
+                        · cases hus'
+                          refine ⟨by rw [hval3, hadd, hoffv], ?_⟩
+                          rw [hslen, ← hoffv]
+                          have h1v : (1#usize : Usize).val = 1 := rfl
+                          rw [hv2, hv1, h1v] at hle'
+                          omega
+                        · have hl := hcl us rfl
+                          have h1 : (UniverseArgs.toList us).length ≤ Usize.max := by
+                            rw [← hslv]; exact sl.property
+                          refine ⟨.Const a (some ⟨Slice.from (UniverseArgs.toList us) h1⟩), ?_, ?_⟩
+                          · simp only [packedTerm, hl, Option.bind_eq_bind, Option.bind_some, universeArgsOfList,
+                              hne, ↓reduceIte]
+                            rw [dif_pos h1]
+                            rfl
+                          · simp only [NodeSame, true_and]
+                            show Slice.val (Slice.from (UniverseArgs.toList us) h1) = _
+                            exact Slice.from_val _ _
+      | Let t v body | Proj t v body =>
+        obtain ⟨n1, hn1, hst⟩ := bind_eq_ok hst
+        have hn1v := arena_len_spec hwf.extra hn1
+        obtain ⟨r, hr, hst⟩ := bind_eq_ok hst
+        obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
+        cases r with
+        | Err _ =>
+          simp only [core.result.Result.ok] at ho1
+          cases Result.ok_injective ho1
+          cases Result.ok_injective hst
+        | Ok x =>
+          simp only [core.result.Result.ok] at ho1
+          cases Result.ok_injective ho1
+          obtain ⟨hx, -⟩ := try_from_ok hr
+          cases Result.ok_injective hst
+          refine ⟨rfl, fun pair hp => ?_, by simp, by simp, by simp, fun S u flags rng hpe _ _ _ => ?_⟩
+          · cases hp; rw [hx, hn1v]
+          · have hc := hpe _ rfl
+            exact ⟨_, by simp only [packedTerm, hc, Option.bind_eq_bind, Option.bind_some]; rfl, NodeSame.refl _⟩
+      | Nat v | Str v =>
+        obtain ⟨n1, hn1, hst⟩ := bind_eq_ok hst
+        first
+          | have hn1v := arena_len_spec hwf.nats hn1
+          | have hn1v := arena_len_spec hwf.strs hn1
+        obtain ⟨r, hr, hst⟩ := bind_eq_ok hst
+        obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
+        cases r with
+        | Err _ =>
+          simp only [core.result.Result.ok] at ho1
+          cases Result.ok_injective ho1
+          cases Result.ok_injective hst
+        | Ok x =>
+          simp only [core.result.Result.ok] at ho1
+          cases Result.ok_injective ho1
+          obtain ⟨hx, -⟩ := try_from_ok hr
+          cases Result.ok_injective hst
+          refine ⟨rfl, by simp, by simp, ?_, ?_, fun S u flags rng _ _ hpn hps => ?_⟩
+          all_goals first
+            | (intro w hw; cases hw; rw [hx, hn1v])
+            | (simp; done)
+            | (exact ⟨_, by unfold packedTerm; dsimp only; rw [hpn _ rfl]; rfl, NodeSame.refl _⟩)
+            | (exact ⟨_, by unfold packedTerm; dsimp only; rw [hps _ rfl]; rfl, NodeSame.refl _⟩)
+    obtain ⟨hidx, hpe, hpl, hpn, hps, hdec⟩ := plan
+    have hival : index.val = arenaLen sc.packed := hidx ▸ hval
+    simp only at h
+    obtain ⟨rngv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hwb : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by
+      rw [U32.wrapping_sub_val_eq, UScalar.size_def]; rfl
+    cases s1 with
+    | inr p =>
+      have hp : p.1 = none := by
+        split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
+          first | (cases Result.ok_injective hs1 <;> rfl) | skip
+      cases Result.ok_injective h
+      cases hp
+    | inl t1 =>
+      obtain ⟨u, pw, i1⟩ := t1
+      have hpw : ∀ w, pw = some w → arenaLen sc.wide_masks + 1 < 2 ^ 31 := by
+        intro w hw
+        subst hw
+        split at hs1
+        · obtain ⟨n, hn, hs1⟩ := bind_eq_ok hs1
+          have hnv := arena_len_spec hwf.wide_masks hn
+          obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨o1, ho1, hs1⟩ := bind_eq_ok hs1
+          cases r with
+          | Err _ =>
+            simp only [core.result.Result.ok] at ho1
+            cases Result.ok_injective ho1
+            cases Result.ok_injective hs1
+          | Ok v1 =>
+            simp only [core.result.Result.ok] at ho1
+            cases Result.ok_injective ho1
+            obtain ⟨hv1, -⟩ := try_from_ok hr
+            simp only [wide_bit_eq, lift, bind_ok] at hs1
+            split at hs1
+            · cases Result.ok_injective hs1
+            · rename_i hlt
+              have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ v1.val := hlt
+              omega
+        · obtain ⟨mask, -, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · cases Result.ok_injective hs1
+          · simp only [wide_bit_eq, lift, bind_ok] at hs1
+            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+            cases s2 with
+            | inr q => cases Result.ok_injective hs1
+            | inl q =>
+              obtain ⟨i3, o1⟩ := q
+              dsimp only at hs1
+              cases Result.ok_injective hs1
+              split at hs2
+              · cases Result.ok_injective hs2
+              · obtain ⟨n, hn, hs2⟩ := bind_eq_ok hs2
+                have hnv := arena_len_spec hwf.wide_masks hn
+                obtain ⟨r, hr, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨o2, ho2, hs2⟩ := bind_eq_ok hs2
+                cases r with
+                | Err _ =>
+                  simp only [core.result.Result.ok] at ho2
+                  cases Result.ok_injective ho2
+                  cases Result.ok_injective hs2
+                | Ok v1 =>
+                  simp only [core.result.Result.ok] at ho2
+                  cases Result.ok_injective ho2
+                  obtain ⟨hv1, -⟩ := try_from_ok hr
+                  simp only [wide_bit_eq, lift, bind_ok] at hs2
+                  split at hs2
+                  · cases Result.ok_injective hs2
+                  · rename_i hlt
+                    have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ v1.val := hlt
+                    omega
+      try dsimp only at h
+      obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+      obtain ⟨a3, ha3, h⟩ := bind_eq_ok h
+      obtain ⟨a4, ha4, h⟩ := bind_eq_ok h
+      obtain ⟨a5, ha5, h⟩ := bind_eq_ok h
+      obtain ⟨flags, -, h⟩ := bind_eq_ok h
+      obtain ⟨a6, ha6, h⟩ := bind_eq_ok h
+      have hu := u32_max_le_usize_max
+      have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+      have sx : SideStep sc.extra a1 ∧ ∀ pair, pe = some pair → arenaCell a1 b.val = some pair := by
+        cases pe with
+        | none => cases Result.ok_injective ha1; exact ⟨.same hwf.extra, by simp⟩
+        | some pair =>
+          have hb : arenaLen sc.extra < Usize.max := by have := hwf.extraLe; omega
+          obtain ⟨st, hc, -⟩ := SideStep.push hwf.extra hb ha1
+          exact ⟨st, fun q hq => by cases hq; rw [hpe _ rfl]; exact hc⟩
+      have sn : SideStep sc.nats a3 ∧ ∀ v, pn = some v → arenaCell a3 a.val = some v := by
+        cases pn with
+        | none => cases Result.ok_injective ha3; exact ⟨.same hwf.nats, by simp⟩
+        | some v =>
+          have hb : arenaLen sc.nats < Usize.max := by have := hwf.natsLe; omega
+          obtain ⟨st, hc, -⟩ := SideStep.push hwf.nats hb ha3
+          exact ⟨st, fun q hq => by cases hq; rw [hpn _ rfl]; exact hc⟩
+      have ss : SideStep sc.strs a4 ∧ ∀ v, ps = some v → arenaCell a4 a.val = some v := by
+        cases ps with
+        | none => cases Result.ok_injective ha4; exact ⟨.same hwf.strs, by simp⟩
+        | some v =>
+          have hb : arenaLen sc.strs < Usize.max := by have := hwf.strsLe; omega
+          obtain ⟨st, hc, -⟩ := SideStep.push hwf.strs hb ha4
+          exact ⟨st, fun q hq => by cases hq; rw [hps _ rfl]; exact hc⟩
+      have sw : InMemoryArenaWF a5 ∧ ArenaExtends sc.wide_masks a5 ∧ arenaLen a5 < 2 ^ 31 := by
+        cases pw with
+        | none => cases Result.ok_injective ha5; exact ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
+        | some w =>
+          have hw := hpw w rfl
+          have hb : arenaLen sc.wide_masks < Usize.max := by omega
+          obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks hb ha5
+          exact ⟨st.wf, st.ext, by omega⟩
+      have slv : InMemoryArenaWF a2 ∧ ArenaExtends sc.level_args a2 ∧ arenaLen a2 < 2 ^ 31 ∧
+          ∀ us, pl = some us → ∃ n : U32, arenaCell a2 (b.val - 1) = some n ∧
+            n.val = (UniverseArgs.toList us).length ∧
+            ∀ j < (UniverseArgs.toList us).length,
+              arenaCell a2 (b.val - 1 + 1 + j) = (UniverseArgs.toList us)[j]? := by
+        cases pl with
+        | none =>
+          cases Result.ok_injective ha2
+          exact ⟨hwf.level_args, .refl _, hwf.levelArgsBound, by simp⟩
+        | some us =>
+          obtain ⟨hb1, hbound⟩ := hpl us rfl
+          obtain ⟨slc, hslc, ha2⟩ := bind_eq_ok ha2
+          have hslcv := as_slice_val hslc
+          simp only [lift, bind_ok] at ha2
+          obtain ⟨l0, hl0, ha2⟩ := bind_eq_ok ha2
+          obtain ⟨s2, hs2, ha2⟩ := bind_eq_ok ha2
+          cases Result.ok_injective ha2
+          have hlen0 : arenaLen sc.level_args < Usize.max := by have := hwf.levelArgsBound; omega
+          obtain ⟨hw0, hx0, hl0', hc0, -⟩ := arena_push_spec hwf.level_args hlen0 hl0
+          have hk : slc.val.length = (UniverseArgs.toList us).length := by rw [hslcv]
+          obtain ⟨hw2, hx2, hl2, hc2⟩ := pack_and_push_loop_spec slc.val.length _ s2 0#usize
+            (by simp) (by simp) hw0 (by rw [hl0', hk]; omega) hs2
+          simp only at hw2 hx2 hl2 hc2
+          refine ⟨hw2, hx0.trans hx2, by rw [hl2, hl0', hk]; omega, fun us' hus' => ?_⟩
+          cases hus'
+          refine ⟨UScalar.cast .U32 slc.len, ?_, ?_, fun j hj => ?_⟩
+          · rw [hb1, Nat.add_sub_cancel]; exact hx2 _ _ hc0
+          · have : (UScalar.cast .U32 slc.len).val = slc.len.val := by
+              have : slc.len.val ≤ U32.max := by rw [show slc.len.val = slc.val.length by simp [Slice.len], hk]; omega
+              scalar_tac
+            rw [this]; simp [Slice.len, hk]
+          · have := hc2 j (by rw [hk]; exact hj)
+            rw [hb1, Nat.add_sub_cancel, ← hl0', this]
+            simp [hslcv]
+      have hpk : arenaLen sc.packed < Usize.max := Nat.lt_of_lt_of_le hroom hu
+      have hcommit := commit_packed (node := node) (val := index)
+        (S := { sc with packed := a6, extra := a1, level_args := a2, wide_masks := a5, nats := a3, strs := a4 })
+        hwf hival hroom ha6 sx.1 sn.1 ss.1 ⟨slv.1, slv.2.1, slv.2.2.1⟩ sw rfl
+        (hdec _ _ _ _ sx.2 (fun us hus => by
+            obtain ⟨n, hn, hnl, hcells⟩ := slv.2.2.2 us hus
+            obtain ⟨hb1, hbound⟩ := hpl us hus
+            exact constLevels_pooled (by simp only; omega) (by simp only; omega) hn hnl hcells)
+          sn.2 ss.2)
+      simp only [lift, bind_ok] at h
+      split at h
+      · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas hrec
+        obtain ⟨r1, r2, r3, r4⟩ := arenas_transfer hp he hl hw hn hs hf hcommit
+        exact ⟨r1, r2, r3, r4, by simp only [termLen]; exact hival⟩
+      · cases Result.ok_injective h
+        exact ⟨hcommit.1, hcommit.2.1, hcommit.2.2.1, hcommit.2.2.2, by simp only [termLen]; exact hival⟩
+
 end Layered.Terms

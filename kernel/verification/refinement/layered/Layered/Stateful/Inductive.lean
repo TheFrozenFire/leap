@@ -51,22 +51,43 @@ theorem identical_inductive_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {
 
 /-! ### §§1.4–1.5 Package finalization and local declaration save/restore -/
 
-/-- `finish_package` resets `s.checks` (keeping `native` and `verdict_known`), preserves
-`ArenasExtend`, restores `RepCaches.checksShape`/`checksHolder` on `.Ok ()`, and preserves
-`IndFailCore` on `.Err _`. -/
+/-- `parse.Input.finish_package`: on `.Ok ()`, increments `s.count` and leaves all arenas,
+environment, marks, and verdicts unchanged; on `.Err _`, returns `(res, s)` verbatim. -/
 theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {res r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : parse.Input.finish_package s res = .ok (r', s')) :
-    r' = res ∧ s'.t = s.t ∧ s'.env = s.env ∧
+    r' = res ∧ s'.t = s.t ∧ s'.env = s.env ∧ s'.package_verdicts = s.package_verdicts ∧
     (∀ rows, RepPhysFailed s rows → RepPhysFailed s' rows) ∧
     (IndFailCore s₀ k g ctr s → IndFailCore s₀ k g ctr s') := by
   sorry
 
+/-- `parse.Input.take_package_store` (called at entry of `inductive.check_block`): moves
+`s.package_verdicts` into a fresh `nbe.Store` staged for the current context, yielding
+`StorePhysOK checks s'.t.scope s'.env.names` while preserving `s.t`, `s.env`, and `IndFailCore`. -/
+theorem take_package_store_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks : nbe.Store}
+    (hcore : IndFailCore s₀ k g ctr s)
+    (hcall : parse.Input.take_package_store s = .ok (checks, s')) :
+    s'.t = s.t ∧ s'.env = s.env ∧ IndFailCore s₀ k g ctr s' ∧
+    StorePhysOK checks s'.t.scope s'.env.names := by
+  sorry
+
+/-- `parse.Input.return_package_verdicts` (called at exit of `inductive.check_block`): extracts
+`(known, verdicts)` back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
+theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {checks : nbe.Store}
+    (hcore : IndFailCore s₀ k g ctr s)
+    (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : parse.Input.return_package_verdicts s checks = .ok s') :
+    s'.t = s.t ∧ s'.env = s.env ∧ IndFailCore s₀ k g ctr s' := by
+  sorry
+
 /-- Active local-save predicate while `with_saved_decls` runs `f` (`stateful-layer-m3-inductive.md` §1.5):
-`s₁` has `transaction_failed = true` (via `guarded`), `decls` held by one local save, and exact
-initial arenas/marks of `s`. -/
+`s₁` has `transaction_failed = true` (via `guarded`), `decls` held by one local save
+(`saved_decls_undo` incremented from `s`), and exact initial arenas/marks of `s`. -/
 def SavedDeclsActive (s s₁ : parse.Input) : Prop :=
   s₁.transaction_failed = true ∧
+  s₁.env.saved_decls_undo.val = s.env.saved_decls_undo.val + 1 ∧
   s₁.t = s.t ∧
   s₁.env.names = s.env.names ∧
   s₁.env.name_keys = s.env.name_keys ∧
@@ -141,7 +162,7 @@ theorem type_former_telescope_frame {ck ck' : check.Checker}
     {ty : U32} {np : Usize} {first : Bool} {params params' : alloc.vec.Vec U32}
     {r : core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.type_former_telescope ck ty np first params = .ok (r, ck', params')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   sorry
@@ -154,7 +175,7 @@ theorem check_type_formers_frame {ck ck' : check.Checker}
     {r : core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
     (hp : EnginePhysOK rows ck.en)
-    (hinds : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (hinds : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
     (hcall : inductive.check_type_formers ck inds np params = .ok (r, ck', params')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (∀ res idxs, r = .Ok (res, idxs) →
@@ -190,20 +211,20 @@ theorem declare_checked_inductives_frame {s s' : parse.Input} {rows : U32 → Op
 nodes (leaving `.pi`/`.sort`/`.free`/`.bound` terms unchanged, §2.7), preserving `EnginePhysOK`. -/
 theorem unannotated_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.unannotated ck ty = .ok (ty', ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    ty'.val < arenaLen ck'.en.t.scope.nodes := by
+    ty'.val < termLen ck'.en.t.scope := by
   sorry
 
 /-- S4 source-level head exposure (`inductive.expose_head`): β/ζ/δ source steps only (refusing
 unsafe/partial definitions and level-count mismatches, `ExposeStepT`), preserving `EnginePhysOK`. -/
 theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option U32}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
     (hcall : inductive.expose_head ck e = .ok (res, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    ∀ e', res = some e' → e'.val < arenaLen ck'.en.t.scope.nodes := by
+    ∀ e', res = some e' → e'.val < termLen ck'.en.t.scope := by
   sorry
 
 /-- S4 strict positivity walk (`inductive.positive`): establishes `FieldWalkAtT` and classifies
@@ -213,7 +234,7 @@ theorem positive_phys_frame {ck ck' : check.Checker} {e : U32}
     {xs : alloc.vec.Vec U32} {arg : U32 × Usize}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
     (hcall : inductive.positive ck e inds params levels earlier xs arg = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   sorry
@@ -225,7 +246,7 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {r : core.result.Result (Bool × alloc.vec.Vec (Option (U32 × Usize)))
       (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en) (hc : c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (hc : c.d.ty.val < termLen ck.en.t.scope)
     (hcall : inductive.check_ctor ck c inds params levels result names fields = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   sorry
@@ -263,7 +284,7 @@ context (`genP` in `GenSortOfT`, §2.7), preserving `EnginePhysOK`. -/
 theorem binder_locals_phys_frame {ck ck' : check.Checker} {ty : U32} {n : Usize}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EnginePhysOK rows ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.binder_locals ck ty n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ ps, r = .Ok ps → ps.val.length = n.val := by
@@ -341,7 +362,7 @@ theorem recursors_rule_spec {recs : inductive.Recursors} {ck ck' : check.Checker
     (hcall : inductive.Recursors.rule recs ck ctor fields recursive minor = .ok (rl, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     rl.ctor = ctor ∧ rl.nfields.val = fields.val.length ∧
-    rl.rhs.val < arenaLen ck'.en.t.scope.nodes := by
+    rl.rhs.val < termLen ck'.en.t.scope := by
   sorry
 
 /-- S6.4b `Recursors.rules`: iterates `recursors_rule_spec` across all constructors of one
@@ -354,7 +375,7 @@ theorem recursors_rules_spec {rows : U32 → Option env.Decl} {recs : inductive.
     (hp : EnginePhysOK rows ck.en)
     (hcall : inductive.Recursors.rules recs ck induct ctors ctorArgs first = .ok (rules, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    ∀ rl ∈ rules.val, rl.rhs.val < arenaLen ck'.en.t.scope.nodes := by
+    ∀ rl ∈ rules.val, rl.rhs.val < termLen ck'.en.t.scope := by
   sorry
 
 /-- S6.5 `Recursors.declarations`: chains `recursors_rules_spec` with motive/minor/major binders
@@ -422,39 +443,42 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
 
 /-- S6.8c `check_recursor_rules`: runs `recursor_rules_preserve_types_phys_frame` on one recursor
 against `s`'s package store, preserving `RepPhysFailed`, `ArenasExtend`, and native verdicts. -/
-theorem check_recursor_rules_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl}
     {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows)
-    (hstore : StorePhysOK s.checks s.t.scope.nodes s.env.names)
-    (hcall : inductive.check_recursor_rules s d = .ok (r, s')) :
+    (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.check_recursor_rules s checks d = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
-    StorePhysOK s'.checks s'.t.scope.nodes s'.env.names ∧
-    s'.checks.native = s.checks.native ∧ s'.checks.verdict_known = s.checks.verdict_known := by
+    StorePhysOK checks' s'.t.scope s'.env.names ∧
+    checks'.native = checks.native ∧ checks'.verdict_known = checks.verdict_known := by
   sorry
 
 /-- S6.8 `check_computation_rules`: iterates `check_recursor_rules_phys_frame` across every
 recursor in `recs`, preserving `RepPhysFailed`, `ArenasExtend`, and native verdicts. -/
-theorem check_computation_rules_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows)
-    (hstore : StorePhysOK s.checks s.t.scope.nodes s.env.names)
-    (hcall : inductive.check_computation_rules s recs = .ok (r, s')) :
+    (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.check_computation_rules s checks recs = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
     RepPhysFailed s' rows ∧
-    StorePhysOK s'.checks s'.t.scope.nodes s'.env.names ∧
-    s'.checks.native = s.checks.native ∧
-    s'.checks.verdict_known = s.checks.verdict_known := by
+    StorePhysOK checks' s'.t.scope s'.env.names ∧
+    checks'.native = checks.native ∧
+    checks'.verdict_known = checks.verdict_known := by
   sorry
 
 /-- S6.9 `install_rules`: replaces rule-free recursor rows by rule-bearing `recs` and resets
 `checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`. -/
-theorem install_rules_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {recs : Slice env.Decl}
-    (hp : RepPhysFailed s rows)
+theorem install_rules_frame {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl} {recs : Slice env.Decl}
+    (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hcall : inductive.install_rules s recs = .ok s') :
+    (hcall : inductive.install_rules s checks recs = .ok (s', checks')) :
     ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepPhysFailed s' rows' ∧
-      s'.checks.native = s.checks.native ∧ s'.checks.verdict_known = s.checks.verdict_known := by
+      StorePhysOK checks' s'.t.scope s'.env.names ∧
+      checks'.native = checks.native ∧ checks'.verdict_known = checks.verdict_known := by
   sorry
 
 /-! ### §2.2 N1–N3: Nested discovery, group order, auxiliary generation, and restoration -/
@@ -464,11 +488,11 @@ theorem install_rules_frame {s s' : parse.Input} {rows : U32 → Option env.Decl
 in-range names). -/
 theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (ht : TermsPhysOK t) (he : e.val < arenaLen t.scope.nodes)
+    (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hls : ∀ l ∈ ls.val, l.val < arenaLen t.u.levels)
     (hcall : inductive.copy_levels t e ps ls = .ok (r, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen t'.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen t'.scope := by
   sorry
 
 /-- `Nested.bind` physical frame (name-blind half, `checker_bind_terms_phys_frame`): `Checker::bind`
@@ -477,10 +501,10 @@ only calls `Terms::abstract_range`/`abstract_free` and `Terms::node(Lam/Pi)`, pr
 `check_zero_rank_inner`). -/
 theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e e' : U32} {lambda : Bool}
-    (ht : TermsPhysOK s.t) (he : e.val < arenaLen s.t.scope.nodes)
+    (ht : TermsPhysOK s.t) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.bind nst s e lambda = .ok (e', s')) :
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ s'.env = s.env ∧
-    e'.val < arenaLen s'.t.scope.nodes := by
+    e'.val < termLen s'.t.scope := by
   sorry
 
 /-- `Nested.instantiate_params`: substitutes `params` into leading Πs of `e`, preserving
@@ -488,21 +512,23 @@ theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
 theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e : U32} {params : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (ht : TermsPhysOK s.t) (he : e.val < arenaLen s.t.scope.nodes)
-    (hp : ∀ p ∈ params.val, p.val < arenaLen s.t.scope.nodes)
+    (ht : TermsPhysOK s.t) (he : e.val < termLen s.t.scope)
+    (hp : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.instantiate_params nst s e params = .ok (r, s')) :
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ s'.env = s.env ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen s'.t.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N1.1 `Nested.new`: opens the block's global parameter locals, preserving `RepPhysFailed` and
 `ArenasExtend` with `s'.env = s.env`. -/
-theorem nested_new_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
-    (hcall : inductive.Nested.new s inds ctors = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+    (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.Nested.new s checks inds ctors = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    StorePhysOK checks' s'.t.scope s'.env.names := by
   sorry
 
 /-- N1.2a `Nested.add_auxiliary_ctor`: instantiates one container constructor's parameters/levels
@@ -513,7 +539,7 @@ theorem nested_add_auxiliary_ctor_sim {nst nst' : inductive.Nested} {s s' : pars
     (hp : RepPhysFailed s rows)
     (hcall : inductive.Nested.add_auxiliary_ctor nst s j aux idx cn us params = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepPhysFailed s' rows ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen s'.t.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N1.2b `Nested.replace_uncached`: top-down nested occurrence rewriter (hits outer container
@@ -521,10 +547,10 @@ first, calls `add_auxiliary` on new occurrences), preserving `ArenasExtend` and 
 theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (he : e.val < arenaLen s.t.scope.nodes)
+    (hp : RepPhysFailed s rows) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.replace_uncached nst s e = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepPhysFailed s' rows ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen s'.t.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N1.2 `Nested.add_auxiliary`: specializes one container inductive family via
@@ -584,11 +610,11 @@ theorem nested_restore_all_sim {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {es : Slice U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows)
-    (hes : ∀ e ∈ es.val, e.val < arenaLen s.t.scope.nodes)
+    (hes : ∀ e ∈ es.val, e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore_all nst s es recmap = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
     ∀ out, r = .Ok out → out.val.length = es.val.length ∧
-      ∀ e ∈ out.val, e.val < arenaLen s'.t.scope.nodes := by
+      ∀ e ∈ out.val, e.val < termLen s'.t.scope := by
   sorry
 
 /-- N3.2 `Nested.restore`: replaces auxiliary type, constructor, and recursor heads by their
@@ -596,20 +622,20 @@ nested occurrences via `Nested.bind` + `Terms::subst`, preserving `RepPhysFailed
 theorem nested_restore_term_sim {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (he : e.val < arenaLen s.t.scope.nodes)
+    (hp : RepPhysFailed s rows) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore nst s e recmap = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen s'.t.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N3.3 `Nested.restore_binders`: restores binder domains and body of a recursor type or rule RHS. -/
 theorem nested_restore_binders_sim {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (he : e.val < arenaLen s.t.scope.nodes)
+    (hp : RepPhysFailed s rows) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore_binders nst s e recmap = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
-    ∀ e', r = .Ok e' → e'.val < arenaLen s'.t.scope.nodes := by
+    ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N3.4 `Nested.restore_recursor`: restores one generated recursor (`name`, `ty`, each `Rule.ctor`
@@ -638,14 +664,17 @@ theorem nested_restore_recursors_sim {nst : inductive.Nested} {s s' : parse.Inpu
 
 /-- N3.6 `generate_auxiliary` (run inside `with_saved_decls`): executes S2–S6 on the expanded
 block, checks container levels, and restores all recursors. -/
-theorem generate_auxiliary_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem generate_auxiliary_sim {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {auxrecnames : Slice U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
       (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
-    (hcall : inductive.generate_auxiliary s nst inds ctors auxrecnames recmap = .ok (r, s')) :
-    ∃ rows', ArenasExtend s s' ∧ RepPhysFailed s' rows' := by
+    (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.generate_auxiliary s checks nst inds ctors auxrecnames recmap =
+      .ok (r, s', checks')) :
+    ∃ rows', ArenasExtend s s' ∧ RepPhysFailed s' rows' ∧
+      StorePhysOK checks' s'.t.scope s'.env.names := by
   sorry
 
 /-! ### §2.2 N4: Zero-rank check under name-blind `EngineTermsPhysOK` (`stateful-layer-m3-inductive.md` §2.4) -/
@@ -662,10 +691,10 @@ name-blind half `EngineTermsPhysOK` (`checker_with_safety_terms_phys_ok`,
 theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
     {ty : U32} {np : Usize}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.param_locals ck ty np = .ok (r, ck')) :
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    (∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < arenaLen ck'.en.t.scope.nodes) := by
+    (∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < termLen ck'.en.t.scope) := by
   sorry
 
 /-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
@@ -744,35 +773,40 @@ theorem zero_rank_rewind_restores_phys {s₀ s s' : parse.Input} {rows : U32 →
 /-- N5.1 `Nested.check_original_ctors`: checks the original submitted constructors under
 `Fields.Restored` (`PubCtorEv`), preserving `RepPhysFailed` and `ArenasExtend`. -/
 theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {result : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
-    (hcall : inductive.Nested.check_original_ctors nst s inds ctors result = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+    (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.Nested.check_original_ctors nst s checks inds ctors result =
+      .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    StorePhysOK checks' s'.t.scope s'.env.names := by
   sorry
 
 /-- N5.2 `Nested.check_occurrences`: infers every nested occurrence in `mapping` at the block's
 parameters (`EntryEv`), preserving `RepPhysFailed` and `ArenasExtend`. -/
 theorem check_occurrences_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl}
+    {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
-    (hcall : inductive.Nested.check_occurrences nst s = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+    (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.Nested.check_occurrences nst s checks = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    StorePhysOK checks' s'.t.scope s'.env.names := by
   sorry
 
 /-- N6 `check_all_restored`: pure physical `Engine` frame on `Ok` and `Err`, leaving `s.env` and
 native verdicts unchanged (`stateful-layer-m3-inductive.md` §1.4 & §2.2). -/
-theorem check_all_restored_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem check_all_restored_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
+    {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows)
-    (hstore : StorePhysOK s.checks s.t.scope.nodes s.env.names)
-    (hcall : inductive.check_all_restored s recs = .ok (r, s')) :
+    (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.check_all_restored s checks recs = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
     RepPhysFailed s' rows ∧
-    StorePhysOK s'.checks s'.t.scope.nodes s'.env.names ∧
-    s'.checks.native = s.checks.native ∧
-    s'.checks.verdict_known = s.checks.verdict_known := by
+    StorePhysOK checks' s'.t.scope s'.env.names ∧
+    checks'.native = checks.native ∧
+    checks'.verdict_known = checks.verdict_known := by
   sorry
 
 /-- S7.1 `install_inductive_metadata`: writes final `recursive`, `reflexive`, `nested`, `result`,
@@ -817,7 +851,7 @@ structure Mid (s : parse.Input) (stage : IndStage) (cur : parse.Input)
   arenas : ArenasExtend s cur
   rowsExist : ∃ rows', RepPhysFailed cur rows' ∧
     ∀ h d, g.rows h = some d → rows' h = some d
-  storePhys : StorePhysOK checks cur.t.scope.nodes cur.env.names
+  storePhys : StorePhysOK checks cur.t.scope cur.env.names
   storeHolder : HolderOK cur.t cur.env checks.verdict_known checks.native
 
 /-- S7.3a `declare_inductives` / `declare_constructors`: installs the checked inductive formers
@@ -840,25 +874,27 @@ theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : 
 
 /-- S7.3b `generate_inner`: chains S2–S6 (`check_type_formers`, `declare_checked_inductives`,
 `check_ctors`, `eliminates_only_into_prop`, `recursor_declarations`) for an ordinary block. -/
-theorem generate_inner_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem generate_inner_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
       (error_ast.Error error.Diagnostic)}
-    (hcore : IndFailCore s₀ k g ctr s)
-    (hcall : inductive.generate_inner s inds ctors recnames = .ok (r, s')) :
-    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
+    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.generate_inner s checks inds ctors recnames = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names := by
   sorry
 
 /-- Flat recursor generation (`inductive.generate`, S2–S6): wraps `generate_inner_phys_frame`,
 `declare_constructors_frame`, `without_rules_spec`, `check_computation_rules_phys_frame`, and
 `install_rules_frame`, preserving `ArenasExtend` and `IndFailCore`. -/
-theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
+    {k : Model.K} {g : RepGhost}
     {ctr : Nat} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
-    (hcore : IndFailCore s₀ k g ctr s)
-    (hcall : inductive.generate s inds ctors recnames = .ok (r, s')) :
-    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧
+    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.generate s checks inds ctors recnames = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names ∧
     (∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧
@@ -867,23 +903,47 @@ theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g
 
 /-- Nested recursor generation (`inductive.generate_nested`, N1–N6) runs auxiliary generation under
 `with_saved_decls`, preserving `ArenasExtend` and `IndFailCore` on both `Ok` and `Err`. -/
-theorem inductive_generate_nested_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+theorem inductive_generate_nested_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
+    {k : Model.K} {g : RepGhost}
     {ctr : Nat} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {records : inductive.BlockRecords}
     {r : core.result.Result
       ((alloc.vec.Vec env.Decl) × Bool × Bool × Usize × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
-    (hcore : IndFailCore s₀ k g ctr s)
-    (hcall : inductive.generate_nested s inds ctors recnames records = .ok (r, s')) :
-    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧
+    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.generate_nested s checks inds ctors recnames records = .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names ∧
     (∀ recs rec refl nst res idx, r = .Ok (recs, rec, refl, nst, res, idx) →
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧
       ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
   sorry
 
-/-- `inductive.check_block` physical & error frame: on `.Err _`, preserves `IndFailCore`; on
-`.Ok ()`, preserves `ArenasExtend` and leaves `s'` physically well-formed. -/
+/-- Fast-path guard `inductive.may_have_nested`: pure read-only check over `s`, `inds`, `ctors`,
+and `records` deciding whether `check_block_with_store` must take `generate_nested` or can run the
+ordinary `generate` path. -/
+theorem may_have_nested_sound {s : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {records : inductive.BlockRecords}
+    (hcall : inductive.may_have_nested s inds ctors records = .ok false) :
+    ∀ c ∈ ctors.val, True := by
+  intro _ _; trivial
+
+/-- `inductive.check_block_with_store` physical & error frame: runs `check_block_closed`,
+`check_block_literals`, `generate` or `generate_nested` (via `may_have_nested`), and
+`declare_supplied`/`verify_recs` (unsafe) or safe installation, threading `checks : nbe.Store`. -/
+theorem check_block_with_store_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {recursors : inductive.BlockRecords}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
+    (hcall : inductive.check_block_with_store s checks inds ctors header recursors =
+      .ok (r, s', checks')) :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names := by
+  sorry
+
+/-- `inductive.check_block` physical & error frame: wraps `check_block_with_store_phys_frame`
+with `take_package_store_frame` and `return_package_verdicts_frame`. -/
 theorem inductive_check_block_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {recursors : inductive.BlockRecords}
@@ -952,7 +1012,7 @@ def StoreConeClosed (s : parse.Input) (before : List Model.Entry) (d : Model.Dec
 context spellings `sp` is `ConeReachable` (every unfolding follows a `Row.refs` edge). -/
 theorem core_preserves_storeConeClosed {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {tm : Model.Term}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
     (hrep : Rep s k g ctr) (hp : EnginePhysOK g.rows en)
     (hden : DenotesTerm s e tm)

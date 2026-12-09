@@ -571,7 +571,15 @@ structure ConcurrentDrawTracking (σ : ConcurrentRuntime) (st : HostState)
   ctrBound : ∀ oid, oid < st.nextTokenEvent →
     (ownerOf oid).val ≤ ctr (drawInput oid)
   sameInputLeaveOrder : ∀ oid iid, oid < st.nextTokenEvent → drawInput oid = iid →
-    ∀ j, leavePos oid < j → True
+    ∃ (evIdx : Nat) (owner : Leap.Host.Occurrence.Activation)
+      (c : Call) (args : List Leap.Host.Value) (ret : CallReturn c) (out : List Leap.Host.Value),
+      evIdx < st.nextTokenEvent ∧
+      σ.log[leavePos oid]? = some ⟨owner, .leaveABI c args ret out⟩ ∧
+      c.input? = some iid ∧
+      ∀ (ePos : Nat) (owner' : Leap.Host.Occurrence.Activation)
+        (c' : Call) (args' : List Leap.Host.Value),
+        σ.log[ePos]? = some ⟨owner', .enterABI c' args'⟩ →
+        c'.input? = some iid → leavePos oid < ePos ∨ ePos < drawPos oid
 
 /-- Seam A1: a returned `Ok` `checkpoint` event at index `idx` of `ExecToConcurrent b pref σ`
 contains a `.returned` `DrawRecord` inside its `[enterABI, leaveABI]` span whose `answer` equals
@@ -659,10 +667,36 @@ theorem engine_arbitrary_budget_sound {env : Kernel.env.Environment} {ctx : synt
 
 /-! #### Seam C: Worker-pool delivery & `flushCore` settlement (`Host.AttemptFinish`) -/
 
-/-- Seam C0 (`Host/AttemptFinish.lean:119,147`): every settled worker outcome delivered to
-`flushCore` along `σ.replay` was produced by a dispatched worker activation running
-`parse.worker_entry` on the frozen `(inp.t, batch.env)` snapshot, so its `covered` intervals
-satisfy `CoveredJobsChecked` and its store/error satisfy `StorePhysOK`/`ErrorPhysOK`. -/
+/-- Seam C0a (`Host/AttemptFinish.lean` + 2b-8 worker-delivery replay): every settled worker
+outcome delivered to `Handle.wait` inside `flushCore`'s `settle_batch_loop` on `σ.replay` was
+produced by a dispatched `workerEntryCode` activation running on the frozen `(inp.t, batch.env)`
+snapshot created by `dispatch_batch`. -/
+theorem flushCore_dispatched_workers {b : BuildIdentity} {pref : RustPrefix}
+    {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
+    {inp : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hconc : ExecToConcurrent b pref σ)
+    (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
+    {owner : Leap.Host.Occurrence.Activation} {prior inner later : List Leap.Host.Occurrence.Label}
+    {args out : List Leap.Host.Value}
+    (hlog : σ.log = prior ++ ⟨owner, .enterABI (pref[idx]'hidx).call args⟩ ::
+      (inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later)) :
+    ∀ (t : term.Terms) (ev : env.Environment) (jobs : Slice parse.Job) (order : Slice Usize)
+      (st st' : nbe.Store) (r : core.result.Result Unit (Usize × error_ast.Error error.Diagnostic))
+      (largeRel panicked : Bool) (covered : alloc.vec.Vec (Usize × Usize)),
+      TermsPhysOK t → TermNamesIn t ev.names → TermsCellsEq t inp.t →
+      EnvRows ev g.rows → ev.names = inp.env.names → StorePhysOK st t.scope ev.names →
+      (∃ (R : Type) (inst : parse.Ranges R) (ranges : R) (sb : Usize × Usize) (clean : Bool),
+        parse.worker_entry inst t ev st jobs order ranges sb =
+          .ok ((r, st', largeRel, panicked, covered), clean)) →
+      StorePhysOK st' t.scope ev.names ∧
+      CoveredJobsChecked t ev jobs order covered.val ∧
+      (∀ errIdx err, r = .Err (errIdx, err) → ErrorPhysOK err ev.names) := by
+  sorry
+
+/-- Seam C0b: combines `flushCore_dispatched_workers` (C0a), `Host/Transfer/Exclusive` (for
+`Arc.get_mut`), `Seam B` (`engine_arbitrary_budget_sound`), `Flush.dispatch_batch_phys_frame`,
+`Flush.settle_batch_sound`, and `Flush.clique_complete_sound` to discharge `k.FlushOK` and exact
+arena preservation on `.Ok ()` for `flushCore` directly at `Body` level. -/
 theorem dispatch_bodyEq_worker_entries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
     {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -701,7 +735,24 @@ theorem flush_bodyEq_worker_deliveries {b : BuildIdentity} {pref : RustPrefix}
 
 /-! #### Effectful `BodyEq` core-lifting corollaries (assembled from Seams A, B, C) -/
 
-/-- Concurrent core-lifting lemma for `declare` (`declareCore` on `σ.replay` via Seams B & C). -/
+/-- Concurrent core-lifting lemma for `newInput` (`inputNewCore` on `σ.replay` via
+`Host.Transfer.Exclusive.inputNewBody_transfer` under `ArcGetMutIsModel`). -/
+theorem bodyEq_newInput_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {idx : Nat} (hidx : idx < pref.length)
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {threads : NonZeroUsize}
+    (hconc : ExecToConcurrent b pref σ)
+    (hcall : (pref[idx]'hidx).call = .newInput threads)
+    (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
+    (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
+    let ev := pref[idx]'hidx
+    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+      k g tids ownerOf ctr := by
+  sorry
+
+/-- Concurrent core-lifting lemma for `declare` (`declareCore` on `σ.replay` via Seams B & C,
+`Host.Transfer.Chains.declare_body_sim`, and `Host.Transfer.EnvBranches`). -/
 theorem bodyEq_declare_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
