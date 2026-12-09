@@ -113,7 +113,7 @@ private theorem whnf_in_whnf_toggle {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {
     hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
   obtain ⟨G', hpB, hres⟩ := hbody
   have hpC : EnginePost W G' Δ en' { en' with in_whnf := false } G' :=
-    hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+    hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
   refine ⟨G', (hpA.trans hpB).trans hpC, ?_⟩
   cases r with
   | Err _ => receipt
@@ -440,7 +440,7 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
       have hpAdm : EnginePost W G1 Δ self1
           { self1 with admission := { self1.admission with head := some nm } } G1 :=
-        hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+        hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
       refine ⟨G1, hp1.trans hpAdm, ?_⟩
       cases result with
       | Err _ => receipt

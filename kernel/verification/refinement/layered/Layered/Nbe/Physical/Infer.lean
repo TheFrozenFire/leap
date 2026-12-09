@@ -2851,13 +2851,13 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
                         ∃ τ, ReadsVal (EngineRd self2) val τ ∧ ScopedBy (CEnv.mk σ.substOpt []).Below τ ∧
                           UsableBy (.dependent Δ.context) (G2.handles.val val) ∧
                           ScopedEvidence W G2 (.dependent Δ.context) Δ.scope (.infer .full (.mk σ.substOpt []) e τ) := by
-                  rcases guarded_spec hp1.inv hguard with ⟨e0, rfl, hpG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
+                  rcases guarded_spec hp1.inv hguard with ⟨rfl, hpG, hfG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
                   · exact ⟨G, hpG, trivial⟩
                   · have hpD1 : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
-                      hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+                      hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
                     obtain ⟨G2, hp2, hres⟩ := hc.infer_c hinv1 hrootRep CEnv.Below.root hrootAllow hcallG
                     have hpD2 : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-                      hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
+                      hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
                     refine ⟨G2, (hpD1.trans hp2).trans hpD2, ?_⟩
                     cases r1 with
                     | Err _ => receipt
@@ -2929,13 +2929,13 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
         by_cases hf0 : metaVal.free = 0#u32
         swap
         · simp only [hf0, ↓reduceIte] at hcall
-          rcases guarded_spec hp1.inv hcall with ⟨e0, rfl, hpG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
+          rcases guarded_spec hp1.inv hcall with ⟨rfl, hpG, hfG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
           · exact ⟨G, hp1.trans hpG, trivial⟩
           · have hpD1 : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
-              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
             obtain ⟨G2, hp2, hres⟩ := hc.infer_c1 hinv1 (hrep.mono hp1.ext) (hp1.sameD ▸ hσBel) hallow hcallG
             have hpD2 : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-              hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
+              hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
             refine ⟨G2, (hp1.trans hpD1).trans (hp2.trans hpD2), ?_⟩
             cases r with
             | Err _ => receipt
@@ -3018,13 +3018,13 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
                         UsableBy (G2.handles.env keyEnv) (G3.handles.val val1) ∧
                         (if check1 then ScopedEvidence W G3 (G2.handles.env keyEnv) Δ.scope (.infer .full σ' e τ)
                          else Evidence W G3.locals (G2.handles.env keyEnv) (.infer .io σ' e τ)) := by
-                rcases guarded_spec hp2.inv hguard with ⟨e0, rfl, hpG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
+                rcases guarded_spec hp2.inv hguard with ⟨rfl, hpG, hfG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
                 · exact ⟨G2, hpG, trivial⟩
                 · have hpD1 : EnginePost W G2 Δ self2 { self2 with depth := d1 } G2 :=
-                    hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
+                    hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
                   obtain ⟨G3, hp3, hres⟩ := hc.infer_c2 hinv1 hkeyRep (hp12.sameD ▸ hBelow _ hσBel) hKeyAllow hcallG
                   have hpD2 : EnginePost W G3 Δ en2 { en2 with depth := d2 } G3 :=
-                    hp3.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp3.inv.trialEvals
+                    hp3.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp3.inv.trialEvals
                   refine ⟨G3, (hpD1.trans hp3).trans hpD2, ?_⟩
                   cases r2 with
                   | Err _ => receipt

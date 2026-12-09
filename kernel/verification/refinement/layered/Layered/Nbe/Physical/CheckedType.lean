@@ -702,13 +702,13 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
           ∃ τ, ReadsVal (EngineRd self1) val τ ∧ ScopedBy a.Below τ ∧
             UsableBy (G.handles.val v) (G1.handles.val val) ∧
             ScopedEvidence W G1 (G.handles.val v) Δ.scope (.vtype .full a τ) := by
-      rcases guarded_spec hinv hguard with ⟨e0, rfl, hp⟩ | ⟨d1, d2, en2, hcc, rfl, hinv1⟩
+      rcases guarded_spec hinv hguard with ⟨rfl, hp, hfG⟩ | ⟨d1, d2, en2, hcc, rfl, hinv1⟩
       · exact ⟨G, hp, trivial⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hccOut⟩ := hc.checked_type_c hinv1 hread hbel hallow hcc
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-          hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+          hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r0 with
         | Err _ => receipt
