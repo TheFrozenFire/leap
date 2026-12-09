@@ -1029,6 +1029,7 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
+    congr_kinds_ext: Option<Ref<'static>>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
@@ -2966,8 +2967,44 @@ fn set_state_epoch<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, state: Ref<'_, lean_
 /// of the Core state `state`'s environment.
 pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: CoreRef<'_>, name: Name, kinds: &[crate::info::CongrArgKind]) -> R<()> {
     let n = super::syntax::lean_name_owned(&mut rt.host, name);
-    let strings = Obj::<lean_rt::view::Array<lean_rt::view::Str>>::array_of(kinds.iter().map(|k| Obj::<lean_rt::view::Str>::string_of(k.as_str())));
     let env = state.get_owned().borrow().env().to_owned();
+    let already = {
+        let checked = Env::resolve(rt, env.borrow())?;
+        if checked.engine() {
+            let p = match rt.host.exts.congr_kinds_ext {
+                Some(p) => p,
+                None => {
+                    let f = rt.find_str("Lean.Meta.congrKindsExt").expect("congrKindsExt");
+                    let p = rt.call_values(f, Vec::new())?.persist();
+                    rt.host.exts.congr_kinds_ext = Some(p);
+                    p
+                }
+            };
+            let env_ext = p.field(0);
+            let version = exts_version(checked.exts())?;
+            if may_have_local_ext_state(rt, env_ext, version)? {
+                let st = self::state(rt, env_ext, version)?;
+                let mut tree = st.ref_handle().field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?;
+                let mut found = false;
+                while let lean::TreeImplView::Inner(node) = tree.view() {
+                    match n.borrow().quick_cmp(node.k()) {
+                        std::cmp::Ordering::Less => tree = node.l(),
+                        std::cmp::Ordering::Greater => tree = node.r(),
+                        std::cmp::Ordering::Equal => { found = true; break; }
+                    }
+                }
+                found
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if already {
+        return Ok(());
+    }
+    let strings = Obj::<lean_rt::view::Array<lean_rt::view::Str>>::array_of(kinds.iter().map(|k| Obj::<lean_rt::view::Str>::string_of(k.as_str())));
     let out = lean_rt::calls::publish_congr_kinds(rt, env, n, strings, Erased)?;
     let env = est_value_obj(rt, out.erase(), "Leap.publishCongrKinds")?;
     update_state_environment(rt, state, |_, _| env)
