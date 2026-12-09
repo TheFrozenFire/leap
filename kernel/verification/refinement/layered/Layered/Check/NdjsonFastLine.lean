@@ -42,7 +42,7 @@ theorem fastLinePost_refl : FastLinePost inp inp ctx rows :=
 /-- A node imported over handles of the expression map, pushed onto its dense part. -/
 theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {d : alloc.vec.Vec U32}
     (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
-    (himp : term.Terms.import_node inp.t n = Result.ok (e, t') ∨ term.Terms.import_compound inp.t n = Result.ok (e, t'))
+    (himp : ∃ hints, term.Terms.import_node_with_hints inp.t n hints = Result.ok (e, t'))
     (hp : alloc.vec.Vec.push inp.exprs.dense e = Result.ok d) :
     FastLinePost inp { inp with t := t', exprs := { inp.exprs with dense := d } } ctx rows := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ : t' = { inp.t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧

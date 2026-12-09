@@ -173,7 +173,7 @@ private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} 
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
     (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
-    (hn : term.Terms.import_node inp.t n = Result.ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = Result.ok im) :
+    {hints : Bool} (hn : term.Terms.import_node_with_hints inp.t n hints = Result.ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = Result.ok im) :
     let inp' : parse.Input := { inp with t := t', exprs := im }
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
