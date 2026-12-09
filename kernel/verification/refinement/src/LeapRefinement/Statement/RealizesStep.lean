@@ -31,7 +31,19 @@ Proof idea: case split on `d`; single-row kinds have 1 name, `.mutualDefs` requi
 and `.inductive` (`BlockRows`) has nonempty `types` (via `BlockRows.primary_mem`). -/
 theorem primaryNames_nonempty_of_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
     (hrows : RowsOf es d rs) : Decl.primaryNames d ≠ [] := by
-  sorry
+  cases d with
+  | «inductive» np types =>
+    obtain ⟨hne, -⟩ := Model.BlockRows.primary_mem hrows
+    obtain ⟨t, ht⟩ := List.exists_mem_of_ne_nil _ hne
+    intro h
+    have : t.sig.name ∈ Decl.primaryNames (.inductive np types) := by
+      simp only [Decl.primaryNames, Decl.sigs, List.map_flatMap, List.mem_flatMap]
+      exact ⟨t, ht, by simp⟩
+    rw [h] at this; cases this
+  | mutualDefs defs sf =>
+    obtain ⟨hne, -⟩ := hrows
+    simpa [Decl.primaryNames, Decl.sigs] using hne
+  | _ => simp [Decl.primaryNames, Decl.sigs]
 
 /-- Every primary name of `d` is installed in `rs` by `RowsOf es d rs`.
 Proof idea: case split on `d` and inspect `RowsOfSafeConst` / `RowsOfSingleFlagged` /
@@ -39,13 +51,43 @@ Proof idea: case split on `d` and inspect `RowsOfSafeConst` / `RowsOfSingleFlagg
 theorem primaryNames_subset_rowsOf {es : List Entry} {d : Decl} {rs : List Row}
     (hrows : RowsOf es d rs) :
     ∀ n ∈ Decl.primaryNames d, n ∈ rs.map (·.name) := by
-  sorry
+  intro n hn
+  simp only [Decl.primaryNames] at hn
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hrows; simpa [Decl.sigs] using hn
+  | «inductive» np types =>
+    obtain ⟨-, hmem⟩ := Model.BlockRows.primary_mem hrows
+    simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+      List.map_map] at hn
+    obtain ⟨t, ht, hn⟩ := hn
+    rcases hn with rfl | hn
+    · exact (hmem t ht).1
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+      exact (hmem t ht).2 c hc
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := hrows
+    simpa [Decl.sigs, List.map_map, Function.comp_def] using hn
 
 /-- Every submitted signature name of `d` is in `Decl.primaryNames d`.
 Proof idea: structural case split on `d`. -/
 theorem sigs_names_eq_primaryNames (d : Decl) :
-    (Decl.sigs d).map (·.name) = Decl.primaryNames d := by
-  sorry
+    (Decl.sigs d).map (·.name) = Decl.primaryNames d := rfl
 
 /-- In an invariant history `es`, a name satisfying `FreshName es n` cannot equal any submitted
 signature name of any earlier declaration `d ∈ es.map (·.decl)` (flagged or safe).
@@ -54,7 +96,13 @@ Proof idea: locate `es[i]? = some e` with `e.decl = d`; `primaryNames_subset_row
 theorem fresh_outside_of_inv {es : List Entry} (hinv : Inv ⟨es, List.nil, false⟩)
     {n : Name} (hfresh : FreshName es n) :
     ∀ d ∈ es.map (·.decl), ∀ s ∈ Decl.sigs d, s.name ≠ n := by
-  sorry
+  intro d hd s hs hsn
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+  have hmem := primaryNames_subset_rowsOf (hinv.rows j _ (List.getElem?_eq_getElem hj)) s.name
+    (List.mem_map_of_mem hs)
+  obtain ⟨r, hr, hrn⟩ := List.mem_map.mp hmem
+  exact hfresh.2.1 (List.mem_map.mpr ⟨r, List.mem_flatMap.mpr ⟨_, he, hr⟩, hrn.trans hsn⟩)
 
 /-! ### `EnvExtends` across `extendPred` -/
 
@@ -113,7 +161,8 @@ Proof idea: `List.length_map`, `List.length_finRange`, and `List.getElem_map`. -
 theorem ownLevels_spec (ℓ : Nat) :
     (ownLevels ℓ).length = ℓ ∧
     (fun i : Param ℓ => (ownLevels ℓ)[i.val]'(by simp [ownLevels])) = Level.param := by
-  sorry
+  refine ⟨by simp [ownLevels], funext fun i => ?_⟩
+  simp [ownLevels]
 
 /-- In `Roles.snocConst`, the freshly bound name denotes `.const .here Level.param` at `ownLevels`.
 Proof idea: unfold `Roles.head`, `Roles.ofModel`, `Model.Roles.denote`, and `ownLevels_spec`. -/
@@ -210,7 +259,29 @@ theorem Realizes.snoc_flagged {ζ : Sigs} {E : Env ζ} {ρ : Roles E}
     (hreal : Realizes E ρ ds) (hflag : Decl.safe d = false)
     (hfresh : ∀ s ∈ Decl.sigs d, ρ.coord s.name = none) :
     Realizes E ρ (ds ++ [d]) := by
-  sorry
+  have hadd : Decl.addsEntry d = false := by
+    cases d with
+    | quotient sig qk => simp [Decl.safe] at hflag
+    | _ => simpa [Decl.addsEntry] using hflag
+  have hfilt : (ds ++ [d]).filter Decl.addsEntry = ds.filter Decl.addsEntry := by
+    simp [List.filter_append, hadd]
+  have hmem : ∀ d', d' ∈ ds ++ [d] → Decl.safe d' = true → d' ∈ ds := by
+    intro d' hd' hs
+    rcases List.mem_append.mp hd' with h | h
+    · exact h
+    · simp only [List.mem_singleton] at h; subst h; rw [hflag] at hs; cases hs
+  refine ⟨fun d' hd' hs => hreal.declared d' (hmem d' hd' hs) hs,
+    fun d' hd' hs => hreal.kinds d' (hmem d' hd' hs) hs, by rw [hfilt]; exact hreal.count,
+    fun i hi => by revert hi; rw [hfilt]; exact hreal.position i, fun n rc h => ?_,
+    fun η => ?_, fun d' hd' hs => ?_⟩
+  · rcases hreal.named n rc h with ⟨d', hd', hs, hn⟩ | h
+    · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hn⟩
+    · exact Or.inr h
+  · obtain ⟨s, hs, hc⟩ := hreal.axioms η
+    exact ⟨s, List.mem_append_left _ hs, hc⟩
+  · rcases List.mem_append.mp hd' with h | h
+    · exact hreal.outside d' h hs
+    · simp only [List.mem_singleton] at h; subst h; exact hfresh
 
 /-- Adding a safe constant declaration (`.axiom`, `.definition`, `.theorem`, `.opaque`) via
 `extendPred` preserves `Realizes`.
@@ -290,7 +361,27 @@ theorem Realizes.of_filter_safe {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ds : Li
     (hreal : Realizes E ρ (ds.filter Decl.safe))
     (hfresh : ∀ d ∈ ds, Decl.safe d = false → ∀ s ∈ Decl.sigs d, ρ.coord s.name = none) :
     Realizes E ρ ds := by
-  sorry
+  have hsafe : ∀ d, Decl.addsEntry d = true → Decl.safe d = true := by
+    intro d h
+    cases d with
+    | quotient sig qk => rfl
+    | _ => simpa [Decl.addsEntry] using h
+  have hfilt : (ds.filter Decl.safe).filter Decl.addsEntry = ds.filter Decl.addsEntry := by
+    rw [List.filter_filter]
+    exact List.filter_congr fun d _ => by
+      cases h : Decl.addsEntry d
+      · simp
+      · simp [hsafe d h]
+  refine ⟨fun d hd hs => hreal.declared d (List.mem_filter.mpr ⟨hd, hs⟩) hs,
+    fun d hd hs => hreal.kinds d (List.mem_filter.mpr ⟨hd, hs⟩) hs,
+    by rw [← hfilt]; exact hreal.count,
+    fun i hi => by revert hi; rw [← hfilt]; exact hreal.position i, fun n rc h => ?_,
+    fun η => ?_, hfresh⟩
+  · rcases hreal.named n rc h with ⟨d, hd, hs, hn⟩ | h
+    · exact Or.inl ⟨d, (List.mem_filter.mp hd).1, hs, hn⟩
+    · exact Or.inr h
+  · obtain ⟨s, hs, hc⟩ := hreal.axioms η
+    exact ⟨s, (List.mem_filter.mp hs).1, hc⟩
 
 /-- Folding `extendPred` + `realizes_step` over a checked `DepClosedSublist` produces a `Pred`
 that both denotes `logical es'` and realizes `es'.map (·.decl)`.
