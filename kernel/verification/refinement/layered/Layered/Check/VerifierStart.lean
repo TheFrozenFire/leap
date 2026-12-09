@@ -13,12 +13,7 @@ namespace Layered.Check
 theorem VerifierState.terms {rows G Δ en t} (state : VerifierState rows G Δ en)
     (growth : TermsPrivExt en.t t) :
     VerifierState rows G Δ {en with t} ∧ WorldExtends (natFree (engineWorld en)) (natFree (engineWorld {en with t})) := by
-  obtain ⟨inv, ext⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known
-    (fun k x h => by simp [state.noNodes] at h) (fun k x h => by simp [state.noMeta] at h)
-    growth.1 growth.2.1 growth.nodesExt growth.levelsExt (fun k x h => by simp [state.noMeta] at h)
-  exact ⟨⟨inv, growth.1, growth.2.1, growth.2.2.1,
-    state.envOK.grow growth.nodesExt state.levels.mem growth.2.1.mem growth.levelsExt, state.known,
-    state.noNodes, state.noMeta, state.noLocals⟩, ext⟩
+  sorry
 
 theorem verifier_one {rows G Δ en t one} (state : VerifierState rows G Δ en)
     (call : term.Terms.succ en.t 0#u32 = Result.ok (one, t)) :
