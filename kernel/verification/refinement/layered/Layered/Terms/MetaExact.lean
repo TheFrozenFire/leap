@@ -1,4 +1,4 @@
-import Layered.Terms.Builders
+import Layered.Terms.Build
 
 /-!
 # Exact Term Metadata (`scope_backend.rs`: `Meta`)
