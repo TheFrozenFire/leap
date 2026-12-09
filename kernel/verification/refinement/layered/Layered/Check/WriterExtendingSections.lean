@@ -2056,6 +2056,10 @@ theorem extending_writer_decodes_of_sections
             obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hrow
             have hje : j < es.length := by simp [hVdc, hdeclSize] at hj; exact hj
             rw [(hdeclK j hje).2]; exact es[j].1.hBounds)
+          (fun row hrow => by
+            obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hrow
+            have hje : j < es.length := by simp [hVdc, hdeclSize] at hj; exact hj
+            exact Option.isSome_iff_exists.mpr ⟨_, (hdeclK j hje).1⟩)
         simp only [↓reduceIte, hdecR, Option.map_some]
         exact ⟨trivial, fun R' hR => by cases Option.some.inj hR; exact ⟨hownR, hlvR⟩⟩
   -- Assemble decodeProjection = some V
