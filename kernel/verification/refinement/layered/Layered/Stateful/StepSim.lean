@@ -787,7 +787,7 @@ def MarksMatchTranscript (tr : Transcript) (ms : Nat → InputId → Meaning)
 theorem retainedFrame_nextTokenEvent_le {ev : CallEvent} {w : ArmWitness ev.call}
     (h : RetainedFrame ev w) : ev.pre.nextTokenEvent ≤ ev.post.nextTokenEvent := by
   obtain ⟨c, pre, ret, post, obs⟩ := ev
-  show pre.nextTokenEvent ≤ post.nextTokenEvent
+  change pre.nextTokenEvent ≤ post.nextTokenEvent
   cases c with
   | newInput => obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
   | strName | whnfUnder | inferUnder | defEqUnder =>
@@ -826,7 +826,7 @@ theorem retainedFrame_checkpoint_ok {ev : CallEvent} {w : ArmWitness ev.call} {i
 theorem endState_take_succ {pref : RustPrefix} {k : Nat} (hk : k < pref.length) :
     endState (pref.take (k + 1)) = (pref[k]'hk).post := by
   rw [List.take_add_one, List.getElem?_eq_getElem hk]
-  show endState (pref.take k ++ [pref[k]]) = _
+  change endState (pref.take k ++ [pref[k]]) = _
   unfold endState
   rw [List.getLast?_concat]
 
@@ -907,7 +907,7 @@ theorem readable_restored_of_marks {tr : Transcript} {ms : Nat → InputId → M
       change ms (i + 1) iid' = ms j iid'
       rw [hpost, hmean]
     | Err _ => exact hmatch.elim
-  | _ => first | exact hmatch.elim | (cases r <;> exact hmatch.elim)
+  | _ => exact hmatch.elim
 
 /-- Full trace simulation for any `ExecPinnedConcurrent b pref`: constructs the freeze-on-drop
 meaning sequence `ms := meaningAt (fun i => endState (pref.take i))` together with per-input
