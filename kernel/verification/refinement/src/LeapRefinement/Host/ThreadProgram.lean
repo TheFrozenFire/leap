@@ -30,7 +30,7 @@ theorem BoundaryStep.declaring_result {A p} {code : CodeTable A} {ops : PublicOp
     (∃ tls, s.cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls ∧ DeclaringReply tls v) ∧
     FinishedAt code ⟨owner.lane, ⟨ticket⟩⟩ (.site DeclaringSite ()) v
       (history ++ [⟨owner, .returnSite ⟨DeclaringSite, (), v, ticket⟩⟩]) :=
-  ⟨head.cells.declaring_return, head.stack.finished_site prev⟩
+  ⟨head.cells.declaring_return, head.stack.finished_site prev rfl rfl⟩
 
 abbrev PassSite := Generated.Site.pass_check_check_declaration_loop
 
@@ -53,8 +53,7 @@ theorem BoundaryStep.pass_start {A p} {code : CodeTable A} {ops : PublicOps A p}
     captured.StartsAt token ∧ passLocation s.cells.heap token = some () ∧
     FinishedAt code ⟨owner.lane, ⟨ticket⟩⟩ (.site PassSite captured) token
       (history ++ [⟨owner, .returnSite ⟨PassSite, captured, token, ticket⟩⟩]) := by
-  obtain ⟨_, effect, _⟩ := head.cells.heapAndAtomic
-  obtain ⟨_, start, live, _, _⟩ := heapEffect_pass_iff.mp effect
-  exact ⟨start, live, head.stack.finished_site prev⟩
+  obtain ⟨start, live⟩ := head.cells.pass_return
+  exact ⟨start, live, head.stack.finished_site prev rfl rfl⟩
 
 end Leap.Host.Occurrence

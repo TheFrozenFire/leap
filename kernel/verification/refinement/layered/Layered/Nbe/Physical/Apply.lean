@@ -21,7 +21,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 namespace Layered.Nbe.Physical
 
 private def ApplyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
-    (f a : nbe.V) (vf va : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
+    (f a : nbe.V) (vf va : CVal) (r : core.result.Result nbe.V nbe.Fail) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -84,7 +84,7 @@ private theorem evalOrigin_refines_join {W : World} {Δ : Ctx} {H : Handles}
 
 private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
     {f a : nbe.V} {hd : nbe.Head} {sp : U32} {ch : CHead} {args : List CVal}
-    {bvs : List nbe.V} {va : CVal} {r : core.result.Result nbe.V nbe.Failure}
+    {bvs : List nbe.V} {va : CVal} {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en)
     (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
     (hh : Reads (EngineRd en) .head hd ch)

@@ -164,7 +164,7 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
           masked := m.masked
           failed := false }
   | sessionRefusedBefore {k c} :
-      ((∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit ∨ c = .rollback) →
+      ((∃ d, c = .declare d) ∨ (∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit ∨ c = .rollback) →
       KM.Step blake3 k (.session c) .err k
   | sessionRefusedInFlush {k c} :
       ((∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit) →
@@ -1126,7 +1126,7 @@ theorem KM.inv_flushed {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
   have hrn : ∀ ts o, rowNamesOf ((k.flushed.entries.take ts).filter (·.owner == some o)) =
       rowNamesOf ((k.entries.take ts).filter (·.owner == some o)) := by
     intro ts o
-    simp [KM.flushed, rowNamesOf, ← List.map_take, List.filter_map, Function.comp_def,
+    simp [KM.flushed, rowNamesOf, MEntry.wireRows, ← List.map_take, List.filter_map, Function.comp_def,
       List.flatMap_map]
   exact {
     base := hb

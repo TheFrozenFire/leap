@@ -55,6 +55,14 @@ private theorem evidence_of_usable {W L o₁ o₂ f}
     (hu : UsableBy o₁ o₂) (h : Evidence W L o₂ f) : Evidence W L o₁ f :=
   fun Δ hcur hal => h Δ hcur (hu Δ hal)
 
+private theorem cast_fromChar_u32_val (c : Char) :
+    (UScalar.cast_fromChar .U32 c).val = c.toNat := by
+  unfold UScalar.cast_fromChar
+  change (BitVec.ofNat 32 c.toNat).toNat = c.toNat
+  rw [BitVec.toNat_ofNat]
+  have hlt : c.toNat < 2 ^ 32 := by have := c.val.toBitVec.isLt; exact this
+  exact Nat.mod_eq_of_lt hlt
+
 private theorem node_clone_str {nd : expr_ast.Node} {text : alloc.sync.Arc String}
     (h : expr_ast.Node.Insts.CoreCloneClone.clone nd = ok (.Str text)) :
     nd = .Str text := by
@@ -87,11 +95,19 @@ private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s :
     simp only [↓reduceIte] at hl
     exact Prod.mk.inj (Result.ok_injective hl.symm)
   obtain ⟨rfl, rfl⟩ := hle
+  dsimp only [uncurry] at hc
   obtain ⟨⟨c0, hslot, hcCls⟩, _, _, _, _, _, _, _⟩ :=
-    constant_spec hinv.clearable hinv.cache.heads (by simp [U32.max, U32.numBits]) hc
-  have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.nodes e1.«meta»
-      e1.env e1.context e1.known) := rfl
-  have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 (hcCls _ rfl)
+    constant_spec hinv.clearable hinv.cache.heads hinv.world.declMetaClass
+      (by simp [U32.max, U32.numBits]) hc
+  have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.packed e1.extra
+      e1.decl_meta e1.env e1.known) := rfl
+  let vwE : nbe.View := nbe.View.mk e1.t e1.s e1.packed e1.extra (Slice.from [] (by simp)) e1.env e1.known
+  have hvwE : vwE.decl_meta.val = [] := by simp [vwE, Slice.from_val]
+  have hcls0 : nbe.View.class (nbe.View.mk e1.t e1.s e1.packed e1.extra e1.decl_meta e1.env e1.known) n =
+      ok c0 := by
+    rw [hinv.world.declMetaClass _ vwE n rfl rfl rfl hvwE]
+    exact hcCls vwE rfl hvwE
+  have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 hcls0
   cases hr with
   | neutral hsv hhd _ =>
     rw [hslot] at hsv
@@ -105,20 +121,25 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     StringListLoopSpec W (Proof.Core.string_list_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.string_list_loop.eq_body]
-  intro G Δ iter en s e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2
-    s1 s2 a a1 a2 a3 e1 c s3 s4 e2 c1 s5 s6 e3 c2 s7 s8 e4 c3 s9 s10 e5 c4 s11 s12 e6 c5 s13 s14
-    e7 c6 rem suf chC coC cnC c1Val lVal out hinv hrem hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-    hOfR hOfO hCo2R hCo2Cl hCo2O hCo2Ev hListR hListCl hListO hListEv hcall
+  intro G Δ en chars of_nat list cons i cnC lVal c1Val ch co cn chC coC out hinv hile
+    hOfR hOfCl hOfO hListR hListCl hListO hCo2R hCo2Cl hCo2O hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
+    hCo2Ev hListEv hcall
   core_opaque dsimp only [Proof.Core.string_list_loop.body] at hcall
-  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
-  have hnextSpec := rev_chars_next_spec hrem hnext
-  cases o with
-  | none =>
-    subst hnextSpec
-    cases Result.ok_injective hcall
-    exact ⟨G, lVal, EnginePost.refl hinv, hListR, hListCl, hListO, by simpa using hListEv⟩
-  | some c7 =>
-    obtain ⟨rem', rfl, hrem1⟩ := hnextSpec
+  by_cases hi : i > 0#usize
+  · rw [if_pos hi] at hcall
+    have hpos : 0 < i.val := hi
+    obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
+    have hi1Val : i1.val = i.val - 1 := by
+      rw [← Result.ok_injective hi1]
+      exact Leap.Refinement.Models.uscalar_wrapping_sub_val i 1#usize hpos
+    obtain ⟨c7, hc7, hcall⟩ := bind_eq_ok hcall
+    have hlt1 : i.val - 1 < chars.val.length := by omega
+    have hc7Eq : chars.val[i.val - 1]'hlt1 = c7 := by
+      have hg := vec_index_usize_eq hc7
+      rw [hi1Val, List.getElem?_eq_getElem hlt1] at hg
+      exact Option.some.inj hg
+    have hdrop : chars.val.drop i1.val = c7 :: chars.val.drop i.val := by
+      rw [hi1Val, List.drop_eq_getElem_cons hlt1, hc7Eq, Nat.sub_add_cancel hpos]
     simp only [lift, bind_ok] at hcall
     obtain ⟨bu, hbu, hcall⟩ := bind_eq_ok hcall
     have hbuVal : bu.val = c7.toNat := by
@@ -127,38 +148,36 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨code, self1⟩, hnat, hcall⟩ := bind_eq_ok hcall
     obtain ⟨G1, hp1, hCodeR, hCodeO⟩ := Inv.of_nat hinv hnat
     rw [hbuVal] at hCodeR
-    have hOfR1 : ReadsVal (EngineRd self1) of_nat1 cnC := hOfR.mono hp1.ext
-    have hOfO1 : G1.handles.val of_nat1 = .independent := (hp1.ghost.valOrigin hOfR).trans hOfO
+    have hOfR1 : ReadsVal (EngineRd self1) of_nat cnC := hOfR.mono hp1.ext
+    have hOfO1 : G1.handles.val of_nat = .independent := (hp1.ghost.valOrigin hOfR).trans hOfO
     have hCnCl : Closed cnC := closed_of_named hNmCn
     obtain ⟨⟨r1, self2⟩, happ1, hcall⟩ := bind_eq_ok hcall
     obtain ⟨G2, hp2, happ1Post⟩ := hc.apply hp1.inv hOfR1 hCodeR (hCnCl _) .nat
       (by rw [hOfO1]; trivial) (by rw [hCodeO]; trivial) happ1
     cases r1 with
     | Err err =>
-      obtain ⟨s15, hs15, hcall⟩ := bind_eq_ok hcall
-      cases Result.ok_injective hs15
       cases Result.ok_injective hcall
-      exact ⟨G2, err, rfl, hp1.trans hp2, by receipt⟩
+      exact ⟨fun r en' heq => by
+        cases heq; exact ⟨G2, hp1.trans hp2, (show FailureIn W G2 Δ self2 err by receipt)⟩,
+        fun _ _ heq => nomatch heq⟩
     | Ok val =>
       obtain ⟨Ch, hChR, hChSc, hChU, hChEv⟩ := happ1Post
       rw [hOfO1, hCodeO, LocalOrigin.join_independent_left] at hChU hChEv
       have hChO : G2.handles.val val = .independent := usableBy_indep_eq hChU
       have hChCl : Closed Ch := scopedBy_closed2 hCnCl (fun _ => .nat) hChSc
       have hp02 := hp1.trans hp2
-      have hCo2R2 : ReadsVal (EngineRd self2) cons2 c1Val := hCo2R.mono hp02.ext
-      have hCo2O2 : G2.handles.val cons2 = .independent := (hp02.ghost.valOrigin hCo2R).trans hCo2O
-      obtain ⟨s15, hs15, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨⟨r2, self3⟩, happ2, hs15⟩ := bind_eq_ok hs15
+      have hCo2R2 : ReadsVal (EngineRd self2) cons c1Val := hCo2R.mono hp02.ext
+      have hCo2O2 : G2.handles.val cons = .independent := (hp02.ghost.valOrigin hCo2R).trans hCo2O
+      obtain ⟨⟨r2, self3⟩, happ2, hcall⟩ := bind_eq_ok hcall
       obtain ⟨G3, hp3, happ2Post⟩ := hc.apply hp2.inv hCo2R2 hChR (hCo2Cl _) (hChCl _)
         (by rw [hCo2O2]; trivial) (by rw [hChO]; trivial) happ2
       have hp03 := hp02.trans hp3
       cases r2 with
       | Err err =>
-        obtain ⟨s16, hs16, hs15⟩ := bind_eq_ok hs15
-        cases Result.ok_injective hs16
-        cases Result.ok_injective hs15
         cases Result.ok_injective hcall
-        exact ⟨G3, err, rfl, hp03, by receipt⟩
+        exact ⟨fun r en' heq => by
+          cases heq; exact ⟨G3, hp03, (show FailureIn W G3 Δ self3 err by receipt)⟩,
+          fun _ _ heq => nomatch heq⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := happ2Post
         rw [hCo2O2, hChO, LocalOrigin.join_independent_left] at hPU hPEv
@@ -166,25 +185,24 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
         have hPCl : Closed P := scopedBy_closed2 hCo2Cl hChCl hPSc
         have hListR3 : ReadsVal (EngineRd self3) list lVal := hListR.mono hp03.ext
         have hListO3 : G3.handles.val list = .independent := (hp03.ghost.valOrigin hListR).trans hListO
-        obtain ⟨s16, hs16, hs15⟩ := bind_eq_ok hs15
-        obtain ⟨⟨r3, self4⟩, happ3, hs16⟩ := bind_eq_ok hs16
+        obtain ⟨⟨r3, self4⟩, happ3, hcall⟩ := bind_eq_ok hcall
         obtain ⟨G4, hp4, happ3Post⟩ := hc.apply hp3.inv hPR hListR3 (hPCl _) (hListCl _)
           (by rw [hPO]; trivial) (by rw [hListO3]; trivial) happ3
         have hp04 := hp03.trans hp4
         cases r3 with
         | Err err =>
-          cases Result.ok_injective hs16
-          cases Result.ok_injective hs15
           cases Result.ok_injective hcall
-          exact ⟨G4, err, rfl, hp04, by receipt⟩
+          exact ⟨fun r en' heq => by
+            cases heq; exact ⟨G4, hp04, (show FailureIn W G4 Δ self4 err by receipt)⟩,
+            fun _ _ heq => nomatch heq⟩
         | Ok val2 =>
           obtain ⟨rVal', hR'R, hR'Sc, hR'U, hR'Ev⟩ := happ3Post
           rw [hPO, hListO3, LocalOrigin.join_independent_left] at hR'U hR'Ev
           have hR'O : G4.handles.val val2 = .independent := usableBy_indep_eq hR'U
           have hR'Cl : Closed rVal' := scopedBy_closed2 hPCl hListCl hR'Sc
-          cases Result.ok_injective hs16
-          cases Result.ok_injective hs15
-          have hStrEv4 : Evidence W G4.locals .independent (.strList false (c7 :: suf) rVal') := by
+          have hStrEv4 : Evidence W G4.locals .independent
+              (.strList false (chars.val.drop i1.val) rVal') := by
+            rw [hdrop]
             intro Δ' hcur _
             have hL4 := Evidence.mono_locals hp04.ghost.locals hListEv Δ' hcur trivial
             have hCo24 := Evidence.mono_locals hp04.ghost.locals hCo2Ev Δ' hcur trivial
@@ -193,21 +211,23 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
             have hR4 := hR'Ev Δ' hcur trivial
             exact .strCons (T := .sort Lvl.zero) hL4 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
               hCo24 hCh4 hP4 hR4 (fun h => by cases h)
-          have hrec := hc.string_list_loop hp4.inv hrem1 hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-            (hOfR.mono hp04.ext) ((hp04.ghost.valOrigin hOfR).trans hOfO)
+          have hrec := hc.string_list_loop hp4.inv (by omega)
+            (hOfR.mono hp04.ext) hOfCl ((hp04.ghost.valOrigin hOfR).trans hOfO)
+            hR'R hR'Cl hR'O
             (hCo2R.mono hp04.ext) hCo2Cl ((hp04.ghost.valOrigin hCo2R).trans hCo2O)
-            (Evidence.mono_locals hp04.ghost.locals hCo2Ev)
-            hR'R hR'Cl hR'O hStrEv4 hcall
-          cases out with
-          | inl p =>
-            rcases p with ⟨vOut, en'⟩
-            obtain ⟨G', rVal, hpRest, hOutR, hOutCl, hOutO, hOutEv⟩ := hrec
-            refine ⟨G', rVal, hp04.trans hpRest, hOutR, hOutCl, hOutO, ?_⟩
-            simpa [List.append_assoc] using hOutEv
-          | inr p =>
-            rcases p with ⟨rFin, en'⟩
-            obtain ⟨G', err, rfl, hpRest, hfRest⟩ := hrec
-            exact ⟨G', err, rfl, hp04.trans hpRest, hfRest⟩
+            hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
+            (Evidence.mono_locals hp04.ghost.locals hCo2Ev) hStrEv4 hcall
+          refine ⟨fun r en' heq => ?_, fun vOut en' heq => ?_⟩
+          · obtain ⟨G', hp', hr⟩ := hrec.1 r en' heq
+            exact ⟨G', hp04.trans hp', hr⟩
+          · obtain ⟨G', a, hp', h1, h2, h3, h4⟩ := hrec.2 vOut en' heq
+            exact ⟨G', a, hp04.trans hp', h1, h2, h3, h4⟩
+  · rw [if_neg hi] at hcall
+    have hzero : i.val = 0 := by have : ¬ (0 < i.val) := hi; omega
+    cases Result.ok_injective hcall
+    refine ⟨fun _ _ heq => (nomatch heq), fun vOut en' heq => ?_⟩
+    cases heq
+    exact ⟨G, lVal, EnginePost.refl hinv, hListR, hListCl, hListO, by simpa [hzero] using hListEv⟩
 
 theorem string_list_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -354,12 +374,14 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
     | Ok val =>
       obtain ⟨text, vOut, hWNode, hOutR, hOutCl, hOutO, hOutEv⟩ := hlistPost
       obtain ⟨⟨r2, self3⟩, hparts, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨rfl, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
+      obtain ⟨hpP, hokP, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
       cases r2 with
       | Err err =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp02, (by receipt)⟩
+        exact ⟨G2, hp02.trans hpP, hpartsPost⟩
       | Ok parts =>
+        have hself3 := hokP parts rfl
+        subst self3
         rcases parts with ⟨_, _, _, _, of_list⟩
         have hKnOl := hpartsPost.2.2.2.2
         have hWrapOl : W.StringWrapper of_list := hWrap of_list hKnOl.1

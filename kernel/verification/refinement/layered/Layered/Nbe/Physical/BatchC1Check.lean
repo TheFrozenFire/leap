@@ -47,7 +47,7 @@ theorem batch_c1_delta_arith_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     DefinitionSpec W (Proof.Core.definition (Proof.Core.body fs)) ∧
     DeltaStepClosureSpec W
-      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once
+      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once
         (Proof.Core.body fs)) ∧
     UnfoldBodySpec W (Proof.Core.unfold_body (Proof.Core.body fs)) ∧
     DeltaStepSpec W (Proof.Core.delta_step (Proof.Core.body fs)) ∧

@@ -8,6 +8,19 @@ public import LeapRefinement.Host.ResourceReplay
 
 namespace Leap.Host.Occurrence
 
+/-- Transform the final result of a generated `Body`, keeping every bind step identical. -/
+def Body.map {α β : Type} (f : α → β) (b : Body α) : Body β where
+  Frame := b.Frame
+  entry := b.entry
+  next fr := match b.next fr with
+    | .reduce fr' => .reduce fr'
+    | .read k a cont => .read k a cont
+    | .done v => .done (f v)
+    | .fail e => .fail e
+    | .diverge => .diverge
+    | .unwind e => .unwind e
+    | .abort e => .abort e
+
 /-- An activation retains its entry operands. The instruction ticket is distinct
 from the public or worker activation to which its return is projected. -/
 inductive Entry (A : ABI) where
@@ -29,6 +42,20 @@ structure EntryCode {A : ABI} (e : Entry A) where
 
 abbrev CodeTable (A : ABI) := (e : Entry A) → EntryCode e
 
+/-- Whether `k` is a `OnceLock::get_or_init` site, whose initializer closure runs as an
+optional derived callee (`host-interface.md:240`). -/
+def isOnceLockGetOrInit : Generated.Site → Bool
+  | .onceLockGetOrInit _ _ => true
+  | _ => false
+
+/-- Whether `r` is the caught-panic `.Err ()` return of one of the three `catch_worker`
+sites (`host-interface.md:204`, Flag 2a-12 Q2). -/
+def isCatchErr : ReplyAt Generated.signature → Bool
+  | ⟨.catchWorker_parse_worker_entry_0, _, (.Err (), _), _⟩
+  | ⟨.catchWorker_parse_worker_entry_1, _, (.Err (), _), _⟩
+  | ⟨.catchWorker_parse_Input_recheck_0, _, (.Err (), _), _⟩ => true
+  | _ => false
+
 inductive Bracket (A : ABI) (p : Nat) where
   | callerDrop
   | enter (call : A.Call) (args : A.Args call)
@@ -37,6 +64,13 @@ inductive Bracket (A : ABI) (p : Nat) where
   | beginSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
   | returnSite (reply : ReplyAt Generated.signature)
   | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64)
+  | registerWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+  | enterWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+  | leaveWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+      (val : WorkerValue) (keep : Bool)
+  | onceLockInit (ticket : ResourceId p .invocation)
+      (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)
+      (cell : std.sync.once_lock.OnceLock (l.Value k)) (val : l.Value k)
 
 def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   match l.observation with
@@ -46,7 +80,12 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .beginSite t k a => some (.beginSite t k a)
   | .returnSite r => some (.returnSite r)
   | .draw t a answer => some (.draw t a answer)
-  | .worker .. | .pushScope .. | .popScope .. | .bindPool .. | .flagWrite .. | .poll .. => none
+  | .registerWork h cap => some (.registerWork h cap)
+  | .enterWork h cap => some (.enterWork h cap)
+  | .leaveWork h cap val keep => some (.leaveWork h cap val keep)
+  | .onceLockInit t k lv cell val => some (.onceLockInit t k lv cell val)
+  | .worker .. | .pushScope .. | .popScope .. | .bindPool .. | .flagWrite .. | .poll ..
+  | .disconnectWork .. | .unwindMutex .. => none
 
 /-- The typed input consumed by the draw leaf at its atomic operation. These are the
 body interpreter's read and resume for one physical label. -/

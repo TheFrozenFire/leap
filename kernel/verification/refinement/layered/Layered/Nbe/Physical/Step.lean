@@ -55,11 +55,11 @@ private theorem vec_index_mut_usize_spec' {α : Type} {v : alloc.vec.Vec α} {i 
 theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     StepClosureSpec W
-      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once
+      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once.eq_body]
+  rw [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.eq_body]
   intro G Δ en en' hd sp v whnfFlag a r hinv hsv hread hbel hallow h
-  core_opaque dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.body] at h
   cases hread with
   | neutral hv hh hspR =>
     rw [hsv] at hv; cases hv
@@ -352,14 +352,14 @@ theorem step_step {W : World} {fs : Proof.Core.Functions}
       | Ok _ =>
         obtain ⟨⟨r1, self2⟩, hguard, h⟩ := bind_eq_ok h
         have hstepRes : StepResult W G Δ self1 self2 v a r1 := by
-          rcases guarded_spec hp1.inv hguard with ⟨e0, rfl, hp⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
+          rcases guarded_spec hp1.inv hguard with ⟨rfl, hp, hfG⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
           · exact ⟨G, hp, (by receipt)⟩
           · have hpA : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
-              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
             obtain ⟨G2, hpB, hres⟩ := hc.step_c
               hinv1 (hp1.ext.vals v _ hsv) (hread.mono hp1.ext) (hp1.sameD.symm ▸ hbel) hallow hcall
             have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-              hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+              hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
             refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
             cases r1 with
             | Err _ => receipt

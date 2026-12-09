@@ -315,7 +315,7 @@ theorem enter_lams_spec {W G Δ} {en en' : nbe.Engine}
 
 private def ApplyManyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (args : Slice nbe.V) (f : nbe.V) (i : Usize) (vf : CVal) (argCodes : List CVal)
-    (r : core.result.Result nbe.V nbe.Failure) : Prop :=
+    (r : core.result.Result nbe.V nbe.Fail) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -331,7 +331,7 @@ private def ApplyManyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Eng
 private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
     {args : Slice nbe.V} {f : nbe.V} {i : Usize} {hd : nbe.Head} {sp : U32}
     {ch : CHead} {base argCodes : List CVal} {bvs : List nbe.V}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en)
     (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
     (hh : Reads (EngineRd en) .head hd ch)

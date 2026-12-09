@@ -22,7 +22,7 @@ theorem batch_a1_eval_core_steps {W : World} {fs : Proof.Core.Functions}
     ScopedEvalSpec W
       (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval (Proof.Core.body fs)) ∧
     EvalClosureSpec W
-      (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval_compound (Proof.Core.body fs)) ∧

@@ -25,7 +25,7 @@ theorem batch_c2_iota_helpers_steps {W : World} {fs : Proof.Core.Functions}
     StructureEtaLoopSpec W (Proof.Core.structure_eta_loop (Proof.Core.body fs)) ∧
     StructureEtaSpec W (Proof.Core.structure_eta (Proof.Core.body fs)) ∧
     FieldsAreProofsClosureSpec W
-      (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once
+      (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
         (Proof.Core.body fs)) ∧
     FieldsAreProofsSpec W (Proof.Core.fields_are_proofs (Proof.Core.body fs)) ∧
     ProofOnlyLoopSpec W (Proof.Core.proof_only_structure_loop (Proof.Core.body fs)) ∧
