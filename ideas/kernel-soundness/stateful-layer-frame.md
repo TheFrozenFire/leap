@@ -306,6 +306,8 @@ Notice that **every single term-store operation above already has its `StoreOK`/
 
 ## 3. Paper proof of the pure physical `Engine` and `Checker` frame lemma
 
+A lemma of this section reaches a returning run through the transfer of [host-interface.md](host-interface.md), which exists for a function that runs the engine only if the engine reads no capacity; at `c34cd01426` it reads capacity at `nbe.rs:2547, 2649` and branches on it at `nbe.rs:4021`.
+
 ### 3.1 Exact Lean statement (zero `EnvOK`, zero `StoreInv`, zero `Context` resolution semantics)
 
 ```lean
@@ -542,7 +544,7 @@ In Steps 1–5 below, every lemma factors cleanly into its name-blind half (pres
       TermsFrame t t' ∧ TermNamesIn t' ev.names
   ```
   where `TermsFrame t t'` (`Check/VerifierFrameTheorem.lean:25-30`) gives `TermsPhysOK t'`, **exact arena equality** (`arenaVals` on all seven `scope` arenas and `u.levels`, hence `storageUnpack t'.scope = storageUnpack t.scope` — stronger than `TermsPrefix`!), `SameFork`, and `PackingKeep`.
-  - **What carries over from trunk `Check/VerifierFrameTheorem.lean` (`4a07cef17c`):** `TermsFrame` (`:25-30`), `SameFork`/`PackingKeep`, the mutual induction skeleton over `{authorized, verify, verify_loop}` (`:151-170`), `verify_loop_op_calls` (`VerifierCalls.lean`), and `verifier_rewind_frame` (`VerifierRewind.lean:122`) / `terms_rewind_restores` (`Check/Transaction.lean:190-201`), with `ArcBaseGetMutLaw` discharged directly as a theorem about `FunsExternal.lean`'s proof-device `Arc.get_mut` and linked to real returning runs by the generator's proved transfer ([host-interface.md](host-interface.md)).
+  - **What carries over from trunk `Check/VerifierFrameTheorem.lean` (`4a07cef17c`):** `TermsFrame` (`:25-30`), `SameFork`/`PackingKeep`, the mutual induction skeleton over `{authorized, verify, verify_loop}` (`:151-170`), `verify_loop_op_calls` (`VerifierCalls.lean`), and `verifier_rewind_frame` (`VerifierRewind.lean:122`) / `terms_rewind_restores` (`Check/Transaction.lean:190-201`), with `ArcBaseGetMutLaw` discharged directly as a theorem about `FunsExternal.lean`'s proof-device `Arc.get_mut` (reaching returning runs via §3's transfer condition).
   - **What drops:** `FrameIn.envOK` (`:38`), `HoldsRefusalFrame rows` (`:60`), and `KnownResolutions` (`:62`). Inside `verify` (`native.rs:165-207`):
     1. Recursive dependency calls (`:182-193`) chain by IH (`TermsFrame.trans`).
     2. `Known::new(env, context)` (`:194`) and `boolean(env, &known)` (`:202`) return names `< arenaLen ev.names` by `knownNamesIn_of_new` + `EnvRows` + `EnvNamesIn`; `Closure::of` (`:177`) returns keys of `env.decls` (`EnvNamesIn`).
