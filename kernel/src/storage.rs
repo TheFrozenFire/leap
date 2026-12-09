@@ -24,7 +24,7 @@ pub(crate) mod packed;
 pub(crate) mod page_cache;
 #[path = "storage/producer.rs"]
 mod producer;
-pub(crate) use producer::{EntryRef, SortedSource};
+pub(crate) use producer::EntryRef;
 
 /// How a page cache reads records of type `Self` from an image.
 pub(crate) trait PageRecord: Sized {
@@ -51,7 +51,6 @@ imageless_records!(
     Vec<u32>,
     Vec<u64>,
     (u32, Arc<str>),
-    (u32, Arc<crate::parse::artifact::Installed>),
     Option<Arc<str>>,
     (u32, Vec<u32>),
 );
