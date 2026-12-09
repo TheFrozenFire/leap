@@ -334,13 +334,9 @@ theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kerne
     · scalar_tac
     · split at h
       · scalar_tac
-      · obtain ⟨ans, hr', h⟩ := bind_eq_ok h
-        cases ans with
-        | false =>
-          have h2 : rb.eval (fun _ => 0) = 0 := ih₂ hr'
-          change Nat.imax (ra.eval (fun _ => 0)) (rb.eval (fun _ => 0)) = 0
-          simp [Nat.imax, h2]
-        | true => simp at h
+      · have h2 : rb.eval (fun _ => 0) = 0 := ih₂ h
+        change Nat.imax (ra.eval (fun _ => 0)) (rb.eval (fun _ => 0)) = 0
+        simp [Nat.imax, h2]
 
 /-- A `Metalean.Level` is `.zero` iff it evaluates to `0` at the all-one valuation. -/
 theorem level_eq_zero_iff_eval_one {ℓ : Nat} (u : Level ℓ) :
