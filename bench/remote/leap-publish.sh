@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# leap-publish.sh SET KEY: publish SET (leap-refresh.sh's OUT/leapmeta/set) as deps/leap/KEY in the shared data's working
-# copy, under shared-write: its manifest, format, builtin data, tags (core-key among them) and programs (bin/: cadical), and every artifact its
+# leap-publish.sh SET KEY: publish SET (leap-refresh.sh's OUT/leapmeta/set) as deps/leap/KEY in the working copy of the
+# shared-data series of its LeapMeta revision (SET/leapmeta-revision; lib.sh's shared_series), under shared-write: its manifest, format, builtin data, tags (core-key among them) and programs (bin/: cadical), and every artifact its
 # manifest names hard-linked from SET's store or a published set's, so that the published set is whole.
 set -euo pipefail
-set=$1 key=$2 d=$HOME/code/leap-scratch/deps
+set=$1 key=$2
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+shared_series "$HOME/code/leap" "$(cat "$set/leapmeta-revision")"
+d=$SHARED/deps
 python3 - "$set" "$d" "$key" <<'PY'
 import os, shutil, sys
 import glob, re

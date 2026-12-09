@@ -1418,7 +1418,7 @@ impl Meta {
                         if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
                             return Err(Ex::stuck());
                         }
-                    } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+                    } else if self.const_kind_tag(c) == Some(crate::env::Kind::RECURSOR) {
                         return Err(Ex::stuck());
                     }
                 }

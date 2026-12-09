@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deps-publish.sh OUT: the dependency sets of the parts run OUT (a dependency lane's or deps-sets.sh's) completed into the
-# shared data's working copy, for shared-write to publish (deps-lib.sh's deps_sets: deps/core core's set, deps/lean
+# working copy of the shared-data series of OUT's revision (OUT/revision; lib.sh's shared_series), for shared-write to
+# publish (deps-lib.sh's deps_sets: deps/core core's set, deps/lean
 # toolchain's, deps/comppoly and deps/aeneas mathlib's, deps/compstark compstark-deps's), hard-linked copies, each
 # replacing the previous whole. A project's set its build would find no usable artifact in for a module it imports
 # (deps-usable.py) is not published: the previous one stays, and OUT/refused.txt names the modules (empty when none).
@@ -8,8 +9,11 @@
 # deps/leap/DIR (leap-publish.sh) together with the sets built over it, mathlib's and compstark-deps': all three or none
 # of them, so that no published set is built over a Lean core its toolchain set lacks.
 set -euo pipefail
-out=$1 d=$HOME/code/leap-scratch/deps
+out=$1
 here=$(dirname "$(readlink -f "$0")")
+source "$here/lib.sh"
+shared_series "$HOME/code/leap" "$(cat "$out/revision")"
+d=$SHARED/deps
 mkdir -p "$d"
 source "$here/deps-lib.sh"
 refused=$(deps_sets | python3 -B "$here/deps-usable.py" "$out") || [ -n "$refused" ]
