@@ -2352,6 +2352,121 @@ theorem writtenCtorTele_of_tree {P : Model.Pred} {ν : Model.Renaming} {W : Laye
   · rw [rawUses_iff ht, ← Model.Term.rawUses_rename ν]; exact huses f hf
   · rw [supportConv_iff ht, ← supportConvT_rename ν]; exact hsupp g
 
+section RowCast
+variable {ζ : Sigs} {E : Env ζ}
+
+theorem tele_nil_cast {a b : Nat} (h : a = b) :
+    (h ▸ (LocalTele.nil : LocalTele ζ a 0 0) : LocalTele ζ b 0 0) = .nil := by
+  subst h; rfl
+
+theorem expr_cast_cancel {a b n : Nat} (h : a = b) (x : Expr ζ b n) :
+    (h ▸ (h.symm ▸ x : Expr ζ a n) : Expr ζ b n) = x := by
+  subst h; rfl
+
+theorem typing_cast {a b : Nat} (h : b = a) {x : Expr ζ b 0} {u : Level b}
+    (hx : E[.nil] ⊢ x : .sort u) : E[.nil] ⊢ (h ▸ x : Expr ζ a 0) : .sort (h ▸ u) := by
+  subst h; exact hx
+
+theorem projTele_cast {pre : punitEnv.as ⟶ E.as} {ρ : Model.Roles E pre} {a b : Nat} (h : b = a)
+    {t : Model.Term} {x : Expr ζ b 0} (hx : Model.ProjTeleOK E ρ t x) :
+    Model.ProjTeleOK E ρ t (h ▸ x : Expr ζ a 0) := by
+  subst h; exact hx
+
+theorem denote_cast {a b : Nat} (h : b = a) {ty₀ : Expr ζ b 0}
+    (D : ∀ {ℓ : Nat}, List (Level ℓ) → Option (Expr ζ ℓ 0))
+    (hd : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = b),
+      let lsFun : Param b → Level ℓ := fun i => ls[i.val]'(by omega)
+      ∃ t : Expr ζ ℓ 0, D ls = some t ∧ (E[.nil] ⊢ t : ty₀{lsFun})) :
+    ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = a),
+      let lsFun : Param a → Level ℓ := fun i => ls[i.val]'(by omega)
+      ∃ t : Expr ζ ℓ 0, D ls = some t ∧ (E[.nil] ⊢ t : (h ▸ ty₀ : Expr ζ a 0){lsFun}) := by
+  subst h; exact hd
+
+theorem reads_cast_nil {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Model.Roles E pre}
+    {ps : List Model.Name} {hnd : ps.Nodup} {a : Nat} (h : a = ps.length) {t : Model.Term}
+    {x : Expr ζ ps.length 0} (hr : Model.Reads E R ρ ps hnd .nil (fun _ => none) t x) :
+    Model.Reads E R ρ ps hnd (h ▸ (LocalTele.nil : LocalTele ζ a 0 0)) (fun _ => none) t
+      (h ▸ (h.symm ▸ x : Expr ζ a 0)) := by
+  subst h; exact hr
+
+theorem typing_cast' {a b : Nat} (h : b = a) {x T : Expr ζ b 0}
+    (hx : E[.nil] ⊢ x : T) : E[.nil] ⊢ (h ▸ x : Expr ζ a 0) : (h ▸ T : Expr ζ a 0) := by
+  subst h; exact hx
+
+theorem conv_cast {a b : Nat} (h : b = a) {v₀ ty₀ : Expr ζ b 0}
+    (D : ∀ {ℓ : Nat}, List (Level ℓ) → Option (Expr ζ ℓ 0))
+    (hc : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = b) (t : Expr ζ ℓ 0),
+      let lsFun : Param b → Level ℓ := fun i => ls[i.val]'(by omega)
+      D ls = some t → (E[.nil] ⊢ t ≡ v₀{lsFun} : ty₀{lsFun})) :
+    ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = a) (t : Expr ζ ℓ 0),
+      let lsFun : Param a → Level ℓ := fun i => ls[i.val]'(by omega)
+      D ls = some t →
+        (E[.nil] ⊢ t ≡ (h ▸ v₀ : Expr ζ a 0){lsFun} : (h ▸ ty₀ : Expr ζ a 0){lsFun}) := by
+  subst h; exact hc
+
+theorem expr_cast_trans {a b c n : Nat} (h₁ : a = b) (h₂ : b = c) (x : Expr ζ a n) :
+    (h₂ ▸ (h₁ ▸ x : Expr ζ b n) : Expr ζ c n) = (h₁.trans h₂) ▸ x := by
+  subst h₁; subst h₂; rfl
+
+theorem level_cast_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) (x : Level a) :
+    (h₂ ▸ (h₁ ▸ x : Level b) : Level c) = (h₁.trans h₂) ▸ x := by
+  subst h₁; subst h₂; rfl
+
+theorem pred_cast2 {a b c : Nat} (hab : b = a) (hca : c = a) (hcb : c = b) (x : Expr ζ b 0)
+    (Q : Expr ζ c 0 → Prop) (h : Q (hcb ▸ x)) : Q (hca ▸ (hab ▸ x : Expr ζ a 0)) := by
+  subst hab; subst hcb; exact h
+
+theorem level_pred_cast2 {a b c : Nat} (hcb : c = b) (hba : b = a) (hca : c = a) (x : Level c)
+    (Q : Level a → Prop) (h : Q (hba ▸ (hcb ▸ x : Level b))) : Q (hca ▸ x) := by
+  subst hcb; subst hba; exact h
+
+theorem rule_typing_cast {a b : Nat} (h : b = a) {ι : IndSig} {η : Head ζ (.inductive ι)}
+    {dec : IndBlockDecor E η} {sSort : ι.SortIdx} {c : Fin (ι.allNctors sSort)}
+    (hpsLenB : b = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (hpsLenA : a = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    {rhs₀ : Expr ζ b 0}
+    (ht : let ls : Fin ι.nlevels → Level b := fun j =>
+          if hop : dec.onlyProp then
+            .param ⟨j.val, by have := j.isLt; simp [hop] at hpsLenB; omega⟩
+          else
+            .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hpsLenB; omega⟩
+        let l : Level b :=
+          if hop : dec.onlyProp then .zero
+          else .param ⟨0, by simp [hop] at hpsLenB; omega⟩
+        (E[.nil] ⊢ rhs₀ : Leap.EndStatement.publicRuleRedexPiType E η ls l dec sSort c) ∧
+        (E[Leap.EndStatement.publicRuleRedexCtx E η ls l dec sSort c] ⊢
+          rhs₀.wkClosed.apps (fun v => .var v) ≡
+            Leap.EndStatement.publicRuleSaturatedRedex E η ls l dec sSort c :
+          Leap.EndStatement.publicRuleRedexRet E η ls dec sSort c)) :
+    let ls : Fin ι.nlevels → Level a := fun j =>
+      if hop : dec.onlyProp then
+        .param ⟨j.val, by have := j.isLt; simp [hop] at hpsLenA; omega⟩
+      else
+        .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hpsLenA; omega⟩
+    let l : Level a :=
+      if hop : dec.onlyProp then .zero
+      else .param ⟨0, by simp [hop] at hpsLenA; omega⟩
+    (E[.nil] ⊢ (h ▸ rhs₀ : Expr ζ a 0) : Leap.EndStatement.publicRuleRedexPiType E η ls l dec sSort c) ∧
+    (E[Leap.EndStatement.publicRuleRedexCtx E η ls l dec sSort c] ⊢
+      (h ▸ rhs₀ : Expr ζ a 0).wkClosed.apps (fun v => .var v) ≡
+        Leap.EndStatement.publicRuleSaturatedRedex E η ls l dec sSort c :
+      Leap.EndStatement.publicRuleRedexRet E η ls dec sSort c) := by
+  subst h; exact ht
+
+end RowCast
+
+theorem nodup_of_decode {decodeName : U32 → Option Model.Name} :
+    ∀ {psH : List U32} {psN : List Model.Name},
+      List.Forall₂ (fun h nm => decodeName h = some nm) psH psN → psN.Nodup → psH.Nodup
+  | _, _, .nil, _ => .nil
+  | _, _, .cons hab hrest, hnd => by
+    rw [List.nodup_cons] at hnd ⊢
+    refine ⟨fun hmem => ?_, nodup_of_decode hrest hnd.2⟩
+    obtain ⟨b, hb, hdb⟩ := forall₂_mem_left hrest hmem
+    rw [hab] at hdb
+    cases hdb
+    exact hnd.1 hb
+
 /-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
 `predLogicalWorld` for every row `r ∈ C`. -/
 theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
@@ -2364,7 +2479,128 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     (hrow : PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r)
     (hreads : Model.RowReadsT P.E P.ρ (r.rename ν)) :
     RowReadsAsC (predLogicalWorld P ν W g decodeName C hc.decodeInj ps hnd u p) d (handleOcc h) := by
-  sorry
+  obtain ⟨rc, hndN, ty₀, u0, hco, hrd, hpt, hty, hden, hdef, hfor, hctor, hrec, hquot⟩ := hreads
+  have hndD : d.params.Nodup := nodup_of_decode hrow.params hndN
+  have hment : ∀ nm ∈ r.type.mentions, ∃ r' ∈ C, r'.name = nm :=
+    fun nm hm => hClosed r hrC nm (List.mem_append_left _ hm)
+  have hnat : TermHasNatTree r.type → NatLitInCone W g C decodeName :=
+    fun hn => hc.natLitInCone ⟨r, hrC, .inl hn⟩
+  have hstr : TermHasStrTree r.type → StrLitInCone W g C decodeName :=
+    fun hs => hc.strLitInCone ⟨r, hrC, .inl hs⟩
+  refine ⟨rc, hndD, hrow.params.length_eq.symm ▸ ty₀, hrow.params.length_eq.symm ▸ u0,
+    (predBindingTable_ref (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj)
+      ⟨r, hrC, rfl⟩ hdec).2.trans hco, ?_, ?_,
+    typing_cast hrow.params.length_eq.symm hty, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · refine reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hrow.ty hment
+      (hc.coneLevelsScoped r hrC).1 hnat hstr (reads_cast_nil _ hrd)
+  · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hrow.ty hment).mpr
+      (projTele_cast hrow.params.length_eq.symm hpt)
+  · intro ℓ ls hlen
+    obtain ⟨t, ht, htt⟩ := denote_cast (E := P.E) hrow.params.length_eq.symm
+      (fun ls => P.ρ.denote rc ls) hden ls hlen
+    exact ⟨t, (predBindingTable_denoteCoord_eq (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj)
+      rc ls).trans ht, htt⟩
+  · -- definition
+    intro val hints hk hsafe
+    obtain ⟨vT, hT, hrk, hvt⟩ := hrow.kindDef val hints hk
+    obtain ⟨hu, hp⟩ := hc.coneSafe r hrC
+    obtain ⟨v₀, hrv, hpv, htv, hcv⟩ := hdef (vT.rename ν) hT
+      (by simp [Model.Row.rename, Model.Kind.rename, hrk]) hu hp
+    have hmv : ∀ nm ∈ vT.mentions, ∃ r' ∈ C, r'.name = nm := fun nm hm =>
+      hClosed r hrC nm (List.mem_append_right _ (by rw [hrk]; exact hm))
+    refine ⟨hrow.params.length_eq.symm ▸ v₀, ?_, ?_, typing_cast' hrow.params.length_eq.symm htv, ?_⟩
+    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hvt hmv
+        ((hc.coneLevelsScoped r hrC).2.1 vT hT hrk)
+        (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact hn)⟩)
+        (fun hs => hc.strLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact hs)⟩) (reads_cast_nil _ hrv)
+    · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hvt hmv).mpr
+        (projTele_cast hrow.params.length_eq.symm hpv)
+    · intro ℓ ls hlen t lsF ht
+      exact conv_cast (E := P.E) hrow.params.length_eq.symm (fun ls => P.ρ.denote rc ls) hcv ls hlen t
+        ((predBindingTable_denoteCoord_eq (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj)
+          rc ls).symm.trans ht)
+  · -- former
+    intro np ni ctors rec refl nst all res idx hk
+    obtain ⟨ctorsN, allN, resU, idxU, hrk, hctors, hall, hres, -⟩ :=
+      hrow.kindFormer _ _ _ _ _ _ _ _ _ hk
+    obtain ⟨ι, η, sSort, dec, hrc, hdec', hnp, hni, hallL, ⟨hct, hcco⟩, hrecc, hfx, hlvl, ⟨hEq, hLvl⟩⟩ :=
+      hfor np.val ni.val (ctorsN.map ν.f) rec refl nst.val (allN.map ν.f) resU idxU
+        (by simp [Model.Row.rename, Model.Kind.rename, hrk])
+    have hctL : ctors.val.length = ι.nctors sSort := by rw [hctors.length_eq]; simpa using hct
+    obtain ⟨ur, hur, hlink⟩ := physLevelTree_rawUnivEval hres
+    have hLv := lvlDenotes_of_model hc.decodeInj hrow.params hlink hLvl
+    refine ⟨ι, η, sSort, dec, hrc, hdec', hnp, hni, by rw [hall.length_eq]; simpa using hallL,
+      ⟨hctL, fun j hj => ?_⟩, hrecc, hfx, hlvl, ⟨ur, hEq.trans hrow.params.length_eq.symm, hur,
+        level_pred_cast2 hEq hrow.params.length_eq.symm _ _ (LvlDenotes d.params ur) hLv⟩⟩
+    have hjN : j < ctorsN.length := hctors.length_eq ▸ hj
+    have hget := forall₂_getElem hctors j hj hjN
+    have hC : ∃ r' ∈ C, r'.name = ctorsN[j] := hClosed r hrC _
+      (List.mem_append_right _ (by rw [hrk]; exact List.mem_append_left _ (List.getElem_mem _)))
+    obtain ⟨hres', hco'⟩ := predBindingTable_ref (P := P) (ν := ν) (g := g)
+      (hdecodeInj := hc.decodeInj) hC hget
+    refine ⟨_, hres', hco'.trans ?_⟩
+    have h2 := hcco j (by simpa using hjN)
+    simp only [List.getElem_map] at h2
+    exact h2
+  · -- constructor
+    intro ind np nf hk
+    obtain ⟨indN, hrk, hdi⟩ := hrow.kindCtor ind np nf hk
+    obtain ⟨ι, η, sSort, c, hrc, hci, hnp, hnf, hw⟩ :=
+      hctor (ν.f indN) np.val nf.val (by simp [Model.Row.rename, Model.Kind.rename, hrk])
+    have hC : ∃ r' ∈ C, r'.name = indN := hClosed r hrC indN
+      (List.mem_append_right _ (by rw [hrk]; simp [Model.Kind.refs]))
+    obtain ⟨hres', hco'⟩ := predBindingTable_ref (P := P) (ν := ν) (g := g)
+      (hdecodeInj := hc.decodeInj) hC hdi
+    refine ⟨ι, η, sSort, c, _, hrc, hres', hco'.trans hci, hnp, hnf, fun hz huniq hi dec hdec => ?_⟩
+    obtain ⟨hEq, hwt⟩ := hw hz huniq hi dec hdec
+    refine ⟨hEq.trans hrow.params.length_eq.symm, ?_⟩
+    exact pred_cast2 (Q := fun x => Leap.SessionTheory.WrittenCtorTele Layered.Session.index P.E η
+      (Layered.Session.tableT (predBindingTable P ν g decodeName C hc.decodeInj))
+      (Layered.Session.nodesV (nodesOfWorld W)) d.ty sSort c hi dec x)
+      hrow.params.length_eq.symm (hEq.trans hrow.params.length_eq.symm) hEq ty₀
+      (writtenCtorTele_of_tree hc hrow.ty hwt)
+  · -- recursor
+    intro np ni nm nmin rules k ind hk
+    obtain ⟨rulesM, indN, hrk, hdi, hrules⟩ := hrow.kindRec np ni nm nmin rules k ind hk
+    obtain ⟨ι, η, sSort, dec, hpsLen', hrc, hdec', hindc, hnp, hni, hnm, hnmin, hkk, hrr⟩ :=
+      hrec np.val ni.val nm.val nmin.val (rulesM.map (·.rename ν)) k (ν.f indN)
+        (by simp [Model.Row.rename, Model.Kind.rename, hrk])
+    have hrefs : ∀ nm', nm' ∈ r.kind.refs → ∃ r' ∈ C, r'.name = nm' := fun nm' hm =>
+      hClosed r hrC nm' (List.mem_append_right _ hm)
+    obtain ⟨hresI, hcoI⟩ := predBindingTable_ref (P := P) (ν := ν) (g := g)
+      (hdecodeInj := hc.decodeInj) (hrefs indN (by rw [hrk]; simp [Model.Kind.refs])) hdi
+    refine ⟨ι, η, sSort, dec, _, hrow.params.length_eq.trans hpsLen', hrc, hdec', hresI,
+      hcoI ▸ hindc, hnp, hni, hnm, hnmin, hkk, ?_⟩
+    intro ls l rl hrl
+    obtain ⟨rm, hrm, hctor, hnf, hrhs⟩ := forall₂_mem_left hrules hrl
+    obtain ⟨c, rhs₀, hnfc, hcm, hrd', hpt', htyc⟩ := hrr (rm.rename ν) (List.mem_map_of_mem hrm)
+    obtain ⟨hresC, hcoC⟩ := predBindingTable_ref (P := P) (ν := ν) (g := g)
+      (hdecodeInj := hc.decodeInj)
+      (hrefs rm.ctor (by
+        rw [hrk]
+        exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨rm, hrm, List.mem_cons_self ..⟩))) hctor
+    have hmr : ∀ nm' ∈ rm.rhs.mentions, ∃ r' ∈ C, r'.name = nm' := fun nm' hm =>
+      hrefs nm' (by
+        rw [hrk]
+        exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨rm, hrm, List.mem_cons_of_mem _ hm⟩))
+    have hty2 := rule_typing_cast (E := P.E) hrow.params.length_eq.symm hpsLen'
+      (hrow.params.length_eq.trans hpsLen') htyc
+    refine ⟨c, _, hrow.params.length_eq.symm ▸ rhs₀, hnf.trans hnfc, hresC, hcoC ▸ hcm, ?_, ?_,
+      hty2.1, hty2.2⟩
+    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hrhs hmr
+        ((hc.coneLevelsScoped r hrC).2.2 _ _ _ _ _ _ _ hrk rm hrm)
+        (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hn⟩)⟩)
+        (fun hs => hc.strLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hs⟩)⟩)
+        (reads_cast_nil _ hrd')
+    · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hrhs hmr).mpr
+        (projTele_cast hrow.params.length_eq.symm hpt')
+  · -- quotient
+    intro q hk
+    obtain ⟨qk, fam, eqName, hrk, h1, h2, h3, h4⟩ := hrow.kindQuot q hk
+    obtain ⟨η, g1, g2, g3, g4⟩ :=
+      hquot qk (ν.f fam) (ν.f eqName) (by simp [Model.Row.rename, Model.Kind.rename, hrk])
+    exact ⟨η, fun hq => g1 (h1.mp hq), fun hq => g2 (h2.mp hq), fun hq => g3 (h3.mp hq),
+      fun hq => g4 (h4.mp hq)⟩
 
 /-- Every `Nat` / `Bool` authorized native operation in `restrictWorld W (keepOfCone C decodeName)`
 has `Model.Native.VerifiedClosed` in `P.E` (discharged by `Layered.Stateful.Native.native_verify_verifiedClosed`
