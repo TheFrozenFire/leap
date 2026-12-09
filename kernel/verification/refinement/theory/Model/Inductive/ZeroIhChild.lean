@@ -277,6 +277,109 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
       exact ⟨tSyn, idxSyn, rfl, hExRead.1, hExRead.2.1, fun i hi => (hExRead.2.2.1 i hi).1,
         fun i hi => (hExRead.2.2.2 i hi).1⟩
 
+/-! ### Telescope helpers -/
+
+private theorem axMapCtx_entry_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
+    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) {p : Nat} (hap : a ≤ p) (hpb : p < b) :
+    (axMapCtx pre target Δ).entry hap hpb = axMap pre target (Δ.entry hap hpb) := by
+  induction Δ with
+  | nil => omega
+  | @snoc m Δ' A ih =>
+    by_cases h : p = m
+    · subst h; simp [axMapCtx, Ctx.entry]
+    · have hlt : p < m := by omega
+      change Ctx.entry ((axMapCtx pre target Δ').snoc (axMap pre target A)) hap hpb = _
+      simp only [Ctx.entry, h, ↓reduceDIte]
+      exact ih hlt
+
+private theorem teleAt_eq_entry_zc {ζ : Sigs} {ℓ a n : Nat} (Δ : Ctx ζ ℓ a (a + n)) (k : Fin n) :
+    teleAt Δ k = Δ.entry (Nat.le_add_right a k.val) (by omega) :=
+  teleTake_entry Δ k
+
+private theorem axMapCtx_teleTake_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
+    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
+    axMapCtx pre target (teleTake Δ m hm) = teleTake (axMapCtx pre target Δ) m hm := by
+  have hsplit : ∀ (d : Nat) {c : Nat} (hac : a ≤ c) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (c + d)),
+      axMapCtx pre target (Tele.split hac d Ψ).1 = (Tele.split hac d (axMapCtx pre target Ψ)).1 := by
+    intro d; induction d with
+    | zero => intro _ _ _; rfl
+    | succ d ih =>
+      intro _ hac Ψ; cases Ψ with
+      | nil => omega
+      | snoc Ψ' A => exact ih hac Ψ'
+  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a n₁),
+      axMapCtx pre target (Ψ.castEnd hn) = (axMapCtx pre target Ψ).castEnd hn := by
+    intro _ _ hn _; subst hn; rfl
+  unfold teleTake
+  rw [hsplit (n - m) (Nat.le_add_right a m), hcast]
+
+private theorem teleAt_substN_zc {ζ : Sigs} {ℓ a b n : Nat} (σ : Subst ζ ℓ a b)
+    (Δ : Ctx ζ ℓ a (a + n)) (i : Fin n) :
+    teleAt (Ctx.substN σ n Δ) i = (teleAt Δ i).subst (σ.liftN i.val) := by
+  rw [teleAt_eq_entry_zc, teleAt_eq_entry_zc]
+  have hgo : ∀ (k : Nat) (Φ : Ctx ζ ℓ a (a + k)) (j : Fin k),
+      (Ctx.substN σ k Φ).entry (Nat.le_add_right b j.val) (Nat.add_lt_add_left j.isLt b) =
+        (Φ.entry (Nat.le_add_right a j.val) (Nat.add_lt_add_left j.isLt a)).subst (σ.liftN j.val) := by
+    intro k; induction k with
+    | zero => intro _ j; exact j.elim0
+    | succ k ihk =>
+      intro Φ j
+      cases Φ with | snoc Φ₀ A =>
+      cases j using Fin.lastCases with
+      | last =>
+        simp only [Ctx.substN, Ctx.entry, Fin.val_last,
+          show b + k = b.add k from rfl, show a + k = a.add k from rfl, ↓reduceDIte]
+      | cast j' =>
+        simp only [Ctx.substN, Ctx.entry, Fin.val_castSucc,
+          show ¬ (b + j'.val = b.add k) by change ¬ (b + j'.val = b + k); omega,
+          show ¬ (a + j'.val = a.add k) by change ¬ (a + j'.val = a + k); omega, ↓reduceDIte]
+        exact ihk Φ₀ j'
+  exact hgo n Δ i
+
+private theorem teleTake_substN_zc {ζ : Sigs} {ℓ a b n : Nat} (σ : Subst ζ ℓ a b)
+    (Δ : Ctx ζ ℓ a (a + n)) (k : Nat) (hk : k ≤ n) :
+    teleTake (Ctx.substN σ n Δ) k hk = Ctx.substN σ k (teleTake Δ k hk) := by
+  induction k with
+  | zero => simp [teleTake_zero, Ctx.substN]
+  | succ k ih =>
+    rw [teleTake_succ _ ⟨k, hk⟩, teleTake_succ _ ⟨k, hk⟩, Ctx.substN, ih (Nat.le_of_succ_le hk), teleAt_substN_zc]
+
+private theorem axMapCtx_teleAt_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
+    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (i : Fin n) :
+    teleAt (axMapCtx pre target Δ) i = axMap pre target (teleAt Δ i) := by
+  rw [teleAt_eq_entry_zc, teleAt_eq_entry_zc, axMapCtx_entry_zc]
+
+private theorem ctx_map_teleTake_zc {ζ₁ ζ₂ : Sigs} {ℓ a n : Nat} (pre : ζ₁ ⟶ ζ₂)
+    (Φ : Ctx ζ₁ ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
+    Ctx.map pre (teleTake Φ m hm) = teleTake (Ctx.map pre Φ) m hm := by
+  have hsplit : ∀ (d : Nat) {c : Nat} (hac : a ≤ c) (Ψ : Ctx ζ₁ ℓ a (c + d)),
+      Ctx.map pre (Tele.split hac d Ψ).1 = (Tele.split hac d (Ctx.map pre Ψ)).1 := by
+    intro d; induction d with
+    | zero => intro _ _ _; rfl
+    | succ d ihd =>
+      intro _ hac Ψ; cases Ψ with
+      | nil => omega
+      | snoc Ψ' A => exact ihd hac Ψ'
+  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Ψ : Ctx ζ₁ ℓ a n₁),
+      Ctx.map pre (Ψ.castEnd hn) = (Ctx.map pre Ψ).castEnd hn := by
+    intro _ _ hn _; subst hn; rfl
+  unfold teleTake; rw [hsplit, hcast]
+
+private theorem teleAt_map_zc {ζ₁ ζ₂ : Sigs} {ℓ a n : Nat} (pre : ζ₁ ⟶ ζ₂)
+    (Φ : Ctx ζ₁ ℓ a (a + n)) (g : Fin n) :
+    (teleAt Φ g).map pre = teleAt (Φ.map pre) g := by
+  have h1 := teleTake_succ Φ g
+  have h2 := teleTake_succ (Φ.map pre) g
+  have h3 := congrArg (Ctx.map pre) h1
+  rw [ctx_map_teleTake_zc] at h3
+  change teleTake (Φ.map pre) (g.val + 1) _ =
+    ((teleTake Φ g.val g.isLt.le).map pre).snoc ((teleAt Φ g).map pre) at h3
+  rw [ctx_map_teleTake_zc, h2] at h3
+  exact congrArg (fun (Ψ : Ctx ζ₂ ℓ a (a + g.val + 1)) => match Ψ with | .snoc _ A => A) h3.symm
+
 /-! ### 3. The two renamings of an ordinary prefix agree -/
 
 /-- On the collapsed ordinary prefix before the written position of an ordinary container field
@@ -325,7 +428,7 @@ theorem toPubPrefix_auxToPos_zc {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {r
       simp only [List.getElem?_map, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiN,
         Option.map_some, Option.some.injEq] at h1
       exact h1
-    simp only [ρ_g, auxToPosRen, Perm.invRen, ordToDefAuxRen, Fin.val_cast, Fin.coe_castLE]
+    simp only [ρ_g, auxToPosRen, Perm.invRen, ordToDefAuxRen, Fin.val_cast, Fin.val_castLE]
     have hge : ¬ (bev.fe.np + ((ev.ordBefore g.val)[v.val - bev.fe.np]'hi).val < bev.fe.np) := by omega
     simp only [hge, ↓reduceDIte, hv, Nat.add_sub_cancel_left]
     congr 1
