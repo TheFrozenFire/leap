@@ -108,7 +108,7 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
   let code : CodeTable sessionABI := fun e =>
     match e with
     | .abi c args => sessionEntryCode c args
-    | .site k a => witnessSiteCode k a
+    | .site k a => siteEntryCode k a
     | .work cap => workerEntryCode cap
   let lane₀ : ResourceId 0 .lane := ⟨0⟩
   let lane₁ : ResourceId 0 .lane := ⟨1⟩
@@ -131,7 +131,9 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     simp at this
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _, initAct := rfl, initPub := rfl, initDraws := rfl, codeAbi := fun _ _ => rfl,
+      replay := .nil _ _,
+      start := ⟨rfl, rfl, (HeapAtStart.empty.startLane lane₀).startLane lane₁, rfl, rfl, rfl, rfl⟩,
+      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,

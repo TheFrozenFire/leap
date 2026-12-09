@@ -31,6 +31,8 @@ public import LeapRefinement.Host.ArenaCapacity
 public import LeapRefinement.Host.AttemptFinish
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram
+public import LeapRefinement.Host.ProcessStart
+public import LeapRefinement.Host.RunSlice
 public import LeapRefinement.EndStatement.ModuleCalls
 public import LeapRefinement.EndStatement.ModulePinned
 public import LeapRefinement.EndStatement.ModulePlans

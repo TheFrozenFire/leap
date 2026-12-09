@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.SessionProgram
+public import LeapRefinement.Host.ProcessStart
 
 /-!
 # Concurrent host layer over `Leap.Host.Occurrence` (milestone 5.0b, `host-interface.md`)
@@ -190,10 +191,8 @@ structure ConcurrentRuntime where
   now : Resources code p
   log : List (Label sessionABI p)
   replay : BoundaryReplay (sessionPublicOps p) atom [] base log now
-  initAct : base.activations = Activations.empty code
-  initPub : base.public = HostState.empty
-  initDraws : base.cells.draws = DrawState.initial p
-  codeAbi : ∀ c args, code (.abi c args) = sessionEntryCode c args
+  start : ProcessStart base HostState.empty
+  pinned : CodePinned code sessionEntryCode
   disjoint : DisjointLivePublic log
   bracketed : PublicWellBracketed log
 
@@ -640,7 +639,7 @@ private theorem boundaryReplay_open_input_lt {σ : ConcurrentRuntime}
   | nil =>
     cases hrep
     refine ⟨?_, by simp [OpenPublic]⟩
-    rw [σ.initPub]
+    rw [σ.start.public]
     intro id _; rfl
   | append_singleton xs l ih =>
     obtain ⟨mid, hxs, hl⟩ := hrep.split
@@ -896,8 +895,8 @@ theorem ExecToConcurrent.to_bodyEq {b : BuildIdentity} {pref : RustPrefix} {σ :
   obtain ⟨hframe, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hstep k hk
   exact ⟨sessionArmWitness (pref[k]'hk).call args (pref[k]'hk).ret out,
     cursorFor owner inner, hframe, hret,
-    sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.codeAbi _ _) (hlog ▸ σ.replay)
-      σ.initAct⟩
+    sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.pinned.abi _ _) (hlog ▸ σ.replay)
+      σ.start.act⟩
 
 /-! ### Serial execution embedding (`host-interface.md:274,330`) and `NonVacuous` replay helpers -/
 
@@ -926,13 +925,14 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
   let code : CodeTable sessionABI := fun e =>
     match e with
     | .abi c args => sessionEntryCode c args
-    | .site _ _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
-    | .work _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+    | .site k a => siteEntryCode k a
+    | .work cap => workerEntryCode cap
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }
   let r : Resources code 0 :=
-    { «public» := HostState.empty, cells := ⟨Heap.empty, DrawState.initial 0⟩,
+    { «public» := HostState.empty, cells := ⟨Heap.empty, DrawState.initial 0, WorkState.empty, OnceLockState.empty,
+        StdMutexState.empty⟩,
       stack := fun _ => [], nextTicket := 0 }
   have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
     intro α pre l h
@@ -940,7 +940,8 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     simp at this
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _, initAct := rfl, initPub := rfl, initDraws := rfl, codeAbi := fun _ _ => rfl,
+      replay := .nil _ _, start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl⟩,
+      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
