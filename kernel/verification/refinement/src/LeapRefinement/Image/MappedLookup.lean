@@ -19,8 +19,8 @@ namespace Leap.Image
 
 open Aeneas Aeneas.Std Result Leap.EndStatement
 
-/-- The stamped declaration decoder. -/
-noncomputable abbrev DeclInst := Kernel.snapshot.decode.DeclEntries.Insts.Leap_kernelStorageDecoderPairU32ArcDecl
+/-- The declaration page record. -/
+noncomputable abbrev DeclInst := Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
 
 theorem observe_nonreturn {α : Type} {r : Result (Option α)} (h : ∀ x, r ≠ Result.ok x) :
     observe r = .nonreturn := by
