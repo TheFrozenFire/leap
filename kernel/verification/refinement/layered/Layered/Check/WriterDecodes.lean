@@ -912,6 +912,7 @@ under `BootstrapViewsOK`, a returning call encodes a byte buffer that `decodeReg
 `R` satisfying `BootstrapRegistryOf`, and for any `ImageProjection` `V` matching `input`'s levels
 and ascending declaration table, `RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
 def EncodeBootstrapRegistrySpec : Prop :=
+  SortUnstableByKeyLaw →
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
     BootstrapViewsOK input sections →
@@ -925,6 +926,7 @@ def EncodeBootstrapRegistrySpec : Prop :=
         ∀ V : ImageProjection,
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
 
 /-! ### 5. Single-base-image coherence & extending-branch invariants -/
@@ -1136,6 +1138,7 @@ def ExtendingBaseOK (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) 
 /-- Directory checks for `encodeReply` on ANY `bootstrap` slice and EITHER the fresh or extending
 branch (when the explicit `wide_masks < 2 ^ 31 - 1` bound holds). -/
 def EncodeDirChecksAny : Prop :=
+  SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) {fp : U64},
@@ -1171,6 +1174,8 @@ def FreshWriterDecodes : Prop :=
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
@@ -1204,6 +1209,8 @@ def ExtendingWriterDecodes : Prop :=
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
           WriterRowsWith input (some R) V.rows →
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+          d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
+          (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →

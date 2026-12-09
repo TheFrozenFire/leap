@@ -83,6 +83,8 @@ def EncodeBootstrapLayoutSpec : Prop :=
       ids.length = sections.val.length ∧ modules.length = sections.val.length ∧
       (∀ t, t ∈ triples ↔ OwnerTriple input sections t) ∧ triples.Nodup ∧
       triples.Pairwise (fun a b => a.1 ≤ b.1) ∧
+      ids.length < 2 ^ 32 ∧ triples.length < 2 ^ 32 ∧
+      (∀ t ∈ triples, t.2.1 < 2 ^ 32 ∧ t.2.2 < 2 ^ 32) ∧
       ∀ (ord : Nat) (hord : ord < sections.val.length),
         let p := sections.val[ord]'hord
         ∃ (inst : parse.artifact.Installed) (nmStr : String) (tblBytes : Slice U8),
@@ -91,7 +93,8 @@ def EncodeBootstrapLayoutSpec : Prop :=
           storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
           ids[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩ ∧
           modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
-            (u8ListToUInt8 tblBytes.val))
+            (u8ListToUInt8 tblBytes.val)) ∧
+          nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32
 
 /-! ### 3. The decoder reads the layout back -/
 
@@ -111,7 +114,8 @@ theorem decodeRegistry_bootLayout (toolchain : List UInt8) (ids : List BootIdent
         (∀ x ∈ directs[k]'hd, x < 2 ^ 32) ∧
         decodeArtifactTables nameBound (tables[k]'ht) =
           some ((mods[k]'hk).names, (mods[k]'hk).levels, (mods[k]'hk).terms, (mods[k]'hk).rows))
-    (hsmall : ids.length < 2 ^ 32 ∧ declCount < 2 ^ 32 ∧ (∀ n ∈ names, n.length < 2 ^ 32)) :
+    (hsmall : ids.length < 2 ^ 32 ∧ declCount < 2 ^ 32 ∧ (∀ n ∈ names, n.length < 2 ^ 32) ∧
+      (∀ d ∈ directs, d.length < 2 ^ 32)) :
     decodeRegistry
         (bootLayout toolchain ids owners
           ((List.range ids.length).filterMap fun k => do
@@ -126,8 +130,8 @@ theorem decodeRegistry_bootLayout (toolchain : List UInt8) (ids : List BootIdent
 /-- `EncodeBootstrapRegistrySpec` from the layout spec and the decoder round trip; the owner order
 is the declaration order of `V` (`WriterRowsWith`, ascending `V.decls`), which gives
 `RegistryOwnership`, and the levels of the decoded tables are `V`'s closed levels. -/
-theorem encode_bootstrap_registry_of_parts (hlayout : EncodeBootstrapLayoutSpec)
-    (hsort : SortUnstableByKeyLaw) : EncodeBootstrapRegistrySpec := by
+theorem encode_bootstrap_registry_of_parts (hlayout : EncodeBootstrapLayoutSpec) :
+    EncodeBootstrapRegistrySpec := by
   sorry
 
 end Layered.Check

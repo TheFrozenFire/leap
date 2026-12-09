@@ -1634,7 +1634,7 @@ theorem encode_dir_checks_extending {input : parse.Input} {baseImg : alloc.sync.
     {bootstrap : Slice U8} {source : U64 × U64} {w0 w : W} {val : flat.writer.Writer W} {fp : U64}
     (hs : SinkFollows wi si abs) (hfp : _root_.flat.fingerprint = Result.ok fp) (hst : WriterStoreOK input)
     (hbW : arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1)
-    (hbase : ExtendingBaseOK input baseImg)
+    (hbase : ExtendingBaseOK input baseImg) (hsort : SortUnstableByLaw)
     (hr0 : flat.writer.Writer.new wi si w0 = Result.ok (.Ok val))
     (h : encodeBody wi si input bootstrap source val (some baseImg) = Result.ok (.Ok w)) :
     ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
