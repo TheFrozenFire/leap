@@ -166,21 +166,19 @@ impl Meta {
                 return Some(r);
             }
         }
-        let r = if let Some(&v) = self.syntactic.const_value.get(&(n, us)) {
-            self.st.beta(v, args)
-        } else {
-            let ci = self.find(n)?;
+        let ci = self.find(n)?;
+        let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
+            // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
             let v = self.env.value(&self.st, ci)?;
-            if ci.lparams.is_empty() {
-                self.st.beta(v, args)
-            } else {
-                let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
-                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
-                if ps.len() != usv.len() {
-                    return None;
-                }
-                self.st.beta_lparams(v, args, &ps, &usv)
+            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+            if ps.len() != usv.len() {
+                return None;
             }
+            self.st.beta_lparams(v, args, &ps, &usv)
+        } else {
+            let v = self.instantiate_value(n, us)?;
+            self.st.beta(v, args)
         };
         self.syntactic.delta.insert((n, app), r);
         Some(r)
