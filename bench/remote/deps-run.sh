@@ -13,8 +13,8 @@ mkdir -p "$d"
 set=$(IFS=+; echo "$*")
 exec 9>"$d/$set.lock"
 flock -n 9
-mkdir -p "$R/deps-pending"
-pending=$R/deps-pending/$set
+mkdir -p "$SR/deps-pending"
+pending=$SR/deps-pending/$set
 tree=$HOME/code/leap-deps-$set
 
 git -C "$repo" fetch -q origin
@@ -38,7 +38,7 @@ if "$resume"; then
 else
   sha=$(git -C "$repo" rev-parse --verify "origin/main^{commit}")
   parts=("$@")
-  leap=$HOME/code/leap-scratch/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$sha")
+  leap=$SHARED/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$sha")
   if printf '%s\n' "$@" | grep -qx leap && [ "$(cat "$leap/core-key" 2> /dev/null)" = "$(python3 -B "$repo/bench/remote/leapmeta-key.py" core "$sha")" ]; then
     mapfile -t parts < <(printf '%s\n' "$@" | grep -vx -e core -e lean -e leap)
   fi
@@ -61,7 +61,7 @@ until shared_format_check "$sha"; do
   fi
   say "dependency validation is waiting for the shared export to publish"
   shared_unpin
-  flock "$R/shared-write.lock" true
+  flock "$SR/shared-write.lock" true
   shared_pin
 done
 export REMOTE_SHARED_GENERATION=$SHARED_PINNED

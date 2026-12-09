@@ -3,7 +3,8 @@
 # metadata, and CompPoly's snapshot (which the fixture suite's tests that need one read), regenerated from the same
 # pinned oleans with this checkout: `stage` into OUT/PROJECT inside a remote-run job
 # (land runs it for comppoly, compstark, aeneas and mathlib before it takes the write lock), `exchange` puts a stage's
-# made with revision REV (a SHA) into the shared data's working copy, under the write lock.
+# made with revision REV (a SHA) into the working copy of REV's shared-data series (lib.sh's shared_series), under the
+# write lock. A stage job reads the VM's copy, /home/agent/code/leap-scratch, whichever series it holds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -48,6 +49,9 @@ fi
 # repository, the shared checkout land runs from, so REV is a SHA.
 [[ ${1:-} == exchange ]] && [[ $# == 3 ]] || { echo "usage: export-snapshots.sh stage OUT PROJECT... | exchange STAGE REV" >&2; exit 2; }
 stage=$2 rev=$3
+source "$here/lib.sh"
+shared_series "$PWD" "$rev"
+s=$SHARED
 schema=$(python3 "$here/snap-schema.py" rev "$rev")
 format=$(python3 "$here/export-format.py" rev "$rev")
 pairs=()

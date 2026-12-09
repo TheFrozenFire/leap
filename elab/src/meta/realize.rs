@@ -479,7 +479,6 @@ impl Meta {
         if self.realization_memos.len() < 2 {
             self.realization_memos.push(super::RealizationMemos {
                 imv_memo: inner.imv_memo,
-                imv_done: inner.imv_done,
                 assign_epoch: inner.assign_epoch,
                 undo_epoch: inner.undo_epoch,
                 whnf_memo: inner.whnf_memo,

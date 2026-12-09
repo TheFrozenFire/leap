@@ -92,6 +92,29 @@ tmps=()
 # The VM this process holds a lease of, once lease_up has returned: the exit trap releases it. (Not id, which lib.sh's
 # functions declare locally: a trap that fires inside one, such as lease's loop over the VMs, would see that one.)
 held=
+# copy_back LIST: the files of the NUL-separated path list LIST from the VM to the host (see the copy-back below).
+copy_back() {
+  local s=/home/agent/code/leap-scratch dirs
+  dirs=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | paste -sd'|')
+  python3 - "$1" "$s" "$dirs" "$outs.own" "$outs.series" <<'PY2'
+import sys
+outs, s, dirs, own, series = sys.argv[1:]
+dirs = set(dirs.split('|'))
+paths = [p for p in open(outs, 'rb').read().decode('utf-8', 'surrogateescape').split('\0') if p]
+o, r = [], []
+for p in paths:
+    rel = p[len(s) + 1:] if p.startswith(s + '/') else None
+    if rel is not None and rel.split('/')[0] in dirs:
+        r.append(rel)
+    else:
+        o.append(p.lstrip('/'))
+open(own, 'wb').write(''.join(x + '\0' for x in o).encode('utf-8', 'surrogateescape'))
+open(series, 'wb').write(''.join(x + '\0' for x in r).encode('utf-8', 'surrogateescape'))
+PY2
+  tmps+=("$outs.own" "$outs.series")
+  { [ ! -s "$outs.own" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from="$outs.own" "$id:/" /; } &&
+    { [ ! -s "$outs.series" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from="$outs.series" "$id:$s/" "$SHARED/"; }
+}
 # untracked LIST: drop from the NUL-separated path list LIST the files git tracks in the host checkout each lies in
 # (the job's own, or another checkout whose job synced it to the same VM).
 untracked() {
@@ -293,7 +316,9 @@ if [ "$role" = kernel ]; then
   done
 fi
 if [ "$role" != kernel ] && [ "$role" != commit ]; then
-  # The shared data: the generation this job pins (a regeneration's own jobs: the working copy).
+  # The shared data: of the series the job's commit reads (its Lean version), the generation this job pins (a
+  # regeneration's own jobs: the series' working copy).
+  shared_series "$repo_top" "$sha"
   if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then SHARED_PINNED=live; else shared_pin; fi
   # A shared VM's slots adopt and sync one at a time (two rsyncs of one file collide on its temporary copy), so that no
   # slot changes the VM's copy between another's sync and its mark as a reader.
@@ -517,8 +542,10 @@ for delay in 0 10 30 60 120; do
   sleep $delay
   # Checkouts' tracked files are the host's (a job never rewrites them): a newer copy on the VM is a job's sync of that
   # checkout, which may predate a merge or an edit here since.
+  # Outputs in the shared data's directories (shared.filter's top-level ones) go to the job's series' working copy
+  # (SHARED), which the VM holds at /home/agent/code/leap-scratch; the others to the same paths.
   if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" &&
-    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    { [ ! -s "$outs" ] || copy_back "$outs"; }; then
     # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
     # caches, not results (on a shared VM, where they may be another slot's job's, the disk trim removes them later).

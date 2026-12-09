@@ -19,6 +19,7 @@ out=$(cd "$2" && pwd)
 board=$REMOTE_DIR/../deps-board.py
 exec 8>"$out/.lock"
 flock -n 8
+shared_series "$tree" HEAD
 shared_pin
 trap shared_unpin EXIT
 export REMOTE_SHARED_GENERATION=$SHARED_PINNED
@@ -75,12 +76,12 @@ python3 -B "$board" "$out"
   -E PATH="$PATH" -E HOME="$HOME" python3 -I -B "$REMOTE_DIR/mathlib-check-lane.py" deps "$out" || true
 # Only sets of the format main's head writes, checked under the write lock: a run whose revision a format landing has
 # overtaken publishes none (its sets would replace that landing's).
-! deps_stale || "$REMOTE_DIR/shared-write" bash -c 'cd "$HOME/code/leap" && git fetch -q origin
+! deps_stale || (cd "$tree" && "$REMOTE_DIR/shared-write" bash -c 'cd "$HOME/code/leap" && git fetch -q origin
   if [ "$(python3 -B "$1/artifact-format.py" key "$2")" != "$(python3 -B "$1/artifact-format.py" key origin/main)" ]; then
     echo "deps-lane.sh: main writes another artifact format than ${2:0:12}; not publishing the run sets" >&2
     exit 0
   fi
-  exec "$1/deps-publish.sh" "$3"' _ "$REMOTE_DIR" "$(git -C "$tree" rev-parse HEAD)" "$out"
+  exec "$1/deps-publish.sh" "$3"' _ "$REMOTE_DIR" "$(git -C "$tree" rev-parse HEAD)" "$out")
 # A project's set deps-publish.sh refused fails the run, its sets otherwise published.
 [ ! -s "$out/refused.txt" ] || { echo "deps-lane.sh: sets not published, their projects' builds would have no usable artifact for:" >&2; cat "$out/refused.txt" >&2; exit 1; }
 if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then

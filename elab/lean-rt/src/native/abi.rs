@@ -3,7 +3,7 @@
 //! descriptors hold what [`Desc`] says, its code keeps the calling convention, and its names are [`encode_name`]'s.
 #![allow(unsafe_code)]
 
-use super::{Module, State};
+use super::Module;
 use crate::interp::{Host, Kind, Rt, Trap};
 use crate::name::Comp;
 use crate::obj::*;
@@ -40,12 +40,14 @@ pub const EXTERNAL_FIELDS: u8 = 2;
 pub const EXTERNAL_FIELD_COUNT: usize = 4;
 
 /// What native code is passed: the field offsets are part of the calling convention (`lean-native` emits them).
+/// Fields mutated while native code runs (`trapped`, `rt`, `cell_context`) use `Cell` (`#[repr(transparent)]`,
+/// identical layout) so callbacks re-entering `Rt<H>` never invalidate the `NativeCtx` pointer under Stacked Borrows.
 #[repr(C)]
 pub struct NativeCtx {
     /// Nonzero after a trap, until the interpreter's entry takes it.
-    pub trapped: u64,
+    pub trapped: std::cell::Cell<u64>,
     /// The `Rt<H>` running.
-    pub rt: *mut (),
+    pub rt: std::cell::Cell<*mut ()>,
     /// By module index, the module's table.
     pub tables: *mut *mut u64,
     /// `call(ctx, fid, args, n)`: [`crate::interp::Rt::call`].
@@ -95,7 +97,7 @@ pub struct NativeCtx {
     pub pop_check: unsafe extern "C" fn(u64, u64),
     /// The host's current cell context (`Host::cell_context`), set for each entry into native code: a cell of that
     /// context takes a value as it is (`ST.Prim.Ref.put`'s inline form), any other converts it.
-    pub cell_context: *const usize,
+    pub cell_context: std::cell::Cell<*const usize>,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -521,7 +523,7 @@ impl SlotName {
 /// `ctx` is the context native code was entered with ([`Rt::call_native`]), whose `rt` is the innermost live runtime.
 unsafe fn rt<'a, H: Host>(ctx: *mut NativeCtx) -> &'a mut Rt<H> {
     // SAFETY: the caller's.
-    unsafe { &mut *((*ctx).rt as *mut Rt<H>) }
+    unsafe { &mut *((*ctx).rt.get() as *mut Rt<H>) }
 }
 
 /// Raise trap `t` for native code: 0, with `ctx.trapped` set.
@@ -530,7 +532,7 @@ unsafe fn rt<'a, H: Host>(ctx: *mut NativeCtx) -> &'a mut Rt<H> {
 fn raise<H: Host>(rt: &mut Rt<H>, t: Trap) -> u64 {
     let st = rt.native.as_mut().expect("native state");
     if st.trap.is_none() { st.trap = Some(t); }
-    st.ctx.trapped = 1;
+    st.ctx.trapped.set(1);
     0
 }
 
@@ -539,7 +541,7 @@ fn raise<H: Host>(rt: &mut Rt<H>, t: Trap) -> u64 {
 fn ok<H: Host>(rt: &mut Rt<H>, r: Result<u64, Trap>) -> u64 {
     match r {
         Ok(v) => {
-            assert_eq!(rt.native.as_ref().expect("native state").ctx.trapped, 0, "a runtime call's value with a trap raised");
+            assert_eq!(rt.native.as_ref().expect("native state").ctx.trapped.get(), 0, "a runtime call's value with a trap raised");
             v
         }
         Err(t) => raise(rt, t),
@@ -715,19 +717,20 @@ impl<H: Host> Rt<H> {
     #[inline]
     pub(crate) fn call_native(&mut self, n: NativeFn, args: &[u64]) -> Result<u64, Trap> {
         let context = H::cell_context(self) as *const usize;
+        // Derive `ctx` before `me` so borrowing `self.native` does not invalidate `me` under Stacked Borrows;
+        // `State.ctx` is an `Rc<NativeCtx>` with `Cell` fields, so callbacks re-entering `&mut Rt<H>` do not retag it.
+        let ctx = std::rc::Rc::as_ptr(&self.native.as_ref().expect("native state").ctx) as *mut NativeCtx;
         let me = self as *mut Rt<H> as *mut ();
-        let st: &mut State = self.native.as_mut().expect("native state");
-        let ctx = &mut *st.ctx as *mut NativeCtx;
         // SAFETY: native code of a loaded library, through the adapter of its arity, on the argument words of its
-        // declaration; the context is the native state's, which outlives the call.
+        // declaration; `ctx` points to `State.ctx`, which outlives the call.
         unsafe {
-            let outer = std::mem::replace(&mut (*ctx).rt, me);
-            let outer_context = std::mem::replace(&mut (*ctx).cell_context, context);
+            let outer = (*ctx).rt.replace(me);
+            let outer_context = (*ctx).cell_context.replace(context);
             let r = (n.adapter)(ctx, n.direct, args.as_ptr());
-            (*ctx).rt = outer;
-            (*ctx).cell_context = outer_context;
-            if (*ctx).trapped != 0 {
-                (*ctx).trapped = 0;
+            (*ctx).rt.set(outer);
+            (*ctx).cell_context.set(outer_context);
+            if (*ctx).trapped.get() != 0 {
+                (*ctx).trapped.set(0);
                 let st = self.native.as_mut().expect("native state");
                 return Err(st.trap.take().unwrap_or_else(|| Trap("trap in native code".into())));
             }

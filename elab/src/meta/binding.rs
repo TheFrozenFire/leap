@@ -3,6 +3,7 @@ use super::{Meta, R};
 use crate::expr::{BI, E, Expr};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 /// A variable `mk_binding_vars` binds: a free variable or a metavariable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,7 +36,7 @@ impl Meta {
         if xs.is_empty() {
             return Ok(e);
         }
-        let fvars: Vec<u32> = xs.iter().filter_map(|x| match *x { Bound::FVar(i) => Some(i), Bound::MVar(_) => None }).collect();
+        let fvars: SmallVec<[u32; 8]> = xs.iter().filter_map(|x| match *x { Bound::FVar(i) => Some(i), Bound::MVar(_) => None }).collect();
         let abstracted: Vec<u32> = xs.iter().filter_map(|x| match *x { Bound::MVar(m) => Some(m), Bound::FVar(_) => None }).collect();
         let outer = std::mem::replace(&mut self.mvars_to_abstract, abstracted);
         let r = self.mk_binding_go(xs, &fvars, e, o, fresh);
@@ -50,58 +51,56 @@ impl Meta {
         let names = self.local_names(self.lctx, fvars);
         let mut k = fvars.len();
         let mut cache = self.take_map();
-        let r = self.abstract_range(xs, fvars, first_mvar, xs.len(), e, &mut cache);
-        let mut r = match r {
-            Ok(r) => r,
-            Err(x) => {
-                self.give_map(cache);
-                return Err(x);
-            }
-        };
-        self.give_map(cache);
-        for i in (0..xs.len()).rev() {
-            let mut cache = FxHashMap::default();
-            match xs[i] {
-                Bound::FVar(x) => {
-                    let d = self.fvars[x as usize].clone();
-                    k -= 1;
-                    let name = names[k];
-                    match d.val {
-                        Some(v) if !(o.generalize_nondep && d.nondep) => {
-                            if o.used_let_only && !self.st.has_loose_bvar(r, 0) {
-                                r = self.st.lower_loose(r, 1, 1);
-                                continue;
+        let res = (|| {
+            let mut r = self.abstract_range(xs, fvars, first_mvar, xs.len(), e, &mut cache)?;
+            for i in (0..xs.len()).rev() {
+                if !cache.is_empty() {
+                    cache.clear();
+                }
+                match xs[i] {
+                    Bound::FVar(x) => {
+                        let d = self.fvars[x as usize].clone();
+                        k -= 1;
+                        let name = names[k];
+                        match d.val {
+                            Some(v) if !(o.generalize_nondep && d.nondep) => {
+                                if o.used_let_only && !self.st.has_loose_bvar(r, 0) {
+                                    r = self.st.lower_loose(r, 1, 1);
+                                    continue;
+                                }
+                                let t = self.abstract_range(xs, fvars, first_mvar, i, d.ty, &mut cache)?;
+                                let v = self.abstract_range(xs, fvars, first_mvar, i, v, &mut cache)?;
+                                r = self.st.mk(E::Let(name, t, v, r, d.nondep));
                             }
-                            let t = self.abstract_range(xs, fvars, first_mvar, i, d.ty, &mut cache)?;
-                            let v = self.abstract_range(xs, fvars, first_mvar, i, v, &mut cache)?;
-                            r = self.st.mk(E::Let(name, t, v, r, d.nondep));
-                        }
-                        _ => {
-                            if o.used_only && !self.st.has_loose_bvar(r, 0) {
-                                r = self.st.lower_loose(r, 1, 1);
-                                continue;
+                            _ => {
+                                if o.used_only && !self.st.has_loose_bvar(r, 0) {
+                                    r = self.st.lower_loose(r, 1, 1);
+                                    continue;
+                                }
+                                let t = self.st.head_beta(d.ty);
+                                let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;
+                                let bi = if d.val.is_some() { BI::Default } else { self.local_bi(self.lctx, x) };
+                                r = self.mk_binder(o, name, bi, t, r);
                             }
-                            let t = self.st.head_beta(d.ty);
-                            let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;
-                            let bi = if d.val.is_some() { BI::Default } else { self.local_bi(self.lctx, x) };
-                            r = self.mk_binder(o, name, bi, t, r);
                         }
                     }
-                }
-                Bound::MVar(m) => {
-                    let d = self.mvars[m as usize].clone();
-                    let t = self.st.head_beta(d.ty);
-                    let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;
-                    let name = if d.user_name == Name::ANON {
-                        fresh.next().expect("a fresh binder name for each anonymous metavariable bound")
-                    } else {
-                        d.user_name
-                    };
-                    r = self.mk_binder(o, name, o.mvar_bi, t, r);
+                    Bound::MVar(m) => {
+                        let d = self.mvars[m as usize].clone();
+                        let t = self.st.head_beta(d.ty);
+                        let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;
+                        let name = if d.user_name == Name::ANON {
+                            fresh.next().expect("a fresh binder name for each anonymous metavariable bound")
+                        } else {
+                            d.user_name
+                        };
+                        r = self.mk_binder(o, name, o.mvar_bi, t, r);
+                    }
                 }
             }
-        }
-        Ok(r)
+            Ok(r)
+        })();
+        self.give_map(cache);
+        res
     }
 
     /// Lean's `mkLambda'` (with `etaReduce`) or `mkForall`.
