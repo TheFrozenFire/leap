@@ -26,17 +26,17 @@ open Model (Name ULevel Term Decl Entry Row Pred K Inv RowsOf BlockDecl BlockRow
 
 /-- Proof idea: unfold `propextType`, `cTerm`, `app2`, `app3`, `propTerm`, `Model.expectedType`; `rfl`. -/
 theorem propextType_eq_expected : propextType = Model.expectedType `propext List.nil := by
-  sorry
+  rfl
 
 /-- Proof idea: unfold `choiceType`, `cTerm`, `Model.expectedType`; `rfl`. -/
 theorem choiceType_eq_expected (u : Name) :
     choiceType u = Model.expectedType `Classical.choice ([u]) := by
-  sorry
+  rfl
 
 /-- Proof idea: unfold `quotSoundType`, `cTerm`, `app2`, `app3`, `propTerm`, `Model.expectedType`; `rfl`. -/
 theorem quotSoundType_eq_expected (u : Name) :
     quotSoundType u = Model.expectedType `Quot.sound ([u]) := by
-  sorry
+  rfl
 
 /-! ### Bridging `Statement.StandardAxioms` to `Model.StandardAxioms` -/
 
@@ -82,14 +82,33 @@ theorem standardQuots_row_refs {es : List Entry} (h : Inv ⟨es, List.nil, false
 Proof idea: induction on `es` using `RowsOf` freshness (`FreshName` / `BlockRows.fresh`). -/
 theorem allRows_names_nodup {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) :
     ((allRows es).map (·.name)).Nodup := by
-  sorry
+  exact Model.Inv.allRows_names_nodup h
+
+/-- Two positions of an invariant history whose rows share a name are the same position. -/
+theorem entry_eq_of_shared_name {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
+    {p q : Nat} (hp : p < es.length) (hq : q < es.length) {n : Name}
+    (hpn : n ∈ (es[p]).rows.map (·.name)) (hqn : n ∈ (es[q]).rows.map (·.name)) : p = q := by
+  have hnd := allRows_names_nodup h
+  rw [allRows, List.map_flatMap] at hnd
+  by_contra hne
+  rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
+  · exact (List.nodup_flatMap.mp hnd).2.rel_get_of_lt (a := ⟨p, hp⟩) (b := ⟨q, hq⟩) hlt hpn hqn
+  · exact (List.nodup_flatMap.mp hnd).2.rel_get_of_lt (a := ⟨q, hq⟩) (b := ⟨p, hp⟩) hlt hqn hpn
 
 /-- Declarations across an invariant history `es` are pairwise distinct (`(es.map (·.decl)).Nodup`).
 Proof idea: two entries with the same `decl` share a primary name (`primaryNames_nonempty_of_rowsOf`
 + `primaryNames_subset_rowsOf`), contradicting `allRows_names_nodup`. -/
 theorem entries_decl_nodup_of_inv {es : List Entry} (h : Inv ⟨es, List.nil, false⟩) :
     (es.map (·.decl)).Nodup := by
-  sorry
+  rw [List.nodup_iff_injective_get]
+  intro a b hab
+  simp only [List.get_eq_getElem, List.getElem_map] at hab
+  have hra := h.rows a.val _ (List.getElem?_eq_getElem (by simpa using a.isLt))
+  have hrb := h.rows b.val _ (List.getElem?_eq_getElem (by simpa using b.isLt))
+  obtain ⟨n, hn⟩ := List.exists_mem_of_ne_nil _ (primaryNames_nonempty_of_rowsOf hra)
+  have hna := primaryNames_subset_rowsOf hra n hn
+  have hnb := primaryNames_subset_rowsOf hrb n (by rw [← hab]; exact hn)
+  exact Fin.ext (entry_eq_of_shared_name h (by simpa using a.isLt) (by simpa using b.isLt) hna hnb)
 
 /-- Every `Sublist` of `es.map (·.decl)` lifts to a strictly monotone index embedding into `es`
 selecting an entry sublist `es'` with `es'.map (·.decl) = ds'`.
@@ -110,7 +129,17 @@ theorem embed_mem_of_decl_mem {es es' : List Entry} {idx : Fin es'.length → Fi
     (hnd : (es.map (·.decl)).Nodup) (heq : ∀ r : Fin es'.length, es'[r] = es[idx r])
     {j : Fin es.length} (hmem : (es[j]).decl ∈ es'.map (·.decl)) :
     ∃ r : Fin es'.length, idx r = j := by
-  sorry
+  obtain ⟨e, he, hed⟩ := List.mem_map.mp hmem
+  obtain ⟨r, hr, rfl⟩ := List.getElem_of_mem he
+  refine ⟨⟨r, hr⟩, ?_⟩
+  have h1 : (es[(idx ⟨r, hr⟩).val]).decl = (es[j.val]).decl := by
+    have h0 : es'[r] = es[(idx ⟨r, hr⟩).val] := heq ⟨r, hr⟩
+    rw [← h0]; exact hed
+  have hlen1 : (idx ⟨r, hr⟩).val < (es.map (·.decl)).length := by simp
+  have hlen2 : j.val < (es.map (·.decl)).length := by simp
+  have := (List.Nodup.getElem_inj_iff hnd (i := (idx ⟨r, hr⟩).val) (j := j.val)
+    (hi := hlen1) (hj := hlen2)).mp (by simpa using h1)
+  exact Fin.ext this
 
 /-- If an entry installed by `RowsOf` contains a safe row (`unsafeFlag = false ∧ partialFlag = false`),
 then its declaration is safe (`Decl.safe d = true`).
@@ -120,7 +149,34 @@ theorem entry_safe_of_safe_row {before : List Entry} {d : Decl} {rs : List Row}
     (hrows : RowsOf before d rs) {r : Row} (hr : r ∈ rs)
     (hsafe : r.unsafeFlag = false ∧ r.partialFlag = false) :
     Decl.safe d = true := by
-  sorry
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · rfl
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp at hsafe
+  | definition sig v hs sf =>
+    cases sf
+    · rfl
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp at hsafe
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp at hsafe
+  | «theorem» sig v => rfl
+  | «opaque» sig v u =>
+    cases u
+    · rfl
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp at hsafe
+  | quotient sig qk => rfl
+  | «inductive» np types =>
+    cases hflag : (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+    · rcases Model.BlockRows.flagged_rows hrows hflag r hr with h | h <;> simp_all
+    · exact hflag
+  | mutualDefs defs sf =>
+    obtain ⟨_, hsf, _, _, rfl⟩ := hrows
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hr
+    rcases hsf with rfl | rfl <;> simp at hsafe
 
 /-- Every row name installed by `RowsOf before d rs` is either a submitted signature name of `d`
 or satisfies `Decl.declaresRec d r.name`.
@@ -129,7 +185,56 @@ Proof idea: case split on `d`; non-inductive arms install only `Decl.sigs d` nam
 theorem row_name_shape_of_rowsOf {before : List Entry} {d : Decl} {rs : List Row}
     (hrows : RowsOf before d rs) {r : Row} (hr : r ∈ rs) :
     r.name ∈ (Decl.sigs d).map (·.name) ∨ Decl.declaresRec d r.name := by
-  sorry
+  cases d with
+  | «inductive» np types =>
+    rcases Model.BlockRows.row_name_shape hrows r hr with ⟨t, ht, hn | ⟨c, hc, hn⟩⟩ | ⟨t, ht, hn⟩ |
+        ⟨t₀, k, h₀, hk, hn⟩
+    · left
+      simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap]
+      exact ⟨t, ht, by simp [hn]⟩
+    · left
+      simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+        List.map_map]
+      exact ⟨t, ht, Or.inr (List.mem_map.mpr ⟨c, hc, hn.symm⟩)⟩
+    · exact Or.inr (Or.inl ⟨t, ht, hn⟩)
+    · exact Or.inr (Or.inr ⟨t₀, k, h₀, hk, hn⟩)
+  | mutualDefs defs sf =>
+    left
+    obtain ⟨_, _, _, _, rfl⟩ := hrows
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
+    simp only [Decl.sigs, List.map_map]
+    exact List.mem_map.mpr ⟨m, hm, rfl⟩
+  | «axiom» sig u =>
+    left
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | definition sig v hs sf =>
+    left
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | «theorem» sig v =>
+    left
+    obtain ⟨_, _, _, rfl⟩ := hrows
+    simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | «opaque» sig v u =>
+    left
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := hrows
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | quotient sig qk =>
+    left
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hrows
+    simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
 
 /-- No name in `Model.spelledNames` is a recursor name (`Decl.declaresRec d n`).
 Proof idea: inspect the 25 concrete names in `spelledNames`; none ends in `"rec"` or `"rec_k"`. -/
