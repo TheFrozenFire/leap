@@ -879,6 +879,46 @@ private theorem termNamesIn_of_allCellNames {t : term.Terms}
     (hc : AllCellNames (arenaLen names) t.scope) : TermNamesIn t names :=
   ⟨hl, fun k x hk => by have := hc k x hk; cases x <;> exact this⟩
 
+/-- Name-blind `Terms.level`: the physical invariants, the prefix, and the handle bound, with
+`TermNamesIn` carried over whenever the interned level names handles in range. -/
+theorem terms_level_terms_frame {t t' : term.Terms} {u : level_ast.Univ} {l : U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.level t u = .ok (l, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ l.val < arenaLen t'.u.levels ∧
+      ∀ names : verified_arena.Arena (alloc.sync.Arc Str), TermNamesIn t names →
+        UnivNamesIn (arenaLen names) u → TermNamesIn t' names := by
+  obtain ⟨-, hok, hw, hinst, hx, hc⟩ := terms_level_ok ht.store ht.levels ht.inst hcall
+  unfold term.Terms.level at hcall
+  obtain ⟨⟨i, u'⟩, hu', hcall⟩ := bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hcells : ∀ j x, arenaCell u'.levels j = some x → x = u ∨ arenaCell t.u.levels j = some x := by
+    unfold term.Universes.level at hu'
+    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := bind_eq_ok hu'
+    obtain ⟨i1, _, hu'⟩ := bind_eq_ok hu'
+    cases Result.ok_injective hu'
+    exact intern_cells_ph ht.levels hint
+  refine ⟨⟨hok, hw, hinst⟩,
+    termsPrefix_of_extend_ph ht.store.terms.store ht.store.terms.store (TermArenasExtend.refl _)
+      ht.levels.mem hw.mem hx, arenaCell_some_lt hw.mem hc, fun names hn hu => ⟨fun j x hj => ?_, hn.nodes⟩⟩
+  rcases hcells j x hj with rfl | hold
+  · exact hu
+  · exact hn.levels j x hold
+
+/-- Name-blind `Terms.node`: the physical invariants, the prefix, and the handle bound, with
+`TermNamesIn` carried over whenever the node names handles in range. -/
+theorem terms_node_terms_frame {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.node t nd = .ok (e, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope ∧
+      ∀ names : verified_arena.Arena (alloc.sync.Arc Str), TermNamesIn t names →
+        NodeNamesIn (arenaLen names) nd → TermNamesIn t' names := by
+  obtain ⟨hok', hx, hu, ⟨old, hold, -⟩⟩ := terms_node_store_ok ht.store hcall
+  obtain ⟨-, hspec⟩ := terms_node_spec ht.store.terms.store hcall
+  have hs : ScopeOnly t t' := terms_node_scope hcall
+  exact ⟨⟨hok', by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termsPrefix_of_extend_ph ht.store.terms.store hok'.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _),
+    termCell_some_lt hok'.terms.store.packed hold,
+    fun names hn hnd => ⟨by rw [hu]; exact hn.levels, node_push_names_ph ht.store hspec hn.nodes hnd⟩⟩
+
 /-- `Terms.level` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `UnivNamesIn`. -/
 theorem terms_level_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {u : level_ast.Univ} {l : U32}
