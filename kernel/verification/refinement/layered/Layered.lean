@@ -133,6 +133,7 @@ import Layered.Check.WriterInputs
 import Layered.Check.WriterDecodes
 import Layered.Check.WriterFreshSections
 import Layered.Check.WriterExtendingSections
+import Layered.Check.WriterBootstrap
 import Layered.Check.FixedSpellings
 import Layered.Check.DirChecks
 import Layered.Check.LitOcc
