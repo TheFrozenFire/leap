@@ -22,4 +22,6 @@ set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.parse.ns_lex_order Kernel.parse.pages.trim Kernel.parse.query.check_levels_loop0_loop0 Kernel.parse.views.Input.check_dependency_visibility Kernel.parse.views.Input.declared Kernel.parse.views.Input.spelling Kernel.parse.views.ModuleViews.pop_ready Kernel.parse.views.ModuleViews.push_ready Kernel.parse.views.ModuleViews.restore_partial_definitions Kernel.parse.views.has_copy_component Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape Kernel.scope_backend.Storage.const_universe_args_from_packed
 
+set_option maxHeartbeats 0 in
+-- The walk is linear in the module's recoveries, which the nbe block makes large.
 check_host_reads

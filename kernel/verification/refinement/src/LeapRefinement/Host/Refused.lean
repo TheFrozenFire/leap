@@ -153,6 +153,15 @@ def declaredUnder (pfx c : Name) : MetaM Bool := do
   let some idx := env.getModuleIdxFor? c | return false
   return pfx.isPrefixOf env.allImportedModuleNames[idx.toNat]!
 
+/-- `e` with the auxiliary proofs that elaborating `owner` abstracted (`owner._proof_n`) unfolded at its head. -/
+partial def unfoldAuxProofs (owner : Name) (e : Expr) : MetaM Expr := do
+  let e := e.headBeta
+  let .const c us := e.getAppFn | return e
+  unless owner.isPrefixOf c && c.isInternal do return e
+  -- The module's own view: a public theorem's exported view is an axiom.
+  let .thmInfo info ← withoutExporting (getConstInfo c) | throwError "the auxiliary proof {c} is no theorem"
+  unfoldAuxProofs owner ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
+
 /-- Every arm equation of `arms` (each `ArmEquation.mk` in its value) implements its source either by a derived core
 with its recovery, from the gated core modules and the walked recovery modules, or by lifting a source term whose
 closure reaches no refused symbol. The arm equations name their sources by design, so the module-wide gate does not
@@ -167,8 +176,10 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
   let safe ← IO.mkRef ({} : NameSet)
   let count ← liftTermElabM do
     let found ← IO.mkRef (#[] : Array Expr)
+    let arity := (← getConstInfo `Leap.EndStatement.ArmEquation.mk).type.getForallBinderNames.length
+    -- Each full application; its spine's partial applications are visited too.
     forEachExpr value fun e => do
-      if e.isAppOf `Leap.EndStatement.ArmEquation.mk then found.modify (·.push e)
+      if e.isAppOfArity `Leap.EndStatement.ArmEquation.mk arity then found.modify (·.push e)
     let found ← found.get
     if found.isEmpty then throwError "{armsName} has no arm equation"
     for arm in found do
@@ -181,7 +192,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
         let impl := (← argNamed body `b).headBeta
         unless impl.isAppOf `Leap.Host.Occurrence.BodyImplementation.mk do throwError "an arm body that is no core: {impl}"
         let some core := (← argNamed impl `body).getAppFn.constName? | throwError "an arm body that is no core: {impl}"
-        let some recovery := (← argNamed impl `recovers).getAppFn.constName?
+        let some recovery := (← unfoldAuxProofs armsName (← argNamed impl `recovers)).getAppFn.constName?
           | throwError "an arm body without a recovery: {impl}"
         unless ← declaredUnder `LeapRefinement.Host.Generated.Bodies core do
           throwError "the arm core {core} is not declared by a gated core module"

@@ -171,10 +171,32 @@ def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation
     ⟨_, (ret, inp'), Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers inp (listToVec params hp) e n)).implementation⟩
   | ⟨.defEqUnder _ params a b n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (listToVec params hp) a b n)).implementation⟩
-  | ⟨.inspect _ op, _, ret, _, _⟩, inp =>
-    ⟨_, ret, op.run inp, Implementation.lift (σ := signature) (call := sourceCall) (op.run inp)⟩
-  | ⟨.viewOp _ op, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), op.run inp, Implementation.lift (σ := signature) (call := sourceCall) (op.run inp)⟩
+  | ⟨.inspect _ (.getDecl n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_decl inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameKey n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_key inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_key inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_key.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameText n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_text inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_text inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_text.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameCount), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_count inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.name_count inp)⟩
+  | ⟨.inspect _ (.getLevel l), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_level inp l, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_level inp l) (Leap.Host.Generated.Body.Kernel.parse.Input.get_level.recovers inp l)).implementation⟩
+  | ⟨.inspect _ (.getNode e), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_node inp e, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_node inp e) (Leap.Host.Generated.Body.Kernel.parse.Input.get_node.recovers inp e)).implementation⟩
+  | ⟨.inspect _ (.termCounts), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.term_counts inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.term_counts inp)⟩
+  | ⟨.inspect _ (.visibleConstant n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.visible_constant inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.declared n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.declared inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.repeated n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.repeated inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.viewGeneration), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.view_generation inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.views.Input.view_generation inp)⟩
+  | ⟨.viewOp _ (.declarationName n), _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+    ⟨_, (ret, inp'), Kernel.parse.views.Input.declaration_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name.recovers inp n)).implementation⟩
+  | ⟨.viewOp _ (.displayName n), _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+    ⟨_, (ret, inp'), Kernel.parse.views.Input.display_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name.recovers inp n)).implementation⟩
   | ⟨.releaseMem _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.release_checking_memory inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory.recovers inp)).implementation⟩
   | ⟨.takeRelease _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
@@ -284,20 +306,24 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
       exact ⟨⟨⟨inp, inp'⟩, hp⟩, ⟨h0, rest⟩, eq⟩
     · rintro ⟨⟨⟨inp, inp'⟩, hp⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', hp, h0, eq, rest⟩
-  | inspect =>
-    apply and_congr_right; intro _
-    constructor
-    · rintro ⟨inp, h0, eq, rest⟩
-      exact ⟨inp, ⟨h0, rest⟩, eq⟩
-    · rintro ⟨inp, ⟨h0, rest⟩, eq⟩
-      exact ⟨inp, h0, eq, rest⟩
-  | viewOp =>
-    apply and_congr_right; intro _
-    constructor
-    · rintro ⟨inp, inp', h0, eq, rest⟩
-      exact ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
-    · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
-      exact ⟨inp, inp', h0, eq, rest⟩
+  | inspect _ op =>
+    cases op
+    all_goals
+      apply and_congr_right; intro _
+      constructor
+      · rintro ⟨inp, h0, eq, rest⟩
+        exact ⟨inp, ⟨h0, rest⟩, eq⟩
+      · rintro ⟨inp, ⟨h0, rest⟩, eq⟩
+        exact ⟨inp, h0, eq, rest⟩
+  | viewOp _ op =>
+    cases op
+    all_goals
+      apply and_congr_right; intro _
+      constructor
+      · rintro ⟨inp, inp', h0, eq, rest⟩
+        exact ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
+      · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
+        exact ⟨inp, inp', h0, eq, rest⟩
   | releaseMem =>
     apply and_congr_right; intro _
     constructor
@@ -318,9 +344,8 @@ theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received :
     (hm : Matches sourceCall received) (h : BodyEq ev w received) : SourceEq ev w := by
   let arm := armEquation ev w
   obtain ⟨used, eq, recover⟩ := arm.body.recovers received arm.value [] h
-  apply recover
-  simpa [eq] using hm
+  exact recover fun r hr => hm r (by rw [eq, List.append_nil]; exact hr)
 
-refuse_in_lifted [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] at [Kernel.parse.Input.take_large_checking_release, Leap.EndStatement.InspectOp.run, Leap.EndStatement.ViewCallOp.run]
+refuse_in_arms [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, Kernel.nbe.Store.size, Kernel.snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, Kernel.storage.page_cache.unlock] at armEquation
 
 end Leap.EndStatement

@@ -30,8 +30,23 @@ noncomputable def sessionEntryCode (c : Call) (args : SessionArgs c) :
   | inferUnder _ params e n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under args.val (listToVec params args.property) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers args.val (listToVec params args.property) e n)).body, fun p => (p.1, p.2)⟩
   | defEqUnder _ params a b n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under args.val (listToVec params args.property) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers args.val (listToVec params args.property) a b n)).body, fun p => (p.1, p.2)⟩
   | releaseMem _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory args) (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory.recovers args)).body, fun p => (p.1, p.2)⟩
-  | inspect _ op => exact ⟨_, Body.lift (op.run args), fun p => p.1⟩
-  | viewOp _ op => exact ⟨_, Body.lift (op.run args), fun p => (p.1, p.2)⟩
+  | inspect _ op =>
+    cases op with
+    | getDecl n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl args n) (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl.recovers args n)).body, fun p => p.1⟩
+    | nameKey n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_key args n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_key.recovers args n)).body, fun p => p.1⟩
+    | nameText n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_text args n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_text.recovers args n)).body, fun p => p.1⟩
+    | nameCount => exact ⟨_, Body.lift (Kernel.parse.Input.name_count args), fun p => p.1⟩
+    | getLevel l => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_level args l) (Leap.Host.Generated.Body.Kernel.parse.Input.get_level.recovers args l)).body, fun p => p.1⟩
+    | getNode e => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_node args e) (Leap.Host.Generated.Body.Kernel.parse.Input.get_node.recovers args e)).body, fun p => p.1⟩
+    | termCounts => exact ⟨_, Body.lift (Kernel.parse.Input.term_counts args), fun p => p.1⟩
+    | visibleConstant n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant.recovers args n)).body, fun p => p.1⟩
+    | declared n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared.recovers args n)).body, fun p => p.1⟩
+    | repeated n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated.recovers args n)).body, fun p => p.1⟩
+    | viewGeneration => exact ⟨_, Body.lift (Kernel.parse.views.Input.view_generation args), fun p => p.1⟩
+  | viewOp _ op =>
+    cases op with
+    | declarationName n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name.recovers args n)).body, fun p => (p.1, p.2)⟩
+    | displayName n => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name.recovers args n)).body, fun p => (p.1, p.2)⟩
   | takeRelease _ => exact ⟨_, Body.lift (parse.Input.take_large_checking_release args), fun p => (p.1, p.2)⟩
 
 /-- All session entries preserve the original arm equation on every cursor and suffix. -/
@@ -57,7 +72,24 @@ theorem sessionEntry_eval_iff (ev : CallEvent) (args : SessionArgs ev.call)
   | inferUnder _ params e n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under args.val (listToVec params args.property) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers args.val (listToVec params args.property) e n)).agrees q _ rest
   | defEqUnder _ params a b n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under args.val (listToVec params args.property) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers args.val (listToVec params args.property) a b n)).agrees q _ rest
   | releaseMem _ => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory args) (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory.recovers args)).agrees q _ rest
-  | inspect | viewOp | takeRelease => exact Body.MatchesCore.lift _ q _ rest
+  | inspect _ op =>
+    cases op with
+    | getDecl n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl args n) (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl.recovers args n)).agrees q _ rest
+    | nameKey n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_key args n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_key.recovers args n)).agrees q _ rest
+    | nameText n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_text args n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_text.recovers args n)).agrees q _ rest
+    | nameCount => exact Body.MatchesCore.lift (Kernel.parse.Input.name_count args) q _ rest
+    | getLevel l => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_level args l) (Leap.Host.Generated.Body.Kernel.parse.Input.get_level.recovers args l)).agrees q _ rest
+    | getNode e => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_node args e) (Leap.Host.Generated.Body.Kernel.parse.Input.get_node.recovers args e)).agrees q _ rest
+    | termCounts => exact Body.MatchesCore.lift (Kernel.parse.Input.term_counts args) q _ rest
+    | visibleConstant n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant.recovers args n)).agrees q _ rest
+    | declared n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared.recovers args n)).agrees q _ rest
+    | repeated n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated.recovers args n)).agrees q _ rest
+    | viewGeneration => exact Body.MatchesCore.lift (Kernel.parse.views.Input.view_generation args) q _ rest
+  | viewOp _ op =>
+    cases op with
+    | declarationName n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name.recovers args n)).agrees q _ rest
+    | displayName n => exact (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name args n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name.recovers args n)).agrees q _ rest
+  | takeRelease => exact Body.MatchesCore.lift _ q _ rest
 
 /-- Completion of the public activation gives the session graph its consumed cursor. -/
 theorem sessionEntry_bodyEq {p : Nat} (owner : Activation p) (ev : CallEvent)
