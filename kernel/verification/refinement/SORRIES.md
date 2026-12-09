@@ -7,12 +7,12 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | Milestone | Total | Provable now | `c34cd01426` re-extraction | 1c export | Other sorry | S / M / L |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
-| M3 | 107 | 5 | 100 | 1 | 1 | 36 / 71 / 0 |
-| M4 | 24 | 1 | 21 | 0 | 2 | 8 / 16 / 0 |
-| M5 | 65 | 16 | 42 | 0 | 7 | 30 / 35 / 0 |
+| M3 | 102 | 0 | 100 | 1 | 1 | 31 / 71 / 0 |
+| M4 | 23 | 0 | 21 | 0 | 2 | 7 / 16 / 0 |
+| M5 | 58 | 9 | 42 | 0 | 7 | 26 / 32 / 0 |
 | M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
-| M6d | 7 | 1 | 1 | 0 | 5 | 1 / 6 / 0 |
-| **Total** | **378** | **23** | **339** | **1** | **15** | **165 / 207 / 6** |
+| M6d | 6 | 0 | 1 | 0 | 5 | 1 / 5 / 0 |
+| **Total** | **364** | **9** | **339** | **1** | **15** | **155 / 203 / 6** |
 
 ## Complete Inventory
 
@@ -23,7 +23,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/DagSim.lean` | `dag_step_loadBootstrap` | M6d | `c34cd01426` re-extraction; other sorry (`Module.from_image_sim`, `Module.check_quotient_members_sim`) | M |
 | `layered/Layered/Stateful/DagSim.lean` | `dag_step_thaw` | M6d | other sorry (`Module.thaw_sim`) | S |
 | `layered/Layered/Stateful/DagSim.lean` | `dag_trace_sim` | M6d | other sorry (`dag_step_*`) | M |
-| `layered/Layered/Stateful/DagSim.lean` | `m6_depClosed_consistent` | M6d | none (provable now) | M |
 | `layered/Layered/Stateful/DagSim.lean` | `kernel_sound_dag_of_order` | M6d | other sorry (`dag_trace_sim`, `m6_depClosed_consistent`, `AnswerSim.kernel_sound_of_trace_sim`) | M |
 | `layered/Layered/Stateful/Declare.lean` | `DenotesDeclaration.mono` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |
 | `layered/Layered/Stateful/Declare.lean` | `identical_redeclaration_sound` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`) | M |
@@ -122,7 +121,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Flush.lean` | `settle_batch_sound` | M4 | `c34cd01426` re-extraction; other sorry (`Flush` worker helpers, `EngineFrame`) | M |
 | `layered/Layered/Stateful/Flush.lean` | `submit_jobs_phys_frame` | M4 | `c34cd01426` re-extraction; other sorry (`Flush` worker helpers, `EngineFrame`) | M |
 | `layered/Layered/Stateful/Flush.lean` | `finish_phys_frame` | M4 | `c34cd01426` re-extraction; other sorry (`Flush` worker helpers, `EngineFrame`) | S |
-| `layered/Layered/Stateful/Flush.lean` | `flushOK_of_deferred_checks` | M4 | none (provable now) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `identical_inductive_sim` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `finish_package_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `with_saved_decls_ok` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
@@ -173,7 +171,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Inductive.lean` | `nested_restore_recursors_sim` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `generate_auxiliary_sim` | M3 | `c34cd01426` re-extraction; 1c export (`BlockRows`, `BlockCheckEv`); other sorry (`EngineFrame`, `Inductive` stage helpers) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `zero_rank_param_locals_terms_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
-| `layered/Layered/Stateful/Inductive.lean` | `zero_rank_kahn_order_sound` | M3 | none (provable now) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `zero_rank_rewind_restores_phys` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `check_original_ctors_sim` | M3 | `c34cd01426` re-extraction; 1c export (`BlockRows`, `BlockCheckEv`); other sorry (`EngineFrame`, `Inductive` stage helpers) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `check_occurrences_sim` | M3 | `c34cd01426` re-extraction; 1c export (`BlockRows`, `BlockCheckEv`); other sorry (`EngineFrame`, `Inductive` stage helpers) | M |
@@ -191,10 +188,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Inductive.lean` | `inductive_unsafe_block_sim` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `core_preserves_storeConeClosed` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `quote_preserves_coneReachable` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
-| `layered/Layered/Stateful/Inductive.lean` | `engine_output_cone_reachable` | M3 | none (provable now) | S |
-| `layered/Layered/Stateful/Inductive.lean` | `expose_head_cone_reachable` | M3 | none (provable now) | S |
-| `layered/Layered/Stateful/Inductive.lean` | `nested_container_cone_reachable` | M3 | none (provable now) | S |
-| `layered/Layered/Stateful/Inductive.lean` | `generate_restore_cone_reachable` | M3 | none (provable now) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `inductive_dependencies_check_sound` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `add_typed_refs_in_cone` | M3 | `c34cd01426` re-extraction; 1c export (`BlockRows`, `BlockCheckEv`); other sorry (`EngineFrame`, `Inductive` stage helpers) | M |
 | `layered/Layered/Stateful/Marks.lean` | `indexIdle_begin` | M2 | `c34cd01426` re-extraction | S |
@@ -343,10 +336,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/StepSim.lean` | `meaningOfInput_le_of_arenasExtend` | M5 | `c34cd01426` re-extraction; other sorry (`Phys`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `meaningOfInput_eq_of_mutual_arenasExtend` | M5 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `meaningOfInput_new` | M5 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |
-| `layered/Layered/Stateful/StepSim.lean` | `rep_ctr_mono` | M5 | none (provable now) | S |
-| `layered/Layered/Stateful/StepSim.lean` | `repFailed_ctr_mono` | M5 | none (provable now) | S |
-| `layered/Layered/Stateful/StepSim.lean` | `hostSim_empty` | M5 | none (provable now) | S |
-| `layered/Layered/Stateful/StepSim.lean` | `hostSim_frame_between` | M5 | none (provable now) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `ownsActiveCheckpoint_iff_transaction` | M5 | other sorry (`Marks.owns_checkpoint_iff`, `Marks.owned_checkpoint_eq_head`) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `input_absent_after_drop` | M5 | none (provable now) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `meaningAt_frozen_after_drop` | M5 | other sorry (`input_absent_after_drop`; provable now) | M |
@@ -377,11 +366,8 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/StepSim.lean` | `bodyEq_query_sim` | M5 | `c34cd01426` re-extraction; other sorry (`Query`, `engine_arbitrary_budget_sound`, `flush_bodyEq_worker_deliveries`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `execToConcurrent_step_sim` | M5 | other sorry (`stepGraph_sim`, `bodyEq_*_sim`, `hostSim_frame_between`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `checkpoint_token_unique` | M5 | none (provable now) | M |
-| `layered/Layered/Stateful/StepSim.lean` | `readable_restored_of_marks` | M5 | none (provable now) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `execToConcurrent_trace_sim` | M5 | other sorry (`execToConcurrent_step_sim`, `readable_restored_of_marks`, `meaningAt_frozen_after_drop`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `kernel_sound_assembled` | M5 | other sorry (`execToConcurrent_trace_sim`, `AnswerSim.kernel_sound_of_trace_sim`) | S |
-| `src/LeapRefinement/Statement/AnswerSim.lean` | `kernel_sound_of_trace_sim` | M5 | none (provable now) | M |
-| `src/LeapRefinement/Statement/NonVacuous.lean` | `singleLaneSerial_nil` | M5 | none (provable now) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `bodyEval_to_inner_replay` | M5 | none (provable now) | M |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `singleLaneSerial_snoc` | M5 | other sorry (`bodyEval_to_inner_replay`; provable now) | M |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `singleLaneSerial_snoc_pure` | M5 | other sorry (`singleLaneSerial_snoc`; provable now) | S |
