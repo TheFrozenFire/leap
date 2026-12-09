@@ -64,7 +64,7 @@ theorem cellVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena �
 extends the arena by one cell holding `value`, and keeps every other cell. -/
 theorem arena_push_wf {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {value : α}
     (hwf : ArenaWF a) (hbound : arenaLen a < Usize.max)
-    (h : verified_arena.Arena.push a value = ok a') :
+    (h : verified_arena.Arena.push a value = Result.ok a') :
     ArenaWF a' ∧
     ArenaExtends a a' ∧
     arenaLen a' = arenaLen a + 1 ∧
