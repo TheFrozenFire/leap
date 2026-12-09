@@ -3,7 +3,7 @@
 //! descriptors hold what [`Desc`] says, its code keeps the calling convention, and its names are [`encode_name`]'s.
 #![allow(unsafe_code)]
 
-use super::{Module, State};
+use super::Module;
 use crate::interp::{Host, Kind, Rt, Trap};
 use crate::name::Comp;
 use crate::obj::*;
