@@ -332,8 +332,8 @@ theorem push_slot_bound {e e' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
   exact (nbe_id_spec allocated).2
 
 theorem view_spec {e : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view e = ok vw) :
-    vw.t = e.t ∧ vw.s = e.s ∧ vw.nodes = e.nodes ∧ vw.meta = e.meta ∧
-    vw.env = e.env ∧ vw.context = e.context ∧ vw.known = e.known := by
+    vw.t = e.t ∧ vw.s = e.s ∧ vw.packed = e.packed ∧ vw.extra = e.extra ∧
+    vw.env = e.env ∧ vw.decl_meta = e.decl_meta ∧ vw.known = e.known := by
   unfold nbe.Engine.view at h
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -568,12 +568,18 @@ def VarsTableOK (R : Rd) : Prop :=
   ∀ k v lv ty, table.pack lv ty = ok k → TableHas R.s.vars k v →
     R.slotVal v = some (.Neutral (.Var lv ty) 0#u32)
 
+/-- `dm` agrees with `env` on `nbe.View.class` (trivially true when `dm.val = []`). -/
+def DeclMetaClassAgrees (dm : Slice env.DeclMeta) (env : env.Environment) : Prop :=
+  ∀ vw1 vw2 n, vw1.env = env → vw1.decl_meta = dm →
+    vw2.env = env → vw2.decl_meta.val = [] →
+    nbe.View.class vw1 n = nbe.View.class vw2 n
+
 /-- Every entry `(k, v)` in `s.heads` caches a `Val.Neutral (.Const n ls c) 0#u32` for a name `n`
 declared in `R.environment`, whose class `c` matches `nbe.View.class` on `R.environment`. -/
 def HeadsTableOK (R : Rd) : Prop :=
   ∀ k v n ls, table.pack n ls = ok k → TableHas R.s.heads k v →
     ∃ c, R.slotVal v = some (.Neutral (.Const n ls c) 0#u32) ∧
-      (∀ vw, vw.env = R.environment → nbe.View.class vw n = ok c) ∧
+      (∀ vw, vw.env = R.environment → vw.decl_meta.val = [] → nbe.View.class vw n = ok c) ∧
       env.Environment.contains_decl R.environment n = ok true
 
 /-- Every entry `(b, v)` in `s.nat_ids` caches a `Val.Nat i` reading as `b.val`. -/
@@ -591,10 +597,19 @@ structure ListTablesOK (R : Rd) : Prop where
   list_ids : ∀ k l, (k, l) ∈ R.s.list_ids.contents.entries →
     ∃ sl, R.s.lists.val[l.val]? = some sl ∧ sl.val = k.val
 
-/-- Every entry `(id, v)` in `s.literals` caches either the `Val.Nat` of `Nat n` or `Val.Str id`. -/
+/-- Handle `id` in `e` reads as a `PackedKind.Nat` literal with value `n` via
+`nbe.Engine.view`, `nbe.View.impl.packed`, and `scope_backend.Storage.nat_literal_at`. -/
+def EngineNatLit (e : nbe.Engine) (id : Std.U32) (n : num_bigint.biguint.BigUint) : Prop :=
+  ∃ vw p st idx, nbe.Engine.view e = ok vw ∧ nbe.View.impl.packed vw id = ok p ∧
+    scope_backend.PackedNode.impl.kind p = ok .Nat ∧
+    term.Terms.Insts.CoreOpsDerefDerefStorage.deref e.t = ok st ∧
+    scope_backend.PackedNode.unary p = ok idx ∧
+    scope_backend.Storage.nat_literal_at st idx = ok n
+
+/-- Every entry `(id, v)` in `s.literals` caches either the `Val.Nat` of a `Nat` literal or `Val.Str id`. -/
 def LiteralsMapOK (e : nbe.Engine) : Prop :=
   ∀ id v, (id, v) ∈ e.s.literals.contents.entries →
-    (∃ n i, (∃ vw, nbe.Engine.view e = ok vw ∧ nbe.View.node vw id = ok (.Nat n)) ∧
+    (∃ n i, EngineNatLit e id n ∧
       (EngineRd e).slotVal v = some (.Nat i) ∧ (EngineRd e).NatAt i n.val) ∨
     (EngineRd e).slotVal v = some (.Str id)
 
@@ -644,7 +659,7 @@ theorem HeadsTableOK.mono {R R' : Rd} (h : HeadsTableOK R) (hext : StoreExtends 
     (ht : ∀ k v, TableHas R'.s.heads k v → TableHas R.s.heads k v) : HeadsTableOK R' := by
   intro k v n ls hp hk
   obtain ⟨c, hv, hc, hd⟩ := h k v n ls hp (ht k v hk)
-  exact ⟨c, hext.vals v _ hv, fun vw hvw => hc vw (hvw.trans henv), by rw [henv]; exact hd⟩
+  exact ⟨c, hext.vals v _ hv, fun vw hvw hdm => hc vw (hvw.trans henv) hdm, by rw [henv]; exact hd⟩
 
 theorem NatIdsOK.mono {R R' : Rd} (h : NatIdsOK R) (hext : StoreExtends R R')
     (hm : ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries → (b, v) ∈ R.s.nat_ids.contents.entries) :
@@ -680,7 +695,7 @@ theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     SortTableOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.sort at h
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -712,7 +727,7 @@ theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
       · have hold' : TableHas e.s.sorts k w := by rw [he1] at hold; exact hold
         obtain ⟨l', hl', hsw⟩ := hok k w hold'
         exact ⟨l', hl', hext.vals w _ hsw⟩
-    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
+    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
     exact ⟨hslot, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
@@ -745,7 +760,7 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     VarsTableOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.fresh at h
   obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
@@ -791,7 +806,7 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
         exact hslot
       · have hold' : TableHas e.s.vars k w := htSub k w (by rw [he1] at hold; exact hold)
         exact hext.vals w _ (hok k w lv' ty' hpk hold')
-    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
+    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
     exact ⟨hslot, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
@@ -805,7 +820,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     NatIdsOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.nat at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   cases o with
@@ -848,7 +863,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
       · have hold' : (b, w) ∈ e.s.nat_ids.contents.entries := by rw [he1] at hold; exact hold
         obtain ⟨j, hsw, ⟨bn, hbn, hbv⟩⟩ := hok b w hold'
         exact ⟨j, hext.vals w _ hsw, bn, hext.nats _ _ hbn, hbv⟩
-    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
+    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
     exact ⟨⟨id, hslot, hnat⟩, Reads.nat hslot hnat, hext, hcl', hok',
       hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
@@ -919,8 +934,9 @@ theorem nat_predecessor_spec {e e' : nbe.Engine} {v res : nbe.V}
 /-- Interning a universe list changes only the list arena and its lookup tables. -/
 theorem list_engine_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe.List}
     (h : nbe.Engine.list e levels = ok (l, e')) :
-    e' = { e with s := { e.s with lists := e'.s.lists, list1 := e'.s.list1,
-                                  list2 := e'.s.list2, list_ids := e'.s.list_ids } } := by
+    e' = { e with s := { e.s with lists := e'.s.lists, lists_bytes := e'.s.lists_bytes,
+                                  list1 := e'.s.list1, list2 := e'.s.list2,
+                                  list_ids := e'.s.list_ids } } := by
   unfold nbe.Engine.list at h
   unwind h
   all_goals (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl)
@@ -934,7 +950,7 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     ListTablesOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.list at h
   by_cases h0 : Slice.len levels = 0#usize
   · rw [ite_eq_left h0] at h
@@ -970,6 +986,7 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
         rw [box_slice_from_u32] at h
         simp only [bind_ok] at h
         obtain ⟨vl, hvl, h⟩ := bind_eq_ok h
+        obtain ⟨sz, _, h⟩ := bind_eq_ok h
         obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hid' : id.val = e.s.lists.val.length := (nbe_id_spec hid).1
@@ -978,12 +995,12 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
           have := (nbe_id_spec hid).2
           rw [hvl']; simp only [List.length_append, List.length_cons, List.length_nil]; omega
         have hext : StoreExtends (EngineRd e)
-            (EngineRd { e with s := { e.s with lists := vl, list1 := t1 } }) :=
+            (EngineRd { e with s := { e.s with lists := vl, lists_bytes := e.s.lists_bytes.wrapping_add sz, list1 := t1 } }) :=
           StoreExtends.of_lists_append hvl' rfl rfl rfl rfl rfl rfl rfl rfl rfl
-        have hcl' : StoreClearable { e.s with lists := vl, list1 := t1 } := by
+        have hcl' : StoreClearable { e.s with lists := vl, lists_bytes := e.s.lists_bytes.wrapping_add sz, list1 := t1 } := by
           exact { hcl with list1 := hcl.list1.insert (table_key_u32_live a) ht1, listsBound := hbound }
         have hidx : vl.val[id.val]? = some levels := by simp [hvl', hid']
-        have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, list1 := t1 } }) :=
+        have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, lists_bytes := e.s.lists_bytes.wrapping_add sz, list1 := t1 } }) :=
           { empty := hext.lists _ _ hok.empty
             list1 := fun k l' a' ha' hhas => by
               rcases table_insert_has ht1 hhas with ⟨rfl, rfl⟩ | hold
@@ -1043,6 +1060,9 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
             rw [box_slice_from_u32] at h
             simp only [bind_ok] at h
             obtain ⟨vl, hvl, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨lb, _, h⟩ := bind_eq_ok h
             obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective h))
             have hid' : id.val = e.s.lists.val.length := (nbe_id_spec hid).1
@@ -1051,12 +1071,12 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
               have := (nbe_id_spec hid).2
               rw [hvl']; simp only [List.length_append, List.length_cons, List.length_nil]; omega
             have hext : StoreExtends (EngineRd e)
-                (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
+                (EngineRd { e with s := { e.s with lists := vl, lists_bytes := lb, list2 := t2 } }) :=
               StoreExtends.of_lists_append hvl' rfl rfl rfl rfl rfl rfl rfl rfl rfl
-            have hcl' : StoreClearable { e.s with lists := vl, list2 := t2 } :=
+            have hcl' : StoreClearable { e.s with lists := vl, lists_bytes := lb, list2 := t2 } :=
               { hcl with list2 := hcl.list2.insert live ht2, listsBound := hbound }
             have hidx : vl.val[id.val]? = some levels := by simp [hvl', hid']
-            have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
+            have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, lists_bytes := lb, list2 := t2 } }) :=
               { empty := hext.lists _ _ hok.empty
                 list1 := fun k l' a' ha' hhas =>
                   let ⟨sl, hsl, hval⟩ := hok.list1 k l' a' ha' hhas
@@ -1091,6 +1111,10 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
           simp only [bind_ok] at h
           obtain ⟨vl, hvl, h⟩ := bind_eq_ok h
           obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨lb, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hid' : id.val = e.s.lists.val.length := (nbe_id_spec hid).1
           have hvl' : vl.val = e.s.lists.val ++ [levels] := vec_push_eq hvl
@@ -1098,12 +1122,12 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
             have := (nbe_id_spec hid).2
             rw [hvl']; simp only [List.length_append, List.length_cons, List.length_nil]; omega
           have hext : StoreExtends (EngineRd e)
-              (EngineRd { e with s := { e.s with lists := vl, list_ids := hm } }) :=
+              (EngineRd { e with s := { e.s with lists := vl, lists_bytes := lb, list_ids := hm } }) :=
             StoreExtends.of_lists_append hvl' rfl rfl rfl rfl rfl rfl rfl rfl rfl
-          have hcl' : StoreClearable { e.s with lists := vl, list_ids := hm } := by
+          have hcl' : StoreClearable { e.s with lists := vl, lists_bytes := lb, list_ids := hm } := by
             exact { hcl with listsBound := hbound }
           have hidx : vl.val[id.val]? = some levels := by simp [hvl', hid']
-          have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, list_ids := hm } }) :=
+          have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, lists_bytes := lb, list_ids := hm } }) :=
             { empty := hext.lists _ _ hok.empty
               list1 := fun k l' a' ha' hhas =>
                 let ⟨sl, hsl, hval⟩ := hok.list1 k l' a' ha' hhas
@@ -1127,24 +1151,26 @@ theorem list_reads {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List} {
   obtain ⟨⟨sl, hsl, hslVal⟩, hext, _, _, _⟩ := list_spec hcl hok h
   exact ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h => hext.lvl h⟩
 
-/-- `nbe.View.class` depends only on `vw.env`. -/
-theorem view_class_env_only {vw1 vw2 : nbe.View} {n : Std.U32} (henv : vw1.env = vw2.env) :
+/-- `nbe.View.class` depends only on `vw.env` and `vw.decl_meta`. -/
+theorem view_class_env_only {vw1 vw2 : nbe.View} {n : Std.U32}
+    (henv : vw1.env = vw2.env) (hdm : vw1.decl_meta = vw2.decl_meta) :
     nbe.View.class vw1 n = nbe.View.class vw2 n := by
   unfold nbe.View.class
-  rw [henv]
+  rw [henv, hdm]
 
 /-- `nbe.Engine.constant` returns a handle whose slot stores `Val.Neutral (.Const n ls c) 0#u32`
 with `c` matching `nbe.View.class`, preserving `StoreClearable`, `StoreExtends`, and `HeadsTableOK`. -/
 theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe.V}
     (hcl : StoreClearable e.s) (hok : HeadsTableOK (EngineRd e))
+    (hdm : DeclMetaClassAgrees e.decl_meta e.env)
     (hls : ls.val < U32.max)
     (h : nbe.Engine.constant e n ls = ok (v, e')) :
     (∃ c, (EngineRd e').slotVal v = some (.Neutral (.Const n ls c) 0#u32) ∧
-      (∀ vw, vw.env = e.env → nbe.View.class vw n = ok c)) ∧
+      (∀ vw, vw.env = e.env → vw.decl_meta.val = [] → nbe.View.class vw n = ok c)) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     HeadsTableOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.constant at h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -1158,12 +1184,14 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, _, _, hvwEnv, _, _⟩ := view_spec hvw
-    have hcAll : ∀ vw', vw'.env = e.env → nbe.View.class vw' n = ok c := by
-      intro vw' h'; rw [view_class_env_only (h'.trans hvwEnv.symm)]; exact hc
+    obtain ⟨_, _, _, _, hvwEnv, hvwDm, _⟩ := view_spec hvw
+    have hcAll : ∀ vw', vw'.env = e.env → vw'.decl_meta.val = [] → nbe.View.class vw' n = ok c := by
+      intro vw' h' hdm'
+      rw [← hdm vw vw' n hvwEnv hvwDm h' hdm']
+      exact hc
     obtain ⟨_, _, hslot, he1, hext1, hcl1⟩ := push_spec hpush
     have hcl1' := hcl1 hcl
-    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
+    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases declared with
@@ -1183,10 +1211,10 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
         · have hval : n'.val * 2 ^ 32 + ls'.val = n.val * 2 ^ 32 + ls.val :=
             (pack_val hpk).symm.trans (pack_val hkey)
           obtain ⟨rfl, rfl⟩ := pack_inj hval
-          exact ⟨c, hslot, fun vw' h' => hcAll vw' (h'.trans hmeta.1), hmeta.1 ▸ hdeclared⟩
+          exact ⟨c, hslot, fun vw' h' hdm' => hcAll vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hdeclared⟩
         · have hold' : TableHas e.s.heads k w := by rw [he1] at hold; exact hold
           obtain ⟨c', hsw, hc', hd'⟩ := hok k w n' ls' hpk hold'
-          exact ⟨c', hext.vals w _ hsw, fun vw' h' => hc' vw' (h'.trans hmeta.1), hmeta.1 ▸ hd'⟩
+          exact ⟨c', hext.vals w _ hsw, fun vw' h' hdm' => hc' vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hd'⟩
       exact ⟨⟨c, hslot, hcAll⟩, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -1199,15 +1227,16 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
 theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hlist : ListTablesOK (EngineRd e))
     (hheads : HeadsTableOK (EngineRd e))
+    (hdm : DeclMetaClassAgrees e.decl_meta e.env)
     (h : nbe.Engine.named e n levels = ok (v, e')) :
     (∃ l sl c, e'.s.lists.val[l.val]? = some sl ∧ sl.val = levels.val ∧
       (EngineRd e').slotVal v = some (.Neutral (.Const n l c) 0#u32) ∧
-      (∀ vw, vw.env = e.env → nbe.View.class vw n = ok c)) ∧
+      (∀ vw, vw.env = e.env → vw.decl_meta.val = [] → nbe.View.class vw n = ok c)) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     ListTablesOK (EngineRd e') ∧
     HeadsTableOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.named at h
   obtain ⟨⟨l, e1⟩, hl, h⟩ := bind_eq_ok h
   obtain ⟨⟨sl, hsl, hslVal⟩, hext1, hcl1, hlist1, henv1, ht1, hnodes1, hloc1⟩ :=
@@ -1216,8 +1245,10 @@ theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v
     have hheadsEq : e1.s.heads = e.s.heads := by
       rw [list_engine_eq hl]
     exact hheads.mono hext1 henv1 (fun k w hhas => hheadsEq ▸ hhas)
+  have hdm1 : DeclMetaClassAgrees e1.decl_meta e1.env := by
+    rw [list_engine_eq hl]; exact hdm
   obtain ⟨⟨c, hslot, hc⟩, hext2, hcl2, hheads2, henv2, ht2, hnodes2, hloc2⟩ :=
-    constant_spec hcl1 hheads1 ((List.getElem?_eq_some_iff.mp hsl).1.trans_le hcl1.listsBound) h
+    constant_spec hcl1 hheads1 hdm1 ((List.getElem?_eq_some_iff.mp hsl).1.trans_le hcl1.listsBound) h
   have hlist2 : ListTablesOK (EngineRd e') := by
     have hlistsUnch : e'.s.list1 = e1.s.list1 ∧ e'.s.list2 = e1.s.list2 ∧
         e'.s.list_ids = e1.s.list_ids := by
@@ -1235,30 +1266,40 @@ theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v
         · obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective h); rw [← heq, he2]; exact ⟨rfl, rfl, rfl⟩
     exact hlist1.mono hext2 (fun k w hhas => hlistsUnch.1 ▸ hhas)
       (fun k w hhas => hlistsUnch.2.1 ▸ hhas) (fun k w hmem => hlistsUnch.2.2 ▸ hmem)
-  exact ⟨⟨l, sl, c, hext2.lists _ _ hsl, hslVal, hslot, fun vw h' => hc vw (h'.trans henv1.symm)⟩,
+  exact ⟨⟨l, sl, c, hext2.lists _ _ hsl, hslVal, hslot, fun vw h' hdm' => hc vw (h'.trans henv1.symm) hdm'⟩,
     hext1.trans hext2, hcl2, hlist2, hheads2,
     henv2.trans henv1, ht2.trans ht1, hnodes2.trans hnodes1, hloc2.trans hloc1⟩
 
-/-- `nbe.View.node` depends only on `vw.nodes` and `vw.t`. -/
-theorem view_node_eq_of_fields {vw1 vw2 : nbe.View} {id : Std.U32}
-    (hnodes : vw1.nodes = vw2.nodes) (ht : vw1.t = vw2.t) :
-    nbe.View.node vw1 id = nbe.View.node vw2 id := by
-  unfold nbe.View.node
-  rw [hnodes, ht]
+/-- `nbe.View.impl.packed` depends only on `vw.packed` and `vw.t`. -/
+theorem view_packed_eq_of_fields {vw1 vw2 : nbe.View} {id : Std.U32}
+    (hpacked : vw1.packed = vw2.packed) (ht : vw1.t = vw2.t) :
+    nbe.View.impl.packed vw1 id = nbe.View.impl.packed vw2 id := by
+  unfold nbe.View.impl.packed
+  rw [hpacked, ht]
 
-/-- `nbe.Engine.literal` interns a `Node.Nat` literal via `nat` or pushes `Val.Str id`,
+theorem EngineNatLit.of_fields {e1 e2 : nbe.Engine} {id : Std.U32} {n : num_bigint.biguint.BigUint}
+    (ht : e2.t = e1.t) (hpacked : e2.packed = e1.packed) (h : EngineNatLit e1 id n) :
+    EngineNatLit e2 id n := by
+  obtain ⟨vw, p, st, idx, hvw, hp, hkind, hst, hidx, hnat⟩ := h
+  obtain ⟨htv, _, hpv, _, _, _, _⟩ := view_spec hvw
+  refine ⟨nbe.View.mk e2.t e2.s e2.packed e2.extra e2.decl_meta e2.env e2.known,
+    p, st, idx, rfl, ?_, hkind, ht ▸ hst, hidx, hnat⟩
+  rw [view_packed_eq_of_fields (hpacked.trans hpv.symm) (ht.trans htv.symm)]
+  exact hp
+
+/-- `nbe.Engine.literal` interns a `PackedKind.Nat` literal via `nat` or pushes `Val.Str id`,
 preserving `StoreClearable`, `StoreExtends`, `NatIdsOK`, and `LiteralsMapOK`. -/
 theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hnat : NatIdsOK (EngineRd e)) (hlit : LiteralsMapOK e)
     (h : nbe.Engine.literal e id = ok (v, e')) :
-    ((∃ n i, (∃ vw, nbe.Engine.view e = ok vw ∧ nbe.View.node vw id = ok (.Nat n)) ∧
+    ((∃ n i, EngineNatLit e id n ∧
         (EngineRd e').slotVal v = some (.Nat i) ∧ (EngineRd e').NatAt i n.val) ∨
       (EngineRd e').slotVal v = some (.Str id)) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     NatIdsOK (EngineRd e') ∧
     LiteralsMapOK e' ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
+    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
   unfold nbe.Engine.literal at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   cases o with
@@ -1269,33 +1310,31 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
     exact ⟨hlit k v0 hmem, .refl _, hcl, hnat, hlit, rfl, rfl, rfl, rfl⟩
   | none =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-    obtain ⟨node, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨p, hp, h⟩ := bind_eq_ok h
+    obtain ⟨pk, hpk, h⟩ := bind_eq_ok h
     have hlitMono : ∀ (e2 : nbe.Engine),
         StoreExtends (EngineRd e) (EngineRd e2) →
-        e2.t = e.t → e2.nodes = e.nodes →
+        e2.t = e.t → e2.packed = e.packed →
         ∀ k w, (k, w) ∈ e.s.literals.contents.entries →
-          (∃ n i, (∃ vw2, nbe.Engine.view e2 = ok vw2 ∧ nbe.View.node vw2 k = ok (.Nat n)) ∧
+          (∃ n i, EngineNatLit e2 k n ∧
             (EngineRd e2).slotVal w = some (.Nat i) ∧ (EngineRd e2).NatAt i n.val) ∨
           (EngineRd e2).slotVal w = some (.Str k) := by
-      intro e2 hext ht2 hn2 k w hmem
-      rcases hlit k w hmem with ⟨n, i, ⟨vw0, hvw0, hnd0⟩, hsw, ⟨bn, hbn, hbv⟩⟩ | hstr
-      · obtain ⟨ht0, _, hn0, _, _, _, _⟩ := view_spec hvw0
-        refine Or.inl ⟨n, i, ⟨nbe.View.mk e2.t e2.s e2.nodes e2.meta
-          e2.env e2.context e2.known,
-          rfl, ?_⟩, hext.vals w _ hsw, bn, hext.nats _ _ hbn, hbv⟩
-        rw [view_node_eq_of_fields (by exact hn2.trans hn0.symm) (by exact ht2.trans ht0.symm)]
-        exact hnd0
+      intro e2 hext ht2 hp2 k w hmem
+      rcases hlit k w hmem with ⟨n, i, hnl, hsw, ⟨bn, hbn, hbv⟩⟩ | hstr
+      · exact Or.inl ⟨n, i, hnl.of_fields ht2 hp2, hext.vals w _ hsw, bn, hext.nats _ _ hbn, hbv⟩
       · exact Or.inr (hext.vals w _ hstr)
-    cases node with
-    | Nat n1 =>
-      simp only [lift, bind_ok] at h
+    cases pk with
+    | Nat =>
+      obtain ⟨st, hst, h⟩ := bind_eq_ok h
+      obtain ⟨idx, hidx, h⟩ := bind_eq_ok h
+      obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
       obtain ⟨n2, hn2, h⟩ := bind_eq_ok h
       rw [num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone_spec] at hn2
       cases Result.ok_injective hn2
       obtain ⟨⟨v1, e1⟩, hnatCall, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨⟨i, hslot, hnatAt⟩, _, hext1, hcl1, hnat1, henv1, ht1, hnodes1, hloc1⟩ :=
+      obtain ⟨⟨i, hslot, hnatAt⟩, _, hext1, hcl1, hnat1, henv1, ht1, hpacked1, hloc1⟩ :=
         nat_spec hcl hnat hnatCall
       have hext2 : StoreExtends (EngineRd e1)
           (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
@@ -1319,17 +1358,14 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
           obtain ⟨_, _, hnatCall⟩ := bind_eq_ok hnatCall
           obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective hnatCall)
           rw [← heq, he2]
+      have hnl : EngineNatLit e id bu := ⟨vw, p, st, idx, hvw, hp, hpk, hst, hidx, hbu⟩
       have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
         intro k w hmem
         rcases hashmap_insert_entries_mem eq_spec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
-        · obtain ⟨htv, _, hnv, _, _, _, _⟩ := view_spec hvw
-          refine Or.inl ⟨n1, i, ⟨nbe.View.mk e1.t { e1.s with literals := hm }
-            e1.nodes e1.meta e1.env e1.context e1.known, rfl, ?_⟩, hslot, hnatAt⟩
-          rw [view_node_eq_of_fields (by exact hnodes1.trans hnv.symm) (by exact ht1.trans htv.symm)]
-          exact hnode
-        · exact hlitMono _ hext ht1 hnodes1 k w (hlitsEq ▸ hold)
-      exact ⟨Or.inl ⟨n1, i, ⟨vw, hvw, hnode⟩, hslot, hnatAt⟩,
-        hext, hcl', hnat', hlit', henv1, ht1, hnodes1, hloc1⟩
+        · exact Or.inl ⟨bu, i, hnl.of_fields ht1 hpacked1, hslot, hnatAt⟩
+        · exact hlitMono _ hext ht1 hpacked1 k w (hlitsEq ▸ hold)
+      exact ⟨Or.inl ⟨bu, i, hnl, hslot, hnatAt⟩,
+        hext, hcl', hnat', hlit', henv1, ht1, hpacked1, hloc1⟩
     | _ =>
       obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
@@ -1342,7 +1378,7 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
       have hcl1' := hcl1 hcl
       have hcl' : StoreClearable { e1.s with literals := hm } := by
         cases hcl1'; constructor <;> assumption
-      have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
+      have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
         rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
       have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
         hnat.mono hext (fun _ _ hm' => by rw [he1] at hm'; exact hm')
