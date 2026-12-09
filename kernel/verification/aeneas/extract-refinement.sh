@@ -67,6 +67,9 @@ setup_aeneas_backend() {
   fi
   if grep -q 'opaque core.str.iter.IteratorChars.next' "$aeneas_dst/Aeneas/Std/StringIter.lean"; then
     (cd "$aeneas_dst" && git apply -p3 "$here/patches/08-aeneas-pp-chars-next.patch")
+  elif ! grep -q 'def core.str.iter.IteratorChars.next' "$aeneas_dst/Aeneas/Std/StringIter.lean"; then
+    echo "extract-refinement.sh: neither the opaque nor the patched Chars::next is in the Aeneas backend" >&2
+    exit 1
   fi
   # Align Aeneas's Mathlib/toolchain requirement with Metalean (v4.36.0-rc2).
   sed -i 's|"https://github.com/leanprover-community/mathlib4.git" @ "v4.35.0"|"https://github.com/leanprover-community/mathlib4" @ "v4.36.0-rc2"|' "$aeneas_dst/lakefile.lean"

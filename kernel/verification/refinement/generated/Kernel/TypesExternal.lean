@@ -42,8 +42,10 @@ abbrev limits.CancelToken := KernelModel.PollToken
 
 /-- [leap_kernel::parse::checkers::Handle]
     Source: 'src/parse/checkers.rs', lines 10:0-10:41
-    Visibility: public -/
-axiom parse.checkers.Handle (T : Type _) : Type
+    Visibility: public
+    A worker handle is named by the host's worker; the outcome it delivers is not part of the value. -/
+structure parse.checkers.Handle (T : Type _) : Type where
+  id : Nat
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
