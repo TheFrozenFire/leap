@@ -74,8 +74,8 @@ impl Meta {
             self.synth.clear_scope_caches();
             return;
         }
-        let keep_xcache = scope.iter().filter(|e| !matches!(e.action, InstanceScopeAction::Open(_)))
-            .eq(prev_scope.iter().filter(|e| !matches!(e.action, InstanceScopeAction::Open(_))));
+        let keep_xcache = scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_)))
+            .eq(prev_scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_))));
         self.rebuild_instance_view_inner(keep_xcache);
         self.synth.change_view(&**scope);
     }
@@ -631,6 +631,52 @@ mod tests {
         let saved = m.save_entries();
         m.restore_entries(saved);
         assert_eq!(m.instance_lparams(last), Some(0));
+    }
+
+    #[test]
+    fn local_instance_scope_keeps_xcache_and_distinguishes_order() {
+        let (mut m, ty, class) = test_class();
+        let scoped = m.n("scoped");
+        let local = m.n("localInst");
+        let ns = m.n("Scoped");
+        register(&mut m, class, scoped, 1000, Some(ns));
+        m.env.push(Const { name: local, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        m.initialize_instance_view();
+        let scoped_expr = m.st.cnst(scoped, &[]);
+        let local_expr = m.st.cnst(local, &[]);
+
+        // Seed xcache in empty scope, push and pop a Local instance (as `classical` does), and verify xcache survives.
+        let k_empty = m.xkey(ty, &[], true).unwrap();
+        m.xcache_put(k_empty, &Some(crate::meta::synth::Cached { expr: scoped_expr, num_mvars: 0, lparams: vec![] }));
+        let before = m.local.scope.clone();
+        let with_local = Rc::new(vec![InstanceScopeEvent {
+            after: m.info.instance_record_count(),
+            action: InstanceScopeAction::Local(local, 10),
+        }]);
+        m.set_instance_scope(&with_local);
+        let k_local = m.xkey(ty, &[], true).unwrap();
+        assert!(m.xcache_get(&k_local).is_none());
+        m.xcache_put(k_local, &Some(crate::meta::synth::Cached { expr: local_expr, num_mvars: 0, lparams: vec![] }));
+        m.set_instance_scope(&before);
+        let k_after = m.xkey(ty, &[], true).unwrap();
+        assert_eq!(m.xcache_get(&k_after).flatten().unwrap().expr, scoped_expr);
+
+        // `[Open(ns), Local(local, 1000)]` and `[Local(local, 1000), Open(ns)]` differ in priority tie-break order.
+        let after = m.info.instance_record_count();
+        let open_then_local = Rc::new(vec![
+            InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
+            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000) },
+        ]);
+        let local_then_open = Rc::new(vec![
+            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000) },
+            InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
+        ]);
+        m.set_instance_scope(&open_then_local);
+        let k_ol = m.xkey(ty, &[], true).unwrap();
+        m.xcache_put(k_ol, &Some(crate::meta::synth::Cached { expr: local_expr, num_mvars: 0, lparams: vec![] }));
+        m.set_instance_scope(&local_then_open);
+        let k_lo = m.xkey(ty, &[], true).unwrap();
+        assert!(m.xcache_get(&k_lo).is_none());
     }
 }
 

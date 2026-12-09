@@ -301,17 +301,48 @@ impl Meta {
         // is not answered by one that was not.
         toks.extend([self.opts.synth_max_size as u32, (self.opts.synth_max_size >> 32) as u32]);
         toks.push(self.opts.trace_meta.enabled(super::trace::Class::Synth) as u32);
-        // Of the open namespaces only those with scoped instances change answers; order breaks priority ties.
+        // Effective scope events in activation order with their `after` positions relative to module-local instance
+        // registrations (order breaks priority ties). A `View` change clears `xcache`, so remaining entries share any
+        // `View` events and are distinguished by effective `Open` (with scoped instances), `Local`, and `Erase`.
         let scoped = &self.xcache.scoped;
-        let active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
-        toks.push(active.len() as u32);
-        toks.extend(active);
-        toks.push(self.local_insts.len() as u32);
-        for &(n, prio) in &self.local_insts {
-            toks.extend([n.0, prio]);
+        let scope_len_pos = toks.len();
+        toks.push(0);
+        let mut seen_open: smallvec::SmallVec<[Name; 8]> = smallvec::SmallVec::new();
+        let mut has_view = false;
+        for event in self.local.scope.iter() {
+            match &event.action {
+                crate::info::InstanceScopeAction::Open(ns) => {
+                    if scoped.contains(ns) && !seen_open.contains(ns) {
+                        seen_open.push(*ns);
+                        toks.extend([1, event.after as u32, ns.0]);
+                    }
+                }
+                crate::info::InstanceScopeAction::Local(n, prio) => {
+                    toks.extend([2, event.after as u32, n.0, *prio]);
+                }
+                crate::info::InstanceScopeAction::Erase(n) => {
+                    toks.extend([3, n.0]);
+                }
+                crate::info::InstanceScopeAction::View(_) => {
+                    has_view = true;
+                }
+            }
         }
-        toks.push(self.erased_insts.len() as u32);
-        toks.extend(self.erased_insts.iter().map(|n| n.0));
+        if has_view {
+            toks.push(4);
+            for n in &self.active_ns {
+                if scoped.contains(n) {
+                    toks.push(n.0);
+                }
+            }
+            toks.push(u32::MAX - 3);
+            for &(n, prio) in &self.local_insts {
+                toks.extend([n.0, prio]);
+            }
+            toks.push(u32::MAX - 3);
+            toks.extend(self.erased_insts.iter().map(|n| n.0));
+        }
+        toks[scope_len_pos] = (toks.len() - scope_len_pos - 1) as u32;
         toks.push(self.public_scope() as u32);
         toks.push(alpha as u32);
         Some(XKey { generation: self.xcache.shape_generation, alpha, toks, vars, lvars })
