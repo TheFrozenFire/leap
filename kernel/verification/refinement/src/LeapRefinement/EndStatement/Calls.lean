@@ -772,7 +772,7 @@ inductive AbiEntry where
   | enterRootView | visibleConstant | declarationName | declared | displayName
   | repeated | viewGeneration
   | beginModuleArtifact | commitModuleArtifact | rollbackModuleArtifact | importModuleArtifact
-  | snapshotPath | snapshotCreate | snapshotLoadMapped
+  | snapshotPath
   | snapshotWriteBootstrap | snapshotLoadBootstrapMapped | snapshotLoadBootstrapMappedRoot
   | snapshotFreeze | snapshotThaw
   | getDecl | nameKey | nameText | nameCount | getLevel | getNode | termCounts | count

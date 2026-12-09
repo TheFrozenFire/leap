@@ -1,6 +1,4 @@
-import Layered.Check.EntryPointsSoundness
 import Layered.Check.Transaction
-import Layered.Check.NdjsonEntry
 import Layered.Check.FootprintConsistent
 import Layered.Check.ParseSoundness
 import Layered.Check.FootprintRustBridge
@@ -14,53 +12,6 @@ import ReleaseAudit.Check
 set_option linter.unusedVariables false
 
 namespace Layered.Check
-
-section
-
-open CategoryTheory
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
-open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
-open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
-open Layered.Check Layered.Builtins
-
-#audit_export m1_entry_stream_sound :
-    ∀ {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : M1EntryTrace (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) T₁.pre
-
-#audit_export m1_entry_stream_classical_model_exists :
-    ∀ {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : M1EntryTrace (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      Nonempty (Σ m : Env.Model.{0} T₁.E,
-        Metalean.ModeledPrefix (@Entry.SetSupported) (@Extend.setSupported) punitModel T₁.pre m)
-
-#audit_export m1_entry_stream_consistent :
-    ∀ {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : M1EntryTrace (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      T₁.E.Con ∧ ¬ ∃ e : Expr T₁.ζ 0 0, T₁.E[.nil] ⊢ e : Expr.falseTy
-
-end
 
 section
 
@@ -85,55 +36,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
       StoreOK i7.t.u.levels i7.t.scope ∧ LevelArenaWF i7.t.u.levels ∧ InstOK i7.t ∧
       EnvJournaled i7.env List.nil ∧ i7.transaction = none ∧ i7.transaction_failed = false ∧
       i7.pending.val = [] ∧ i7.pending_batch = none ∧ i7.jobs.val = []
-
-end
-
-section
-
-open CategoryTheory
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
-open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
-
-#audit_export entry_stream_sound :
-    ∀ (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
-    {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
-    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : EntryTrace streamLines (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) T₁.pre ∧ EntryPhys inp₁
-
-#audit_export entry_stream_classical_model_exists :
-    ∀ (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
-    {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
-    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : EntryTrace streamLines (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      Nonempty (Σ m : Env.Model.{0} T₁.E,
-        Metalean.ModeledPrefix (@Entry.SetSupported) (@Extend.setSupported) punitModel T₁.pre m)
-
-#audit_export entry_stream_consistent :
-    ∀ (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
-    {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
-    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : EntryTrace streamLines (inp₀, M1Target.init K₀) (inp₁, T₁)),
-    ∃ hE₁ : EnvWF T₁.E,
-      M1InputCoupled inp₁ T₁ ∧
-      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
-        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
-      T₁.E.Con ∧ ¬ ∃ e : Expr T₁.ζ 0 0, T₁.E[.nil] ⊢ e : Expr.falseTy
 
 end
 

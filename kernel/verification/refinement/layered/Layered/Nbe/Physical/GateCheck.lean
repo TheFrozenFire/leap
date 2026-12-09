@@ -30,19 +30,19 @@ theorem physical_gate_six_steps {W : World} {fs : Proof.Core.Functions}
     EvalFnSpec W (Proof.Core.eval_leaf (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval_memo (Proof.Core.body fs)) ∧
     EvalClosureSpec W
-      (Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     EvalClosureSpec W
-      (Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     EvalClosureSpec W
-      (Proof.Core.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
+      (Proof.Core.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) ∧
     ApplySpec W (Proof.Core.apply (Proof.Core.body fs)) ∧
     ProjectSpec W (Proof.Core.project (Proof.Core.body fs)) ∧
     StepSpec W (Proof.Core.step (Proof.Core.body fs)) ∧
     StepClosureSpec W
-      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once
+      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
         (Proof.Core.body fs)) ∧
     WhnfSpec W (Proof.Core.whnf (Proof.Core.body fs)) ∧
     ObserveWhnfSpec W (Proof.Core.observe_whnf (Proof.Core.body fs)) ∧

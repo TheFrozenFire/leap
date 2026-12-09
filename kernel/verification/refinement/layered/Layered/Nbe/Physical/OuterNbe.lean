@@ -482,9 +482,9 @@ private theorem check_value_pending_loop {W : World}
       (sv : smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32))
       (vt : nbe.V) (e1 : env.Environment) (c : synthetic.Context) (s : Slice expr_ast.Node)
       (s1 : Slice scope_backend.Meta) (e2 : env.Environment) (c1 : synthetic.Context)
-      (out : _root_.Sum ((core.result.Result Bool nbe.Failure) × nbe.Engine)
-        ((core.result.Result Bool nbe.Failure) × nbe.Engine)),
-      nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0_loop0
+      (out : _root_.Sum ((core.result.Result Bool nbe.Fail) × nbe.Engine)
+        ((core.result.Result Bool nbe.Fail) × nbe.Engine)),
+      nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop0_loop0
         iter e i i1 i2 b ei sv vt e1 c s s1 e2 c1 = ok out →
       ∀ (G : Ghost) (Δ : Ctx) (σ : CEnv) (τ : CVal),
         Inv W G Δ e → EnvRep (EngineRd e) ei σ → σ.Below e.d.val → (G.handles.env ei).Allows Δ →
@@ -498,7 +498,7 @@ private theorem check_value_pending_loop {W : World}
               Derives W Δ' (.eval σ i1 tv) ∧
                 (Derives W Δ' (.conv τ tv) ∨ Derives W Δ' (.conv tv τ))) ∧
           ∀ f, (Sum.elim id id out).1 = .Err f → FailureIn W G' Δ (Sum.elim id id out).2 f := by
-  partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0_loop0
+  partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop0_loop0
   intro loop ih iter e i i1 i2 b ei sv vt e1 c s s1 e2 c1 out h G Δ σ τ hinv hrep hσB hei hvt hτB
     hvtA hpend
   dsimp only at h
@@ -626,9 +626,9 @@ private theorem check_value_loop {W : World}
     ∀ (e : nbe.Engine) (i i1 i2 : U32) (b : Bool) (ei : nbe.EnvId)
       (sv : smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32))
       (e1 : env.Environment) (c : synthetic.Context)
-      (out : (core.result.Result Bool nbe.Failure) × nbe.Engine × U32 × U32 × Bool × nbe.EnvId ×
+      (out : (core.result.Result Bool nbe.Fail) × nbe.Engine × U32 × U32 × Bool × nbe.EnvId ×
         smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)),
-      nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0
+      nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop0
         e i i1 i2 b ei sv e1 c = ok out →
       ∀ (G : Ghost) (Δ : Ctx) (σ : CEnv),
         Inv W G Δ e → EnvRep (EngineRd e) ei σ → σ.Below e.d.val → (G.handles.env ei).Allows Δ →
@@ -638,7 +638,7 @@ private theorem check_value_loop {W : World}
             PendingDone W G'.locals Δ (EngineRd out.2.1) sv.data.val ∧
             ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue b σ i i1)) ∧
           ∀ f, out.1 = .Err f → FailureIn W G' Δ { out.2.1 with d := e.d } f := by
-  partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop0
+  partial_induct nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop0
   intro loop ih e i i1 i2 b ei sv e1 c out h G Δ σ hinv hrep hσB hei hpend
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   simp only [hvw, bind_ok] at h
@@ -925,7 +925,7 @@ root environment is a scoped `checkValue` derivation, replayable in every frame 
 checking scope and local context. -/
 theorem check_value_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {value ty : U32}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_value en value ty = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       (r = .Ok true →
@@ -951,7 +951,7 @@ theorem check_value_sound (W : World)
   · obtain ⟨doms, hdoms, h⟩ := bind_eq_ok h
     cases Result.ok_injective hdoms
     obtain ⟨⟨res, cl, back, _, _, _, _, _⟩, hcm, h⟩ := bind_eq_ok h
-    unfold nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut at hcm
+    unfold nbe.Engine.check_value.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut at hcm
     obtain ⟨⟨r0, e1, i3, i4, b1, ei1, sv1⟩, hl, hcm⟩ := bind_eq_ok hcm
     cases Result.ok_injective hcm
     cases Result.ok_injective h
@@ -1222,7 +1222,7 @@ private theorem tele_leaf {W : World}
       Result (nbe.Engine × U32)} (hfold : TeleFoldSpec W fold)
     {self : nbe.Engine} {e : U32} {env1 : nbe.EnvId}
     {sorts : smallvec.SmallVec (Array U32 8#usize) U32}
-    {out : (core.result.Result U32 nbe.Failure) × nbe.Engine}
+    {out : (core.result.Result U32 nbe.Fail) × nbe.Engine}
     {G : Ghost} {Δ : Ctx} {σ : CEnv} {o : LocalOrigin} {us : List Lvl}
     (hnotPi : ∀ dom body, W.node e ≠ some (.Pi dom body))
     (hinv : Inv W G Δ self) (hrep : EnvRep (EngineRd self) env1 σ) (hσB : σ.Below self.d.val)
@@ -1320,7 +1320,7 @@ private theorem tele_inner_loop {W : World}
     (hSSL : SourceSortLevelSpec W nbe.Engine.source_sort_level) (saved_d : U32) :
     ∀ (self : nbe.Engine) (e : U32) (env1 : nbe.EnvId)
       (sorts : smallvec.SmallVec (Array U32 8#usize) U32)
-      (out : (core.result.Result U32 nbe.Failure) × nbe.Engine),
+      (out : (core.result.Result U32 nbe.Fail) × nbe.Engine),
       nbe.Engine.check_telescope_inner_loop0 self e saved_d env1 sorts = ok out →
       ∀ (G : Ghost) (Δ : Ctx) (σ : CEnv) (o : LocalOrigin) (us : List Lvl),
         Inv W G Δ self → EnvRep (EngineRd self) env1 σ → σ.Below self.d.val →
@@ -1503,7 +1503,7 @@ private theorem scopedEvidence_to_anyScope' {W : World} {G : Ghost} {Δ : Ctx} {
 private theorem tele_infer_sort {W : World}
     (hInfer : InferSpec W nbe.Engine.infer) (hSL : SortLevelSpec W nbe.Engine.sort_level)
     {G G0 : Ghost} {Δ : Ctx} {en e0 e1 e2 : nbe.Engine} {ty : U32} {val : nbe.V}
-    {r2 : core.result.Result U32 nbe.Failure}
+    {r2 : core.result.Result U32 nbe.Fail}
     (hinv : Inv W G Δ en) (hp0 : EnginePost W G Δ en e0 G0)
     (hinf : nbe.Engine.infer e0 true nbe.ROOT ty = ok (.Ok val, e1))
     (hsl : nbe.Engine.sort_level e1 val = ok (r2, e2)) :
@@ -1540,7 +1540,7 @@ scope, a type whose weak head normal form is the sort of `l`. The telescope fast
 its result in `s.infer`, keeping the cache invariant. -/
 theorem check_telescope_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {ty : U32}
-    {r : core.result.Result U32 nbe.Failure}
+    {r : core.result.Result U32 nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_telescope en ty = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       (∀ l, r = .Ok l → ∃ τ u, (EngineRd en').LvlReads l u ∧

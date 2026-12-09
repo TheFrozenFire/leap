@@ -147,7 +147,7 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.projection_type_loop0_loop0.eq_body]
   intro G Δ iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
     i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
-    s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4
+    s1 s2 dm1 e c s3 s4 dm2 e1 c1 s5 s6 dm3 e2 c2 s7 s8 dm4 e3 c3 s9 s10 dm5 e4 c4
     a A tc o out hinv hsR hle hend htyR haBel hABel htcBel hoA hsUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.projection_type_loop0_loop0.body] at hcall
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
@@ -458,7 +458,7 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.projection_type_loop0.eq_body]
   intro G Δ iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
     i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
-    s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3
+    s1 s2 dm6 e c s3 s4 dm7 e1 c1 s5 s6 dm8 e2 c2 s7 s8 dm9 e3 c3
     a A sargs vs tc o out hinv hsR hsp hbvs hspNd hle hend htyR haBel hABel hsargsBel htcBel
     hoA hsUs hargUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.projection_type_loop0.body] at hcall
