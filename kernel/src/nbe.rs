@@ -7003,8 +7003,12 @@ mod tests {
         let left = engine.neutral_apply(modulo_f, sum);
         let application = engine.neutral_apply(left, modulus);
         let Val::Neutral(_, spine) = engine.view().val(application) else { unreachable!() };
-        engine.budget = crate::limits::Budget::from(crate::limits::Limits { heartbeats: 1_000_000, ..crate::limits::Limits::spent() });
-        assert!(matches!(engine.native_arithmetic(modulo, spine, true), Ok(None)));
+        static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let result = crate::limits::with_limits(1_000_000, 0, &NEVER, || {
+            engine.budget = crate::limits::Budget::from(crate::limits::Limits::declaring());
+            engine.native_arithmetic(modulo, spine, true)
+        });
+        assert!(matches!(result, Ok(None)));
     }
 
     fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
