@@ -290,7 +290,7 @@ theorem worker_store_at_base {parent child : term.Terms} {reader : env.Environme
     (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
     (envOK : EnvOK parent reader tag rows) (dead : tag.live = false)
     (childLevels : LevelArenaWF child.u.levels)
-    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes) (univs : ArenaExtends parent.u.levels child.u.levels)
+    (nodes : TermArenasExtend parent.scope child.scope) (univs : ArenaExtends parent.u.levels child.u.levels)
     (gen : s.generation = some tag.generation) (key : s.verdict_known = tag.known)
     (known : KnownResolutions reader tag tag.known) (receipts : HolderOK child reader s.verdict_known s.native)
     (inv : StoreInv (staticWorld child reader tag tag.known) G s reader)

@@ -27,7 +27,7 @@ theorem view_name_names {vw1 vw2 : nbe.View} (h : vw1.env.names = vw2.env.names)
 /-- The world of an engine over an environment with more rows and the same names extends the world
 of an engine over the earlier environment. -/
 theorem engineWorld_extends_rows {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hnames : F.env.names = M.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) where

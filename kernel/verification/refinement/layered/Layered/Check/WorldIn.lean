@@ -91,7 +91,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn (hF : NativeAuthorizedFrame)
     {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
     (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
     Inv (worldIn A { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
@@ -123,7 +123,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame)
     (hr : RawOfNode (termCell en.t.scope) n r) (h : term.Terms.node en.t n = ok (i, t')) :
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
-      ArenaExtends en.t.scope.nodes t'.scope.nodes ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
+      TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
       ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) i r := by
   obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
@@ -143,7 +143,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn (hF : NativeAuthorizedFrame
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
   obtain ⟨hs, hok', hlw, hinst, hxL⟩ := h.ok ho.store ho.levels ho.inst
-  have hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes := by rw [hs]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend en.t.scope t'.scope := by rw [hs]; exact ArenaExtends.refl _
   have hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta» := by rw [hs]; exact ArenaExtends.refl _
   obtain ⟨hinv', ho', hX⟩ := hinv.term_stepIn hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
     (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))

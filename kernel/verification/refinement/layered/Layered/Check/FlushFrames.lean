@@ -58,7 +58,7 @@ private theorem cRowEdge_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : e
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hE₀ : EnvOK t₀ ev₀ ctx rows)
     (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     {n m : U32} (he : CRowEdge (staticWorld t₁ ev₁ ctx kn) n m) :
     CRowEdge (staticWorld t₀ ev₀ ctx kn) n m := by
   have hxNode : ∀ e nd, (staticWorld t₀ ev₀ ctx kn).node e = some nd →
@@ -94,7 +94,7 @@ private theorem cFootprint_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ :
     {g : GenContextC} {K : U32 → Prop}
     (hE₀ : EnvOK t₀ ev₀ ctx rows)
     (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     {n : U32} (hfp : CFootprint (staticWorld t₁ ev₁ ctx kn) g K n) :
     CFootprint (staticWorld t₀ ev₀ ctx kn) g K n := by
   induction hfp with
@@ -116,7 +116,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
     (hAuthEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).authorized n = (staticWorld t₀ ev₀ ctx kn).authorized n)
     (hNatOpEq : ∀ n op, (staticWorld t₁ ev₁ ctx kn).decl n ≠ none →
       (staticWorld t₁ ev₁ ctx kn).natOp n = some op → (staticWorld t₀ ev₀ ctx kn).natOp n = some op)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hkm₁ : GenKnownMatch (staticWorld t₁ ev₁ ctx kn) g₀) :
     let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B

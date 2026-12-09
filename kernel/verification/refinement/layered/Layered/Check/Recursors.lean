@@ -315,7 +315,7 @@ include hF in
 theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
     (hsc : ScopeOnly en.t t') (hok' : StoreOK t'.u.levels t'.scope)
-    (hx : ArenaExtends en.t.scope.nodes t'.scope.nodes) :
+    (hx : TermArenasExtend en.t.scope t'.scope) :
     QuotePost rows G Δ en { en with t := t' } G := by
   have hu : t'.u = en.t.u := by rw [show t' = { en.t with scope := t'.scope } from hsc]
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
@@ -864,7 +864,7 @@ theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     {gs gs' : Option inductive.Gadgets} {n0 : Nat}
     {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
     (h : MotiveCert W T Δ en gs n0 pqs levels elim i info) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     MotiveCert W' T' Δ en' gs' n0 pqs levels elim i info := by
   obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6, h7⟩ := h

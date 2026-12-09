@@ -25,7 +25,7 @@ def AuthorizedMono : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (rs rs' : U32 → Option env.Decl) (n : U32),
     StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
     EnvOK t' ev' synthetic.Context.LIVE rs' →
-    ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
+    TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
     (∀ m d, rs m = some d → rs' m = some d) →
     NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
     (∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a)) →
@@ -420,7 +420,7 @@ theorem fresh_universe_ok (hauth : AuthorizedMono) {ev ev' : env.Environment} {p
     NameTablesOK ev' ∧ ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
       EnvOK t' ev' synthetic.Context.LIVE rs' →
-      ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
+      TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t ev synthetic.Context.LIVE m →
       NativeMatch t' ev' synthetic.Context.LIVE m := by

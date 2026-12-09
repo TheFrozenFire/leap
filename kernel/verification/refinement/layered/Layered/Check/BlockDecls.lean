@@ -79,7 +79,7 @@ stay, keep the declarations closed: the earlier rows through the store's growth 
 earlier store), the new rows by their own closure. -/
 theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx : synthetic.Context}
     {rows R : U32 → Option env.Decl} (hdc : DeclsClosed t0 ev0) (henv0 : EnvOK t0 ev0 ctx rows)
-    (hx : ArenaExtends t0.scope.nodes t.scope.nodes) (hrows : EnvRows ev R)
+    (hx : TermArenasExtend t0.scope t.scope) (hrows : EnvRows ev R)
     (hkeep : ∀ n d, rows n = some d → R n = some d)
     (hspell : ∀ nm ∈ strLitNames, Spelled ev0 nm → Spelled ev nm)
     (hnew : ∀ n d, R n = some d → rows n = none →
@@ -172,7 +172,7 @@ def GenerateNestedOK : Prop :=
         ∀ m ∈ declMeta d, m ∈ blockNames inds.val ctors.val ([]) ∨ m ∈ v.1.val.map (·.name)) ∧
     StoreOK out4.t.u.levels out4.t.scope ∧ LevelArenaWF out4.t.u.levels ∧ InstOK out4.t ∧
       v.2.2.2.2.1.val < arenaLen out4.t.u.levels ∧
-      ArenaExtends input3.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend input3.t.scope out4.t.scope ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
       ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) ∧
@@ -244,7 +244,7 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
       ∀ m ∈ declMeta d, m ∈ blockNames inds.val ctors.val ([]) ∨ m ∈ decls.val.map (·.name))
     (hindMeta : ∀ i ∈ inds.val, i.d.«partial» = false ∧ (∀ n ∈ i.ctors.val, n ∈ blockNames inds.val ctors.val ([])) ∧
       ∀ n ∈ i.all.val, n ∈ blockNames inds.val ctors.val ([]))
-    (hx : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
+    (hx : TermArenasExtend input.t.scope out.t.scope)
     (hspell : ∀ nm ∈ strLitNames, Spelled input.env nm → Spelled out.env nm) :
     DeclsClosed out.t out.env := by
   obtain ⟨ds, hds, hrowsOut, hmarks⟩ := block_tail_marks hbv hinst hval hokR hlwR hinstR hER hres hfsR hdc4

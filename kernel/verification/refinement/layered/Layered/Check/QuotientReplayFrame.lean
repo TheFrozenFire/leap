@@ -37,7 +37,7 @@ private theorem quotient_eq_terms {t t' start : term.Terms} {e : env.Environment
     (accepted : quotient.check_eq ck eq eu former ctor = ok (.Ok (), checked))
     (returned : check.Checker.into_parts checked = ok (t', rest)) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels := by
+      TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels := by
   obtain ⟨shape, store', levels', inst', levelGrow, levelCell⟩ := terms_level_ok store levels inst level
   have scope : start.scope = t.scope := by rw [shape]
   have terms := quotient_checker_terms fresh
@@ -76,7 +76,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       check.Checker.new start input.env synthetic.Context.LIVE s ps = ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
-      ArenaExtends input.t.scope.nodes stage.en.t.scope.nodes ∧
+      TermArenasExtend input.t.scope stage.en.t.scope ∧
       ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
       RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
       check.Checker.infer_sort stage d.ty true = ok (.Ok l, checked) ∧ output.t = checked.en.t := by
@@ -123,7 +123,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
     cases (Prod.mk.inj (Result.ok_injective run)).1
   have eqStage : ∃ t2 eqKey, third = .inl (t2, eqKey) ∧
       StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
-      ArenaExtends input.t.scope.nodes t2.scope.nodes ∧ ArenaExtends input.t.u.levels t2.u.levels := by
+      TermArenasExtend input.t.scope t2.scope ∧ ArenaExtends input.t.u.levels t2.u.levels := by
     cases eq with
     | none =>
       cases Result.ok_injective guardEq
@@ -238,7 +238,7 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
       check.Checker.new start e synthetic.Context.LIVE s ps = ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
-      ArenaExtends input.t.scope.nodes stage.en.t.scope.nodes ∧
+      TermArenasExtend input.t.scope stage.en.t.scope ∧
       ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
       RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
       check.Checker.infer_sort stage d.ty true = ok (.Ok l, checked) ∧ output.t = checked.en.t := by

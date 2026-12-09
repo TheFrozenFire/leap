@@ -35,7 +35,7 @@ private theorem worldExtends_staticWorld_dead
     {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment} {ctx : synthetic.Context}
     {rows₀ rows₁ : U32 → Option env.Decl}
     (hE₀ : EnvOK t₀ ev₀ ctx rows₀) (hE₁ : EnvOK t₁ ev₁ ctx rows₁)
-    (hxN : ArenaExtends t₀.scope.nodes t₁.scope.nodes)
+    (hxN : TermArenasExtend t₀.scope t₁.scope)
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hxNm : ArenaExtends ev₀.names ev₁.names)
     (hSub : ∀ n d, rows₀ n = some d → rows₁ n = some d)
@@ -215,7 +215,7 @@ theorem storePool_extend_rows
     {inp inp' : parse.Input} {rows rows' : U32 → Option env.Decl}
     (hE : EnvOK inp.t inp.env inp.context rows)
     (hE' : EnvOK inp'.t inp'.env inp'.context rows')
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes)
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope)
     (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxNm : ArenaExtends inp.env.names inp'.env.names)
     (hxK : ArenaExtends inp.env.name_keys inp'.env.name_keys)

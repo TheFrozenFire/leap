@@ -190,7 +190,7 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3
         (by rw [he2]; exact hnt) hdc3
         (LiteralAdmission.grow_cells hsok2 hdc2 hlit2 hxN3 (fun _ hu => hu) rfl (fun _ _ sp => sp))
-    have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
     refine ⟨hlitR, ?_⟩
     intro n hn d hd
     simp only [hrem, List.mem_cons] at hn

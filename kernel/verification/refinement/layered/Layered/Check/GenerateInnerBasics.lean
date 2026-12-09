@@ -102,14 +102,14 @@ def ComputationRulesFrame : Prop :=
     inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
       (∀ m, (m, true) ∈ inp'.checks.native.contents.entries →
         ((m, true) ∈ inp.checks.native.contents.entries ∧ inp'.checks.verdict_known = inp.checks.verdict_known) ∨
         ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.checks.verdict_known = inp.base_verdicts.1))
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
-    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hlw : InMemoryArenaWF t.u.levels)
+    (hn : TermArenasExtend t.scope t'.scope) (hlw : InMemoryArenaWF t.u.levels)
     (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
     RowOK t' ev' d := by
   obtain ⟨⟨r1, hr1, h1⟩, h2, h3, h4, h5, h6, h7, h8⟩ := h

@@ -210,7 +210,7 @@ def GadgetsOK (t : term.Terms) (rows : U32 → Option env.Decl) (g : inductive.G
   (∀ n, some n ∈ g.unary.val → GadgetOK t rows false n) ∧ (∀ n, some n ∈ g.binary.val → GadgetOK t rows true n)
 
 theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl} {binary : Bool} {n : U32}
-    (h : GadgetOK t rows binary n) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetOK t rows binary n) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) (hsub : ∀ m d, rows m = some d → rows' m = some d) :
     GadgetOK t' rows' binary n := by
   obtain ⟨d, value, hints, sort, body, l, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
@@ -370,18 +370,18 @@ def GadgetsInv (t : term.Terms) (rows : U32 → Option env.Decl) (gs : Option in
   ∀ g, gs = some g → GadgetsOK t rows g
 
 theorem GadgetsInv.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs : Option inductive.Gadgets}
-    (h : GadgetsInv t rows gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsInv t rows gs) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs := fun g hg =>
   let ⟨hu, hb⟩ := h g hg
   ⟨fun n hm => (hu n hm).mono hn hl (fun _ _ h => h), fun n hm => (hb n hm).mono hn hl (fun _ _ h => h)⟩
 
 theorem GadgetsOK.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {g : inductive.Gadgets}
-    (h : GadgetsOK t rows g) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsOK t rows g) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsOK t' rows g :=
   ⟨fun n hm => (h.1 n hm).mono hn hl (fun _ _ h => h), fun n hm => (h.2 n hm).mono hn hl (fun _ _ h => h)⟩
 
 theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs gs' : Option inductive.Gadgets}
-    (h : GadgetsInv t rows gs) (hgs : gs' = gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (h : GadgetsInv t rows gs) (hgs : gs' = gs) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs' := by
   subst hgs; exact h.mono hn hl
 

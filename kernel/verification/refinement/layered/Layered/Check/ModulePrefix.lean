@@ -125,7 +125,7 @@ theorem ModuleInputAt.reads_frame {before after : parse.Input} {event next : Nat
     (rowIndex : after.views.next_row = before.views.next_row)
     (retained : ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
       env.Environment.get before.env key = Result.ok (.Ok row))
-    (nodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes)
+    (nodes : TermArenasExtend before.t.scope after.t.scope)
     (levels : ArenaExtends before.t.u.levels after.t.u.levels)
     (advance : event ≤ next) : ModuleInputAt after next := by
   obtain ⟨history, prior⟩ := entry.history
@@ -164,7 +164,7 @@ theorem ModuleInputAt.keep_rows {before after : parse.Input} {event next : Nat}
       (moduleViewFields before.views, decodeOwnerFields before.views))
     (retained : ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
       env.Environment.get before.env key = Result.ok (.Ok row))
-    (nodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes)
+    (nodes : TermArenasExtend before.t.scope after.t.scope)
     (levels : ArenaExtends before.t.u.levels after.t.u.levels)
     (advance : event ≤ next) : ModuleInputAt after next := by
   have mask : after.views.partial_definitions = before.views.partial_definitions := congrArg (fun fields => fields.1.1) views
@@ -648,7 +648,7 @@ theorem ModuleInputAt.checkpoint_after_flush {before after : parse.Input} {event
     entry.ready.names.tables.2.1 began
   obtain ⟨store, levels, memo, nodesAt, _, levelsAt, _⟩ := terms_freeze_ok
     entry.ready.store entry.ready.levels entry.ready.inst (fun _ _ _ h => arc _ _ _ h) freeze
-  have keepNodes : ArenaExtends before.t.scope.nodes after.t.scope.nodes := by
+  have keepNodes : TermArenasExtend before.t.scope after.t.scope := by
     intro slot cell found
     simpa only [nodesAt] using found
   have keepLevels : ArenaExtends before.t.u.levels after.t.u.levels := by
@@ -1310,7 +1310,7 @@ theorem ModuleInputAt.finish {before after : parse.Input} {event : Nat}
     (call : parse.Input.finish before = Result.ok (verdict, after)) :
     ModuleInputAt after event ∧ EnvJournaled after.env snapshots ∧
       after.views = before.views ∧ after.transaction = before.transaction ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
   obtain ⟨ready, views, rows, nodes, levels, metas⟩ := entry.ready.finish arc okFrame errFrame call
   obtain ⟨mid, _, frame, _, _, envAt, _⟩ :=
@@ -1421,7 +1421,7 @@ theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
     (blockExtent : cp.views.blocks.val = saved.views.installed_blocks.val.length)
     (markCurrent : cp.views.current = saved.views.current)
     (markRow : cp.views.next_row = saved.views.next_row)
-    (nodes : ArenaExtends saved.t.scope.nodes before.t.scope.nodes)
+    (nodes : TermArenasExtend saved.t.scope before.t.scope)
     (metas : ArenaExtends saved.t.scope.meta before.t.scope.meta)
     (levels : ArenaExtends saved.t.u.levels before.t.u.levels)
     (closures : BaseExtends saved.views.closures before.views.closures)
@@ -1734,7 +1734,7 @@ theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
     (ownerBacking : before.views.owners.base = mark.input.views.owners.base)
     (moduleBacking : before.views.modules.flat = mark.input.views.modules.flat)
     (registryBacking : before.views.artifacts.flat = mark.input.views.artifacts.flat)
-    (nodes : ArenaExtends mark.input.t.scope.nodes before.t.scope.nodes)
+    (nodes : TermArenasExtend mark.input.t.scope before.t.scope)
     (metas : ArenaExtends mark.input.t.scope.meta before.t.scope.meta)
     (levels : ArenaExtends mark.input.t.u.levels before.t.u.levels)
     (closures : BaseExtends mark.input.views.closures before.views.closures)

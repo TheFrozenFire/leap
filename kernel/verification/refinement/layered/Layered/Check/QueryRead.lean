@@ -188,7 +188,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
         e.val < termLen t.scope →
         ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        ArenaExtends t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
         inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => CTermNames (engineWorld ck'.en).node e c ∨
@@ -385,7 +385,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
         e.val < termLen t.scope →
         ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        ArenaExtends t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
         inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => CTermNames (engineWorld ck'.en).node e c ∨
@@ -510,7 +510,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
         e.val < termLen t.scope →
         ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        ArenaExtends t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
         inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
@@ -576,7 +576,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
       have := hfsA; rw [hls1] at this; simpa [alloc.vec.Vec.new] using this
     exact freeArgs_eq hxs h1
   subst hfsE
-  have hx12 : ArenaExtends c1.en.t.scope.nodes ck2.en.t.scope.nodes := hpSA.xN.trans hq.xN
+  have hx12 : TermArenasExtend c1.en.t.scope ck2.en.t.scope := hpSA.xN.trans hq.xN
   have hloc2 : ck2.en.locals.val = [] ++ zs := by
     rw [hlocs2]
     change c1.en.locals.val = [] ++ zs
@@ -618,7 +618,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
       | none => rfl
       | some nd => rw [hL.nodesAgreeInv u nd hl] at hw; cases hw
   have hnd' : ∀ u : U32, termCell ck'.en.t.scope u.val = L.nodes u.val := hnd
-  have hxA : ArenaExtends c1.en.t.scope.nodes ck'.en.t.scope.nodes := hx12.trans hpB.xN
+  have hxA : TermArenasExtend c1.en.t.scope ck'.en.t.scope := hx12.trans hpB.xN
   have hA1 : peelWrittenBinders L.nodes n.val e = some (bsA, bodyA) := by
     rw [← peelWrittenBinders_congr hnd' n.val e]; exact peelWrittenBinders_mono hxA n.val e hpeelA
   rw [hA1] at hpeel1
@@ -708,7 +708,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
         e.val < termLen t.scope →
         ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        ArenaExtends t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
+        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
         inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
@@ -777,7 +777,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
       have := hfsA; rw [hls1] at this; simpa [alloc.vec.Vec.new] using this
     exact freeArgs_eq hxs h1
   subst hfsE
-  have hx12 : ArenaExtends c1.en.t.scope.nodes ck2.en.t.scope.nodes := hpSA.xN.trans hq.xN
+  have hx12 : TermArenasExtend c1.en.t.scope ck2.en.t.scope := hpSA.xN.trans hq.xN
   have hloc2 : ck2.en.locals.val = [] ++ zs := by
     rw [hlocs2]
     change c1.en.locals.val = [] ++ zs
@@ -819,7 +819,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
       | none => rfl
       | some nd => rw [hL.nodesAgreeInv u nd hl] at hw; cases hw
   have hnd' : ∀ u : U32, termCell ck'.en.t.scope u.val = L.nodes u.val := hnd
-  have hxA : ArenaExtends c1.en.t.scope.nodes ck'.en.t.scope.nodes := hx12.trans hpB.xN
+  have hxA : TermArenasExtend c1.en.t.scope ck'.en.t.scope := hx12.trans hpB.xN
   have hA1 : peelWrittenBinders L.nodes n.val e = some (bsA, bodyA) := by
     rw [← peelWrittenBinders_congr hnd' n.val e]; exact peelWrittenBinders_mono hxA n.val e hpeelA
   rw [hA1] at hpeel1

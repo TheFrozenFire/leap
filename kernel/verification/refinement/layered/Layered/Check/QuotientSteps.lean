@@ -150,12 +150,12 @@ structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
   ok : StoreOK t.u.levels t.scope
   raws : ∀ p ∈ rs, RawTermDenotes (termCell t.scope) p.1 p.2
   vars : ∀ p ∈ vs, VarOK t.scope.nodes locals p.1 p.2
-  ext : ArenaExtends t0.scope.nodes t.scope.nodes
+  ext : TermArenasExtend t0.scope t.scope
   scope : ScopeOnly t0 t
 
 theorem QS.extend {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {i : U32} {r : RawTerm}
-    (hq : QS t0 t locals rs vs) (hok : StoreOK t'.u.levels t'.scope) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hq : QS t0 t locals rs vs) (hok : StoreOK t'.u.levels t'.scope) (hx : TermArenasExtend t.scope t'.scope)
     (hs : ScopeOnly t t') (hr : RawTermDenotes (termCell t'.scope) i r) : QS t0 t' locals ((i, r) :: rs) vs where
   ok := hok
   raws := fun p hp => by
@@ -223,7 +223,7 @@ theorem qs_local {t0 : term.Terms} {ck ck' : check.Checker} {ty h : U32} {T : Ra
     ∃ x : U32, x.val = ck.en.locals.val.length ∧
       ck'.en.locals.val.length = ck.en.locals.val.length + 1 ∧
       QS t0 ck'.en.t ck'.en.locals ((h, .free x) :: rs) ((h, (x, T)) :: vs) ∧ Grown ck ck' ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes := by
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope := by
   have hsc := checker_local_scope hl
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hok, hext, _, hcell⟩ := checker_local_ok hq.ok hl
   refine ⟨x, hx, by simp [hlv], ⟨hok, fun p hp => ?_, fun p hp => ?_, hq.ext.trans hext, hq.scope.trans hsc⟩,
@@ -254,7 +254,7 @@ theorem qs_bind {t0 : term.Terms} {ck ck' : check.Checker} {vars : Slice U32} {b
     (hv : List.Forall₂ (fun h p => (h, p) ∈ vs) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
     (hb : (body, rb) ∈ rs) (h : check.Checker.bind ck vars body lam = ok (r, ck')) :
     ck'.en.locals = ck.en.locals ∧ QS t0 ck'.en.t ck'.en.locals ((r, bindRaw lam xs rb) :: rs) vs ∧
-      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes := by
+      Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope := by
   obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h
   obtain ⟨t', rfl, hok, hx, _, hr⟩ :=
     checker_bind_ok hq.ok (hv.imp (fun _ _ hm => hq.vars _ hm)) hsmall (hq.raws _ hb) h

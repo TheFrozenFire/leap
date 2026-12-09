@@ -80,7 +80,7 @@ private theorem positiveContext_resolves {ev ev' : env.Environment} {ctx : synth
 Its existing receipts then grow along the term, name and declaration tables. -/
 theorem HolderOK.grow {ts tt : term.Terms} {evs evt : env.Environment} {key : nbe.Known}
     {vs : NativeVerdicts} (h : HolderOK ts evs key vs)
-    (nodes : ArenaExtends ts.scope.nodes tt.scope.nodes) (levels : ArenaExtends ts.u.levels tt.u.levels)
+    (nodes : TermArenasExtend ts.scope tt.scope) (levels : ArenaExtends ts.u.levels tt.u.levels)
     (keys : IndexExtends evs.name_keys evt.name_keys) (names : IndexExtends evs.names evt.names)
     (rows : RowsKept evs evt) : HolderOK tt evt key vs := by
   intro ctx heads

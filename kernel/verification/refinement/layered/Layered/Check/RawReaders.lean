@@ -258,7 +258,7 @@ private theorem literalAdmission_of_pending {inp : parse.Input} (ready : Pending
 theorem raw_literals_grow {a b : parse.Input}
     (plain : a.recording_deps = false) (plain' : b.recording_deps = false)
     (closed : DepClosed a) (closed' : DepClosed b) (lit : LiteralAdmission a)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (deps : b.dependencies = a.dependencies)
+    (nodes : TermArenasExtend a.t.scope b.t.scope) (deps : b.dependencies = a.dependencies)
     (flag : b.string_package = a.string_package)
     (spell : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
   have ready := pending_of_admission lit plain

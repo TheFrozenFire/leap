@@ -471,7 +471,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-      ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧
+      TermArenasExtend inp.t.scope ck6.en.t.scope ∧
       ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
       ∀ (g : GenContextC),
         let W := engineWorld ck6.en
@@ -481,7 +481,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
           (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+          TermArenasExtend inp.t.scope inp'.t.scope ∧
           ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
           ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∀ (L : LogicalWorld),

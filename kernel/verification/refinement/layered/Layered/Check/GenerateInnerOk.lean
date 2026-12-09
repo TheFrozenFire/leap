@@ -71,7 +71,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
         WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
       ck3.en.env = taken.env ∧ ck3.en.context = ctx ∧ ck3.en.known = kn2 ∧ ck3.en.«meta».val = [] ∧
       Δ2.params = v.val ∧ Δ2.unsafe_ = unsafe_ ∧ Δ2.partial_ = false ∧
-      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧ ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
+      TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧ ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added) ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = taken.env ∧ ck0.en.context = ctx ∧
         CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
@@ -116,7 +116,7 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
   have hctx3 : ck3.en.context = ctx := by rw [hq3.context, hctx2]
   have hE3 : EnvOK ck3.en.t taken.env ctx rows1 := by
     have := hq3.outer.env; rw [hev3, hctx3] at this; exact this
-  have hxN3 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes := by
+  have hxN3 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope := by
     have := hq3.xN; rw [ht2] at this; exact this
   have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
     have := hq3.xL; rw [ht2] at this; exact this
@@ -168,7 +168,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
         WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
       ck5.en.env = taken.env ∧ ck5.en.context = ctx ∧ ck5.en.known = kn4 ∧ ck5.en.«meta».val = [] ∧
       Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false ∧
-      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
+      TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
@@ -196,7 +196,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
       exact ⟨G4, Δ4, hinv4, fun h => absurd h hr, ho4, hloc4, ht4, hev4, hctx4, hm4, hpar4, huns4, hpart4⟩
   obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok hF heo hinv4 ho4 hm4
     (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
-  have hxN : ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes := by
+  have hxN : TermArenasExtend ck3.en.t.scope ck5.en.t.scope := by
     have := hq5.xN; rw [ht4] at this; exact this
   have hxL : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels := by
     have := hq5.xL; rw [ht4] at this; exact this
@@ -369,7 +369,7 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     (hinv5 : Inv (engineWorld ck5.en) G5 Δ5 ck5.en) (ho5 : OuterOK rows2 ck5.en)
     (hok7 : StoreOK taken.t.u.levels taken.t.scope) (hlw7 : LevelArenaWF taken.t.u.levels) (hinst7 : InstOK taken.t)
     (hE7 : EnvOK taken.t taken.env ctx rows2)
-    (hxN7 : ArenaExtends ck5.en.t.scope.nodes taken.t.scope.nodes)
+    (hxN7 : TermArenasExtend ck5.en.t.scope taken.t.scope)
     (hxL7 : ArenaExtends ck5.en.t.u.levels taken.t.u.levels)
     (hnames7 : ArenaExtends ck5.en.env.names taken.env.names)
     {kn7 : nbe.Known} (hkn7 : nbe.Known.new taken.env ctx = ok kn7) (hKO7 : KnownOK taken.env ctx kn7)
@@ -419,7 +419,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
     (hcr : inductive.check_computation_rules inp3 decls = ok (.Ok (), inp4))
     (hir : inductive.install_rules inp4 decls = ok inp5) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
-      ArenaExtends t9.scope.nodes inp5.t.scope.nodes ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
+      TermArenasExtend t9.scope inp5.t.scope ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
       inp5.env.names = e.names ∧ inp5.env.name_map = e.name_map ∧ inp5.env.name_keys = e.name_keys ∧
       inp5.env.name_intern = e.name_intern ∧
       (∀ W, NativeOK W ⟨inp5.checks, inp5.env⟩ → StoreInv W Ghost.init inp5.checks inp5.env) ∧
@@ -649,8 +649,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       LevelArenaWF ck3.en.t.u.levels ∧
       (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
       WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) ∧
-      ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes ∧
-      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+      TermArenasExtend inp.t.scope ck1.en.t.scope ∧
+      TermArenasExtend ck1.en.t.scope ck3.en.t.scope ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
@@ -661,7 +661,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧
       LevelArenaWF ck5.en.t.u.levels ∧
       (p3.ctx = p2.ctx → WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
-      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+      TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
@@ -691,9 +691,9 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
         recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
       res.val < arenaLen out.t.u.levels ∧
-      ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
-      ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
-      ArenaExtends ck8.en.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends ck8.en.t.u.levels out.t.u.levels ∧
+      TermArenasExtend inp.t.scope out.t.scope ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
+      TermArenasExtend ck5.en.t.scope out.t.scope ∧ ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
+      TermArenasExtend ck8.en.t.scope out.t.scope ∧ ArenaExtends ck8.en.t.u.levels out.t.u.levels ∧
       ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
       ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
@@ -746,7 +746,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hW1 : WorldOf inp.t inp.env p1.ctx inp.context.known (staticWorld inp.t inp.env inp.context inp.context.known) := by
     rw [hctx1e]; exact worldOf_static _ _ _ _
   obtain ⟨hsc0, -, -, -, hxLt0⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxNt0 : ArenaExtends inp.t.scope.nodes t.scope.nodes := by rw [hsc0]; exact ArenaExtends.refl _
+  have hxNt0 : TermArenasExtend inp.t.scope t.scope := by rw [hsc0]; exact ArenaExtends.refl _
   have checksT : HolderOK t inp.env inp.checks.verdict_known inp.checks.native :=
     HolderOK.grow checks hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
   have baseT : HolderOK t inp.env inp.base_verdicts.1 inp.base_verdicts.2 :=
@@ -1143,7 +1143,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       native4 nativeOld4 hNat4
   rw [hpt4] at ht7
   rw [hpe4] at hev7
-  have hN57 : ArenaExtends ck5.en.t.scope.nodes ck7.en.t.scope.nodes := by
+  have hN57 : TermArenasExtend ck5.en.t.scope ck7.en.t.scope := by
     rw [ht7, hsc7]; exact ArenaExtends.refl _
   have htys7 : ∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope := fun i hi =>
     Nat.lt_of_lt_of_le (htys i hi)
@@ -1174,7 +1174,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hnI3 : p3.taken.env.names = inp.env.names := by rw [hpe3, hn2, hpe2, hn1]
   have hmI3 : p3.taken.env.name_map = inp.env.name_map := by rw [hpe3, hmap2, hpe2, hmap1]
   have hIE : ArenaExtends inp.env.names e7.names := by rw [← hnI3]; exact hnm7
-  have hxN78 : ArenaExtends t7.scope.nodes ck8.en.t.scope.nodes := by
+  have hxN78 : TermArenasExtend t7.scope ck8.en.t.scope := by
     have := hq8.xN; rw [ht7] at this; exact this
   have hxL78 : ArenaExtends t7.u.levels ck8.en.t.u.levels := by
     have := hq8.xL; rw [ht7] at this; exact this
@@ -1213,7 +1213,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     rw [hsn] at hnm
     simp at hnm
     exact hnm
-  have hN58 : ArenaExtends ck5.en.t.scope.nodes ck8.en.t.scope.nodes := by
+  have hN58 : TermArenasExtend ck5.en.t.scope ck8.en.t.scope := by
     rw [← hsc7]; exact hxN78
   have hL58 : ArenaExtends ck5.en.t.u.levels ck8.en.t.u.levels := hxL7.trans hxL78
   -- the positive verdicts the block hands on come from the entry's checking store or its base verdicts

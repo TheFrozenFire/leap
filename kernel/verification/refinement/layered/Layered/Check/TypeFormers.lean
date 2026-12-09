@@ -306,7 +306,7 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (h : check.Checker.local ck ty val binder = ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ScopeOnly ck.en.t ck'.en.t ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
       Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = [] := by
@@ -560,7 +560,7 @@ def ParamCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (d p : U
 
 theorem ParamCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine} {d p : U32}
     (h : ParamCert W T Δ en d p) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : ParamCert W' T' Δ en' d p := by
   obtain ⟨added, hadd⟩ := hloc
   obtain ⟨i, pt, o, va, vb, hc, hl, hRa, hRb, hcv⟩ := h
@@ -591,7 +591,7 @@ def BinderFact (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : O
 theorem BinderFact.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
     {gs gs' : Option inductive.Gadgets} {params params' : alloc.vec.Vec U32} {np k : Nat} {xa : U32 × U32}
     (h : BinderFact W T Δ en gs params np k xa) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderFact W' T' Δ en' gs' params' np k xa := by
@@ -620,7 +620,7 @@ def BinderPolarity (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs
 theorem BinderPolarity.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
     {gs gs' : Option inductive.Gadgets} {first : Bool} {np k : Nat} {xa : U32 × U32}
     (h : BinderPolarity W T Δ en gs first np k xa) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderPolarity W' T' Δ en' gs' first np k xa := by
   obtain ⟨h1, h2⟩ := h
@@ -1486,7 +1486,7 @@ def FormerCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : O
 theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
     {gs gs' : Option inductive.Gadgets} {params params' : alloc.vec.Vec U32} {np : Nat} {ty : U32} {n : Nat}
     {ul : Lvl} (h : FormerCert W T Δ en gs params np ty n ul) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes) (hl : ArenaExtends en.t.u.levels en'.t.u.levels)
+    (hn : TermArenasExtend en.t.scope en'.t.scope) (hl : ArenaExtends en.t.u.levels en'.t.u.levels)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     FormerCert W' T' Δ en' gs' params' np ty n ul := by
@@ -1539,7 +1539,7 @@ theorem FormerCertClean.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine
     {xs : List (U32 × U32)} {ul : Lvl}
     (h : FormerCertClean (engineWorld en) T Δ en gs params K ty np xs ul)
     (hX : WorldExtends (engineWorld en) (engineWorld en')) (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes) (hl : ArenaExtends en.t.u.levels en'.t.u.levels)
+    (hn : TermArenasExtend en.t.scope en'.t.scope) (hl : ArenaExtends en.t.u.levels en'.t.u.levels)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) (hok : StoreOK en.t.u.levels en.t.scope) :
     FormerCertClean (engineWorld en') T' Δ en' gs' params' K ty np xs ul := by

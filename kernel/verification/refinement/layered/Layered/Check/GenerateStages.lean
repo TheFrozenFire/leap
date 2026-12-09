@@ -53,7 +53,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ OuterOK rows ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
       ck1.en.env = inp.env ∧ ck1.en.context = ctx ∧ ck1.en.known = kn ∧
       ck1.en.«meta».val = [] ∧ Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
-      ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes ∧
+      TermArenasExtend inp.t.scope ck1.en.t.scope ∧
       ArenaExtends inp.t.u.levels ck1.en.t.u.levels ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
@@ -95,7 +95,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   replace hEI : EnvOK inp.t inp.env ctx rows := envCtx _ _ hEL
   -- the universe parameters
   obtain ⟨hsc, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxNT : ArenaExtends inp.t.scope.nodes t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxNT : TermArenasExtend inp.t.scope t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have hET : EnvOK t inp.env ctx rows :=
     hEI.grow hxNT hlwI.mem hlwT.mem hxLT
   -- the input's world as an engine
@@ -143,7 +143,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   have hev1 : ck1.en.env = inp.env := by rw [hq1.env, hev0]
   have hctx1 : ck1.en.context = ctx := by rw [hq1.context, hctx0]
   have hkn1 : ck1.en.known = kn := by rw [hq1.known, hkn0, hknc']
-  have hxN1 : ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes := by
+  have hxN1 : TermArenasExtend inp.t.scope ck1.en.t.scope := by
     have := hq1.xN; rw [htc] at this; exact hxNT.trans this
   have hxL1 : ArenaExtends inp.t.u.levels ck1.en.t.u.levels := by
     have := hq1.xL; rw [htc] at this; exact hxLT.trans this
@@ -304,7 +304,7 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
     (hE' : EnvOK t' ev' ctx' rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
-    (hxN : ArenaExtends ck.en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends ck.en.t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend ck.en.t.scope t'.scope) (hxL : ArenaExtends ck.en.t.u.levels t'.u.levels)
     (hnames : ArenaExtends ck.en.env.names ev'.names)
     (hkn : nbe.Known.new ev' ctx' = ok ck.en.known) (hKO : KnownOK ev' ctx' ck.en.known)
     (hauth : ∀ n, NativeMatch ck.en.t ck.en.env ck.en.context n → NativeMatch t' ev' ctx' n)

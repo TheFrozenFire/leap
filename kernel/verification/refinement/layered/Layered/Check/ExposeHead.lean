@@ -55,13 +55,13 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
     (h : inductive.expose_head ck e = ok (o, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∀ i, o = some i → ∃ raw', RawTermDenotes (termCell ck'.en.t.scope) i raw' ∧
         ExposeStep (termCell ck'.en.t.scope) (arenaCell ck'.en.t.u.levels) rows raw raw' := by
   have hnone : (none, ck) = (o, ck') → ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
-      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∀ i, o = some i → ∃ raw', RawTermDenotes (termCell ck'.en.t.scope) i raw' ∧
@@ -71,14 +71,14 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
     exact ⟨rfl, ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun _ hi => by cases hi⟩
   -- The tail shared by the three contractions: the head applied to the remaining arguments.
   have finish : ∀ (t1 t2 : term.Terms) (head i : U32) (rest : Slice U32) (H : RawTerm) (ras : List RawTerm),
-      ArenaExtends ck.en.t.scope.nodes t1.scope.nodes → ArenaExtends ck.en.t.u.levels t1.u.levels →
+      TermArenasExtend ck.en.t.scope t1.scope → ArenaExtends ck.en.t.u.levels t1.u.levels →
       StoreOK t1.u.levels t1.scope → LevelArenaWF t1.u.levels → InstOK t1 →
       RawTermDenotes (termCell t1.scope) head H →
       List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) rest.val ras →
       term.Terms.apps t1 head rest = ok (i, t2) →
-      ArenaExtends ck.en.t.scope.nodes t2.scope.nodes ∧ ArenaExtends ck.en.t.u.levels t2.u.levels ∧
+      TermArenasExtend ck.en.t.scope t2.scope ∧ ArenaExtends ck.en.t.u.levels t2.u.levels ∧
         StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
-        ArenaExtends t1.scope.nodes t2.scope.nodes ∧ t2.u = t1.u ∧
+        TermArenasExtend t1.scope t2.scope ∧ t2.u = t1.u ∧
         RawTermDenotes (termCell t2.scope) i (ras.foldl .app H) := by
     intro t1 t2 head i rest H ras hx1 hl1 hok1 hw1 hi1 hH hras happ
     obtain ⟨hok2, hx2, hu2, hi⟩ :=

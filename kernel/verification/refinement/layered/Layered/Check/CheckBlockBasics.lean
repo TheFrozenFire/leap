@@ -479,7 +479,7 @@ def NestedPassFrame : Prop :=
     inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
     inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
-      ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
+      TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
       HolderOK inp2.t inp.env inp2.checks.verdict_known inp2.checks.native ∧
       ∃ G', StoreInv (staticWorld inp2.t inp.env inp.context inp.context.known) G' inp2.checks inp.env
@@ -513,13 +513,13 @@ def NestedPassRefusalFrame : Prop :=
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     (inductive.Nested.new inp inds ctors = ok (.Err e, inp1) →
       inp1 = { inp with t := inp1.t, checks := inp1.checks } ∧
-        ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
+        TermArenasExtend inp.t.scope inp1.t.scope ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
         StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
         HolderOK inp1.t inp.env inp1.checks.verdict_known inp1.checks.native) ∧
     (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
       inductive.Nested.replace_ctors nst inp1 = ok (.Err e, nst1, inp2) →
       inp2 = { inp with t := inp2.t, checks := inp2.checks, env := inp2.env } ∧
-        ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
+        TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
         StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
         inp2.env.decls = inp.env.decls ∧ inp2.env.synthetic_installs = inp.env.synthetic_installs ∧
         NamesGrow inp.env inp2.env ∧ NamesKeep inp.env inp2.env ∧ ArenaExtends inp.env.name_keys inp2.env.name_keys ∧
@@ -543,7 +543,7 @@ def RecursorNamesFrame : Prop :=
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
       EnvOK t' inp'.env synthetic.Context.LIVE rs' →
-      ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
+      TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t inp.env synthetic.Context.LIVE m →
       NativeMatch t' inp'.env synthetic.Context.LIVE m
@@ -801,7 +801,7 @@ def RecursorNamesAuthFrame : Prop :=
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
       EnvOK t' inp'.env synthetic.Context.LIVE rs' →
-      ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
+      TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t inp.env synthetic.Context.LIVE m →
       NativeMatch t' inp'.env synthetic.Context.LIVE m
@@ -883,13 +883,13 @@ def BuiltinsValidateFrame : Prop :=
     builtins.validate t ev ctx d = ok (r, t') →
     StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels
+      TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels
 
 /-- The term store of an input grows, keeping its invariants. -/
 def TermsGrow (t t' : term.Terms) : Prop :=
   StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels
+      TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels
 
 theorem TermsGrow.refl (t : term.Terms) : TermsGrow t t := fun hok hlw hinst =>
   ⟨hok, hlw, hinst, ArenaExtends.refl _, ArenaExtends.refl _⟩
@@ -943,7 +943,7 @@ theorem check_block_loop_mem :
 theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hE' : EnvOK t' ev synthetic.Context.LIVE rows)
-    (hxN : ArenaExtends t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
     {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = synthetic.Context.LIVE) :
     WorldExtends (engineWorld { en with t := t }) (engineWorld en) :=
   engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) (by rw [hev]; exact hE.table)
@@ -960,7 +960,7 @@ theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env
 theorem StoreInvAt.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} {kn : nbe.Known} {s : nbe.Store} (hok : StoreOK t.u.levels t.scope)
     (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev synthetic.Context.LIVE rows)
-    (hE' : EnvOK t' ev synthetic.Context.LIVE rows) (hxN : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hE' : EnvOK t' ev synthetic.Context.LIVE rows) (hxN : TermArenasExtend t.scope t'.scope)
     (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt t ev kn s) : StoreInvAt t' ev kn s := by
   intro en ht hev hctx hkn
   obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn

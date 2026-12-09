@@ -131,7 +131,7 @@ theorem InstallKeeps.scope {inp s s' : parse.Input} {a : verified_arena.Arena ex
 declared constants keeps the table in use closed and its marks. -/
 theorem InstallKeeps.grow {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node}
     (hk : InstallKeeps inp a s) (hok : StoreOK s.t.u.levels s.t.scope)
-    (hx : ArenaExtends s.t.scope.nodes s'.t.scope.nodes) (hdecl : ∀ n, Declared s n → Declared s' n)
+    (hx : TermArenasExtend s.t.scope s'.t.scope) (hdecl : ∀ n, Declared s n → Declared s' n)
     (hr : s'.recording_deps = s.recording_deps) (ho : s'.dep_graph.owner = s.dep_graph.owner)
     (hd : s'.dependencies = s.dependencies) :
     DepClosed s' ∧ (MarksBelow inp (arenaLen a) → MarksBelow s' (arenaLen a)) := by
@@ -452,7 +452,7 @@ theorem quotArm_depClosed {inp inp1 inp' : parse.Input} {v : json.Value} {N : Na
     (hq : quotient.add inp v = Result.ok (.Ok (), inp1))
     (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp'))
     (hdc : DepClosed inp) (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hdecl : ∀ n, Declared inp n → Declared inp' n) :
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hdecl : ∀ n, Declared inp n → Declared inp' n) :
     DepClosed inp' ∧ (MarksBelow inp N → MarksBelow inp' N) := by
   obtain ⟨_, _, _, _, _, hqd⟩ := quotient_add_frame hq
   have hk1 := quotient_declare_depKeep hqd

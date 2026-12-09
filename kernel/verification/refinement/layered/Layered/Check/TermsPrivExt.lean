@@ -21,7 +21,7 @@ def TermsPrivExt (t₀ t₁ : term.Terms) : Prop :=
   t₁.scope.nodes.private = t₀.scope.nodes.private ∧
   t₁.scope.«meta».private = t₀.scope.«meta».private ∧
   t₁.u.levels.private = t₀.u.levels.private ∧
-  ArenaExtends t₀.scope.nodes t₁.scope.nodes ∧
+  TermArenasExtend t₀.scope t₁.scope ∧
   ArenaExtends t₀.u.levels t₁.u.levels
 
 theorem TermsPrivExt.of_base {t : term.Terms}
@@ -30,7 +30,7 @@ theorem TermsPrivExt.of_base {t : term.Terms}
   ⟨hok, hlw, hinst, rfl, rfl, rfl, rfl, rfl, rfl, ArenaExtends.refl _, ArenaExtends.refl _⟩
 
 theorem TermsPrivExt.nodesExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
-    ArenaExtends t₀.scope.nodes t₁.scope.nodes :=
+    TermArenasExtend t₀.scope t₁.scope :=
   h.2.2.2.2.2.2.2.2.2.1
 
 theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :

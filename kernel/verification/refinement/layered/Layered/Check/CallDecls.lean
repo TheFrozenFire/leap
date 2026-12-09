@@ -28,7 +28,7 @@ facts. -/
 theorem store_grow_facts {a b : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK a.t.u.levels a.t.scope) (henv : EnvOK a.t a.env ctx rows)
     (hdc : DeclsClosed a.t a.env) (hdep : DepClosed a) (hlit : LiteralAdmission a)
-    (hb : b = { a with t := b.t }) (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) :
+    (hb : b = { a with t := b.t }) (hx : TermArenasExtend a.t.scope b.t.scope) :
     DeclsClosed b.t b.env ∧ DepClosed b ∧ LiteralAdmission b := by
   have he : b.env = a.env := by rw [hb]
   refine ⟨he ▸ hdc.grow henv hx, ?_, ?_⟩
@@ -118,7 +118,7 @@ theorem flush_declsClosed
     rw [hdgF]; exact hownM
   have hfn : termCell out.t.scope = termCell inp.t.scope := funext f.nodes
   have hkn : arenaCell out.env.name_keys = arenaCell inp.env.name_keys := funext f.keys
-  have hx : ArenaExtends inp.t.scope.nodes out.t.scope.nodes := arenaExtends_of_cells f.nodes
+  have hx : TermArenasExtend inp.t.scope out.t.scope := arenaExtends_of_cells f.nodes
   have spell {nm} : Spelled inp.env nm → Spelled out.env nm := by
     simpa only [Spelled, nameGet, f.decls, f.nameMap, hkn] using (id : Spelled inp.env nm → Spelled inp.env nm)
   have hmark : ∀ u, DepMarked out u → DepMarked inp u := by

@@ -41,7 +41,7 @@ theorem coupled_builder {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T
     (hok' : StoreOK inp'.t.u.levels inp'.t.scope) (hlw' : LevelArenaWF inp'.t.u.levels) (hinst' : InstOK inp'.t)
     (hnt' : NameTablesOK inp'.env)
     (hE' : ∀ rows, EnvOK inp.t inp.env inp.context rows → EnvOK inp'.t inp'.env inp.context rows)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxNm : ArenaExtends inp.env.names inp'.env.names)
     (hAuthEq : ∀ m, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized m =
       (staticWorld inp.t inp.env inp.context inp.context.known).authorized m)
@@ -212,7 +212,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     rcases hgenStepM with ⟨hce, hge⟩ | ⟨hlt, hcg, _, _, _⟩
     · exact ⟨by rw [hge], by rw [hce, hge]; exact hgenLe, Or.inl hce⟩
     · exact ⟨Nat.le_of_lt hlt, by rw [hcg], Or.inr (by rw [hcg]; exact hlt)⟩
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht']; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht']; exact ArenaExtends.refl _
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by
     rw [henv', henN]; exact ArenaExtends.refl _
@@ -443,7 +443,7 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
   have htf' : inp'.transaction_failed = inp.transaction_failed := by rw [hfr]
   have hchk : inp'.checks = inp.checks := by rw [hfr]
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht]; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _
   set rows' := decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows
     with hrows'
@@ -522,7 +522,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
       (T.toLogicalWorld mid hE₀))
     (hokT : StoreOK t.u.levels t.scope) (hinstT : InstOK t) (hu : t.u = mid.t.u)
     (hcells : ∀ k, termCell t.scope k = termCell pre.t.scope k)
-    (hxN : ArenaExtends pre.t.scope.nodes mid.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
+    (hxN : TermArenasExtend pre.t.scope mid.t.scope) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
     (hxNm : ArenaExtends pre.env.names mid.env.names)
     (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope.nodes rows)
     (hSub : ∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) →
@@ -540,7 +540,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hCmid
   obtain ⟨rows0, -, -, -, -, hE0, -, -, -, -, -, -, -, hStores0, -⟩ := hCpre
   have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
-  have hxT : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
+  have hxT : TermArenasExtend t.scope mid.t.scope := fun i x h => hxN i x (by rw [← hcells]; exact h)
   have hlwT : LevelArenaWF t.u.levels := by rw [hu]; exact hlw
   have hxLT : ArenaExtends t.u.levels mid.t.u.levels := by rw [hu]; exact ArenaExtends.refl _
   have hRt : RowsIn t.scope.nodes rows := (hR rows hE).congr hcellsF

@@ -181,7 +181,7 @@ theorem constReach_back {nb na : verified_arena.Arena expr_ast.Node} (hx : Arena
 /-- The dependency table in use stays closed when the node arena grows and every declared constant stays
 declared. -/
 theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.u.levels b.t.scope)
-    (hx : ArenaExtends b.t.scope.nodes a.t.scope.nodes) (hdecl : ∀ n, Declared b n → Declared a n)
+    (hx : TermArenasExtend b.t.scope a.t.scope) (hdecl : ∀ n, Declared b n → Declared a n)
     (hr : a.recording_deps = b.recording_deps) (ho : a.dep_graph.owner = b.dep_graph.owner)
     (hd : a.dependencies = b.dependencies) : DepClosed a := by
   unfold DepClosed at h ⊢
@@ -342,7 +342,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
-    have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
     have hD : ∀ c, Declared ({ input2 with t := t2 } : parse.Input) c → Declared inp c := fun c hc =>
       (declared_congr hv2 he2).mp ((declared_congr rfl rfl).mp hc)
     have hxmem : x ∈ it.remaining := by rw [hrem]; exact List.mem_cons_self

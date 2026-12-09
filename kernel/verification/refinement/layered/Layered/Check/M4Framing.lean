@@ -402,7 +402,7 @@ theorem DeclRowOK.ofEnvOK {t : term.Terms} {ev : env.Environment} {ctx : synthet
 
 theorem DeclRowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl}
     (h : DeclRowOK t ev d)
-    (hxN : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hxN : TermArenasExtend t.scope t'.scope)
     (hLenL : arenaLen t.u.levels ≤ arenaLen t'.u.levels)
     (hxNm : ArenaExtends ev.names ev'.names)
     (hwf : InMemoryArenaWF ev.names) (hwf' : InMemoryArenaWF ev'.names) :
@@ -3755,7 +3755,7 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
   have hE1 : EnvOK inp'.t inp'.env ctx rows := by
     rw [ht]; exact hEnvStep inp.t ctx rows hE
   have hVrc' : ViewRoutingCoherent inp' rows := hVrcStep rows ctx hnt hE hVrc
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht]; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _
   have hknOK' : KnownOK inp'.env ctx ctx.known := fun slot text hsm => by
     rw [resolve_dead inp.env inp'.env ctx text hEff.1]

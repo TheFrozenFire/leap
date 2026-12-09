@@ -805,7 +805,7 @@ theorem input_node_sound {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U3
     StoreOK inp'.t.u.levels inp'.t.scope ∧
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
-    ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    TermArenasExtend inp.t.scope inp'.t.scope ∧
     ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
     RawTermDenotes (termCell inp'.t.scope) idx raw ∧
     EnvOK inp'.t inp'.env ctx rows := by

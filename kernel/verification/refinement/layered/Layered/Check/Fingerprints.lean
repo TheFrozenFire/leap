@@ -445,7 +445,7 @@ theorem FingerprintsAgree.trans {a b c : parse.Input}
    fun n d h => h2.2.2.2 n d (h1.2.2.2 n d h)⟩
 
 theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
-    (hN : ArenaExtends inp₁.t.scope.nodes inp₂.t.scope.nodes)
+    (hN : TermArenasExtend inp₁.t.scope inp₂.t.scope)
     (hL : ArenaExtends inp₁.t.u.levels inp₂.t.u.levels)
     (hK : ArenaExtends inp₁.env.name_keys inp₂.env.name_keys)
     (hwN1 : InMemoryArenaWF inp₁.t.scope.nodes) (hwN2 : InMemoryArenaWF inp₂.t.scope.nodes)

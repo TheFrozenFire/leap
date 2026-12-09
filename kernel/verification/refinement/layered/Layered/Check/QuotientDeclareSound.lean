@@ -104,11 +104,11 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
+        TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
         ∀ (W : World), WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+          TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
           ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = 0 ∧ Δ0.params = d.params.val ∧
           Δ0.unsafe_ = false ∧ Δ0.partial_ = false ∧
@@ -464,7 +464,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       simpa [hckt] using this
     have hw6 : LevelArenaWF t6'.u.levels := by rw [hu6]; exact hwE
     have hi6 : InstOK t6' := (hckt ▸ hiE).scope_grow hs6 hx6
-    have hNodes : ArenaExtends inp.t.scope.nodes t6'.scope.nodes := fun i x hc =>
+    have hNodes : TermArenasExtend inp.t.scope t6'.scope := fun i x hc =>
       hx6 i x (by rw [hckt]; exact hxN i x (by rw [hckt0, hsc2]; exact hc))
     have hLev : ArenaExtends inp.t.u.levels t6'.u.levels := fun i x hc => by
       rw [hu6]; exact hxL i x (by rw [hckt0]; exact hx2 i x (hx1 i x hc))
@@ -524,7 +524,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     subst ht7
     have hls' : LevelSteps t6' t7 := by rw [hp.sameT] at hls; exact hls
     obtain ⟨hsT, hokT, hwT, hiT, hxT⟩ := hls'.ok hok6 hw6 hi6
-    have hNT : ArenaExtends inp.t.scope.nodes t7.scope.nodes := by rw [hsT]; exact hNodes
+    have hNT : TermArenasExtend inp.t.scope t7.scope := by rw [hsT]; exact hNodes
     have hv2' : v2.val = d.params.val := by
       have := vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) d.params
       rw [this] at hv2

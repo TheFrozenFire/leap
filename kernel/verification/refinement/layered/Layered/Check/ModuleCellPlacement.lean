@@ -94,7 +94,7 @@ theorem TermRowsRead.nodes_extends {imports input reader rows needs literals rec
     out tail outRows outNeeds outLiterals}
     (trace : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals)
     (hwf : StorageWF input.t.scope) :
-    ArenaExtends input.t.scope.nodes out.t.scope.nodes := by
+    TermArenasExtend input.t.scope out.t.scope := by
   induction trace with
   | nil => exact .refl _
   | cons _ _ _ intern _ _ _ ih =>
@@ -178,7 +178,7 @@ theorem artifactCells_level_mono {a b : parse.Input} (hGrow : ArenaExtends a.t.u
   rw [hGrow i u hu, Option.map_some]
 
 theorem artifactCells_node_mono {a b : parse.Input}
-    (hGrow : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hGrow : TermArenasExtend a.t.scope b.t.scope)
     {i : Nat} {cell : NodeView Nat} (h : (artifactCells a).node i = some cell) :
     (artifactCells b).node i = some cell := by
   simp only [artifactCells] at h ⊢

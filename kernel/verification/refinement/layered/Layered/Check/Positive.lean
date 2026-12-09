@@ -91,7 +91,7 @@ theorem PosWalk.toPosSteps {t : term.Terms} {rows : U32 → Option env.Decl} {Av
     exact ⟨.peel hAv hInd ⟨_, _, hUn⟩ ih.1, ih.2⟩
 
 theorem PosWalk.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop}
-    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hl : ArenaExtends t.u.levels t'.u.levels) :
+    (hn : TermArenasExtend t.scope t'.scope) (hl : ArenaExtends t.u.levels t'.u.levels) :
     ∀ {e ef : U32} {r rf : RawTerm} {qs : List (U32 × RawTerm)},
       PosWalk t rows Avoid Indep e r qs ef rf → PosWalk t' rows Avoid Indep e r qs ef rf := by
   intro e ef r rf qs h
@@ -110,7 +110,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (h : check.Checker.checked_local ck ty binder = ok (.Ok r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, none)] ∧
-      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ScopeOnly ck.en.t ck'.en.t ∧ termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
@@ -161,7 +161,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
         G1, hq, hmeta1, τ, hR.mono hq.wx (fun _ _ _ h => h)⟩
       · rw [hx]; change en1.locals.val.length = _; rw [hp1.sameLocalsVec]
       · change lv.val = _; rw [hlv]; change en1.locals.val ++ _ = _; rw [hp1.sameLocalsVec]
-      · change ArenaExtends ck.en.t.scope.nodes t'.scope.nodes; rw [← hp1.sameT]; exact hxt
+      · change TermArenasExtend ck.en.t.scope t'.scope; rw [← hp1.sameT]; exact hxt
       · change ScopeOnly ck.en.t t'; rw [← hp1.sameT]; exact hsc
 
 /-- What an accepting `positive` started in checker `c` with handles `xs` certifies about the walk
@@ -192,7 +192,7 @@ constants, arenas that only grow, and checker locals that are only appended to. 
 def PosState (c ck' : check.Checker) (rows : U32 → Option env.Decl) : Prop :=
   StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     EnvOK ck'.en.t ck'.en.env ck'.en.context rows ∧
-    ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends c.en.t.u.levels ck'.en.t.u.levels ∧
+    TermArenasExtend c.en.t.scope ck'.en.t.scope ∧ ArenaExtends c.en.t.u.levels ck'.en.t.u.levels ∧
     ck'.en.env = c.en.env ∧ ck'.en.context = c.en.context ∧ ck'.en.known = c.en.known ∧
     (GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
     ∃ added, ck'.en.locals.val = c.en.locals.val ++ added
@@ -373,7 +373,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hlw1
               have hinst3 : InstOK t3 :=
                 (hinst1.scope_grow hsc2 hx2).scope_grow hso hx3
-              have hx13 : ArenaExtends ck1.en.t.scope.nodes t3.scope.nodes := hx2.trans hx3
+              have hx13 : TermArenasExtend ck1.en.t.scope t3.scope := hx2.trans hx3
               have hl13 : ArenaExtends ck1.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
               have hE3 : EnvOK t3 ev cx rows := hE1.grow hx13 hlw1.mem hlw3.mem hl13
               have havoidA := has_occ_false hok1.terms.nodesWF hra hb1
@@ -403,7 +403,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
                   c.en.locals.val.length + 1 := by
                 change ck2.en.locals.val.length = _; rw [hloc2]; change (ck1.en.locals.val ++ _).length = _
                 rw [hloc1]; simp
-              have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hsx
+              have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hsx
               refine ⟨⟨GR, hq1.1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩,
                 ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
                 hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),

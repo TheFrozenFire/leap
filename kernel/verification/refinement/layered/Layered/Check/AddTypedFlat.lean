@@ -26,7 +26,7 @@ def BlockRows (rows R : U32 → Option env.Decl) (fresh : List U32) : Prop :=
 
 /-- A closed term of a store lies in every store extending it. -/
 theorem TermClosed.lt {t t' : term.Terms} {e : U32} (h : TermClosed t e)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) (hw : InMemoryArenaWF t'.scope.nodes) :
+    (hx : TermArenasExtend t.scope t'.scope) (hw : InMemoryArenaWF t'.scope.nodes) :
     e.val < termLen t'.scope := by
   obtain ⟨raw, hr, -⟩ := h
   obtain ⟨x, hx0, -⟩ := rawDenotes_children hr
@@ -38,7 +38,7 @@ every row. -/
 theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s s' : nbe.Store}
     {base : nbe.Known × NativeVerdicts}
     (hs : HolderOK t ev s.verdict_known s.native) (hb : HolderOK t ev base.1 base.2) (hprov : VerdictsFrom s' s base)
-    (hxN : ArenaExtends t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends t.u.levels t'.u.levels)
+    (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
     (hkeys : IndexExtends ev.name_keys ev'.name_keys) (hnames : IndexExtends ev.names ev'.names)
     (hrows : RowsKept ev ev') : HolderOK t' ev' s'.verdict_known s'.native := by
   intro ctx heads m hm
@@ -111,7 +111,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
         inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2)) ∧
       (nst1.mapping.val = [] →
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-      ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+      TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
       nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
@@ -137,7 +137,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
   have hctx2 : inp2.context = input3.context := by rw [hinp2]
   have hb2 : inp2.base_verdicts = input3.base_verdicts := by rw [hinp2]
   have hE3t : EnvOK input3.t input3.env synthetic.Context.LIVE rows := by rw [ht3]; exact hE3
-  have hxN02 : ArenaExtends input.t.scope.nodes inp2.t.scope.nodes := hxN3.trans hxN2
+  have hxN02 : TermArenasExtend input.t.scope inp2.t.scope := hxN3.trans hxN2
   have hxL02 : ArenaExtends input.t.u.levels inp2.t.u.levels := hxL3.trans hxL2
   have hnm02 : ArenaExtends input.env.names inp2.env.names := by rw [he2]; exact hnx3
   have hw2 : InMemoryArenaWF inp2.env.names := by rw [he2]; exact hnt3.1
@@ -409,7 +409,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
         inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2)) ∧
       (nst1.mapping.val = [] →
         StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-        ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+        TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
         ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
         nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
         (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
@@ -422,7 +422,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
   obtain ⟨inds, -, ctors, header, input1, hindsB, hctorsB, hbh, -, hcb, hlink1, hlen1, hlink2⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have he1 : input1.env = input.env := by rw [hinp1]
   have hck1 : input1.checks = input.checks := by rw [hinp1]
   have hnp' : header.np.val < 2 ^ 32 := by

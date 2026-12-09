@@ -121,7 +121,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     -- an earlier input with the entry's rows whose declarations are closed
     {t0 : term.Terms} {ev0 : env.Environment} {earlierContext : synthetic.Context}
     (hE0 : EnvOK t0 ev0 earlierContext rows)
-    (hDC : DeclsClosed t0 ev0) (hx0 : ArenaExtends t0.scope.nodes inp.t.scope.nodes)
+    (hDC : DeclsClosed t0 ev0) (hx0 : TermArenasExtend t0.scope inp.t.scope)
     -- the run
     (hslot1 : ∀ (i : Nat) (m : U32), (knownOptions ck1.en.known)[i]? = some (some m) → (rows m).isSome)
     (hcls : ∀ (i : Nat) (text : Str) (o1 o3 : Option U32), (knownTexts.map toStr)[i]? = some text →
@@ -135,8 +135,8 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
     (hnt3 : NameTablesOK ck3.en.env) (hmap3 : ck3.en.env.name_map = inp.env.name_map)
     (hnames3 : ck3.en.env.names = inp.env.names)
-    (hxN1 : ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes)
-    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxN1 : TermArenasExtend inp.t.scope ck1.en.t.scope)
+    (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hfam : ∀ d ∈ ds, ∃ ind ∈ inds, declRoots d = [ind.d.ty])
     (hformer : ∀ ind ∈ inds, ∃ τ, Replays (engineWorld ck1.en) T1 Δ1 (.infer .full CEnv.empty ind.d.ty τ))
     (hcl : ∀ ind ∈ inds, TermClosed inp.t ind.d.ty)
@@ -150,7 +150,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
       pqs = [] ∧ ∀ z : U32, (arenaCell inp.env.names z.val = some (toStr "Nat.zero") ∨
         arenaCell inp.env.names z.val = some (toStr "Nat.succ")) → rows z = none)
     -- the constructor types as `inductive::uniform` read them, at earlier terms and environment
-    {tU : term.Terms} {evU : env.Environment} (hxU : ArenaExtends tU.scope.nodes ck3.en.t.scope.nodes)
+    {tU : term.Terms} {evU : env.Environment} (hxU : TermArenasExtend tU.scope ck3.en.t.scope)
     (hgetU : ∀ K ∈ knownTexts, nameGet evU (toStr K) = nameGet inp.env (toStr K))
     (hunU : evU.name_map.flat = none)
     (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (termCell tU.scope) c.d.ty raw →

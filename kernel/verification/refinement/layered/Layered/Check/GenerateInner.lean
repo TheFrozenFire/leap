@@ -927,7 +927,7 @@ def PropField (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (f : U32
 
 theorem PropField.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine} {f : U32}
     (h : PropField W T Δ en f) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
-    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : PropField W' T' Δ en' f := by
   obtain ⟨i, ft, o, τ, hc, hl, h1, h2⟩ := h
   obtain ⟨added, hadd⟩ := hloc

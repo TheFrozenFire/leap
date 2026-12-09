@@ -140,7 +140,7 @@ theorem nat_op_choose_eq {M F : nbe.Engine} {n : U32}
 /-- The world of an engine over an environment with more rows and an extended names arena extends the
 world of an engine over the earlier environment. -/
 theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
-    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hw : InMemoryArenaWF M.env.names) (hw' : InMemoryArenaWF F.env.names)
     (hnames : ArenaExtends M.env.names F.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
@@ -327,7 +327,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev ctx rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
-    (hxN : ArenaExtends M.t.scope.nodes t.scope.nodes) (hxL : ArenaExtends M.t.u.levels t.u.levels)
+    (hxN : TermArenasExtend M.t.scope t.scope) (hxL : ArenaExtends M.t.u.levels t.u.levels)
     (hnames : ArenaExtends M.env.names ev.names) (hkn : nbe.Known.new ev ctx = ok M.known)
     (hKO : KnownOK ev ctx M.known)
     (hauth : ∀ n, NativeMatch M.t M.env M.context n → NativeMatch t ev ctx n)

@@ -1305,7 +1305,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
         a.val < termLen t.scope → b.val < termLen t.scope →
         ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
-        ArenaExtends t.scope.nodes ck1.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+        TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
         inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
@@ -1354,7 +1354,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   have hinv2 : Inv (engineWorld c2.en) G' Δ c2.en := by rw [hc2]; exact hpSA.inv
   have ho2 : OuterOK rows c2.en := by rw [hc2]; exact hpSA.outer
   have hm2 : c2.en.«meta».val = [] := by rw [hc2]; exact hmA
-  have hx12 : ArenaExtends c1.en.t.scope.nodes c2.en.t.scope.nodes := by rw [hc2]; exact hpSA.xN
+  have hx12 : TermArenasExtend c1.en.t.scope c2.en.t.scope := by rw [hc2]; exact hpSA.xN
   rw [← hc2] at hpeelB
   obtain ⟨tbB, htbB⟩ := peelWrittenBinders_raw n.val hpeelB (htb.mono (hpA.xN.trans hx12))
   obtain ⟨hpSB, hrB⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls1) hinv2
@@ -1382,9 +1382,9 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
       | none => rfl
       | some nd => rw [hL.nodesAgreeInv u nd hl] at hw; cases hw
   have hnd' : ∀ u : U32, termCell t2.scope u.val = L.nodes u.val := hnd
-  have hx2 : ArenaExtends t1.scope.nodes t2.scope.nodes := by
+  have hx2 : TermArenasExtend t1.scope t2.scope := by
     have := hpSB.xN; rw [hc2] at this; exact this
-  have hxA : ArenaExtends c1.en.t.scope.nodes t2.scope.nodes := hx12.trans hpSB.xN
+  have hxA : TermArenasExtend c1.en.t.scope t2.scope := hx12.trans hpSB.xN
   have hA1 : peelWrittenBinders L.nodes n.val a = some (bsA, bodyA) := by
     rw [← peelWrittenBinders_congr hnd' n.val a]; exact peelWrittenBinders_mono hxA n.val a hpeelA
   have hB1 : peelWrittenBinders L.nodes n.val b = some (bsB, bodyB) := by

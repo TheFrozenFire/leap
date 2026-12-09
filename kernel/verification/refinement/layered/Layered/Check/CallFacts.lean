@@ -79,7 +79,7 @@ theorem node_env {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
 theorem level_baseFrame {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (h : parse.Input.level inp lv = Result.ok (idx, inp')) :
-    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    inp'.base_verdicts = inp.base_verdicts ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
       ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
       IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
   obtain ⟨hl, hinp⟩ := level_call h
@@ -93,7 +93,7 @@ theorem level_baseFrame {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U3
 
 theorem node_baseFrame {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (h : parse.Input.node inp nd = Result.ok (idx, inp')) :
-    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    inp'.base_verdicts = inp.base_verdicts ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
       ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
       IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
   obtain ⟨hn, hinp⟩ := node_call h
@@ -109,7 +109,7 @@ arenas and keeps the rows. -/
 theorem HolderOK.of_baseFrame {inp inp' : parse.Input}
     (h : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (hb : inp'.base_verdicts = inp.base_verdicts)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxK : IndexExtends inp.env.name_keys inp'.env.name_keys) (hxNm : IndexExtends inp.env.names inp'.env.names)
     (hRows : RowsKept inp.env inp'.env) : HolderOK inp'.t inp'.env inp'.base_verdicts.1 inp'.base_verdicts.2 := by
   rw [hb]
@@ -133,7 +133,7 @@ theorem intern_name_callFrame {ev ev' : env.Environment} {key : env.NameKey} {n 
 theorem intern_input_baseFrame {inp : parse.Input} {ev' : env.Environment} {key : env.NameKey} {n : U32}
     (hnt : NameTablesOK inp.env) (h : env.Environment.intern_name inp.env key = Result.ok (n, ev')) :
     ({ inp with env := ev' } : parse.Input).base_verdicts = inp.base_verdicts ∧
-      ArenaExtends inp.t.scope.nodes inp.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp.t.u.levels ∧
+      TermArenasExtend inp.t.scope inp.t.scope ∧ ArenaExtends inp.t.u.levels inp.t.u.levels ∧
       IndexExtends inp.env.name_keys ev'.name_keys ∧ IndexExtends inp.env.names ev'.names ∧
       RowsKept inp.env ev' := by
   obtain ⟨-, hxk, hxn, hrows⟩ := intern_name_callFrame hnt h
@@ -173,7 +173,7 @@ theorem num_name_nameMapFlat {inp inp' : parse.Input} {pre n : U32} {part : num_
 
 theorem str_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : Str} (hnt : NameTablesOK inp.env)
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
-    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    inp'.base_verdicts = inp.base_verdicts ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
       ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
       IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
   obtain ⟨_, _, hi, rfl⟩ := str_name_intern h
@@ -181,7 +181,7 @@ theorem str_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : Str} (
 
 theorem num_name_baseFrame {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
     (hnt : NameTablesOK inp.env) (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
-    inp'.base_verdicts = inp.base_verdicts ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    inp'.base_verdicts = inp.base_verdicts ∧ TermArenasExtend inp.t.scope inp'.t.scope ∧
       ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ IndexExtends inp.env.name_keys inp'.env.name_keys ∧
       IndexExtends inp.env.names inp'.env.names ∧ RowsKept inp.env inp'.env := by
   obtain ⟨_, _, hi, rfl⟩ := num_name_intern h
