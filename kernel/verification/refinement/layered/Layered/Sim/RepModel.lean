@@ -793,7 +793,19 @@ theorem RepMarksModel.append {k : K} {g : RepGhost} (extra : List Entry)
 theorem RepMarksModel.of_flushed {k : K} {g : RepGhost}
     (hmarks : RepMarksModel k g) :
     RepMarksModel k.flushed g := by
-  sorry
+  refine ⟨hmarks.lenEq, ?_, hmarks.markDesc, ?_, ?_⟩
+  · intro c hc
+    simpa [K.flushed] using hmarks.markBounds c hc
+  · intro i hi
+    have hfl := RepRows.of_flushed (hmarks.markRows i hi)
+    simpa only [K.flushed, List.map_take] using hfl
+  · intro i hi
+    dsimp only
+    intro e he
+    have he' := List.mem_of_mem_take he
+    simp only [K.flushed, List.mem_map] at he'
+    obtain ⟨e₀, _, rfl⟩ := he'
+    rfl
 
 /-- `RepMarksModel` pops the innermost mark on `commit_checkpoint`. -/
 theorem RepMarksModel.tail {k : K} {m : SavedMark} {ms : List SavedMark}
@@ -840,7 +852,29 @@ theorem RepMarksModel.rollback_marks {k : K} {m : SavedMark} {ms : List SavedMar
     (hmk : g.marks = m :: ms) (hk : k.marks = cut :: cuts)
     (hmarks : RepMarksModel k g) :
     RepMarksModel ⟨k.entries.take cut, cuts, false⟩ ⟨m.rowsC, ms⟩ := by
-  sorry
+  obtain ⟨grows, gmarks⟩ := g
+  obtain ⟨es, kms, kf⟩ := k
+  simp only at hmk hk
+  subst hmk hk
+  have hlen : ms.length = cuts.length := by simpa using hmarks.lenEq
+  have hcut_le : cut ≤ es.length := hmarks.markBounds cut (by simp)
+  obtain ⟨hge, hpw⟩ := List.pairwise_cons.mp hmarks.markDesc
+  have htake : ∀ (i : Nat) (hi : i < ms.length),
+      (es.take cut).take (cuts[i]'(hlen ▸ hi)) = es.take (cuts[i]'(hlen ▸ hi)) := by
+    intro i hi
+    have hci : cuts[i]'(hlen ▸ hi) ≤ cut := hge _ (List.getElem_mem (hlen ▸ hi))
+    rw [List.take_take, Nat.min_eq_left hci]
+  refine ⟨hlen, ?_, hpw, ?_, ?_⟩
+  · intro c hc
+    rw [List.length_take, Nat.min_eq_left hcut_le]
+    exact hge c hc
+  · intro i hi
+    have h := hmarks.markRows (i + 1) (by simpa using hi)
+    dsimp only at h ⊢
+    rw [htake i hi]
+    exact h
+  · intro i hi
+    simpa only [htake i hi, List.getElem_cons_succ] using hmarks.markChecked (i + 1) (by simpa using hi)
 
 /-- On rollback to the top saved mark `m` (which clears `s'.jobs`), `RepJobsModel` holds for
 `k.entries.take cut`, because `markChecked 0` ensures every entry below `cut` is already checked. -/
