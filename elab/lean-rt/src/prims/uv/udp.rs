@@ -210,6 +210,7 @@ crate::prim! {
         }
         s.uv.udp_recv_stop();
         drop((s.read.take(), s.bytes.take(), s.reading.take()));
+        crate::tasks::flush_dropped_promises(rt)?;
         unit()
     }
 }

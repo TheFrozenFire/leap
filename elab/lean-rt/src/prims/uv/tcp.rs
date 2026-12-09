@@ -242,6 +242,7 @@ crate::prim! {
         }
         s.uv.read_stop();
         drop((s.read.take(), s.bytes.take(), s.reading.take()));
+        crate::tasks::flush_dropped_promises(rt)?;
         unit()
     }
 }
@@ -383,6 +384,7 @@ crate::prim! {
             return unit();
         }
         drop((s.accept.take(), s.client.take(), s.accepting.take()));
+        crate::tasks::flush_dropped_promises(rt)?;
         unit()
     }
 }

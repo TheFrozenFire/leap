@@ -192,6 +192,7 @@ crate::prim! {
         s.state.set(State::Finished);
         let running = s.running.take();
         drop((promise, running));
+        crate::tasks::flush_dropped_promises(rt)?;
         if r != 0 { uv_fail(r) } else { unit() }
     }
 }
@@ -203,6 +204,7 @@ crate::prim! {
             let promise = s.promise.take();
             let running = s.running.take();
             drop((promise, running));
+            crate::tasks::flush_dropped_promises(rt)?;
         }
         unit()
     }

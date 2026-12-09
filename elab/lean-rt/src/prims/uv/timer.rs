@@ -153,6 +153,7 @@ crate::prim! {
             t.state.set(State::Finished);
             let running = t.running.take();
             drop((promise, running));
+            crate::tasks::flush_dropped_promises(rt)?;
         }
         unit()
     }
@@ -169,6 +170,7 @@ crate::prim! {
                 t.state.set(State::Initial);
             }
             drop((promise, running));
+            crate::tasks::flush_dropped_promises(rt)?;
         }
         unit()
     }
