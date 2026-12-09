@@ -1170,7 +1170,7 @@ private theorem blockOf_recAllowed_here (P : Pred) (b : BlockDecl) (syn : BlockS
   simpa only [Inductive.RecAllowed, Inductive.subsingleton_map, hlev] using h1
 
 /-- `ClosedAt 0` for all binder lists produced by `GenerateViewsT` from `GenInputWFT`. -/
-private theorem genBinders_closedAt {k : Nat} (P : List (OpenBinderH GenHead)) (sorts : Fin k → GenSortT k)
+theorem genBinders_closedAt {k : Nat} (P : List (OpenBinderH GenHead)) (sorts : Fin k → GenSortT k)
     (blockLs : List ULevel) (elim : ULevel)
     {arity : Fin k → Nat}
     {shape : (j : Fin k) → (c : Fin (sorts j).ctors.length) → Fin ((sorts j).ctors[c].fields.length) → Option Nat}
@@ -2961,7 +2961,7 @@ theorem genRec_rule_reads (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
 /-! ### 4. `blockOf_recursor_rowReadsT`: full `RowReadsT` for every installed recursor row -/
 
 /-- Helper: total number of generated minor premises equals `Fin.sum ι.nctors + Fin.sum ι.auxNctors`. -/
-private theorem genMinors_length (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+theorem genMinors_length (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
     ((List.ofFn (fun j : Fin (memberCountT b syn.registry) => j)).flatMap fun j =>
       (syn.genSorts j).ctors.map fun _ => ()).length =
