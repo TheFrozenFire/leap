@@ -1159,9 +1159,9 @@ def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
               | _ => st
           | none => st
       | _, _ => stepOwn (ms k i iid) ev st
-termination_by k i => (k, i)
--- Decreasing: `(k, i)` is below `(k, i + 1)`; so is `(k, j)` for the `j < i` of `freezeSite`; the
--- two cross-site calls are below by `W.acyclic ⟨k, i⟩ t` (`t.run < k`, or `t.run = k` and `t.ev < i`).
+termination_by k i => W.rank ⟨k, i⟩
+-- Decreasing: `W.rank ⟨k, i⟩ < W.rank ⟨k, i + 1⟩` by `W.rankStep`; so is `W.rank ⟨k, j⟩` for the `j < i` of
+-- `freezeSite`, by `W.rankStep` iterated; the two cross-site calls are below by `W.acyclic ⟨k, i⟩ t`.
 
 def acceptedDag F W ms importRen k i iid : List Decl :=
   ((acceptedDagState F W ms importRen k i iid).decls.filter (·.2)).map (·.1)
