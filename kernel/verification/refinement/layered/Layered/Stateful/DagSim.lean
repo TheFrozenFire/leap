@@ -975,6 +975,7 @@ structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : Accep
   hashEq : blake3M6 bytes = h
   flushOK : kW.toK.FlushOK
   invW : Model.KM.Inv kW
+  notRootW : kW.isRoot = false
   quotW : QuotEqNameM6 kW
   certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
   witness : ∃ (MW : Model.ModuleArg) (σ : Model.ASection),
