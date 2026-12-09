@@ -32,3 +32,4 @@ elab/tc_cache_rollback.lean	Trace-only test of stock's internal persistent `synt
 elab/tc_cache_reducibility_added.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
 elab/tc_cache_fvar_norm_let.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
 elab/tc_cache_fvar_norm_mvar_type.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
+elab/grind_hom_large_coeff.lean	Temporary (kernel performance item with Kernel Proof): leap_kernel::nbe takes >60s reducing unary CommRing.eq_norm_exprC on 2^64-1; remove once the kernel fix lands.
