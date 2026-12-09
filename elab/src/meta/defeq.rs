@@ -554,9 +554,11 @@ impl Meta {
         let fi = self.fun_info(f, a1.len())?;
         let mut post_impl: SmallVec<[usize; 8]> = SmallVec::new();
         let mut post_ho: SmallVec<[usize; 8]> = SmallVec::new();
+        let tracing = self.trace_enabled(super::trace::Class::IsDefEq)
+            || self.trace_enabled(super::trace::Class::IsDefEqTransparency);
         for (i, info) in fi.iter().enumerate() {
             let (x, y) = (a1[i], a2[i]);
-            if x == y && !self.st.has_mvar(x) {
+            if !tracing && x == y && !self.st.has_mvar(x) {
                 continue;
             }
             if info.dep_ho_out || info.ho_out {
