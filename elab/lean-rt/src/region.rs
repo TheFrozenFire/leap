@@ -513,45 +513,64 @@ pub fn file_identity(metadata: &std::fs::Metadata) -> [u8; 56] {
     bytes
 }
 
-fn fix(p: O, own: &Region, deps: &[Region], target_base: usize) -> Result<O, String> {
-    if is_scalar(p) {
-        return Ok(p);
-    }
-    let a = p as usize;
-    if a >= own.base && a < own.base + own.size {
-        return Ok(std::ptr::with_exposed_provenance_mut(target_base + (a - own.base)));
-    }
-    for d in deps {
-        if a >= d.base && a < d.base + d.size {
-            return Ok(std::ptr::with_exposed_provenance_mut(d.begin + (a - d.base)));
-        }
-    }
-    Err(format!("pointer {a:#x} outside the region and its dependencies"))
-}
-
 /// The walk of `region_reader::read`: objects follow the root slot back to back, 8-byte aligned.
 fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, String> {
+    let own_base = r.base;
+    let own_size = r.size;
+    let own_delta = target_base.wrapping_sub(own_base);
+    let dep_spans: smallvec::SmallVec<[(usize, usize, usize); 8]> = deps
+        .iter()
+        .map(|d| (d.base, d.size, d.begin.wrapping_sub(d.base)))
+        .collect();
+    let mut last_dep = dep_spans.first().copied().unwrap_or((0, 0, 0));
+    let mut fix_ptr = |p: O| -> Result<O, String> {
+        if is_scalar(p) {
+            return Ok(p);
+        }
+        let a = p as usize;
+        if a.wrapping_sub(own_base) < own_size {
+            return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(own_delta)));
+        }
+        if a.wrapping_sub(last_dep.0) < last_dep.1 {
+            return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(last_dep.2)));
+        }
+        for &(base, size, delta) in &dep_spans {
+            if a.wrapping_sub(base) < size {
+                last_dep = (base, size, delta);
+                return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(delta)));
+            }
+        }
+        Err(format!("pointer {a:#x} outside the region and its dependencies"))
+    };
     unsafe {
-        let root = fix(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)), r, deps, target_base)?;
+        let root = fix_ptr(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)))?;
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
-            let r_o = Ref::from_word(o as u64);
             let t = tag(o);
             let sz;
             if t <= MAX_CTOR_TAG {
                 let fields = (o as *mut O).add(1);
                 for i in 0..(*o).other as usize {
-                    *fields.add(i) = fix(*fields.add(i), r, deps, target_base)?;
+                    let slot = fields.add(i);
+                    let p = *slot;
+                    if !is_scalar(p) {
+                        *slot = fix_ptr(p)?;
+                    }
                 }
                 sz = (*o).cs_sz as usize;
             } else {
+                let r_o = Ref::from_word(o as u64);
                 match t {
                     ARRAY => {
                         let data = (o as *mut u8).add(crate::layout::ARRAY_DATA as usize) as *mut O;
                         for i in 0..r_o.array_size() {
-                            *data.add(i) = fix(*data.add(i), r, deps, target_base)?;
+                            let slot = data.add(i);
+                            let p = *slot;
+                            if !is_scalar(p) {
+                                *slot = fix_ptr(p)?;
+                            }
                         }
                         sz = 24 + 8 * r_o.array_cap();
                     }
@@ -565,14 +584,18 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
                     }
                     THUNK | REF | TASK => {
                         let val = (o as *mut u8).add(crate::layout::CELL_VALUE as usize) as *mut O;
-                        *val = fix(*val, r, deps, target_base)?;
+                        *val = fix_ptr(*val)?;
                         sz = if t == REF { 16 } else { 24 };
                     }
                     CLOSURE => {
                         let fun = (o as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
-                        *fun = fix(std::ptr::with_exposed_provenance_mut(*fun), r, deps, target_base)? as usize;
+                        *fun = fix_ptr(std::ptr::with_exposed_provenance_mut(*fun))? as usize;
                         for i in 0..closure_fixed(o) {
-                            *closure_args(o).add(i) = fix(*closure_args(o).add(i), r, deps, target_base)?;
+                            let slot = closure_args(o).add(i);
+                            let p = *slot;
+                            if !is_scalar(p) {
+                                *slot = fix_ptr(p)?;
+                            }
                         }
                         sz = 24 + 8 * closure_fixed(o);
                     }

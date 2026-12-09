@@ -429,8 +429,11 @@ impl<T> Obj<T> {
 impl<'a, T> Ref<'a, T> {
     /// The object made persistent, with everything it reaches (a multi-threaded one keeps a reference for good): never
     /// freed, so borrowed for as long as anything.
+    #[inline(always)]
     pub fn lasting(self) -> Ref<'static, T> {
-        self.mark_persistent();
+        if !self.is_persistent() {
+            self.mark_persistent();
+        }
         // SAFETY: a persistent object is never freed.
         unsafe { std::mem::transmute::<Ref<'a, T>, Ref<'static, T>>(self) }
     }

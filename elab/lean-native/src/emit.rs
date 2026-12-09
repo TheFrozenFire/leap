@@ -159,7 +159,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
         "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
-        "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
+        "String.Pos.Raw.get'" | "String.decodeChar" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
         "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
         "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
@@ -1923,7 +1923,14 @@ last:
   br i1 %one, label %free, label %shared
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %free, label %done, !prof !0
+  br i1 %mt, label %atomic, label %done, !prof !0
+atomic:
+  %old = atomicrmw add ptr %p, i32 1 acq_rel
+  %dead = icmp eq i32 %old, -1
+  br i1 %dead, label %free_mt, label %done, !prof !0
+free_mt:
+  store i32 1, ptr %p
+  br label %free
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp

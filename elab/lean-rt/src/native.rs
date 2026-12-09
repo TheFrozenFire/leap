@@ -330,7 +330,8 @@ impl<H: Host> Rt<H> {
             let mut st = State::new::<H>();
             st.by_decl.reserve(self.fns.len());
             st.by_decl.extend(self.fns.iter().enumerate()
-                .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none())
+                .filter(|(f, fun)| fun.native.is_none() && !self.fallback_native.contains_key(&(*f as u32))
+                    && (matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))))
                 .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source_addr(), f as u32))));
             self.native = Some(st);
         }
@@ -363,6 +364,8 @@ impl<H: Host> Rt<H> {
                     if fun.head.is_some() && matches!(fun.kind, Kind::Ir) && !fun.host {
                         self.set_native(f, n, fd.nparams > 0);
                         loaded.functions += 1;
+                    } else if fun.head.is_some() && (fun.host || matches!(fun.kind, Kind::Expand(_))) {
+                        self.set_fallback_native(f, n);
                     } else {
                         self.native.as_mut().unwrap().pending_named.insert(f, (n, fd.nparams > 0));
                     }
@@ -372,8 +375,13 @@ impl<H: Host> Rt<H> {
                 match self.native.as_mut().unwrap().by_decl.remove(&decl) {
                     // A declaration replaced since (`Rt::replace_decl`) runs other code.
                     Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source_addr() == decl) => {
-                        self.set_native(f, n, fd.nparams > 0);
-                        loaded.functions += 1;
+                        let fun = &self.fns[f as usize];
+                        if matches!(fun.kind, Kind::Ir) && !fun.host {
+                            self.set_native(f, n, fd.nparams > 0);
+                            loaded.functions += 1;
+                        } else if fun.host || matches!(fun.kind, Kind::Expand(_)) {
+                            self.set_fallback_native(f, n);
+                        }
                     }
                     _ => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
                 }
@@ -406,7 +414,15 @@ impl<H: Host> Rt<H> {
     pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
         let Some(st) = self.native.as_mut() else { return };
         let fun = &self.fns[f as usize];
-        if !matches!(fun.kind, Kind::Ir) || fun.host {
+        if fun.host || matches!(fun.kind, Kind::Expand(_)) {
+            if let Some((n, _)) = st.pending_named.remove(&f).or_else(|| st.pending.remove(&d_addr)) {
+                self.set_fallback_native(f, n);
+            } else {
+                st.by_decl.insert(d_addr, f);
+            }
+            return;
+        }
+        if !matches!(fun.kind, Kind::Ir) {
             return;
         }
         if let Some((n, params)) = st.pending_named.remove(&f) {

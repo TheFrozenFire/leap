@@ -528,7 +528,7 @@ impl<R: Resolve> Dec<'_, R> {
     }
     fn arg(&mut self, a: Ref<'_, lean::IrArg>) -> Arg {
         match a.view() {
-            IrArgView::Var(v) => Arg::Var(self.var(v.id())),
+            IrArgView::Var(v) => Arg::Var(self.var(v.id_())),
             IrArgView::Erased => Arg::Erased,
         }
     }

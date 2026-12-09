@@ -322,6 +322,33 @@ pub(super) fn imported_state<C: Core>(rt: &mut Rt<H<C>>, input: Ref<'_>, previou
     r
 }
 
+pub(super) fn imported_state_checked<C: Core>(rt: &mut Rt<H<C>>, input: Ref<'_>, previous: Ref<'_>) -> R<(Obj, bool)> {
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_import_checked(rt, input, previous);
+    rt.host.exts.realizations.objects = objects;
+    r
+}
+
+pub(in crate::elab::lean_meta) fn check_global_constant<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
+    rt.host.exts.realizations.objects.is_immutable_graph(value, &mut rt.host.hs, &rt.host.im)
+}
+
+pub(super) fn is_certified<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
+    rt.host.exts.realizations.objects.is_certified(value, &mut rt.host.hs, &rt.host.im)
+}
+
+pub(super) fn is_immutable_graph<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
+    rt.host.exts.realizations.objects.is_immutable_graph(value, &mut rt.host.hs, &rt.host.im)
+}
+
+pub(super) fn certify_pure_root<C: Core>(rt: &mut Rt<H<C>>, root: Ref<'_>) {
+    rt.host.exts.realizations.objects.certify_pure_root(root, &mut rt.host.hs, &rt.host.im);
+}
+
+pub(super) fn certify_imported_pair<C: Core>(rt: &mut Rt<H<C>>, entries: Ref<'_>, whole: Ref<'_>, payload_stable: bool) {
+    rt.host.exts.realizations.objects.certify_imported_pair(&mut rt.host.hs, &rt.host.im, entries, whole, payload_stable);
+}
+
 impl Scopes {
     pub(super) fn objects_mut(&mut self) -> &mut super::super::handles::Objects { &mut self.objects }
     pub(super) fn retained_contexts(&self) -> usize { self.contexts.iter().filter(|c| c.strong_count() > 0).count() }
