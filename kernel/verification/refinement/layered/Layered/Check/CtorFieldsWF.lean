@@ -445,7 +445,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       RawTermDenotes (termCell ckF.en.t.scope) d (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) →
       FieldCert W T Δ d ul →
       ¬ (PosAvoid ckF.en.env nm (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
-        PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref s.2.1)
+        PosIndep ckF.en.t.scope (alloc.vec.Vec.deref s.2.1)
           (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0)) →
       φ q.1 = none → P s f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
@@ -483,7 +483,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       (∀ p ∈ s.1, (ρ.loc p.1.val).isSome ∨
         ∃ y ∈ s.2.1.val, termCell ckF.en.t.scope y.val = some (.Free p.1)) →
       (∀ idx, (ρ.loc idx).isSome → ∃ p ∈ s.1, p.1.val = idx) →
-      List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs (sF.1.drop s.1.length) →
+      List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs (sF.1.drop s.1.length) →
       ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (ρ' : VarMap L.ζ L.ps.length f')
         (φ' : U32 → Option (Var f')),
         P sF f' Γ' φ' ∧ (L.E[Γ'] ⊢ ok) ∧ RigidDomBelow ρ'.rigid 0 ∧
@@ -514,8 +514,8 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     have hdrop : s''.1.drop s.1.length = q :: tail := by
       rw [htail, hs']; simp
     rw [hdrop] at hVar
-    obtain ⟨hVq, hVrest⟩ : VarOK ckF.en.t.scope.nodes ckF.en.locals x q ∧
-        List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs' tail := by
+    obtain ⟨hVq, hVrest⟩ : VarOK ckF.en.t.scope ckF.en.locals x q ∧
+        List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs' tail := by
       cases hVar with
       | cons h1 h2 => exact ⟨h1, h2⟩
     have hdrop' : s''.1.drop s'.1.length = tail := by rw [htail]; simp
@@ -605,7 +605,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         exact ⟨hBelow lid l hl hvn.symm, hvn.symm, a1, hrq, hev⟩
       have hfk1 : s'.1.length ≤ np.val → f + 1 = s'.1.length := fun h => by rw [hlen'] at h; omega
       by_cases hAI : PosAvoid ckF.en.env nm rr ∧
-          PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref s.2.1) rr
+          PosIndep ckF.en.t.scope (alloc.vec.Vec.deref s.2.1) rr
       · have hClean : CleanTerm W S (fun idx => (ρ.loc idx).isSome) d := by
           refine fieldDomain_clean hnd hd (blk := (alloc.vec.Vec.deref nm).val) (fun c hc => ?_) hAI.1
             (fun i hi => ?_) hStr
@@ -869,7 +869,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     {ct : inductive.Ctor} {xs : List U32} {sF : CtorWalkState} {ef : U32}
     (hct : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ct.d.ty xs sF ef)
-    (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
+    (hOR : OpenedRun ckF.en.t.scope ckF.en.locals xs sF.1)
     (hOpen : ∀ lid l, T Δ.context lid = some l → (∃ p ∈ sF.1, p.1.val = l.index) →
       ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
         Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
@@ -1138,7 +1138,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       RawTermDenotes (termCell ckF.en.t.scope) d (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) →
       FieldCert W T Δ d ul →
       ¬ (PosAvoid ckF.en.env nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
-        PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref st.2.1)
+        PosIndep ckF.en.t.scope (alloc.vec.Vec.deref st.2.1)
           (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0)) →
       φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
       LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →

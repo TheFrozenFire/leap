@@ -32,13 +32,13 @@ theorem bindRaw_last (lam : Bool) (xs : List (U32 × RawTerm)) (b : RawTerm) (h 
   simp [bindRaw, List.foldr_append]
 
 /-- A bound variable handle: a `Free` node whose local has a recorded type denoting `p.2`. -/
-def VarOK (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32))
+def VarOK (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Option U32))
     (h : U32) (p : U32 × RawTerm) : Prop :=
-  ∃ ty val, arenaCell nodes h.val = some (.Free p.1) ∧ locals.val[p.1.val]? = some (ty, val) ∧
-    RawTermDenotes (arenaCell nodes) ty p.2
+  ∃ ty val, termCell nodes h.val = some (.Free p.1) ∧ locals.val[p.1.val]? = some (ty, val) ∧
+    RawTermDenotes (termCell nodes) ty p.2
 
-theorem VarOK.mono {a b : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
-    {h : U32} {p : U32 × RawTerm} (hv : VarOK a locals h p) (hx : ArenaExtends a b) :
+theorem VarOK.mono {a b : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {h : U32} {p : U32 × RawTerm} (hv : VarOK a locals h p) (hx : TermArenasExtend a b) :
     VarOK b locals h p := by
   sorry
 
@@ -54,7 +54,7 @@ private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x 
 
 private theorem free_index_lt {L : verified_arena.Arena level_ast.Univ}
     {s : scope_backend.Storage} {e v : U32}
-    (h : TermStoreOK L s) (hcell : arenaCell s.nodes e.val = some (.Free v)) :
+    (h : TermStoreOK L s) (hcell : termCell s e.val = some (.Free v)) :
     v.val < 2 ^ 32 - 1 := by
   sorry
 
@@ -64,13 +64,13 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
     (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-    (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 lambda : Bool) :
+    (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool) (fl : Option nbe.Failure) (lambda : Bool) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 body lambda = ok out →
+        v4 o1 b4 fl body lambda = ok out →
       iter.iter.i = 0 → StoreOK t.u.levels t.scope →
-      ∀ xs, List.Forall₂ (VarOK t.scope.nodes v1) iter.iter.slice.val xs →
+      ∀ xs, List.Forall₂ (VarOK t.scope v1) iter.iter.slice.val xs →
       ∀ rb, RawTermDenotes (termCell t.scope) body rb →
       StoreOK out.1.u.levels out.1.scope ∧ TermArenasExtend t.scope out.1.scope ∧ out.1.u = t.u ∧
         RawTermDenotes (termCell out.1.scope) out.2 (bindRaw lambda xs rb) := by
@@ -106,14 +106,14 @@ theorem range_rev_next {r : core.ops.range.Range U32} {o : Option U32}
     exact ⟨fun h' => absurd h' hc, fun _ => rfl⟩
 
 /-- The consecutive variables `lo, lo + 1, …` of `bind`'s fast path, with their recorded types. -/
-def RangeVarsOK (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32))
+def RangeVarsOK (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Option U32))
     (lo : Nat) (xs : List (U32 × RawTerm)) : Prop :=
   ∀ j (hj : j < xs.length), (xs[j]).1.val = lo + j ∧
-    ∃ ty val, locals.val[lo + j]? = some (ty, val) ∧ RawTermDenotes (arenaCell nodes) ty (xs[j]).2
+    ∃ ty val, locals.val[lo + j]? = some (ty, val) ∧ RawTermDenotes (termCell nodes) ty (xs[j]).2
 
-theorem RangeVarsOK.mono {a b : verified_arena.Arena expr_ast.Node}
+theorem RangeVarsOK.mono {a b : scope_backend.Storage}
     {locals : alloc.vec.Vec (U32 × Option U32)} {lo : Nat} {xs : List (U32 × RawTerm)}
-    (h : RangeVarsOK a locals lo xs) (hx : ArenaExtends a b) : RangeVarsOK b locals lo xs := by
+    (h : RangeVarsOK a locals lo xs) (hx : TermArenasExtend a b) : RangeVarsOK b locals lo xs := by
   sorry
 
 /-- `bind`'s consecutive loop (`check.rs:274-286`): binds the locals `lo, …, end - 1`, last first,
@@ -124,13 +124,13 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
     (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
-    (o2 : Option inductive.Gadgets) (lambda : Bool) (first last first1 last1 lo : U32) :
+    (fl : Option nbe.Failure) (o2 : Option inductive.Gadgets) (lambda : Bool) (first last first1 last1 lo : U32) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 o2 body lambda first last first1 last1 lo = ok out →
+        v4 o1 b4 fl o2 body lambda first last first1 last1 lo = ok out →
       iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.u.levels t.scope →
-      ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope.nodes v1 lo.val xs →
+      ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope v1 lo.val xs →
       ∀ S, RawTermDenotes (termCell t.scope) body (S.absRange lo.val iter.iter.«end».val 0) →
       StoreOK out.1.u.levels out.1.scope ∧ TermArenasExtend t.scope out.1.scope ∧ out.1.u = t.u ∧
         RawTermDenotes (termCell out.1.scope) out.2 (bindRaw lambda xs S) := by
@@ -150,12 +150,12 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
     (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
-    (o2 : Option inductive.Gadgets) (L : alloc.vec.Vec (U32 × Option U32))
+    (fl : Option nbe.Failure) (o2 : Option inductive.Gadgets) (L : alloc.vec.Vec (U32 × Option U32))
     (xs : List (U32 × RawTerm)) (hok : StoreOK t.u.levels t.scope)
-    (hfor : List.Forall₂ (VarOK t.scope.nodes L) vars.val xs) :
+    (hfor : List.Forall₂ (VarOK t.scope L) vars.val xs) :
     ∀ (i5 : Usize),
       check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 o2 i5 = ok true →
+        v4 o1 b4 fl o2 i5 = ok true →
       1 ≤ i5.val → ∀ j (hj : j < xs.length), i5.val ≤ j →
         (xs[j]).1.val = (xs[j - 1]'(by omega)).1.val + 1 := by
   sorry
@@ -164,7 +164,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
 `bindRaw`. -/
 theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     {xs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hfor : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) vars.val xs)
+    (hfor : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) vars.val xs)
     (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :

@@ -59,9 +59,9 @@ theorem verifier_lam_operand {v domain f wrapped : U32} {rd fn arg : RawTerm} {V
 
 section
 variable {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-  {out : verified_arena.Arena expr_ast.Node}
+  {out : scope_backend.Storage}
   (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
-  (growth : ArenaExtends t.scope.nodes out) (nodes : L.nodes = Leap.EndStatement.arenaCell out)
+  (growth : ArenaExtends t.scope out) (nodes : L.nodes = Leap.EndStatement.termCell out)
 
 include envOK wf growth nodes
 

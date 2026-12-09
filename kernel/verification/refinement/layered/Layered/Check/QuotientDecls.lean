@@ -241,11 +241,11 @@ theorem DepClosed.present {a : parse.Input} (h : DepClosed a) {u : U32} (hm : De
   · simp only [hr, ↓reduceIte] at h hm
     exact h.1.2 u hm
 
-theorem nodeBelow_back {a b : verified_arena.Arena expr_ast.Node} {root e : U32}
-    (growth : ArenaExtends a b) {raw : RawTerm} (decoded : RawTermDenotes (arenaCell a) root raw)
-    (below : NodeBelow (arenaCell b) root e) :
-    NodeBelow (arenaCell a) root e ∧ ∃ x, arenaCell a e.val = some x := by
-  suffices NodeBelow (arenaCell a) root e ∧ ∃ r, RawTermDenotes (arenaCell a) e r by
+theorem nodeBelow_back {a b : scope_backend.Storage} {root e : U32}
+    (growth : TermArenasExtend a b) {raw : RawTerm} (decoded : RawTermDenotes (termCell a) root raw)
+    (below : NodeBelow (termCell b) root e) :
+    NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
+  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
     obtain ⟨path, _, denotes⟩ := this
     exact ⟨path, rawTermDenotes_cell denotes⟩
   induction below with

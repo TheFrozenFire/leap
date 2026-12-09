@@ -26,9 +26,9 @@ namespace Layered.Check
 mentions only them, on a fresh checker over its saved locals: the result is closed. -/
 theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : U32} {lambda : Bool}
     {pqs : List (U32 × RawTerm)} (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (hn : NestedRestoreAt inp.t.scope.nodes nst pqs) (he : RawScoped inp.t.scope.nodes e (paramsF pqs))
+    (hn : NestedRestoreAt inp.t.scope nst pqs) (he : RawScoped inp.t.scope e (paramsF pqs))
     (h : inductive.Nested.bind nst inp e lambda = ok (r, inp')) :
-    RestoreStep inp inp' ∧ RawScoped inp'.t.scope.nodes r (fun _ => False) := by
+    RestoreStep inp inp' ∧ RawScoped inp'.t.scope r (fun _ => False) := by
   unfold inductive.Nested.bind at h
   obtain ⟨⟨ctx, inp1⟩, hctx, h⟩ := bind_eq_ok h
   have hs1 := input_context_shape hctx
@@ -79,10 +79,10 @@ def RestoreAllLoopSpec
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)} {inp' : parse.Input}
     {pqs : List (U32 × RawTerm)},
     fn iter nst inp out = ok (r, inp') →
-    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope.nodes nst pqs →
-    (∀ x ∈ sliceRest iter, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
-    (∀ x ∈ out.val, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → ∀ x ∈ v.val, RawScoped inp'.t.scope.nodes x (paramsF pqs)
+    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
+    (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
+    (∀ x ∈ out.val, RawScoped inp.t.scope x (paramsF pqs)) →
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → ∀ x ∈ v.val, RawScoped inp'.t.scope x (paramsF pqs)
 
 /-- `restore`: a term that mentions only parameters restores to one. -/
 def RestoreSpec
@@ -91,9 +91,9 @@ def RestoreSpec
   ∀ {nst : inductive.Nested} {inp : parse.Input} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
     fn nst inp e = ok (r, inp') →
-    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope.nodes nst pqs →
-    RawScoped inp.t.scope.nodes e (paramsF pqs) →
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (paramsF pqs)
+    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
+    RawScoped inp.t.scope e (paramsF pqs) →
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs)
 
 /-- `restore_all`. -/
 def RestoreAllSpec
@@ -104,9 +104,9 @@ def RestoreAllSpec
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)} {inp' : parse.Input}
     {pqs : List (U32 × RawTerm)},
     fn nst inp es = ok (r, inp') →
-    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope.nodes nst pqs →
-    (∀ x ∈ es.val, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → ∀ x ∈ v.val, RawScoped inp'.t.scope.nodes x (paramsF pqs)
+    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope nst pqs →
+    (∀ x ∈ es.val, RawScoped inp.t.scope x (paramsF pqs)) →
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → ∀ x ∈ v.val, RawScoped inp'.t.scope x (paramsF pqs)
 
 /-- `restore`'s loop instantiating a container template with the restored parameter arguments. -/
 def RestoreLoopSpec
@@ -119,11 +119,11 @@ def RestoreLoopSpec
     {iter : core.slice.iter.Iter U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
     fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = ok (r, inp') →
-    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope.nodes n pqs →
-    ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
-    (∀ x ∈ sliceRest iter, RawScoped inp.t.scope.nodes x (paramsF pqs)) →
-    RawScoped inp.t.scope.nodes template1 (paramsF pqs) →
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (paramsF pqs)
+    StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope n pqs →
+    ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs)) →
+    (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
+    RawScoped inp.t.scope template1 (paramsF pqs) →
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs)
 
 theorem sliceRest_tail_mem {α : Type} {it it' : core.slice.iter.Iter α} {x : α}
     (hrest : sliceRest it' = (sliceRest it).tail) (hx : x ∈ sliceRest it') : x ∈ sliceRest it := by
@@ -140,8 +140,8 @@ theorem restore_pair
     (hfr : ∀ i rx ry, FreeIn i (rmk rx ry) → FreeIn i rx ∨ FreeIn i ry)
     {nst : inductive.Nested} {inp inp' : parse.Input} {a b : U32} {pqs : List (U32 × RawTerm)}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope.nodes nst pqs)
-    (ha : RawScoped inp.t.scope.nodes a (paramsF pqs)) (hb : RawScoped inp.t.scope.nodes b (paramsF pqs))
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
+    (ha : RawScoped inp.t.scope a (paramsF pqs)) (hb : RawScoped inp.t.scope b (paramsF pqs))
     (h : (do
       let (r, input1) ← restore nst inp a
       match r with
@@ -153,7 +153,7 @@ theorem restore_pair
           ok (core.result.Result.Ok i2, { input2 with t := t1 })
         | core.result.Result.Err _ => ok (r1, input2)
       | core.result.Result.Err _ => ok (r, input1)) = ok (r, inp')) :
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (paramsF pqs) := by
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
   obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
   obtain ⟨hst1, hv1⟩ := hr hr1 hok hn ha
   obtain ⟨hok1, hx1, -⟩ := hst1.grow
@@ -191,7 +191,7 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
     (h : (do
       let (i2, t1) ← term.Terms.node t n
       ok (core.result.Result.Ok i2, { inp with t := t1 })) = ok (r, inp')) :
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (paramsF pqs) := by
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
   obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   obtain ⟨hok1, hx1, -, hr1⟩ := terms_node_store_ok hg.1 hraw hnode
@@ -237,7 +237,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
     obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
     obtain ⟨re, hre, hfe⟩ := he
     obtain ⟨hargs, -, hargsR⟩ := terms_spine_spec hok.terms.nodesWF hre hsp
-    have hargS : ∀ x ∈ argsVal args, RawScoped inp.t.scope.nodes x (paramsF pqs) := fun x hx => by
+    have hargS : ∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs) := fun x hx => by
       obtain ⟨y, hy, hxy⟩ := forall₂_mem_left' hargsR hx
       exact ⟨y, hxy, fun i hi => hfe i (freeIn_spine_arg hy hi)⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -253,7 +253,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     have key : (∃ t, s1 = .inl (nst, t) ∧ ScopeGrow inp.t t) ∨
         (∃ r1 inp1, s1 = .inr (r1, inp1) ∧ RestoreStep inp inp1 ∧
-          ∀ v, r1 = .Ok v → RawScoped inp1.t.scope.nodes v (paramsF pqs)) := by
+          ∀ v, r1 = .Ok v → RawScoped inp1.t.scope v (paramsF pqs)) := by
       cases n with
       | Const n2 us =>
         obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
@@ -295,7 +295,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
           obtain ⟨⟨o1, it1⟩, hfind1, hs1⟩ := bind_eq_ok hs1
           obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
           have key3 : (∃ t1 aux nf, s3 = .inl (t1, aux, nf) ∧ ScopeGrow inp.t t1 ∧
-              RawScoped t1.scope.nodes nf (paramsF pqs)) ∨ (∃ e2, s3 = .inr (.Err e2, inp)) := by
+              RawScoped t1.scope nf (paramsF pqs)) ∨ (∃ e2, s3 = .inr (.Err e2, inp)) := by
             cases o1 with
             | some p =>
               obtain ⟨k, base⟩ := p
@@ -361,7 +361,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
           · rename_i p
             obtain ⟨t1, aux, nf⟩ := p
             simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-            obtain ⟨hg1, hnf⟩ : ScopeGrow inp.t t1 ∧ RawScoped t1.scope.nodes nf (paramsF pqs) := by
+            obtain ⟨hg1, hnf⟩ : ScopeGrow inp.t t1 ∧ RawScoped t1.scope nf (paramsF pqs) := by
               rcases key3 with ⟨t1', aux', nf', hk, hg1, hnf⟩ | ⟨e2, hk⟩
               · cases hk; exact ⟨hg1, hnf⟩
               · cases hk
@@ -428,7 +428,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
       have hre' := hre.mono hg.2.1
       have hraw := raw_inv hcell hre'
       have hst0 := RestoreStep.terms hg
-      have hn' : NestedRestoreAt t.scope.nodes nst pqs := hn.mono hg.2.1
+      have hn' : NestedRestoreAt t.scope nst pqs := hn.mono hg.2.1
       cases n3 with
       | App a b =>
         obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
@@ -606,7 +606,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
 
 /-! ### Restoring the recursors -/
 
-theorem termClosed_of_scoped {t : term.Terms} {e : U32} (h : RawScoped t.scope.nodes e (fun _ => False)) :
+theorem termClosed_of_scoped {t : term.Terms} {e : U32} (h : RawScoped t.scope e (fun _ => False)) :
     TermClosed t e := by
   obtain ⟨raw, hr, hf⟩ := h
   exact ⟨raw, hr, freeBound_eq_zero_iff.mpr fun i hi => hf i hi⟩
@@ -625,7 +625,7 @@ theorem RowOK.scope_grow {t t' : term.Terms} {ev : env.Environment} {d : env.Dec
     fun np ni ctors rec refl nst all res idx hk => by rw [hu]; exact h4 np ni ctors rec refl nst all res idx hk,
     h5, h6, h7, h8⟩
 
-theorem varOK_scoped {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+theorem varOK_scoped {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q : U32 × RawTerm} {pqs : List (U32 × RawTerm)} (hv : VarOK nodes locals v q) (hq : q ∈ pqs) :
     RawScoped nodes v (paramsF pqs) := by
   obtain ⟨ty, val, hc, -, -⟩ := hv
@@ -639,9 +639,9 @@ theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nes
     ∀ (iter : core.slice.iter.Iter U32) (i : parse.Input) (e : U32)
       (out : (core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input),
       inductive.Nested.restore_binders_loop recmap iter n i e lambda = ok out →
-      ∀ pqs, StoreOK i.t.u.levels i.t.scope → NestedRestoreAt i.t.scope.nodes n pqs →
-      (∀ x ∈ sliceRest iter, x ∈ n.params.val) → RawScoped i.t.scope.nodes e (paramsF pqs) →
-      RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope.nodes v (fun _ => False) := by
+      ∀ pqs, StoreOK i.t.u.levels i.t.scope → NestedRestoreAt i.t.scope n pqs →
+      (∀ x ∈ sliceRest iter, x ∈ n.params.val) → RawScoped i.t.scope e (paramsF pqs) →
+      RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope v (fun _ => False) := by
   partial_induct inductive.Nested.restore_binders_loop
   intro loop ih iter i e out h pqs hok hn hit he
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -677,7 +677,7 @@ theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nes
     obtain ⟨rp, hrp, hfp⟩ := varOK_scoped hvq hq
     have step : ∀ b rb, s1 = .inl (iter1, b) → RawTermDenotes (termCell i.t.scope) b rb →
         (∀ j, FreeIn j rb → paramsF pqs j.val) →
-        RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope.nodes v (fun _ => False) := by
+        RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope v (fun _ => False) := by
       intro b rb hs1' hrb hfb
       subst hs1'
       obtain ⟨⟨e1, t⟩, hsub, h⟩ := bind_eq_ok h
@@ -706,9 +706,9 @@ a closed term. -/
 theorem restore_binders_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e : U32}
     {recmap : Slice (U32 × U32)} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_binders nst inp e recmap = ok (r, inp'))
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope.nodes nst pqs)
-    (he : RawScoped inp.t.scope.nodes e (paramsF pqs)) :
-    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope.nodes v (fun _ => False) := by
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
+    (he : RawScoped inp.t.scope e (paramsF pqs)) :
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (fun _ => False) := by
   unfold inductive.Nested.restore_binders at h
   obtain ⟨s, -, h⟩ := bind_eq_ok h
   obtain ⟨i, -, h⟩ := bind_eq_ok h
@@ -727,7 +727,7 @@ theorem restore_recursor_loop_ok (recmap : Slice (U32 × U32)) (self : inductive
       (out : _root_.Sum (inductive.Nested × parse.Input × alloc.vec.Vec env.Rule)
         ((core.result.Result env.Decl (error_ast.Error error.Diagnostic)) × parse.Input)),
       inductive.Nested.restore_recursor_loop recmap iter self input newrules = ok out →
-      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope.nodes self pqs →
+      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ rule ∈ iter.val, TermClosed input.t rule.rhs) → (∀ rule ∈ newrules.val, TermClosed input.t rule.rhs) →
       match out with
       | .inl (_, input2, newrules') => RestoreStep input input2 ∧ ∀ rule ∈ newrules'.val, TermClosed input2.t rule.rhs
@@ -770,7 +770,7 @@ admissible recursor over the grown terms, renamed to an unreserved interned name
 theorem restore_recursor_ok {nst : inductive.Nested} {inp inp' : parse.Input} {d : env.Decl}
     {recmap : Slice (U32 × U32)} {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
     {pqs : List (U32 × RawTerm)} (h : inductive.Nested.restore_recursor nst inp d recmap = ok (r, inp'))
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope.nodes nst pqs)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hd : RowOK inp.t inp.env d) :
     RestoreStep inp inp' ∧ ∀ d', r = .Ok d' → RowOK inp'.t inp.env d' := by
   unfold inductive.Nested.restore_recursor at h
@@ -837,7 +837,7 @@ theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductiv
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Decl) (input : parse.Input) (restored : alloc.vec.Vec env.Decl)
       (out : (core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)) × parse.Input),
       inductive.Nested.restore_recursors_loop recmap iter self input restored = ok out →
-      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope.nodes self pqs →
+      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ p ∈ recmap.val, RecGood input.env p.2) →
       (∀ d ∈ iter.val, RowOK input.t input.env d) → (∀ d ∈ restored.val, RowOK input.t input.env d) →
       RestoreStep input out.2 ∧ ∀ v, out.1 = .Ok v → ∀ d ∈ v.val, RowOK out.2.t input.env d := by
@@ -875,7 +875,7 @@ theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductiv
 /-- The nested pass's state over the terms `t`: its parameters and container applications are scoped as
 `NestedRestoreAt` states for some parameter telescope. -/
 def NestedRestoreOK (t : term.Terms) (nst : inductive.Nested) : Prop :=
-  ∃ pqs, NestedRestoreAt t.scope.nodes nst pqs
+  ∃ pqs, NestedRestoreAt t.scope nst pqs
 
 theorem NestedRestoreOK.mono {t t' : term.Terms} {nst : inductive.Nested} (h : NestedRestoreOK t nst)
     (hx : TermArenasExtend t.scope t'.scope) : NestedRestoreOK t' nst := by

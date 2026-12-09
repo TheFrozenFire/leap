@@ -16,8 +16,8 @@ private theorem physical_ruleSpinesPlaced
     {L L' : verified_arena.Arena level_ast.Univ}
     {s s' : scope_backend.Storage} (store : StoreOK L s) (targetStore : StoreOK L' s')
     {a b : Cells Nat} {ρ : Reloc} {rhs : Nat}
-    (source : ∀ i, a.node i = (arenaCell s.nodes i).map physicalNodeV)
-    (target : ∀ i, b.node i = (arenaCell s'.nodes i).map physicalNodeV)
+    (source : ∀ i, a.node i = (termCell s i).map physicalNodeV)
+    (target : ∀ i, b.node i = (termCell s' i).map physicalNodeV)
     (sourceCount : a.nodeCount = arenaLen s.nodes)
     (targetCount : b.nodeCount = arenaLen s'.nodes)
     (root : (a.node rhs).isSome) (tree : TreePlaced a b ρ rhs) :
@@ -626,7 +626,7 @@ theorem artifact_ruleSpinesPlaced {before after : parse.Input}
     (read : Leap.Refinement.Terms.RawTermDenotes (termCell before.t.scope) rhs raw)
     (tree : TreePlaced (artifactCells before) (artifactCells after) ρ rhs.val) :
     RuleSpinesPlaced (artifactCells before) (artifactCells after) ρ
-      (ruleRank before.t.scope.nodes) (ruleRank after.t.scope.nodes) rhs.val := by
+      (ruleRank before.t.scope) (ruleRank after.t.scope) rhs.val := by
   apply physical_ruleSpinesPlaced source target (fun _ => rfl) (fun _ => rfl) rfl rfl ?_ tree
   cases read <;> simp [artifactCells, *]
 
@@ -656,7 +656,7 @@ theorem RuleReadAt.spines_placed {block : parse.artifact.decls.BlockReader} {bef
     (target : StoreOK after.t.u.levels after.t.scope) {ρ : Reloc}
     (tree : TreePlaced (artifactCells before) (artifactCells after) ρ rule.rhs.val) :
     RuleSpinesPlaced (artifactCells before) (artifactCells after) ρ
-      (ruleRank before.t.scope.nodes) (ruleRank after.t.scope.nodes) rule.rhs.val := by
+      (ruleRank before.t.scope) (ruleRank after.t.scope) rule.rhs.val := by
   obtain ⟨_, decoded⟩ := read.rhs_denotes source
   exact artifact_ruleSpinesPlaced source target decoded tree
 

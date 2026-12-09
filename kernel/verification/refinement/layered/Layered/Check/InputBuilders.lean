@@ -33,17 +33,17 @@ theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.Univ}
 
 theorem arenasOK_of_cells_eq
     {L L' : verified_arena.Arena level_ast.Univ}
-    {nodes nodes' : verified_arena.Arena expr_ast.Node}
+    {nodes nodes' : scope_backend.Storage}
     {metas metas' : verified_arena.Arena scope_backend.Meta}
     (h : ArenasOK L nodes metas)
-    (hwl' : InMemoryArenaWF L') (hwn' : InMemoryArenaWF nodes') (hwm' : InMemoryArenaWF metas')
-    (hll' : arenaLen L' = arenaLen L) (hln' : arenaLen nodes' = arenaLen nodes)
+    (hwl' : InMemoryArenaWF L') (hwn' : TermStoreWF nodes') (hwm' : InMemoryArenaWF metas')
+    (hll' : arenaLen L' = arenaLen L) (hln' : termLen nodes' = termLen nodes)
     (hlm' : arenaLen metas' = arenaLen metas)
     (hcl' : ∀ k, arenaCell L' k = arenaCell L k)
-    (hcn' : ∀ k, arenaCell nodes' k = arenaCell nodes k)
+    (hcn' : ∀ k, termCell nodes' k = termCell nodes k)
     (hcm' : ∀ k, arenaCell metas' k = arenaCell metas k) :
     ArenasOK L' nodes' metas' := by
-  have hfnN : arenaCell nodes' = arenaCell nodes := funext hcn'
+  have hfnN : termCell nodes' = termCell nodes := funext hcn'
   have hfnL : arenaCell L' = arenaCell L := funext hcl'
   refine
     { levelsWF := hwl'
@@ -793,7 +793,7 @@ theorem input_level_sound {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : 
   exact hE.grow (by rw [hsc]; exact ArenaExtends.refl _) hlw.mem hlw'.mem hxL
 
 /-- `parse.Input.node` frames all non-term fields, preserves `StoreOK`, `LevelArenaWF`,
-`InstOK`, `EnvOK`, extends `t.scope.nodes` and `t.scope.meta`, and denotes `raw` at `idx`. -/
+`InstOK`, `EnvOK`, extends `t.scope` and `t.scope.meta`, and denotes `raw` at `idx`. -/
 theorem input_node_sound {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
     {raw : RawTerm} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -948,7 +948,7 @@ theorem terms_retire_ok {t t' : term.Terms} {lease : term.TermsLease}
     ⟨by rw [hlb]; exact hlw.mem.unpacked, by rw [hlb]; exact hlw.mem.baseLen,
      by rw [hll]; exact hlw.mem.bounded⟩
   have hlw' : LevelArenaWF al' := levelArenaWF_of_cells_eq hlw hwl' hcl
-  have hxN : ArenaExtends t.scope.nodes an' := fun k v hv => by rw [hcn]; exact hv
+  have hxN : ArenaExtends t.scope an' := fun k v hv => by rw [hcn]; exact hv
   have hxL : ArenaExtends t.u.levels al' := fun k v hv => by rw [hcl]; exact hv
   have hfnN : arenaCell an' = termCell t.scope := funext hcn
   have hok' : StoreOK al' { t.scope with nodes := an', «meta» := am', hints := th' } :=
@@ -1075,7 +1075,7 @@ theorem terms_freeze_ok {t t' : term.Terms}
     (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
     termLen t'.scope = termLen t.scope ∧
     arenaLen t'.u.levels = arenaLen t.u.levels ∧
-    t'.scope.nodes.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] := by
+    t'.scope.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] := by
   unfold term.Terms.freeze at h
   obtain ⟨⟨b, s⟩, hsf, h⟩ := bind_eq_ok h
   obtain ⟨uMb, hmb, h⟩ := bind_eq_ok h
@@ -1113,7 +1113,7 @@ theorem terms_freeze_ok {t t' : term.Terms}
         obtain ⟨hwn', hln', hcn', htn'⟩ := arena_freeze_ok hok.terms.nodesWF hArcGetMut han
         obtain ⟨hwm', hlm', hcm', htm'⟩ := arena_freeze_ok hok.terms.metasWF hArcGetMut ham
         obtain ⟨hwl', hll', hcl', htl'⟩ := arena_freeze_ok hlw.mem hArcGetMut hal
-        have hxN : ArenaExtends t.scope.nodes an := fun k v hv => by rw [hcn']; exact hv
+        have hxN : ArenaExtends t.scope an := fun k v hv => by rw [hcn']; exact hv
         have hxL : ArenaExtends t.u.levels al := fun k v hv => by rw [hcl']; exact hv
         have hlw' : LevelArenaWF al := levelArenaWF_of_cells_eq hlw hwl' hcl'
         have hok' : StoreOK al { t.scope with nodes := an, «meta» := am, hints := { t.scope.hints with heads := ih, previous := ip } } :=
@@ -1146,14 +1146,14 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
     (∀ k, termCell parent'.scope k = termCell t.scope k) ∧
     (∀ k, arenaCell parent'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell parent'.u.levels k = arenaCell t.u.levels k) ∧
-    child.scope.nodes.private = true ∧ child.scope.«meta».private = true ∧ child.u.levels.private = true ∧
-    child.scope.nodes.tail.val = [] ∧ child.scope.«meta».tail.val = [] ∧ child.u.levels.tail.val = [] ∧
+    child.scope.private = true ∧ child.scope.«meta».private = true ∧ child.u.levels.private = true ∧
+    child.scope.tail.val = [] ∧ child.scope.«meta».tail.val = [] ∧ child.u.levels.tail.val = [] ∧
     termLen child.scope = termLen t.scope ∧
     arenaLen child.u.levels = arenaLen t.u.levels ∧
-    child.scope.nodes.base = t.scope.nodes.base ∧
+    child.scope.base = t.scope.base ∧
     child.scope.«meta».base = t.scope.«meta».base ∧
     child.u.levels.base = t.u.levels.base ∧
-    parent'.scope.nodes.base = t.scope.nodes.base ∧
+    parent'.scope.base = t.scope.base ∧
     parent'.scope.«meta».base = t.scope.«meta».base ∧
     parent'.u.levels.base = t.u.levels.base := by
   unfold term.Terms.fork_leased at h
@@ -1191,7 +1191,7 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
     obtain ⟨_, _, hhm⟩ := bind_eq_ok hhm
     cases Result.ok_injective hhm
     rfl
-  have hxNp : ArenaExtends t.scope.nodes np := fun k v hv => by rw [hcnp]; exact hv
+  have hxNp : ArenaExtends t.scope np := fun k v hv => by rw [hcnp]; exact hv
   have hxLp : ArenaExtends t.u.levels lp := fun k v hv => by rw [hclp]; exact hv
   have hlwC : LevelArenaWF lc := levelArenaWF_of_cells_eq hlw hwlc hclc
   have hlwP : LevelArenaWF lp := levelArenaWF_of_cells_eq hlw hwlp hclp
@@ -1239,24 +1239,24 @@ initial `nodes`/`meta`/`levels` cells and preserves `StoreOK`, `LevelArenaWF`, `
 `private = true`, `tail = []`, and `meta.free = 0`. -/
 theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
-    (htail0 : t0.scope.nodes.tail.val = [] ∧ t0.scope.«meta».tail.val = [] ∧ t0.u.levels.tail.val = [])
+    (htail0 : t0.scope.tail.val = [] ∧ t0.scope.«meta».tail.val = [] ∧ t0.u.levels.tail.val = [])
     (hckpt : term.Terms.checkpoint t0 = Result.ok base)
-    (hSameBase : tVal.scope.nodes.base = t0.scope.nodes.base ∧
+    (hSameBase : tVal.scope.base = t0.scope.base ∧
       tVal.scope.«meta».base = t0.scope.«meta».base ∧
       tVal.u.levels.base = t0.u.levels.base ∧
-      tVal.scope.nodes.private = true ∧ tVal.scope.«meta».private = true ∧ tVal.u.levels.private = true)
+      tVal.scope.private = true ∧ tVal.scope.«meta».private = true ∧ tVal.u.levels.private = true)
     (hokVal : StoreOK tVal.u.levels tVal.scope)
     (hrew : term.Terms.rewind tVal base = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-    t'.scope.nodes.base = t0.scope.nodes.base ∧
+    t'.scope.base = t0.scope.base ∧
     t'.scope.«meta».base = t0.scope.«meta».base ∧
     t'.u.levels.base = t0.u.levels.base ∧
-    t'.scope.nodes.private = true ∧ t'.scope.«meta».private = true ∧ t'.u.levels.private = true ∧
-    t'.scope.nodes.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] ∧
+    t'.scope.private = true ∧ t'.scope.«meta».private = true ∧ t'.u.levels.private = true ∧
+    t'.scope.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] ∧
     (∀ k, termCell t'.scope k = termCell t0.scope k) ∧
     (∀ k, arenaCell t'.scope.«meta» k = arenaCell t0.scope.«meta» k) ∧
     (∀ k, arenaCell t'.u.levels k = arenaCell t0.u.levels k) := by
-  have hBaseEq : base.1.val = (alloc.sync.Arc.deref t0.scope.nodes.base).len.val ∧
+  have hBaseEq : base.1.val = (alloc.sync.Arc.deref t0.scope.base).len.val ∧
       base.2.val = (alloc.sync.Arc.deref t0.u.levels.base).len.val := by
     unfold term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hckpt
     simp only [bind_ok] at hckpt
@@ -1269,7 +1269,7 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
     simp only [alloc.sync.Arc.deref]
     exact ⟨h1, h2⟩
   have hMetaBaseLen : (alloc.sync.Arc.deref t0.scope.«meta».base).len.val =
-      (alloc.sync.Arc.deref t0.scope.nodes.base).len.val := by
+      (alloc.sync.Arc.deref t0.scope.base).len.val := by
     have hlen := hok0.terms.len
     simp only [arenaLen, htail0.1, htail0.2.1, List.length_nil, Nat.add_zero] at hlen
     simp only [alloc.sync.Arc.deref]
@@ -1316,7 +1316,7 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
       (by rw [hSameBase.2.2.1]; exact hBaseEq.2) hdrL
     -- Extract storage rewind (both branches preserve exact nodes/meta/caches):
     have hStoragePost :
-        s'.nodes.base = t0.scope.nodes.base ∧ s'.nodes.tail.val = [] ∧ s'.nodes.private = true ∧
+        s'.nodes.base = t0.scope.base ∧ s'.nodes.tail.val = [] ∧ s'.nodes.private = true ∧
         s'.«meta».base = t0.scope.«meta».base ∧ s'.«meta».tail.val = [] ∧ s'.«meta».private = true ∧
         s'.subst_cache.data.contents.entries = [] ∧
         s'.abstract_cache.data.contents.entries = [] ∧
@@ -1431,7 +1431,7 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
     have hwl' : InMemoryArenaWF al1 :=
       ⟨by rw [hLb0]; exact hlw0.mem.unpacked, by rw [hLb0]; exact hlw0.mem.baseLen,
        by rw [hll']; exact hlw0.mem.bounded⟩
-    have hcn' : ∀ k, arenaCell s'.nodes k = termCell t0.scope k := fun k => by
+    have hcn' : ∀ k, termCell s' k = termCell t0.scope k := fun k => by
       rw [arenaCell_eq_append hwn', arenaCell_eq_append hok0.terms.nodesWF]
       simp [hNb, hNt, htail0.1]
     have hcm' : ∀ k, arenaCell s'.«meta» k = arenaCell t0.scope.«meta» k := fun k => by
@@ -1449,7 +1449,7 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
         intro k hk
         rw [arenaCell_eq_append hokVal.terms.nodesWF, arenaCell_eq_append hok0.terms.nodesWF]
         rw [hSameBase.1, htail0.1, List.append_nil]
-        have hlt : k < (alloc.sync.Arc.deref t0.scope.nodes.base).values.val.length := by
+        have hlt : k < (alloc.sync.Arc.deref t0.scope.base).values.val.length := by
           simp only [alloc.sync.Arc.deref] at hBaseEq ⊢
           rw [← hok0.terms.nodesWF.baseLen, ← hBaseEq.1]; exact hk
         exact List.getElem?_append_left hlt

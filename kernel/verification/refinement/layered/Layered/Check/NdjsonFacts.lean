@@ -263,8 +263,8 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   · exact LiteralAdmission.grow_cells hokM hdepM hlitM hxP (fun u h => h) rfl (fun nm _ sp => sp)
   · exact hjM.transport rfl hxP hdeadM
 
-theorem NodeBelow.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) {root e : U32}
-    (h : NodeBelow (arenaCell a) root e) : NodeBelow (arenaCell b) root e := by
+theorem NodeBelow.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) {root e : U32}
+    (h : NodeBelow (termCell a) root e) : NodeBelow (termCell b) root e := by
   induction h with
   | root => exact .root
   | child _ hxa hc ih => exact .child ih (hx _ _ hxa) hc

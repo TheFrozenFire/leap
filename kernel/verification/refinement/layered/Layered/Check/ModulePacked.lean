@@ -58,7 +58,7 @@ theorem installed_rows_pack {input : parse.Input} {rows : parse.artifact.arena.R
         rows.declarations.val displays.val ∧
       verified_arena.Arena.len input.env.names = ok nameBound ∧
       verified_arena.Arena.len input.t.u.levels = ok levelBound ∧
-      verified_arena.Arena.len input.t.scope.nodes = ok termBound ∧
+      verified_arena.Arena.len input.t.scope = ok termBound ∧
       storage.packed.MappedArtifactRows.from_owned rows.names.deref rows.levels.deref
         rows.level_parameters.deref rows.terms.deref rows.declarations.deref displays.deref
         addresses nameBound levelBound termBound = ok installed := by
@@ -377,7 +377,7 @@ def PackedRowsAt (input : parse.Input) (rows : parse.artifact.arena.Rows)
     ∃ (displays : List U32) (nameBound levelBound termBound : Usize),
       verified_arena.Arena.len input.env.names = ok nameBound ∧
       verified_arena.Arena.len input.t.u.levels = ok levelBound ∧
-      verified_arena.Arena.len input.t.scope.nodes = ok termBound ∧
+      verified_arena.Arena.len input.t.scope = ok termBound ∧
       List.Forall₂ (fun key display => parse.views.Input.committed_display_name input key = ok display)
         rows.declarations.val displays ∧
       (∀ i : Usize, installed.get .Names i =

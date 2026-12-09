@@ -114,7 +114,7 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemor
 
 
 theorem node_cell {t : term.Terms} (hwf : TermStoreWF t.scope) {e : U32} {x : expr_ast.Node}
-    (h : verified_arena.Arena.try_get t.scope.nodes (UScalar.cast .Usize e) = Result.ok (some x)) :
+    (h : verified_arena.Arena.try_get t.scope (UScalar.cast .Usize e) = Result.ok (some x)) :
     termCell t.scope e.val = some x := by
   rw [arena_try_get_eq_append _ hwf, cast_usize_val] at h
   rw [arenaCell_eq_append hwf]

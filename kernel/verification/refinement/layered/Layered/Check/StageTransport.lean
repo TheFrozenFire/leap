@@ -140,8 +140,8 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     (hfam : ∀ d ∈ ds, ∃ ind ∈ inds, declRoots d = [ind.d.ty])
     (hformer : ∀ ind ∈ inds, ∃ τ, Replays (engineWorld ck1.en) T1 Δ1 (.infer .full CEnv.empty ind.d.ty τ))
     (hcl : ∀ ind ∈ inds, TermClosed inp.t ind.d.ty)
-    (hpqs : (∀ ind ∈ inds, RawLit inp.t.scope.nodes ind.d.ty) →
-      (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope.nodes root) →
+    (hpqs : (∀ ind ∈ inds, RawLit inp.t.scope ind.d.ty) →
+      (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit inp.t.scope root) →
       ∀ q ∈ pqs, ¬ RawHasLit strGate q.2)
     -- the block's checks
     (hfresh : ∀ m ∈ ds.map (·.name), rows m = none)

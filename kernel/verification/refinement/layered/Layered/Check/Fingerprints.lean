@@ -123,7 +123,7 @@ inductive ConstArgsFp (t : term.Terms) (ev : env.Environment) : List U32 → U12
 /-- Exact structural fingerprint of an expression handle (`declaration/identical.rs:283-331`). -/
 inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
   | bound {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Bound idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 10#u64
@@ -131,7 +131,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | free {e idx h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Free idx)) →
       (do
         let i3 ← declaration.identical.absorb declaration.identical.SEED 11#u64
@@ -139,7 +139,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb i3 i4) = Result.ok h →
       ExprFp inp e h
   | sort {e l hl h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Sort l)) →
       LevelFp inp.t inp.env l hl →
       (do
@@ -147,7 +147,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i2 hl) = Result.ok h →
       ExprFp inp e h
   | const {e n us sl hc h₀ h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Const n us)) →
       expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl →
       ConstantFp inp n hc →
@@ -159,7 +159,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
       ConstArgsFp inp.t inp.env sl.val h₀ h →
       ExprFp inp e h
   | app {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.App a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
@@ -168,7 +168,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | lam {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Lam a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
@@ -177,7 +177,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | pi {e a b ha hb h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Pi a b)) →
       ExprFp inp a ha → ExprFp inp b hb →
       (do
@@ -186,7 +186,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i4 hb) = Result.ok h →
       ExprFp inp e h
   | letE {e a b c ha hb hc h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Let a b c)) →
       ExprFp inp a ha → ExprFp inp b hb → ExprFp inp c hc →
       (do
@@ -196,7 +196,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 hc) = Result.ok h →
       ExprFp inp e h
   | proj {e n idx a hn ha h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Proj n idx a)) →
       ConstantFp inp n hn → ExprFp inp a ha →
       (do
@@ -207,7 +207,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_wide i6 ha) = Result.ok h →
       ExprFp inp e h
   | nat {e n h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Nat n)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 19#u64
@@ -215,7 +215,7 @@ inductive ExprFp (inp : parse.Input) : U32 → U128 → Prop where
         declaration.identical.absorb_nat i2 bu) = Result.ok h →
       ExprFp inp e h
   | str {e s h} :
-      verified_arena.Arena.try_get inp.t.scope.nodes (UScalar.cast .Usize e) =
+      verified_arena.Arena.try_get inp.t.scope (UScalar.cast .Usize e) =
         Result.ok (some (.Str s)) →
       (do
         let i2 ← declaration.identical.absorb declaration.identical.SEED 20#u64
@@ -425,8 +425,8 @@ theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
 /-- Structural fingerprint agreement (works for both unpacked and mapped inputs): `inp₂` agrees
 with `inp₁` on every occupied node/level/name-key read and every defined `declaration_identity`. -/
 def FingerprintsAgree (inp₁ inp₂ : parse.Input) : Prop :=
-  (∀ (e : U32) nd, verified_arena.Arena.try_get inp₁.t.scope.nodes (UScalar.cast .Usize e) = Result.ok (some nd) →
-    verified_arena.Arena.try_get inp₂.t.scope.nodes (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
+  (∀ (e : U32) nd, verified_arena.Arena.try_get inp₁.t.scope (UScalar.cast .Usize e) = Result.ok (some nd) →
+    verified_arena.Arena.try_get inp₂.t.scope (UScalar.cast .Usize e) = Result.ok (some nd)) ∧
   (∀ (l : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₁.t.u.levels (UScalar.cast .Usize l) = Result.ok u →
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index inp₂.t.u.levels (UScalar.cast .Usize l) = Result.ok u) ∧
   (∀ n k, env.Environment.name_key inp₁.env n = Result.ok k →

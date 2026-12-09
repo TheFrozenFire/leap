@@ -222,7 +222,7 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
-      Found t'.scope.nodes n i := by
+      Found t'.scope n i := by
   obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr h
   obtain ⟨-, -, -, hfd, -, -⟩ := terms_node_spec ho.store.terms.wf h
   refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
@@ -250,7 +250,7 @@ theorem QuoteClean.mono {G1 G2 : Ghost} {Δ : Ctx} {en1 en2 : nbe.Engine}
   h W T S F (hp.later hX hT).1 (hp.later hX hT).2 hW (hPQ W S F hQ)
 
 /-- A node written to an engine's store is clean in a later world when its node is. -/
-theorem clean_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope.nodes n i)
+theorem clean_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope n i)
     {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} (hX : WorldExtends (engineWorld en) W)
     (h : TermNodeClean W S_new F_ok n) : CleanTerm W S_new F_ok i := by
   obtain ⟨old, hc, hs⟩ := hf
@@ -296,7 +296,7 @@ theorem LitTerm.of_termNode {W : World} {F : Nat → Prop} {x : U32} {n : expr_a
     | letBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.2 _ hs
 
 /-- A node written to an engine's store holds no string literal in a later world when its node holds none. -/
-theorem lit_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope.nodes n i)
+theorem lit_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope n i)
     {W : World} {F : Nat → Prop} (hX : WorldExtends (engineWorld en) W) (h : TermNodeLit W F n) :
     LitTerm W strGate F i := by
   obtain ⟨old, hc, hs⟩ := hf
@@ -501,7 +501,7 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
     ReadbackPostIn A rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
-      Found t'.scope.nodes n i := by
+      Found t'.scope n i := by
   obtain ⟨-, -, -, hfd, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   have hg : PrivGrow en.t t' :=
     ⟨(terms_node_priv_ext (TermsPrivExt.of_base ho.store ho.levels ho.inst) h hr).1, hxM⟩
@@ -560,7 +560,7 @@ theorem QuoteCleanIn.err {A : Bool} {en : nbe.Engine} {G : Ghost} {Δ : Ctx}
   fun _ _ _ _ _ _ _ _ _ he => by cases he
 
 /-- A node written to an engine's store is clean in a later world, under either mode, when its node is. -/
-theorem clean_foundIn {A : Bool} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope.nodes n i)
+theorem clean_foundIn {A : Bool} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope n i)
     {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} (hX : WorldExtends (worldIn A en) W)
     (h : TermNodeClean W S_new F_ok n) : CleanTerm W S_new F_ok i := by
   obtain ⟨old, hc, hs⟩ := hf
@@ -578,7 +578,7 @@ theorem QuoteLitIn.err {A : Bool} {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {P : 
 
 /-- A node written to an engine's store holds no string literal in a later world, under either mode, when its node
 holds none. -/
-theorem lit_foundIn {A : Bool} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope.nodes n i)
+theorem lit_foundIn {A : Bool} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope n i)
     {W : World} {F : Nat → Prop} (hX : WorldExtends (worldIn A en) W) (h : TermNodeLit W F n) :
     LitTerm W strGate F i := by
   obtain ⟨old, hc, hs⟩ := hf
@@ -1574,8 +1574,8 @@ theorem QuotePost.scoped {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : Q
     {e w : U32} (hcl : ∀ W T S F, WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
       CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w)
     (hw : w.val < termLen en'.t.scope) {F : Nat → Prop} (hFlt : ∀ i, F i → i < en.locals.val.length)
-    (hLS : LocalsScoped en.t.scope.nodes en.locals.val F) (hRS : RawScoped en.t.scope.nodes e F) :
-    RawScoped en'.t.scope.nodes w F := by
+    (hLS : LocalsScoped en.t.scope en.locals.val F) (hRS : RawScoped en.t.scope e F) :
+    RawScoped en'.t.scope w F := by
   obtain ⟨raw, hr⟩ := hq.outer.decodes hw
   exact RawScoped.of_clean hr (hcl _ _ _ F (WorldExtends.refl _) (fun _ _ _ h => h)
     (cleanWorld_of_scoped hq.inv hq.outer (hLS.grow hq.xN hq.locals hFlt))

@@ -239,7 +239,7 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
     hmb2 hn htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = rows2 := funext fun n => by
       cases h1 : rows' n with
@@ -343,7 +343,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
   subst he1
   have hRd := hEd.rowsIn
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = Function.update rows d.name (some d) := funext fun n => by
       cases h1 : rows' n with
@@ -514,7 +514,7 @@ theorem readInv_clique_complete (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutL
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
     hmb2 hn htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = rows2 := funext fun n => by
       cases h1 : rows' n with

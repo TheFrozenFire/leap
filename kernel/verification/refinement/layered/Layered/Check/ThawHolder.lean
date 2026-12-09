@@ -94,7 +94,7 @@ theorem freeze_within_parts {input : parse.Input} {budget : Usize}
       synthetic.Context.impl.known c = Result.ok known ∧
       parse.Input.pooled_verdicts input1 known = Result.ok verdicts ∧
       native.record input1.t input1.env c verdicts ops = Result.ok (t, verdicts1) ∧
-      (∃ a, verified_arena.Arena.seal_shared t.scope.nodes = Result.ok (some fr0.nodes, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared t.scope = Result.ok (some fr0.nodes, a)) ∧
       (∃ a, verified_arena.Arena.seal_shared t.u.levels = Result.ok (some fr0.levels, a)) ∧
       (∃ a, verified_arena.Arena.seal_shared input1.env.names = Result.ok (some fr0.names, a)) ∧
       (∃ a, verified_arena.Arena.seal_shared input1.env.name_keys = Result.ok (some fr0.name_keys, a)) ∧
@@ -187,7 +187,7 @@ input's arenas over them, and installs the frozen verdicts. -/
 theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp : parse.Input} (h : snapshot.thaw.thaw fr threads = Result.ok inp) :
-    (∃ b, storage.Base.share fr.nodes = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.t.scope.nodes) ∧
+    (∃ b, storage.Base.share fr.nodes = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.t.scope) ∧
     (∃ b, storage.Base.share fr.levels = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.t.u.levels) ∧
     (∃ b, storage.Base.share fr.names = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.env.names) ∧
     (∃ b, storage.Base.share fr.name_keys = Result.ok b ∧

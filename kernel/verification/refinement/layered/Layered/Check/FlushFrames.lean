@@ -1131,7 +1131,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       StoreOK inp.t.u.levels inp.t.scope →
       LevelArenaWF inp.t.u.levels →
       InstOK inp.t →
-      inp.t.scope.nodes.base = tBase.scope.nodes.base →
+      inp.t.scope.base = tBase.scope.base →
       inp.t.scope.«meta».base = tBase.scope.«meta».base →
       inp.t.u.levels.base = tBase.u.levels.base →
       (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
@@ -1151,9 +1151,9 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
         ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : W) (w1 : T1),
           Pwork w0 ∧ Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.nodes.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.nodes.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-          terms.scope.nodes.base = tBase.scope.nodes.base ∧
+          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.base = tBase.scope.base ∧
           terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
@@ -1269,7 +1269,7 @@ theorem submit_jobs_ok
       inp'.generations = inp.generations ∧
       inp'.checks = inp.checks ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
-      tBase.scope.nodes.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
+      tBase.scope.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
       (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell tBase.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell tBase.u.levels k = arenaCell inp.t.u.levels k) ∧
@@ -1285,9 +1285,9 @@ theorem submit_jobs_ok
           (ranges : T0) (okFlag : Bool),
           Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.nodes.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.nodes.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-          terms.scope.nodes.base = tBase.scope.nodes.base ∧
+          terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
+          terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+          terms.scope.base = tBase.scope.base ∧
           terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
@@ -1358,9 +1358,9 @@ theorem submit_jobs_ok
             (ranges : T0) (okFlag : Bool),
             Pstore st ∧
             StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-            terms.scope.nodes.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
-            terms.scope.nodes.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-            terms.scope.nodes.base = tFrz.scope.nodes.base ∧
+            terms.scope.private = true ∧ terms.scope.«meta».private = true ∧ terms.u.levels.private = true ∧
+            terms.scope.tail.val = [] ∧ terms.scope.«meta».tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
+            terms.scope.base = tFrz.scope.base ∧
             terms.scope.«meta».base = tFrz.scope.«meta».base ∧
             terms.u.levels.base = tFrz.u.levels.base ∧
             (∀ k, termCell terms.scope k = termCell tFrz.scope k) ∧

@@ -116,22 +116,22 @@ theorem export_rows_cases {R4 : U32 → Option env.Decl} {dsSup dsMeta decls : L
 same class, and the supplied row reads, in the binding table without the omitted names, as the generated
 row reads. -/
 theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted : List U32}
-    {decls : List env.Decl} {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node}
+    {decls : List env.Decl} {R4 : U32 → Option env.Decl} {T₀ : scope_backend.Storage}
     {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
     (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
-    (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hN₀ : ArenaExtends T₀ t.scope)
     (hS : ∀ sp ∈ litSpellings, ¬ S sp) (hR4 : ∀ g ∈ decls, R4 g.name = some g)
     (hgd : gd ∈ decls) (hd : SuppliedRow decls a d) (hgn : gd.name = a.d.name)
-    (hcert : SuppliedRecCert (arenaCell T₀) t decls a) (hrec : a.d.«partial» = false ∧ a.d.params.val.Nodup)
+    (hcert : SuppliedRecCert (termCell T₀) t decls a) (hrec : a.d.«partial» = false ∧ a.d.params.val.Nodup)
     (hgF : gd.«partial» = false ∧ ∀ np ni nm nmin rules k ind, gd.kind = .Recursor np ni nm nmin rules k ind →
       ind ∉ omitted ∧ ∀ r ∈ rules.val, r.ctor ∉ omitted)
-    (havoid : (∀ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+    (havoid : (∀ raw, RawTermDenotes (termCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
-    (hdec : (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+        RawTermDenotes (termCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
+    (hdec : (∃ raw, RawTermDenotes (termCell T₀) a.d.ty raw) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
-        RawTermDenotes (arenaCell T₀) r.rhs raw) :
+        RawTermDenotes (termCell T₀) r.rhs raw) :
     ((declInfo d).Safe ↔ (declInfo gd).Safe) ∧ classOf (some (declInfo d)) = classOf (some (declInfo gd)) ∧
       ∀ occ, RowReadsAsC L (declInfo gd) occ → RowReadsAsC (L.drop (· ∈ omitted) S) (declInfo d) occ := by
   obtain ⟨val, hv, hname, hus, hlen, ap, ai, am, an, rules, ak, i3, er, i4, hka, hvk, hrl, hpairs, hty, hrules, hbr⟩ :=
@@ -158,7 +158,7 @@ theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted
   dsimp only at hrs
   have hgR : RowReadsAsC L (declInfo g') occ :=
     ⟨rcg, hndg, ty₀, u, hco, hden, hpt, htyp, hcoord, hdef, hindC, hctorC, hrecC, hquot⟩
-  have hmono : ∀ {e : U32} {raw : RawTerm}, RawTermDenotes (arenaCell T₀) e raw → RawTermDenotes L.nodes e raw :=
+  have hmono : ∀ {e : U32} {raw : RawTerm}, RawTermDenotes (termCell T₀) e raw → RawTermDenotes L.nodes e raw :=
     fun hr => by rw [hLn]; exact hr.mono hN₀
   refine rowReadsAsC_supplied_drop (D := (· ∈ omitted)) hS hgR (by simpa [declInfo] using hlen.symm) hrec.2 ?_ ?_
   · obtain ⟨raw, hraw⟩ := hdec.1
@@ -191,14 +191,14 @@ theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted
 /-- Every name a supplied recursor's row mentions, the generated recursor of its name mentions in the same
 place. -/
 theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : List env.Decl}
-    {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node} {t : term.Terms}
+    {R4 : U32 → Option env.Decl} {T₀ : scope_backend.Storage} {t : term.Terms}
     {a : inductive.Rec} {gd d : env.Decl}
-    (hWn : ∀ e, node e = termCell t.scope e.val) (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hWn : ∀ e, node e = termCell t.scope e.val) (hN₀ : ArenaExtends T₀ t.scope)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g) (hgd : gd ∈ decls) (hd : SuppliedRow decls a d)
-    (hgn : gd.name = a.d.name) (hcert : SuppliedRecCert (arenaCell T₀) t decls a)
-    (hdec : (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+    (hgn : gd.name = a.d.name) (hcert : SuppliedRecCert (termCell T₀) t decls a)
+    (hdec : (∃ raw, RawTermDenotes (termCell T₀) a.d.ty raw) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
-        RawTermDenotes (arenaCell T₀) r.rhs raw) :
+        RawTermDenotes (termCell T₀) r.rhs raw) :
     (∀ m, CTermNames node d.ty m → CTermNames node gd.ty m) ∧
     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
       ∃ er : alloc.vec.Vec env.Rule, gd.kind = .Recursor np ni nm nmin er k ind ∧
@@ -217,7 +217,7 @@ theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : Lis
     exact (Option.some.inj h1).symm
   subst hg'g
   have hkd : withInduct a.d.kind g'.kind = .Recursor ap ai am an rules ak i4 := by rw [hka, hvk]; rfl
-  have xfer : ∀ {e e' : U32} {raw rawg : RawTerm} {R : U32 → U32 → Prop}, RawTermDenotes (arenaCell T₀) e raw →
+  have xfer : ∀ {e e' : U32} {raw rawg : RawTerm} {R : U32 → U32 → Prop}, RawTermDenotes (termCell T₀) e raw →
       RawTermDenotes (termCell t.scope) e' rawg → RawLvlMap R raw rawg →
       ∀ m, CTermNames node e m → CTermNames node e' m := fun hr hrg hmap m hm =>
     cTermNames_of_constIn hWn hrg ((rawLvlMap_constIn hmap m).mp (constIn_of_cTermNames hWn hm (hr.mono hN₀)))
@@ -273,7 +273,7 @@ omitted recursors removed. Then `Wo` agrees with `L` once the omitted names are 
 table, given that the rows kept from `W` and the supplied rows mention no omitted name. -/
 theorem export_world_agrees {W Wo : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
     {R4 : U32 → Option env.Decl} {dsSup dsMeta decls : List env.Decl} {recs : List inductive.Rec}
-    {omitted : List U32} {T₀ : verified_arena.Arena expr_ast.Node} {t : term.Terms}
+    {omitted : List U32} {T₀ : scope_backend.Storage} {t : term.Terms}
     (hL : WorldAgreesC W g K L)
     (hnode : Wo.node = W.node) (hsrc : Wo.srcLevel = W.srcLevel) (hlev : Wo.level = W.level)
     (hnatOp : Wo.natOp = W.natOp) (hauth : Wo.authorized = W.authorized) (hkn : Wo.known = W.known)
@@ -282,20 +282,20 @@ theorem export_world_agrees {W Wo : Layered.Nbe.World} {g : GenContextC} {K : U3
       (fun n => if n ∈ omitted then none else dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n) n).map declInfo)
     (hWn : ∀ e, W.node e = termCell t.scope e.val)
     (hLn : L.nodes = termCell t.scope) (hLs : L.srcLevels = arenaCell t.u.levels)
-    (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hN₀ : ArenaExtends T₀ t.scope)
     (hSup : List.Forall₂ (SuppliedRow decls) recs dsSup) (hsupNodup : (recs.map (·.d.name)).Nodup)
     (hmeta : ∀ dm ∈ dsMeta, dm.name ∉ omitted ∧ ∀ a ∈ recs, dm.name ≠ a.d.name)
     (hR4 : ∀ g ∈ decls, R4 g.name = some g)
-    (hcert : ∀ a ∈ recs, SuppliedRecCert (arenaCell T₀) t decls a)
+    (hcert : ∀ a ∈ recs, SuppliedRecCert (termCell T₀) t decls a)
     (hrecs : ∀ a ∈ recs, a.d.«partial» = false ∧ a.d.params.val.Nodup)
     (hdeclF : ∀ g ∈ decls, g.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
       g.kind = .Recursor np ni nm nmin rules k ind → ind ∉ omitted ∧ ∀ r ∈ rules.val, r.ctor ∉ omitted)
-    (hsupAvoid : ∀ a ∈ recs, (∀ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+    (hsupAvoid : ∀ a ∈ recs, (∀ raw, RawTermDenotes (termCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
-    (hsupDec : ∀ a ∈ recs, (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+        RawTermDenotes (termCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
+    (hsupDec : ∀ a ∈ recs, (∃ raw, RawTermDenotes (termCell T₀) a.d.ty raw) ∧
       ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
-        RawTermDenotes (arenaCell T₀) r.rhs raw)
+        RawTermDenotes (termCell T₀) r.rhs raw)
     (hkept : ∀ n d occ, (∀ a ∈ recs, a.d.name ≠ n) → n ∉ omitted → dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n = some d →
       L.B.resolve n = some occ →
       (∃ raw, RawTermDenotes L.nodes d.ty raw ∧ ∀ c, ConstIn c raw → c ∉ omitted) ∧

@@ -29,11 +29,11 @@ private theorem EnvOK.closed_root {t ev ctx rows m d root} (env : EnvOK t ev ctx
       exact env.rhsClosed m d np ni nm nmin rules k ind r indexed kind hr
     all_goals contradiction
 
-private theorem NodeBelow.back {a b : verified_arena.Arena expr_ast.Node} {root e : U32}
-    (growth : ArenaExtends a b) {raw} (decoded : RawTermDenotes (arenaCell a) root raw)
-    (below : NodeBelow (arenaCell b) root e) :
-    NodeBelow (arenaCell a) root e ∧ ∃ x, arenaCell a e.val = some x := by
-  suffices NodeBelow (arenaCell a) root e ∧ ∃ r, RawTermDenotes (arenaCell a) e r by
+private theorem NodeBelow.back {a b : scope_backend.Storage} {root e : U32}
+    (growth : TermArenasExtend a b) {raw} (decoded : RawTermDenotes (termCell a) root raw)
+    (below : NodeBelow (termCell b) root e) :
+    NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
+  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
     obtain ⟨path, _, denotes⟩ := this
     exact ⟨path, rawTermDenotes_cell denotes⟩
   induction below with
@@ -102,9 +102,9 @@ theorem worker_retry_writeback (vf : VerifierFrame)
     (authorize : native.authorized t ev ctx vs op = Result.ok (verdict, out, updated)) :
     let resumed := back updated
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    arenaVals out.scope.nodes = arenaVals t.scope.nodes ∧
+    arenaVals out.scope = arenaVals t.scope ∧
     arenaVals out.scope.«meta» = arenaVals t.scope.«meta» ∧ arenaVals out.u.levels = arenaVals t.u.levels ∧
-    SameFork t.scope.nodes out.scope.nodes ∧ SameFork t.scope.«meta» out.scope.«meta» ∧
+    SameFork t.scope out.scope ∧ SameFork t.scope.«meta» out.scope.«meta» ∧
     SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
     staticWorld out ev ctx ctx.known = staticWorld t ev ctx ctx.known ∧
     resumed.generation = s.generation ∧ resumed.verdict_known = ctx.known ∧

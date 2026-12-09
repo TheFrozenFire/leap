@@ -115,7 +115,7 @@ theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : U
     (h : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
     (∃ r, RawTermDenotes (termCell ckF.en.t.scope) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
     (∀ q ∈ s''.1, F q.1.val) →
-    List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs (s''.1.drop s.1.length) →
+    List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs (s''.1.drop s.1.length) →
     (∀ k (hk : k < s''.1.length), k < np.val → ∀ ty v, ckF.en.locals.val[(s''.1[k]'hk).1.val]? = some (ty, v) →
       LitTerm W g F ty) →
     CtorTele (termCell ckF.en.t.scope) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
@@ -263,7 +263,7 @@ theorem ctorWalk_lit {rows : U32 → Option env.Decl} {W : World} {g : LitGate} 
       ∃ tyE, ckF.en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
     (hct : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) e xs sF ef)
-    (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
+    (hOR : OpenedRun ckF.en.t.scope ckF.en.locals xs sF.1)
     (hrc : ∃ r, RawTermDenotes (termCell ckF.en.t.scope) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i)
     (hparams : ∀ k (hk : k < sF.1.length), k < np.val → ¬ RawHasLit g (sF.1[k]'hk).2 ∧
       (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧

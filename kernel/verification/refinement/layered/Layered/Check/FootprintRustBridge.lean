@@ -1457,7 +1457,7 @@ private theorem pi_sort_bound_no_const (node : U32 → Option expr_ast.Node) (e 
 
 /-- Helper: when `nameGet` maps no known-table spelling in `S₁.inp.env`, a `declare + flush` step
 keeps `S₂.inp.context.known = S₁.inp.context.known` (empty), and preserves `name_map`, `names`,
-`t.scope.nodes` cells, and `rows` updates. -/
+`t.scope` cells, and `rows` updates. -/
 private theorem declare_flush_known_empty
     (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
       (f : F) (h : parse.checkers.Handle T) (res : T),
