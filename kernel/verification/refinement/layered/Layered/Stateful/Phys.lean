@@ -135,6 +135,35 @@ structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wher
 
 /-! ### In-memory arena WF, prefix-to-cell bridge, and bound monotonicity -/
 
+private theorem arenaCell_some_of_lt_ph {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+  rw [arenaCell_eq_append hw]
+  have hlt : i < (a.base.values.val ++ a.tail.val).length := by
+    simp only [arenaLen, hw.baseLen] at hi
+    simpa [List.length_append] using hi
+  exact ⟨_, List.getElem?_eq_getElem hlt⟩
+
+private theorem arenaExtends_of_prefix_ph {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+    (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
+    (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
+    ArenaExtends a b := by
+  intro k v hv
+  rw [arenaCell_eq_append hwa] at hv
+  rw [arenaCell_eq_append hwb]
+  have hlt : k < (a.base.values.val ++ a.tail.val).length := by
+    by_contra hge
+    rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hv; cases hv
+  obtain ⟨t, ht⟩ := hp
+  rw [← ht, List.getElem?_append_left hlt]; exact hv
+
+private theorem forall₂_of_forall_ph {α β : Type} {R : α → β → Prop} :
+    ∀ (l : List α), (∀ x ∈ l, ∃ y, R x y) → ∃ ys, List.Forall₂ R l ys
+  | [], _ => ⟨[], .nil⟩
+  | x :: xs, h => by
+    obtain ⟨y, hy⟩ := h x (List.mem_cons_self ..)
+    obtain ⟨ys, hys⟩ := forall₂_of_forall_ph xs (fun z hz => h z (List.mem_cons_of_mem _ hz))
+    exact ⟨y :: ys, .cons hy hys⟩
+
 /-- `RepPhysFailed` yields `InMemoryArenaWF` on the seven term arenas, `u.levels`, `names` and
 `name_keys`, needed to bridge `arenaVals` prefix (`TermsPrefix`/`NamesPrefix`) to cell preservation
 via `arenaCell_eq_vals`. -/
@@ -147,7 +176,9 @@ theorem repPhysFailed_arenas_wf {s : parse.Input} {rows : U32 → Option env.Dec
     InMemoryArenaWF s.t.u.levels ∧
     InMemoryArenaWF s.env.names ∧
     InMemoryArenaWF s.env.name_keys := by
-  sorry
+  have hs := hp.terms.store.terms.store
+  exact ⟨hs.packed, hs.extra, hs.level_args, hs.wide_masks, hs.nats, hs.strs, hs.free_bounds,
+    hp.terms.levels.mem, hp.keys.tables.1, hp.keys.tables.2.1⟩
 
 /-- Prefix on `arenaVals` plus `RepPhysFailed` (`InMemoryArenaWF`) on both sides yields the full
 `ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and cell extension on every arena).
@@ -156,7 +187,15 @@ theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 →
     (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
     (ht : TermsPrefix s₀.t s.t) (hn : NamesPrefix s₀.env s.env) :
     ArenasExtend s₀ s := by
-  sorry
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10⟩ := repPhysFailed_arenas_wf hp₀
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10⟩ := repPhysFailed_arenas_wf hp
+  exact ⟨ht, hn,
+    ⟨arenaExtends_of_prefix_ph a1 b1 ht.packed, arenaExtends_of_prefix_ph a2 b2 ht.extra,
+      arenaExtends_of_prefix_ph a3 b3 ht.level_args, arenaExtends_of_prefix_ph a4 b4 ht.wide_masks,
+      arenaExtends_of_prefix_ph a5 b5 ht.nats, arenaExtends_of_prefix_ph a6 b6 ht.strs,
+      arenaExtends_of_prefix_ph a7 b7 ht.free_bounds⟩,
+    arenaExtends_of_prefix_ph a8 b8 ht.levels, arenaExtends_of_prefix_ph a9 b9 hn.1,
+    arenaExtends_of_prefix_ph a10 b10 hn.2⟩
 
 /-- `TermNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
@@ -183,7 +222,26 @@ Proof idea: strong induction on `n.val < arenaLen s.env.name_keys` via `NameKeys
 theorem denotesName_total_of_wf {s : parse.Input} (hk : NameKeysOK s.env)
     {n : U32} (hn : n.val < arenaLen s.env.name_keys) :
     ∃ nm, DenotesName s n nm := by
-  sorry
+  have hw := hk.tables.2.1
+  suffices h : ∀ m (n : U32), n.val = m → m < arenaLen s.env.name_keys → ∃ nm, DenotesName s n nm from
+    h _ n rfl hn
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+    intro n hm hlt
+    subst hm
+    obtain ⟨k, hkc⟩ := arenaCell_some_of_lt_ph hw hlt
+    cases k with
+    | Root => exact ⟨_, NameKeyDenotes.root hkc⟩
+    | Str p str =>
+      have hp := hk.strParent _ _ _ hkc
+      obtain ⟨txt, htxt⟩ := hk.utf8 _ _ _ hkc
+      obtain ⟨nm, hnm⟩ := ih p.val hp p rfl (by omega)
+      exact ⟨_, NameKeyDenotes.str hkc htxt hnm⟩
+    | Num p k =>
+      have hp := hk.numParent _ _ _ hkc
+      obtain ⟨nm, hnm⟩ := ih p.val hp p rfl (by omega)
+      exact ⟨_, NameKeyDenotes.num hkc hnm⟩
 
 /-- Every in-range level handle denotes a `Model.ULevel`.
 Proof idea: strong induction on `l.val < arenaLen s.t.u.levels` via `LevelArenaWF.earlier`,
@@ -191,7 +249,36 @@ Proof idea: strong induction on `l.val < arenaLen s.t.u.levels` via `LevelArenaW
 theorem denotesLevel_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) {l : U32} (hl : l.val < arenaLen s.t.u.levels) :
     ∃ u, DenotesLevel s l u := by
-  sorry
+  have hw := hp.terms.levels
+  suffices h : ∀ m (l : U32), l.val = m → m < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u from
+    h _ l rfl hl
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+    intro l hm hlt
+    subst hm
+    obtain ⟨u, huc⟩ := arenaCell_some_of_lt_ph hw.mem hlt
+    have hearly := hw.earlier _ _ huc
+    cases u with
+    | Zero => exact ⟨_, .zero huc⟩
+    | Param p =>
+      have hpn : p.val < arenaLen s.env.names := hp.termNames.levels _ _ huc
+      obtain ⟨nm, hnm⟩ := denotesName_total_of_wf hp.keys (n := p) (by rw [← hp.keys.tables.2.2.1]; exact hpn)
+      exact ⟨_, .param huc hnm⟩
+    | Succ a =>
+      have ha : a.val < l.val := hearly
+      obtain ⟨ua, hua⟩ := ih a.val ha a rfl (by omega)
+      exact ⟨_, .succ huc hua⟩
+    | Max a b =>
+      obtain ⟨ha, hb⟩ : a.val < l.val ∧ b.val < l.val := hearly
+      obtain ⟨ua, hua⟩ := ih a.val ha a rfl (by omega)
+      obtain ⟨ub, hub⟩ := ih b.val hb b rfl (by omega)
+      exact ⟨_, .max huc hua hub⟩
+    | IMax a b =>
+      obtain ⟨ha, hb⟩ : a.val < l.val ∧ b.val < l.val := hearly
+      obtain ⟨ua, hua⟩ := ih a.val ha a rfl (by omega)
+      obtain ⟨ub, hub⟩ := ih b.val hb b rfl (by omega)
+      exact ⟨_, .imax huc hua hub⟩
 
 /-- Every in-range expression handle denotes a `Model.Term`.
 Proof idea: obtain `RawTermDenotes` from `StoreOK.terms.decodes`; induct on `RawTermDenotes` using
@@ -199,7 +286,41 @@ Proof idea: obtain `RawTermDenotes` from `StoreOK.terms.decodes`; induct on `Raw
 theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) {e : U32} (he : e.val < termLen s.t.scope) :
     ∃ t, DenotesTerm s e t := by
-  sorry
+  have hst := hp.terms.store.terms
+  have hnameK : ∀ n : U32, n.val < arenaLen s.env.names → ∃ nm, DenotesName s n nm := fun n hn =>
+    denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hn)
+  obtain ⟨raw, hraw⟩ := hst.decodes e he
+  clear he
+  induction hraw with
+  | bound hc => exact ⟨_, .bound hc⟩
+  | free hc => exact ⟨_, .free hc⟩
+  | sort hc =>
+    have hl := hst.levelsIn _ _ hc
+    obtain ⟨u, hu⟩ := denotesLevel_total_of_wf hp hl
+    exact ⟨_, .sort hc hu⟩
+  | const hc =>
+    have hl := hst.levelsIn _ _ hc
+    obtain ⟨nm, hnm⟩ := hnameK _ (hp.termNames.nodes _ _ hc)
+    obtain ⟨ls, hls⟩ := forall₂_of_forall_ph _ (fun x hx => denotesLevel_total_of_wf hp (hl x hx))
+    exact ⟨_, .const hc hnm hls⟩
+  | app hc _ _ ih1 ih2 =>
+    obtain ⟨t1, h1⟩ := ih1; obtain ⟨t2, h2⟩ := ih2
+    exact ⟨_, .app hc h1 h2⟩
+  | lam hc _ _ ih1 ih2 =>
+    obtain ⟨t1, h1⟩ := ih1; obtain ⟨t2, h2⟩ := ih2
+    exact ⟨_, .lam hc h1 h2⟩
+  | pi hc _ _ ih1 ih2 =>
+    obtain ⟨t1, h1⟩ := ih1; obtain ⟨t2, h2⟩ := ih2
+    exact ⟨_, .pi hc h1 h2⟩
+  | letE hc _ _ _ ih1 ih2 ih3 =>
+    obtain ⟨t1, h1⟩ := ih1; obtain ⟨t2, h2⟩ := ih2; obtain ⟨t3, h3⟩ := ih3
+    exact ⟨_, .letE hc h1 h2 h3⟩
+  | proj hc _ ih =>
+    obtain ⟨nm, hnm⟩ := hnameK _ (hp.termNames.nodes _ _ hc)
+    obtain ⟨t1, h1⟩ := ih
+    exact ⟨_, .proj hc hnm h1⟩
+  | natLit hc => exact ⟨_, .natLit hc⟩
+  | strLit hc => exact ⟨_, .strLit hc⟩
 
 /-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`.
 Proof idea: `DeclNamesIn`, `DeclHandlesIn`, `QuotKindValid`, and `denotes{Name,Level,Term}_total_of_wf`. -/
@@ -207,7 +328,50 @@ theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl
     (hp : RepPhysFailed s rows) {h : U32} {raw : env.Decl}
     (hrow : rows h = some raw) :
     ∃ r, DenotesRow s raw r := by
-  sorry
+  have hnameK : ∀ n : U32, n.val < arenaLen s.env.names → ∃ nm, DenotesName s n nm := fun n hn =>
+    denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hn)
+  have hnames := hp.envNames h raw hrow
+  have hhand := hp.envHandles h raw hrow
+  obtain ⟨hnm, hps, hkn⟩ := hnames
+  obtain ⟨hty, hkh⟩ := hhand
+  obtain ⟨nm, dnm⟩ := hnameK _ hnm
+  obtain ⟨ps, dps⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hps x hx))
+  obtain ⟨ty, dty⟩ := denotesTerm_total_of_wf hp hty
+  have hkind : ∃ k, DenotesKind s raw.kind k := by
+    revert hkn hkh
+    cases hk : raw.kind with
+    | Axiom => intro _ _; exact ⟨.axiom, trivial⟩
+    | Opaque => intro _ _; exact ⟨.opaque, trivial⟩
+    | Definition vh hints =>
+      intro _ hv
+      obtain ⟨v, dv⟩ := denotesTerm_total_of_wf hp hv
+      exact ⟨.definition v (hintsOfRaw hints), dv, rfl⟩
+    | Inductive np ni ctors rec refl nst all res idx =>
+      intro hn hh
+      obtain ⟨cs, dcs⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hn.1 x hx))
+      obtain ⟨als, das⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hn.2 x hx))
+      obtain ⟨ur, dur⟩ := denotesLevel_total_of_wf hp hh.1
+      obtain ⟨ui, dui⟩ := denotesLevel_total_of_wf hp hh.2
+      exact ⟨.former np.val ni.val cs rec refl nst.val als ur ui,
+        rfl, rfl, dcs, rfl, rfl, rfl, das, dur, dui⟩
+    | Constructor ind np nf =>
+      intro hn _
+      obtain ⟨ni, dni⟩ := hnameK _ hn
+      exact ⟨.ctor ni np.val nf.val, dni, rfl, rfl⟩
+    | Recursor np ni nm' nmin rules kf ind =>
+      intro hn hh
+      obtain ⟨ni', dni⟩ := hnameK _ hn.1
+      obtain ⟨rs, drs⟩ := forall₂_of_forall_ph (R := DenotesRule s) _ (fun r hr => by
+        obtain ⟨c, dc⟩ := hnameK _ (hn.2 r hr)
+        obtain ⟨t, dt⟩ := denotesTerm_total_of_wf hp (hh r hr)
+        exact ⟨⟨c, r.nfields.val, t⟩, dc, rfl, dt⟩)
+      exact ⟨.recursor np.val ni.val nm'.val nmin.val rs kf ni', rfl, rfl, rfl, rfl, drs, rfl, dni⟩
+    | Quot str =>
+      intro _ _
+      obtain ⟨qk, hqk⟩ := Option.isSome_iff_exists.mp (hp.quotValid h raw str hrow hk)
+      exact ⟨.quotient qk nm nm, hqk⟩
+  obtain ⟨k, dk⟩ := hkind
+  exact ⟨⟨nm, ps, ty, k, raw.unsafe_, raw.«partial»⟩, dnm, dps, dty, dk, rfl, rfl⟩
 
 /-- Rollback/rewind reflection: any handle already in range at `s₀` denotes the same `Model.Name`,
 `Model.ULevel`, or `Model.Term` in `s₀` as in any extension `s`.
@@ -217,19 +381,25 @@ theorem denotesName_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opti
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {n : U32} (hn : n.val < arenaLen s₀.env.name_keys) {nm : Model.Name}
     (h : DenotesName s n nm) : DenotesName s₀ n nm := by
-  sorry
+  obtain ⟨nm₀, h₀⟩ := denotesName_total_of_wf hp₀.keys hn
+  rw [DenotesName.functional h (DenotesName.mono hext h₀)]
+  exact h₀
 
 theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {l : U32} (hl : l.val < arenaLen s₀.t.u.levels) {u : Model.ULevel}
     (h : DenotesLevel s l u) : DenotesLevel s₀ l u := by
-  sorry
+  obtain ⟨u₀, h₀⟩ := denotesLevel_total_of_wf hp₀ hl
+  rw [DenotesLevel.functional h (DenotesLevel.mono hext h₀)]
+  exact h₀
 
 theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
     {e : U32} (he : e.val < termLen s₀.t.scope) {t : Model.Term}
     (h : DenotesTerm s e t) : DenotesTerm s₀ e t := by
-  sorry
+  obtain ⟨t₀, h₀⟩ := denotesTerm_total_of_wf hp₀ he
+  rw [DenotesTerm.functional h (DenotesTerm.mono hext h₀)]
+  exact h₀
 
 /-! ### Exhaustive term-store mutator physical frame lemmas (`stateful-layer-frame.md` §2) -/
 
