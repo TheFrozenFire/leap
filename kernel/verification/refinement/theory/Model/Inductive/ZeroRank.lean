@@ -650,4 +650,176 @@ termination_by x s => sizeOf s
 
 end SpecClean
 
+/-! ### 6. Opened key parameters -/
+
+section OpenedParams
+
+theorem DExpr.mentions_mono {T₁ T₂ : SessionHead → Prop} (hT : ∀ hd, T₁ hd → T₂ hd) :
+    ∀ (d : DExpr SessionHead), d.Mentions T₁ (fun _ _ => False) → d.Mentions T₂ (fun _ _ => False)
+  | .const _ _, h => hT _ h
+  | .app f a, h | .lam f a, h | .pi f a, h => h.elim (fun h => Or.inl (DExpr.mentions_mono hT f h))
+      (fun h => Or.inr (DExpr.mentions_mono hT a h))
+  | .letE t v b, h => h.elim (fun h => Or.inl (DExpr.mentions_mono hT t h))
+      (fun h => h.elim (fun h => Or.inr (Or.inl (DExpr.mentions_mono hT v h)))
+        (fun h => Or.inr (Or.inr (DExpr.mentions_mono hT b h))))
+  | .proj _ _ s, h => h.elim (fun h => Or.inl (hT _ h)) (fun h => Or.inr (DExpr.mentions_mono hT s h))
+  | .natLit _, ⟨_, h, _⟩ | .strLit _, ⟨_, h, _⟩ => h.elim
+  | .bound _, h | .sort _, h => h.elim
+
+theorem dexprToOpen_mentionsHd {h : SessionHead} :
+    ∀ (d : DExpr SessionHead), (dexprToOpen d).MentionsHd h → d.Mentions (fun hd => hd = h) (fun _ _ => False)
+  | .const _ _, hm => hm
+  | .app f a, hm | .lam f a, hm | .pi f a, hm => hm.elim (fun hm => Or.inl (dexprToOpen_mentionsHd f hm))
+      (fun hm => Or.inr (dexprToOpen_mentionsHd a hm))
+  | .letE t v b, hm => hm.elim (fun hm => Or.inl (dexprToOpen_mentionsHd t hm))
+      (fun hm => hm.elim (fun hm => Or.inr (Or.inl (dexprToOpen_mentionsHd v hm)))
+        (fun hm => Or.inr (Or.inr (dexprToOpen_mentionsHd b hm))))
+  | .proj _ _ s, hm => hm.elim Or.inl (fun hm => Or.inr (dexprToOpen_mentionsHd s hm))
+  | .natLit _, hm | .strLit _, hm | .bound _, hm | .sort _, hm => hm.elim
+
+theorem openAtDepth_mentionsHd {h : SessionHead} {cb : Nat} {xs : List Nat} {d : DExpr SessionHead}
+    (hm : (openAtDepth cb xs (dexprToOpen d)).MentionsHd h) :
+    d.Mentions (fun hd => hd = h) (fun _ _ => False) := by
+  unfold openAtDepth at hm
+  rcases OpenTermH.mentionsHd_mapVars _ 0 hm with h1 | ⟨d', i, h1⟩ | ⟨_, _, h1⟩
+  · exact dexprToOpen_mentionsHd d h1
+  · beta_reduce at h1
+    split at h1 <;> exact h1.elim
+  · exact h1.elim
+
+theorem openAtDepth_app (cb : Nat) (xs : List Nat) (f a : DExpr SessionHead) :
+    openAtDepth cb xs (dexprToOpen (.app f a)) =
+      .app (openAtDepth cb xs (dexprToOpen f)) (openAtDepth cb xs (dexprToOpen a)) := rfl
+
+/-- A constant-headed spine of an opened tree is the opening of the tree's spine. -/
+theorem openAtDepth_spine_const {xs : List Nat} :
+    ∀ (d : DExpr SessionHead) {n : Name} {ls : List ULevel} {pfx : List OpenTerm},
+      (openAtDepth 0 xs (dexprToOpen d)).spine = (.const (.name n) ls, pfx) →
+      ∃ us, d.spine.1 = .const (.name n) us ∧ pfx = d.spine.2.map (fun x => openAtDepth 0 xs (dexprToOpen x))
+  | .app f a, n, ls, pfx, h => by
+    rw [openAtDepth_app, OpenTermH.spine_app'] at h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨hhd, hargs⟩ := h
+    obtain ⟨us, hus, hpf⟩ := openAtDepth_spine_const f (Prod.ext hhd rfl)
+    refine ⟨us, by simpa [DExpr.spine] using hus, ?_⟩
+    subst hargs
+    have hsp : (DExpr.app f a).spine.2 = f.spine.2 ++ [a] := by simp [DExpr.spine]
+    rw [hsp, List.map_append, ← hpf]
+    rfl
+  | .const hd us, n, ls, pfx, h => by
+    change (OpenTermH.const hd (us.map ULevel.ofRaw)).spine = _ at h
+    simp only [OpenTermH.spine, Prod.mk.injEq] at h
+    obtain ⟨hhd, hpf⟩ := h
+    injection hhd with hhd
+    subst hhd
+    exact ⟨us, rfl, by simp [DExpr.spine, ← hpf]⟩
+  | .bound i, n, ls, pfx, h => by
+    simp only [openAtDepth, dexprToOpen, OpenTerm.ofDExpr, OpenTermH.mapVars] at h
+    split at h <;> simp [OpenTermH.spine] at h
+  | .sort _, _, _, _, h | .lam _ _, _, _, _, h | .pi _ _, _, _, _, h | .letE _ _ _, _, _, _, h
+  | .proj _ _ _, _, _, _, h | .natLit _, _, _, _, h | .strLit _, _, _, _, h => by
+    simp [openAtDepth, dexprToOpen, OpenTerm.ofDExpr, OpenTermH.mapVars, OpenTermH.spine] at h
+
+theorem closedAt_spine_args {k : Nat} :
+    ∀ (d : DExpr SessionHead), (dexprToOpen d).ClosedAt k → ∀ x ∈ d.spine.2, (dexprToOpen x).ClosedAt k
+  | .app f a, h, x, hx => by
+    simp only [DExpr.spine, List.mem_append, List.mem_singleton] at hx
+    rcases hx with hx | rfl
+    · exact closedAt_spine_args f h.1 x hx
+    · exact h.2
+  | .const _ _, _, _, hx | .bound _, _, _, hx | .sort _, _, _, hx | .lam _ _, _, _, hx
+  | .pi _ _, _, _, hx | .letE _ _ _, _, _, hx | .proj _ _ _, _, _, hx | .natLit _, _, _, hx
+  | .strLit _, _, _, hx => by simp [DExpr.spine] at hx
+
+theorem map_dexprOpenAt_inj {Pb : List OpenBinderT} (hnd : (Pb.map Prod.fst).Nodup) :
+    ∀ {l₁ l₂ : List (DExpr SessionHead)}, (∀ x ∈ l₁, (dexprToOpen x).ClosedAt Pb.length) →
+      (∀ x ∈ l₂, (dexprToOpen x).ClosedAt Pb.length) →
+      l₁.map (dexprOpenAt Pb) = l₂.map (dexprOpenAt Pb) → l₁ = l₂
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, h => by cases h
+  | _ :: _, [], _, _, h => by cases h
+  | x :: xs, y :: ys, h₁, h₂, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    rw [dexprOpenAt_inj hnd (h₁ x (List.mem_cons_self ..)) (h₂ y (List.mem_cons_self ..)) h.1,
+      map_dexprOpenAt_inj hnd (fun z hz => h₁ z (List.mem_cons_of_mem _ hz))
+        (fun z hz => h₂ z (List.mem_cons_of_mem _ hz)) h.2]
+
+end OpenedParams
+
+/-! ### 7. `no_child_in_group` -/
+
+theorem no_child_in_group (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (gp : GroupPartition P.rows syn.registry)
+    (hown : ∀ g : Fin gp.ngroups, gp.groupNested g = 0 → ∀ param ∈ gp.groupParams g,
+      match param.spine with
+      | (.const (.name sib) _, pfx) => sib ∈ gp.groupSibs g → pfx.length < (gp.groupParams g).length →
+          pfx ≠ (gp.groupParams g).take pfx.length
+      | _ => True)
+    (a : Fin syn.registry.length) (hord : (bev.entry a).J.nnested = 0)
+    (c : Fin ((nestedStates P b syn bev a).sig.nctors (nestedStates P b syn bev a).sort))
+    (fd : Fin ((nestedStates P b syn bev a).sig.ctors (nestedStates P b syn bev a).sort c).nfields)
+    (his : (nestedCtorValid hlay bev hprov a c).isChild fd = true) (a' : Fin syn.registry.length)
+    (htgt : ((nestedCtorValid hlay bev hprov a c).ordChild fd his).target = .inr a') :
+    gp.groupOf a' ≠ gp.groupOf a := by
+  intro hg
+  obtain ⟨idx, hex⟩ := cert_child_exit hlay bev hprov a c fd his a' htgt
+  obtain ⟨i⟩ := hprov (bev.entry a).η (auxEntry_not_seed P b syn bev a)
+  obtain ⟨kLevels, us, θ, fl, P_K, hitHead, hitLs, hitPs, z_K, z_s, b_m, z_b, bs, ws, hθ, hspec,
+    hmentK, hprivK, hpr, hcw, hzb⟩ := aux_ordField_spec_walk hlay bev a c fd a' idx hex i
+  let N := i.b.types.map (·.sig.name)
+  let ps := (syn.registry[a]).key.abstractedParams.map (dexprOpenAt syn.P)
+  -- the sibling list of `a`'s group is the container's
+  obtain ⟨hslen, hsco⟩ := group_sib_coords P b syn bev hprov gp a
+  have hsibs : gp.groupSibs (gp.groupOf a) = N := installed_sibs i hslen hsco
+  -- the container's exit is clean
+  have hclean : SpecClean N z_K := by
+    refine ⟨fun n hn => not_mentionsHd_of_mentions_false ?_ z_K hmentK, ?_⟩
+    · obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hn
+      exact List.mem_append_left _ (List.mem_map_of_mem ht)
+    · exact noPriv_of_privBelow (fun a₁ ha₁ =>
+        List.mem_append_right _ (List.mem_ofFn.mpr ⟨⟨a₁, ha₁⟩, rfl⟩)) z_K hprivK hmentK
+  -- the key parameters
+  have hpsNoPriv : ∀ p ∈ ps, ∀ j, ¬ p.MentionsHd (SessionHead.priv j) := by
+    intro p hp j hm
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp
+    exact entry_absParams_noPriv hlay a d hd
+      (DExpr.mentions_mono (fun hd h => ⟨j, h⟩) d (openAtDepth_mentionsHd hm))
+  have hgN : gp.groupNested (gp.groupOf a) = 0 := by
+    rw [(group_of_entry P b syn bev hprov gp a).2.1, hord]
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hpA⟩ := gp.entriesOK a
+  have hndP : (syn.P.map Prod.fst).Nodup := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hown' : ∀ p ∈ ps, ∀ n ∈ N, ∀ ls pfx, p.spine = (.const (.name n) ls, pfx) →
+      pfx.length < ps.length → pfx ≠ ps.take pfx.length := by
+    intro p hp n hn ls pfx hsp hlt heq
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp
+    obtain ⟨us', hhd, hpfx⟩ := openAtDepth_spine_const d hsp
+    have hd' : d ∈ gp.groupParams (gp.groupOf a) := by rw [← hpA]; exact hd
+    have hown_d := hown (gp.groupOf a) hgN d hd'
+    have hdsp : d.spine = (.const (.name n) us', d.spine.2) := Prod.ext hhd rfl
+    rw [hdsp] at hown_d
+    have hlen : ps.length = (gp.groupParams (gp.groupOf a)).length := by
+      simp only [ps, List.length_map, hpA]
+    have hpfxLen : pfx.length = d.spine.2.length := by rw [hpfx, List.length_map]
+    apply hown_d (by rw [hsibs]; exact hn) (by omega)
+    have hcl := entry_absParams_closed hlay bev a
+    apply map_dexprOpenAt_inj hndP (fun x hx => closedAt_spine_args d (hcl d hd) x hx)
+      (fun x hx => by
+        rw [← hpA] at hx
+        exact hcl x (List.mem_of_mem_take hx))
+    rw [← hpA, List.map_take, ← hpfxLen]
+    exact hpfx.symm.trans heq
+  -- the private head of the walk's exit
+  have hmb : z_b.MentionsHd (SessionHead.priv a'.val) :=
+    OpenTermH.mentionsHd_of_spine (Or.inl (by rw [hzb]; rfl))
+  have hmm := canonWalk_mentionsHd_back a'.val hcw hmb
+  rcases partialRepl_priv_source a' hpr hmm with hzs | hhit
+  · exact specOrigin_no_priv hpsNoPriv hθ hspec hclean.2 a'.val hzs
+  · obtain ⟨_, hp⟩ := group_levels_eq P b syn gp hg
+    rw [hp] at hhit
+    have hocc : (syn.registry[a']).key.containerOcc ∈ N := by
+      have h1 := gp.occ a'
+      rw [hg, hsibs] at h1
+      exact List.mem_of_getElem? h1
+    exact specOrigin_no_hit hθ hown' hocc hspec hclean hhit
+
 end Model

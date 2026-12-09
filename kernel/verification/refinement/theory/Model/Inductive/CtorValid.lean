@@ -9451,6 +9451,19 @@ private theorem canonWalk_specOrigin_compare_ord
         (fun p hp => hbsK p (List.mem_cons_of_mem _ hp))
         (fun j hj1 hj2 => hids (j + 1) (Nat.succ_lt_succ hj1) (Nat.succ_lt_succ hj2))
 
+/-- Registry key parameters are closed over the block parameters. -/
+theorem entry_absParams_closed {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (a : Fin syn.registry.length) :
+    ∀ p ∈ (syn.registry[a]).key.abstractedParams, (dexprToOpen p).ClosedAt syn.P.length :=
+  entry_absParams_closedAt hlay bev a
+
+/-- Registry key parameters mention no private head. -/
+theorem entry_absParams_noPriv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (a : Fin syn.registry.length) :
+    ∀ p ∈ (syn.registry[a]).key.abstractedParams,
+      ¬ p.Mentions (fun hd => ∃ a, hd = .priv a) (fun _ _ => False) :=
+  (blockLayoutPos_reg_mentions_primary hlay a).1
+
 /-- Every private head is a constant below `n`, and no projection has a private owner. -/
 def PrivBelow (n : Nat) : OpenTerm → Prop
   | .const (.priv a) _ => a < n
