@@ -1376,4 +1376,241 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
       · cases Result.ok_injective h
         exact ⟨hcommit.1, hcommit.2.1, hcommit.2.2.1, hcommit.2.2.2, by simp only [termLen]; exact hival⟩
 
+/-- `matches_hint`: an accepted hint holds a node `NodeSame` to the requested one. -/
+theorem matches_hint_true {sc : scope_backend.Storage} {id : U32} {node : expr_ast.Node} {leaf : Bool}
+    (hwf : TermStoreWF sc) (h : scope_backend.Storage.matches_hint sc id node leaf = ok true) :
+    Found sc node id := by
+  unfold scope_backend.Storage.matches_hint at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some p =>
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | false => cases Result.ok_injective h
+    | true =>
+      have hcell := arenaCell_of_tryGet (a := sc.packed) ho
+      rw [cast_usize_val] at hcell
+      obtain ⟨old, hold, hsame⟩ := same_packed_true hwf hb
+      exact ⟨old, by rw [termCell_eq, hcell]; exact hold, hsame⟩
+
+private theorem find_hinted_loop0_loop0_found (s : scope_backend.Storage) (hash : U64)
+    (node : expr_ast.Node) (leaf : Bool) (hwf : TermStoreWF s) :
+    ∀ iter out, scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf = ok out →
+      ∀ id, out = .inr id → Found s node id := by
+  partial_induct scope_backend.Storage.find_hinted_loop0_loop0
+  intro loop ih iter out h id hout
+  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; cases hout
+  | some id0 =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨o1, _, h⟩ := bind_eq_ok h
+    split at h
+    · exact ih _ _ h id hout
+    · obtain ⟨fp, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨b, hb, h⟩ := bind_eq_ok h
+        cases b with
+        | true =>
+          cases Result.ok_injective h
+          cases hout
+          exact matches_hint_true hwf hb
+        | false => exact ih _ _ h id hout
+      · exact ih _ _ h id hout
+
+private theorem find_hinted_loop0_found (s : scope_backend.Storage) (hash : U64) (ib : Bool)
+    (node : expr_ast.Node) (leaf : Bool) (hwf : TermStoreWF s) :
+    ∀ (next : Option U32) out,
+      scope_backend.Storage.find_hinted_loop0 next s hash ib node leaf = ok out →
+      ∀ id, out = some id → Found s node id := by
+  partial_induct scope_backend.Storage.find_hinted_loop0
+  intro loop ih next out h id hout
+  cases next with
+  | none =>
+    split at h
+    · obtain ⟨o, _, h⟩ := bind_eq_ok h
+      cases o with
+      | none => cases Result.ok_injective h; cases hout
+      | some val =>
+        simp only [lift, bind_ok] at h
+        obtain ⟨iter, _, h⟩ := bind_eq_ok h
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        cases s1 with
+        | inl _ => cases Result.ok_injective h; cases hout
+        | inr i =>
+          cases Result.ok_injective h
+          cases hout
+          exact find_hinted_loop0_loop0_found _ _ _ _ hwf _ _ hs1 _ rfl
+    · cases Result.ok_injective h; cases hout
+  | some id0 =>
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      cases Result.ok_injective h
+      cases hout
+      exact matches_hint_true hwf hb
+    | false =>
+      obtain ⟨next1, _, h⟩ := bind_eq_ok h
+      exact ih _ _ h id hout
+
+/-- `find_hinted`: a hinted handle holds a node `NodeSame` to the requested one. -/
+theorem find_hinted_found {s : scope_backend.Storage} {hash : U64} {ib : Bool}
+    {node : expr_ast.Node} {leaf : Bool} {id : U32} (hwf : TermStoreWF s)
+    (h : scope_backend.Storage.find_hinted s hash ib node leaf = ok (some id)) :
+    Found s node id := by
+  unfold scope_backend.Storage.find_hinted at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨next, _, h⟩ := bind_eq_ok h
+  exact find_hinted_loop0_found _ _ _ _ _ hwf _ _ h id rfl
+
+theorem nodeSpec_reuse {sc : scope_backend.Storage} {node : expr_ast.Node} {i : U32}
+    (hwf : TermStoreWF sc) (hf : Found sc node i) : NodeSpec sc node (some i, sc) :=
+  ⟨hwf, .refl _, hf, fun k h1 h2 => absurd h2 (by omega)⟩
+
+set_option maxHeartbeats 16000000 in
+-- every declining path of `pack_and_push` returns the store it was given
+/-- `pack_and_push` returns no handle only on paths that leave the store alone. -/
+theorem pack_and_push_none {sc s' : scope_backend.Storage} {node : expr_ast.Node} {mt : scope_backend.Meta}
+    (h : scope_backend.Storage.pack_and_push sc node mt = ok (none, s')) : s' = sc := by
+  unfold scope_backend.Storage.pack_and_push at h
+  wind h
+  all_goals first
+    | (have hc := Result.ok_injective h; simp only [Prod.mk.injEq] at hc; exact hc.2.symm)
+    | (simp at h; done)
+    | (obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas ‹scope_backend.Storage.record_free_bound _ _ _ = ok _›
+       have hc := Result.ok_injective h; simp at hc)
+
+/-- `push_node_slow`: the slow write packs the node at the end, or declines. -/
+theorem push_node_slow_spec {sc : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.push_node_slow sc node leaf = ok r) : NodeSpec sc node r := by
+  unfold scope_backend.Storage.push_node_slow at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some mt =>
+    obtain ⟨o', s'⟩ := r
+    cases o' with
+    | none => exact pack_and_push_none h
+    | some i => exact nodeSpec_of_fresh (pack_and_push_spec hwf h)
+
+theorem nodeSpec_transfer {sc S S' : scope_backend.Storage} {node : expr_ast.Node} {i : U32}
+    (hp : S'.packed = S.packed) (he : S'.extra = S.extra) (hl : S'.level_args = S.level_args)
+    (hw : S'.wide_masks = S.wide_masks) (hn : S'.nats = S.nats) (hs : S'.strs = S.strs)
+    (hf : S'.free_bounds = S.free_bounds)
+    (h : NodeSpec sc node (some i, S)) : NodeSpec sc node (some i, S') := by
+  obtain ⟨hwf, hx, ⟨old, hold, hsame⟩, hnew⟩ := h
+  have hpt : packedTerm S' = packedTerm S := by
+    funext p; unfold packedTerm constLevels; simp only [he, hl, hn, hs]
+  have hcell : ∀ k, termCell S' k = termCell S k := by
+    intro k; rw [termCell_eq, termCell_eq, hp, hpt]
+  refine ⟨?_, ?_, ⟨old, (hcell _).trans hold, hsame⟩, by simp only [termLen, hp]; exact hnew⟩
+  · obtain ⟨a, b, c, d, e, f, g, h1, h2, h3, h4, h5, h6⟩ := hwf
+    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g, hp ▸ h1, hp ▸ he ▸ h2,
+      hp ▸ hn ▸ h3, hp ▸ hs ▸ h4, hl ▸ h5, hw ▸ h6⟩
+  · obtain ⟨a, b, c, d, e, f, g⟩ := hx
+    exact ⟨hp ▸ a, he ▸ b, hl ▸ c, hw ▸ d, hn ▸ e, hs ▸ f, hf ▸ g⟩
+
+/-- After a returned handle, `Storage::node` records it in the hint table, which no arena reads. -/
+private theorem node_tail {sc self2 : scope_backend.Storage} {node : expr_ast.Node} {index : U32}
+    {uh : Bool} {hash : U64} {r : Option U32 × scope_backend.Storage}
+    (hn : NodeSpec sc node (some index, self2))
+    (h : (if uh = true then
+            do
+            let i1 ← lift (UScalar.cast .U32 hash)
+            let th ← scope_backend.TermHints.insert self2.hints i1 index
+            ok (some index, { self2 with hints := th })
+          else ok (some index, self2)) = ok r) : NodeSpec sc node r := by
+  split at h
+  · simp only [lift, bind_ok] at h
+    obtain ⟨th, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact nodeSpec_transfer (S := self2) rfl rfl rfl rfl rfl rfl rfl hn
+  · cases Result.ok_injective h
+    exact hn
+
+/-- `Storage::node` (`scope_backend.rs`): a returned handle reads a node `NodeSame` to the requested
+one, every arena only grows, `TermStoreWF` is kept, and the only new handle is the returned one;
+returning no handle leaves the store alone. -/
+theorem storage_node_spec {sc : scope_backend.Storage} {node : expr_ast.Node} {leaf uh : Bool}
+    {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.node sc node leaf uh = ok r) : NodeSpec sc node r := by
+  unfold scope_backend.Storage.node at h
+  split at h
+  · exact free_variable_spec hwf h
+  · obtain ⟨len, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨hash, -, h⟩ := bind_eq_ok h
+      obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+      cases sm with
+      | inr p =>
+        cases Result.ok_injective h
+        rcases ite_ok hsm with ⟨-, hsm⟩ | ⟨-, hsm⟩
+        · obtain ⟨ib, -, hsm⟩ := bind_eq_ok hsm
+          obtain ⟨o, ho, hsm⟩ := bind_eq_ok hsm
+          cases o with
+          | none => cases Result.ok_injective hsm
+          | some id =>
+            cases Sum.inr.inj (Result.ok_injective hsm)
+            exact nodeSpec_reuse hwf (find_hinted_found hwf ho)
+        · cases Result.ok_injective hsm
+      | inl _ =>
+        dsimp only at h
+        obtain ⟨⟨o, self1⟩, hti, h⟩ := bind_eq_ok h
+        have hp := try_push_inline_spec hwf hti
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        cases o with
+        | none =>
+          cases (hp : self1 = sc)
+          obtain ⟨⟨o1, self2⟩, hslow, hs1⟩ := bind_eq_ok hs1
+          have hn := push_node_slow_spec hwf hslow
+          cases o1 with
+          | none =>
+            cases Result.ok_injective hs1
+            cases Result.ok_injective h
+            exact hn
+          | some val =>
+            cases Result.ok_injective hs1
+            exact node_tail hn h
+        | some res =>
+          cases res with
+          | none =>
+            cases (hp : self1 = sc)
+            cases Result.ok_injective hs1
+            cases Result.ok_injective h
+            rfl
+          | some val =>
+            cases Result.ok_injective hs1
+            exact node_tail (nodeSpec_of_push hp) h
+    · cases Result.ok_injective h
+      rfl
+
+/-- `Terms::node` (`term.rs`): `Storage::construct` writes the node through `Storage::node`
+when its universe levels precede the level arena's end. -/
+theorem terms_node_spec {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
+    (hwf : TermStoreWF t.scope) (h : term.Terms.node t node = ok (i, t')) :
+    t'.u = t.u ∧ NodeSpec t.scope node (some i, t'.scope) := by
+  unfold term.Terms.node at h
+  obtain ⟨⟨o, s⟩, hc, h⟩ := bind_eq_ok h
+  obtain ⟨i', hi', h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  cases o with
+  | none => simp [core.option.Option.expect] at hi'
+  | some j =>
+    simp only [core.option.Option.expect] at hi'
+    cases Result.ok_injective hi'
+    unfold scope_backend.Storage.construct at hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    obtain ⟨b, _, hc⟩ := bind_eq_ok hc
+    split at hc
+    · obtain ⟨leaf, _, hc⟩ := bind_eq_ok hc
+      exact ⟨rfl, storage_node_spec hwf hc⟩
+    · cases Result.ok_injective hc
+
+#print axioms storage_node_spec
+#print axioms terms_node_spec
+
 end Layered.Terms
