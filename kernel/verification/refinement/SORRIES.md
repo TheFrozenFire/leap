@@ -478,20 +478,13 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Native/Sound.lean` | `closure_of_in_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
 | `layered/Layered/Stateful/Native/Sound.lean` | `verifier_init_state_world` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Sound.lean` | `native_verify_verifiedClosed` | M4 | native verifier bridge (`Layered/Stateful/Native`) | M |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_infer_full_safe_names` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_checkValue_full_safe_names` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_infer_full` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_checkValue_full` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_level` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `derives_restrict_isProp` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `ctermNames_in_mentions` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `keepClosed_of_coneRefsClosed` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `univDenotes_iff_lvlDenotes` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `exprDenotes_to_reads` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `reads_to_exprDenotes` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
-| `layered/Layered/Stateful/HostBridge.lean` | `exprProjTeleOK_iff_projTeleOK` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `rowReadsT_to_rowReadsAsC` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
-| `layered/Layered/Stateful/HostBridge.lean` | `constCheckEv_of_derives` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `univDenotes_iff_lvlDenotes` | M4 | shared host bridge | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `reads_to_exprDenotes` | M4 | shared host bridge | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `rowReadsT_to_rowReadsAsC` | M4 | shared host bridge | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `constCheckEv_of_derives` | M4 | port of `Check.WorkerJobSound` (`DeclDerivesCert.metalean_sound`) | M |
+| `layered/Layered/Check/WorldMeta.lean` | `view_packed_cell`, `world_packed{ShortBoundZero,Mask,ShortBoundLe,HasFreeFalse,HasFreeTrue,Polymorphic}`, `world_viewMask` | M2 | none (`TermStoreOK.cells`, `CellMetaOK`) | M |
+| `layered/Layered/Check/KnownResolutions.lean` | `refresh_context_progress` | M2 | none | S |
+| `layered/Layered/Check/PooledVerdicts.lean` | `query_loop_entry_verdicts` | M3 | none (query front guards) | S |
 
 ## Wave 2a Handover (`repin-c34cd01426`, pausing before M2 proofs close)
 
@@ -508,3 +501,12 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 - **Flag 2a-14 (`sort_unstable_by_key`, `sort_unstable_by`, `Reverse`, `TupleWVUT`):** Co-signed by both Fable and Astra (no Gregor OK needed per Coordinator); exact Lean text is at `/home/agent/scratch/inv/flag-2a14-row-text.md`. W3's half (`Reverse` + `TupleWVUT` defs + K5 docstrings) is already landed on `repin-c34cd01426-wip` (`3cc353eecf`, `ead702a8d6`). Remaining statement half to land: add `TotalPreorder`, `LawfulRustOrd`, `SortUnstableByKeyLaw`, and `SortUnstableByLaw` to `ExtractionAndHostPremises` in `src/LeapRefinement/EndStatement/Statement.lean`, and document them in `stateful-layer-premises.md` §0.
 - **`Layered/Stateful/ModuleImport.lean`:** Clean, Astra-signed (`55e0e5e530`), zero uncommitted edits, handed to Pair 1 (Wave 1).
 - **Shared VM:** `bx_zux2amrd` (xlarge, 32 GB) is shared with 2b; `/home/agent/code/leap-repin-2a` is clean on `origin/repin-c34cd01426`, and 2b continues building in `/home/agent/code/leap-repin`.
+
+## End-to-end chain (`kernel_sound_assembled`)
+
+`lake build Layered.Stateful.StepSim Layered.Stateful.DagSim Layered.Stateful.ModuleImport` on the port branch stops at these frontier modules; every module above them in the chain is unbuilt:
+
+- `Layered.Terms.{Abstract, ScopeContract}`, `Layered.Nbe.Physical.{SpineType, EvalApp}`: the M2 Terms/NbE port (2b).
+- `LeapRefinement.Host.Generated`: regenerated host bodies (W3).
+
+The chain modules that do not depend on those build (`Layered.Check.{ArcLaw, DeclDerivesCert, EnvInvariant, FlushBinds, InstantiationInvariant, Iter, KernelConsistent, KnownResolutions, NativeFrame, NodeMemo, PooledVerdicts, QuotientCalls, SpellingSearch, StrengthenCore, Unwind, VerdictProvenance, WorkerCalls, WorldMeta, WriterDecodes}`, `Layered.Stateful.HostBridge`). Above the frontier, the unported `Layered.Check`/`Layered.Session` slice and the Rep layer (`Layered.Sim.RepModel`, `Layered.Stateful.{Phys, EngineFrame, Rep, Marks, Query}`) still use `scope.nodes`/`scope.meta`, `nbe.View.impl.meta`, `Input.context` as a capture, and the S1 `pending`/`defer_submit` fields; the consumers of `WorldMeta` (`Check.{Instantiate, WorldMatches}`) and of `KnownResolutions.input_context_*` (`Check.{CallFacts, DeclareFrames, JobsReady, MemberFlags, ModuleDeclareFacts, NestedDecls, NestedRestore, ValidateAll, VerdictProvenance}`) move to the packed and `refresh_context` statements.
