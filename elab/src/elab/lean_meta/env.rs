@@ -483,6 +483,19 @@ pub(in crate::elab) use lean_rt::obj::Root as State;
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
 type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
+/// Identity of the lazily built extension states visible in an environment: changes whenever any
+/// extension state is lazily materialized, updated by records or scopes, mutated in its version
+/// overlay, or swapped by realization.
+pub(super) struct BuiltStateStamp {
+    base: ExtensionStates,
+    version: ExtensionStates,
+    scope_log: crate::shared::Identity<Vec<ScopeOp>>,
+    applied: crate::shared::Identity<realize::Applied>,
+    record_revision: usize,
+    import_states_len: usize,
+    active_realization: usize,
+}
+
 /// The record-log revisions an extension version's states hold the module's records through: `all` for each state
 /// but those of `behind`, which hold them through an earlier revision of their own (a diagnostic's pinned module
 /// states, which had not taken the records logged since they last caught up).
@@ -5887,6 +5900,35 @@ impl<C: Core> crate::elab::Elab<C> {
         drop(meta);
         result.unwrap_or_else(|e| panic!("meta layer: lookup in auxLemmasExt: {e:?}"))
     }
+}
+
+pub(super) fn built_state_stamp<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>) -> R<BuiltStateStamp> {
+    let v = exts_version(Env::of(env)?.exts())?;
+    let exts = &rt.host.exts;
+    Ok(BuiltStateStamp {
+        base: exts.base.clone(),
+        version: realize::version_states(rt, v),
+        scope_log: Shared::identity(&exts.scope_log),
+        applied: Shared::identity(&exts.applied),
+        record_revision: super::record_revision(),
+        import_states_len: exts.import_states.len(),
+        active_realization: exts.realizations.active,
+    })
+}
+
+pub(super) fn same_built_state<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>, stamp: &BuiltStateStamp) -> R<bool> {
+    let exts = &rt.host.exts;
+    if !exts.base.ptr_eq(&stamp.base)
+        || !stamp.scope_log.is(&exts.scope_log)
+        || !stamp.applied.is(&exts.applied)
+        || stamp.record_revision != super::record_revision()
+        || stamp.import_states_len != exts.import_states.len()
+        || exts.realizations.active != stamp.active_realization
+    {
+        return Ok(false);
+    }
+    let v = exts_version(Env::of(env)?.exts())?;
+    Ok(realize::same_version_states(rt, v, &stamp.version))
 }
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
@@ -12442,6 +12484,22 @@ mod import_tests {
         assert!(exts.module_cold_entries.get(&m1).is_none());
         exts.module_cold_entries.insert(m1, [Box::new([]), Box::new([]), Box::new([])]);
         assert!(exts.module_cold_entries.get(&m1).is_some());
+    }
+
+    #[test]
+    fn built_state_stamp_detects_lazy_base_and_version_updates() {
+        let mut exts = Exts::default();
+        let stamp_base = exts.base.clone();
+        assert!(exts.base.ptr_eq(&stamp_base));
+        // Lazily materializing an extension state into `base` changes the persistent map root.
+        exts.base.insert(7, State::from(Obj::scalar(1)));
+        assert!(!exts.base.ptr_eq(&stamp_base));
+
+        exts.versions.push(ExtensionStates::default());
+        let stamp_ver = exts.versions[0].clone();
+        assert!(exts.versions[0].ptr_eq(&stamp_ver));
+        exts.versions[0].insert(7, State::from(Obj::scalar(2)));
+        assert!(!exts.versions[0].ptr_eq(&stamp_ver));
     }
 }
 

@@ -30,7 +30,7 @@ pub(super) struct Scopes {
     /// constant, kept with their memo for the rest of the module: the environments the native elaborator gives Lean
     /// code later do not carry them.
     declared: FxHashMap<u32, State>,
-    active: usize,
+    pub(super) active: usize,
     invocation: usize,
     next_invocation: usize,
     objects: super::super::handles::Objects,
@@ -481,6 +481,15 @@ pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> ExtensionState
             else { context = rt.host.exts.realizations.context(id); &context.view.base };
         base.clone()
     } else { rt.host.exts.versions[v - 1].clone() }
+}
+
+pub(super) fn same_version_states<C: Core>(rt: &Rt<H<C>>, v: usize, expected: &ExtensionStates) -> bool {
+    if v == 0 { expected.is_empty() }
+    else if v & FROZEN != 0 {
+        let id = v & !FROZEN;
+        if rt.host.exts.realizations.active == id { rt.host.exts.base.ptr_eq(expected) }
+        else { rt.host.exts.realizations.context(id).view.base.ptr_eq(expected) }
+    } else { rt.host.exts.versions[v - 1].ptr_eq(expected) }
 }
 
 /// A Lean frame can carry transient states in its version overlay until it escapes.

@@ -619,14 +619,16 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     let thms = sctx.simp_theorems();
     let map = lean_rt::calls::simp_extension_map_ref(rt).map_err(tr)?;
     let m_val = map.borrow().get_owned();
-    let simp_bases = if let Some((ce, cm, cb)) = &rt.host.simp_bases_cache
+    let simp_bases = if let Some((ce, cm, cs, cb)) = &rt.host.simp_bases_cache
         && ce.borrow().same(env.borrow())
         && cm.borrow().same(m_val.borrow().erase())
+        && env::same_built_state(rt, env.borrow(), cs).map_err(tr)?
     {
         cb.clone()
     } else {
         let built = Rc::new(simp_bases(rt, env.borrow()).map_err(tr)?);
-        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+        rt.host.simp_bases_cache = Some((env.clone(), m_val.erase(), stamp, built.clone()));
         rt.host.simp_closest_cache.clear();
         built
     };
@@ -798,14 +800,16 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: Ref<'_
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let map = lean_rt::calls::simproc_extension_map_ref(rt).map_err(tr)?;
     let m_val = map.borrow().get_owned();
-    let sp_bases = if let Some((ce, cm, cb)) = &rt.host.simproc_bases_cache
+    let sp_bases = if let Some((ce, cm, cs, cb)) = &rt.host.simproc_bases_cache
         && ce.borrow().same(env.borrow())
         && cm.borrow().same(m_val.borrow().erase())
+        && env::same_built_state(rt, env.borrow(), cs).map_err(tr)?
     {
         cb.clone()
     } else {
         let built = Rc::new(bases(rt, map, env.borrow()).map_err(tr)?);
-        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), built.clone()));
+        let stamp = env::built_state_stamp(rt, env.borrow()).map_err(tr)?;
+        rt.host.simproc_bases_cache = Some((env.clone(), m_val.erase(), stamp, built.clone()));
         built
     };
     for sp in simprocs.iter() {

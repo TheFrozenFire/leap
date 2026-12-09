@@ -1136,7 +1136,7 @@ impl<C: Core> Elab<C> {
     fn undo_aux(&mut self, mut r: decl::AuxRestore) { self.exchange_aux(&mut r); }
 
     pub fn reset(&mut self) {
-        let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
+        let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 18;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
         let forwarded = lean_meta::in_forwarded_command::<C>();
@@ -1191,6 +1191,9 @@ impl<C: Core> Elab<C> {
         self.omega_heads.clear();
         self.simp_param_deps.clear();
         let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;
+        if large_scratch {
+            self.m.st().ex.release_unused_pages();
+        }
         if large_scratch || released_objects {
             // Large native declarations also free reduction caches and expression indexes. Return their
             // allocator pages while the kernel checks the exported terms in its own process.

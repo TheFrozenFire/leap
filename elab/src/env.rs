@@ -320,7 +320,7 @@ impl MapPool {
 /// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
 /// memory afterwards.
 const TCACHE_KEEP_BITS: u32 = 14;
-/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
+/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows twofold.
 const TCACHE_MIN_BITS: u32 = 10;
 
 /// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
@@ -337,7 +337,7 @@ pub struct TCache {
 }
 
 /// The slots a key's probe may take before the cache grows.
-const TCACHE_PROBE: usize = 8;
+const TCACHE_PROBE: usize = 32;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -420,7 +420,7 @@ impl TCache {
     }
     #[inline(never)]
     fn grow(&mut self) {
-        let bits = 64 - self.shift + 2;
+        let bits = 64 - self.shift + 1;
         let old = std::mem::replace(&mut self.slots, vec![(0, 0, 0); 1 << bits].into_boxed_slice());
         self.shift = 64 - bits;
         let generation = self.generation;
@@ -2719,6 +2719,24 @@ mod structural_source_tests {
         assert_eq!(wf3.non_rec, wf_name);
         assert!(env3.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tcache_grows_twofold_and_preserves_entries() {
+        let mut cache = TCache::new();
+        cache.begin();
+        assert_eq!(cache.slots.len(), 1 << TCACHE_MIN_BITS);
+        let n = 1 << (TCACHE_MIN_BITS + 1);
+        for i in 0..n {
+            cache.put(Expr(i as u32), i as u32, Expr((i + 1) as u32));
+        }
+        // Twofold growth (not fourfold) keeps capacity proportional to entries inserted.
+        assert!(cache.slots.len() <= (1 << (TCACHE_MIN_BITS + 3)), "unexpectedly large TCache: {}", cache.slots.len());
+        for i in 0..n {
+            assert_eq!(cache.get(Expr(i as u32), i as u32), Some(Expr((i + 1) as u32)));
+        }
+        cache.begin();
+        assert_eq!(cache.get(Expr(0), 0), None);
     }
 
     #[test]
