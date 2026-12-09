@@ -2011,15 +2011,15 @@ the same typing judgments on both sides. -/
 
 theorem _root_.Model.Term.avoids_rename (ν : Model.Renaming) (t : Model.Term) (i : Nat) :
     (t.rename ν).avoids i = t.avoids i := by
-  sorry
+  induction t generalizing i <;> simp_all [Model.Term.rename, Model.Term.avoids]
 
 theorem _root_.Model.Term.piBodyAt_rename (ν : Model.Renaming) (t : Model.Term) (k : Nat) :
     (t.rename ν).piBodyAt k = (t.piBodyAt k).map (·.rename ν) := by
-  sorry
+  induction t generalizing k <;> cases k <;> simp_all [Model.Term.rename, Model.Term.piBodyAt]
 
 theorem _root_.Model.Term.piDomainAt_rename (ν : Model.Renaming) (t : Model.Term) (k : Nat) :
     (t.rename ν).piDomainAt k = (t.piDomainAt k).map (·.rename ν) := by
-  sorry
+  induction t generalizing k <;> cases k <;> simp_all [Model.Term.rename, Model.Term.piDomainAt]
 
 section TreeBridges
 
@@ -2106,7 +2106,11 @@ theorem predBindingTable_ref {P : Model.Pred} {ν : Model.Renaming} {g : GenCont
     {h : U32} {nm : Model.Name} (hC : ∃ r ∈ C, r.name = nm) (hd : decodeName h = some nm) :
     (predBindingTable P ν g decodeName C hdecodeInj).resolve h = some (handleOcc h) ∧
       (predBindingTable P ν g decodeName C hdecodeInj).coord (handleOcc h) = P.ρ.coord (ν.f nm) := by
-  sorry
+  obtain ⟨r, hrC, hrn⟩ := hC
+  have hdr : decodeName h = some r.name := hrn ▸ hd
+  have hk : keepOfCone C decodeName h = true := keepOfCone_eq_true_iff.mpr ⟨r, hrC, hdr⟩
+  refine ⟨by simp [predBindingTable, hk], ?_⟩
+  rw [predBindingTable_coord_eq hrC hdr, hrn]
 
 /-- The written constructor telescope of a cone row's type transfers from the host to the DAG
 reading (`supportConv_iff`, `rawUses_iff`, the rename lemmas, and `predBindingTable_denoteCoord_eq`
