@@ -1802,6 +1802,29 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
+    /// Pushes the values of `env` at the indices `used` holds (the loose variables of a closure's terms, its body's
+    /// shifted past its binder): a closure is closed when those are, whatever else its environment holds. A mask that
+    /// is not exact (`ALL_VARIABLES`, or `ALL_VARIABLES >> 1` from a body's), or an index the environment does not
+    /// hold, pushes every value of `env`.
+    fn push_used_env_values(self, env: EnvId, used: u64, todo: &mut Vec<(V, bool)>) {
+        if used >= ALL_VARIABLES >> 1 {
+            return self.push_env_values(env, todo);
+        }
+        let mut bits = used;
+        let start = todo.len();
+        while bits != 0 {
+            let i = bits.trailing_zeros();
+            bits &= bits - 1;
+            match self.lookup(env, i) {
+                Ok(value) => todo.push((value, false)),
+                Err(_) => {
+                    todo.truncate(start);
+                    return self.push_env_values(env, todo);
+                }
+            }
+        }
+    }
+
     /// Pushes the captured values of one compact environment frame.
     fn push_closed_frame(self, start: u32, mask: u64, todo: &mut Vec<(V, bool)>) {
         let start = start as usize;
@@ -4237,12 +4260,15 @@ impl<'a> Engine<'a> {
                     }
                     self.view().push_spine_args(sp, &mut todo);
                 }
-                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
+                Val::Lam(domain, env, body) | Val::Pi(domain, env, body) => {
                     todo.push((v, true));
-                    self.view().push_env_values(env, &mut todo);
-                    if let Val::LamType(domain, ..) = self.view().val(v) {
-                        todo.push((domain, false));
-                    }
+                    let used = self.view().mask(domain) | (self.view().mask(body) >> 1);
+                    self.view().push_used_env_values(env, used, &mut todo);
+                }
+                Val::LamType(domain, env, body) => {
+                    todo.push((v, true));
+                    todo.push((domain, false));
+                    self.view().push_used_env_values(env, self.view().mask(body) >> 1, &mut todo);
                 }
                 _ => self.s.closed[v.0 as usize] = Some(true),
             }
@@ -7476,17 +7502,21 @@ mod tests {
         let variable = engine.fresh(0, numeral);
         let closed_env = engine.extend(ROOT, numeral);
         let open_env = engine.extend(ROOT, variable);
-        let closed_lambda = engine.push(Val::Lam(0, closed_env, 0));
-        let open_lambda = engine.push(Val::Lam(0, open_env, 0));
-        let open_domain = engine.push(Val::LamType(variable, closed_env, 0));
+        // The binder's own variable and the environment's first value, under a binder.
+        let (own, captured) = (engine.t.node(Node::Bound(0)), engine.t.node(Node::Bound(1)));
+        let closed_lambda = engine.push(Val::Lam(own, closed_env, captured));
+        let open_lambda = engine.push(Val::Lam(own, open_env, captured));
+        let unused_capture = engine.push(Val::Lam(own, open_env, own));
+        let open_domain = engine.push(Val::LamType(variable, closed_env, own));
         let head = engine.push(Val::Neutral(Head::Local(0), 0));
         let open_app = engine.neutral_apply(head, variable);
-        let mixed = engine.push(Val::LamType(closed_lambda, open_env, 0));
+        let mixed = engine.push(Val::LamType(closed_lambda, open_env, captured));
         assert!(!engine.closed(mixed));
         assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
         for _ in 0..2 {
             assert!(engine.closed(numeral));
             assert!(engine.closed(closed_lambda));
+            assert!(engine.closed(unused_capture));
             assert!(!engine.closed(variable));
             assert!(!engine.closed(open_lambda));
             assert!(!engine.closed(open_domain));
