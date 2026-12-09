@@ -2512,31 +2512,15 @@ def attributeUseError (env : Environment) (name : Name) : Option String := Id.ru
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
-/-- Apply pending scope operations to a scoped extension's stack in one environment update. -/
+/-- Apply pending scope operations to a scoped extension's stack, preserving 4.36 scope-change and write-log tracking. -/
 def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState)
     (ops : Array (Nat × Name × Nat)) : Environment :=
-  ext.ext.modifyState (asyncMode := .local) env fun s =>
-    let stateStack := ops.foldl (init := s.stateStack) fun stack (op, ns, depth) =>
-      match stack with
-      | [] => []
-      | top :: rest =>
-        match op with
-        | 0 => { top with delimitsLocal := true } :: stack
-        | 1 => if rest.isEmpty then stack else rest
-        | 2 =>
-          if top.activeScopes.contains ns then stack
-          else
-            let state := match s.scopedEntries.map.find? ns with
-              | some entries => entries.foldl ext.descr.addEntry top.state
-              | none => top.state
-            { top with state, activeScopes := top.activeScopes.insert ns } :: rest
-        | _ => nonDelimiting depth stack
-    { s with stateStack }
-where
-  nonDelimiting : Nat → List (ScopedEnvExtension.State EnvExtensionState) → List (ScopedEnvExtension.State EnvExtensionState)
-    | 0, stack => stack
-    | _, [] => []
-    | n + 1, top :: rest => { top with delimitsLocal := false } :: nonDelimiting n rest
+  ops.foldl (init := env) fun env (op, ns, depth) =>
+    match op with
+    | 0 => ext.pushScope env
+    | 1 => ext.popScope env
+    | 2 => ext.activateScoped env ns
+    | _ => ext.setDelimitsLocal env depth
 
 /-- Parser-category membership in the environment of a pre-parsed declaration. -/
 def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=

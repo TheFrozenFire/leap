@@ -610,7 +610,7 @@ impl Graph {
                 let (a, b) = (same(self, a), same(self, b));
                 PInfo { first: a.first.seq(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
-            P::OrElse(a, b) | P::WithAntiquot(a, b, _) => {
+            P::OrElse(a, b) | P::WithAntiquot(a, b, _) | P::IfVerso(a, b, _) => {
                 let (a, b) = (same(self, a), same(self, b));
                 PInfo { first: a.first.merge(b.first), tokens: cat(a.tokens, b.tokens), kinds: cat(b.kinds, a.kinds) }
             }
@@ -640,7 +640,7 @@ impl Graph {
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
             P::FieldIdxFn => PInfo::atomic("fieldIdx"),
-            P::WithoutInfo(_) | P::RawIdentNoAntiquot | P::ErrorAtSavedPos(..) | P::NotFollowedBy(..) | P::CheckColEq(_) | P::CheckColGt(_) | P::CheckLineEq(_) | P::CheckNoImmediateColon | P::Eoi | P::Category(..) | P::PushNone | P::CommentBody | P::Unsupported(_) | P::IfVerso(..) | P::TakeUntil(_) | P::TakeWhile(_) | P::Ch(..) | P::Raw(..) | P::FinishCommentBlock(..) | P::CheckStackTop(..) | P::InterpolatedStr(_) | P::ParserOfStack(..) => PInfo::unknown(),
+            P::WithoutInfo(_) | P::RawIdentNoAntiquot | P::ErrorAtSavedPos(..) | P::NotFollowedBy(..) | P::CheckColEq(_) | P::CheckColGt(_) | P::CheckLineEq(_) | P::CheckNoImmediateColon | P::Eoi | P::Category(..) | P::PushNone | P::CommentBody | P::Unsupported(_) | P::TakeUntil(_) | P::TakeWhile(_) | P::Ch(..) | P::Raw(..) | P::FinishCommentBlock(..) | P::CheckStackTop(..) | P::InterpolatedStr(_) | P::ParserOfStack(..) => PInfo::unknown(),
         };
         Rc::new(info)
     }

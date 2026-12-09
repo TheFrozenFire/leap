@@ -278,23 +278,23 @@ impl<C: Core> Elab<C> {
             SymRes::Rfl { cd, .. } => {
                 if cx.sym.is_true(c) {
                     return Ok(match which {
-                        Ite::Ite => SymRes::step_cd(a, self.cnst_app("ite_true", &us, &[alpha, a, b]), cd),
+                        Ite::Ite => SymRes::step_cd(a, self.cnst_app("ite_true", &us, &[alpha, inst, a, b]), cd),
                         Ite::DIte => {
                             let ti = self.m.st().cnst(ns.true_intro, &[]);
                             let a2 = self.m.st().beta(a, &[ti]);
                             let a2 = self.sym_share_inc(cx.sym, a2)?;
-                            SymRes::step_cd(a2, self.cnst_app("dite_true", &us, &[alpha, a, b]), cd)
+                            SymRes::step_cd(a2, self.cnst_app("dite_true", &us, &[alpha, inst, a, b]), cd)
                         }
                     });
                 }
                 if cx.sym.is_false(c) {
                     return Ok(match which {
-                        Ite::Ite => SymRes::step_cd(b, self.cnst_app("ite_false", &us, &[alpha, a, b]), cd),
+                        Ite::Ite => SymRes::step_cd(b, self.cnst_app("ite_false", &us, &[alpha, inst, a, b]), cd),
                         Ite::DIte => {
                             let nf = self.m.st().cnst(ns.not_false, &[]);
                             let b2 = self.m.st().beta(b, &[nf]);
                             let b2 = self.sym_share_inc(cx.sym, b2)?;
-                            SymRes::step_cd(b2, self.cnst_app("dite_false", &us, &[alpha, a, b]), cd)
+                            SymRes::step_cd(b2, self.cnst_app("dite_false", &us, &[alpha, inst, a, b]), cd)
                         }
                     });
                 }

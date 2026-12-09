@@ -144,6 +144,8 @@ pub enum Prim {
     FinishCommentBlock,
     CheckStackTopFn,
     InterpolatedStrFn,
+    IfVerso,
+    IfVersoModuleDocs,
     IfVersoFn,
     IfVersoModuleDocsFn,
     CharOfNat,
@@ -268,6 +270,8 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
     ];
     let data = [
         ("Lean.Doc.Parser.withoutVersoSyntax", WithoutVerso, 1),
+        ("Lean.Doc.Parser.ifVerso", IfVerso, 2),
+        ("Lean.Doc.Parser.ifVersoModuleDocs", IfVersoModuleDocs, 2),
         ("Lean.Doc.Parser.ifVersoFn", IfVersoFn, 2),
         ("Lean.Doc.Parser.ifVersoModuleDocsFn", IfVersoModuleDocsFn, 2),
         ("Char.ofNat", CharOfNat, 1),
@@ -1244,6 +1248,10 @@ impl<'a, 'b> Eval<'a, 'b> {
             InterpolatedStrFn => {
                 let x = self.fnp(&a[0])?;
                 V::Fn(self.g.add(P::InterpolatedStr(x)))
+            }
+            IfVerso | IfVersoModuleDocs => {
+                let (x, y) = (self.parser(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::IfVerso(x, y, p == IfVersoModuleDocs));
             }
             IfVersoFn | IfVersoModuleDocsFn => {
                 let (x, y) = (self.fnp(&a[0])?, self.fnp(&a[1])?);

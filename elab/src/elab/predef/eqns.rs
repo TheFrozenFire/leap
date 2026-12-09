@@ -479,9 +479,59 @@ impl<C: Core> Elab<C> {
         self.without_tactic_hygiene(|me| me.eqn_statements_core(c))
     }
 
+    /// Compute the type of `c.eq_def` (Lean 4.36's `realizeEqnTypes` inside `realizeValue`) without realizing
+    /// `c.eq_def` into the module environment.
+    fn unfold_thm_type_only(&mut self, c: Name) -> R<Option<Expr>> {
+        self.in_empty_lctx(|me| me.with_exporting(false, |me| me.without_tactic_hygiene(|me| {
+            let name = me.eq_like_name(c, "eq_def");
+            if let Some(k) = me.m.find(name) {
+                if me.contains_on_branch(name) || me.is_recursive_definition(c) {
+                    return Ok(Some(k.ty));
+                }
+                return Ok(None);
+            }
+            if !me.should_generate_eqn_thms(c)? || !me.is_recursive_definition(c) {
+                return Ok(None);
+            }
+            if let Some(info) = me.m.structural_info(c).cloned() {
+                let v = me.m.st().strip_mdata(info.value);
+                let (ty, _) = me.with_equation_options(c, |me| me.unfold_eq_type(c, &info.lparams, v, false))?;
+                return Ok(Some(me.m.let_to_have(ty)?));
+            }
+            if let Some(module) = me.m.module_of(c) {
+                let user = me.private_to_user(c);
+                let user_eq = me.m.st().names.str(user, "eq_def");
+                let p = me.m.k().private_prefix;
+                let p = me.m.st().names.append(p, module);
+                let p = me.m.st().names.num(p, 0);
+                let theirs = me.m.st().names.append(p, user_eq);
+                if let Some(k) = me.m.find(theirs) && matches!(k.kind, Kind::Thm { .. }) {
+                    return Ok(Some(k.ty));
+                }
+            }
+            if let Some(info) = me.pf_eqn_info(c) {
+                let idx = info.decl_names.iter().position(|&d| d == c).expect("a clique function");
+                let value = me.m.st().strip_mdata(info.values[idx]);
+                let saved = me.m.lctx();
+                let r = (|| {
+                    let (xs, body) = me.lambda_telescope(value);
+                    let us: Vec<crate::level::Level> = info.lparams.iter().map(|&p| me.m.st().lv.param(p)).collect();
+                    let f = me.cnst(c, &us);
+                    let lhs = me.m.st().apps(f, &xs);
+                    let eq = me.mk_eq(lhs, body)?;
+                    let ty = me.m.mk_forall(&xs, eq)?;
+                    me.m.let_to_have(ty)
+                })();
+                me.m.set_lctx(saved);
+                return Ok(Some(r?));
+            }
+            Ok(None)
+        })))
+    }
+
     fn eqn_statements_core(&mut self, c: Name) -> R<Vec<Expr>> {
-        let target = match self.unfold_eqn_for(c, false)? {
-            Some(u) => self.m.find(u).unwrap().ty,
+        let target = match self.unfold_thm_type_only(c)? {
+            Some(ty) => ty,
             None => {
                 let k = self.m.find(c).cloned().unwrap();
                 let v = self.m.const_value(&k).unwrap();
