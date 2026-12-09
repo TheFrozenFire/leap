@@ -989,6 +989,7 @@ theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
     {decodeName : U32 → Option Model.Name}
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     {l : U32} {u : Model.ULevel} {lv : Level psH.length}
+    (hinj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
     (hl : PhysLevelTree srcLevels decodeName l u) (hu : u.ParamsIn psN) :
     UnivDenotes srcLevels psH hndH l lv ↔

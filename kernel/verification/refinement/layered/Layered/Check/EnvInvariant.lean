@@ -134,7 +134,8 @@ noncomputable def nameGet (ev : env.Environment) (q : Str) : Result (Option U32)
   storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) (alloc.sync.Arc.deref ev.name_map) q
+    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
+    PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q
 
 /-- The texts `synthetic::known` resolves (`synthetic.rs:107-113`). -/
 def knownTexts : List String :=
