@@ -577,6 +577,7 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: Ref<'_>, error: Trap) {
         message.mark_mt();
         drop(t.task_replace_action(Obj::scalar(FAILED_ACTION)));
         t.task_mark_result_converted();
+        t.task_mark_result_stable();
         let observed = t.task_publish(message);
         wake_waiters(rt, t);
         if let Some((_, deps)) = rt.tasks.dependents.remove(&t.addr()) {

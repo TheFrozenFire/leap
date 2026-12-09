@@ -4911,6 +4911,12 @@ impl<'a> Ref<'a> {
     pub fn task_mark_result_converted(self) {
         self.task_context_atomic().expect("a local task has a context").fetch_or(CONVERTED_TASK_RESULT, Ordering::Release);
     }
+    /// Mark a completed, converted task's result as stable (free of mutable cells and pending inner tasks).
+    pub fn task_mark_result_stable(self) {
+        if let Some(ctx) = self.task_context_atomic() {
+            ctx.fetch_or(STABLE_TASK_RESULT, Ordering::Release);
+        }
+    }
     /// Mark a pending task as observed by a foreign runtime.
     pub fn task_observe(self) {
         assert!(self.heap_tag() == Some(TASK), "a task");

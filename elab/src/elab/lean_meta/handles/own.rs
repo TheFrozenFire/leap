@@ -460,6 +460,8 @@ enum Out {
     Shell(lean_rt::obj::Shell),
     DoneStable(Obj),
     DoneUnstable(Obj),
+    /// The object keeps its identity unchanged, but reaches a mutable cell, pending task, or uncertified prior subtree.
+    UnchangedUnstable,
 }
 
 const _: () = assert!(std::mem::size_of::<Out>() == 16);
@@ -707,7 +709,7 @@ impl Objects {
                         let node_kind = o.graph_node();
                         if !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
                             // A shared published subtree may still contain mutable cells.
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             continue;
                         }
                     }
@@ -757,13 +759,13 @@ impl Objects {
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
                             owned.extend(o.promise_task().map(|task| holder.keep(task)));
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             (Shape::Promise, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::Task => {
                             let state = o.task_state();
                             if !state.completed {
-                                values.insert(key, Out::DoneUnstable(o.to_owned()));
+                                values.insert(key, Out::UnchangedUnstable);
                                 continue;
                             }
                             let convert = !state.converted;
@@ -775,7 +777,7 @@ impl Objects {
                                 }
                                 let mut owned = smallvec::SmallVec::new();
                                 owned.push(holder.keep(o.task_result_owned().expect("a completed task's result")));
-                                values.insert(key, Out::DoneUnstable(o.to_owned()));
+                                values.insert(key, Out::UnchangedUnstable);
                                 (Shape::Task { convert }, Children::Owned(owned))
                             }
                         }
@@ -789,7 +791,7 @@ impl Objects {
                             owned.extend([value, fun].into_iter().flatten().map(|part| holder.keep(part)));
                             // Mutable cells keep their identity, including cycles through environments and
                             // promise maps. They and their ancestors are visited on every copy.
-                            values.insert(key, Out::DoneUnstable(o.to_owned()));
+                            values.insert(key, Out::UnchangedUnstable);
                             (shape, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::External if extensions(o) => (Shape::Extensions, Children::Slice(&[])),
@@ -854,6 +856,9 @@ impl Objects {
                                     stable = false;
                                     unchanged &= child.same(v.borrow());
                                 }
+                                Out::UnchangedUnstable => {
+                                    stable = false;
+                                }
                                 Out::Shell(_) | Out::Pending => {
                                     stable = false;
                                     unchanged = false;
@@ -864,21 +869,25 @@ impl Objects {
                 }
                 // Immutable nodes need a shell only when a child changes or a cycle needs its address.
                 let compound = matches!(node.shape, Shape::Compound);
-                if compound && stable && unchanged && shell.is_none() {
-                    let rc = o.ref_count();
-                    if rc == 0 {
-                        self.persistent.insert(key);
-                        if node.tracked { values.remove(&key); }
-                    } else if PUBLISH {
-                        let shared = rc > 1 || rc < 0;
-                        if o.same(root) || shared {
-                            self.published.retain(o);
+                if compound && unchanged && shell.is_none() {
+                    if stable {
+                        let rc = o.ref_count();
+                        if rc == 0 {
+                            self.persistent.insert(key);
+                            if node.tracked { values.remove(&key); }
+                        } else if PUBLISH {
+                            let shared = rc > 1 || rc < 0;
+                            if o.same(root) || shared {
+                                self.published.retain(o);
+                                if node.tracked { values.remove(&key); }
+                            }
+                        } else {
+                            let owned = o.to_owned();
+                            self.stable.insert(key, (owned.clone(), owned));
                             if node.tracked { values.remove(&key); }
                         }
                     } else {
-                        let owned = o.to_owned();
-                        self.stable.insert(key, (owned.clone(), owned));
-                        if node.tracked { values.remove(&key); }
+                        values.insert(key, Out::UnchangedUnstable);
                     }
                     continue;
                 }
@@ -932,7 +941,7 @@ impl Objects {
                         let v = value.then(|| { let r = out_obj(child_slice[idx], &values); idx += 1; r });
                         let f = fun.then(|| out_obj(child_slice[idx], &values));
                         o.escape_cell(v, f);
-                        o.to_owned()
+                        continue;
                     }
                     Shape::Task { convert } => {
                         let result = out_obj(child_slice[0], &values);
@@ -940,13 +949,20 @@ impl Objects {
                             o.convert_task_result(rt.tasks.owner_id(), result, stable);
                         } else {
                             assert!(o.task_result_owned().is_some_and(|r| r.borrow().same(result.borrow())), "a shared task's result has lasting children");
+                            if stable {
+                                o.task_mark_result_stable();
+                            }
                         }
-                        o.to_owned()
+                        if stable {
+                            values.remove(&key);
+                        }
+                        continue;
                     }
-                    Shape::Promise => o.to_owned(),
+                    Shape::Promise => continue,
                     Shape::Extensions => {
                         super::super::env::own_extension_version(rt, self, o)?;
-                        o.to_owned()
+                        values.insert(key, Out::UnchangedUnstable);
+                        continue;
                     }
                     Shape::Plain => unreachable!("an atomic object has no changed children"),
                 };
@@ -967,6 +983,7 @@ impl Objects {
             let out = match values.get(&root.addr()) {
                 Some(Out::DoneStable(v)) => (v.clone(), true),
                 Some(Out::DoneUnstable(v)) => (v.clone(), false),
+                Some(Out::UnchangedUnstable) => (root.to_owned(), false),
                 Some(Out::Shell(shell)) => (shell.object(), false),
                 _ => (root.to_owned(), true),
             };
