@@ -181,17 +181,31 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
     Rep s' k g ctr := by
   sorry
 
-/-! ### §1.5 Body-level `save_decls` chain (`host-interface.md:225`, `env.rs:869-911`) -/
+/-! ### §1.5 Body-level `save_decls` chain (`host-interface.md:225`, `env.rs:869-911`)
+
+Parameterizing `save_decls` by a reply oracle `reply : env.Environment → DeclMapReply` obeying
+`ArcReplyOK` exercises both the exclusive undo path (`reply.1 = some _`) and the shared-`Arc`
+fallback (`reply.1 = none`), whereas the source function only reaches the exclusive branch under
+`FunsExternal.lean`'s proof device (`ArcGetMutIsModel`).
+
+A single `reply` function of the environment is faithful to the real run because the entire
+`check_block` chain calls `with_saved_decls` (and hence `save_decls`) at most once per call
+(`inductive.rs:3783`, on the nested branch only). Each `…Reply` unfolding below is pinned to the
+extracted `Kernel.Funs` source at `deviceReply` (catching any transcription drift immediately).
+Once the derived host cores for this chain are generated in `Host/Generated.lean`, a bridge lemma
+showing that each derived core under `CursorContractsOK` agrees with its `…Reply` unfolding at the
+cursor's `.exclusive` reply connects these frames directly to the kernel's run. -/
 
 /-- Reply type of the `.exclusive` `Arc::get_mut` site in `env.Environment.save_decls`
-(`env.rs:870`, `Funs.lean:74346`). Because `FunsExternal.lean` defines `Arc.get_mut` as the
-proof device `ok (some a, ...)`, the shared-`Arc` fallback (`reply.1 = none`) is unreachable in
-the source `with_saved_decls`; parameterizing the single site by `reply` obeying `ArcReplyOK`
-exercises both branches identically to the derived core under `CursorContractsOK`. -/
+(`env.rs:870`, `Funs.lean:74346`). -/
 abbrev DeclMapReply :=
   Option (storage.Map U32 (alloc.sync.Arc env.Decl)) ×
     (Option (storage.Map U32 (alloc.sync.Arc env.Decl)) →
       alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl)))
+
+/-- Proof-device reply matching `arcGetMutModel` (`FunsExternal.lean`). -/
+def deviceReply (ev : env.Environment) : DeclMapReply :=
+  (some ev.decls, fun o => o.getD ev.decls)
 
 /-- Body-level step of `env.Environment.save_decls` (`Funs.lean:74344-74361`) at an arbitrary
 `Arc::get_mut` reply. -/
@@ -212,6 +226,13 @@ def saveDeclsReply (ev : env.Environment) (reply : DeclMapReply) :
     let a := get_mut_back (some decls1)
     ok ({ map := none, label := ev.decls_ledger.label },
       { ev with decls := a, saved_decls_undo := i })
+
+/-- Extraction pin: `env.Environment.save_decls` factors through `saveDeclsReply` at its
+`Arc.get_mut` bind (`Funs.lean:74344-74361`). -/
+theorem save_decls_eq_bind_reply (ev : env.Environment) :
+    env.Environment.save_decls ev =
+      (alloc.sync.Arc.get_mut alloc.alloc.Global ev.decls) >>= saveDeclsReply ev := by
+  sorry
 
 /-- Dual-path save mode established by `saveDeclsReply` (`env.rs:869-878`) from an entry state
 with `s.env.decls_ledger.holders.val = []`:
@@ -320,13 +341,14 @@ def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
     RepCachesFailed s₂ ∧
     RepJobsFailed s₂
 
-/-- Body-level leaf spec for `saveDeclsReply` under `ArcReplyOK` with explicit empty-holders
-entry precondition (`s.env.decls_ledger.holders.val = []`): establishes `SavedDeclsMode` and
-`EnvJournaledDuringSave` on both the exclusive (`reply.1 = some _`) and shared-`Arc`
-(`reply.1 = none`) branches. -/
+/-- Body-level leaf spec for `saveDeclsReply` under `ArcReplyOK` with explicit entry preconditions
+(`s.env.decls_ledger.holders.val = []` and `s.env.saved_decls_undo = 0#usize`, both from
+`Unleased`): establishes `SavedDeclsMode` and `EnvJournaledDuringSave` on both the exclusive
+(`reply.1 = some _`) and shared-`Arc` (`reply.1 = none`) branches. -/
 theorem save_decls_reply_spec {s : parse.Input} {g : RepGhost} {reply : DeclMapReply}
     {saved : env.SavedDecls} {ev' : env.Environment}
     (hhold : s.env.decls_ledger.holders.val = [])
+    (hundo : s.env.saved_decls_undo = 0#usize)
     (hrows : EnvRows s.env g.rows)
     (hjour : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
     (hreply : ArcReplyOK s.env.decls reply)
@@ -391,6 +413,16 @@ def withSavedDeclsReply {α : Type} (reply : DeclMapReply)
     let e1 ← env.Environment.discard_decls s1.env saved
     ok (r, { s1 with env := e1 })
 
+/-- Extraction pin: at `deviceReply`, `withSavedDeclsReply` equals `parse.Input.with_saved_decls`
+(`Funs.lean:122418-122440`). -/
+theorem with_saved_decls_eq_deviceReply {α F : Type} (harc : ArcGetMutIsModel)
+    (inst : core.ops.function.FnOnce F parse.Input
+      ((core.result.Result α (error_ast.Error error.Diagnostic)) × parse.Input))
+    (s : parse.Input) (f : F) :
+    withSavedDeclsReply (deviceReply s.env) (inst.call_once f) s =
+      parse.Input.with_saved_decls inst s f := by
+  sorry
+
 /-- Body-level `with_saved_decls` on `.Ok val` (both `Arc::get_mut` branches under `ArcReplyOK`):
 restores exact `env.decls` (`EnvRows s'.env g.rows`), releases the local save (`Unleased`), keeps
 outer transaction marks (`RepMarks`) and `CachedContextOK` intact, and extends arenas. -/
@@ -453,6 +485,14 @@ def withSavedDeclsGenAuxReply (reply : DeclMapReply) (s : parse.Input)
   | .Err _ =>
     let e1 ← env.Environment.discard_decls s1.env saved
     ok (r, { s1 with env := e1 }, (checks1, nested, inds, ctors, auxrecnames, recmap))
+
+/-- Extraction pin: at `deviceReply`, `withSavedDeclsGenAuxReply` equals the extracted
+monomorphized `with_saved_decls0Tuple...` (`Funs.lean:74366-74388`). -/
+theorem with_saved_decls_gen_aux_eq_deviceReply (harc : ArcGetMutIsModel)
+    (s : parse.Input) (cap : inductive.generate_nested.closure_1) :
+    withSavedDeclsGenAuxReply (deviceReply s.env) s cap =
+      parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap := by
+  sorry
 
 /-- Body-level spec for `withSavedDeclsGenAuxReply` (chaining `save_decls_reply_spec`,
 `generate_auxiliary_sim`, and `restore_decls_ok` / `discard_decls_err`) across both
@@ -1512,6 +1552,15 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
                                   ok (.Ok (restored, recursive, reflexive, nnested, result,
                                     index_levels), input13, checks9)
 
+/-- Extraction pin: at `deviceReply`, `generateNestedReply` equals `inductive.generate_nested`
+on `BlockRecords.Generated` (`Funs.lean:79961-80070`). -/
+theorem generate_nested_eq_deviceReply (harc : ArcGetMutIsModel)
+    (input : parse.Input) (checks : nbe.Store) (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (recnames : Slice U32) :
+    generateNestedReply deviceReply input checks inds ctors recnames =
+      inductive.generate_nested input checks inds ctors recnames .Generated := by
+  sorry
+
 /-- Body-level `generate_nested` (`.Generated` route, both `Arc::get_mut` branches under
 `ArcReplyOK`): runs auxiliary generation under `withSavedDeclsGenAuxReply` and `check_zero_rank`,
 preserving `ArenasExtend` and `IndFailCore` on both `Ok` and `Err`. -/
@@ -1603,6 +1652,15 @@ def checkBlockWithStoreReply (reply : env.Environment → DeclMapReply) (input :
                     ok (.Err e', input5, checks1)
                   | .Ok _ => ok (.Ok (), input5, checks1)
 
+/-- Extraction pin: at `deviceReply`, `checkBlockWithStoreReply` equals
+`inductive.check_block_with_store` on `BlockRecords.Generated`. -/
+theorem check_block_with_store_eq_deviceReply (harc : ArcGetMutIsModel)
+    (input : parse.Input) (checks : nbe.Store) (inds : alloc.vec.Vec inductive.Ind)
+    (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader) :
+    checkBlockWithStoreReply deviceReply input checks inds ctors header =
+      inductive.check_block_with_store input checks inds ctors header .Generated := by
+  sorry
+
 /-- Body-level monadic unfolding of `inductive.check_block` (`.Generated` route,
 `Funs.lean:83582-83593`) at a `save_decls` reply oracle `reply : env.Environment → DeclMapReply`. -/
 def checkBlockReply (reply : env.Environment → DeclMapReply) (input : parse.Input)
@@ -1613,6 +1671,15 @@ def checkBlockReply (reply : env.Environment → DeclMapReply) (input : parse.In
   let (result, input2, checks1) ← checkBlockWithStoreReply reply input1 checks inds ctors header
   let input3 ← parse.Input.return_package_verdicts input2 checks1
   ok (result, input3)
+
+/-- Extraction pin: at `deviceReply`, `checkBlockReply` equals `inductive.check_block` on
+`BlockRecords.Generated` (`Funs.lean:83582-83593`). -/
+theorem check_block_eq_deviceReply (harc : ArcGetMutIsModel)
+    (input : parse.Input) (inds : alloc.vec.Vec inductive.Ind)
+    (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader) :
+    checkBlockReply deviceReply input inds ctors header =
+      inductive.check_block input inds ctors header .Generated := by
+  sorry
 
 /-- Body-level `check_block_with_store` (`.Generated` route, both `Arc::get_mut` branches):
 chains S0 front checks, `inductive_generate_nested_body_frame`, `install_inductive_metadata_frame`,
