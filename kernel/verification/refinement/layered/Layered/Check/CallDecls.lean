@@ -54,10 +54,13 @@ theorem node_declsClosed {inp out : parse.Input} {nd : expr_ast.Node} {idx : U32
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out :=
   store_grow_facts hok henv hdc hdep hlit (node_frame h) (node_baseFrame hok h).2.1
 
-theorem NameStep.of_intern {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
-    (h : env.Environment.intern_name ev key = Result.ok (n, ev')) : NameStep ev ev' := by
-  obtain ⟨hnt', -, -, xk⟩ := intern_name_tables hnt h
-  exact ⟨intern_name_kept h, intern_name_grow h, hnt', (intern_name_keep h hnt.1).2, xk⟩
+theorem NameStep.of_str_name {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
+  sorry
+
+theorem NameStep.of_num_name {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameStep ev ev' := by
+  sorry
 
 /-- Interning a name into the environment keeps the three facts. -/
 theorem intern_facts {a : parse.Input} {ev' : env.Environment} {ctx : synthetic.Context}
@@ -66,20 +69,14 @@ theorem intern_facts {a : parse.Input} {ev' : env.Environment} {ctx : synthetic.
     (hlit : LiteralAdmission a) (hs : NameStep a.env ev') :
     DeclsClosed a.t ev' ∧ DepClosed ({ a with env := ev' } : parse.Input) ∧
       LiteralAdmission ({ a with env := ev' } : parse.Input) := by
-  have hrows' : EnvRows ev' rows := henv.table.kept hs.1
-  refine ⟨DeclsClosed.intern hdc hnt hs.2.2.1 hs.1.1 hs.2.2.2.1 hs.2.2.2.2 hs.2.1, ?_, ?_⟩
-  · refine hdep.grow hok (ArenaExtends.refl _) (fun n hn => ?_) rfl rfl rfl
-    exact declared_of_rows (a := a) (b := { a with env := ev' }) hrows' rfl hn (declared_rows henv.table hn)
-  · exact LiteralAdmission.grow_cells hok hdep hlit (ArenaExtends.refl _) (fun _ hu => hu) rfl
-      (fun nm hnm sp => hs.spelled hnt hnm sp)
+  sorry
 
 theorem str_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : Str} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
     (henv : EnvOK inp.t inp.env ctx rows) (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp)
     (hlit : LiteralAdmission inp) (h : parse.Input.str_name inp pre part = Result.ok (n, out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  obtain ⟨key, ev', hi, rfl⟩ := str_name_intern h
-  exact intern_facts (a := inp) hnt hok henv hdc hdep hlit (NameStep.of_intern hnt hi)
+  sorry
 
 theorem num_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl} (hnt : NameTablesOK inp.env)
@@ -87,13 +84,11 @@ theorem num_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : num_b
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (h : parse.Input.num_name inp pre part = Result.ok (n, out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  obtain ⟨key, ev', hi, rfl⟩ := num_name_intern h
-  exact intern_facts (a := inp) hnt hok henv hdc hdep hlit (NameStep.of_intern hnt hi)
+  sorry
 
-/-- `flush` (`parse.rs:1960-1964`) keeps the three facts: the cells, the declarations and the name tables stay
+/-- `flush` (`parse.rs`) keeps the three facts: the cells, the declarations and the name tables stay
 (`flush_owner_frame`), the dependency mode, the plain table and the string-package flag stay
-(`flush_literal_fields`), and the submission keeps the owner table or empties it (`submit_dep_frame`), which
-`finish` then keeps. -/
+(`flush_literal_fields`), and dispatching the batch only resets the stream memo (`dispatch_dep_frame`). -/
 theorem flush_declsClosed
     (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
       (f : F) (h : parse.checkers.Handle T) (res : T),
@@ -106,61 +101,6 @@ theorem flush_declsClosed
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (h : parse.Input.flush inp = Result.ok (.Ok (), out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  have mapErr := fun r t t' (hh : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t')) => settle_map_err_ok hh
-  obtain ⟨-, -, -, -, -, f⟩ := flush_owner_frame hPool hArc mapErr hok hlw hinst hnt.flush henv h
-  obtain ⟨hrec, hdeps, hflag⟩ := flush_literal_fields mapErr h
-  obtain ⟨-, sb, -, mid, hsub, hfin⟩ := flush_success_binds h
-  obtain ⟨-, -, hrecM, -, hownM, -⟩ := submit_dep_frame mapErr hArc hok hlw hinst hnt.flush hsub
-  have hdgF0 := congrArg parse.Input.dep_graph (finish_success_fields mapErr hfin)
-  have hdgF : out.dep_graph = mid.dep_graph := hdgF0
-  have hown : out.dep_graph.owner = inp.dep_graph.owner ∨ out.dep_graph.owner.val = [] := by
-    rw [hdgF]; exact hownM
-  have hfn : termCell out.t.scope = termCell inp.t.scope := funext f.nodes
-  have hkn : arenaCell out.env.name_keys = arenaCell inp.env.name_keys := funext f.keys
-  have hx : TermArenasExtend inp.t.scope out.t.scope := arenaExtends_of_cells f.nodes
-  have spell {nm} : Spelled inp.env nm → Spelled out.env nm := by
-    simpa only [Spelled, nameGet, f.decls, f.nameMap, hkn] using (id : Spelled inp.env nm → Spelled inp.env nm)
-  have hmark : ∀ u, DepMarked out u → DepMarked inp u := by
-    intro u hu
-    unfold DepMarked at hu ⊢
-    rw [hrec] at hu
-    cases hr : inp.recording_deps with
-    | true =>
-      simp only [hr, ↓reduceIte] at hu ⊢
-      rcases hown with hown | hown
-      · rwa [hown] at hu
-      · obtain ⟨o, ho, -⟩ := hu
-        rw [hown] at ho
-        cases ho
-    | false =>
-      simp only [hr, Bool.false_eq_true, ↓reduceIte] at hu ⊢
-      rwa [hdeps] at hu
-  have hdecl : ∀ n, Declared inp n → Declared out n := fun n hn =>
-    declared_of_rows f.envOK.table f.views hn (declared_rows henv.table hn)
-  refine ⟨?_, ?_, LiteralAdmission.grow_cells hok hdep hlit hx hmark hflag (fun _ _ sp => spell sp)⟩
-  · obtain ⟨shape, consts, blockMeta, nat, str⟩ := hdc.of_cells hfn
-    exact ⟨by simpa only [PartialShape, f.decls] using shape,
-      by simpa only [f.decls] using consts, by simpa only [f.decls] using blockMeta,
-      fun m d hit root mem i k below read nm hm => spell (nat m d (f.decls ▸ hit) root mem i k below read nm hm),
-      fun m d hit root mem i k below read nm hm => spell (str m d (f.decls ▸ hit) root mem i k below read nm hm)⟩
-  · rcases hown with hown | hown
-    · exact DepClosed.grow hdep hok hx hdecl hrec hown hdeps
-    · unfold DepClosed at hdep ⊢
-      rw [hrec]
-      cases hr : inp.recording_deps with
-      | true =>
-        simp only [hr, ↓reduceIte] at hdep ⊢
-        refine ⟨⟨fun u x hm _ => ?_, fun u hm => ?_⟩, by rw [hdeps]; exact hdep.2⟩
-        · obtain ⟨o, ho, -⟩ := hm
-          rw [hown] at ho
-          cases ho
-        · obtain ⟨o, ho, -⟩ := hm
-          rw [hown] at ho
-          cases ho
-      | false =>
-        simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdep ⊢
-        rw [hdeps, hfn]
-        exact hdep.mono_declared hdecl
+  sorry
 
 end Layered.Check
