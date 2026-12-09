@@ -812,12 +812,12 @@ def WriteHintsFreshSpec : Prop :=
 
 /-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs (0 sorry) -/
 
-private theorem arena_cells_of_uncached {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+theorem arena_cells_of_uncached {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
     (hu : ArenaUncachedMatches a) {i : Nat} (hi : i < arenaLen a) :
     ∃ x, arenaCell a i = some x :=
   let ⟨v, hv, _⟩ := hu i hi; ⟨v, hv⟩
 
-private theorem decodeAll_of_fn {α : Type} {dec : Nat → Option α} {xs : List α}
+theorem decodeAll_of_fn {α : Type} {dec : Nat → Option α} {xs : List α}
     (h : ∀ i (hi : i < xs.length), dec i = some xs[i]) :
     decodeAll dec xs.length = some xs.toArray := by
   unfold decodeAll
@@ -835,7 +835,7 @@ private theorem decodeAll_of_fn {α : Type} {dec : Nat → Option α} {xs : List
     simpa [List.take_length] using haux xs.length (Nat.le_refl _)
   rw [hm]; rfl
 
-private theorem mapM_range_of_fn {α : Type} {f : Nat → Option α} {xs : List α}
+theorem mapM_range_of_fn {α : Type} {f : Nat → Option α} {xs : List α}
     (h : ∀ i (hi : i < xs.length), f i = some xs[i]) :
     (List.range xs.length).mapM f = some xs := by
   have haux : ∀ k (hk : k ≤ xs.length), (List.range k).mapM f = some (xs.take k) := by
@@ -881,7 +881,7 @@ private theorem u32Slice_of_drop {b : ByteArray} {dir : Directory} {sec width n 
       simp only [htake, wordsN, List.map_append, List.map_singleton, heq_idx]
   exact haux width (Nat.le_refl _)
 
-private theorem nodup_of_inj_get {α : Type} {xs : List α}
+theorem nodup_of_inj_get {α : Type} {xs : List α}
     (hinj : ∀ i j (hi : i < xs.length) (hj : j < xs.length), xs[i] = xs[j] → i = j) :
     xs.Nodup := by
   rw [List.nodup_iff_injective_get]
@@ -890,7 +890,7 @@ private theorem nodup_of_inj_get {α : Type} {xs : List α}
 
 /-- Complete assembly of `FreshWriterDecodes` from the 10 decomposed fresh section/table/hints specs
 plus `FreshProof`'s declaration visit (`decls_fresh`, `decls_loop0_writes`, `sorted_sources_agrees`). -/
-private theorem attach_map_getElem {n : Nat} {α : Type}
+theorem attach_map_getElem {n : Nat} {α : Type}
     (f : {i : Nat // i ∈ List.range n} → α) (i : Nat) (hi : i < n) :
     ((List.range n).attach.map f)[i]'(by simp; exact hi) = f ⟨i, List.mem_range.mpr hi⟩ := by
   simp
@@ -898,6 +898,7 @@ private theorem attach_map_getElem {n : Nat} {α : Type}
 private theorem vec_deref_val {T : Type} (v : alloc.vec.Vec T) : (alloc.vec.Vec.deref v).val = v.val := by
   simp [alloc.vec.Vec.deref]
 
+-- One proof walks the encoder run over all twenty sections, past the default heartbeats.
 set_option maxHeartbeats 1000000 in
 theorem fresh_writer_decodes_of_sections
     (hPacked : WritePackedNodesFreshSpec)
@@ -1759,13 +1760,13 @@ theorem fresh_writer_decodes_of_sections
       split at hreg
       · rename_i he
         cases Option.some.inj hreg
-        simp only [he, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]; rfl
+        simp only [he, ↓reduceIte]; rfl
       · cases hreg
     | true =>
       simp only [↓reduceIte] at hreg ⊢
       obtain ⟨R, hR, hRe⟩ := Option.map_eq_some_iff.mp hreg
       subst hRe
-      simp only [hR, Option.map_some, Option.bind_eq_bind, Option.bind_some]; rfl
+      simp only [hR, Option.map_some, Option.bind_some]; rfl
   -- Hash tables (TableSlotsOK -> BaseHashTableOK + hashLookup)
   have hltSlots : TableSlotsOK (ltbl.val.map (·.val)) (lh.val.map (·.val)) :=
     by have h := hTable (alloc.vec.Vec.deref lh) ltbl hltbl; rwa [vec_deref_val] at h
@@ -1935,7 +1936,7 @@ theorem fresh_writer_decodes_of_sections
         | _ => none := by
     have hnSize : V.nodes.size = arenaLen input.t.scope.packed := by
       have := congrArg List.length hnodesRows
-      simp [termList, hVn] at this; exact this.symm
+      simp [termList] at this; exact this.symm
     unfold freeSpec
     rw [hnSize]
     refine List.filterMap_congr fun i hi => ?_
