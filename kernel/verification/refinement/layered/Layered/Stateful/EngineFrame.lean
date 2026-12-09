@@ -872,7 +872,101 @@ theorem storePhysOK_for_context {st st' : nbe.Store} {ctx : synthetic.Context}
         exact storePhysOK_congr (st := fresh) rfl rfl (storePhysOK_default hf)
   exact storePhysOK_congr (st := base) rfl rfl hbase
 
-end StoreLifecycle
+/-- The fields of a fresh engine that the physical invariants read. -/
+private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
+    {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
+    {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
+    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
+    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ en.params = params ∧ en.s.vals = st.vals ∧
+      en.s.u = st.u ∧ en.locals.val = [] ∧ en.failure = none ∧
+      nbe.Known.new ev ctx = .ok en.known ∧
+      (frozen = none → en.packed.val = [] ∧ en.extra.val = []) ∧
+      (∀ fz, frozen = some fz →
+        en.packed.val = (alloc.sync.Arc.deref fz.packed).values.val ∧
+        en.extra.val = (alloc.sync.Arc.deref fz.extra).values.val) := by
+  unfold nbe.Engine.new at hcall
+  obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨frozen1, env2, context1, s2, scope1⟩, hfr, hk⟩ := bind_eq_ok hcall
+  have hfs : frozen1 = frozen ∧ env2 = ev ∧ context1 = ctx ∧ s2.vals = st.vals ∧ s2.u = st.u := by
+    cases s1 with
+    | inl _ =>
+      iterate 8 obtain ⟨_, _, hfr⟩ := bind_eq_ok hfr
+      cases Result.ok_injective hfr
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | inr t1 =>
+      cases Result.ok_injective hfr
+      split at hs1
+      · obtain ⟨s2', hs2', hs1⟩ := bind_eq_ok hs1
+        cases s2' with
+        | inl _ => cases Result.ok_injective hs1
+        | inr y =>
+          cases Result.ok_injective hs1
+          split at hs2'
+          · obtain ⟨s3', hs3', hs2'⟩ := bind_eq_ok hs2'
+            cases s3' with
+            | inl _ => cases Result.ok_injective hs2'
+            | inr z =>
+              cases Result.ok_injective hs2'
+              split at hs3'
+              · obtain ⟨b2, _, hs3'⟩ := bind_eq_ok hs3'
+                split at hs3'
+                · cases Result.ok_injective hs3'
+                  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+                · cases Result.ok_injective hs3'
+              · cases Result.ok_injective hs3'
+          · cases Result.ok_injective hs2'
+      · cases Result.ok_injective hs1
+  obtain ⟨hf1, he2, hc2, hv2, hu2⟩ := hfs
+  obtain ⟨known, hknown, hk⟩ := bind_eq_ok hk
+  obtain ⟨s3, hs3, hk⟩ := bind_eq_ok hk
+  obtain ⟨s4, hs4, hk⟩ := bind_eq_ok hk
+  obtain ⟨s5, hs5, hk⟩ := bind_eq_ok hk
+  obtain ⟨s6, hs6, hk⟩ := bind_eq_ok hk
+  obtain ⟨s7, hs7, hk⟩ := bind_eq_ok hk
+  iterate 8 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  cases Result.ok_injective hk
+  subst hf1 he2 hc2
+  have hs3' : s3.vals = s2.vals ∧ s3.u = s2.u := by
+    rw [keep_verdicts_for_spec] at hs3
+    split at hs3
+    · cases Result.ok_injective hs3; exact ⟨rfl, rfl⟩
+    · obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+      cases Result.ok_injective hs3; exact ⟨rfl, rfl⟩
+  simp only [lift] at hs4 hs6
+  cases Result.ok_injective hs4
+  cases Result.ok_injective hs6
+  refine ⟨rfl, rfl, rfl, rfl, hs3'.1.trans hv2, hs3'.2.trans hu2, rfl, rfl, hknown, ?_, ?_⟩
+  · rintro rfl
+    simp only [core.option.Option.map_or] at hs5 hs7
+    cases Result.ok_injective hs5
+    cases Result.ok_injective hs7
+    exact ⟨rfl, rfl⟩
+  · rintro fz rfl
+    simp only [core.option.Option.map_or,
+      nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once,
+      nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once,
+      term.Frozen.impl.packed, term.Frozen.impl.extra, storage.Base.contiguous, bind_ok] at hs5 hs7
+    cases Result.ok_injective hs5
+    cases Result.ok_injective hs7
+    exact ⟨by first | rfl | simp [alloc.vec.Vec.deref], by first | rfl | simp [alloc.vec.Vec.deref]⟩
+
+/-- A frozen base of a prefix store holds a prefix of the store's packed and extra arenas. -/
+private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen}
+    (hpre : TermsPrefix t₀ t) (hfz : term.Terms.frozen t₀ = .ok fz) :
+    (alloc.sync.Arc.deref fz.packed).values.val <+: arenaVals t.scope.packed ∧
+    (alloc.sync.Arc.deref fz.extra).values.val <+: arenaVals t.scope.extra := by
+  unfold term.Terms.frozen scope_backend.Storage.frozen_bases at hfz
+  obtain ⟨⟨a, a1⟩, hab, hfz⟩ := bind_eq_ok hfz
+  cases Result.ok_injective hfz
+  obtain ⟨a', ha, hab⟩ := bind_eq_ok hab
+  obtain ⟨a1', ha1, hab⟩ := bind_eq_ok hab
+  cases Result.ok_injective hab
+  unfold verified_arena.Arena.shared_base at ha ha1
+  obtain ⟨_, _, ha⟩ := bind_eq_ok ha
+  obtain ⟨_, _, ha1⟩ := bind_eq_ok ha1
+  cases Result.ok_injective ha
+  cases Result.ok_injective ha1
+  exact ⟨(List.prefix_append _ _).trans hpre.packed, (List.prefix_append _ _).trans hpre.extra⟩
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreStrIn`
 alone (zero `TermNamesIn` premise). -/
@@ -884,7 +978,72 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
     (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EngineTermsPhysOK en := by
-  sorry
+  obtain ⟨ht', -, -, -, hv, -, hl, hf, -, hnone, hsome⟩ := engine_new_fields hcall
+  refine ⟨by rw [ht']; exact ht, fun i slot e hi hs => ?_, fun q hq => ?_, ?_, fun f hfo => ?_⟩
+  · rw [ht']; rw [hv] at hi; exact hst i slot e hi hs
+  · rw [hl] at hq; cases hq
+  · rw [ht']
+    cases hfr : frozen with
+    | none =>
+      obtain ⟨h1, h2⟩ := hnone hfr
+      rw [h1, h2]; exact ⟨List.nil_prefix, List.nil_prefix⟩
+    | some fz =>
+      obtain ⟨h1, h2⟩ := hsome fz hfr
+      obtain ⟨t₀, hpre, hfz'⟩ := hfz fz hfr
+      rw [h1, h2]; exact frozen_prefix hpre hfz'
+  · rw [hf] at hfo; cases hfo
+
+/-- A live context resolves the builtin names through the name table, inside the names arena. -/
+private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : NameKeysOK ev)
+    (h : nbe.Known.resolved synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 ev =
+      .ok k) :
+    KnownNamesIn k ev.names := by
+  have hcall : ∀ text o, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text =
+      .ok o → ∀ n, o = some n → n.val < arenaLen ev.names := by
+    intro text o hc n hn
+    subst hn
+    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call at hc
+    obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
+    unfold env.Environment.impl.name_map at hm
+    cases Result.ok_injective hm
+    obtain ⟨o', ho', hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    have hget : nameGet ev text = .ok (some n) := by
+      unfold nameGet
+      exact ho'
+    exact arenaCell_some_lt hk.tables.1 (hk.tables.2.2.2.2.2.1 text n hget)
+  unfold nbe.Known.resolved at h
+  obtain ⟨o1, h1, h⟩ := bind_eq_ok h
+  obtain ⟨o2, h2, h⟩ := bind_eq_ok h
+  obtain ⟨o3, h3, h⟩ := bind_eq_ok h
+  obtain ⟨o4, h4, h⟩ := bind_eq_ok h
+  obtain ⟨o5, h5, h⟩ := bind_eq_ok h
+  obtain ⟨o6, h6, h⟩ := bind_eq_ok h
+  obtain ⟨o7, h7, h⟩ := bind_eq_ok h
+  obtain ⟨o8, h8, h⟩ := bind_eq_ok h
+  obtain ⟨o9, h9, h⟩ := bind_eq_ok h
+  obtain ⟨o10, h10, h⟩ := bind_eq_ok h
+  obtain ⟨o11, h11, h⟩ := bind_eq_ok h
+  obtain ⟨o12, h12, h⟩ := bind_eq_ok h
+  obtain ⟨o13, h13, h⟩ := bind_eq_ok h
+  obtain ⟨o14, h14, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have f1 := hcall _ _ h1
+  have f2 := hcall _ _ h2
+  have f3 := hcall _ _ h3
+  have f4 := hcall _ _ h4
+  have f5 := hcall _ _ h5
+  have f6 := hcall _ _ h6
+  have f7 := hcall _ _ h7
+  have f8 := hcall _ _ h8
+  have f9 := hcall _ _ h9
+  have f10 := hcall _ _ h10
+  have f11 := hcall _ _ h11
+  have f12 := hcall _ _ h12
+  have f13 := hcall _ _ h13
+  have f14 := hcall _ _ h14
+  unfold KnownNamesIn
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> assumption
 
 /-- `Engine::new` establishes `EnginePhysOK` on both main-thread inputs (`base_len = 0`) and
 worker forks (`base_len > 0`) whenever the input terms, environment, context, store, and
@@ -901,6 +1060,22 @@ theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
     (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EnginePhysOK rows en := by
-  sorry
+  obtain ⟨ht', he', hc', hpar, hv, hu, -, hf, hkn, -, -⟩ := engine_new_fields hcall
+  refine ⟨engine_new_terms_phys_ok ht hst.strIn hfz hcall, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  · rw [ht', he']; exact hn
+  · rw [he']; exact (storePhysOK_congr (st := st) (st' := en.s) hv hu hst).names
+  · rw [he']; exact hrows
+  · rw [he']; exact hen
+  · rw [he']; exact hkeys
+  · rw [he']
+    unfold nbe.Known.new synthetic.known at hkn
+    split at hkn
+    · exact live_known_names hkeys hkn
+    · rw [← Result.ok_injective hkn]; exact hctx.2
+  · rw [hc', he']; exact hctx
+  · rw [hpar, he']; exact hparams
+  · intro f hfo; rw [hf] at hfo; cases hfo
+
+end StoreLifecycle
 
 end Layered.Stateful
