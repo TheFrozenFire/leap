@@ -49,10 +49,10 @@ theorem arenaCell_of_index {α : Type} [ArenaRecord α] {a : verified_arena.Aren
     subst h
     exact ho
 
-theorem cast_usize_val (e : U32) : (UScalar.cast .Usize e).val = e.val := by
+private theorem cast_usize_val (e : U32) : (UScalar.cast .Usize e).val = e.val := by
   scalar_tac
 
-theorem getElem?_of_index_usize {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+private theorem getElem?_of_index_usize {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
     (h : a.index_usize i = ok x) : a.val[i.val]? = some x := by
   unfold Array.index_usize at h
   split at h
@@ -61,7 +61,7 @@ theorem getElem?_of_index_usize {α : Type} {n : Usize} {a : Array α n} {i : Us
     cases Result.ok_injective h
     simpa using hy
 
-theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : v.push x = ok w) :
+private theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : v.push x = ok w) :
     w.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
@@ -181,7 +181,8 @@ theorem constLevels_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backe
       simpa [List.range_eq_range'] using hmap
   
 /-- Under a 64-bit build, a node `Storage::unpack` returns at handle `e` is the node `termCell`
-reads at `e`. -/
+reads at `e`. `w64` is the one build-platform premise the image lemmas also take (`Image.DecodeAgrees`,
+`Image.MappedLookup`). -/
 theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage} {e : U32}
     {n : expr_ast.Node} (h : scope_backend.Storage.unpack sc e = ok n) : termCell sc e.val = some n := by
   unfold scope_backend.Storage.unpack at h

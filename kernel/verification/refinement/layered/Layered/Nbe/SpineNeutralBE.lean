@@ -608,7 +608,7 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
         (UScalar.cast .Usize ps.start) (UScalar.cast .Usize ps.len) hsSliceLo
     obtain ⟨hash, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨probe, ni⟩, hprobe, h⟩ := bind_eq_ok h
-    obtain ⟨hniReady, _, hprobeRes⟩ := neu_index_probe_spec _ _ hcl.neus hprobe
+    obtain ⟨hniReady, _, hprobeRes⟩ := id_index_probe_spec vCodec _ _ hcl.neus hprobe
     cases probe with
     | Found vf =>
       cases Result.ok_injective h
@@ -643,7 +643,7 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
           simp only [List.length_append, List.length_cons, List.length_nil]
           rw [← hvLen]
           exact Nat.succ_le_of_lt (push_slot_bound hpush)
-        obtain ⟨hni1Ready, _⟩ := neu_index_insert_spec hniReady hprobeRes live hins
+        obtain ⟨hni1Ready, _⟩ := id_index_insert_spec vCodec hniReady hprobeRes live hins
         have hext : StoreExtends (EngineRd e)
             (EngineRd { e with s := { e.s with vals := e1.s.vals, neus := ni1 } }) :=
           StoreExtends.of_vals_append hvalsEq rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -712,7 +712,7 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
             simp only [List.length_append, List.length_cons, List.length_nil]
             rw [← hvLen]
             exact Nat.succ_le_of_lt (push_slot_bound hpush)
-          obtain ⟨hni1Ready, _⟩ := neu_index_insert_spec hniReady hprobeRes live hins
+          obtain ⟨hni1Ready, _⟩ := id_index_insert_spec vCodec hniReady hprobeRes live hins
           have hext : StoreExtends (EngineRd e)
               (EngineRd { e with s := { e.s with vals := e1.s.vals, spines := spines1, spine_args := sa2, neus := ni1 } }) :=
             StoreExtends.of_neutral_alloc hvalsEq hspinesVal hsa2Val rfl rfl rfl rfl rfl rfl rfl
@@ -827,7 +827,7 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
             simp only [List.length_append, List.length_cons, List.length_nil]
             rw [← hvLen]
             exact Nat.succ_le_of_lt (push_slot_bound hpush)
-          obtain ⟨hni1Ready, _⟩ := neu_index_insert_spec hniReady hprobeRes live hins
+          obtain ⟨hni1Ready, _⟩ := id_index_insert_spec vCodec hniReady hprobeRes live hins
           have hext : StoreExtends (EngineRd e)
               (EngineRd { e with s := { e.s with vals := e1.s.vals, spines := spines1, spine_args := sa1, neus := ni1 } }) :=
             StoreExtends.of_neutral_alloc hvalsEq hspinesVal hsa1Val rfl rfl rfl rfl rfl rfl rfl

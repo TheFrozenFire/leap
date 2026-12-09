@@ -154,22 +154,15 @@ private theorem table_clone_id {T : Type} {ck : core.clone.Clone T} {cp : core.m
   rw [table_clone_eq hcl t] at h
   exact (Result.ok_injective h).symm
 
-private theorem neu_index_clone_id {ni ni' : nbe.env_index.NeuIndex}
-    (h : nbe.env_index.NeuIndex.Insts.CoreCloneClone.clone ni = ok ni') : ni' = ni := by
-  unfold nbe.env_index.NeuIndex.Insts.CoreCloneClone.clone at h
+private theorem id_index_clone_id {I : Type} {ck : core.clone.Clone I} {inst : nbe.env_index.NonZeroId I}
+    {x x' : nbe.env_index.IdIndex I}
+    (h : nbe.env_index.IdIndex.Insts.CoreCloneClone.clone ck inst x = ok x') : x' = x := by
+  unfold nbe.env_index.IdIndex.Insts.CoreCloneClone.clone at h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
   have hvEq := vec_clone_id (fun _ => rfl) hv
   subst hvEq
-  simp only [lift, core.clone.impls.CloneUsize.clone, core.clone.impls.CloneU32.clone, bind_ok] at h
-  exact (Result.ok_injective h).symm
-
-private theorem env_index_clone_id {ei ei' : nbe.env_index.EnvIndex}
-    (h : nbe.env_index.EnvIndex.Insts.CoreCloneClone.clone ei = ok ei') : ei' = ei := by
-  unfold nbe.env_index.EnvIndex.Insts.CoreCloneClone.clone at h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  have hvEq := vec_clone_id (fun _ => rfl) hv
-  subst hvEq
-  simp only [lift, core.clone.impls.CloneUsize.clone, core.clone.impls.CloneU32.clone, bind_ok] at h
+  simp only [lift, core.clone.impls.CloneUsize.clone, core.clone.impls.CloneU32.clone,
+    core.marker.PhantomData.Insts.CoreCloneClone.clone, bind_ok] at h
   exact (Result.ok_injective h).symm
 
 private theorem clone_v_id (v : nbe.V) : nbe.V.Insts.CoreCloneClone.clone v = ok v := rfl
@@ -278,13 +271,13 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     intro x; cases x <;> simp [core.option.Option.Insts.CoreCloneClone.clone]
   exact
     ⟨vec_clone_id clone_slot_id hv, rfl, rfl, vec_clone_id clone_envNode_id hv1, rfl,
-     env_index_clone_id hei,
+     id_index_clone_id hei,
      hashmap_clone_id clone_u32_id (vec_clone_eq clone_u32_id) hhm,
      hashmap_clone_id clone_builtin_id clone_envId_id hhm1,
      table_clone_id clone_envId_id ht, table_clone_id clone_builtin_id ht1,
      rfl, hashmap_clone_id clone_arc_biguint_id clone_v_id hhm2, rfl, rfl,
-     neu_index_clone_id hni, table_clone_id clone_v_id ht2, table_clone_id clone_v_id ht3,
-     table_clone_id clone_v_id ht4, env_index_clone_id hei1, table_clone_id clone_u32_id ht5,
+     id_index_clone_id hni, table_clone_id clone_v_id ht2, table_clone_id clone_v_id ht3,
+     table_clone_id clone_v_id ht4, id_index_clone_id hei1, table_clone_id clone_u32_id ht5,
      hashmap_clone_id clone_builtin_id clone_v_id hhm3,
      hashmap_clone_id clone_u32_id clone_v_id hhm4, table_clone_id clone_u32_id ht6,
      table_clone_id clone_list_id ht7, table_clone_id clone_v_id ht8, table_clone_id clone_v_id ht9,
@@ -318,41 +311,6 @@ theorem table_match_capacity_spec {T : Type} {C : core.marker.Copy T} {D : core.
     exact ⟨hcl1, fun k v hk => grow_has ht1 (hsub1 k v hk)⟩
   · cases Result.ok_injective h
     exact ⟨hcl, fun _ _ hk => hk⟩
-
-theorem neu_index_match_capacity_spec {T0 : Type} {inst : core.ops.function.Fn T0 nbe.V U32}
-    {working : nbe.env_index.NeuIndex} {hash_of : T0} :
-    ∀ {ni ni' : nbe.env_index.NeuIndex},
-      NeuIndexReady ni →
-      nbe.env_index.NeuIndex.match_capacity inst ni working hash_of = ok ni' →
-      NeuIndexReady ni' := by
-  unfold nbe.env_index.NeuIndex.match_capacity
-  partial_induct nbe.env_index.NeuIndex.match_capacity_loop
-  intro loop ih ni ni' hr h
-  dsimp only at h
-  split at h
-  · obtain ⟨ni1, hni1, h⟩ := bind_eq_ok h
-    obtain ⟨hr1, _⟩ := neu_index_grow_spec _ hr hni1
-    exact ih hr1 h
-  · cases Result.ok_injective h
-    exact hr
-
-theorem env_index_match_capacity_spec {T0 : Type} {inst : core.ops.function.Fn T0 nbe.EnvId U32}
-    {working : nbe.env_index.EnvIndex} {hash_of : T0} :
-    ∀ {ei ei' : nbe.env_index.EnvIndex},
-      EnvIndexReady ei →
-      nbe.env_index.EnvIndex.match_capacity inst ei working hash_of = ok ei' →
-      EnvIndexReady ei' ∧ ∀ e, EnvIndexHas ei' e → EnvIndexHas ei e := by
-  unfold nbe.env_index.EnvIndex.match_capacity
-  partial_induct nbe.env_index.EnvIndex.match_capacity_loop
-  intro loop ih ei ei' hr h
-  dsimp only at h
-  split at h
-  · obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
-    obtain ⟨hr1, hsub1⟩ := env_index_grow_spec _ hr hei1
-    obtain ⟨hr2, hsub2⟩ := ih hr1 h
-    exact ⟨hr2, fun e he => hsub1 e (hsub2 e he)⟩
-  · cases Result.ok_injective h
-    exact ⟨hr, fun _ he => he⟩
 
 /-! ### 4. `ReductionCheckpoint.restore` Specification (`scoped_whnf` Rollback) -/
 
@@ -410,10 +368,10 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
   obtain ⟨⟨s6, index_mut_back⟩, hidxMut, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
   -- Exact recovery of every rolled-back arena:
-  have hniR : NeuIndexReady ni := neu_index_match_capacity_spec (hcpNeus ▸ hinv0.clearable.neus) hni
+  have hniR : IdIndexReady ni := (id_index_match_capacity_spec vCodec _ _ _ _ _ hni (hcpNeus ▸ hinv0.clearable.neus)).1
   obtain ⟨htEvalCl, htEvalSub⟩ := table_match_capacity_spec (hcpEval ▸ hinv0.clearable.eval) htEval
-  obtain ⟨heiExtR, heiExtSub⟩ := env_index_match_capacity_spec (hcpExt ▸ hinv0.clearable.extended) heiExt
-  obtain ⟨heiFidsR, heiFidsSub⟩ := env_index_match_capacity_spec (hcpFids ▸ hinv0.clearable.frame_ids) heiFids
+  obtain ⟨heiExtR, heiExtSub⟩ := id_index_match_capacity_spec envIdCodec _ _ _ _ _ heiExt (hcpExt ▸ hinv0.clearable.extended)
+  obtain ⟨heiFidsR, heiFidsSub⟩ := id_index_match_capacity_spec envIdCodec _ _ _ _ _ heiFids (hcpFids ▸ hinv0.clearable.frame_ids)
   have hspEq : vSpines = en0.s.spines :=
     vec_truncate_eq_of_prefix (fun i x hx => by rw [hs1]; exact hpost1.ext.spines i x hx) (hcpSpines ▸ hvSpines)
   have hspaEq : vSpineArgs = en0.s.spine_args :=

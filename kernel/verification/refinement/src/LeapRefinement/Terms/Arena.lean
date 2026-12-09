@@ -20,7 +20,7 @@ UniverseArgs.toList, RawUnivDenotes, UnivDenotes}`):
 - `SafeScopedUniv`, `RawUnivDenotes.{functional, mono}`, `UnivDenotes.{functional, mono}` for
   the shared `Leap.EndStatement.{RawUnivDenotes, UnivDenotes}`.
 - `RawTerm` and `RawTermDenotes` (syntactic intermediate AST for de Bruijn shifting/substitution),
-  plus functionality and monotonicity under `ArenaExtends`.
+  plus functionality and monotonicity under cell extension.
 -/
 
 @[expose] public section
@@ -40,13 +40,13 @@ structure InMemoryArenaWF {α : Type} (a : verified_arena.Arena α) : Prop where
   bounded : arenaLen a ≤ Usize.max
 
 /-- `ArenaExtends a b` states that every occupied cell in `a` retains the exact same value in `b`. -/
-def ArenaExtends {α : Type} (a b : verified_arena.Arena α) : Prop :=
+def ArenaExtends {α : Type} [ArenaRecord α] (a b : verified_arena.Arena α) : Prop :=
   ∀ i x, arenaCell a i = some x → arenaCell b i = some x
 
-theorem ArenaExtends.refl {α : Type} (a : verified_arena.Arena α) : ArenaExtends a a :=
+theorem ArenaExtends.refl {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : ArenaExtends a a :=
   fun _ _ h => h
 
-theorem ArenaExtends.trans {α : Type} {a b c : verified_arena.Arena α}
+theorem ArenaExtends.trans {α : Type} [ArenaRecord α] {a b c : verified_arena.Arena α}
     (h₁ : ArenaExtends a b) (h₂ : ArenaExtends b c) : ArenaExtends a c :=
   fun i x h => h₂ i x (h₁ i x h)
 
@@ -66,9 +66,9 @@ private theorem tail_index_no_wrap (i n : Usize) (hi : n.val ≤ i.val) :
 
 /-! ### Exact specifications of `verified_arena.Arena` operations and `arenaCell` bridge -/
 
-theorem arena_try_get_eq_append {α : Type} {a : verified_arena.Arena α} (i : Usize)
-    (hw : InMemoryArenaWF a) :
-    verified_arena.Arena.try_get a i = ok ((a.base.values.val ++ a.tail.val)[i.val]?) := by
+theorem arena_try_get_eq_append {α : Type} (r : storage.PageRecord α) {a : verified_arena.Arena α}
+    (i : Usize) (hw : InMemoryArenaWF a) :
+    verified_arena.Arena.try_get r a i = ok ((a.base.values.val ++ a.tail.val)[i.val]?) := by
   unfold verified_arena.Arena.try_get storage.Base.get_with_tail
   simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
     Slice.from_val]
@@ -84,19 +84,19 @@ theorem arena_try_get_eq_append {α : Type} {a : verified_arena.Arena α} (i : U
 
 /-- Cell access via the reviewed `try_get`-routed `arenaCell` agrees with
 `(a.base.values.val ++ a.tail.val)[i]?` whenever `InMemoryArenaWF a`. -/
-theorem arenaCell_eq_append {α : Type} {a : verified_arena.Arena α}
+theorem arenaCell_eq_append {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a) (i : Nat) :
     arenaCell a i = (a.base.values.val ++ a.tail.val)[i]? := by
   unfold arenaCell
   by_cases hi : i ≤ Usize.max
   · simp only [hi, ↓reduceDIte]
-    have htry := arena_try_get_eq_append (Usize.ofNatCore i (by
+    have htry := arena_try_get_eq_append ArenaRecord.record (Usize.ofNatCore i (by
       have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
         simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
         have : 0 < 2 ^ System.Platform.numBits := by positivity
         omega
       omega)) hwf
-    have hex : ∃ o : Option α, verified_arena.Arena.try_get a (Usize.ofNatCore i (by
+    have hex : ∃ o : Option α, verified_arena.Arena.try_get ArenaRecord.record a (Usize.ofNatCore i (by
       have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
         simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
         have : 0 < 2 ^ System.Platform.numBits := by positivity
@@ -112,7 +112,7 @@ theorem arenaCell_eq_append {α : Type} {a : verified_arena.Arena α}
       omega
     exact (List.getElem?_eq_none hge).symm
 
-theorem arenaCell_none_of_ge {α : Type} {a : verified_arena.Arena α}
+theorem arenaCell_none_of_ge {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a) {i : Nat} (hge : arenaLen a ≤ i) :
     arenaCell a i = none := by
   rw [arenaCell_eq_append hwf]
@@ -120,7 +120,7 @@ theorem arenaCell_none_of_ge {α : Type} {a : verified_arena.Arena α}
   simp only [List.length_append, ← hwf.baseLen]
   exact hge
 
-theorem arenaCell_some_lt {α : Type} {a : verified_arena.Arena α}
+theorem arenaCell_some_lt {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a) {i : Nat} {x : α} (h : arenaCell a i = some x) :
     i < arenaLen a := by
   rw [arenaCell_eq_append hwf] at h
@@ -129,22 +129,22 @@ theorem arenaCell_some_lt {α : Type} {a : verified_arena.Arena α}
   exact hlt
 
 /-- Exact specification of `verified_arena.Arena.try_get` on an in-memory arena. -/
-theorem arena_try_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {out : Option α}
-    (h : verified_arena.Arena.try_get a i = ok out) (hw : InMemoryArenaWF a) :
+theorem arena_try_get {α : Type} [ArenaRecord α] {r : storage.PageRecord α} {a : verified_arena.Arena α}
+    {i : Usize} {out : Option α} (h : verified_arena.Arena.try_get r a i = ok out) (hw : InMemoryArenaWF a) :
     out = arenaCell a i.val := by
-  rw [arena_try_get_eq_append i hw] at h
+  rw [arena_try_get_eq_append r i hw] at h
   rw [arenaCell_eq_append hw]
   exact (Result.ok_injective h).symm
 
 /-- Exact specification of `verified_arena.Arena.get` on an in-memory arena. -/
-theorem arena_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
-    (h : verified_arena.Arena.get a i = ok x) (hw : InMemoryArenaWF a) :
+theorem arena_get {α : Type} [ArenaRecord α] {r : storage.PageRecord α} {a : verified_arena.Arena α}
+    {i : Usize} {x : α} (h : verified_arena.Arena.get r a i = ok x) (hw : InMemoryArenaWF a) :
     arenaCell a i.val = some x := by
   unfold verified_arena.Arena.get at h
   simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   have ho' : o = arenaCell a i.val := by
-    apply arena_try_get _ hw
+    apply arena_try_get (r := r) _ hw
     unfold verified_arena.Arena.try_get
     simpa [alloc.sync.Arc.deref, lift] using ho
   cases o with
@@ -174,7 +174,7 @@ theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
 
 /-- Exact specification of `verified_arena.Arena.push`: preserves `InMemoryArenaWF`,
 extends the arena, increments length by 1, and writes `value` at index `arenaLen a`. -/
-theorem arena_push_spec {α : Type} {a a' : verified_arena.Arena α} {value : α}
+theorem arena_push_spec {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {value : α}
     (hwf : InMemoryArenaWF a) (hbound : arenaLen a < Usize.max)
     (h : verified_arena.Arena.push a value = ok a') :
     InMemoryArenaWF a' ∧
@@ -225,7 +225,7 @@ theorem arena_push_spec {α : Type} {a a' : verified_arena.Arena α} {value : α
 
 /-- Exact specification of `verified_arena.Arena.fork`: requires an empty tail and produces a
 private fork with identical `InMemoryArenaWF`, identical length, and identical cells at every index. -/
-theorem arena_fork_spec {α : Type} {a a' : verified_arena.Arena α}
+theorem arena_fork_spec {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.fork a = ok a') :
     a.tail.val = [] ∧
@@ -310,7 +310,7 @@ theorem storage_base_append_spec {α : Type}
 /-- Exact specification of `verified_arena.Arena.freeze` given the `Arc.get_mut` contract
 (either `none` leaving the base unchanged, or `some a.base` whose backward map writes back the
 updated base): `freeze` always preserves `InMemoryArenaWF`, `arenaLen`, and every `arenaCell`. -/
-theorem arena_freeze_spec {α : Type} {a a' : verified_arena.Arena α} {froze : Bool}
+theorem arena_freeze_spec {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {froze : Bool}
     (hwf : InMemoryArenaWF a)
     (hArcGetMut : ∀ (x : storage.Base α) (o : Option (storage.Base α)) (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = ok (o, back) →
@@ -589,9 +589,9 @@ theorem RawTermDenotes.functional {nodes : Nat → Option expr_ast.Node} {e : U3
     | bound h | free h | sort h | const h | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ | natLit h =>
       rw [hn] at h; cases h
 
-theorem RawTermDenotes.mono {a b : verified_arena.Arena expr_ast.Node} {e : U32} {r : RawTerm}
-    (he : ArenaExtends a b) (h : RawTermDenotes (arenaCell a) e r) :
-    RawTermDenotes (arenaCell b) e r := by
+theorem RawTermDenotes.mono {f g : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
+    (he : ∀ i x, f i = some x → g i = some x) (h : RawTermDenotes f e r) :
+    RawTermDenotes g e r := by
   induction h with
   | bound hn => exact .bound (he _ _ hn)
   | free hn => exact .free (he _ _ hn)

@@ -1,6 +1,5 @@
 import Layered.Nbe.TableClearable
-import Layered.Nbe.EnvIndex
-import Layered.Nbe.NeuIndex
+import Layered.Nbe.IdIndex
 import Layered.Nbe.LossyTable
 import Layered.Nbe.Reads
 
@@ -29,17 +28,17 @@ namespace Layered.Nbe
 satisfies its physical clearability invariant. -/
 structure StoreClearable (s : nbe.Store) : Prop where
   imported : TableClearable s.imported
-  frame_ids : EnvIndexReady s.frame_ids
+  frame_ids : IdIndexReady s.frame_ids
   sparse_keys : TableClearable s.sparse_keys
   complete_envs : TableClearable s.complete_envs
   list1 : TableClearable s.list1
   list2 : TableClearable s.list2
-  neus : NeuIndexReady s.neus
+  neus : IdIndexReady s.neus
   heads : TableClearable s.heads
   vars : TableClearable s.vars
   insts : LossyReady s.insts
   sorts : TableClearable s.sorts
-  extended : EnvIndexReady s.extended
+  extended : IdIndexReady s.extended
   subst_ids : TableClearable s.subst_ids
   subst_levels : TableClearable s.subst_levels
   subst_lists : TableClearable s.subst_lists
@@ -342,9 +341,9 @@ theorem store_default_spec {s : nbe.Store}
     obtain ⟨_, _, hx⟩ := bind_eq_ok hx
     cases Result.ok_injective hx
     rfl
-  obtain ⟨hFrameIdsReady, hFrameIdsEmpty⟩ := env_index_default_empty hFrameIds
-  obtain ⟨hExtendedReady, hExtendedEmpty⟩ := env_index_default_empty hExtended
-  obtain ⟨hNeusReady, hNeusEmpty⟩ := neu_index_default_empty hNeus
+  obtain ⟨hFrameIdsReady, hFrameIdsEmpty⟩ := id_index_default_empty envIdCodec hFrameIds
+  obtain ⟨hExtendedReady, hExtendedEmpty⟩ := id_index_default_empty envIdCodec hExtended
+  obtain ⟨hNeusReady, hNeusEmpty⟩ := id_index_default_empty vCodec hNeus
   obtain ⟨hInstsReady, hInstsEmpty⟩ := lossy_default_empty _ _ hInsts
   obtain ⟨⟨hEqual0Ready, hEqual0Empty⟩, ⟨hEqual1Ready, hEqual1Empty⟩⟩ := array2_default_tables hEqual
   obtain ⟨⟨hUnequal0Ready, hUnequal0Empty⟩, ⟨hUnequal1Ready, hUnequal1Empty⟩⟩ := array2_default_tables hUnequal
@@ -456,9 +455,9 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
     unfold std.collections.hash.map.HashMap.clear at hxy
     cases Result.ok_injective hxy
     rfl
-  obtain ⟨hfiR, hfiE⟩ := env_index_clear_empty hcl.frame_ids hframe_ids
-  obtain ⟨hextR, hextE⟩ := env_index_clear_empty hcl.extended hextended
-  obtain ⟨hneuR, hneuE⟩ := neu_index_clear_empty hcl.neus hneus
+  obtain ⟨hfiR, hfiE⟩ := id_index_clear_empty envIdCodec hcl.frame_ids hframe_ids
+  obtain ⟨hextR, hextE⟩ := id_index_clear_empty envIdCodec hcl.extended hextended
+  obtain ⟨hneuR, hneuE⟩ := id_index_clear_empty vCodec hcl.neus hneus
   obtain ⟨hinstR, hinstE⟩ := lossy_clear_empty _ _ hcl.insts hinsts
   obtain ⟨⟨he0R, he0E⟩, ⟨he1R, he1E⟩⟩ :=
     array2_clear_tables hcl.equal0 hcl.equal1 hme0 hce0 hme1 hce1 rfl

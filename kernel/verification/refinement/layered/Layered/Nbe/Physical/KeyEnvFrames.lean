@@ -580,7 +580,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
   unfold nbe.Engine.intern_frame at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, ei⟩, hprobe, h⟩ := bind_eq_ok h
-  obtain ⟨hready1, hsub1, hres⟩ := env_index_probe_spec _ _ hinv.clearable.frame_ids hprobe
+  obtain ⟨hready1, hsub1, hres⟩ := id_index_probe_spec envIdCodec _ _ hinv.clearable.frame_ids hprobe
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -717,7 +717,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
       rw [eq] at hi2Val
       change 0 = en.s.envs.val.length at hi2Val
       omega
-    obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres live hei1
+    obtain ⟨hready2, hentries⟩ := id_index_insert_spec envIdCodec hready1 hres live hei1
     let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 } }
     have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
       { levels := fun _ _ h => h
