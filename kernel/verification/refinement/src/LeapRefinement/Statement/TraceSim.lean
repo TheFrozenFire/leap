@@ -35,7 +35,63 @@ theorem not_allPresent_of_rowsOf {es : List Entry} (h : Inv ⟨es, List.nil, fal
     {d : Decl} {rs : List Row} (hrows : RowsOf es d rs) :
     (Decl.primaryNames d).all
       (· ∈ es.flatMap (fun e => Decl.primaryNames e.decl)) = false := by
-  sorry
+  obtain ⟨n, hn⟩ := List.exists_mem_of_ne_nil _ (primaryNames_nonempty_of_rowsOf hrows)
+  rw [List.all_eq_false]
+  refine ⟨n, hn, fun hmem => ?_⟩
+  obtain ⟨E, hE, hnE⟩ := List.mem_flatMap.mp (of_decide_eq_true hmem)
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hE
+  obtain ⟨r, hr, hrn⟩ :=
+    List.mem_map.mp (primaryNames_subset_rowsOf (h.rows j _ (List.getElem?_eq_getElem hj)) n hnE)
+  obtain ⟨r', hr', hr'n⟩ := List.mem_map.mp (primaryNames_subset_rowsOf hrows n hn)
+  exact (Model.rowsOf_names hrows).2 r' hr'
+    (List.mem_map.mpr ⟨r, List.mem_flatMap.mpr ⟨_, hE, hr⟩, hrn.trans hr'n.symm⟩)
+
+/-- A non-recursor row installed by `RowsOf` carries a primary name of its declaration. -/
+theorem rowsOf_nonRec_primary {before : List Entry} {d : Decl} {rs : List Row}
+    (h : RowsOf before d rs) {r : Row} (hr : r ∈ rs)
+    (hk : ∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T) :
+    r.name ∈ Decl.primaryNames d := by
+  unfold Decl.primaryNames
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+    · obtain ⟨_, _, _, _, rfl⟩ := h
+      simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr; subst hr; simp [Decl.sigs]
+  | «inductive» np types =>
+    obtain ⟨t, ht, hn⟩ := Model.BlockRows.nonRec_primary h r hr hk
+    simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap]
+    refine ⟨t, ht, ?_⟩
+    rcases hn with hn | ⟨c, hc, hn⟩
+    · simp [hn]
+    · simp only [List.map_cons, List.mem_cons, List.map_map]
+      exact Or.inr (List.mem_map.mpr ⟨c, hc, hn.symm⟩)
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := h
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hr
+    simp only [Decl.sigs, List.map_map]
+    exact List.mem_map.mpr ⟨m, hm, rfl⟩
 
 /-- Identical redeclarations pass `stepAccepted`'s all-present test: every primary name of `d`
 was already declared as a primary name of an earlier entry in `es` (never a recursor row, because
@@ -46,7 +102,70 @@ theorem allPresent_of_identical {es : List Entry} (h : Inv ⟨es, List.nil, fals
     {d : Decl} (hid : Identical es d) :
     (Decl.primaryNames d).all
       (· ∈ es.flatMap (fun e => Decl.primaryNames e.decl)) = true := by
-  sorry
+  have found : ∀ n r, Model.findRow es n = some r →
+      (∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T) →
+      n ∈ es.flatMap (fun e => Decl.primaryNames e.decl) := by
+    intro n r hf hk
+    have hmem := List.mem_of_find?_eq_some hf
+    have hname : r.name = n := by simpa using List.find?_some hf
+    obtain ⟨E, hE, hrE⟩ := List.mem_flatMap.mp hmem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hE
+    have hp := rowsOf_nonRec_primary (h.rows j _ (List.getElem?_eq_getElem hj)) hrE hk
+    rw [hname] at hp
+    exact List.mem_flatMap.mpr ⟨_, hE, hp⟩
+  rw [List.all_eq_true]
+  intro n hn
+  apply decide_eq_true
+  unfold Decl.primaryNames at hn
+  cases d with
+  | mutualDefs defs sf =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_map, List.mem_map] at hn
+    obtain ⟨m, hm, rfl⟩ := hn
+    obtain ⟨r, hf, hsi⟩ := hall m hm
+    obtain ⟨-, hk, -⟩ := hsi
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «inductive» np types =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+      List.map_map] at hn
+    obtain ⟨t, ht, hn⟩ := hn
+    obtain ⟨r, hf, -, -, -, ⟨rec, refl, nst, res, idx, hk⟩, hctors⟩ := hall t ht
+    rcases hn with rfl | hn
+    · exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+      obtain ⟨rc, hfc, -, -, -, hkc⟩ := hctors c hc
+      exact found _ rc hfc fun _ _ _ _ _ _ _ h => by rw [hkc] at h; cases h
+  | «axiom» sig u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | definition sig v hs sf =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «theorem» sig v =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «opaque» sig v u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | quotient sig qk =>
+    obtain ⟨n', r, hn', hf, -, ⟨fam, eqName, hk⟩, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
 
 /-! ### Monotone `PredChain` over `checkedPrefix` -/
 
@@ -657,6 +776,15 @@ theorem acceptedSync_rollback {k : K} {m : Nat} {ms : List Nat}
 
 /-! ### Abstract per-event model simulation interface and `trace_sim_core` -/
 
+/-- Forget the ghost family and equality names of a quotient kind, which the physical row does not
+store. -/
+def eraseQuotMetaKind : Model.Kind → Model.Kind
+  | .quotient qk _ _ => .quotient qk .anonymous .anonymous
+  | k => k
+
+def eraseQuotMetaRow (r : Row) : Row :=
+  { r with kind := eraseQuotMetaKind r.kind }
+
 /-- Per-event agreement between a transcript event `ev` at index `i` (targeting `iid`) and a
 model step `k → k'` with checkpoint token stack `tids → tids'`. -/
 def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
@@ -717,7 +845,7 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
         (ms (i + 1) iid).name rawName = some nm ∧
         (ms (i + 1) iid).readRow rawRow = some row ∧
         row.name = nm ∧
-        ∀ r ∈ allRows k.entries, r.name = nm → row = r
+        ∀ r ∈ allRows k.entries, r.name = nm → row = eraseQuotMetaRow r
   | _, _ =>
       k' = k ∧ tids' = tids
 
@@ -790,6 +918,345 @@ theorem standardQuots_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
     | (obtain ⟨d, -, hq, hst, -⟩ := hsim
        exact standardQuots_of_step hsq hst (by intro d' hc _; cases hc; exact hq))
 
+/-! ### Per-outcome packages for `traceInv_step` -/
+
+/-- `PredChain`, `AcceptedSync`, and full prefix preservation of the old chain across one step. -/
+def StepOut (k k' : K) (tids' : List TokenId) (st st' : AcceptedState) (chain : List Pred) : Prop :=
+  ∃ chain', PredChain k'.entries chain' ∧ AcceptedSync k' tids' st' ∧
+    settledCount st.decls ≤ settledCount st'.decls ∧
+    k.entries.take (settledCount st.decls) = k'.entries.take (settledCount st.decls) ∧
+    chain'.take chain.length = chain
+
+/-- Below the checked prefix, flushing leaves the entries unchanged. -/
+theorem flushed_take_of_le {k : K} {m : Nat} (hm : m ≤ (checkedPrefix k.entries).length) :
+    k.flushed.entries.take m = k.entries.take m := by
+  have hall : ∀ e ∈ k.entries.take m, e.checked = true := by
+    intro e he
+    rw [← checkedPrefix_take hm] at he
+    exact pred_of_mem_takeWhile he
+  simp only [K.flushed]
+  rw [← List.map_take]
+  conv_rhs => rw [← List.map_id (k.entries.take m)]
+  exact List.map_congr_left fun e he => by
+    have hc : e.checked = true := hall e he
+    obtain ⟨d, rs, c, sp⟩ := e
+    simp only at hc
+    subst hc
+    rfl
+
+theorem settledCount_le_length (l : List (Decl × Bool)) : settledCount l ≤ l.length :=
+  (List.takeWhile_sublist _).length_le
+
+theorem stepOut_same {k k' : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
+    (he : k'.entries = k.entries) (hm : k'.marks = k.marks) : StepOut k k' tids st st chain :=
+  ⟨chain, he ▸ hc, acceptedSync_noop hs he hm, le_rfl, by rw [he], List.take_length⟩
+
+theorem stepOut_flushedOnly {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
+    StepOut k k.flushed tids st st chain := by
+  obtain ⟨c', hc', htk⟩ := predChain_flush hinv hf hc
+  exact ⟨c', hc', acceptedSync_flushed_only hs, le_rfl,
+    (flushed_take_of_le hs.settledLeChecked).symm, htk⟩
+
+theorem stepOut_settle {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
+    StepOut k k.flushed tids st { st with decls := st.decls.map fun p => (p.1, true) } chain := by
+  obtain ⟨c', hc', htk⟩ := predChain_flush hinv hf hc
+  have hsync := acceptedSync_settle hs
+  refine ⟨c', hc', hsync, ?_, (flushed_take_of_le hs.settledLeChecked).symm, htk⟩
+  have h1 := settledCount_le_length st.decls
+  have h2 : settledCount (st.decls.map fun p => (p.1, true)) = st.decls.length := by
+    unfold settledCount
+    rw [takeWhile_eq_self_of_all fun x hx => by obtain ⟨y, -, rfl⟩ := List.mem_map.mp hx; rfl]
+    simp
+  change settledCount st.decls ≤ settledCount (st.decls.map fun p => (p.1, true))
+  omega
+
+theorem stepOut_checkpoint {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
+    (tid : TokenId) :
+    StepOut k { k.flushed with marks := k.entries.length :: k.marks } (tid :: tids) st
+      ⟨st.decls.map (fun p => (p.1, true)), (tid, st.decls.map (fun p => (p.1, true))) :: st.saved⟩
+      chain := by
+  obtain ⟨c', hc', hsync, hle, htake, htk⟩ := stepOut_settle hinv hf hc hs
+  exact ⟨c', hc', acceptedSync_checkpoint hs tid, hle, htake, htk⟩
+
+theorem stepOut_commit {k : K} {m : Nat} {ms : List Nat} {tid : TokenId} {rest : List TokenId}
+    {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain)
+    (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
+    StepOut k { k.flushed with marks := ms } rest st
+      { decls := st.decls.map fun p => (p.1, true), saved := st.saved.tail } chain := by
+  obtain ⟨c', hc', hsync, hle, htake, htk⟩ := stepOut_settle hinv hf hc hs
+  exact ⟨c', hc', acceptedSync_commit hs hmarks, hle, htake, htk⟩
+
+theorem stepOut_declare {k : K} {e : Entry} {tids : List TokenId} {st : AcceptedState}
+    {chain : List Pred} (hinv' : Inv { k with entries := k.entries ++ [e] })
+    (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
+    StepOut k { k with entries := k.entries ++ [e] } tids st
+      { st with decls := st.decls ++ [(e.decl, false)] } chain := by
+  obtain ⟨c', hc', htk⟩ := predChain_append_entry (inv_entries hinv') hc
+  have hcount : settledCount (st.decls ++ [(e.decl, false)]) = settledCount st.decls := by
+    have : ∀ l : List (Decl × Bool),
+        settledCount (l ++ [(e.decl, false)]) = settledCount l := by
+      intro l
+      induction l with
+      | nil => simp [settledCount]
+      | cons a t ih => cases ha : a.2 <;> simp_all [settledCount]
+    exact this _
+  have hm : settledCount st.decls ≤ k.entries.length :=
+    hs.settledLeChecked.trans (checkedPrefix_length_le _)
+  refine ⟨c', hc', acceptedSync_declare_fresh hs e, by change _ ≤ settledCount (_ ++ _); omega,
+    ?_, htk⟩
+  exact (List.take_append_of_le_length hm).symm
+
+theorem primaryNames_flatMap_decls {k : K} {tids : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k tids st) :
+    (st.decls.flatMap fun (d', _) => Decl.primaryNames d') =
+      k.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
+  have h1 : (st.decls.flatMap fun (d', _) => Decl.primaryNames d') =
+      (st.decls.map Prod.fst).flatMap Decl.primaryNames := by
+    simp [List.flatMap_map]
+  rw [h1, hs.declsEq]
+  simp [List.flatMap_map]
+
+theorem AcceptedSync.saved_head {k : K} {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+    (hs : AcceptedSync k (tid :: rest) st) : ∃ sv tail, st.saved = (tid, sv) :: tail := by
+  obtain ⟨decls, saved⟩ := st
+  cases saved with
+  | nil => have := hs.savedLen; simp at this
+  | cons sv0 tail =>
+    obtain ⟨h1, -⟩ := hs.savedAt 0 (by simp)
+    obtain ⟨tid', sv⟩ := sv0
+    change tid' = tid at h1
+    subst h1
+    exact ⟨sv, tail, rfl⟩
+
+/-- `Inv` is preserved by every `ModelEventSim` step. -/
+theorem modelEventSim_inv {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} (hinv : Inv k)
+    (hsim : ModelEventSim ms iid i ev k k' tids tids') : Inv k' := by
+  unfold ModelEventSim at hsim
+  split at hsim
+  · obtain ⟨rfl, -⟩ := hsim; exact hinv
+  split at hsim
+  all_goals first
+    | (obtain ⟨rfl, -⟩ := hsim; exact hinv)
+    | (obtain ⟨hst, -⟩ := hsim; exact Model.inv_step hinv hst)
+    | (obtain ⟨⟨_, hst⟩, -⟩ := hsim; exact Model.inv_step hinv hst)
+    | (obtain ⟨_, _, _, -, -, -, hst, -⟩ := hsim; exact Model.inv_step hinv hst)
+    | (obtain ⟨_, -, hst, -⟩ := hsim; exact Model.inv_step hinv hst)
+    | (obtain ⟨_, -, -, hst, -⟩ := hsim; exact Model.inv_step hinv hst)
+
+/-- Refused queries, checkpoints, and commits leave the entries and marks, or flush. -/
+theorem stepOut_refused {k k' : K} {c : Model.Call} {tids : List TokenId} {st : AcceptedState}
+    {chain : List Pred} (hinv : Inv k) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
+    (hst : Step k c .err k') (hc' : ∀ d, c ≠ .declare d) (hfl : c ≠ .flush) (hrb : c ≠ .rollback) :
+    StepOut k k' tids st st chain := by
+  cases hst with
+  | declareRefused => exact absurd rfl (hc' _)
+  | flushRefused => exact absurd rfl hfl
+  | rollbackRefused => exact absurd rfl hrb
+  | other => exact stepOut_same hc hs rfl rfl
+  | refusedBefore _ _ => exact stepOut_same hc hs rfl rfl
+  | refusedInFlush _ _ => exact stepOut_same hc hs rfl rfl
+  | refusedAfter _ _ _ hf => exact stepOut_flushedOnly hinv hf hc hs
+
+/-- `traceInv_step` with the whole old chain kept as a prefix of the new one. -/
+theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} {st : AcceptedState} {chain : List Pred}
+    (hinv : Inv k) (hc : PredChain k.entries chain) (hsync : AcceptedSync k tids st)
+    (hsim : ModelEventSim ms iid i ev k k' tids tids') :
+    StepOut k k' tids' st (stepAccepted ms iid i ev st) chain ∨
+      ((∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) ∧
+        ∃ chain', PredChain k'.entries chain' ∧
+          AcceptedSync k' tids' (stepAccepted ms iid i ev st)) := by
+  obtain ⟨c, r⟩ := ev
+  by_cases hT : Call.targetInput c = some iid
+  swap
+  · left
+    simp only [ModelEventSim, ne_eq, hT, not_false_eq_true, ↓reduceIte] at hsim
+    obtain ⟨rfl, rfl⟩ := hsim
+    simp only [stepAccepted, ne_eq, hT, not_false_eq_true, ↓reduceIte]
+    exact stepOut_same hc hsync rfl rfl
+  have hsame : k' = k → tids' = tids → stepAccepted ms iid i ⟨c, r⟩ st = st →
+      StepOut k k' tids' st (stepAccepted ms iid i ⟨c, r⟩ st) chain := by
+    rintro rfl rfl hst
+    rw [hst]; exact stepOut_same hc hsync rfl rfl
+  cases c with
+  | newInput t => simp [Call.targetInput] at hT
+  | strName iid' p str | numName iid' p n | level iid' u | node iid' e | viewOp iid' op
+  | releaseMem iid' | takeRelease iid' =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+    obtain ⟨rfl, rfl⟩ := hsim
+    exact Or.inl (hsame rfl rfl (by simp [stepAccepted, Call.targetInput]))
+  | inspect iid' op =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    have hst : stepAccepted ms iid i ⟨.inspect iid op, r⟩ st = st := by
+      simp [stepAccepted, Call.targetInput]
+    have hkk : k' = k ∧ tids' = tids := by
+      unfold ModelEventSim at hsim
+      simp only [Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      split at hsim
+      all_goals first
+        | exact ⟨hsim.1, hsim.2.1⟩
+        | exact hsim
+        | simp_all
+    obtain ⟨rfl, rfl⟩ := hkk
+    exact Or.inl (hsame rfl rfl hst)
+  | declare iid' raw =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases r with
+    | Ok u =>
+      left
+      cases u
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨d, hrd, -, hst, rfl⟩ := hsim
+      have hinv' := Model.inv_step hinv hst
+      have hex : (st.decls.flatMap fun p => Decl.primaryNames p.1) =
+          k.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
+        have := congrArg (List.flatMap Decl.primaryNames) hsync.declsEq
+        simpa [List.flatMap_map] using this
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hrd]
+      cases hst with
+      | declareIdentical _ hid =>
+        have hall := allPresent_of_identical (inv_entries hinv) hid
+        rw [← hex] at hall
+        split
+        · exact stepOut_same hc hsync rfl rfl
+        · rename_i hne; exact absurd hall hne
+      | declareNow _ _ _ hrows _ _ =>
+        have hall := not_allPresent_of_rowsOf (inv_entries hinv) hrows
+        rw [← hex] at hall
+        split
+        · rename_i hpos; exact absurd (hall.symm.trans hpos) (by decide)
+        · exact stepOut_declare hinv' hc hsync
+      | declareDeferred _ _ _ hrows =>
+        have hall := not_allPresent_of_rowsOf (inv_entries hinv) hrows
+        rw [← hex] at hall
+        split
+        · rename_i hpos; exact absurd (hall.symm.trans hpos) (by decide)
+        · exact stepOut_declare hinv' hc hsync
+    | Err e =>
+      left
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨⟨d, hst⟩, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | declareRefused => exact stepOut_same hc hsync rfl rfl
+      | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
+        rcases h with ⟨_, h⟩ | h | h <;> cases h
+  | flush iid' =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    left
+    cases r with
+    | Ok u =>
+      cases u
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | flush _ hf => exact stepOut_settle hinv hf hc hsync
+    | Err e =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | flushRefused => exact stepOut_same hc hsync rfl rfl
+      | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
+        rcases h with ⟨_, h⟩ | h | h <;> cases h
+  | whnfUnder iid' ps e n | inferUnder iid' ps e n | defEqUnder iid' ps e₁ e₂ n =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    left
+    cases r with
+    | Ok res =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨_, _, _, -, -, -, hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | query _ hf _ => exact stepOut_settle hinv hf hc hsync
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨⟨q, hst⟩, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
+        (by intro h; cases h)
+  | checkpoint iid' =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    left
+    cases r with
+    | Ok tid =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | checkpoint _ hf => exact stepOut_checkpoint hinv hf hc hsync tid
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
+        (by intro h; cases h)
+  | commitCp iid' tid =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    left
+    cases r with
+    | Ok u =>
+      cases u
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨rest, rfl, hst, rfl⟩ := hsim
+      obtain ⟨sv, tail, hsv⟩ := hsync.saved_head
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
+      cases hst with
+      | commit _ hf hm =>
+        have := stepOut_commit hinv hf hc hsync hm
+        rw [hsv] at this
+        exact this
+    | Err err =>
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
+        (by intro h; cases h)
+  | rollbackCp iid' tid =>
+    simp only [Call.targetInput, Option.some.injEq] at hT
+    subst iid'
+    cases r with
+    | Ok u =>
+      cases u
+      right
+      refine ⟨⟨tid, rfl⟩, ?_⟩
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨rest, rfl, hst, rfl⟩ := hsim
+      cases hst with
+      | @rollback m ms' hm =>
+        obtain ⟨sv, tail, hsv, hsync'⟩ := acceptedSync_rollback hinv hsync hm
+        have hlen : 0 < k.marks.length := by rw [hm]; simp
+        have hcut : k.marks[0]'hlen ≤ (checkedPrefix k.entries).length :=
+          (hsync.savedAt 0 (by simp)).2.2.2
+        have hm0 : k.marks[0]'hlen = m := by simp [hm]
+        rw [hm0] at hcut
+        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
+        exact ⟨_, predChain_rollback hc hcut, hsync'⟩
+    | Err err =>
+      left
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
+      obtain ⟨hst, rfl⟩ := hsim
+      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases hst with
+      | rollbackRefused => exact stepOut_same hc hsync rfl rfl
+      | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
+        rcases h with ⟨_, h⟩ | h | h <;> cases h
+
 /-- Single-step preservation of `Inv`, `StandardQuots`, `PredChain`, and `AcceptedSync` across one
 event `ev` simulated by `ModelEventSim`, plus prefix preservation whenever `ev` is not an `Ok`
 rollback on `iid`.
@@ -813,7 +1280,16 @@ theorem traceInv_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Na
         m ≤ m' ∧
         k.entries.take m = k'.entries.take m ∧
         chain[m]? = chain'[m]?) := by
-  sorry
+  intro st'
+  have hm : settledCount st.decls < chain.length := by
+    rw [hc.lenEq]; exact Nat.lt_succ_of_le hsync.settledLeChecked
+  rcases traceInv_step_strong hinv hc hsync hsim with
+    ⟨chain', hc', hs', hle, htake, htk⟩ | ⟨hrb, chain', hc', hs'⟩
+  · refine ⟨chain', modelEventSim_inv hinv hsim, standardQuots_step hsq hsim, hc', hs',
+      fun _ => ⟨hle, htake, ?_⟩⟩
+    rw [← htk, List.getElem?_take]; simp [hm]
+  · exact ⟨chain', modelEventSim_inv hinv hsim, standardQuots_step hsq hsim, hc', hs',
+      fun hn => absurd hrb hn⟩
 
 /-- Core trace simulation (`stateful-layer-end.md` §2.2): given a per-event model trace satisfying
 `ModelEventSim` from `K.init`, produces `chain` satisfying `TraceInv` at every prefix `i ≤ tr.length`,
