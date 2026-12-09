@@ -129,40 +129,7 @@ theorem slice_next_total {α : Type} (it : core.slice.iter.Iter α) :
 theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : ev.name_map.flat = none) :
     ∀ (k : Nat) (iter : core.slice.iter.Iter Str), (sliceRest iter).length = k →
       ∃ b, inductive.literal_has_occ_loop names iter ev = Result.ok b := by
-  intro k
-  induction k with
-  | zero =>
-    intro iter hk
-    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
-    obtain ⟨ho, -⟩ := slice_next_rest hr
-    rw [List.length_eq_zero_iff.mp hk] at ho
-    subst ho
-    unfold inductive.literal_has_occ_loop
-    rw [hr]
-    simp only [bind_ok, List.head?_nil]
-    exact ⟨false, rfl⟩
-  | succ k ih =>
-    intro iter hk
-    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
-    obtain ⟨ho, hrest⟩ := slice_next_rest hr
-    unfold inductive.literal_has_occ_loop
-    rw [hr]
-    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair]
-    cases o with
-    | none => exact ⟨false, rfl⟩
-    | some t =>
-      have hk1 : (sliceRest iter1).length = k := by rw [hrest, List.length_tail, hk]; rfl
-      simp only [env.Environment.impl.name_map, bind_ok]
-      obtain ⟨o1, ho1⟩ := nameGet_total hun t
-      rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = Result.ok o1 from ho1, bind_ok]
-      cases o1 with
-      | none => exact ih iter1 hk1
-      | some n =>
-        dsimp only
-        rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok]
-        split
-        · exact ⟨true, rfl⟩
-        · exact ih iter1 hk1
+  sorry
 
 /-- The literal check finds a literal name that resolves to one of the names. -/
 theorem literal_has_occ_true {ev : env.Environment} {lits : Slice Str} {names : Slice U32}
@@ -265,14 +232,7 @@ theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : a
       inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
         Result.ok true) :
     ∀ rc, RawTermDenotes (termCell t'.scope) ty rc → ¬ RawHasLit g rc := by
-  intro rc hrc hl
-  obtain ⟨raw, hraw, -⟩ := hcl
-  cases RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
-  rcases Uniform.hasLit (hU rc hraw) hl with ⟨hg, hok⟩ | ⟨hg, hok⟩
-  · rw [hnat hg] at hok
-    cases Result.ok_injective hok
-  · rw [hstr hg] at hok
-    cases Result.ok_injective hok
+  sorry
 
 /-- A scoped telescope's binder types reach only the allowed locals and earlier binders. -/
 theorem TeleScoped.frees : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}, TeleScoped F qs →

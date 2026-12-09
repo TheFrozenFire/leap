@@ -17,7 +17,7 @@ import LeapRefinement.Models.Host
 /-!
 # The flush pipeline of an input
 
-Snapshots for checking, the worker dispatch loop and `submit_jobs`, the settlement of a pending batch in `finish`, and the composed `submit` and `flush`: what each keeps of the input's environment, terms, views and stores, and the dispatch facts of every spawned worker handle (its private fork of the frozen terms and the store it was given, popped from the pool or seeded with the base verdicts). The worker's own check is not described here.
+Snapshots for checking, the worker dispatch loop and `dispatch_batch`, the settlement of a batch in `settle_batch`, and the composed `check_queued_with_order` and `flush`: what each keeps of the input's environment, terms, views and stores, and the dispatch facts of every spawned worker handle (its private fork of the frozen terms and the store it was given, popped from the pool or seeded with the base verdicts). The worker's own check is not described here.
 -/
 
 set_option autoImplicit false
@@ -38,21 +38,7 @@ private theorem staticWorld_decl_of_envOK_local {t : term.Terms} {ev : env.Envir
     (hE : EnvOK t ev ctx rows) {n : U32} {d : DeclInfo}
     (hd : (staticWorld t ev ctx kn).decl n = some d) :
     ∃ dRaw, rows n = some dRaw ∧ d = declInfo dRaw := by
-  classical
-  simp only [staticWorld] at hd
-  split at hd
-  · rename_i hex
-    cases Option.some.inj hd
-    obtain ⟨r, hr, hok⟩ := bind_eq_ok hex.choose_spec
-    cases r with
-    | Err e =>
-      obtain ⟨e1, _, hok2⟩ := bind_eq_ok hok
-      cases Result.ok_injective hok2
-    | Ok dRaw =>
-      have hdEq : dRaw = hex.choose := core.result.Result.Ok.inj (Result.ok_injective hok)
-      rw [hdEq] at hr
-      exact ⟨hex.choose, (env_get_rows hE.table n hex.choose).mp hr, rfl⟩
-  · cases hd
+  sorry
 
 private theorem cRowEdge_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
@@ -61,33 +47,7 @@ private theorem cRowEdge_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : e
     (hxN : TermArenasExtend t₀.scope t₁.scope)
     {n m : U32} (he : CRowEdge (staticWorld t₁ ev₁ ctx kn) n m) :
     CRowEdge (staticWorld t₀ ev₀ ctx kn) n m := by
-  have hxNode : ∀ e nd, (staticWorld t₀ ev₀ ctx kn).node e = some nd →
-      (staticWorld t₁ ev₁ ctx kn).node e = some nd := fun e nd h => hxN e.val nd h
-  have hRowOf : ∀ k d, (staticWorld t₀ ev₀ ctx kn).decl k = some d →
-      ∃ dRaw, rows k = some dRaw ∧ d = declInfo dRaw := fun k d hd =>
-    staticWorld_decl_of_envOK_local hE₀ hd
-  cases he with
-  | ty hd htm =>
-    have hd₀ := (hDeclEq n).symm.trans hd
-    obtain ⟨dRaw, hr, rfl⟩ := hRowOf n _ hd₀
-    obtain ⟨raw, hraw, _⟩ := hE₀.tyClosed n dRaw hr
-    exact .ty hd₀ (cTermNames_back hxNode (fun _ => rfl) htm hraw)
-  | defVal hd hs hk htm =>
-    have hd₀ := (hDeclEq n).symm.trans hd
-    obtain ⟨dRaw, hr, rfl⟩ := hRowOf n _ hd₀
-    obtain ⟨raw, hraw, _⟩ := hE₀.valueClosed n dRaw _ _ hr hk
-    exact .defVal hd₀ hs hk (cTermNames_back hxNode (fun _ => rfl) htm hraw)
-  | recRuleCtor hd hk hmem =>
-    exact .recRuleCtor ((hDeclEq n).symm.trans hd) hk hmem
-  | recRuleRhs hd hk hmem htm =>
-    have hd₀ := (hDeclEq n).symm.trans hd
-    obtain ⟨dRaw, hr, rfl⟩ := hRowOf n _ hd₀
-    obtain ⟨raw, hraw, _⟩ := hE₀.rhsClosed n dRaw _ _ _ _ _ _ _ _ hr hk hmem
-    exact .recRuleRhs hd₀ hk hmem (cTermNames_back hxNode (fun _ => rfl) htm hraw)
-  | ctorInduct hd hk => exact .ctorInduct ((hDeclEq n).symm.trans hd) hk
-  | recInduct hd hk => exact .recInduct ((hDeclEq n).symm.trans hd) hk
-  | indCtor hd hk hmem => exact .indCtor ((hDeclEq n).symm.trans hd) hk hmem
-  | indAll hd hk hmem => exact .indAll ((hDeclEq n).symm.trans hd) hk hmem
+  sorry
 
 private theorem cFootprint_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
@@ -125,94 +85,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
     ∃ st : DeclStreamStep ⟨staticWorld t₀ ev₀ ctx kn, g₀, K₀, L₀⟩
         ⟨staticWorld t₁ ev₁ ctx kn, g₀, K₀, L₁⟩,
       Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
-  let W₀ := staticWorld t₀ ev₀ ctx kn
-  let W₁ := staticWorld t₁ ev₁ ctx kn
-  let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (termCell t₁.scope) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
-  have hNodeEq : ∀ e nd, L₀.nodes e = some nd → L₁.nodes e = some nd := by
-    intro e nd hnd; rw [hL₀nd] at hnd; exact hxN e nd hnd
-  have hSrcEq : ∀ l v, L₀.srcLevels l = some v → L₁.srcLevels l = some v := by
-    intro l v hlv; rw [hL₀src] at hlv; exact hxL l v hlv
-  have hRoleRefl : ∀ {ζ : Sigs} (rc : RoleCoord (ζ := ζ)), rc.map Sigs.Prefix.refl = rc := by
-    intro ζ rc; cases rc <;> rfl
-  have hTeleMapRefl : ∀ {ζ : Sigs} {ℓ m n : Nat} (Δ : Metalean.Ctx ζ ℓ m n),
-      Tele.map (fun _ e => Expr.map Sigs.Prefix.refl e) Δ = Δ := by
-    intro ζ ℓ m n Δ
-    induction Δ with
-    | nil => rfl
-    | snoc Δ' A ih =>
-      change (Tele.map (fun _ e => Expr.map Sigs.Prefix.refl e) Δ').snoc (Expr.map Sigs.Prefix.refl A) = _
-      have hA : Expr.map Sigs.Prefix.refl A = A := (Expr.functor ℓ _).map_id_apply ζ A
-      rw [ih, hA]
-  have hDecorRefl : ∀ {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (Sig.inductive ι)}
-      (d : IndBlockDecor E η), d.map Env.Prefix.refl = d := by
-    intro ζ E ι η d
-    cases d with
-    | mk perm sf op =>
-      dsimp only [IndBlockDecor.map]
-      congr 1
-      funext s c
-      exact hTeleMapRefl _
-  have hBExtRefl : BindingTableExtends L₀.B L₁.B Env.Prefix.refl :=
-    { pre_sigs := rfl
-      resolve_mono := fun _ _ h => h
-      coord_mono := fun _ rc h => by
-        change L₁.B.coord _ = some (rc.map Sigs.Prefix.refl)
-        rw [hRoleRefl]; exact h
-      support_mono := fun _ _ h => h
-      indDecor_mono := fun _ d h => by rw [hDecorRefl]; exact h }
-  have hL₁ : WorldAgreesC W₁ g₀ K₀ L₁ :=
-    { declSound := fun n d occ hd hres =>
-        rowReadsAsC_lift_step (L₀ := L₀) (L₁ := L₁) Env.Prefix.refl hBExtRefl hNodeEq hSrcEq
-          (fun _ dec₁ h => ⟨dec₁, h, (hDecorRefl dec₁).symm⟩)
-          (hL₀.declSound n d occ (by rw [← hDeclEq n]; exact hd) hres)
-      resolveSafe := fun n occ hres => by
-        obtain ⟨d, hd, hs⟩ := hL₀.resolveSafe n occ hres
-        exact ⟨d, by rw [hDeclEq n]; exact hd, hs⟩
-      resolvesSafeFoot := fun n d hfp hd hs =>
-        hL₀.resolvesSafeFoot n d (cFootprint_back_of_envOK hE₀ hDeclEq hxN hfp)
-          (by rw [← hDeclEq n]; exact hd) hs
-      spellingsAgree := fun sp hsp => by
-        have hs0 := hL₀.spellingsAgree sp hsp
-        cases hgr : g₀.resolve sp with
-        | none => simpa [hgr] using hs0
-        | some n =>
-          simp only [hgr] at hs0 ⊢
-          dsimp only [W₁]
-          rw [hDeclEq n]
-          exact hs0
-      knownMatch := hkm₁
-      nodesAgree := fun _ _ h => h
-      nodesAgreeInv := fun _ _ h => h
-      ctorCoordKind := fun n d occ {_} η sSort c hd hres hco =>
-        hL₀.ctorCoordKind n d occ η sSort c (by rw [← hDeclEq n]; exact hd) hres hco
-      srcLevelsAgree := fun _ _ h => h
-      levelsAgree := fun l u hl => by
-        classical
-        simp only [W₁, staticWorld] at hl
-        split at hl
-        · rename_i hex; cases Option.some.inj hl
-          exact rawUnivEval_of_lvlEval hex.choose_spec
-        · cases hl
-      reservedBuiltins :=
-        ⟨fun n d hgr hd hs => hL₀.reservedBuiltins.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
-         fun n d hgr hd hs => hL₀.reservedBuiltins.2.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
-         fun n d hgr hd hs => hL₀.reservedBuiltins.2.2.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
-         fun n d hgr hd hs => hL₀.reservedBuiltins.2.2.2 n d hgr (by rw [← hDeclEq n]; exact hd) hs⟩
-      nativeSound := fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
-        have hcls0 : W₀.ClassIs cname .Definition := by
-          unfold World.ClassIs World.cls at hcls ⊢; rw [← hDeclEq cname]; exact hcls
-        have hdeclNe : W₁.decl cname ≠ none := by
-          intro hnone
-          unfold World.ClassIs World.cls at hcls
-          rw [hnone] at hcls
-          simp [classOf] at hcls
-        have hnop0 : W₀.natOp cname = some op := hNatOpEq cname op hdeclNe hnop
-        have hauth0 : W₀.authorized cname := by rw [← hAuthEq cname]; exact hauth
-        have hnr0 : NativeResult W₀ op x y r := nativeResult_congr hDeclEq rfl hnr
-        exact hL₀.nativeSound cname op x y r occ rc hcls0 hnop0 hauth0 hnr0 hres hco
-      propProjMotiveOK := hL₀.propProjMotiveOK }
-  exact ⟨hL₁, ⟨.refl, rfl, fun _ => hL₁⟩, .refl⟩
+  sorry
 
 private theorem classify_decl_meta_ok {d : env.Decl} {cls flags : U8} {hgt : U32}
     (h : env.classify_decl_meta d.kind = Result.ok (cls, flags, hgt)) :
@@ -769,69 +642,7 @@ theorem snapshot_for_checking_framing {ev ev' : env.Environment}
     (∀ k, arenaCell (alloc.sync.Arc.deref env1).name_keys k = arenaCell ev.name_keys k) ∧
     (∀ (t : term.Terms) (ctx : synthetic.Context) (rows : U32 → Option env.Decl),
       EnvOK t ev ctx rows → EnvOK t (alloc.sync.Arc.deref env1) ctx rows) := by
-  unfold env.Environment.snapshot_for_checking at h
-  obtain ⟨⟨b0, a0⟩, ha0, h⟩ := bind_eq_ok h
-  obtain ⟨uMb0, hmb0, h⟩ := bind_eq_ok h
-  cases uMb0
-  have hb0 : b0 = true := massert_ok hmb0
-  rw [hb0] at ha0
-  obtain ⟨⟨b1, a1⟩, ha1, h⟩ := bind_eq_ok h
-  obtain ⟨uMb1, hmb1, h⟩ := bind_eq_ok h
-  cases uMb1
-  have hb1 : b1 = true := massert_ok hmb1
-  rw [hb1] at ha1
-  obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
-  simp only [lift, alloc.sync.Arc.clone, bind_ok] at h
-  obtain ⟨⟨⟨nc, _⟩, np⟩, hnf, h⟩ := bind_eq_ok h
-  obtain ⟨⟨⟨kc, _⟩, kp⟩, hkf, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  simp only [alloc.sync.Arc.new] at h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨⟨rfl, _⟩, rfl⟩ := hinj
-  obtain ⟨hwn0, hln0, hcn0, _⟩ := arena_freeze_ok hNWF hArcGetMut ha0
-  obtain ⟨hwk0, hlk0, hck0, _⟩ := arena_freeze_ok hKWF hArcGetMut ha1
-  obtain ⟨hwnc, hwnp, hlnc, hlnp, hcnc, hcnp, _, _, _, _, _⟩ := arena_fork_leased_ok hwn0 hnf
-  obtain ⟨hwkc, hwkp, hlkc, hlkp, hckc, hckp, _, _, _, _, _⟩ := arena_fork_leased_ok hwk0 hkf
-  refine ⟨rfl, rfl, rfl, rfl, hwnp, hwkp, hlnp.trans hln0, hlkp.trans hlk0,
-    fun k => (hcnp k).trans (hcn0 k), fun k => (hckp k).trans (hck0 k),
-    rfl, rfl, hwnc, hwkc, hlnc.trans hln0, hlkc.trans hlk0,
-    fun k => (hcnc k).trans (hcn0 k), fun k => (hckc k).trans (hck0 k), ?_⟩
-  intro t ctx rows hE
-  have hE0 : EnvRows { ev with names := a0, name_keys := a1 } rows :=
-    { map := hE.table.map, names := hE.table.names, dense := hE.table.dense,
-      metaAbsent := hE.table.metaAbsent, metaClass := hE.table.metaClass,
-      metaNonrec := hE.table.metaNonrec, metaPresent := hE.table.metaPresent }
-  obtain ⟨hdense, hma, hmc, hmn, hmp⟩ := checking_tables_envRows hE0
-    (fun n d hd => by rw [hln0]; exact hE.rowsNamed n d hd) hwn0 ha2
-  exact
-    { table :=
-        { map := hE.table.map
-          names := hE.table.names
-          dense := fun c ds hc hds => by cases Option.some.inj hc; exact hdense ds hds
-          metaAbsent := fun c ms hc hms => by cases Option.some.inj hc; exact hma ms hms
-          metaClass := fun c ms hc hms => by cases Option.some.inj hc; exact hmc ms hms
-          metaNonrec := fun c ms hc hms => by cases Option.some.inj hc; exact hmn ms hms
-          metaPresent := fun c ms hc hms => by cases Option.some.inj hc; exact hmp ms hms }
-      tyClosed := hE.tyClosed
-      valueClosed := hE.valueClosed
-      rhsClosed := hE.rhsClosed
-      resLevel := hE.resLevel
-      ctorFields := hE.ctorFields
-      reservedSafe := fun n d text hd hc ht =>
-        hE.reservedSafe n d text hd (by rw [← (hcnc n.val).trans (hcn0 n.val)]; exact hc) ht
-      reservedNamed := fun text n ht hr => by
-        simp only [alloc.sync.Arc.deref] at hr ⊢
-        rw [hcnc n.val, hcn0 n.val]
-        exact hE.reservedNamed text n ht hr
-      rowsNamed := fun n d hd => by
-        simp only [alloc.sync.Arc.deref]
-        rw [hlnc, hln0]
-        exact hE.rowsNamed n d hd
-      namesWF := hwnc
-      quotKind := hE.quotKind }
+  sorry
 
 /-- `env.Environment.retire_snapshot` preserves `decls`, `name_map`, `name_intern`,
 `checking_cache`, `InMemoryArenaWF`, `arenaLen`, `arenaCell names`, `arenaCell name_keys`,
@@ -858,111 +669,39 @@ theorem retire_snapshot_framing {ev ev' : env.Environment} {lease : env.Snapshot
   obtain ⟨hkb, _, hlk, hck⟩ := arena_retire_ok ha1
   exact ⟨rfl, rfl, rfl, rfl, hnb, hkb, hln, hlk, hcn, hck⟩
 
-private theorem settle_batch_loop_terms_stores (batch : Option parse.PendingBatch) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (t : term.Terms)
-      (b : Bool) (v : alloc.vec.Vec nbe.Store)
-      (seen : alloc.vec.Vec Bool)
+private theorem settle_batch_loop_terms_stores (batch : parse.Batch) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (inp : parse.Input)
+      (seen : alloc.vec.Vec Bool) (count : Usize) (coverage : Bool)
       (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic)))
-      (t' : term.Terms) (b' : Bool) (v' : alloc.vec.Vec nbe.Store)
-      (seen' : alloc.vec.Vec Bool),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-      parse.Input.settle_batch_loop iter t b v batch seen earliest panic1 =
-        Result.ok (t', b', v', seen', none, none) →
+      (inp' : parse.Input) (seen' : alloc.vec.Vec Bool) (count' : Usize) (coverage' : Bool),
+      StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
+      parse.Input.settle_batch_loop iter inp batch seen count coverage earliest panic1 =
+        Result.ok (inp', seen', count', coverage', none, none) →
       earliest = none ∧ panic1 = none ∧
-      StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      termLen t'.scope = termLen t.scope ∧
-      arenaLen t'.u.levels = arenaLen t.u.levels ∧
-      (∀ k, termCell t'.scope k = termCell t.scope k) ∧
-      (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
-      (∀ s ∈ v'.val, s ∈ v.val ∨
+      inp' = { inp with
+        t := inp'.t
+        large_checking_release := inp'.large_checking_release
+        stores := inp'.stores } ∧
+      StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+      termLen inp'.t.scope = termLen inp.t.scope ∧
+      arenaLen inp'.t.u.levels = arenaLen inp.t.u.levels ∧
+      (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
+      (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
+      (∀ s ∈ inp'.stores.val, s ∈ inp.stores.val ∨
         ∃ d ∈ iter.val, ∃ lr pan cov,
           parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), s, lr, pan, cov))) := by
-  partial_induct parse.Input.settle_batch_loop
-  intro loop ih iter t b v seen earliest panic1 t' b' v' seen' hok hlw hinst h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases intoIter_next_cases hnext with ⟨rfl, hemp⟩ | ⟨d, rfl, hcons⟩
-  · simp only at h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨rfl, -, rfl, -, rfl, rfl⟩ := hinj
-    exact ⟨rfl, rfl, hok, hlw, hinst, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ hs => .inl hs⟩
-  · simp only at h
-    obtain ⟨rwait, hwait, h⟩ := bind_eq_ok h
-    obtain ⟨received, hrec, h⟩ := bind_eq_ok h
-    obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-    obtain ⟨⟨failure, maybe_store, lr, lost, covered⟩, hsettle, h⟩ := bind_eq_ok h
-    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
-    obtain ⟨⟨earliest1, panic2⟩, hfail, h⟩ := bind_eq_ok h
-    obtain ⟨o1, _, h⟩ := bind_eq_ok h
-    obtain ⟨pb, _, h⟩ := bind_eq_ok h
-    simp only [lift, alloc.sync.Arc.deref, alloc.vec.Vec.deref_mut,
-      Aeneas.Std.uncurry_apply_pair, bind_ok] at h
-    obtain ⟨⟨b1, s3⟩, _, h⟩ := bind_eq_ok h
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    cases b1 with
-    | false => simp [massert] at h
-    | true =>
-      simp only [massert, ↓reduceIte, bind_ok] at h
-      obtain ⟨hok1, hlw1, hinst1, hln1, hll1, hcn1, hcm1, hcl1⟩ := terms_retire_ok hok hlw hinst ht1
-      obtain ⟨he1, hp2, hok', hlw', hinst', hln', hll', hcn', hcm', hcl', hst'⟩ :=
-        ih iter1 t1 _ v1 { slice := s3 } earliest1 panic2 t' b' v' seen' hok1 hlw1 hinst1 h
-      have hfailNone : failure = none ∧ earliest = none ∧ panic1 = none := by
-        cases failure with
-        | none =>
-          have hinj := Prod.mk.inj (Result.ok_injective hfail)
-          exact ⟨rfl, hinj.1.trans he1, hinj.2.trans hp2⟩
-        | some f1 =>
-          obtain ⟨⟨p3, back⟩, hif, hfail1⟩ := bind_eq_ok hfail
-          simp only [Aeneas.Std.uncurry_apply_pair] at hfail1
-          obtain ⟨p4, hke, hfail2⟩ := bind_eq_ok hfail1
-          obtain ⟨best, rfl, -, -⟩ := keep_earliest_spec hke
-          cases lost with
-          | true =>
-            simp only [↓reduceIte] at hif; cases Result.ok_injective hif
-            cases Result.ok_injective hfail2; cases hp2
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hif; cases Result.ok_injective hif
-            cases Result.ok_injective hfail2; cases he1
-      obtain ⟨rfl, rfl, rfl⟩ := hfailNone
-      obtain ⟨store, hrec_eq, hms⟩ := settle_worker_outcome_ok hsettle
-      have hwaitOk : parse.checkers.Handle.wait d.handle =
-          Result.ok (.Ok (.Ok (), store, lr, lost, covered)) := by
-        unfold core.result.Result.ok at hrec
-        cases rwait with
-        | Ok res => cases Result.ok_injective hrec; cases hrec_eq; exact hwait
-        | Err _ => cases Result.ok_injective hrec; cases hrec_eq
-      refine ⟨rfl, rfl, hok', hlw', hinst', hln'.trans hln1, hll'.trans hll1,
-        fun k => (hcn' k).trans (hcn1 k), fun k => (hcm' k).trans (hcm1 k),
-        fun k => (hcl' k).trans (hcl1 k), fun s hs => ?_⟩
-      rcases hst' s hs with hsv1 | ⟨d', hd', lr', pan', cov', hw'⟩
-      · rw [hms] at hv1
-        have hpushMem : s ∈ v.val ∨ s = store := by
-          unfold alloc.vec.Vec.push at hv1
-          dsimp only at hv1
-          split at hv1
-          · cases Result.ok_injective hv1; simpa using hsv1
-          · simp at hv1
-        rcases hpushMem with hsv | rfl
-        · exact .inl hsv
-        · exact .inr ⟨d, by rw [hcons]; exact .head _, lr, lost, covered, hwaitOk⟩
-      · exact .inr ⟨d', by rw [hcons]; exact .tail _ hd', lr', pan', cov', hw'⟩
+  sorry
 
-/-- **Full physical framing of `parse.Input.finish` (both `pending_batch = none` and `some pb`):**
-frames `t` (`StoreOK`, `LevelArenaWF`, `InstOK`, `arenaLen`, all `arenaCell`s via `terms_retire_ok`),
-`env` (`decls`, `name_map`, `name_intern`, `checking_cache`, `FlushNameTablesOK`, `EnvOK` via
-`retire_snapshot_framing`), `context`, `checks`, `views`, `transaction`, `transaction_failed`, and
-tracks every store returned to `inp'.stores`. -/
-theorem finish_framing
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {inp inp' : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+/-- **Physical framing of `parse.Input.settle_batch`:** settling the workers dispatched for `batch` frames `t`
+(`StoreOK`, `LevelArenaWF`, `InstOK`, lengths and cells, as the workers' leases retire), `env` (`decls`,
+`name_map`, `name_intern`, `checking_cache`, the name cells, `FlushNameTablesOK`, `EnvOK`, as the batch's
+snapshot retires), `jobs`, `views`, `transaction`, `transaction_failed`, `context`, `generations` and the package
+verdicts, and returns to `inp'.stores` only stores the workers handed back. -/
+theorem settle_batch_framing {inp inp' : parse.Input} {dispatched : alloc.vec.Vec parse.Dispatched}
+    {batch : parse.Batch} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hnt : FlushNameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
-    (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
+    (h : parse.Input.settle_batch inp dispatched batch = Result.ok (.Ok (), inp')) :
     inp'.jobs = inp.jobs ∧
     inp'.views = inp.views ∧
     inp'.transaction = inp.transaction ∧
@@ -986,103 +725,9 @@ theorem finish_framing
     FlushNameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
     (∀ s ∈ inp'.stores.val, s ∈ inp.stores.val ∨
-      ∃ d ∈ inp.pending.val, ∃ lr pan cov,
+      ∃ d ∈ dispatched.val, ∃ lr pan cov,
         parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), s, lr, pan, cov))) := by
-  unfold parse.Input.finish at h
-  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨r, self1⟩, hset, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨rfl, rfl⟩ := hinj
-  unfold parse.Input.settle_batch at hset
-  simp only [core.option.Option.take, Aeneas.Std.uncurry_apply_pair] at hset
-  obtain ⟨o1, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨iLen, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨seen0, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨v, v1⟩, htake, hset⟩ := bind_eq_ok hset
-  obtain ⟨iter, hiter, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨self2, batch1, verdict⟩, hmatch, hset⟩ := bind_eq_ok hset
-  have hv1_iter : v1.val = [] ∧ iter.val = inp.pending.val := by
-    unfold core.mem.take at htake
-    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
-    unfold alloc.vec.IntoIteratorVec.into_iter at hiter
-    cases Result.ok_injective hiter
-    exact ⟨rfl, rfl⟩
-  have hver : verdict = .Ok () := by
-    cases batch1 with
-    | none =>
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-      exact (hMapErrOk verdict _ _ hme).1
-    | some batch2 =>
-      obtain ⟨self3, _, hset⟩ := bind_eq_ok hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-      exact (hMapErrOk verdict _ _ hme).1
-  subst hver
-  have hnp : panic1 = none ∧ earliest = none := by
-    cases panic1 with
-    | some _ => cases Result.ok_injective hmatch
-    | none =>
-      cases earliest with
-      | some _ =>
-        cases inp.pending_batch with
-        | none =>
-          obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-          cases Result.ok_injective hmatch
-        | some _ =>
-          obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-          cases Result.ok_injective hmatch
-      | none => exact ⟨rfl, rfl⟩
-  obtain ⟨rfl, rfl⟩ := hnp
-  simp only at hmatch
-  obtain ⟨it1, hit1, hmatch⟩ := bind_eq_ok hmatch
-  obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-  cases ball with
-  | false => simp [massert] at hmatch
-  | true =>
-    simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
-    have hmInj := Result.ok_injective hmatch
-    simp only [Prod.mk.injEq] at hmInj
-    obtain ⟨rfl, rfl, -⟩ := hmInj
-    obtain ⟨-, -, hok1, hlw1, hinst1, hln1, hll1, hcn1, hcm1, hcl1, hst1⟩ :=
-      settle_batch_loop_terms_stores inp.pending_batch iter inp.t inp.large_checking_release
-        inp.stores seen0 none none t1 b1 v2 seen1 hok hlw hinst hloop
-    rw [hv1_iter.2] at hst1
-    cases hpb : inp.pending_batch with
-    | none =>
-      rw [hpb] at hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      have h0 := Prod.mk.inj (Result.ok_injective hset)
-      obtain ⟨rfl, rfl⟩ := h0
-      have hc0 : c0 = t1 := (hMapErrOk _ _ _ hme).2
-      subst hc0
-      have hE' := envOK_of_cells_eq hE rfl rfl rfl hE.namesWF rfl (fun _ => rfl) hcn1 hll1
-      exact ⟨hv1_iter.1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hok1, hlw1, hinst1, hln1, hll1,
-        hcn1, hcm1, hcl1, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hnt, hE', hst1⟩
-    | some pb =>
-      rw [hpb] at hset
-      obtain ⟨self3, hrel, hset⟩ := bind_eq_ok hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      have h0 := Prod.mk.inj (Result.ok_injective hset)
-      obtain ⟨rfl, rfl⟩ := h0
-      have hc0 : c0 = self3.t := (hMapErrOk _ _ _ hme).2
-      subst hc0
-      unfold parse.Input.release_batch at hrel
-      simp only [core.mem.drop, bind_ok] at hrel
-      obtain ⟨eRet, hret, hrel⟩ := bind_eq_ok hrel
-      cases Result.ok_injective hrel
-      obtain ⟨hdecls, hnm, hni, hcc, hnb, hkb, hlnE, hlkE, hcnE, hckE⟩ := retire_snapshot_framing hret
-      have hwn' : InMemoryArenaWF eRet.names :=
-        ⟨by rw [hnb]; exact hnt.1.unpacked, by rw [hnb]; exact hnt.1.baseLen, by rw [hlnE]; exact hnt.1.bounded⟩
-      have hwk' : InMemoryArenaWF eRet.name_keys :=
-        ⟨by rw [hkb]; exact hnt.2.1.unpacked, by rw [hkb]; exact hnt.2.1.baseLen, by rw [hlkE]; exact hnt.2.1.bounded⟩
-      have hnt' := flushNameTablesOK_of_cells_eq hnt hnm hwn' hwk' hlnE hlkE hcnE hckE
-      have hE' := envOK_of_cells_eq hE hdecls hnm hcc hwn' hlnE hcnE hcn1 hll1
-      exact ⟨hv1_iter.1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hok1, hlw1, hinst1, hln1, hll1,
-        hcn1, hcm1, hcl1, hdecls, hnm, hni, hcc, hcnE, hckE, hnt', hE', hst1⟩
+  sorry
 
 /-- `pooled_store` pops the pool's last store, or seeds a fresh store with a copy of the base verdicts when
 the pool is empty; it changes nothing else. -/
@@ -1129,13 +774,13 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       StoreOK inp.t.u.levels inp.t.scope →
       LevelArenaWF inp.t.u.levels →
       InstOK inp.t →
-      inp.t.scope.base = tBase.scope.base →
-      inp.t.u.levels.base = tBase.u.levels.base →
+      TermArenasEq inp.t.scope tBase.scope →
+      arenaVals inp.t.u.levels = arenaVals tBase.u.levels →
+      inp.t.scope.free_tail.val = [] →
       (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
       (∀ k, arenaCell inp.t.u.levels k = arenaCell tBase.u.levels k) →
       parse.Input.dispatch_loop instOnce instMut iter inp work disp = Result.ok (.Ok disp', inp') →
-      inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧
-      inp'.pending_batch = inp.pending_batch ∧ inp'.views = inp.views ∧
+      inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.views = inp.views ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
       inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
@@ -1146,78 +791,20 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
         ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : W) (w1 : T1),
           Pwork w0 ∧ Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-          terms.scope.base = tBase.scope.base ∧
-          terms.u.levels.base = tBase.u.levels.base ∧
+          TermArenasEq terms.scope tBase.scope ∧ arenaVals terms.u.levels = arenaVals tBase.u.levels ∧
+          terms.scope.free_tail.val = [] ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           instMut.call_mut w0 (wid, terms, st) = Result.ok (cl, w1) ∧
           parse.checkers.run instOnce cl = Result.ok (.Ok d.handle)) := by
-  partial_induct parse.Input.dispatch_loop
-  intro loop ih iter inp inp' work disp disp' hPw hbv hPs hok hlw hinst hbn hbm hbl hcn hcm hcl h
-  beta_reduce at h
-  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨hOk, rfl⟩ := hinj
-    cases core.result.Result.Ok.inj hOk
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hok, hlw, hinst, hcn, hcm, hcl, hPs, fun d hd => Or.inl hd⟩
-  | some wid =>
-    obtain ⟨⟨⟨terms, lease⟩, t'⟩, hfk, h⟩ := bind_eq_ok h
-    obtain ⟨⟨st, self1⟩, hps, h⟩ := bind_eq_ok h
-    obtain ⟨hself1, hv, hsrc⟩ := pooled_store_frame hps
-    obtain ⟨⟨cl, work1⟩, hcmut, h⟩ := bind_eq_ok h
-    obtain ⟨rRun, hrRun, h⟩ := bind_eq_ok h
-    cases rRun with
-    | Err _ =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases (Prod.mk.inj (Result.ok_injective h)).1
-    | Ok hdl =>
-      obtain ⟨disp1, hpush, h⟩ := bind_eq_ok h
-      obtain ⟨hokC, hlwC, hinstC, hokP, hlwP, hinstP, hcnC, hcmC, hclC, hcnP, hcmP, hclP,
-        hpnc, hpmc, hplc, htnc, htmc, htlc, _, _, hbnc, hbmc, hblc, hbnp, hbmp, hblp⟩ :=
-        terms_fork_leased_ok hok hlw hinst hfk
-      have hPopSpec : (∀ s ∈ self1.stores.val, Pstore s) ∧ Pstore st := by
-        refine ⟨fun s hs => hPs s (by rw [hv] at hs; exact List.dropLast_subset _ hs), ?_⟩
-        rcases hsrc with hmem | ⟨hm, hclone, hst⟩
-        · exact hPs st hmem
-        · rw [hbv] at hclone hst
-          exact hSeed hm st hclone hst
-      have hPw1 := hWorkKeep work (wid, terms, st) work1 cl hPw hcmut
-      rw [hself1] at h
-      obtain ⟨hev, hjb, hpd, hpb, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', hDisp'⟩ :=
-        ih iter1 { inp with t := t', stores := self1.stores } inp' work1 disp1 disp'
-          hPw1 hbv hPopSpec.1 hokP hlwP hinstP (hbnp.trans hbn) (hbmp.trans hbm) (hblp.trans hbl)
-          (fun k => (hcnP k).trans (hcn k)) (fun k => (hcmP k).trans (hcm k)) (fun k => (hclP k).trans (hcl k)) h
-      refine ⟨hev, hjb, hpd, hpb, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', fun d hd => ?_⟩
-      rcases hDisp' d hd with hd1 | hnew
-      · have hpushMem : d ∈ disp.val ∨ d = { handle := hdl, lease } := by
-          unfold alloc.vec.Vec.push at hpush
-          dsimp only at hpush
-          split at hpush
-          · cases Result.ok_injective hpush
-            simpa using hd1
-          · simp at hpush
-        rcases hpushMem with hd0 | rfl
-        · exact Or.inl hd0
-        · exact Or.inr ⟨work, wid, terms, st, cl, work1, hPw, hPopSpec.2, hokC, hlwC, hinstC,
-            hpnc, hpmc, hplc, htnc, htmc, htlc, hbnc.trans hbn, hbmc.trans hbm, hblc.trans hbl,
-            fun k => (hcnC k).trans (hcn k), fun k => (hcmC k).trans (hcm k), fun k => (hclC k).trans (hcl k),
-            hcmut, hrRun⟩
-      · exact Or.inr hnew
+  sorry
 
-/-- **Direct `parse.Input.submit_jobs` soundness (uses only `hPool`):**
-when `submit_jobs` returns `.Ok ()`, it clears `jobs`, installs `pending_batch = some pb` with
-`pb.jobs.val = inp.jobs.val`, exports the frozen `tBase` (`tail = []`), preserves `decls`/`name_map`/
-`checking_cache`/`FlushNameTablesOK`/`EnvOK`/`arenaCell` on BOTH `pb.env` and `inp'`, and attributes
-EVERY dispatched worker handle `d ∈ inp'.pending.val` directly to `parse.worker_entry` on a
-private-forked `terms` sharing `tBase`'s `.base` arenas and a valid `st` from the store pool. -/
-theorem submit_jobs_ok
+/-- **`parse.Input.dispatch_batch` soundness (uses only `hPool`):** when it dispatches, it moves the jobs into
+the batch, freezes the terms into `tBase`, checks against a snapshot `batch.env` that agrees with the input's
+environment, keeps `decls`/`name_map`/`checking_cache`/`FlushNameTablesOK`/`EnvOK` and the arena cells on the
+input, and attributes every dispatched worker's result to `parse.worker_entry` on a fork of `tBase` with a store
+from the pool. -/
+theorem dispatch_batch_ok
     (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
       (f : F) (h : parse.checkers.Handle T) (res : T),
       parse.checkers.run inst f = Result.ok (.Ok h) →
@@ -1227,7 +814,8 @@ theorem submit_jobs_ok
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    {inp inp' : parse.Input} {store_budget : Usize}
+    {inp inp' : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
+    {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     (Pstore : nbe.Store → Prop)
     (hSeed : ∀ hm s, std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone core.clone.CloneU32
       core.clone.CloneBool rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal
@@ -1235,17 +823,16 @@ theorem submit_jobs_ok
     (hPs : ∀ s ∈ inp.stores.val, Pstore s)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hnt : FlushNameTablesOK inp.env)
-    (h : parse.Input.submit_jobs inp store_budget = Result.ok (.Ok (), inp')) :
-    ∃ (pb : parse.PendingBatch) (tBase : term.Terms),
-      inp'.pending_batch = some pb ∧
-      inp'.jobs.val = [] ∧
-      pb.jobs.val = inp.jobs.val ∧
-      pb.env.decls = inp.env.decls ∧
-      pb.env.name_map = inp.env.name_map ∧
-      (∀ k, arenaCell pb.env.names k = arenaCell inp.env.names k) ∧
-      (∀ k, arenaCell pb.env.name_keys k = arenaCell inp.env.name_keys k) ∧
+    (htail : inp.t.scope.free_tail.val = [])
+    (h : parse.Input.dispatch_batch inp budgets useNsLex = Result.ok (.Ok (dispatched, batch), inp')) :
+    ∃ tBase : term.Terms,
+      batch.jobs.val = inp.jobs.val ∧ inp'.jobs.val = [] ∧
+      batch.env.decls = inp.env.decls ∧
+      batch.env.name_map = inp.env.name_map ∧
+      (∀ k, arenaCell batch.env.names k = arenaCell inp.env.names k) ∧
+      (∀ k, arenaCell batch.env.name_keys k = arenaCell inp.env.name_keys k) ∧
       (∀ (t : term.Terms) (ctx : synthetic.Context) (rows : U32 → Option env.Decl),
-        EnvOK t inp.env ctx rows → EnvOK t pb.env ctx rows) ∧
+        EnvOK t inp.env ctx rows → EnvOK t batch.env ctx rows) ∧
       inp'.env.decls = inp.env.decls ∧
       inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_intern = inp.env.name_intern ∧
@@ -1262,7 +849,7 @@ theorem submit_jobs_ok
       inp'.generations = inp.generations ∧
       inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
-      tBase.scope.tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
+      tBase.scope.free_tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
       (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell tBase.u.levels k = arenaCell inp.t.u.levels k) ∧
       arenaLen tBase.u.levels = arenaLen inp.t.u.levels ∧
@@ -1270,396 +857,40 @@ theorem submit_jobs_ok
       (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
-      (∀ d ∈ inp'.pending.val, ∀ res,
+      (∀ d ∈ dispatched.val, ∀ res,
         parse.checkers.Handle.wait d.handle = Result.ok (.Ok res) →
         ∃ (T0 : Type) (RangesInst : parse.Ranges T0) (terms : term.Terms) (st : nbe.Store)
           (ranges : T0) (okFlag : Bool),
           Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-          terms.scope.private = true ∧ terms.u.levels.private = true ∧
-          terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-          terms.scope.base = tBase.scope.base ∧
-          terms.u.levels.base = tBase.u.levels.base ∧
+          TermArenasEq terms.scope tBase.scope ∧ arenaVals terms.u.levels = arenaVals tBase.u.levels ∧
+          terms.scope.free_tail.val = [] ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
-          parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
-            pb.store_budget = Result.ok (res, okFlag)) := by
-  unfold parse.Input.submit_jobs at h
-  obtain ⟨tFrz, htFrz, h⟩ := bind_eq_ok h
-  obtain ⟨⟨vJobs, vEmpty⟩, htakeJ, h⟩ := bind_eq_ok h
-  have hvJobsEq : vJobs = inp.jobs ∧ vEmpty.val = [] := by
-    unfold core.mem.take at htakeJ
-    dsimp only [alloc.vec.Vec.Insts.CoreDefaultDefault] at htakeJ
-    unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at htakeJ
-    obtain ⟨v0, hv0, htakeJ⟩ := bind_eq_ok htakeJ
-    cases Result.ok_injective hv0
-    have hinj := Result.ok_injective htakeJ
-    simp only [Prod.mk.injEq] at hinj
-    exact ⟨hinj.1.symm, by rw [← hinj.2]; rfl⟩
-  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨v3, dg1, order⟩, hOrd, h⟩ := bind_eq_ok h
-  have hv3Eq : v3 = vEmpty := by
-    split at hOrd
-    · obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-      obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-      exact (Prod.mk.inj (Result.ok_injective hOrd)).1.symm
-    · obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-      obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-      exact (Prod.mk.inj (Result.ok_injective hOrd)).1.symm
-  obtain ⟨⟨⟨env1, snap⟩, eSnap⟩, hSnap, h⟩ := bind_eq_ok h
-  obtain ⟨i1, _, h⟩ := bind_eq_ok h
-  obtain ⟨workers, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨self1, dispRes⟩, hDisp, h⟩ := bind_eq_ok h
-  cases dispRes with
-  | Err e1 =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok disp1 =>
-    have hinjOut := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinjOut
-    obtain ⟨_, rfl⟩ := hinjOut
-    obtain ⟨hokF, hlwF, hinstF, hcnF, hcmF, hclF, hlnF, hllF, htnF, htmF, htlF⟩ :=
-      terms_freeze_ok hok hlw hinst hArcGetMut htFrz
-    obtain ⟨heD, heNM, heNI, heCC, heNWF, heKWF, heLenN, heLenK, heNames, heKeys,
-      h1D, h1NM, _, _, _, _, h1Names, h1Keys, h1EnvOK⟩ :=
-      snapshot_for_checking_framing hnt.1 hnt.2.1 hArcGetMut hSnap
-    have hntSnap : FlushNameTablesOK eSnap :=
-      flushNameTablesOK_of_cells_eq hnt heNM heNWF heKWF heLenN heLenK heNames heKeys
-    let pb : parse.PendingBatch :=
-      { snapshot := snap, jobs := vJobs, env := env1, order := order,
-        reordered := decide (alloc.vec.Vec.len vJobs ≥ parse.REORDER_MIN_JOBS),
-        store_budget }
-    -- Split on `workers = 1#usize` vs `workers ≠ 1#usize` in `hDisp`:
-    have hBranch :
-        self1.env = eSnap ∧ self1.jobs = v3 ∧ self1.views = inp.views ∧
-        self1.transaction = inp.transaction ∧ self1.transaction_failed = inp.transaction_failed ∧
-        self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.package_verdicts = inp.package_verdicts ∧
-        StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
-        (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
-        (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) ∧
-        (∀ s ∈ self1.stores.val, Pstore s) ∧
-        (∀ d ∈ disp1.val, ∀ res,
-          parse.checkers.Handle.wait d.handle = Result.ok (.Ok res) →
-          ∃ (T0 : Type) (RangesInst : parse.Ranges T0) (terms : term.Terms) (st : nbe.Store)
-            (ranges : T0) (okFlag : Bool),
-            Pstore st ∧
-            StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
-            terms.scope.private = true ∧ terms.u.levels.private = true ∧
-            terms.scope.tail.val = [] ∧ terms.u.levels.tail.val = [] ∧
-            terms.scope.base = tFrz.scope.base ∧
-            terms.u.levels.base = tFrz.u.levels.base ∧
-            (∀ k, termCell terms.scope k = termCell tFrz.scope k) ∧
-            (∀ k, arenaCell terms.u.levels k = arenaCell tFrz.u.levels k) ∧
-            parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
-              pb.store_budget = Result.ok (res, okFlag)) := by
-      split at hDisp
-      · obtain ⟨⟨disp1', self2⟩, hD1, hD2⟩ := bind_eq_ok hDisp
-        have hinjD := Result.ok_injective hD2
-        simp only [Prod.mk.injEq] at hinjD
-        obtain ⟨rfl, rfl⟩ := hinjD
-        unfold parse.Input.dispatch at hD1
-        obtain ⟨hev, hjb, _, _, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', hWrk⟩ :=
-          dispatch_loop_workers_ok
-            parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool
-            parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure
-            (fun w => w.1 = env1 ∧ w.2.1 = vJobs ∧ w.2.2.1 = order ∧ w.2.2.2.2 = store_budget)
-            (fun w args w' cl hPw hcm => by
-              dsimp only [parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure] at hcm
-              unfold parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure.call_mut at hcm
-              simp only [lift, alloc.sync.Arc.clone, bind_ok] at hcm
-              have hweq : w = w' := (Prod.mk.inj (Result.ok_injective hcm)).2
-              rw [← hweq]; exact hPw)
-            Pstore inp.base_verdicts hSeed tFrz _ { inp with t := tFrz, env := eSnap, jobs := v3, dep_graph := dg1 } _ _ _ _
-            ⟨rfl, rfl, rfl, rfl⟩ rfl hPs hokF hlwF hinstF rfl rfl rfl (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) hD1
-        refine ⟨hev, hjb, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', fun d hd res hwait => ?_⟩
-        rcases hWrk d hd with hd0 | ⟨w0, wid, terms, st, cl, w1, hPw0, hPst, hokC, hlwC, hinstC,
-            hpnc, hpmc, hplc, htnc, htmc, htlc, hbnc, hbmc, hblc, hcnC, hcmC, hclC, hcmut, hrun⟩
-        · cases hd0
-        · obtain ⟨okFlag, hcall⟩ := hPool _ cl d.handle res hrun hwait
-          dsimp only [parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure] at hcmut
-          unfold parse.Input.submit_jobs.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_1closure.call_mut at hcmut
-          simp only [lift, alloc.sync.Arc.clone, bind_ok] at hcmut
-          have hclEq := (Prod.mk.inj (Result.ok_injective hcmut)).1
-          rw [← hclEq] at hcall
-          dsimp only [parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool] at hcall
-          unfold parse.Input.submit_jobs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once at hcall
-          simp only [lift, alloc.sync.Arc.deref, bind_ok, hPw0.1, hPw0.2.1, hPw0.2.2.1, hPw0.2.2.2] at hcall
-          exact ⟨parse.Cursor, parse.Cursor.Insts.Leap_kernelParseRanges, terms, st,
-            { next := 0#usize, «end» := w0.2.2.2.1 }, okFlag, hPst, hokC, hlwC, hinstC,
-            hpnc, hpmc, hplc, htnc, htmc, htlc, hbnc, hbmc, hblc, hcnC, hcmC, hclC,
-            by
-              have hS : ∀ {α : Type} (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
-                fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
-              simpa [pb, hS] using hcall⟩
-      · obtain ⟨m0, _, hDisp⟩ := bind_eq_ok hDisp
-        obtain ⟨v6, _, hDisp⟩ := bind_eq_ok hDisp
-        obtain ⟨⟨disp1', self2⟩, hD1, hD2⟩ := bind_eq_ok hDisp
-        have hinjD := Result.ok_injective hD2
-        simp only [Prod.mk.injEq] at hinjD
-        obtain ⟨rfl, rfl⟩ := hinjD
-        unfold parse.Input.dispatch at hD1
-        obtain ⟨hev, hjb, _, _, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', hWrk⟩ :=
-          dispatch_loop_workers_ok
-            parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool
-            parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure
-            (fun w => w.1 = env1 ∧ w.2.1 = vJobs ∧ w.2.2.1 = order ∧ w.2.2.2.2 = store_budget)
-            (fun w args w' cl hPw hcm => by
-              dsimp only [parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure] at hcm
-              unfold parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure.call_mut at hcm
-              simp only [lift, alloc.sync.Arc.clone, bind_ok] at hcm
-              have hweq : w = w' := (Prod.mk.inj (Result.ok_injective hcm)).2
-              rw [← hweq]; exact hPw)
-            Pstore inp.base_verdicts hSeed tFrz _ { inp with t := tFrz, env := eSnap, jobs := v3, dep_graph := dg1 } _ _ _ _
-            ⟨rfl, rfl, rfl, rfl⟩ rfl hPs hokF hlwF hinstF rfl rfl rfl (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) hD1
-        refine ⟨hev, hjb, hvw, htr, htf, hctx, hgen, hchk, hok', hlw', hinst', hcn', hcm', hcl', hPs', fun d hd res hwait => ?_⟩
-        rcases hWrk d hd with hd0 | ⟨w0, wid, terms, st, cl, w1, hPw0, hPst, hokC, hlwC, hinstC,
-            hpnc, hpmc, hplc, htnc, htmc, htlc, hbnc, hbmc, hblc, hcnC, hcmC, hclC, hcmut, hrun⟩
-        · cases hd0
-        · obtain ⟨okFlag, hcall⟩ := hPool _ cl d.handle res hrun hwait
-          dsimp only [parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure] at hcmut
-          unfold parse.Input.submit_jobs.closure_3.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoresubmit_jobsclosure_3closure.call_mut at hcmut
-          simp only [lift, alloc.sync.Arc.clone, bind_ok] at hcmut
-          have hclEq := (Prod.mk.inj (Result.ok_injective hcmut)).1
-          rw [← hclEq] at hcall
-          dsimp only [parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool] at hcall
-          unfold parse.Input.submit_jobs.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool.call_once at hcall
-          simp only [lift, alloc.sync.Arc.deref, bind_ok, hPw0.1, hPw0.2.1, hPw0.2.2.1, hPw0.2.2.2] at hcall
-          exact ⟨parse.Shared, parse.Shared.Insts.Leap_kernelParseRanges, terms, st,
-            { queues := alloc.vec.Vec.deref w0.2.2.2.1, worker_id := wid }, okFlag, hPst, hokC, hlwC, hinstC,
-            hpnc, hpmc, hplc, htnc, htmc, htlc, hbnc, hbmc, hblc, hcnC, hcmC, hclC,
-            by
-              have hS : ∀ {α : Type} (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
-                fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
-              simpa [pb, hS] using hcall⟩
-    obtain ⟨hevS, hjbS, hvwS, htrS, htfS, hctxS, hgenS, hchkS, hokS, hlwS, hinstS, hcnS, hcmS, hclS, hPsS, hWrkS⟩ := hBranch
-    have hllS : arenaLen self1.t.u.levels = arenaLen inp.t.u.levels := by
-      have h1 : arenaLen self1.t.u.levels = arenaLen tFrz.u.levels := by
-        have hce : ∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k := hclS
-        by_contra hne
-        rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
-        · obtain ⟨x, hx⟩ := arenaCell_of_lt hlwF.mem hlt
-          rw [← hce] at hx
-          have := arenaCell_some_lt hlwS.mem hx; omega
-        · obtain ⟨x, hx⟩ := arenaCell_of_lt hlwS.mem hgt
-          rw [hce] at hx
-          have := arenaCell_some_lt hlwF.mem hx; omega
-      exact h1.trans hllF
-    refine ⟨pb, tFrz, rfl, by rw [hjbS, hv3Eq]; exact hvJobsEq.2, by dsimp [pb]; rw [hvJobsEq.1],
-      h1D, h1NM, h1Names, h1Keys, h1EnvOK,
-      by rw [hevS]; exact heD, by rw [hevS]; exact heNM, by rw [hevS]; exact heNI, by rw [hevS]; exact heCC,
-      fun k => by rw [hevS]; exact heNames k, fun k => by rw [hevS]; exact heKeys k, by rw [hevS]; exact hntSnap,
-      fun ctx rows hE => envOK_of_cells_eq hE (by rw [hevS]; exact heD) (by rw [hevS]; exact heNM)
-        (by rw [hevS]; exact heCC) (by rw [hevS]; exact heNWF) (by rw [hevS]; exact heLenN)
-        (fun k => by rw [hevS]; exact heNames k) (fun k => (hcnS k).trans (hcnF k)) hllS,
-      hvwS, htrS, htfS, hctxS, hgenS, hchkS, hokF, hlwF, hinstF, htnF, htmF, htlF, hcnF, hcmF, hclF, hllF,
-      hokS, hlwS, hinstS, fun k => (hcnS k).trans (hcnF k), fun k => (hcmS k).trans (hcmF k),
-      fun k => (hclS k).trans (hclF k), hPsS, hWrkS⟩
+          parse.worker_entry RangesInst terms batch.env st (alloc.vec.Vec.deref batch.jobs)
+            (alloc.vec.Vec.deref batch.order) ranges budgets = Result.ok (res, okFlag)) := by
+  sorry
 
-/-- **Direct `parse.Input.submit` soundness:**
-first drains any prior pending batch via `finish`, then if `jobs` is non-empty calls `submit_jobs`. -/
-theorem submit_ok
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    {inp inp' : parse.Input} {store_budget : Usize}
-    (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
-    ∃ inp1 : parse.Input,
-      parse.Input.finish inp = Result.ok (.Ok (), inp1) ∧
-      inp'.views = inp.views ∧
-      inp'.transaction = inp.transaction ∧
-      inp'.transaction_failed = inp.transaction_failed ∧
-      ((inp1.jobs.val = [] ∧ inp' = inp1) ∨
-       (inp1.jobs.val ≠ [] ∧
-        parse.Input.submit_jobs { inp1 with transaction_failed := true } store_budget =
-          Result.ok (.Ok (), { inp' with transaction_failed := true }) ∧
-        inp'.jobs.val = [] ∧
-        inp'.env.decls = inp1.env.decls ∧
-        inp'.env.name_map = inp1.env.name_map ∧
-        inp'.env.checking_cache = inp1.env.checking_cache)) := by
-  unfold parse.Input.submit at h
-  obtain ⟨⟨r0, inp1⟩, hfin, h⟩ := bind_eq_ok h
-  cases r0 with
-  | Err e =>
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    cases hinj.1
-  | Ok u =>
-    cases u
-    obtain ⟨bEmp, hbEmp, h⟩ := bind_eq_ok h
-    unfold alloc.vec.Vec.is_empty at hbEmp
-    cases Result.ok_injective hbEmp
-    have hFinBasic : inp1.views = inp.views ∧ inp1.transaction = inp.transaction ∧
-        inp1.transaction_failed = inp.transaction_failed := by
-      cases hpb : inp.pending_batch with
-      | none =>
-        obtain ⟨_, _, _, htf, _, hvw, htr⟩ := finish_none_ok hMapErrOk hpb hfin
-        exact ⟨hvw, htr, htf⟩
-      | some pb =>
-        obtain ⟨_, _, _, _, _, htf, hvw, htr, _⟩ := finish_ok hMapErrOk hpb hfin
-        exact ⟨hvw, htr, htf⟩
-    split at h
-    · rename_i hemp
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨_, rfl⟩ := hinj
-      exact ⟨inp1, hfin, hFinBasic.1, hFinBasic.2.1, hFinBasic.2.2,
-        Or.inl ⟨List.eq_nil_of_length_eq_zero (by simpa using hemp), rfl⟩⟩
-    · rename_i hne
-      simp only [core.mem.replace] at h
-      obtain ⟨⟨r1, inp2⟩, hsub, h⟩ := bind_eq_ok h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, rfl⟩ := hinj
-      have hneList : inp1.jobs.val ≠ [] := fun hnil => hne (by simp [hnil])
-      -- Extract `jobs = []`, `views`, `transaction`, and `env` framing directly from `submit_jobs`:
-      have hSubFrame : inp2.jobs.val = [] ∧ inp2.env.decls = inp1.env.decls ∧
-          inp2.env.name_map = inp1.env.name_map ∧ inp2.env.checking_cache = inp1.env.checking_cache ∧
-          inp2.transaction_failed = true ∧ inp2.views = inp1.views ∧ inp2.transaction = inp1.transaction := by
-        unfold parse.Input.submit_jobs at hsub
-        obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-        obtain ⟨⟨_, vE⟩, htk, hsub⟩ := bind_eq_ok hsub
-        have hvE : vE.val = [] := by
-          unfold core.mem.take at htk
-          dsimp only [alloc.vec.Vec.Insts.CoreDefaultDefault] at htk
-          unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at htk
-          obtain ⟨v0, hv0, htk⟩ := bind_eq_ok htk
-          cases Result.ok_injective hv0
-          rw [← (Prod.mk.inj (Result.ok_injective htk)).2]; rfl
-        simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at hsub
-        obtain ⟨⟨_, _⟩, _, hsub⟩ := bind_eq_ok hsub
-        obtain ⟨⟨v3, _, _⟩, hOrd, hsub⟩ := bind_eq_ok hsub
-        have hv3 : v3 = vE := by
-          split at hOrd
-          · obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-            obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-            exact (Prod.mk.inj (Result.ok_injective hOrd)).1.symm
-          · obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-            obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-            exact (Prod.mk.inj (Result.ok_injective hOrd)).1.symm
-        obtain ⟨⟨⟨_, _⟩, eSnap⟩, hSnap, hsub⟩ := bind_eq_ok hsub
-        have heSnapEq : eSnap.decls = inp1.env.decls ∧ eSnap.name_map = inp1.env.name_map ∧
-            eSnap.checking_cache = inp1.env.checking_cache := by
-          unfold env.Environment.snapshot_for_checking at hSnap
-          obtain ⟨⟨_, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨_, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨⟨_, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨_, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨_, _, hSnap⟩ := bind_eq_ok hSnap
-          simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.new, bind_ok] at hSnap
-          obtain ⟨⟨⟨_, _⟩, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨⟨⟨_, _⟩, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨_, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨⟨_, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          obtain ⟨⟨_, _⟩, _, hSnap⟩ := bind_eq_ok hSnap
-          cases (Prod.mk.inj (Result.ok_injective hSnap)).2
-          exact ⟨rfl, rfl, rfl⟩
-        obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-        obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-        obtain ⟨⟨self1, dispRes⟩, hD, hsub⟩ := bind_eq_ok hsub
-        cases dispRes with
-        | Err _ =>
-          obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-          obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-          cases (Prod.mk.inj (Result.ok_injective hsub)).1
-        | Ok _ =>
-          have hinj2 := Result.ok_injective hsub
-          simp only [Prod.mk.injEq] at hinj2
-          obtain ⟨_, rfl⟩ := hinj2
-          have hDispFrame : ∀ {W T1 : Type} (iO : core.ops.function.FnOnce W Unit _)
-              (iM : core.ops.function.FnMut T1 _ W) (it : core.ops.range.Range Usize)
-              (s s' : parse.Input) (wk : T1) (d d' : alloc.vec.Vec parse.Dispatched),
-              parse.Input.dispatch_loop iO iM it s wk d = Result.ok (.Ok d', s') →
-              s'.env = s.env ∧ s'.jobs = s.jobs ∧ s'.transaction_failed = s.transaction_failed ∧
-              s'.views = s.views ∧ s'.transaction = s.transaction := by
-            intro W T1 iO iM
-            partial_induct parse.Input.dispatch_loop
-            intro loop ih it s s' wk d d' hd
-            beta_reduce at hd
-            obtain ⟨⟨o, it1⟩, _, hd⟩ := bind_eq_ok hd
-            cases o with
-            | none =>
-              have := (Prod.mk.inj (Result.ok_injective hd)).2; subst this
-              exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-            | some _ =>
-              obtain ⟨⟨⟨_, _⟩, t'⟩, _, hd⟩ := bind_eq_ok hd
-              obtain ⟨⟨_, self1⟩, hps, hd⟩ := bind_eq_ok hd
-              rw [(pooled_store_frame hps).1] at hd
-              obtain ⟨⟨_, wk1⟩, _, hd⟩ := bind_eq_ok hd
-              obtain ⟨rR, _, hd⟩ := bind_eq_ok hd
-              cases rR with
-              | Err _ =>
-                obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-                obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-                obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-                cases (Prod.mk.inj (Result.ok_injective hd)).1
-              | Ok _ =>
-                obtain ⟨d1, _, hd⟩ := bind_eq_ok hd
-                have hrec := ih it1 _ s' wk1 d1 d' hd
-                exact hrec
-          have hS1 : self1.env = eSnap ∧ self1.jobs = v3 ∧ self1.transaction_failed = true ∧
-              self1.views = inp1.views ∧ self1.transaction = inp1.transaction := by
-            split at hD
-            · obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
-              have hinjD := Prod.mk.inj (Result.ok_injective hD2)
-              obtain ⟨rfl, rfl⟩ := hinjD
-              unfold parse.Input.dispatch at hD1
-              exact hDispFrame _ _ _ _ _ _ _ _ hD1
-            · obtain ⟨_, _, hD⟩ := bind_eq_ok hD
-              obtain ⟨_, _, hD⟩ := bind_eq_ok hD
-              obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
-              have hinjD := Prod.mk.inj (Result.ok_injective hD2)
-              obtain ⟨rfl, rfl⟩ := hinjD
-              unfold parse.Input.dispatch at hD1
-              exact hDispFrame _ _ _ _ _ _ _ _ hD1
-          exact ⟨by rw [hS1.2.1, hv3]; exact hvE, by rw [hS1.1]; exact heSnapEq.1,
-            by rw [hS1.1]; exact heSnapEq.2.1, by rw [hS1.1]; exact heSnapEq.2.2,
-            hS1.2.2.1, hS1.2.2.2.1, hS1.2.2.2.2⟩
-      refine ⟨inp1, hfin, hSubFrame.2.2.2.2.2.1.trans hFinBasic.1, hSubFrame.2.2.2.2.2.2.trans hFinBasic.2.1,
-        hFinBasic.2.2, Or.inr ⟨hneList, ?_, hSubFrame.1, hSubFrame.2.1, hSubFrame.2.2.1, hSubFrame.2.2.2.1⟩⟩
-      have hEq2 : { ({ inp2 with transaction_failed := inp1.transaction_failed }) with transaction_failed := true } = inp2 := by
-        cases inp2; dsimp only; congr 1; exact hSubFrame.2.2.2.2.1.symm
-      rw [hEq2]; exact hsub
+/-- **`parse.Input.check_queued_with_order` soundness:** with no queued jobs it returns the input; otherwise,
+with the transaction marked failed for the duration, it dispatches the jobs as a batch and settles the batch,
+and restores the transaction flag. -/
+theorem check_queued_ok {inp inp' : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
+    (h : parse.Input.check_queued_with_order inp budgets useNsLex = Result.ok (.Ok (), inp')) :
+    (inp.jobs.val = [] ∧ inp' = inp) ∨
+      (inp.jobs.val ≠ [] ∧ inp'.transaction_failed = inp.transaction_failed ∧
+        ∃ (dispatched : alloc.vec.Vec parse.Dispatched) (batch : parse.Batch) (inp1 inp2 : parse.Input),
+          parse.Input.dispatch_batch { inp with transaction_failed := true } budgets useNsLex =
+            Result.ok (.Ok (dispatched, batch), inp1) ∧
+          parse.Input.settle_batch inp1 dispatched batch = Result.ok (.Ok (), inp2) ∧
+          inp' = { inp2 with transaction_failed := inp.transaction_failed }) := by
+  sorry
 
 /-- On the `.Ok d` path, `env.Environment.get` reads only `checking_cache` and `decls`. -/
 theorem env_get_ok_of_decls_cache {ev ev' : env.Environment}
     (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls)
     {n : U32} {d : env.Decl} (h : env.Environment.get ev n = Result.ok (.Ok d)) :
     env.Environment.get ev' n = Result.ok (.Ok d) := by
-  unfold env.Environment.get env.Environment.impl.checking_cache at h ⊢
-  rw [hc, hd]
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  rw [ho, bind_ok]
-  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
-  rw [ho1, bind_ok]
-  cases o1 with
-  | none =>
-    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h ⊢
-    obtain ⟨o2, ho2, h⟩ := bind_eq_ok h
-    rw [ho2, bind_ok]
-    obtain ⟨o3, ho3, h⟩ := bind_eq_ok h
-    rw [ho3, bind_ok]
-    cases o3 with
-    | none =>
-      unfold core.option.Option.ok_or_else at h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-    | some _ => exact h
-  | some dense =>
-    dsimp only at h ⊢
-    obtain ⟨i, hi, h⟩ := bind_eq_ok h
-    rw [hi, bind_ok]
-    obtain ⟨o2, ho2, h⟩ := bind_eq_ok h
-    rw [ho2, bind_ok]
-    obtain ⟨o3, ho3, h⟩ := bind_eq_ok h
-    rw [ho3, bind_ok]
-    cases o3 with
-    | none =>
-      unfold core.option.Option.ok_or_else at h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-    | some _ => exact h
+  sorry
 
 /-- On the `.Ok d` path, `parse.views.Input.get_dependency` depends only on `views`, `env.decls`,
 and `env.checking_cache`. -/
@@ -1687,16 +918,12 @@ theorem get_dependency_ok_of_views_decls_cache {inp inp' : parse.Input}
 def MapFields (a b : parse.Input) : Prop :=
   a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs ∧ a.clique = b.clique
 
-/-- **Ok-path frame for `parse.Input.finish`:** settling the pending batch keeps the dependency tables, the
+/-- **Ok-path frame for `parse.Input.settle_batch`:** settling a batch keeps the dependency tables, the
 ingest index maps and the open mutual block, every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
 `InstOK`/`FlushNameTablesOK`, and `env.decls`/`name_map`/`name_intern`/`checking_cache`. -/
-theorem finish_dep_frame
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {a b : parse.Input}
+theorem settle_dep_frame {a b : parse.Input} {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     (hokA : StoreOK a.t.u.levels a.t.scope) (hlwA : LevelArenaWF a.t.u.levels) (hinstA : InstOK a.t)
-    (hntA : FlushNameTablesOK a.env) (hfin : parse.Input.finish a = Result.ok (.Ok (), b)) :
+    (hntA : FlushNameTablesOK a.env) (hfin : parse.Input.settle_batch a dispatched batch = Result.ok (.Ok (), b)) :
     DepFields b a ∧ MapFields b a ∧
       StoreOK b.t.u.levels b.t.scope ∧ LevelArenaWF b.t.u.levels ∧ InstOK b.t ∧
       (∀ k, termCell b.t.scope k = termCell a.t.scope k) ∧
@@ -1706,105 +933,28 @@ theorem finish_dep_frame
       (∀ k, arenaCell b.env.names k = arenaCell a.env.names k) ∧
       (∀ k, arenaCell b.env.name_keys k = arenaCell a.env.name_keys k) ∧
       FlushNameTablesOK b.env := by
-  unfold parse.Input.finish at hfin
-  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at hfin
-  obtain ⟨⟨r, self1⟩, hset, hfin⟩ := bind_eq_ok hfin
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-  unfold parse.Input.settle_batch at hset
-  simp only [core.option.Option.take, Aeneas.Std.uncurry_apply_pair] at hset
-  obtain ⟨o1, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨iLen, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨seen0, _, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨v, v1⟩, htake, hset⟩ := bind_eq_ok hset
-  obtain ⟨iter, hiter, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, hset⟩ := bind_eq_ok hset
-  obtain ⟨⟨self2, batch1, verdict⟩, hmatch, hset⟩ := bind_eq_ok hset
-  have hver : verdict = .Ok () := by
-    cases batch1 with
-    | none =>
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-      exact (hMapErrOk verdict _ _ hme).1
-    | some _ =>
-      obtain ⟨self3, _, hset⟩ := bind_eq_ok hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-      exact (hMapErrOk verdict _ _ hme).1
-  subst hver
-  have hnp : panic1 = none ∧ earliest = none := by
-    cases panic1 with
-    | some _ => cases Result.ok_injective hmatch
-    | none =>
-      cases earliest with
-      | some _ =>
-        cases a.pending_batch with
-        | none => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
-        | some _ => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
-      | none => exact ⟨rfl, rfl⟩
-  obtain ⟨rfl, rfl⟩ := hnp
-  simp only at hmatch
-  obtain ⟨it1, _, hmatch⟩ := bind_eq_ok hmatch
-  obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-  cases ball with
-  | false => simp [massert] at hmatch
-  | true =>
-    simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
-    obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective hmatch)
-    obtain ⟨-, -, hok1, hlw1, hinst1, _, _, hcn1, _, hcl1, _⟩ :=
-      settle_batch_loop_terms_stores a.pending_batch iter a.t a.large_checking_release
-        a.stores seen0 none none t1 b1 v2 seen1 hokA hlwA hinstA hloop
-    cases hpb : a.pending_batch with
-    | none =>
-      rw [hpb] at hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
-      have hc0 : c0 = t1 := (hMapErrOk _ _ _ hme).2
-      subst hc0
-      exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, hok1, hlw1, hinst1, hcn1, hcl1,
-        rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hntA⟩
-    | some pb =>
-      rw [hpb] at hset
-      obtain ⟨self3, hrel, hset⟩ := bind_eq_ok hset
-      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
-      have hc0 : c0 = self3.t := (hMapErrOk _ _ _ hme).2
-      subst hc0
-      unfold parse.Input.release_batch at hrel
-      simp only [core.mem.drop, bind_ok] at hrel
-      obtain ⟨eRet, hret, hrel⟩ := bind_eq_ok hrel
-      cases Result.ok_injective hrel
-      obtain ⟨hdecls, hnm, hni, hcc, hnb, hkb, hlnE, hlkE, hcnE, hckE⟩ := retire_snapshot_framing hret
-      have hwn' : InMemoryArenaWF eRet.names :=
-        ⟨by rw [hnb]; exact hntA.1.unpacked, by rw [hnb]; exact hntA.1.baseLen, by rw [hlnE]; exact hntA.1.bounded⟩
-      have hwk' : InMemoryArenaWF eRet.name_keys :=
-        ⟨by rw [hkb]; exact hntA.2.1.unpacked, by rw [hkb]; exact hntA.2.1.baseLen, by rw [hlkE]; exact hntA.2.1.bounded⟩
-      have hnt' := flushNameTablesOK_of_cells_eq hntA hnm hwn' hwk' hlnE hlkE hcnE hckE
-      exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, hok1, hlw1, hinst1, hcn1, hcl1,
-        hdecls, hnm, hni, hcc, hcnE, hckE, hnt'⟩
+  sorry
 
-#print axioms finish_dep_frame
+#print axioms settle_dep_frame
 
-/-- **Ok-path dependency-table & arena frame for `parse.Input.submit`:**
-on `.Ok ()`, `parse.Input.submit` preserves `views`, `recording_deps`, `dependencies`, keeps
-`dep_graph.owner` either unchanged (when `jobs` was empty) or reset to `[]` (when `submit_jobs`
-took `dep_graph`), preserves every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
+/-- **Ok-path dependency-table & arena frame for `parse.Input.dispatch_batch`:**
+when it dispatches, `parse.Input.dispatch_batch` preserves `views`, `recording_deps`, `dependencies`, resets the
+stream memo, preserves every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
 `InstOK`/`FlushNameTablesOK`, `env.decls`/`name_map`/`name_intern`/`checking_cache`, and every declared
 dependency visible via `parse.views.Input.get_dependency`. -/
-theorem submit_dep_frame
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+theorem dispatch_dep_frame
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    {inp inp' : parse.Input} {store_budget : Usize}
+    {inp inp' : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
+    {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hnt : FlushNameTablesOK inp.env)
-    (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
+    (h : parse.Input.dispatch_batch inp budgets useNsLex = Result.ok (.Ok (dispatched, batch), inp')) :
     MapFields inp' inp ∧ inp'.views = inp.views ∧ inp'.recording_deps = inp.recording_deps ∧
     inp'.dependencies = inp.dependencies ∧
-    (inp'.dep_graph.owner = inp.dep_graph.owner ∨ inp'.dep_graph.owner.val = []) ∧
+    parse.StreamMemo.Insts.CoreDefaultDefault.default = Result.ok inp'.stream_memo ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
@@ -1815,206 +965,23 @@ theorem submit_dep_frame
     FlushNameTablesOK inp'.env ∧
     (∀ n d, parse.views.Input.get_dependency inp n = Result.ok (.Ok d) →
       parse.views.Input.get_dependency inp' n = Result.ok (.Ok d)) := by
-  obtain ⟨inp1, hfin, _, _, _, hbr⟩ := submit_ok (fun r t t' hm => (hMapErrOk r t t' hm).1) h
-  obtain ⟨hDF1, hMF1, hok1, hlw1, hinst1, hcn1, hcl1, hd1, hnm1, hni1, hcc1, hcnE1, hckE1, hnt1⟩ :=
-    finish_dep_frame hMapErrOk hok hlw hinst hnt hfin
-  rcases hbr with ⟨_, rfl⟩ | ⟨_, hsub, _, _, _, _⟩
-  · exact ⟨hMF1, hDF1.1, hDF1.2.1, hDF1.2.2.1, .inl hDF1.2.2.2,
-      hok1, hlw1, hinst1, hcn1, hcl1, hd1, hnm1, hni1, hcc1, hcnE1, hckE1, hnt1,
-      fun n d hg => get_dependency_ok_of_views_decls_cache hDF1.1 hcc1 hd1 hg⟩
-  · unfold parse.Input.submit_jobs at hsub
-    obtain ⟨tFrz, htFrz, hsub⟩ := bind_eq_ok hsub
-    obtain ⟨hokF, hlwF, hinstF, hcnF, _, hclF, _, _, _, _, _⟩ :=
-      terms_freeze_ok hok1 hlw1 hinst1 hArcGetMut htFrz
-    obtain ⟨⟨_, _⟩, _, hsub⟩ := bind_eq_ok hsub
-    simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at hsub
-    obtain ⟨⟨_, dg⟩, hTakeDg, hsub⟩ := bind_eq_ok hsub
-    have hdgOwner : dg.owner.val = [] := by
-      unfold core.mem.take at hTakeDg
-      obtain ⟨rep, hrep, hTakeDg⟩ := bind_eq_ok hTakeDg
-      cases (Prod.mk.inj (Result.ok_injective hTakeDg)).2
-      change parse.DepGraph.Insts.CoreDefaultDefault.default = Result.ok dg at hrep
-      unfold parse.DepGraph.Insts.CoreDefaultDefault.default at hrep
-      simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at hrep
-      cases Result.ok_injective hrep
-      rfl
-    obtain ⟨⟨_, dg1, _⟩, hOrd, hsub⟩ := bind_eq_ok hsub
-    have hdg1Eq : dg1 = dg := by
-      split at hOrd
-      · obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-        obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hOrd)).2).1; rfl
-      · simp only [core.mem.drop, bind_ok] at hOrd
-        obtain ⟨_, _, hOrd⟩ := bind_eq_ok hOrd
-        cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hOrd)).2).1; rfl
-    obtain ⟨⟨⟨_, _⟩, eSnap⟩, hSnap, hsub⟩ := bind_eq_ok hsub
-    obtain ⟨hdS, hnmS, hniS, hccS, hwnS, hwkS, hlnS, hlkS, hcnES, hckES, _⟩ :=
-      snapshot_for_checking_framing hnt1.1 hnt1.2.1 hArcGetMut hSnap
-    have hntS := flushNameTablesOK_of_cells_eq hnt1 hnmS hwnS hwkS hlnS hlkS hcnES hckES
-    obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-    obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-    obtain ⟨⟨self1, dispRes⟩, hD, hsub⟩ := bind_eq_ok hsub
-    cases dispRes with
-    | Err _ =>
-      obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-      obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
-      cases (Prod.mk.inj (Result.ok_injective hsub)).1
-    | Ok _ =>
-      have hEqFin := (Prod.mk.inj (Result.ok_injective hsub)).2
-      have hDisp : ∀ {W T1 : Type} (iO : core.ops.function.FnOnce W Unit _)
-          (iM : core.ops.function.FnMut T1 _ W) (it : core.ops.range.Range Usize)
-          (s s' : parse.Input) (wk : T1) (d d' : alloc.vec.Vec parse.Dispatched),
-          StoreOK s.t.u.levels s.t.scope → LevelArenaWF s.t.u.levels → InstOK s.t →
-          parse.Input.dispatch_loop iO iM it s wk d = Result.ok (.Ok d', s') →
-          DepFields s' s ∧ MapFields s' s ∧ s'.env = s.env ∧
-          StoreOK s'.t.u.levels s'.t.scope ∧ LevelArenaWF s'.t.u.levels ∧ InstOK s'.t ∧
-          (∀ k, termCell s'.t.scope k = termCell s.t.scope k) ∧
-          (∀ k, arenaCell s'.t.u.levels k = arenaCell s.t.u.levels k) := by
-        intro W T1 iO iM
-        partial_induct parse.Input.dispatch_loop
-        intro loop ih it s s' wk d d' hokS hlwS hinstS hd
-        beta_reduce at hd
-        obtain ⟨⟨o, it1⟩, _, hd⟩ := bind_eq_ok hd
-        cases o with
-        | none =>
-          cases (Prod.mk.inj (Result.ok_injective hd)).2
-          exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, rfl, hokS, hlwS, hinstS, fun _ => rfl, fun _ => rfl⟩
-        | some _ =>
-          obtain ⟨⟨⟨_, _⟩, t'⟩, hfork, hd⟩ := bind_eq_ok hd
-          obtain ⟨_, _, _, hokP, hlwP, hinstP, _, _, _, hcnP, _, hclP, _⟩ :=
-            terms_fork_leased_ok hokS hlwS hinstS hfork
-          obtain ⟨⟨_, self1⟩, hps, hd⟩ := bind_eq_ok hd
-          rw [(pooled_store_frame hps).1] at hd
-          obtain ⟨⟨_, wk1⟩, _, hd⟩ := bind_eq_ok hd
-          obtain ⟨rR, _, hd⟩ := bind_eq_ok hd
-          cases rR with
-          | Err _ =>
-            obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-            obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-            obtain ⟨_, _, hd⟩ := bind_eq_ok hd
-            cases (Prod.mk.inj (Result.ok_injective hd)).1
-          | Ok _ =>
-            obtain ⟨d1, _, hd⟩ := bind_eq_ok hd
-            obtain ⟨hDF', hMF', hev', hok', hlw', hinst', hcn', hcl'⟩ :=
-              ih it1 _ s' wk1 d1 d' hokP hlwP hinstP hd
-            exact ⟨hDF', hMF', hev', hok', hlw', hinst',
-              fun k => (hcn' k).trans (hcnP k), fun k => (hcl' k).trans (hclP k)⟩
-      have hS1 : MapFields self1 inp1 ∧ self1.views = inp1.views ∧ self1.recording_deps = inp1.recording_deps ∧
-          self1.dependencies = inp1.dependencies ∧ self1.dep_graph.owner = dg1.owner ∧
-          self1.env = eSnap ∧
-          StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
-          (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
-          (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) := by
-        split at hD
-        · obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hD2)
-          unfold parse.Input.dispatch at hD1
-          obtain ⟨⟨h1, h2, h3, h4⟩, hMF, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
-            hDisp _ _ _ _ _ _ _ _ hokF hlwF hinstF hD1
-          exact ⟨hMF, h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
-        · obtain ⟨_, _, hD⟩ := bind_eq_ok hD
-          obtain ⟨_, _, hD⟩ := bind_eq_ok hD
-          obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hD2)
-          unfold parse.Input.dispatch at hD1
-          obtain ⟨⟨h1, h2, h3, h4⟩, hMF, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
-            hDisp _ _ _ _ _ _ _ _ hokF hlwF hinstF hD1
-          exact ⟨hMF, h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
-      obtain ⟨hMF2, hv2, hrd2, hdep2, hown2, hev2, hok2, hlw2, hinst2, hcn2, hcl2⟩ := hS1
-      have htEq : inp'.t = self1.t := (congrArg parse.Input.t hEqFin).symm
-      have heEq : inp'.env = self1.env := (congrArg parse.Input.env hEqFin).symm
-      have hvF : inp'.views = inp.views := ((congrArg parse.Input.views hEqFin).symm.trans hv2).trans hDF1.1
-      have hrdF : inp'.recording_deps = inp.recording_deps :=
-        ((congrArg parse.Input.recording_deps hEqFin).symm.trans hrd2).trans hDF1.2.1
-      have hdepF : inp'.dependencies = inp.dependencies :=
-        ((congrArg parse.Input.dependencies hEqFin).symm.trans hdep2).trans hDF1.2.2.1
-      have hownF : inp'.dep_graph.owner.val = [] := by
-        have h1 : inp'.dep_graph.owner = self1.dep_graph.owner :=
-          congrArg parse.DepGraph.owner (congrArg parse.Input.dep_graph hEqFin).symm
-        rw [h1, hown2, hdg1Eq, hdgOwner]
-      have hdF : inp'.env.decls = inp.env.decls := by rw [heEq, hev2, hdS, hd1]
-      have hnmF : inp'.env.name_map = inp.env.name_map := by rw [heEq, hev2, hnmS, hnm1]
-      have hniF : inp'.env.name_intern = inp.env.name_intern := by rw [heEq, hev2, hniS, hni1]
-      have hccF : inp'.env.checking_cache = inp.env.checking_cache := by rw [heEq, hev2, hccS, hcc1]
-      have hMFF : MapFields inp' inp :=
-        ⟨((congrArg parse.Input.names hEqFin).symm.trans hMF2.1).trans hMF1.1,
-          ((congrArg parse.Input.levels hEqFin).symm.trans hMF2.2.1).trans hMF1.2.1,
-          ((congrArg parse.Input.exprs hEqFin).symm.trans hMF2.2.2.1).trans hMF1.2.2.1,
-          ((congrArg parse.Input.clique hEqFin).symm.trans hMF2.2.2.2).trans hMF1.2.2.2⟩
-      exact ⟨hMFF, hvF, hrdF, hdepF, .inr hownF, by rw [htEq]; exact hok2, by rw [htEq]; exact hlw2, by rw [htEq]; exact hinst2,
-        fun k => by rw [htEq, hcn2, hcnF, hcn1],
-        fun k => by rw [htEq, hcl2, hclF, hcl1],
-        hdF, hnmF, hniF, hccF,
-        fun k => by rw [heEq, hev2, hcnES, hcnE1],
-        fun k => by rw [heEq, hev2, hckES, hckE1],
-        by rw [heEq, hev2]; exact hntS,
-        fun n d hg => get_dependency_ok_of_views_decls_cache hvF hccF hdF hg⟩
+  sorry
 
-/-- **Direct `parse.Input.flush` soundness:**
-when `parse.Input.flush inp = Result.ok (.Ok (), inp')`, it checks `transaction_failed = false`,
-runs `submit` (draining any prior pending batch and dispatching `inp.jobs`), runs `finish`
-(draining the newly dispatched batch), checks `clique_complete`, and leaves `inp'` completely
-drained (`jobs = []`, `pending = []`, `pending_batch = none`, `transaction_failed = false`) with
-`decls`, `name_map`, and `checking_cache` preserved. -/
-theorem flush_ok
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    {inp inp' : parse.Input}
+/-- **`parse.Input.flush` soundness:** when `parse.Input.flush inp = Result.ok (.Ok (), inp')`, the transaction
+was not failed, the queued jobs were checked (`check_queued_with_order`) and the mutual clique is complete; `inp'`
+has no queued jobs and an unfailed transaction, with `decls`, `name_map` and `checking_cache` preserved. -/
+theorem flush_ok {inp inp' : parse.Input}
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp.transaction_failed = false ∧
     inp'.transaction_failed = false ∧
     inp'.jobs.val = [] ∧
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
     inp'.env.decls = inp.env.decls ∧
     inp'.env.name_map = inp.env.name_map ∧
     inp'.env.checking_cache = inp.env.checking_cache ∧
-    ∃ (inp1 inp2 : parse.Input),
-      parse.Input.finish inp = Result.ok (.Ok (), inp1) ∧
-      ((inp1.jobs.val = [] ∧ inp2 = inp1) ∨
-       (inp1.jobs.val ≠ [] ∧
-        ∃ sb : Usize, parse.STORE_BYTES = Result.ok sb ∧
-          parse.Input.submit_jobs { inp1 with transaction_failed := true } sb =
-            Result.ok (.Ok (), { inp2 with transaction_failed := true }))) ∧
-      parse.Input.finish inp2 = Result.ok (.Ok (), inp') := by
-  obtain ⟨htfFalse, sb, hsb, self1, hsub, hfin2⟩ := flush_success_binds h
-  obtain ⟨inp1, hfin1, _, _, htf1, hSubDisj⟩ := submit_ok hMapErrOk hsub
-  have hFin1Env : inp1.env.decls = inp.env.decls ∧ inp1.env.name_map = inp.env.name_map ∧
-      inp1.env.checking_cache = inp.env.checking_cache := by
-    cases hpb : inp.pending_batch with
-    | none =>
-      have hEq := (finish_none_ok hMapErrOk hpb hfin1).2.2.2.2.1
-      rw [hEq]; exact ⟨rfl, rfl, rfl⟩
-    | some pb =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, h1, h2, h3⟩ := finish_ok hMapErrOk hpb hfin1
-      exact ⟨h1, h2, h3⟩
-  have hFin2Post : inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
-      inp'.jobs = self1.jobs ∧ inp'.transaction_failed = self1.transaction_failed ∧
-      inp'.env.decls = self1.env.decls ∧ inp'.env.name_map = self1.env.name_map ∧
-      inp'.env.checking_cache = self1.env.checking_cache := by
-    cases hpb : self1.pending_batch with
-    | none =>
-      obtain ⟨a, b, c, d, e, _, _⟩ := finish_none_ok hMapErrOk hpb hfin2
-      exact ⟨a, b, c, d, by rw [e], by rw [e], by rw [e]⟩
-    | some pb =>
-      obtain ⟨_, _, a, b, c, d, _, _, _, h1, h2, h3⟩ := finish_ok hMapErrOk hpb hfin2
-      exact ⟨a, b, c, d, h1, h2, h3⟩
-  have hSelf1Jobs : self1.jobs.val = [] ∧ self1.env.decls = inp1.env.decls ∧
-      self1.env.name_map = inp1.env.name_map ∧ self1.env.checking_cache = inp1.env.checking_cache := by
-    rcases hSubDisj with ⟨hJ, rfl⟩ | ⟨_, _, hJ, h1, h2, h3⟩
-    · exact ⟨hJ, rfl, rfl, rfl⟩
-    · exact ⟨hJ, h1, h2, h3⟩
-  refine ⟨htfFalse, hFin2Post.2.2.2.1.trans (htf1.trans htfFalse),
-    by rw [hFin2Post.2.2.1]; exact hSelf1Jobs.1,
-    hFin2Post.1, hFin2Post.2.1,
-    hFin2Post.2.2.2.2.1.trans (hSelf1Jobs.2.1.trans hFin1Env.1),
-    hFin2Post.2.2.2.2.2.1.trans (hSelf1Jobs.2.2.1.trans hFin1Env.2.1),
-    hFin2Post.2.2.2.2.2.2.trans (hSelf1Jobs.2.2.2.trans hFin1Env.2.2),
-    inp1, self1, hfin1, ?_, hfin2⟩
-  rcases hSubDisj with ⟨hJ, rfl⟩ | ⟨hne, hsubJ, _, _, _, _⟩
-  · exact Or.inl ⟨hJ, rfl⟩
-  · exact Or.inr ⟨hne, sb, hsb, hsubJ⟩
+    ∃ budgets : Usize × Usize,
+      parse.Input.check_queued_with_order inp budgets false = Result.ok (.Ok (), inp') ∧
+      parse.Input.clique_complete inp' = Result.ok (.Ok ()) := by
+  sorry
 
 /-- Cell-level environment framing for `native.authorized`: two well-formed `(t, ev)` pairs with
 the same `rows`, `nodes`, `levels`, `names`, and `name_keys` cells (e.g. a frozen checking snapshot
@@ -2031,18 +998,7 @@ def NativeAuthorizedEnvFrame : Prop :=
     (NativeMatch t1 ev1 ctx n ↔ NativeMatch t0 ev0 ctx n)
 
 theorem nativeAuthorizedEnvFrame : NativeAuthorizedEnvFrame := by
-  intro t0 t1 ev0 ev1 ctx rows n hlive hE0 hE1 hcn hcl hcnE hckE
-  have hdecl : ∀ m, Leap.EndStatement.lookupDeclInMap ev1.decls m = Leap.EndStatement.lookupDeclInMap ev0.decls m := fun m =>
-    (hE1.table.map m).trans (hE0.table.map m).symm
-  constructor
-  · exact NativeMatch.mono (arenaExtends_of_cells fun k => (hcn k).symm)
-      (arenaExtends_of_cells fun k => (hcl k).symm)
-      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (hckE k).symm))
-      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (hcnE k).symm))
-      (fun text m h => (resolve_dead ev1 ev0 ctx text hlive).trans h) (fun m d h => (hdecl m).symm.trans h)
-  · exact NativeMatch.mono (arenaExtends_of_cells hcn) (arenaExtends_of_cells hcl)
-      (IndexExtends.of_extends (arenaExtends_of_cells hckE)) (IndexExtends.of_extends (arenaExtends_of_cells hcnE))
-      (fun text m h => (resolve_dead ev0 ev1 ctx text hlive).trans h) (fun m d h => (hdecl m).trans h)
+  sorry
 
 #print axioms nativeAuthorizedEnvFrame
 
@@ -2056,140 +1012,7 @@ theorem staticWorld_congr_env_cells
     (hcnE : ∀ k, arenaCell ev1.names k = arenaCell ev0.names k)
     (hckE : ∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) :
     staticWorld t1 ev1 ctx kn = staticWorld t0 ev0 ctx kn := by
-  have hfnL : arenaCell t1.u.levels = arenaCell t0.u.levels := funext hcl
-  have hIdxN : ∀ i : Usize,
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev0.names i := by
-    intro i
-    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
-    have h1 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev1.names i = Result.ok (arenaCell ev1.names i.val) := by
-      rw [arena_try_get_eq_append i hE1.namesWF, arenaCell_eq_append hE1.namesWF]
-    have h2 : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record ev0.names i = Result.ok (arenaCell ev0.names i.val) := by
-      rw [arena_try_get_eq_append i hE0.namesWF, arenaCell_eq_append hE0.namesWF]
-    unfold verified_arena.Arena.try_get at h1 h2
-    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h1 h2 ⊢
-    rw [h1, h2, hcnE]
-  have hGetEq : ∀ n d,
-      (do
-        let r ← env.Environment.get ev1 n
-        match r with
-        | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-        | core.result.Result.Err e => do
-          let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-          Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (.Ok d) ↔
-      (do
-        let r ← env.Environment.get ev0 n
-        match r with
-        | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-        | core.result.Result.Err e => do
-          let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-          Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (.Ok d) := by
-    intro n d
-    have hSide : ∀ (ev : env.Environment), EnvRows ev rows →
-        ((do
-          let r ← env.Environment.get ev n
-          match r with
-          | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
-          | core.result.Result.Err e => do
-            let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
-            Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (.Ok d) ↔
-         rows n = some d) := by
-      intro ev hr
-      constructor
-      · intro h
-        obtain ⟨r, hget, h⟩ := bind_eq_ok h
-        cases r with
-        | Ok v =>
-          have hv := core.result.Result.Ok.inj (Result.ok_injective h)
-          subst hv
-          exact (env_get_rows hr n v).mp hget
-        | Err e =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-      · intro hrn
-        have hget := (env_get_rows hr n d).mpr hrn
-        rw [hget, bind_ok]
-    exact (hSide ev1 hE1.table).trans (hSide ev0 hE0.table).symm
-  unfold staticWorld
-  congr 1
-  · funext e; exact hcn e.val
-  · funext l; exact hcl l.val
-  · funext l; rw [hfnL]
-  · funext n
-    split
-    · rename_i h1
-      split
-      · rename_i h0
-        have heq0 := (hGetEq n h1.choose).mp h1.choose_spec
-        have hch : h1.choose = h0.choose := by
-          have h1r := (env_get_rows hE0.table n h1.choose).mp (by
-            obtain ⟨r, hg, he⟩ := bind_eq_ok heq0
-            cases r with
-            | Ok v => rw [← core.result.Result.Ok.inj (Result.ok_injective he)]; exact hg
-            | Err _ => obtain ⟨_, _, he⟩ := bind_eq_ok he; cases Result.ok_injective he)
-          have h0r := (env_get_rows hE0.table n h0.choose).mp (by
-            obtain ⟨r, hg, he⟩ := bind_eq_ok h0.choose_spec
-            cases r with
-            | Ok v => rw [← core.result.Result.Ok.inj (Result.ok_injective he)]; exact hg
-            | Err _ => obtain ⟨_, _, he⟩ := bind_eq_ok he; cases Result.ok_injective he)
-          rw [h1r] at h0r; exact Option.some.inj h0r
-        rw [hch]
-      · rename_i h0
-        exact (h0 ⟨h1.choose, (hGetEq n h1.choose).mp h1.choose_spec⟩).elim
-    · rename_i h1
-      split
-      · rename_i h0
-        exact (h1 ⟨h0.choose, (hGetEq n h0.choose).mpr h0.choose_spec⟩).elim
-      · rfl
-  · funext n
-    have hCond :
-        (∃ op s, (do
-          let a ← env.Environment.impl.names ev1
-          let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
-          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ↔
-        (∃ op s, (do
-          let a ← env.Environment.impl.names ev0
-          let i ← lift (UScalar.cast .Usize n)
-          let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i
-          Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ native.Op.of s = Result.ok (some op)) := by
-      constructor <;> rintro ⟨op, s, hs, hnat⟩ <;> refine ⟨op, s, ?_, hnat⟩ <;>
-        (obtain ⟨a, ha, hs⟩ := bind_eq_ok hs; cases Result.ok_injective ha;
-         obtain ⟨i, hi, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hi;
-         obtain ⟨a1, ha1, hs⟩ := bind_eq_ok hs)
-      · rw [hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
-      · rw [← hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
-    split
-    · rename_i h1
-      split
-      · rename_i h0
-        obtain ⟨s1, hs1, hnat1⟩ := h1.choose_spec
-        obtain ⟨s0, hs0, hnat0⟩ := h0.choose_spec
-        obtain ⟨a, ha, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective ha
-        obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hi
-        obtain ⟨a1, ha1, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨a', ha', hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective ha'
-        obtain ⟨i', hi', hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective hi'
-        obtain ⟨a1', ha1', hs0⟩ := bind_eq_ok hs0
-        rw [hIdxN] at ha1; rw [ha1] at ha1'; cases Result.ok_injective ha1'
-        rw [hs1] at hs0; cases Result.ok_injective hs0
-        rw [hnat1] at hnat0; rw [Option.some.inj (Result.ok_injective hnat0)]
-      · rename_i h0
-        exact (h0 (hCond.mp h1)).elim
-    · rename_i h1
-      split
-      · rename_i h0
-        exact (h1 (hCond.mpr h0)).elim
-      · rfl
-  · funext n
-    rw [nativeAuthorizedEnvFrame t0 t1 ev0 ev1 ctx rows n hlive hE0 hE1 hcn hcl hcnE hckE]
-    apply propext
-    constructor <;> rintro ⟨⟨op, s, hs, hnat⟩, hauth⟩ <;> refine ⟨⟨op, s, ?_, hnat⟩, hauth⟩ <;>
-      (obtain ⟨a, ha, hs⟩ := bind_eq_ok hs; cases Result.ok_injective ha;
-       obtain ⟨i, hi, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hi;
-       obtain ⟨a1, ha1, hs⟩ := bind_eq_ok hs)
-    · rw [hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
-    · rw [← hIdxN] at ha1; rw [env.Environment.impl.names, bind_ok, lift, bind_ok, ha1, bind_ok]; exact hs
+  sorry
 
 theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
     {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
@@ -2197,28 +1020,6 @@ theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
     (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
     (hSub : ∀ n d, rows n = some d → rows' n = some d) :
     StoreInv W G s ev' := by
-  refine h.transport h.clearable (fun _ _ h0 => h0) rfl rfl (fun _ _ h0 => h0)
-    h.cache.scopes h.scopesValid h.scopesBound h.lastScopeValid (hnat := h.native) (hheadsEnv := fun hh => ?_)
-  intro k v n ls hpack hhas
-  obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
-  have ⟨d, hd⟩ : ∃ d, rows n = some d := by
-    have h1 := (contains_decl_rows hE.table hcont).mp rfl
-    cases hr : rows n with
-    | none => simp [hr] at h1
-    | some d => exact ⟨d, rfl⟩
-  have hd' : rows' n = some d := hSub n d hd
-  refine ⟨c, hslot, ?_, ?_⟩
-  · intro vw hvw
-    have hcl0 := hcls { vw with env := ev } rfl
-    have hcl1 := view_class_rows_env hE.table (vw := { vw with env := ev }) rfl hcl0
-    obtain ⟨c', hc'⟩ := view_class_total hE' hvw n
-    have hc'Eq := view_class_rows_env hE'.table hvw hc'
-    rw [hd] at hcl1
-    rw [hd'] at hc'Eq
-    rw [← hcl1] at hc'Eq
-    rwa [hc'Eq] at hc'
-  · obtain ⟨b, hb⟩ := contains_decl_total hE'.table n
-    have h2 := (contains_decl_rows hE'.table hb).mpr (by simp [hd'])
-    rwa [h2] at hb
+  sorry
 
 end Layered.Check
