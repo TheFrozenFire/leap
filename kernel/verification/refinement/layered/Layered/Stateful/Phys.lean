@@ -637,6 +637,8 @@ structure TermStoreSame (s s' : scope_backend.Storage) : Prop where
   free_bounds : ArenaSame s.free_bounds s'.free_bounds
   freeTail : s'.free_tail = s.free_tail
   freeTailBase : s.free_tail.val ≠ [] → s'.free_tail_base = s.free_tail_base
+  baseLen : s'.base_len.val ≤ termLen s'
+  baseBelowTail : s'.free_tail.val ≠ [] → s'.base_len.val ≤ s'.free_tail_base.val
 
 /-- Two stores that read the same and hold the same caches. -/
 structure StoreSame (s s' : scope_backend.Storage) : Prop where
@@ -744,9 +746,12 @@ theorem _root_.Layered.Terms.TermStoreOK.of_same {L L' : verified_arena.Arena le
     (h : TermStoreSame s s') : TermStoreOK L' s' := by
   have hcell := h.termCell
   have hlen := h.termLen
-  obtain ⟨hlw, hwf, hdec, hcells, hlin, htb, -⟩ := hok
+  obtain ⟨hlw, hwf, hdec, hcells, hlin, htb, hfb⟩ := hok
+  have hfc := h.free_bounds.cell
   refine ⟨hL.wf hlw, h.wf hwf, fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_,
-    fun hne => ?_, sorry⟩
+    fun hne => ?_, ⟨fun i j a b hij ha hb => hfb.sorted i j a b hij (hfc ▸ ha) (hfc ▸ hb),
+      fun i a ha => by rw [hlen]; exact hfb.inStore i a (hfc ▸ ha),
+      fun hne i a ha => ?_, fun hne => ?_, fun hne e p hp hns hle => ?_, h.baseLen, h.baseBelowTail⟩⟩
   · rw [hcell]; exact hdec e (hlen ▸ he)
   · rw [h.packed.cell] at hc
     rw [hcell] at hraw
@@ -760,6 +765,18 @@ theorem _root_.Layered.Terms.TermStoreOK.of_same {L L' : verified_arena.Arena le
   · have hne' : s.free_tail.val ≠ [] := by rw [← h.freeTail]; exact hne
     rw [h.freeTailBase hne', hlen]
     exact htb hne'
+  · have hne' : s.free_tail.val ≠ [] := by rw [← h.freeTail]; exact hne
+    rw [h.freeTailBase hne']
+    exact hfb.belowTail hne' i a (hfc ▸ ha)
+  · have hne' : s.free_tail.val ≠ [] := by rw [← h.freeTail]; exact hne
+    rw [h.freeTailBase hne', h.freeTail, hlen]
+    exact hfb.tailEnd hne'
+  · have hne' : s.free_tail.val ≠ [] := by rw [← h.freeTail]; exact hne
+    have htb' : tailBound s' e.val = tailBound s e.val := by
+      simp only [tailBound, h.freeTail, h.freeTailBase hne']
+    rw [htb']
+    rw [h.freeTailBase hne'] at hle
+    exact hfb.tailSat hne' e p (by rw [← h.packed.cell]; exact hp) hns hle
 
 /-- `StoreOK` holds of any store that reads the same and holds the same caches. -/
 theorem _root_.Layered.Terms.StoreOK.of_same {L L' : verified_arena.Arena level_ast.Univ}
@@ -1117,7 +1134,7 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
   obtain ⟨c1, hc1, hsc⟩ := bind_eq_ok hsc
   obtain ⟨c2, hc2, hsc⟩ := bind_eq_ok hsc
   obtain ⟨c3, hc3, hsc⟩ := bind_eq_ok hsc
-  obtain ⟨i, _, hsc⟩ := bind_eq_ok hsc
+  obtain ⟨i, hi, hsc⟩ := bind_eq_ok hsc
   cases Result.ok_injective hsc
   unfold term.Universes.fork_leased at hu
   obtain ⟨⟨⟨lv0, _⟩, lv1⟩, hlv, hu⟩ := bind_eq_ok hu
@@ -1136,10 +1153,16 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
                                      free_tail_base := core.num.Usize.MAX, hints := th0, free_names := c, subst_cache := c1,
                                      abstract_cache := c2, block_cache := c3, values := alloc.vec.Vec.new U32, base_len := i }:=
     ⟨hP.1, hE.1, hLa.1, hW.1, hN.1, hS'.1, hF.1, vec_eq_new_ph t.scope.free_tail htail,
-      fun hne => absurd htail hne⟩
+      fun hne => absurd htail hne, by
+        have := arena_len_spec (hP.2.wf ht.store.terms.store.packed) hi
+        have h1 := hP.1.len
+        have h2 := hP.2.len
+        simp only [termLen]
+        omega, fun hne => absurd rfl hne⟩
   have hTO : TermStoreSame t.scope { t.scope with packed := p1, extra := e1, level_args := l1,
                                                   wide_masks := w1, nats := n1, strs := s1, free_bounds := f1, hints := th1 }:=
-    ⟨hP.2, hE.2, hLa.2, hW.2, hN.2, hS'.2, hF.2, rfl, fun _ => rfl⟩
+    ⟨hP.2, hE.2, hLa.2, hW.2, hN.2, hS'.2, hF.2, rfl, fun _ => rfl,
+      by have h1 := hP.2.len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen] at h2 ⊢; omega, ht.store.terms.freeBounds.baseBelowTail⟩
   have hcell := hTC.termCell
   have hcEq := cache_fork_eq hc
   obtain ⟨hterms, hfn, -, -, -, -⟩ := ht.store
@@ -1192,7 +1215,9 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
   have hS : TermStoreSame t.scope { t.scope with packed := a, extra := a1, level_args := a2,
                                                  wide_masks := a3, nats := a4, strs := a5, free_bounds := a6, hints := th }:=
     ⟨arena_retire_same ha, arena_retire_same ha1, arena_retire_same ha2, arena_retire_same ha3,
-      arena_retire_same ha4, arena_retire_same ha5, arena_retire_same ha6, rfl, fun _ => rfl⟩
+      arena_retire_same ha4, arena_retire_same ha5, arena_retire_same ha6, rfl, fun _ => rfl,
+      by have h1 := (arena_retire_same ha).len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen] at h2 ⊢; omega,
+      ht.store.terms.freeBounds.baseBelowTail⟩
   exact ⟨ht.of_same ⟨hS, rfl, rfl, rfl, rfl, rfl⟩ hL rfl rfl rfl, hn.of_same hS hL, hS.arenasEq, hL.vals, rfl⟩
 
 /-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
