@@ -8,11 +8,11 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
 | M3 | 105 | 0 | 103 | 1 | 1 | 33 / 72 / 0 |
-| M4 | 111 | 0 | 22 | 0 | 89 | 81 / 30 / 0 |
+| M4 | 112 | 0 | 22 | 0 | 90 | 82 / 30 / 0 |
 | M5 | 76 | 0 | 67 | 0 | 9 | 43 / 33 / 0 |
 | M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
 | M6d | 6 | 0 | 1 | 0 | 5 | 1 / 5 / 0 |
-| **Total** | **473** | **0** | **368** | **1** | **104** | **248 / 219 / 6** |
+| **Total** | **474** | **0** | **368** | **1** | **105** | **249 / 219 / 6** |
 
 ## Complete Inventory
 
@@ -487,7 +487,8 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/HostBridge.lean` | `ctermNames_in_mentions` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
 | `layered/Layered/Stateful/HostBridge.lean` | `keepClosed_of_coneRefsClosed` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
 | `layered/Layered/Stateful/HostBridge.lean` | `univDenotes_iff_lvlDenotes` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
-| `layered/Layered/Stateful/HostBridge.lean` | `exprDenotes_iff_reads` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
+| `layered/Layered/Stateful/HostBridge.lean` | `exprDenotes_to_reads` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
+| `layered/Layered/Stateful/HostBridge.lean` | `reads_to_exprDenotes` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
 | `layered/Layered/Stateful/HostBridge.lean` | `exprProjTeleOK_iff_projTeleOK` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | S |
 | `layered/Layered/Stateful/HostBridge.lean` | `rowReadsT_to_rowReadsAsC` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
 | `layered/Layered/Stateful/HostBridge.lean` | `constCheckEv_of_derives` | M4 | shared host bridge (`Layered/Stateful/HostBridge`) | M |
