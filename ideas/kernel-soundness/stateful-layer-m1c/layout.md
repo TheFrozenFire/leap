@@ -1,6 +1,6 @@
 # Milestone 1c, nested support: three layout clauses
 
-Part of [section 5 of the milestone 1c plan](../stateful-layer-m1c.md). The text has not been compiled. Lean is cited on `origin/model-m1c` at `147c5d8b94` (`theory/Model/Inductive/Layout.lean`), the kernel on `origin/main` at `3c355f6958`.
+Part of [section 5 of the milestone 1c plan](../stateful-layer-m1c.md). The text has not been compiled. Lean is cited on `origin/model-m1c` at `147c5d8b94` (`theory/Model/Inductive/Layout.lean`), the kernel at `fd7185ea7f` (the `kernel/` tree of `origin/main` `5871502385`).
 
 All three are part of `BlockLayoutPos`, so each is an obligation of milestone 3 and each is carried by `blockLayoutPos_hosts`. None looks up a row outside the declaration's cone.
 
@@ -48,7 +48,7 @@ This is the clause `BlockLayoutPos` has for the block's own seeds (`Layout.lean:
 
 *The template's catalogue needs no clause.* The last conjunct of `ContainerCatalogueT` (`Layout.lean:128-131`) says that a name mentioned in the seeds or in a listed container's constructors, and neither a sibling nor listed, is a row that is not a former. So every former the template run can meet is listed, with the entry its rows determine.
 
-*What milestone 3 proves.* `check_zero_rank_inner` (`inductive.rs:2499`) builds its template from the stored constructor types of the group's container block, read from the environment. *Transport to a host:* the rows named are the container's former and constructor rows, which are in the cone because the cone is closed under `Row.refs` (`Model/Host.lean:66-95`).
+*What milestone 3 proves.* `check_zero_rank_inner` (`inductive.rs:2519`) builds its template from the stored constructor types of the group's container block, read from the environment. *Transport to a host:* the rows named are the container's former and constructor rows, which are in the cone because the cone is closed under `Row.refs` (`Model/Host.lean:66-95`).
 
 ## 3. A literal's expansion reads no primary
 
@@ -63,4 +63,4 @@ This is the clause `BlockLayoutPos` has for the block's own seeds (`Layout.lean:
 
 `natLiteralNames` and `stringLiteralNames` are `SessionTheory/DiscoverRun.lean:395-399`. With the premise, every head a literal's reading uses is a head of the predecessor, so the literal cases of `uniformOccs_primMap_selfUniformNoRec` ([metalean-uniform.md](metalean-uniform.md)) are `of_selfUniform`.
 
-*What milestone 3 proves.* `uniform` refuses a natural-number or string literal when one of the literal's support names is a name of the block (`literal_has_occ`, `inductive.rs:205-214`, called at `:359-364`), over the same two lists (`term.rs:70-72`). *Transport to a host:* the ten names are in `fixedNames` (`Model/Host.lean:27-35`), which a renaming fixes, so the premise is carried by the renaming's injectivity.
+*What milestone 3 proves.* `uniform` refuses a natural-number or string literal when one of the literal's support names is a name of the block (`literal_has_occ`, `inductive.rs:205-214`, called at `:371-376`), over the same two lists (`term.rs:70-72`). *Transport to a host:* the ten names are in `fixedNames` (`Model/Host.lean:27-35`), which a renaming fixes, so the premise is carried by the renaming's injectivity.
