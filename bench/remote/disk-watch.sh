@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# disk-watch.sh: the free disk of every running Boat VM (the pool's, and the workers' own and the kernel team's, which
-# remote/vms.tsv lists with their owners), run every 10 minutes by disk-watch.timer. A full disk fails every job on the VM and stops Boat's
+# disk-watch.sh: the free disk of every running Boat VM (the pool's, and the workers' own, which remote/vms.tsv lists with
+# their owners; not the kernel team's, whose users mind their disks), run every 10 minutes by disk-watch.timer. A full disk fails every job on the VM and stops Boat's
 # snapshots of it, so a VM below its low line of free GB is reported (low: by its cores, so by its machine type and disk: 8 GB on
 # a default VM (79 GB disk), 12 on a large one (147 GB), 25 on an xlarge (294 GB); near a full disk, where a job's
-# scratch has run it down past what the lease's trim to 40-60 GB free leaves): a POST of its owner (the worker, or pool, or kernel), free GB
+# scratch has run it down past what the lease's trim to 40-60 GB free leaves): a POST of its owner (the worker, or pool), free GB
 # and biggest directories to the infra agent's webhook (~/.config/leap-disk-watch/webhook), which messages the owner.
 # Before that, the watch clears leap-elab's rebuildable caches there itself (CACHES: whole directories, made again on
 # use; its native objects stay, whose compilation takes minutes), between jobs: while it holds every slot's lease lock
@@ -55,6 +55,7 @@ clear_caches() {
 alerts=()
 for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; worker_vms; cat "$IDLE_STOP"; } | sort -u); do
   [ ! -e "$R/stopped/$id" ] || continue
+  [ "$(owner "$id")" != kernel ] || continue
   case $(vm_state "$id" 2>/dev/null) in running|ready|idle) ;; *) continue ;; esac
   vm_ssh_config "$id" > /dev/null 2>&1 || continue
   read -r free used cores < <(vm_ssh_for 30 "$id" 'echo $(df -BG --output=avail,used /home/agent | tail -1 | tr -d G) $(nproc)' 2>/dev/null) || continue
