@@ -182,14 +182,14 @@ def QuoteLoopSoundSpec (rows : U32 → Option env.Decl)
       Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine))) : Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {e start : U32}
     {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine)},
-    Inv (engineWorld en) G Δ en → OuterOK rows en → e.val < arenaLen en.t.scope.nodes →
+    Inv (engineWorld en) G Δ en → OuterOK rows en → e.val < termLen en.t.scope →
     (∀ j, iter.start.val ≤ j → j < iter.«end».val → ∃ w a,
       en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ a.Below en.d.val ∧
         (G.handles.val w).Allows Δ) →
     fn iter en e start = Result.ok out →
     match out with
     | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧
-        e'.val < arenaLen en'.t.scope.nodes ∧
+        e'.val < termLen en'.t.scope ∧
         AppSpineOver (engineWorld en') e e' ∧ ∀ g, MotiveQuoteLoop g en en' G' Δ en.d.val iter start e e'
     | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧ QuoteOut r en' ∧
         ∀ e', r ≠ .Ok e'
@@ -559,7 +559,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       | neutral hh hargs => exact ⟨hh, hargs⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧ E.locals = en.locals ∧
-          e1.val < arenaLen E.t.scope.nodes ∧ QuoteHeadMotive E G1 Δ en.d.val ch es e1) ∨
+          e1.val < termLen E.t.scope ∧ QuoteHeadMotive E G1 Δ en.d.val ch es e1) ∨
         (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ p.2.locals = en.locals ∧ QuoteOut p.1 p.2 ∧
           ∀ e, p.1 ≠ .Ok e) := by
       cases hd with
@@ -872,7 +872,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
           obtain ⟨xv2, hxv2, h⟩ := bind_eq_ok h
           obtain ⟨bb, hbb, h⟩ := bind_eq_ok h
           have hlt1 := hseg.lt hp3.outer (hp3.lt hp2.outer (hout2 val1 rfl))
-          have hlt2 : body.val < arenaLen en4.t.scope.nodes := hout4 body rfl
+          have hlt2 : body.val < termLen en4.t.scope := hout4 body rfl
           obtain ⟨rd, hrd⟩ := hseg.outer.decodes hlt1
           obtain ⟨rbd, hrbd⟩ := hseg.outer.decodes hlt2
           obtain ⟨-, -, -, hsv2⟩ := view_val_spec hvw2 hxv2
@@ -1047,9 +1047,9 @@ include hF in
 otherwise reads back its weak head normal form: either way the result reads back as `e`. -/
 theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = Result.ok (.Ok w, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.reduce ck e = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.locals = ck.en.locals ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧ ∀ g, ReduceMotive g ck'.en G' Δ ck.en.d.val e w := by
+      w.val < termLen ck'.en.t.scope ∧ ∀ g, ReduceMotive g ck'.en G' Δ ck.en.d.val e w := by
   unfold check.Checker.reduce at h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   split at h
@@ -1179,7 +1179,7 @@ theorem infer_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hus : Δ.unsafe_ = false)
     (h : check.Checker.infer ck e true = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.locals = ck.en.locals ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧ ∀ g, InferMotive g ck'.en G' Δ ck.en.d.val e w := by
+      w.val < termLen ck'.en.t.scope ∧ ∀ g, InferMotive g ck'.en G' Δ ck.en.d.val e w := by
   unfold check.Checker.infer at h
   obtain ⟨⟨r0, en1⟩, hit, h⟩ := bind_eq_ok h
   unfold nbe.Engine.infer_term at hit

@@ -254,8 +254,8 @@ private theorem push_val {v v' : alloc.vec.Vec U32} {x : U32}
 /-- The goal of the dependency walk over the worklist `todo` from `self`. -/
 abbrev DepWalkPost (self out : parse.Input) (G : List U32) : Prop :=
   out.t = self.t ∧ out.env = self.env ∧ out.views = self.views ∧ out.recording_deps = self.recording_deps ∧
-    LocalClosed out (arenaCell self.t.scope.nodes) out.dep_graph.owner [] ∧
-    ∀ g ∈ G, Marked out.dep_graph.owner g ∨ ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) g n
+    LocalClosed out (termCell self.t.scope) out.dep_graph.owner [] ∧
+    ∀ g ∈ G, Marked out.dep_graph.owner g ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) g n
 
 private theorem noConst_leaf {nodes : Nat → Option expr_ast.Node} {e : U32} {x : expr_ast.Node}
     (hx : nodes e.val = some x) (hc : nodeConsts x = []) (hch : nodeChildren x = []) :
@@ -271,11 +271,11 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = ok out → out.1 = .Ok () →
       InMemoryArenaWF self.t.scope.nodes →
-      ∀ G : List U32, LocalClosed self (arenaCell self.t.scope.nodes) self.dep_graph.owner todo.val →
+      ∀ G : List U32, LocalClosed self (termCell self.t.scope) self.dep_graph.owner todo.val →
       (∀ g ∈ G, Marked self.dep_graph.owner g ∨ g ∈ todo.val ∨
-        ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) g n) →
+        ∀ n, ¬ ConstReach (termCell self.t.scope) g n) →
       DepWalkPost self out.2.1 G ∧
-        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
+        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
           todo.val := by
   partial_induct parse.Input.check_dependencies_for_loop_loop
   intro loop ih todo self out h hok hwf G hlc hG
@@ -306,21 +306,21 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
         self'.t = self.t → self'.env = self.env → self'.views = self.views →
         self'.recording_deps = self.recording_deps →
         ((self'.dep_graph.owner = self.dep_graph.owner ∧ todo'.val = todo1.val ∧
-            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) e n)) ∨
+            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) e n)) ∨
           (∃ v, v ≠ core.num.U32.MAX ∧ e.val < self.dep_graph.owner.val.length ∧
             self'.dep_graph.owner.val = self.dep_graph.owner.val.set e.val v ∧
-            ∃ x, arenaCell self.t.scope.nodes e.val = some x ∧
+            ∃ x, termCell self.t.scope e.val = some x ∧
               (Marked self.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared self n) ∧
               todo'.val = todo1.val ++ nodeChildren x)) →
         DepWalkPost self out.2.1 G ∧
-          MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
+          MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
             (todo1.val ++ [e]) := by
       intro self' todo' hrec ht he hv hrd hst
       have hst' : (self'.dep_graph.owner = self.dep_graph.owner ∧ todo'.val = todo1.val ∧
-            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) e n)) ∨
+            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) e n)) ∨
           (∃ v, v ≠ core.num.U32.MAX ∧ e.val < self.dep_graph.owner.val.length ∧
             self'.dep_graph.owner.val = self.dep_graph.owner.val.set e.val v ∧
-            ∃ x, arenaCell self.t.scope.nodes e.val = some x ∧
+            ∃ x, termCell self.t.scope e.val = some x ∧
               (Marked self.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared self n) ∧
               todo'.val = todo1.val ++ nodeChildren x) := hst
       obtain ⟨hlc', hG'⟩ := localClosed_step (inp' := self') (owner' := self'.dep_graph.owner) (todo' := todo'.val)
@@ -560,7 +560,7 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
             obtain ⟨o1, -, hc2⟩ := bind_eq_ok hc2
             have hfin : ∀ dg : parse.DepGraph, dg.owner = v →
                 s2 = .inr (.inr (.inl ({ self with dep_graph := dg }, todo2))) → DepWalkPost self out.2.1 G ∧
-                  MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner)
+                  MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner)
                     (Marked out.2.1.dep_graph.owner) (todo2.val ++ [e]) := by
               intro dg hdg hs2'
               have hl := fin_job _ _ (route_set _ _ hs2')
@@ -728,12 +728,12 @@ theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_a
 its root is declared, and the checked nodes stay closed. -/
 theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
     (hid : owner_id ≠ core.num.U32.MAX) (hwf : InMemoryArenaWF self.t.scope.nodes)
-    (hlc : LocalClosed self (arenaCell self.t.scope.nodes) self.dep_graph.owner [])
+    (hlc : LocalClosed self (termCell self.t.scope) self.dep_graph.owner [])
     (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-      LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-      (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
-      MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner) [root] := by
+      LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
+      (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
+      MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner) [root] := by
   unfold parse.Input.check_dependencies_for at h
   obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
@@ -750,7 +750,7 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
     · cases Result.ok_injective hv; exact fun _ => Iff.rfl
   have hlcv : ∀ (inp : parse.Input), inp.views = self.views → inp.env = self.env →
       ∀ (w : alloc.vec.Vec U32), (∀ u, Marked w u ↔ Marked v u) →
-      LocalClosed inp (arenaCell self.t.scope.nodes) w [] := by
+      LocalClosed inp (termCell self.t.scope) w [] := by
     intro inp hvw hen w hw
     refine ⟨fun u x hm hx => ?_, fun u hm => hlc.2 u ((hmv u).mp ((hw u).mp hm))⟩
     obtain ⟨h1, h2⟩ := hlc.1 u x ((hmv u).mp ((hw u).mp hm)) hx
@@ -767,15 +767,15 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
   obtain ⟨rp, hrp, h⟩ := bind_eq_ok h
   have hrp' := owner_index hrp
   rw [U32.cast_Usize_val_eq] at hrp'
-  have hroot : rp ≠ core.num.U32.MAX → ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n :=
+  have hroot : rp ≠ core.num.U32.MAX → ∀ n, ConstReach (termCell self.t.scope) root n → Declared self n :=
     fun hne n hr => LocalClosed.reach (hlcv self rfl rfl v (fun _ => Iff.rfl)) hr ⟨rp, hrp', hne⟩
   obtain ⟨s1, hs1, hk⟩ := bind_eq_ok h
   have fast : ∀ (x : parse.Input), s1 = .inr (.Ok (), x) → x.t = self.t → x.env = self.env →
       x.views = self.views → x.recording_deps = self.recording_deps → (∀ u, Marked x.dep_graph.owner u ↔ Marked v u) → rp ≠ core.num.U32.MAX →
       self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-        LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-        (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
-        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
+        LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
+        (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
+        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
           [root] := by
     intro x he ht hen hvw hrd hm hne
     subst he
@@ -784,9 +784,9 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
       fun _ _ _ u hu => .inl ((hmv u).mp ((hm u).mp hu))⟩
   have slow : s1 = .inl () →
       self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-        LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-        (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
-        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
+        LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
+        (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
+        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
           [root] := by
     intro he
     subst he
@@ -990,7 +990,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     (P : parse.Input → List U32 → Prop)
     (done_ : ∀ a, out.2.1 = a → P a [])
     (step : ∀ (a b : parse.Input) (tail next : List U32) (e : U32) (nd : expr_ast.Node),
-      arenaCell a.t.scope.nodes e.val = some nd →
+      termCell a.t.scope e.val = some nd →
       b.t = a.t → b.env = a.env → b.views = a.views → b.recording_deps = a.recording_deps → b.base_verdicts = a.base_verdicts →
       WalkLiteral a b nd → MarkStep a.dependencies tail b.dependencies next →
       (∀ u ∈ next, u ∈ tail ∨ u ∈ nodeChildren nd) →
@@ -1152,19 +1152,19 @@ theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
       InMemoryArenaWF self.t.scope.nodes →
-      ∀ G : List U32, ClosedB (Declared self) (arenaCell self.t.scope.nodes) self.dependencies todo.val →
+      ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
-        MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
+        MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   intro todo self out run accepted wf
-  let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (arenaCell self.t.scope.nodes) self.dependencies todo →
+  let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies [] ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
-        MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
+        MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
   apply depB_loop_induct (out := out) P _ _ todo self run accepted wf
   · intro a eq G hcb hG
     rw [eq]
@@ -1298,8 +1298,8 @@ theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
 plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
-    LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner [] ∧ ∀ j, memoFlag inp.dependencies j = false
-  else ClosedB (Declared inp) (arenaCell inp.t.scope.nodes) inp.dependencies []
+    LocalClosed inp (termCell inp.t.scope) inp.dep_graph.owner [] ∧ ∀ j, memoFlag inp.dependencies j = false
+  else ClosedB (Declared inp) (termCell inp.t.scope) inp.dependencies []
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=
@@ -1312,8 +1312,8 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
     (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
-      (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
-      MarksBound (arenaCell self.t.scope.nodes) (DepMarked self) (DepMarked self') [root] := by
+      (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
+      MarksBound (termCell self.t.scope) (DepMarked self) (DepMarked self') [root] := by
   unfold parse.Input.check_dependencies at h
   unfold DepClosed at hdc ⊢
   cases hrd : self.recording_deps with
@@ -1367,7 +1367,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
       obtain ⟨⟨result, self2, todo3⟩, hl, h⟩ := bind_eq_ok h
       obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hcb0 : ClosedB (Declared { self1 with dep_todo := v1 }) (arenaCell self.t.scope.nodes)
+      have hcb0 : ClosedB (Declared { self1 with dep_todo := v1 }) (termCell self.t.scope)
           self1.dependencies [root] := by
         refine ⟨fun u x hm hx => ?_, fun u hm => ?_, htail⟩
         swap
@@ -1391,7 +1391,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       · have hr2 : self2.recording_deps = false := l0.trans m4
         rw [ite_eq_right (by change ¬ self2.recording_deps = true; simp [hr2])]
         apply ClosedB.congr (inp := self2) (inp' := { self2 with dep_todo := todo3 }) (fun n => declared_congr rfl rfl)
-        change ClosedB (Declared self2) (arenaCell self2.t.scope.nodes) self2.dependencies []
+        change ClosedB (Declared self2) (termCell self2.t.scope) self2.dependencies []
         rw [l1]
         exact l4
       · exact (declared_congr (l3.trans m3) (l2.trans m2)).mp
@@ -1422,6 +1422,6 @@ def LiteralAt (nodes : Nat → Option expr_ast.Node) (root : U32) (nm : Lean.Nam
 /-- The literal dependencies of the marked roots and the cached string flag are spelled. -/
 structure LiteralAdmission (inp : parse.Input) : Prop where
   cached : inp.string_package = true → ∀ nm ∈ strLitNames, Spelled inp.env nm
-  memo : ∀ root nm, DepMarked inp root → LiteralAt (arenaCell inp.t.scope.nodes) root nm → Spelled inp.env nm
+  memo : ∀ root nm, DepMarked inp root → LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm
 
 end Layered.Session

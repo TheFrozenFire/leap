@@ -251,11 +251,11 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
   have hxn : ∀ e n, (engineWorld en).node e = some n → (engineWorld en').node e = some n :=
     fun e n hc => hx _ _ hc
   obtain ⟨hW, ⟨k1, k2, k3, k4, k5⟩, ⟨s1, s2, s3, s4, s5, s6, s7⟩⟩ := h
-  have hcl : ∀ e raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw →
+  have hcl : ∀ e raw, RawTermDenotes (termCell en.t.scope) e raw →
       CleanTerm (engineWorld en) S (fun _ => False) e → CleanTerm (engineWorld en') S (fun _ => False) e :=
     fun e raw hr hc => hc.mono_nodes hxn (fun _ => rfl) hr hk
   have hrty : ∀ n d, (maskWorld (engineWorld en) S).decl n = some d →
-      ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) d.ty raw :=
+      ∃ raw, RawTermDenotes (termCell en.t.scope) d.ty raw :=
     fun n d hd => by
       obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun n d hd)
       obtain ⟨raw, hraw, -⟩ := hE.tyClosed n d' hr
@@ -370,7 +370,7 @@ theorem RawNamed.clean {en : nbe.Engine} {e : U32} {S : U32 → Bool} {F : Nat �
 
 /-- A clean term of an engine's world that decodes avoids `S`. -/
 theorem RawNamed.of_clean {en : nbe.Engine} {e : U32} {raw : RawTerm} {S : U32 → Bool} {F : Nat → Prop}
-    (hr : RawTermDenotes (arenaCell en.t.scope.nodes) e raw) (h : CleanTerm (engineWorld en) S F e) :
+    (hr : RawTermDenotes (termCell en.t.scope) e raw) (h : CleanTerm (engineWorld en) S F e) :
     RawNamed en.t.scope.nodes e S :=
   ⟨raw, hr, fun c hc => h.1 c (cTermNames_of_constIn (fun _ => rfl) hr hc)⟩
 
@@ -407,7 +407,7 @@ theorem cleanWorld_of_named {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {S : U32 �
 theorem QuotePost.named {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : QuotePost rows G Δ en en' G')
     {e w : U32} (hcl : ∀ W T S F, WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
       CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w)
-    (hw : w.val < arenaLen en'.t.scope.nodes) {S : U32 → Bool} {F : Nat → Prop} (ho : OuterOK rows en)
+    (hw : w.val < termLen en'.t.scope) {S : U32 → Bool} {F : Nat → Prop} (ho : OuterOK rows en)
     (hfr : NamesFresh (engineWorld en) S) (hFlt : ∀ i, F i → i < en.locals.val.length)
     (hLS : LocalsScoped en.t.scope.nodes en.locals.val F) (hLN : LocalsNamed en.t.scope.nodes en.locals.val S F)
     (hRS : RawScoped en.t.scope.nodes e F) (hRN : RawNamed en.t.scope.nodes e S) :

@@ -170,8 +170,7 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     RepPhysFailed s rows' ∧
     RepRowsForward s k { g with rows := rows' } ∧
     RepMarks s k { g with rows := rows' } ctr ∧
-    RepCachesFailed s ∧
-    RepJobsFailed s
+    RepCachesFailed s
 
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 
@@ -215,7 +214,7 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
 
 /-- `parse.Input.check_universe_scope` updates only universe-scope memo tables while keeping
 `s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`, and establishing
-`TermLevelsIn ps tm` on `.Ok ()`. -/
+`tm.LevelsIn ps` on `.Ok ()`. -/
 theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {root nm : U32} {params : Slice U32} {ps : List Model.Name} {tm : Model.Term}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -224,7 +223,7 @@ theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : R
     (hps : List.Forall₂ (DenotesName s) params.val ps)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr ∧
-    (r = .Ok () → TermLevelsIn ps tm) := by
+    (r = .Ok () → tm.LevelsIn ps) := by
   sorry
 
 /-- Deferred installation (`parse.Input.install`) for a safe constant (`Axiom false`,

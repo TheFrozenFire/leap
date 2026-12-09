@@ -85,7 +85,7 @@ def CellsKept {α : Type} (a b : Nat → Option α) : Prop := ∀ i x, a i = som
 
 /-- `b` keeps every cell and every declaration row of `a`. -/
 structure InputCellsLe (a b : parse.Input) : Prop where
-  nodes : CellsKept (arenaCell a.t.scope.nodes) (arenaCell b.t.scope.nodes)
+  nodes : CellsKept (termCell a.t.scope) (termCell b.t.scope)
   levels : CellsKept (arenaCell a.t.u.levels) (arenaCell b.t.u.levels)
   keys : CellsKept (arenaCell a.env.name_keys) (arenaCell b.env.name_keys)
   decls : ∀ n d, lookupDeclInMap a.env.decls n = Result.ok (some d) → ∃ d', lookupDeclInMap b.env.decls n = Result.ok (some d')

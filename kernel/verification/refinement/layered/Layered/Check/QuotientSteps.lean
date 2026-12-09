@@ -148,7 +148,7 @@ theorem constant_scope {t t' : term.Terms} {n i : U32} {us : Slice U32}
 structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
     (rs : List (U32 × RawTerm)) (vs : List (U32 × (U32 × RawTerm))) : Prop where
   ok : StoreOK t.u.levels t.scope
-  raws : ∀ p ∈ rs, RawTermDenotes (arenaCell t.scope.nodes) p.1 p.2
+  raws : ∀ p ∈ rs, RawTermDenotes (termCell t.scope) p.1 p.2
   vars : ∀ p ∈ vs, VarOK t.scope.nodes locals p.1 p.2
   ext : ArenaExtends t0.scope.nodes t.scope.nodes
   scope : ScopeOnly t0 t
@@ -156,7 +156,7 @@ structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
 theorem QS.extend {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {i : U32} {r : RawTerm}
     (hq : QS t0 t locals rs vs) (hok : StoreOK t'.u.levels t'.scope) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
-    (hs : ScopeOnly t t') (hr : RawTermDenotes (arenaCell t'.scope.nodes) i r) : QS t0 t' locals ((i, r) :: rs) vs where
+    (hs : ScopeOnly t t') (hr : RawTermDenotes (termCell t'.scope) i r) : QS t0 t' locals ((i, r) :: rs) vs where
   ok := hok
   raws := fun p hp => by
     cases hp with
@@ -168,7 +168,7 @@ theorem QS.extend {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option 
 
 theorem qs_node {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {n : expr_ast.Node} {i : U32}
-    {r : RawTerm} (hq : QS t0 t locals rs vs) (hn : RawOfNode (arenaCell t.scope.nodes) n r)
+    {r : RawTerm} (hq : QS t0 t locals rs vs) (hn : RawOfNode (termCell t.scope) n r)
     (h : term.Terms.node t n = ok (i, t')) : QS t0 t' locals ((i, r) :: rs) vs := by
   obtain ⟨hok, hx, _, hr⟩ := terms_node_store_ok hq.ok hn h
   exact hq.extend hok hx (terms_node_scope h) hr

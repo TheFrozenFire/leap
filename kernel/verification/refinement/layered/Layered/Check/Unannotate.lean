@@ -56,13 +56,13 @@ theorem unannotated_loop_ok :
       (e1 : Std.U32) (r : U32),
       inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty
         gadgets e1 = ok r →
-      InMemoryArenaWF t.scope.nodes → ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e1 raw →
-        ∃ raw', RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
+      InMemoryArenaWF t.scope.nodes → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
+        ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
   partial_induct inductive.unannotated_loop
   intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 g ty gadgets e1 r h
     hw raw hr
-  have hstop : r = e1 → ∃ raw', RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
+  have hstop : r = e1 → ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
       Unannotates gadgets.unary.val gadgets.binary.val raw raw' := fun hre => ⟨raw, hre ▸ hr, .refl⟩
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   simp only [lift, bind_ok] at h
@@ -168,8 +168,8 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : InMemoryArena
     (h : inductive.unannotated ck ty = ok (e, ck')) :
     ∃ g : inductive.Gadgets, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) ∧
-      ∀ raw, RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty raw →
-        ∃ raw', RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw' ∧
+      ∀ raw, RawTermDenotes (termCell ck.en.t.scope) ty raw →
+        ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   unfold inductive.unannotated at h
   obtain ⟨⟨g, gadgets⟩, hg, h⟩ := bind_eq_ok h
@@ -199,11 +199,11 @@ gadget, `fun (α : Sort p) _ => α`. -/
 def GadgetOK (t : term.Terms) (rows : U32 → Option env.Decl) (binary : Bool) (n : U32) : Prop :=
   ∃ (d : env.Decl) (value : U32) (hints : env.Hints) (sort body l p : U32),
     rows n = some d ∧ d.kind = .Definition value hints ∧ d.unsafe_ = false ∧ d.«partial» = false ∧
-    d.params.val = [p] ∧ arenaCell t.scope.nodes value.val = some (.Lam sort body) ∧
-    arenaCell t.scope.nodes sort.val = some (.«Sort» l) ∧ arenaCell t.u.levels l.val = some (.Param p) ∧
-    (binary = false → arenaCell t.scope.nodes body.val = some (.Bound 0#u32)) ∧
-    (binary = true → ∃ a b, arenaCell t.scope.nodes body.val = some (.Lam a b) ∧
-      arenaCell t.scope.nodes b.val = some (.Bound 1#u32))
+    d.params.val = [p] ∧ termCell t.scope value.val = some (.Lam sort body) ∧
+    termCell t.scope sort.val = some (.«Sort» l) ∧ arenaCell t.u.levels l.val = some (.Param p) ∧
+    (binary = false → termCell t.scope body.val = some (.Bound 0#u32)) ∧
+    (binary = true → ∃ a b, termCell t.scope body.val = some (.Lam a b) ∧
+      termCell t.scope b.val = some (.Bound 1#u32))
 
 /-- The gadgets of `Gadgets::find` all have Lean's canonical definitions. -/
 def GadgetsOK (t : term.Terms) (rows : U32 → Option env.Decl) (g : inductive.Gadgets) : Prop :=
@@ -296,7 +296,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
               obtain ⟨s1, hs1, h7⟩ := bind_eq_ok h6
               -- the body's final bound variable
               have hfin : ∀ body1 : U32, s1 = .inl body1 → val = n ∧
-                  arenaCell t.scope.nodes body1.val = some (.Bound (core.convert.num.FromU32Bool.from binary)) := by
+                  termCell t.scope body1.val = some (.Bound (core.convert.num.FromU32Bool.from binary)) := by
                 intro body1 hs1e
                 subst hs1e
                 simp only at h7
@@ -406,8 +406,8 @@ theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 �
     (h : inductive.unannotated ck ty = ok (e, ck')) :
     ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       GadgetsInv ck.en.t rows (some g) ∧
-      ∀ raw, RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty raw →
-        ∃ raw', RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw' ∧
+      ∀ raw, RawTermDenotes (termCell ck.en.t.scope) ty raw →
+        ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
   exact ⟨g, rfl, hsome, gadgets_after hrows hwn hwl hg hsome hnone, hun⟩

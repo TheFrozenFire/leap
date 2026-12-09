@@ -119,7 +119,7 @@ theorem check_dependencies_in_imports {inp out : parse.Input} {root current : U3
     (hOwned : ∀ n d, rows n = some d → ∃ owner index,
       storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)))
     (h : parse.Input.check_dependencies inp root = ok (.Ok (), out)) :
-    ∀ n, ConstReach (arenaCell inp.t.scope.nodes) root n →
+    ∀ n, ConstReach (termCell inp.t.scope) root n →
       ∃ d owner index, rows n = some d ∧
         storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok (some (owner, index)) ∧
         parse.views.ModuleViews.includes inp.views current owner = ok true := by

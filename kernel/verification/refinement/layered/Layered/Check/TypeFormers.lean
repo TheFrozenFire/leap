@@ -258,11 +258,11 @@ include hF in
 either `e` itself or a certified reduct of it. -/
 theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.ensure_sort ck e = ok (.Ok l, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = ok (.Ok l, ck')) :
     ∃ G' w, QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      arenaCell ck'.en.t.scope.nodes w.val = some (.«Sort» l) ∧
+      termCell ck'.en.t.scope w.val = some (.«Sort» l) ∧
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧
+      w.val < termLen ck'.en.t.scope ∧
       ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
   unfold check.Checker.ensure_sort at h
@@ -307,7 +307,7 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
     (h : check.Checker.local ck ty val binder = ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ScopeOnly ck.en.t ck'.en.t ∧
-      arenaCell ck'.en.t.scope.nodes r.val = some (.Free x) ∧
+      termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
       Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = [] := by
   have hsc := checker_local_scope h
@@ -361,7 +361,7 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (h : check.Checker.local ck ty val binder = ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
-      arenaCell ck'.en.t.scope.nodes r.val = some (.Free x) ∧ ck'.gadgets = ck.gadgets ∧
+      termCell ck'.en.t.scope r.val = some (.Free x) ∧ ck'.gadgets = ck.gadgets ∧
       QuotePost rows G Δ ck.en ck'.en G ∧ ck'.en.«meta».val = [] := by
   have hsc := checker_local_scope h
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
@@ -379,10 +379,10 @@ include hF in
 theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : term.Terms}
     {te tv : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hmeta : en.«meta».val = []) (_hloc : en.locals.val ≠ [])
-    (he : RawTermDenotes (arenaCell en.t.scope.nodes) e te) (hv : RawTermDenotes (arenaCell en.t.scope.nodes) v tv)
+    (he : RawTermDenotes (termCell en.t.scope) e te) (hv : RawTermDenotes (termCell en.t.scope) v tv)
     (h : term.Terms.subst en.t e v = ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) r (te.substOne tv 0) := by
+      RawTermDenotes (termCell t'.scope) r (te.substOne tv 0) := by
   obtain ⟨hso, hok', hx, hr⟩ := terms_subst_ok ho.store he hv h
   have hu : t'.u = en.t.u := by rw [hso]
   have hsc : ScopeOnly en.t t' := hso
@@ -512,7 +512,7 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
 annotation is that local's type. -/
 theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : InMemoryArenaWF ck.en.t.scope.nodes)
     (h : check.Checker.annotation ck p = ok pt) :
-    ∃ (i : U32) (o : Option U32), arenaCell ck.en.t.scope.nodes p.val = some (.Free i) ∧
+    ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by
   unfold check.Checker.annotation at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -554,7 +554,7 @@ theorem QuotePost.lvl {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : Quote
 /-- A constructor's parameter domain `d` converts with the type of the block's parameter `p`, a checker
 local. -/
 def ParamCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (d p : U32) : Prop :=
-  ∃ (i pt : U32) (o : Option U32) (va vb : CVal), arenaCell en.t.scope.nodes p.val = some (.Free i) ∧
+  ∃ (i pt : U32) (o : Option U32) (va vb : CVal), termCell en.t.scope p.val = some (.Free i) ∧
     en.locals.val[i.val]? = some (pt, o) ∧ Replays W T Δ (.eval CEnv.empty d va) ∧
     Replays W T Δ (.eval CEnv.empty pt vb) ∧ ConvReplays W T Δ va vb
 
@@ -584,7 +584,7 @@ stripped of gadget annotations or a parameter whose type converts with `a`. -/
 def BinderFact (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : Option inductive.Gadgets)
     (params : alloc.vec.Vec U32) (np k : Nat) (xa : U32 × U32) : Prop :=
   ∃ q, VarOK en.t.scope.nodes en.locals xa.1 q ∧ (k < np → params.val[k]? = some xa.1) ∧
-    ((∃ ra g ty, gs = some g ∧ RawTermDenotes (arenaCell en.t.scope.nodes) xa.2 ra ∧
+    ((∃ ra g ty, gs = some g ∧ RawTermDenotes (termCell en.t.scope) xa.2 ra ∧
         Unannotates g.unary.val g.binary.val ra q.2 ∧ en.locals.val[q.1.val]? = some (ty, none)) ∨
       ParamCert W T Δ en xa.2 xa.1)
 
@@ -613,7 +613,7 @@ first family's parameter, whose type converts with the domain. -/
 def BinderPolarity (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : Option inductive.Gadgets)
     (first : Bool) (np k : Nat) (xa : U32 × U32) : Prop :=
   ((first = true ∨ np ≤ k) → ∃ q, VarOK en.t.scope.nodes en.locals xa.1 q ∧ ∃ ra g ty, gs = some g ∧
-      RawTermDenotes (arenaCell en.t.scope.nodes) xa.2 ra ∧ Unannotates g.unary.val g.binary.val ra q.2 ∧
+      RawTermDenotes (termCell en.t.scope) xa.2 ra ∧ Unannotates g.unary.val g.binary.val ra q.2 ∧
       en.locals.val[q.1.val]? = some (ty, none)) ∧
     ((first = false ∧ k < np) → ParamCert W T Δ en xa.2 xa.1)
 
@@ -644,7 +644,7 @@ theorem former_tele_loop_ok :
           alloc.vec.Vec U32)),
       inductive.type_former_telescope_loop ck ty np first params ty1 count il = ok out →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
-        ck.en.«meta».val = [] → ty1.val < arenaLen ck.en.t.scope.nodes → count.val ≤ ck.en.locals.val.length →
+        ck.en.«meta».val = [] → ty1.val < termLen ck.en.t.scope → count.val ≤ ck.en.locals.val.length →
         ∀ pqs, OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs →
         (first = false → ValueFree ck.en.locals pqs) →
         (first = true → count.val ≤ np.val → params.val.length = count.val) →
@@ -652,7 +652,7 @@ theorem former_tele_loop_ok :
         GadgetsInv ck.en.t rows ck.gadgets →
         match out with
         | .inl (cnt, tyF, ilF, ckF, pF) => ∃ G' xs, QuotePost rows G Δ ck.en ckF.en G' ∧
-            TeleSteps (engineWorld ckF.en) G'.locals Δ (arenaCell ckF.en.t.scope.nodes) ty1 xs tyF ∧
+            TeleSteps (engineWorld ckF.en) G'.locals Δ (termCell ckF.en.t.scope) ty1 xs tyF ∧
             cnt.val = count.val + xs.length ∧ (∃ u, LvlEval (arenaCell ckF.en.t.u.levels) ilF u) ∧
             (∃ pqs', OpenedRun ckF.en.t.scope.nodes ckF.en.locals pF.val pqs') ∧
             ((first = false ∨ np.val ≤ count.val) → pF = params) ∧
@@ -678,7 +678,7 @@ theorem former_tele_loop_ok :
                 TeleScoped F qs ∧ LocalsScoped ckF.en.t.scope.nodes ckF.en.locals.val (addQs F qs) ∧
                 LocalsNamed ckF.en.t.scope.nodes ckF.en.locals.val S (addQs F qs) ∧
                 RawScoped ckF.en.t.scope.nodes tyF (addQs F qs) ∧ RawNamed ckF.en.t.scope.nodes tyF S ∧
-                TeleStepsClean (engineWorld ckF.en) G'.locals Δ (arenaCell ckF.en.t.scope.nodes) (fun c => S c = false)
+                TeleStepsClean (engineWorld ckF.en) G'.locals Δ (termCell ckF.en.t.scope) (fun c => S c = false)
                   F ty1 xs tyF) ∧
               (first = true → ∀ F, (∀ i, F i → i < ck.en.locals.val.length) →
                 LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F → LocalsLit ck.en.t.scope.nodes ck.en.locals.val F →
@@ -706,7 +706,7 @@ theorem former_tele_loop_ok :
     have hdom : ∀ (ck1 : check.Checker) (params1 : alloc.vec.Vec U32) (il1 : Option U32) (b1 x : U32),
         s1 = .inl (ck1, params1, il1, b1, x) →
         ∃ G1, QuotePost rows G Δ ck.en ck1.en G1 ∧ ck1.en.locals.val ≠ [] ∧ b1 = b ∧
-          x.val < arenaLen ck1.en.t.scope.nodes ∧
+          x.val < termLen ck1.en.t.scope ∧
           (∃ pqs1, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params1.val pqs1) ∧
           ((first = false ∨ np.val ≤ count.val) → params1 = params) ∧
           (first = true → count.val < np.val → params1.val = params.val ++ [x]) ∧
@@ -717,7 +717,7 @@ theorem former_tele_loop_ok :
               (∀ c, ConstIn c q.2 → ConstIn c ra) ∧ (RawHasLit strGate q.2 → RawHasLit strGate ra) ∧
               ck1.en.locals.val = ck.en.locals.val ++ added ++ [(tyl, none)] ∧
               q.1.val = (ck.en.locals.val ++ added).length ∧
-              RawTermDenotes (arenaCell ck1.en.t.scope.nodes) tyl q.2 ∧ (first = false → np.val ≤ count.val)) ∨
+              RawTermDenotes (termCell ck1.en.t.scope) tyl q.2 ∧ (first = false → np.val ≤ count.val)) ∨
             (first = false ∧ count.val < np.val ∧ params.val[count.val]? = some x)) ∧
           (np.val ≤ count.val → ∀ q, VarOK ck1.en.t.scope.nodes ck1.en.locals x q →
             ck.en.locals.val.length ≤ q.1.val) ∧
@@ -987,7 +987,7 @@ theorem former_tele_loop_ok :
         have hs3eq := (Result.ok_injective hs3').symm
         subst hs3eq
         have hJ : loop ck2 ty np first params1 val count1 il1 = ok out := hO
-        have hty2 : ty2.val < arenaLen t1.scope.nodes := by
+        have hty2 : ty2.val < termLen t1.scope := by
           obtain ⟨n0, hc0⟩ := rtd_cell hr2
           exact arenaCell_some_lt hq2.outer.store.terms.nodesWF hc0
         obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, hlitw⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
@@ -1188,10 +1188,10 @@ theorem former_tele_loop_ok :
               (hfr2.engine hq2.outer.env hq3.env hq3.known hq3.xN) (hLN1.grow hq23.xN hq23.locals hF1) hNv
             refine ⟨⟨hq0F, hT'⟩, by rw [← addQs_cons_eq]; exact hLF, by rw [← addQs_cons_eq]; exact hLNF,
               by rw [← addQs_cons_eq]; exact hRF, hNF, ?_⟩
-            have hcellx : arenaCell ckF.en.t.scope.nodes x.val = some (.Free q0.1) := by
+            have hcellx : termCell ckF.en.t.scope x.val = some (.Free q0.1) := by
               obtain ⟨_, _, hc, -, -⟩ := hv0F
               exact hc
-            have hFx : (fun idx => F idx ∨ ∃ xi : U32, arenaCell ckF.en.t.scope.nodes x.val = some (.Free xi) ∧
+            have hFx : (fun idx => F idx ∨ ∃ xi : U32, termCell ckF.en.t.scope x.val = some (.Free xi) ∧
                 idx = xi.val) = (fun i => F i ∨ i = q0.1.val) :=
               funext fun idx => propext ⟨fun h => h.imp id (fun ⟨xi, hc, he⟩ => by
                 rw [hcellx] at hc; cases hc; exact he), fun h => h.imp id (fun he => ⟨q0.1, hcellx, he⟩)⟩
@@ -1327,14 +1327,14 @@ reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
 theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {np : Usize} {first : Bool}
     {params params' : alloc.vec.Vec U32} {cnt : Usize} {tyF il : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (hty : ty.val < arenaLen ck.en.t.scope.nodes) {pqs : List (U32 × RawTerm)}
+    (hty : ty.val < termLen ck.en.t.scope) {pqs : List (U32 × RawTerm)}
     (hparams : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs) (hfst0 : first = true → params.val = [])
     (hnone0 : first = false → ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.type_former_telescope ck ty np first params = ok (.Ok (cnt, tyF, il), ck', params')) :
     ∃ G' w xs, QuotePost rows G Δ ck.en ck'.en G' ∧
       (w = ty ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ ty w) ∧
-      TeleSteps (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) w xs tyF ∧
+      TeleSteps (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) w xs tyF ∧
       cnt.val = xs.length ∧ (∃ u, LvlEval (arenaCell ck'.en.t.u.levels) il u) ∧
       (∃ pqs', OpenedRun ck'.en.t.scope.nodes ck'.en.locals params'.val pqs' ∧
         (first = true → RawScoped ck.en.t.scope.nodes ty (fun _ => False) → TeleScoped (fun _ => False) pqs') ∧
@@ -1360,7 +1360,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           (w = ty ∨ (WhnfCert (engineWorld ck'.en) G'.locals Δ ty w ∧
             (∀ i, ¬ CTermFrees (engineWorld ck'.en).node w i) ∧
             (∀ c, CTermNames (engineWorld ck'.en).node w c → S c = false))) ∧
-          TeleStepsClean (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) (fun c => S c = false)
+          TeleStepsClean (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) (fun c => S c = false)
             (fun _ => False) w xs tyF ∧
           RawScoped ck'.en.t.scope.nodes tyF (addQs (fun _ => False) qs) ∧ RawNamed ck'.en.t.scope.nodes tyF S ∧
           LocalsScoped ck'.en.t.scope.nodes ck'.en.locals.val (addQs (fun _ => False) qs) ∧
@@ -1476,8 +1476,8 @@ at a reduct whose weak head normal form is a sort node of level `ul`. -/
 def FormerCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : Option inductive.Gadgets)
     (params : alloc.vec.Vec U32) (np : Nat) (ty : U32) (n : Nat) (ul : Lvl) : Prop :=
   ∃ τ u w xs tyF s l, Replays W T Δ (.infer .full CEnv.empty ty τ) ∧ Replays W T Δ (.whnf τ (.sort u)) ∧
-    (w = ty ∨ WhnfCert W T Δ ty w) ∧ TeleSteps W T Δ (arenaCell en.t.scope.nodes) w xs tyF ∧ xs.length = n ∧
-    (s = tyF ∨ WhnfCert W T Δ tyF s) ∧ arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
+    (w = ty ∨ WhnfCert W T Δ ty w) ∧ TeleSteps W T Δ (termCell en.t.scope) w xs tyF ∧ xs.length = n ∧
+    (s = tyF ∨ WhnfCert W T Δ tyF s) ∧ termCell en.t.scope s.val = some (.«Sort» l) ∧
     LvlEval (arenaCell en.t.u.levels) l ul ∧
     (∀ k (hk : k < xs.length), BinderFact W T Δ en gs params np k (xs[k]'hk)) ∧
     ∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
@@ -1507,19 +1507,19 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
     Replays W T Δ (.whnf τ (.sort u)) ∧
     (w = ty ∨ (WhnfCert W T Δ ty w ∧
       (∀ i, ¬ CTermFrees W.node w i) ∧ (∀ c, CTermNames W.node w c → K c))) ∧
-    TeleStepsClean W T Δ (arenaCell en.t.scope.nodes) K (fun _ => False) w xs tyF ∧
+    TeleStepsClean W T Δ (termCell en.t.scope) K (fun _ => False) w xs tyF ∧
     (s = tyF ∨ (WhnfCert W T Δ tyF s ∧
       (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c))) ∧
-    arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
+    termCell en.t.scope s.val = some (.«Sort» l) ∧
     LvlEval (arenaCell en.t.u.levels) l ul ∧
     (∀ k (hk : k < xs.length), BinderFact W T Δ en gs params np k (xs[k]'hk)) ∧
     (∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
       ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
         (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
     (∀ (k : Nat) (hk : k < xs.length),
-      ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
+      ∃ xi : U32, termCell en.t.scope (xs[k]'hk).1.val = some (.Free xi) ∧
         (∀ (j : Nat) (hj : j < k),
-          ∀ xj, arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+          ∀ xj, termCell en.t.scope (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
             xj ≠ xi))
 
 /-- Every `FormerCertClean` certificate forgets to a `TypeFormers.FormerCert` certificate. -/
@@ -1572,7 +1572,7 @@ theorem FormerCertClean.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine
 theorem FormerCertClean.binder_cells {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine}
     {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {K : U32 → Prop} {ty : U32} {np : Nat}
     {xs : List (U32 × U32)} {ul : Lvl} (h : FormerCertClean W T Δ en gs params K ty np xs ul) :
-    ∀ k (hk : k < xs.length), ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
+    ∀ k (hk : k < xs.length), ∃ xi : U32, termCell en.t.scope (xs[k]'hk).1.val = some (.Free xi) ∧
       xi.val < en.locals.val.length := by
   intro k hk
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ⟨qs, hqs, -⟩, -⟩ := h
@@ -1644,7 +1644,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
       inductive.check_type_formers_loop iter ck np params result ils = ok out →
       ∀ (G : Ghost) (Δ : Ctx) (ul : Lvl), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
         ck.en.«meta».val = [] →
-        (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ind.d.ty.val < arenaLen ck.en.t.scope.nodes) →
+        (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ind.d.ty.val < termLen ck.en.t.scope) →
         ∀ pqs, OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs → TeleScoped (fun _ => False) pqs →
         (0 < iter.count.val → ValueFree ck.en.locals pqs) →
         (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawScoped ck.en.t.scope.nodes ind.d.ty (fun _ => False)) →
@@ -1675,7 +1675,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                 xs.length = np.val + (iter.iter.slice.val[iter.iter.i + j]'hj).indices.val ∧
                 FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
                   (fun c => S c = false) (iter.iter.slice.val[iter.iter.i + j]'hj).d.ty np.val xs ul' ∧
-                (∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+                (∀ k (hk : k < xs.length) xi, termCell out.2.1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
                   ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
                 ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en
                   out.2.1.gadgets (decide (iter.count.val + j = 0)) np.val k (xs[k]'hk) := by
@@ -1823,7 +1823,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
                       fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩
                 · have hlen' : (xs.map (·.1)).length = qsF.length := hqsF.length_eq
-                  have hget : ∀ j (hj : j < xs.length), arenaCell ck3.en.t.scope.nodes (xs[j]'hj).1.val =
+                  have hget : ∀ j (hj : j < xs.length), termCell ck3.en.t.scope (xs[j]'hj).1.val =
                       some (.Free (qsF[j]'(by rw [← hlen']; simpa using hj)).1) := fun j hj => by
                     obtain ⟨_, _, hc, -, -⟩ := hqsF.get (i := j) (by simpa using hj) (by rw [← hlen']; simpa using hj)
                     simpa using hq3.xN _ _ hc
@@ -2010,7 +2010,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
     {out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
       check.Checker × alloc.vec.Vec U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (htys : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope.nodes ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.check_type_formers ck inds np params = ok out) :
@@ -2030,7 +2030,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
           ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = np.val + (inds.val[s]'hs).indices.val ∧
             FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
               (fun c => S c = false) (inds.val[s]'hs).d.ty np.val xs ul ∧
-            (∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+            (∀ k (hk : k < xs.length) xi, termCell out.2.1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by

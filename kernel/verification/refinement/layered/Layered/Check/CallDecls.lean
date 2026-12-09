@@ -116,7 +116,7 @@ theorem flush_declsClosed
   have hdgF : out.dep_graph = mid.dep_graph := hdgF0
   have hown : out.dep_graph.owner = inp.dep_graph.owner ∨ out.dep_graph.owner.val = [] := by
     rw [hdgF]; exact hownM
-  have hfn : arenaCell out.t.scope.nodes = arenaCell inp.t.scope.nodes := funext f.nodes
+  have hfn : termCell out.t.scope = termCell inp.t.scope := funext f.nodes
   have hkn : arenaCell out.env.name_keys = arenaCell inp.env.name_keys := funext f.keys
   have hx : ArenaExtends inp.t.scope.nodes out.t.scope.nodes := arenaExtends_of_cells f.nodes
   have spell {nm} : Spelled inp.env nm → Spelled out.env nm := by

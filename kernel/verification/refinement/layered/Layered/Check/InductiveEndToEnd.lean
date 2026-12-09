@@ -339,7 +339,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
     (hDS : ∀ n d value hints occ, rows n = some d → d.kind = .Definition value hints → d.unsafe_ = false →
       d.«partial» = false → L.B.resolve n = some occ → RowReadsAsC L (declInfo d) occ)
     (hOK : GadgetsOK t rows gad)
-    (hndm : ∀ e nd, arenaCell t.scope.nodes e = some nd → L.nodes e = some nd)
+    (hndm : ∀ e nd, termCell t.scope e = some nd → L.nodes e = some nd)
     (hlvm : ∀ k u, arenaCell t.u.levels k = some u → L.srcLevels k = some u) :
     GadgetsSound L gad.unary.val gad.binary.val := by
   refine ⟨?_, ?_⟩
@@ -450,7 +450,7 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     (hL : WorldAgreesC W g K L)
     (hOK : GadgetsOK t rows gad)
     (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
-    (hnd : L.nodes = arenaCell t.scope.nodes)
+    (hnd : L.nodes = termCell t.scope)
     (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
     GadgetsSound L gad.unary.val gad.binary.val :=
   gadgetsSound_of_rows (fun n d _ _ occ hrow _ _ _ hres =>
@@ -466,7 +466,7 @@ theorem gadgetsSound_of_gadgetsInv {W : World} {g : GenContextC} {K : U32 → Pr
     (hInv : GadgetsInv t rows gs)
     (hSome : gs = some gad)
     (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
-    (hnd : L.nodes = arenaCell t.scope.nodes)
+    (hnd : L.nodes = termCell t.scope)
     (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
     GadgetsSound L gad.unary.val gad.binary.val :=
   gadgetsSound_of_gadgetsOK hL (hInv gad hSome) hRowW hnd hlv
@@ -602,7 +602,7 @@ theorem recAllowed_of_generate_phase3 {ζ : Sigs} {ι : IndSig} (I : Inductive �
     (hDen : LvlDenotes ps ul (hEqLen ▸ I.level))
     (hEmptyCtors : inds.val.length = 1 → ctors.val = [] → ∀ s : Fin ι.nsorts, ι.nctors s = 0)
     (hSingleSub : ∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-      RawTermDenotes (arenaCell t.scope.nodes) c0.d.ty rc →
+      RawTermDenotes (termCell t.scope) c0.d.ty rc →
       FieldsFixedOrProp W T Δ en rc np pqs →
       (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
       (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -612,7 +612,7 @@ theorem recAllowed_of_generate_phase3 {ζ : Sigs} {ι : IndSig} (I : Inductive �
     (hb : b = false → term.Terms.positive t res = Result.ok true ∨
       (inds.val.length = 1 ∧ ctors.val = []) ∨
       (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-        RawTermDenotes (arenaCell t.scope.nodes) c0.d.ty rc ∧
+        RawTermDenotes (termCell t.scope) c0.d.ty rc ∧
         FieldsFixedOrProp W T Δ en rc np pqs))
     {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (hPropOnly : b = true → l = .zero) :
@@ -655,7 +655,7 @@ theorem formers_of_generate_inner
     (huns : Δ1.unsafe_ = false)
     (hL₁ : WorldAgreesC (engineWorld ck1.en) g₁ (fun c => S c = false) L₁)
     (hRes : ∀ c occ, L₁.B.resolve c = some occ → S c = false)
-    (hLnd : L₁.nodes = arenaCell ck1.en.t.scope.nodes)
+    (hLnd : L₁.nodes = termCell ck1.en.t.scope)
     (hLps : L₁.ps = Δ1.params) (hLu : L₁.unsafe_ = false)
     (hLsrc : ∀ u : U32, L₁.srcLevels u.val = arenaCell ck1.en.t.u.levels u.val)
     (hLsrcNat : ∀ k : Nat, L₁.srcLevels k = arenaCell ck1.en.t.u.levels k)
@@ -665,7 +665,7 @@ theorem formers_of_generate_inner
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
         FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+        (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i0.params.val k (xs[k]'hk))
@@ -678,13 +678,13 @@ theorem formers_of_generate_inner
       TeleWF L₁.E (fun _ => True) .nil Δ_params₀ ∧
       LvlDenotes L₁.ps ul lv₀ ∧
       (∀ (k : Nat) (hk : k < i0.params.val) (y idx : U32), params.val[k]? = some y →
-        arenaCell ck1.en.t.scope.nodes y.val = some (.Free idx) →
+        termCell ck1.en.t.scope y.val = some (.Free idx) →
         ∃ (pt : U32) (φ_k₀ : U32 → Option (Var k)) (lt₀' : Expr L₁.ζ L₁.ps.length k) (lvx₀ : Level L₁.ps.length),
           ck1.en.locals.val[idx.val]? = some (pt, none) ∧
           (∀ j (hj : j < k) y' xj, params.val[j]? = some y' →
-            arenaCell ck1.en.t.scope.nodes y'.val = some (.Free xj) → φ_k₀ xj = some ⟨j, hj⟩) ∧
+            termCell ck1.en.t.scope y'.val = some (.Free xj) → φ_k₀ xj = some ⟨j, hj⟩) ∧
           (∀ fv, (∀ j, j < k → ∀ y', params.val[j]? = some y' →
-            arenaCell ck1.en.t.scope.nodes y'.val ≠ some (.Free fv)) → φ_k₀ fv = none) ∧
+            termCell ck1.en.t.scope y'.val ≠ some (.Free fv)) → φ_k₀ fv = none) ∧
           (∀ i, Avoids (engineWorld ck1.en) pt i) ∧
           ExprDenotes L₁.E .all L₁.B L₁.nodes L₁.srcLevels L₁.ps L₁.hnodup (varTele (splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1) φ_k₀ pt lt₀' ∧
           ExprProjTeleOK L₁.E L₁.B L₁.nodes pt lt₀' ∧
@@ -703,10 +703,10 @@ theorem formers_of_generate_inner
   -- Shared fresh-binder helper: discharges `l.ty` / `RepC` / `TypeEq` whenever `BinderPolarity`
   -- opened a fresh local (`s = 0` or `np ≤ k`).
   have hFreshBinder : ∀ {xa : U32 × U32} {xi : U32},
-      arenaCell ck1.en.t.scope.nodes xa.1.val = some (.Free xi) →
+      termCell ck1.en.t.scope xa.1.val = some (.Free xi) →
       (∃ q, VarOK ck1.en.t.scope.nodes ck1.en.locals xa.1 q ∧
         ∃ ra g ty, ck1.gadgets = some g ∧
-          RawTermDenotes (arenaCell ck1.en.t.scope.nodes) xa.2 ra ∧
+          RawTermDenotes (termCell ck1.en.t.scope) xa.2 ra ∧
           Unannotates g.unary.val g.binary.val ra q.2 ∧
           ck1.en.locals.val[q.1.val]? = some (ty, none)) →
       (∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) →
@@ -776,12 +776,12 @@ theorem formers_of_generate_inner
       let Δ_pre₀ : Metalean.Ctx L₁.ζ L₁.ps.length 0 k :=
         (splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1
       ∃ (φ_k₀ : U32 → Option (Var k)),
-        (∀ j (hj : j < k) xj, arenaCell ck1.en.t.scope.nodes (xs₀[j]'(by omega)).1.val = some (.Free xj) →
+        (∀ j (hj : j < k) xj, termCell ck1.en.t.scope (xs₀[j]'(by omega)).1.val = some (.Free xj) →
           φ_k₀ xj = some ⟨j, hj⟩) ∧
-        (∀ fv, (∀ j (hj : j < k), arenaCell ck1.en.t.scope.nodes (xs₀[j]'(by omega)).1.val ≠ some (.Free fv)) →
+        (∀ fv, (∀ j (hj : j < k), termCell ck1.en.t.scope (xs₀[j]'(by omega)).1.val ≠ some (.Free fv)) →
           φ_k₀ fv = none) ∧
         (∀ (idx pt : U32) (o : Option U32),
-          arenaCell ck1.en.t.scope.nodes (xs₀[k]'(by omega)).1.val = some (.Free idx) →
+          termCell ck1.en.t.scope (xs₀[k]'(by omega)).1.val = some (.Free idx) →
           ck1.en.locals.val[idx.val]? = some (pt, o) →
           ∃ (lt₀' : Expr L₁.ζ L₁.ps.length k) (lvx₀ : Level L₁.ps.length),
             (∀ i, Avoids (engineWorld ck1.en) pt i) ∧
@@ -820,7 +820,7 @@ theorem formers_of_generate_inner
       exact Option.some.inj hy
     obtain ⟨φ_k₀, hMap, hOut, hTab⟩ := hParam0 k hk
     obtain ⟨q, ⟨_, _, hcq, _, _⟩, _, _, ty, _, _, _, hlocq⟩ := (hPol₀ k (by omega)).1 (.inl (by simp))
-    have hcq' : arenaCell ck1.en.t.scope.nodes y.val = some (.Free q.1) := by rw [← hyk]; exact hcq
+    have hcq' : termCell ck1.en.t.scope y.val = some (.Free q.1) := by rw [← hyk]; exact hcq
     have hq1 : q.1 = idx := by rw [hcy] at hcq'; cases hcq'; rfl
     subst hq1
     obtain ⟨lt, lvx, hav, hden, hpt, hty, heq⟩ := hTab q.1 ty none (by rw [hyk]; exact hcy) hlocq
@@ -859,11 +859,11 @@ theorem formers_of_generate_inner
             (splitTele0 (p := p) (q := m - p) (Γm.castEnd (by omega))).1
             (splitTele0 (p := p) (q := i0.params.val - p) (Δ_params₀.castEnd (by omega))).1) ∧
         (∀ (j : Nat) (hj : j < m) (hjx : j < xs_s.length) (xj : U32),
-          arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val = some (.Free xj) →
+          termCell ck1.en.t.scope (xs_s[j]'hjx).1.val = some (.Free xj) →
           φm xj = some ⟨j, hj⟩) ∧
         (∀ (fv : U32),
           (∀ (j : Nat) (hj : j < m) (hjx : j < xs_s.length),
-            arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val ≠ some (.Free fv)) →
+            termCell ck1.en.t.scope (xs_s[j]'hjx).1.val ≠ some (.Free fv)) →
           φm fv = none)
     have hP0 : P_ctx .nil (fun _ => none) := by
       refine ⟨fun p hp hpm => ?_, fun _ hj => absurd hj (Nat.not_lt_zero _), fun _ _ => rfl⟩
@@ -882,7 +882,7 @@ theorem formers_of_generate_inner
           subst m
           obtain ⟨hPeq, hPmap, hPout⟩ := hPkCtx
           have hPmap1 : ∀ (j : Nat) (hj : j < k + 1) (hjx : j < xs_s.length) (xj : U32),
-              arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val = some (.Free xj) →
+              termCell ck1.en.t.scope (xs_s[j]'hjx).1.val = some (.Free xj) →
               extendFree φk xi xj = some ⟨j, hj⟩ := by
             intro j hj hjx xj hcj
             by_cases hjk : j = k
@@ -898,12 +898,12 @@ theorem formers_of_generate_inner
               rfl
           have hPout1 : ∀ (fv : U32),
               (∀ (j : Nat) (hj : j < k + 1) (hjx : j < xs_s.length),
-                arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val ≠ some (.Free fv)) →
+                termCell ck1.en.t.scope (xs_s[j]'hjx).1.val ≠ some (.Free fv)) →
               extendFree φk xi fv = none := by
             intro fv hnot
             have hne : fv ≠ xi := fun heq => hnot k (Nat.lt_succ_self k) hk (heq ▸ hci)
             have hnot' : ∀ j (hj : j < k) (hjx : j < xs_s.length),
-                arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val ≠ some (.Free fv) :=
+                termCell ck1.en.t.scope (xs_s[j]'hjx).1.val ≠ some (.Free fv) :=
               fun j hj hjx => hnot j (Nat.lt_succ_of_lt hj) hjx
             simp [extendFree, hne, liftFree, hPout fv hnot']
           by_cases hk_lt : k < i0.params.val
@@ -916,21 +916,21 @@ theorem formers_of_generate_inner
             have hφEq : φk = φ_k₀ := by
               funext fv
               by_cases hex : ∃ (j : Nat) (hj : j < k),
-                  arenaCell ck1.en.t.scope.nodes (xs_s[j]'(by omega)).1.val = some (.Free fv)
+                  termCell ck1.en.t.scope (xs_s[j]'(by omega)).1.val = some (.Free fv)
               · obtain ⟨j, hj, hcj⟩ := hex
-                have hcj₀ : arenaCell ck1.en.t.scope.nodes (xs₀[j]'(by omega)).1.val = some (.Free fv) := by
+                have hcj₀ : termCell ck1.en.t.scope (xs₀[j]'(by omega)).1.val = some (.Free fv) := by
                   rw [← hxsParamEq j (Nat.lt_trans hj hk_lt)]; exact hcj
                 rw [hPmap j hj (by omega) fv hcj, hMap₀ j hj fv hcj₀]
               · have hnotS : ∀ j (hj : j < k) (hjx : j < xs_s.length),
-                    arenaCell ck1.en.t.scope.nodes (xs_s[j]'hjx).1.val ≠ some (.Free fv) :=
+                    termCell ck1.en.t.scope (xs_s[j]'hjx).1.val ≠ some (.Free fv) :=
                   fun j hj _ hcj => hex ⟨j, hj, hcj⟩
                 have hnot0 : ∀ j (hj : j < k),
-                    arenaCell ck1.en.t.scope.nodes (xs₀[j]'(by omega)).1.val ≠ some (.Free fv) :=
+                    termCell ck1.en.t.scope (xs₀[j]'(by omega)).1.val ≠ some (.Free fv) :=
                   fun j hj hcj => hex ⟨j, hj, by rw [hxsParamEq j (Nat.lt_trans hj hk_lt)]; exact hcj⟩
                 rw [hPout fv hnotS, hOut₀ fv hnot0]
             obtain ⟨hPre₀OK, _, _, _⟩ := teleWF_entry_typed hWFp₀ k hk_lt
             have hPtInΓ : ∀ (idx pt : U32) (o : Option U32),
-                arenaCell ck1.en.t.scope.nodes (xs_s[k]'hk).1.val = some (.Free idx) →
+                termCell ck1.en.t.scope (xs_s[k]'hk).1.val = some (.Free idx) →
                 ck1.en.locals.val[idx.val]? = some (pt, o) →
                 ∃ (lt₀' : Expr L₁.ζ L₁.ps.length k) (lvx₀ : Level L₁.ps.length),
                   (∀ i, Avoids (engineWorld ck1.en) pt i) ∧
@@ -939,7 +939,7 @@ theorem formers_of_generate_inner
                   (L₁.E[Γk] ⊢ lt₀' : .sort lvx₀) ∧
                   (L₁.E[Γk] ⊢ lt₀' ≡ Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk_lt typ) := by
               intro idx pt o hci' hloc'
-              have hci₀ : arenaCell ck1.en.t.scope.nodes (xs₀[k]'(by omega)).1.val = some (.Free idx) := by
+              have hci₀ : termCell ck1.en.t.scope (xs₀[k]'(by omega)).1.val = some (.Free idx) := by
                 rw [← hxsParamEq k hk_lt]; exact hci'
               obtain ⟨lt₀', lvx₀, havPt, hDenPt₀, hPtPt₀, hTyPt₀, hEqPt₀⟩ := hPtSpec₀ idx pt o hci₀ hloc'
               have hDenPt : ExprDenotes L₁.E .all L₁.B L₁.nodes L₁.srcLevels L₁.ps L₁.hnodup (varTele Γk) φk pt lt₀' := by
@@ -1200,12 +1200,12 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
     {cTy' : Expr ζ ps.length 0} {u : Level ps.length}
     (hDefSound : ∀ n d value hints occ, rows n = some d → d.kind = .Definition value hints →
       d.unsafe_ = false → d.«partial» = false → B.resolve n = some occ →
-      RowReadsAsC (LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes)
+      RowReadsAsC (LogicalWorld.mk ζ E hE pre B (termCell ck3.en.t.scope)
         (arenaCell ck3.en.t.u.levels) ps hnodup false false) (declInfo d) occ)
     (hcert : CtorCert rows W T Δ ck0 ck3 c inds params levels ul .Positive sh) (hΔu : Δ.unsafe_ = false)
-    (hD : ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+    (hD : ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
       ps hnodup .nil (fun _ => none) c.d.ty cTy')
-    (hP : ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) c.d.ty cTy')
+    (hP : ExprProjTeleOK E B (termCell ck3.en.t.scope) c.d.ty cTy')
     (hTy : E[.nil] ⊢ cTy' : .sort u) :
     ∃ (i0 : inductive.Ind) (xs : List U32) (qsF : List (U32 × RawTerm))
       (rfF : alloc.vec.Vec U32) (bodyF : U32)
@@ -1223,10 +1223,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
           (splitTele0 (p := k) (q := xs.length - k) (Δ_ctor.castEnd (by omega))).1
         CtorStep rows W T Δ ck3 i0.params params ul .Positive inds levels
           (states[k]'(by omega)) (doms[k]'(by omega)) (xs[k]'hk) (states[k + 1]'(by omega)) ∧
-        ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+        ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
           ps hnodup (varTele Δ_pre) (fun _ => none) (doms[k]'(by omega))
           (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) ∧
-        ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) (doms[k]'(by omega))
+        ExprProjTeleOK E B (termCell ck3.en.t.scope) (doms[k]'(by omega))
           (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) ∧
         (i0.params.val ≤ k →
           ∃ (qsP : List (U32 × RawTerm)) (efP : U32) (raw' : RawTerm)
@@ -1234,18 +1234,18 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
             (φF : U32 → Option (Var (k + qsP.length)))
             (efR' : Expr ζ ps.length (k + qsP.length)) (ufR : Level ps.length),
             TeleWF E (fun _ => True) Δ_pre Δ_rec ∧
-            RawTermDenotes (arenaCell ck3.en.t.scope.nodes) efP raw' ∧
-            ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+            RawTermDenotes (termCell ck3.en.t.scope) efP raw' ∧
+            ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
               ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
-            ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
+            ExprProjTeleOK E B (termCell ck3.en.t.scope) efP efR' ∧
             (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
             (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
               ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
                 (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
                 (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
-      ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+      ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
         ps hnodup (varTele Δ_ctor) (fun _ => none) bodyF ef' ∧
-      ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef' ∧
+      ExprProjTeleOK E B (termCell ck3.en.t.scope) bodyF ef' ∧
       (E[Δ_ctor] ⊢ ef' : .sort uf) ∧
       (E[.nil] ⊢ cTy' ≡ Δ_ctor.pi ef' typ) := by
   obtain ⟨i0, xs, qsF, rfF, bodyF, _, hi0, _, hrunF, _, hct, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hle, hsub, _⟩ := hcert
@@ -1286,14 +1286,14 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
     fun m => funext fun fv => by simp [liftFreeN_apply]
   have hCastBind : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) {m : Nat} {Δ_c : Metalean.Ctx ζ ps.length 0 m}
       (h1 : n₁ < m) (h2 : n₂ < m) {d0 : U32},
-      ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup
+      ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup
         (varTele (splitTele0 (p := n₁) (q := m - n₁) (Δ_c.castEnd (by omega))).1)
         (fun _ => none) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₁) h1) →
-      ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₁) h1) →
-      ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup
+      ExprProjTeleOK E B (termCell ck3.en.t.scope) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₁) h1) →
+      ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup
         (varTele (splitTele0 (p := n₂) (q := m - n₂) (Δ_c.castEnd (by omega))).1)
         (fun _ => none) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₂) h2) ∧
-      ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₂) h2) := by
+      ExprProjTeleOK E B (termCell ck3.en.t.scope) d0 (Metalean.Ctx.entry Δ_c (Nat.zero_le n₂) h2) := by
     intro n₁ n₂ hn m Δ_c h1 h2 d0 hd hp; subst hn; exact ⟨hd, hp⟩
   have hMain :
       ∃ (Δ_c : Metalean.Ctx ζ ps.length 0 (0 + xs.length))
@@ -1304,10 +1304,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
             (splitTele0 (p := k) (q := 0 + xs.length - k) (Δ_c.castEnd (by omega))).1
           CtorStep rows W T Δ ck3 i0.params params ul .Positive inds levels
             (states[k]'(by omega)) (doms[k]'(by omega)) (xs[k]'(by omega)) (states[k + 1]'(by omega)) ∧
-          ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
+          ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
             (fun _ => none) (doms[k]'(by omega))
             (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
-          ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) (doms[k]'(by omega))
+          ExprProjTeleOK E B (termCell ck3.en.t.scope) (doms[k]'(by omega))
             (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
           (i0.params.val ≤ k →
             ∃ (qsP : List (U32 × RawTerm)) (efP : U32) (raw' : RawTerm)
@@ -1315,18 +1315,18 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
               (φF : U32 → Option (Var (k + qsP.length)))
               (efR' : Expr ζ ps.length (k + qsP.length)) (ufR : Level ps.length),
               TeleWF E (fun _ => True) Δ_pre Δ_rec ∧
-              RawTermDenotes (arenaCell ck3.en.t.scope.nodes) efP raw' ∧
-              ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+              RawTermDenotes (termCell ck3.en.t.scope) efP raw' ∧
+              ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
-              ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
+              ExprProjTeleOK E B (termCell ck3.en.t.scope) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
               (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
               ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
                 (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
                 (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
-        ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
+        ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
-        ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
+        ExprProjTeleOK E B (termCell ck3.en.t.scope) bodyF ef0 ∧
         (E[Δ_c] ⊢ ef0 : .sort uf0) ∧
         (E[.nil] ⊢ cTy' ≡ Δ_c.pi ef0 typ) := by
     refine ⟨Δ_ctor, ef', uf, hWF, fun k hk => ?_, ?_, hPf, ?_, hEq⟩
@@ -1401,7 +1401,7 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
           have hk0 : k = 0 + (((states[k]'(by omega)).1.map (·.1)).reverse).length := by simp [hLenK]
           obtain ⟨-, c', hc'⟩ := shape_tail_handle hi3R
           have hmapS := funext (freeMapOfList_stack hLenK hPwK hk0)
-          have hOpenD' := exprDenotes_recast (L := LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes)
+          have hOpenD' := exprDenotes_recast (L := LogicalWorld.mk ζ E hE pre B (termCell ck3.en.t.scope)
             (arenaCell ck3.en.t.u.levels) ps hnodup false false) hk0 hOpenD
           rw [hmapS] at hOpenD'
           have hAty' := typing_recast' hk0 hAty
@@ -1433,7 +1433,7 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
             rw [← List.reverse_append, List.nodup_reverse, ← List.map_append]
             exact List.pairwise_map.mpr (hpwAll.imp fun h he => by rw [he] at h; exact Nat.lt_irrefl _ h)
           obtain ⟨T, hTD, hTP, hTEq⟩ := shape_tail_read
-            (L := LogicalWorld.mk ζ E hE pre B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps
+            (L := LogicalWorld.mk ζ E hE pre B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps
               hnodup false false) (ctxWF_recast hk0 hΓk) hnd hLR₂ hMap₂ hOut₂ hRf₂ hDf₂ hPf₂ ⟨_, hTy₂⟩ hc'
           exact ⟨hk0, c', T, Δ_rec₂, φF₂, efR₂, uf₂, hc', hTD, hTP, hTEq, hEq₂, hWF₂, hMap₂, hOut₂, hRf₂, hDf₂,
             hPf₂, hTy₂⟩
@@ -1450,9 +1450,9 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
             (splitTele0 (p := k) (q := m - k) (Δ_c.castEnd (by omega))).1
           CtorStep rows W T Δ ck3 i0.params params ul .Positive inds levels
             (states[k]'(by omega)) (doms[k]'(by omega)) (xs[k]'(by omega)) (states[k + 1]'(by omega)) ∧
-          ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
+          ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
             (fun _ => none) (doms[k]'(by omega)) (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
-          ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) (doms[k]'(by omega))
+          ExprProjTeleOK E B (termCell ck3.en.t.scope) (doms[k]'(by omega))
             (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
           (i0.params.val ≤ k →
             ∃ (qsP : List (U32 × RawTerm)) (efP : U32) (raw' : RawTerm)
@@ -1460,18 +1460,18 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
               (φF : U32 → Option (Var (k + qsP.length)))
               (efR' : Expr ζ ps.length (k + qsP.length)) (ufR : Level ps.length),
               TeleWF E (fun _ => True) Δ_pre Δ_rec ∧
-              RawTermDenotes (arenaCell ck3.en.t.scope.nodes) efP raw' ∧
-              ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+              RawTermDenotes (termCell ck3.en.t.scope) efP raw' ∧
+              ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
-              ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
+              ExprProjTeleOK E B (termCell ck3.en.t.scope) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
               (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
               ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
                 (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
                 (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
-        ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
+        ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
-        ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
+        ExprProjTeleOK E B (termCell ck3.en.t.scope) bodyF ef0 ∧
         (E[Δ_c] ⊢ ef0 : .sort uf0) ∧
         (E[.nil] ⊢ cTy' ≡ Δ_c.pi ef0 typ)) →
       ∃ (Δ_c : Metalean.Ctx ζ ps.length 0 xs.length) (ef0 : Expr ζ ps.length xs.length) (uf0 : Level ps.length),
@@ -1481,9 +1481,9 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
             (splitTele0 (p := k) (q := xs.length - k) (Δ_c.castEnd (by omega))).1
           CtorStep rows W T Δ ck3 i0.params params ul .Positive inds levels
             (states[k]'(by omega)) (doms[k]'(by omega)) (xs[k]'hk) (states[k + 1]'(by omega)) ∧
-          ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
+          ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_pre)
             (fun _ => none) (doms[k]'(by omega)) (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
-          ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) (doms[k]'(by omega))
+          ExprProjTeleOK E B (termCell ck3.en.t.scope) (doms[k]'(by omega))
             (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) ∧
           (i0.params.val ≤ k →
             ∃ (qsP : List (U32 × RawTerm)) (efP : U32) (raw' : RawTerm)
@@ -1491,18 +1491,18 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
               (φF : U32 → Option (Var (k + qsP.length)))
               (efR' : Expr ζ ps.length (k + qsP.length)) (ufR : Level ps.length),
               TeleWF E (fun _ => True) Δ_pre Δ_rec ∧
-              RawTermDenotes (arenaCell ck3.en.t.scope.nodes) efP raw' ∧
-              ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+              RawTermDenotes (termCell ck3.en.t.scope) efP raw' ∧
+              ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
                 ps hnodup (varTele (Δ_pre ++ Δ_rec)) φF efP efR' ∧
-              ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) efP efR' ∧
+              ExprProjTeleOK E B (termCell ck3.en.t.scope) efP efR' ∧
               (E[Δ_pre ++ Δ_rec] ⊢ efR' : .sort ufR) ∧
               (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk ≡ Δ_rec.pi efR' typ) ∧
               ShapeTailFacts E B ck3.en.t.scope.nodes (arenaCell ck3.en.t.u.levels) ps hnodup Δ_pre
                 (Metalean.Ctx.entry Δ_c (Nat.zero_le k) hk) (states[k]'(by omega)).1 qsP
                 (states[k]'(by omega)).2.2.val (states[k + 1]'(by omega)).2.2.val raw' efP inds levels params.val.length)) ∧
-        ExprDenotes E .all B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
+        ExprDenotes E .all B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) ps hnodup (varTele Δ_c)
           (fun _ => none) bodyF ef0 ∧
-        ExprProjTeleOK E B (arenaCell ck3.en.t.scope.nodes) bodyF ef0 ∧
+        ExprProjTeleOK E B (termCell ck3.en.t.scope) bodyF ef0 ∧
         (E[Δ_c] ⊢ ef0 : .sort uf0) ∧
         (E[.nil] ⊢ cTy' ≡ Δ_c.pi ef0 typ) := by
     intro m hm h; subst hm; exact h
@@ -1693,7 +1693,7 @@ theorem inductive_add_typed_generate_inner
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input1.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -1702,7 +1702,7 @@ theorem inductive_add_typed_generate_inner
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = Result.ok false)
@@ -1887,14 +1887,14 @@ theorem ctorWalk_lit_params {rowsF : U32 → Option env.Decl} {ck1 ck3 : check.C
     (hpqLit : ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
         ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
-    (hct : CtorTele (arenaCell ck3.en.t.scope.nodes)
+    (hct : CtorTele (termCell ck3.en.t.scope)
       (CtorStep rowsF (engineWorld ck3.en) G3.locals Δ3 ck3 np (alloc.vec.Vec.deref params) ul fs inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ty xs sF ef)
     (hOR : OpenedRun ck3.en.t.scope.nodes ck3.en.locals xs sF.1)
-    (hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ty r ∧ ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i) :
+    (hrcClosed : ∃ r, RawTermDenotes (termCell ck3.en.t.scope) ty r ∧ ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i) :
     (∀ k (hkq : k < sF.1.length) (hkp : k < pqs.length), k < np.val → sF.1[k]'hkq = pqs[k]'hkp) ∧
     LitFrame (engineWorld ck3.en) gL (fun i => ∃ q ∈ sF.1, q.1.val = i) ck1.en.known G3.locals Δ3 ∧
-    CtorTele (arenaCell ck3.en.t.scope.nodes)
+    CtorTele (termCell ck3.en.t.scope)
       (CtorStep rowsF (engineWorld { ck3.en with known := ck1.en.known }) G3.locals Δ3 ck3 np
         (alloc.vec.Vec.deref params) ul fs inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ty xs sF ef ∧
@@ -1968,7 +1968,7 @@ theorem ordinaryFields_of_phase2
     (hKn : KnownClean (engineWorld ck1.en) S) (hStr : StringKnownClean (engineWorld ck1.en) S)
     (hkm : GenKnownMatch (engineWorld ck1.en) g)
     (hLS : WorldAgreesC (engineWorld ck1.en) g (fun c => S c = false)
-      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
         i0.d.params.val hnd0 false false))
     (hRes : ∀ c occ, L₀.B.resolve c = some occ → S c = false)
     (hAuthBack : ∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
@@ -1976,19 +1976,19 @@ theorem ordinaryFields_of_phase2
     (Δ_params₀ : Metalean.Ctx L₀.ζ i0.d.params.val.length 0 i0.params.val)
     (hWFp₀ : TeleWF L₀.E (fun _ => True) .nil Δ_params₀)
     (hPTab : ∀ (k : Nat) (hk : k < i0.params.val) (y idx : U32), params.val[k]? = some y →
-      arenaCell ck1.en.t.scope.nodes y.val = some (.Free idx) →
+      termCell ck1.en.t.scope y.val = some (.Free idx) →
       ∃ (pt : U32) (φ_k₀ : U32 → Option (Var k)) (lt₀' : Expr L₀.ζ i0.d.params.val.length k)
         (lvx₀ : Level i0.d.params.val.length),
         ck1.en.locals.val[idx.val]? = some (pt, none) ∧
         (∀ j (hj : j < k) y' xj, params.val[j]? = some y' →
-          arenaCell ck1.en.t.scope.nodes y'.val = some (.Free xj) → φ_k₀ xj = some ⟨j, hj⟩) ∧
+          termCell ck1.en.t.scope y'.val = some (.Free xj) → φ_k₀ xj = some ⟨j, hj⟩) ∧
         (∀ fv, (∀ j, j < k → ∀ y', params.val[j]? = some y' →
-          arenaCell ck1.en.t.scope.nodes y'.val ≠ some (.Free fv)) → φ_k₀ fv = none) ∧
+          termCell ck1.en.t.scope y'.val ≠ some (.Free fv)) → φ_k₀ fv = none) ∧
         (∀ i, Avoids (engineWorld ck1.en) pt i) ∧
-        ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+        ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
           i0.d.params.val hnd0
           (varTele (splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1) φ_k₀ pt lt₀' ∧
-        ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) pt lt₀' ∧
+        ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) pt lt₀' ∧
         (L₀.E[(splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1] ⊢ lt₀' : .sort lvx₀) ∧
         (L₀.E[(splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1] ⊢
           lt₀' ≡ Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk typ))
@@ -1997,9 +1997,9 @@ theorem ordinaryFields_of_phase2
     (hul : LvlDenotes i0.d.params.val ul (levelRecast hnl I.level))
     (hCtorFoot : ∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
       S c = false ∨ c ∈ inds.val.map (·.d.name))
-    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
-    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc →
       ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
       (inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
@@ -2007,7 +2007,7 @@ theorem ordinaryFields_of_phase2
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
       LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
         ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
@@ -2019,9 +2019,9 @@ theorem ordinaryFields_of_phase2
         dI.ty = (inds.val[k]'hk).d.ty)
     (hHeadTy : ∀ s : Fin ι.nsorts, ∃ (hs : s.val < inds.val.length) (ty' : Expr L₀.ζ i0.d.params.val.length 0)
       (lv₀ : Level i0.d.params.val.length),
-      ExprDenotes L₀.E .all L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+      ExprDenotes L₀.E .all L₀.B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
         .nil (fun _ => none) (inds.val[s.val]'hs).d.ty ty' ∧
-      ExprProjTeleOK L₀.E L₀.B (arenaCell ck3.en.t.scope.nodes) (inds.val[s.val]'hs).d.ty ty' ∧
+      ExprProjTeleOK L₀.E L₀.B (termCell ck3.en.t.scope) (inds.val[s.val]'hs).d.ty ty' ∧
       (L₀.E[.nil] ⊢ ty' ≡ Metalean.Ctx.pi (.sort lv₀) (ctxRecast hnl rfl (I.params ++ I.indices s)) typ) ∧
       LvlDenotes i0.d.params.val ul lv₀)
     (hPI : TeleWF L₀.E (fun _ => True) .nil I.params)
@@ -2044,9 +2044,9 @@ theorem ordinaryFields_of_phase2
   obtain ⟨hinv3, ho3, hnm3, ⟨added, hloc3⟩⟩ := hck3
   obtain ⟨hK31, hK13, hLW3, hrcLit, hpqLit⟩ := hTr
   let L_ck1 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+    (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
   let L3 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false
+    (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false
   let rowsC := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows
   have hE3 := ho3.env
   have hrows : ∀ n, n ∉ inds.val.map (·.d.name) → rowsC n = rows n := fun n hn =>
@@ -2057,7 +2057,7 @@ theorem ordinaryFields_of_phase2
     hFresh hClosed hKn hStr hkm (WorldAgreesC.mask hLS hRes1) rfl rfl hAuthBack
   have hRes3 : ∀ c occ, L3.B.resolve c = some occ → S c = false := hRes
   have hnd3 : ∀ u : U32, (engineWorld { ck3.en with known := ck1.en.known }).node u =
-      arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
+      termCell ck3.en.t.scope u.val := fun _ => rfl
   have hGad3 : ∀ g', GadgetsOK ck3.en.t rowsC g' → GadgetsSound L3 g'.unary.val g'.binary.val := fun g' hOK =>
     gadgetsSound_of_gadgetsOK hL3 hOK (fun n d occ hr hres => by
       rw [maskWorld_decl_clean_eq _ (hRes3 n occ hres),
@@ -2094,12 +2094,12 @@ theorem ordinaryFields_of_phase2
   have hrcF' : ∀ i : U32, ¬ FreeIn i rc := fun i hi => by have := freeIn_lt hi; omega
   -- the parameter handles name the same locals in both checkers
   have hpar13 : ∀ k (hk : k < params.val.length), ∃ (hk' : k < pqs.length),
-      arenaCell ck1.en.t.scope.nodes (params.val[k]'hk).val = some (.Free (pqs[k]'hk').1) ∧
-      arenaCell ck3.en.t.scope.nodes (params.val[k]'hk).val = some (.Free (pqs[k]'hk').1) := fun k hk => by
+      termCell ck1.en.t.scope (params.val[k]'hk).val = some (.Free (pqs[k]'hk').1) ∧
+      termCell ck3.en.t.scope (params.val[k]'hk).val = some (.Free (pqs[k]'hk').1) := fun k hk => by
     have hk' : k < pqs.length := by rw [← hps.1.length_eq]; exact hk
     obtain ⟨_, _, hc1, -, -⟩ := hps.1.get hk hk'
     exact ⟨hk', hc1, hxN13 _ _ hc1⟩
-  have hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) (ctors.val[j]'hj).d.ty r ∧
+  have hrcClosed : ∃ r, RawTermDenotes (termCell ck3.en.t.scope) (ctors.val[j]'hj).d.ty r ∧
       ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i :=
     ⟨rc, hrc, hrcLit _ hjmem rc hrc, fun i hi => by
       obtain ⟨u, -, hu⟩ := RawFree.freeIn hi
@@ -2134,11 +2134,11 @@ theorem ordinaryFields_of_phase2
       have hq : q.1 = (pqs[f]'hfq).1 := by
         rw [hcx] at hc3
         exact expr_ast.Node.Free.inj (Option.some.inj hc3)
-      have hc1' : arenaCell ck1.en.t.scope.nodes x.val = some (.Free q.1) := by rw [hq]; exact hc1
+      have hc1' : termCell ck1.en.t.scope x.val = some (.Free q.1) := by rw [hq]; exact hc1
       obtain ⟨pt, φf, lt, lvx, hloc1, hMapF, hOutF, hav1, hden1, hpt1, hty1, heq1⟩ :=
         hPTab f hf x q.1 hpx' hc1'
       have hhist1 : ∀ j (hj : j < f), ∃ y, params.val[j]? = some y ∧
-          arenaCell ck1.en.t.scope.nodes y.val = some (.Free (qs[j]'(by omega)).1) := fun j hj => by
+          termCell ck1.en.t.scope y.val = some (.Free (qs[j]'(by omega)).1) := fun j hj => by
         obtain ⟨y, hy0, hny⟩ := hhist j hj
         have hy : params.val[j]? = some y := by simpa [alloc.vec.Vec.deref] using hy0
         obtain ⟨hjl, hyeq⟩ := List.getElem?_eq_some_iff.mp hy
@@ -2282,13 +2282,13 @@ theorem targetIndices_of_phase2
     (hKn : KnownClean (engineWorld ck1.en) S) (hStr : StringKnownClean (engineWorld ck1.en) S)
     (hkm : GenKnownMatch (engineWorld ck1.en) g)
     (hLS : WorldAgreesC (engineWorld ck1.en) g (fun c => S c = false)
-      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
         i0.d.params.val hnd0 false false))
     (hRes : ∀ c occ, L₀.B.resolve c = some occ → S c = false)
     (hAuthBack : ∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
       (engineWorld ck1.en).authorized m)
     {ι : IndSig} (I : Inductive L₀.ζ ι) (hnl : ι.nlevels = i0.d.params.val.length) (hnp : ι.nparams = i0.params.val)
-    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
     (h0 : ι.nnested = 0)
     (hCtorMatch : CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnl i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice)
@@ -2298,15 +2298,15 @@ theorem targetIndices_of_phase2
         dI.ty = (inds.val[k]'hk).d.ty)
     (hHeadTy : ∀ s : Fin ι.nsorts, ∃ (hs : s.val < inds.val.length) (ty' : Expr L₀.ζ i0.d.params.val.length 0)
       (lv₀ : Level i0.d.params.val.length),
-      ExprDenotes L₀.E .all L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+      ExprDenotes L₀.E .all L₀.B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
         .nil (fun _ => none) (inds.val[s.val]'hs).d.ty ty' ∧
-      ExprProjTeleOK L₀.E L₀.B (arenaCell ck3.en.t.scope.nodes) (inds.val[s.val]'hs).d.ty ty' ∧
+      ExprProjTeleOK L₀.E L₀.B (termCell ck3.en.t.scope) (inds.val[s.val]'hs).d.ty ty' ∧
       (L₀.E[.nil] ⊢ ty' ≡ Metalean.Ctx.pi (.sort lv₀) (ctxRecast hnl rfl (I.params ++ I.indices s)) typ) ∧
       LvlDenotes i0.d.params.val ul lv₀)
     (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
     (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
       LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
         ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
@@ -2324,9 +2324,9 @@ theorem targetIndices_of_phase2
     obtain ⟨tyE, hget, hev⟩ := hinv3.extra.openLocals lid l hl
     exact ⟨tyE, hget, Evidence.replays hev rfl⟩
   let L_ck1 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+    (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
   let L3 : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false
+    (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false
   let rowsC := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows
   have hE3 := ho3.env
   have hrows : ∀ n, n ∉ inds.val.map (·.d.name) → rowsC n = rows n := fun n hn =>
@@ -2337,7 +2337,7 @@ theorem targetIndices_of_phase2
     hFresh hClosed hKn hStr hkm (WorldAgreesC.mask hLS hRes1) rfl rfl hAuthBack
   have hRes3 : ∀ c occ, L3.B.resolve c = some occ → S c = false := hRes
   have hnd3 : ∀ u : U32, (engineWorld { ck3.en with known := ck1.en.known }).node u =
-      arenaCell ck3.en.t.scope.nodes u.val := fun _ => rfl
+      termCell ck3.en.t.scope u.val := fun _ => rfl
   obtain ⟨j, hj, hjs, hMo, hMr, hName, hRU, -⟩ := hCtorMatch s c
   have hjmem : ctors.val[j]'hj ∈ ctors.val := List.getElem_mem hj
   obtain ⟨ck0, -, hcert⟩ := hcerts3.get hj hjs
@@ -2350,7 +2350,7 @@ theorem targetIndices_of_phase2
     exact (Option.some.inj h1).symm
   rw [hi0eq] at hct hnpX
   obtain ⟨rc, hrc, -, hrcB⟩ := hCtorClosed _ hjmem
-  have hrcClosed : ∃ r, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) (ctors.val[j]'hj).d.ty r ∧
+  have hrcClosed : ∃ r, RawTermDenotes (termCell ck3.en.t.scope) (ctors.val[j]'hj).d.ty r ∧
       ¬ RawHasLit gL r ∧ ∀ i, ¬ RawFree r i :=
     ⟨rc, hrc, hrcLit _ hjmem rc hrc, fun i hi => by
       obtain ⟨u, -, hu⟩ := RawFree.freeIn hi
@@ -2435,7 +2435,7 @@ theorem inductive_generate_inner_to_metalean_rows
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
         FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+        (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i0.params.val k (xs[k]'hk))
@@ -2470,7 +2470,7 @@ theorem inductive_generate_inner_to_metalean_rows
     (hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels)
     (hb5 : b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
       (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+        RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
         FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs))
     (hsu : selfRec.universes = recps.slice)
     (hMinLen : selfRec.minors.val.length = ctors.val.length)
@@ -2489,7 +2489,7 @@ theorem inductive_generate_inner_to_metalean_rows
     (hxNOut : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
     (hxLOut : ArenaExtends input.t.u.levels out.t.u.levels)
     (W₁ : Layered.Nbe.World)
-    (hW₁node : ∀ e, W₁.node e = arenaCell out.t.scope.nodes e.val)
+    (hW₁node : ∀ e, W₁.node e = termCell out.t.scope e.val)
     (hW₁src : ∀ l, W₁.srcLevel l = arenaCell out.t.u.levels l.val)
     (hW₁level : ∀ l u, W₁.level l = some u → RawUnivEval (arenaCell out.t.u.levels) l u)
     (hW₁decl : ∀ n d, W₁.decl n = some d → ∃ dRaw, (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -2500,7 +2500,7 @@ theorem inductive_generate_inner_to_metalean_rows
       n = some dRaw ∧ d = declInfo dRaw)
     {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC (staticWorld input.t input.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell input.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels)
     {g_ck1 : GenContextC}
     (hnd0 : i0.d.params.val.Nodup)
@@ -2508,7 +2508,7 @@ theorem inductive_generate_inner_to_metalean_rows
     (hkm1 : GenKnownMatch (engineWorld ck1.en) g_ck1)
     (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
       (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
+        (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
     (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
@@ -2525,7 +2525,7 @@ theorem inductive_generate_inner_to_metalean_rows
       ι.nctors ⟨0, h0'⟩ = 1 ∧
         ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val)
     (hSingleSub : ∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-      RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+      RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
       FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
       (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
       (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -2542,9 +2542,9 @@ theorem inductive_generate_inner_to_metalean_rows
               (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
             (ty' : Expr L₀.ζ i0.d.params.val.length 0),
             TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+            ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
               i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-            ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+            ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
             (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
         (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
         CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -2554,7 +2554,7 @@ theorem inductive_generate_inner_to_metalean_rows
               (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
             (ty' : Expr L₀.ζ i0.d.params.val.length 0),
             TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+            ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
               i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
             (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
             CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -2568,10 +2568,10 @@ theorem inductive_generate_inner_to_metalean_rows
     (hCtorFoot : ∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
         c ∈ inds.val.map (·.d.name))
-    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
     (hNK : ∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m)
-    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc →
       ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
       (inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
@@ -2579,7 +2579,7 @@ theorem inductive_generate_inner_to_metalean_rows
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
       LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
         ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
@@ -2599,7 +2599,7 @@ theorem inductive_generate_inner_to_metalean_rows
       CtorRowBind B₁ dec
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-        (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
+        (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
     (hRecrRows : RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
       i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val)
     (hOldResolve : ∀ n dRaw occ, rows n = some dRaw →
@@ -2683,21 +2683,21 @@ theorem inductive_generate_inner_to_metalean_rows
     let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
     let L_ck1 : LogicalWorld :=
       LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+        (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
     (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
     InductiveBlockWF L₀.E I ∧
     Entry.SetSupported L₀.E (.inductive I) ∧
     ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
       let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
         (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-        (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+        (termCell out.t.scope) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
       WorldAgreesC W₁ g₁ K₁ L₁ ∧
       ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
         Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
   let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
   let L_ck1 : LogicalWorld :=
     LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-      (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+      (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
   obtain ⟨hIndCoord, hIndCtorOblig⟩ := hIndRows
   obtain ⟨hRecrCoord, hIndResolve, hFormerLit, hRecCtorOblig⟩ := hRecrRows
   have hnc0 : ctors.val = [] → ∀ s₀ : Fin ι.nsorts, ι.nctors s₀ = 0 := fun hc s₀ =>
@@ -2777,9 +2777,9 @@ theorem inductive_generate_inner_to_metalean_rows
     rw [hLvlEq ν]; exact hLvD₀ ν φ hm
   -- each former's reading before admission, convertible to the family's type
   have hFam0 : ∀ t : Fin ι.nsorts, ∃ ty' : Expr L₀.ζ i0.d.params.val.length 0,
-      ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+      ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
         i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[t.val]'(hnsorts ▸ t.isLt)).d.ty ty' ∧
-      ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[t.val]'(hnsorts ▸ t.isLt)).d.ty ty' ∧
+      ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[t.val]'(hnsorts ▸ t.isLt)).d.ty ty' ∧
       (L₀.E[.nil] ⊢ (hnlevels ▸ ((I.params ++ I.indices t).pi (.sort I.level))) ≡ ty' typ) := by
     intro t
     obtain ⟨Δ_idx, ty', hWFi, hTyD, hTyP, hTyEq⟩ := hFormers ⟨t.val, hnsorts ▸ t.isLt⟩
@@ -2868,9 +2868,9 @@ theorem inductive_generate_inner_to_metalean_rows
       rw [hdk]; simp
   have hHeadTy : ∀ s : Fin ι.nsorts, ∃ (hs : s.val < inds.val.length) (ty' : Expr L₀.ζ i0.d.params.val.length 0)
       (lv : Level i0.d.params.val.length),
-      ExprDenotes L₀.E .all L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+      ExprDenotes L₀.E .all L₀.B (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
         .nil (fun _ => none) (inds.val[s.val]'hs).d.ty ty' ∧
-      ExprProjTeleOK L₀.E L₀.B (arenaCell ck3.en.t.scope.nodes) (inds.val[s.val]'hs).d.ty ty' ∧
+      ExprProjTeleOK L₀.E L₀.B (termCell ck3.en.t.scope) (inds.val[s.val]'hs).d.ty ty' ∧
       (L₀.E[.nil] ⊢ ty' ≡ Metalean.Ctx.pi (.sort lv) (ctxRecast hnlevels rfl (I.params ++ I.indices s)) typ) ∧
       LvlDenotes i0.d.params.val ul lv := by
     intro s
@@ -2906,7 +2906,7 @@ theorem inductive_generate_inner_to_metalean_rows
     hLitRaw hTr hCtorMatch hPTab hdsNames hFormerDecl hHeadTy hlvls hNamesNd
   let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
     (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-    (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+    (termCell out.t.scope) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
   have hLvEval3 : LvlEval (arenaCell ck3.en.t.u.levels) res ul := LvlEval.mono hxL13 hlv1
   have hLvEval5 : LvlEval (arenaCell ck5.en.t.u.levels) res ul := LvlEval.mono hxL35 hLvEval3
   have hLvEvalOut : LvlEval (arenaCell out.t.u.levels) res ul := LvlEval.mono hxL1Out hlv1
@@ -2915,7 +2915,7 @@ theorem inductive_generate_inner_to_metalean_rows
       d.kind = .Definition value hints → d.unsafe_ = false → d.«partial» = false →
       B₁.resolve n = some occ' →
       RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-        (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+        (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels)
         i0.d.params.val hnd0 false false) (declInfo d) occ' := by
     intro n0 d0 val0 hints0 occ0 hrC hkd _ _ hres0
     have hrOld : rows n0 = some d0 := by
@@ -2930,7 +2930,7 @@ theorem inductive_generate_inner_to_metalean_rows
     have hdecl1 := hRowW1 n0 d0 hrOld
     have hR1 := hL_ck1.declSound n0 (declInfo d0) occ0 hdecl1 hresOld
     exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-      (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
+      (termCell ck3.en.t.scope) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
       (.step .refl) hext hxN13 hxL13 hdecInj hR1
   -- each constructor's coordinate, and its source fields' well-formedness and match with the public fields at
   -- every level instance
@@ -3015,11 +3015,11 @@ theorem inductive_generate_inner_to_metalean_rows
         have hresInd : B₁.resolve ind.d.name = some occ := by rw [← hdmName, hnmEq]; exact hres
         obtain ⟨hco, htm, hCtors, hNoRec, hNonProp⟩ := hIndRowBind s occ hresInd
         obtain ⟨ty', hTyD, hTyP, hFullEq0⟩ := hFam0 s
-        have hTyD1 : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
+        have hTyD1 : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (termCell out.t.scope)
             (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ind.d.ty
             (ty'.map (.step .refl)) :=
           exprDenotes_map_env hext hxN1Out hxL1Out hTyD
-        have hTyP1 : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
+        have hTyP1 : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (termCell out.t.scope)
             ind.d.ty (ty'.map (.step .refl)) :=
           exprProjTeleOK_map_env hext hxN1Out hTyP
         have hFullEq1 : (L₀.E.snoc (.inductive I))[.nil] ⊢
@@ -3140,9 +3140,9 @@ theorem inductive_generate_inner_to_metalean_rows
             exact ⟨occ', h, (hIndRowBind t occ' h).1⟩
           have hAt : ∀ (ps' : List U32) (hps' : ps' = recps.val) (hnd' : ps'.Nodup)
               (hpsLen' : ps'.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
-              RecrTypeFacts (recWorld hE₁ B₁ (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps' hnd') .here
+              RecrTypeFacts (recWorld hE₁ B₁ (termCell out.t.scope) (arenaCell out.t.u.levels) ps' hnd') .here
                 s dec hpsLen' (decls.val[j]'hj).ty ∧
-              ∀ r ∈ rules.val, PrimaryRuleIotaOblig B₁ (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps' hnd'
+              ∀ r ∈ rules.val, PrimaryRuleIotaOblig B₁ (termCell out.t.scope) (arenaCell out.t.u.levels) ps' hnd'
                 s dec hpsLen' r := by
             intro ps' hps' hnd' hpsLen'
             subst hps'
@@ -3174,7 +3174,7 @@ theorem inductive_generate_inner_to_metalean_rows
               | false =>
                 obtain ⟨n0, hc, hrec, _⟩ := hbf hb
                 exact .inr ⟨rfl, n0, hxL7O _ _ hc, hrec⟩
-            have hLit : ∀ t : Fin ι.nsorts, ∃ R, RawTermDenotes (arenaCell out.t.scope.nodes)
+            have hLit : ∀ t : Fin ι.nsorts, ∃ R, RawTermDenotes (termCell out.t.scope)
                 (inds.val[t.val]'(hnsorts ▸ t.isLt)).d.ty R ∧ R.maxBound = 0 ∧
                 ∀ k < Pv.length + (inds.val[t.val]'(hnsorts ▸ t.isLt)).indices.val,
                   ∃ a b, rawPiPeel R k = some (.pi a b) := by
@@ -3198,12 +3198,12 @@ theorem inductive_generate_inner_to_metalean_rows
                   obtain ⟨_, _, _, hdiEq⟩ := hir'
                   rw [hdiEq] at hk; cases hk
                 · exact hr0
-            have hG8 : ∀ g, ck8.gadgets = some g → GadgetsSound (recWorld hE₁ B₁ (arenaCell out.t.scope.nodes)
+            have hG8 : ∀ g, ck8.gadgets = some g → GadgetsSound (recWorld hE₁ B₁ (termCell out.t.scope)
                 (arenaCell out.t.u.levels) recps.val hnd') g.unary.val g.binary.val := by
               intro g hg
               refine gadgetsSound_of_rows (fun n0 d0 _ _ occ0 hr0 _ _ _ hres0 => ?_) (gadgetsOK_restrict (hgI8 g hg) hback)
                 (fun e nd h => hxN8O _ _ h) (fun k u h => hxL8O _ _ h)
-              exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := recWorld hE₁ B₁ (arenaCell out.t.scope.nodes)
+              exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := recWorld hE₁ B₁ (termCell out.t.scope)
                 (arenaCell out.t.u.levels) recps.val hnd') (.step .refl) hext hxN1Out hxL1Out hdecInj
                 (hL_ck1.declSound n0 (declInfo d0) occ0 (hRowW1 n0 d0 hr0) (hOldResolve n0 d0 occ0 hr0 hres0))
             have hAllowG : ((L₀.E.snoc (.inductive I)).get .here).block.RecAllowed (recLsGen dec hpsLen')
@@ -3212,7 +3212,7 @@ theorem inductive_generate_inner_to_metalean_rows
               exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hlw3 hLvEval3 hLvDenI
                 hEmptyCtors hSingleSub hb5 _ _ (fun hbt' => by simp [recLGen, hDecOnlyProp, hbt'])
             have hMinors : (Fin.sum ι.nctors = 0 ∧ Miv = []) ∨ MinorsOblig (recWorld hE₁ B₁
-                (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) recps.val hnd') .here dec hpsLen' Pv
+                (termCell out.t.scope) (arenaCell out.t.u.levels) recps.val hnd') .here dec hpsLen' Pv
                 (Is.map (·.2.2)) Miv := by
               by_cases hc : ctors.val = []
               · rw [hc] at hMivLenC
@@ -3221,7 +3221,7 @@ theorem inductive_generate_inner_to_metalean_rows
             have hi0L : 0 < inds.val.length := by omega
             have hi0E : inds.val[0]'hi0L = i0 := by
               rw [List.getElem?_eq_getElem hi0L] at hi0; exact Option.some.inj hi0
-            refine ⟨recrRowBind_parts hE₁ hext dec h0 s (N1 := arenaCell ck1.en.t.scope.nodes)
+            refine ⟨recrRowBind_parts hE₁ hext dec h0 s (N1 := termCell ck1.en.t.scope)
               (Lv1 := arenaCell ck1.en.t.u.levels) (LvOut := arenaCell out.t.u.levels) (NA := out.t.scope.nodes)
               hxN1Out hxL1Out hnd0 hnd' hnlevels hcase hpsLen' hG8 hAllowG
               (fun s₀ c => (hSrcFields s₀ c _).1) (fun s₀ c => (hSrcFields s₀ c _).2)
@@ -3262,10 +3262,10 @@ theorem inductive_generate_inner_to_metalean_rows
                 hi0_c hle hsub hWF (fun k hk => ⟨(hBind k hk).1, (hBind k hk).2.1, (hBind k hk).2.2.1, fun hge =>
         let ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6, _⟩ := (hBind k hk).2.2.2 hge
         ⟨q1, q2, q3, q4, q5, q6, q7, r1, r2, r3, r4, r5, r6⟩⟩) hDf hPf hTyf hEq
-            have htyDOut : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
+            have htyDOut : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (termCell out.t.scope)
                 (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ct.d.ty ty₀ :=
               exprDenotes_mono_arenas hxN3Out hxL3Out htyD3
-            have htyPOut : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
+            have htyPOut : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (termCell out.t.scope)
                 ct.d.ty ty₀ :=
               exprProjTeleOK_mono_arenas hxN3Out htyP3
             have hctPs : (declInfo (ctorRow i0.params ct)).params = i0.d.params.val := hCtU.2.1
@@ -3356,7 +3356,7 @@ theorem inductive_generate_inner_to_metalean
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
         FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+        (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i0.params.val k (xs[k]'hk))
@@ -3391,7 +3391,7 @@ theorem inductive_generate_inner_to_metalean
     (hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels)
     (hb5 : b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
       (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+        RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
         FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs))
     (hsu : selfRec.universes = recps.slice)
     (hMinLen : selfRec.minors.val.length = ctors.val.length)
@@ -3417,7 +3417,7 @@ theorem inductive_generate_inner_to_metalean
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)))))
     {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC (staticWorld input.t input.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell input.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels)
     {g_ck1 : GenContextC}
     (hnd0 : i0.d.params.val.Nodup)
@@ -3425,7 +3425,7 @@ theorem inductive_generate_inner_to_metalean
     (hkm1 : GenKnownMatch (engineWorld ck1.en) g_ck1)
     (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
       (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
+        (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
     (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
@@ -3442,7 +3442,7 @@ theorem inductive_generate_inner_to_metalean
       ι.nctors ⟨0, h0'⟩ = 1 ∧
         ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val)
     (hSingleSub : ∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-      RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+      RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
       FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
       (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
       (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -3459,9 +3459,9 @@ theorem inductive_generate_inner_to_metalean
               (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
             (ty' : Expr L₀.ζ i0.d.params.val.length 0),
             TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+            ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
               i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-            ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+            ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
             (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
         (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
         CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -3471,7 +3471,7 @@ theorem inductive_generate_inner_to_metalean
               (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
             (ty' : Expr L₀.ζ i0.d.params.val.length 0),
             TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+            ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
               i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
             (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
             CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -3485,10 +3485,10 @@ theorem inductive_generate_inner_to_metalean
     (hCtorFoot : ∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
         c ∈ inds.val.map (·.d.name))
-    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+    (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
     (hNK : ∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m)
-    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+    (hLitRaw : ∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc →
       ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
       (inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
@@ -3496,7 +3496,7 @@ theorem inductive_generate_inner_to_metalean
           (alloc.vec.Vec.deref nm) = Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc))
     (hTr : KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
       LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc → ¬ RawHasLit gL rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit gL (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧
         ∃ ty, ck1.en.locals.val[(pqs[k]'hk).1.val]? = some (ty, none))
@@ -3516,7 +3516,7 @@ theorem inductive_generate_inner_to_metalean
       CtorRowBind B₁ dec
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-        (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
+        (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
     (hRecrRows : RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
       i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val)
     (hOldResolve : ∀ n dRaw occ, rows n = some dRaw →
@@ -3601,14 +3601,14 @@ theorem inductive_generate_inner_to_metalean
     let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
     let L_ck1 : LogicalWorld :=
       LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+        (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
     (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
     InductiveBlockWF L₀.E I ∧
     Entry.SetSupported L₀.E (.inductive I) ∧
     ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
       let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
         (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-        (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+        (termCell out.t.scope) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
       WorldAgreesC W₁ g₁ K₁ L₁ ∧
       ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
         Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
@@ -3675,7 +3675,7 @@ theorem inductive_add_typed_metalean_sound
     (hKOut : nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut)
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC (staticWorld input.t input.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell input.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 recorded input3 : parse.Input)
@@ -3693,7 +3693,7 @@ theorem inductive_add_typed_metalean_sound
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input1.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -3702,7 +3702,7 @@ theorem inductive_add_typed_metalean_sound
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = Result.ok false)
@@ -3809,7 +3809,7 @@ theorem inductive_add_typed_metalean_sound
         ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
             (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-          (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
           ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
             (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
@@ -3817,7 +3817,7 @@ theorem inductive_add_typed_metalean_sound
         ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
       GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
-      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
+      (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = Result.ok true)
@@ -3846,7 +3846,7 @@ theorem inductive_add_typed_metalean_sound
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-          RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+          RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
       ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
@@ -3860,7 +3860,7 @@ theorem inductive_add_typed_metalean_sound
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
         term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
-      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
+      Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
       (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
       (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
@@ -3951,7 +3951,7 @@ theorem inductive_add_typed_metalean_sound
                       GenKnownMatch (engineWorld ck1.en) g_ck1 →
                       WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
                         (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                          (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
+                          (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                       (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
@@ -3967,7 +3967,7 @@ theorem inductive_add_typed_metalean_sound
                         ι.nctors ⟨0, h0'⟩ = 1 ∧
                           ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val) →
                       (∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-                        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+                        RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
                         FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
                         (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
                         (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -3983,9 +3983,9 @@ theorem inductive_add_typed_metalean_sound
                                 (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-                              ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+                              ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
                           (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
                           CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -3995,7 +3995,7 @@ theorem inductive_add_typed_metalean_sound
                                 (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
                               (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                               TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-                              ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                              ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                 i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
                               (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
                               CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -4009,7 +4009,7 @@ theorem inductive_add_typed_metalean_sound
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
                           c ∈ inds.val.map (·.d.name)) →
-                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
                       CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                       ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
@@ -4027,7 +4027,7 @@ theorem inductive_add_typed_metalean_sound
                         CtorRowBind B₁ dec
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-                          (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
+                          (termCell out.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
                       RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
                         (Slice.len inds.slice) (Slice.len selfRec.minors) k inds.val hnsorts ctors.val decls.val →
                       (∀ n dRaw occ, rows n = some dRaw →
@@ -4112,14 +4112,14 @@ theorem inductive_add_typed_metalean_sound
                       let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
                       let L_ck1 : LogicalWorld :=
                         LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                          (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+                          (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
                       (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
                       InductiveBlockWF L₀.E I ∧
                       Entry.SetSupported L₀.E (.inductive I) ∧
                       ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
                         let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
                           (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                          (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+                          (termCell out.t.scope) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
                         WorldAgreesC W₁ g₁ K₁ L₁ ∧
                         ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
                           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))) := by
@@ -4343,7 +4343,7 @@ theorem inductive_add_typed_metalean_sound
   have hTr : KnownAgrees ck3.en.known ck1.en.known (stageGate ck1.en.known ck3.en.known) ∧
       KnownAgrees ck1.en.known ck3.en.known (stageGate ck1.en.known ck3.en.known) ∧
       LitWorld (engineWorld ck3.en) (stageGate ck1.en.known ck3.en.known) (fun _ => False) ∧
-      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc →
+      (∀ ct ∈ ctors.val, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc →
         ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) rc) ∧
       ∀ k (hk : k < pqs.length), ¬ RawHasLit (stageGate ck1.en.known ck3.en.known) (pqs[k]'hk).2 ∧
         (∀ i, RawFree (pqs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (pqs[j]'(by omega)).1.val = i) ∧

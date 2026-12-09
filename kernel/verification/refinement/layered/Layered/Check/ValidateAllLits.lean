@@ -21,7 +21,7 @@ literal below the root has its support spelled. -/
 theorem dep_literals {self self' : parse.Input} {root : U32} (hnt : NameTablesOK self.env)
     (hwf : InMemoryArenaWF self.t.scope.nodes) (hdc : DepClosed self) (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
-    LiteralAdmission self' ∧ ∀ nm, LiteralAt (arenaCell self.t.scope.nodes) root nm → Spelled self.env nm := by
+    LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by
   cases hr : self.recording_deps with
   | false =>
     obtain ⟨-, l, r⟩ := plain_dependencies_literals hr hnt hwf hdc hlit h
@@ -44,7 +44,7 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         DepClosed input → LiteralAdmission input →
         DepClosed inp' ∧ LiteralAdmission inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧
         inp'.views = input.views ∧
-        ∀ r ∈ sliceRest iter, ∀ nm, LiteralAt (arenaCell input.t.scope.nodes) r.rhs nm → Spelled input.env nm := by
+        ∀ r ∈ sliceRest iter, ∀ nm, LiteralAt (termCell input.t.scope) r.rhs nm → Spelled input.env nm := by
   partial_induct inductive.validate_all_loop0_loop0
   intro loop ih iter input res h inp' hres hwf hnt hdc hlit
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
@@ -89,9 +89,9 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       NameTablesOK inp.env → DepClosed inp → LiteralAdmission inp →
       LiteralAdmission res.2 ∧
       ∀ n ∈ it.remaining, ∀ d, rows n = some d →
-        (∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) d.ty nm → Spelled inp.env nm) ∧
+        (∀ nm, LiteralAt (termCell inp.t.scope) d.ty nm → Spelled inp.env nm) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ lnm,
-          LiteralAt (arenaCell inp.t.scope.nodes) r.rhs lnm → Spelled inp.env lnm := by
+          LiteralAt (termCell inp.t.scope) r.rhs lnm → Spelled inp.env lnm := by
   partial_induct inductive.validate_all_loop0
   intro loop ih it inp res h hok hrows hsok hlw hinst hnt hdc hlit
   obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
@@ -140,7 +140,7 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   have hsk' : ∀ p, sk = Sum.inl p → DepClosed p.1 ∧ LiteralAdmission p.1 ∧ p.1.t = inp.t ∧ p.1.env = inp.env ∧
       p.1.views = inp.views ∧ p.2 = ⟨xs⟩ ∧
       ∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ lnm,
-        LiteralAt (arenaCell inp.t.scope.nodes) r.rhs lnm → Spelled inp.env lnm := by
+        LiteralAt (termCell inp.t.scope) r.rhs lnm → Spelled inp.env lnm := by
     intro p hp
     subst hp
     split at hsk
@@ -199,8 +199,8 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       cases hd
       exact ⟨hroot1, hrules⟩
     · obtain ⟨a1, a2⟩ := hrest n hn d hd
-      have hlm : ∀ {root : U32} {lnm : Lean.Name}, LiteralAt (arenaCell inp.t.scope.nodes) root lnm →
-          LiteralAt (arenaCell t2.scope.nodes) root lnm := by
+      have hlm : ∀ {root : U32} {lnm : Lean.Name}, LiteralAt (termCell inp.t.scope) root lnm →
+          LiteralAt (termCell t2.scope) root lnm := by
         intro root lnm ⟨e, below, needs⟩
         refine ⟨e, ?_, ?_⟩
         · clear needs
@@ -224,9 +224,9 @@ theorem validate_all_lits (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hnt : NameTablesOK inp.env) (hdc : DepClosed inp) (hlit : LiteralAdmission inp) :
     LiteralAdmission inp' ∧ ∀ n, SetMem used n → ∀ d, rows n = some d →
-      (∀ nm, LiteralAt (arenaCell inp.t.scope.nodes) d.ty nm → Spelled inp.env nm) ∧
+      (∀ nm, LiteralAt (termCell inp.t.scope) d.ty nm → Spelled inp.env nm) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ lnm,
-        LiteralAt (arenaCell inp.t.scope.nodes) r.rhs lnm → Spelled inp.env lnm := by
+        LiteralAt (termCell inp.t.scope) r.rhs lnm → Spelled inp.env lnm := by
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h

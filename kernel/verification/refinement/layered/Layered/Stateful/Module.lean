@@ -630,7 +630,6 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
-  jobs : RepJobsFailed s
 
 /-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
 def IsEqName (n : Model.Name) : Prop :=

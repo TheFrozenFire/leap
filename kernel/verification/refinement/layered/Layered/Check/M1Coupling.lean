@@ -34,7 +34,7 @@ structure M1Target where
 `EnvWF T.E`. -/
 noncomputable abbrev M1Target.toLogicalWorld (T : M1Target) (inp : parse.Input) (hE : EnvWF T.E) : LogicalWorld :=
   LogicalWorld.mk T.ζ T.E hE T.pre T.B
-    (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels) T.ps T.hnodup T.unsafe_ T.partial_
+    (termCell inp.t.scope) (arenaCell inp.t.u.levels) T.ps T.hnodup T.unsafe_ T.partial_
 
 /-- Materialize the `CheckedWorld` of `T` pinned directly to `inp.context` (`inp.context.known`)
 and a derived `EnvWF T.E`. -/

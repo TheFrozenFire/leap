@@ -117,7 +117,7 @@ theorem PosSteps.scoped {nodes : Nat → Option expr_ast.Node} {levels : Nat →
 the handles `xs'` extend `xs` by the peeled locals. -/
 def RecOutcome (c ck' : check.Checker) (xs : alloc.vec.Vec U32) (o : Option (U32 × alloc.vec.Vec U32)) : Prop :=
   ∃ ps : List (U32 × RawTerm), (ps.map (·.1.val)).Pairwise (· < ·) ∧ (∀ p ∈ ps, c.en.locals.val.length ≤ p.1.val) ∧
-    ∀ e' xs', o = some (e', xs') → (∃ r', RawTermDenotes (arenaCell ck'.en.t.scope.nodes) e' r') ∧
+    ∀ e' xs', o = some (e', xs') → (∃ r', RawTermDenotes (termCell ck'.en.t.scope) e' r') ∧
       xs'.val.take xs.val.length = xs.val ∧
       List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps
 
@@ -138,7 +138,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
       inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
       ∀ o, r = .Ok o →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      e.val < arenaLen c.en.t.scope.nodes →
+      e.val < termLen c.en.t.scope →
         (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
         (GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
         RecOutcome c ck' xs o := by
@@ -209,7 +209,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
               rw [hmeta2] at hk
               simp at hk)
           exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
-        have hlt3 : e2.val < arenaLen t3.scope.nodes := by
+        have hlt3 : e2.val < termLen t3.scope := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
         obtain ⟨⟨GR, hqR, hmR⟩, hgR, ps, hpwR, hgeR, hsome⟩ :=
@@ -287,7 +287,7 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     {o : Option (U32 × alloc.vec.Vec U32)}
     (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) (he : e.val < arenaLen ck.en.t.scope.nodes) :
+    (hmeta : ck.en.«meta».val = []) (he : e.val < termLen ck.en.t.scope) :
     (∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
       (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
       RecOutcome ck ck' (alloc.vec.Vec.new U32) o := by
@@ -301,7 +301,7 @@ def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
   TeleScoped (fun _ => False) qs → (∀ i, FreeIn i ra → addQs (fun _ => False) qs i.val) →
     ∀ fam xs', po = some (fam, xs') → ∃ ps' raw',
       List.Forall₂ (VarOK cB.en.t.scope.nodes cB.en.locals) xs'.val ps' ∧
-      RawTermDenotes (arenaCell cB.en.t.scope.nodes) fam raw' ∧ TeleScoped (addQs (fun _ => False) qs) ps' ∧
+      RawTermDenotes (termCell cB.en.t.scope) fam raw' ∧ TeleScoped (addQs (fun _ => False) qs) ps' ∧
       ∀ i, FreeIn i raw' → addQs (addQs (fun _ => False) qs) ps' i.val
 
 /-- A telescope scoped over `F` with increasing indices: each binder's frees are in `F` or earlier binders. -/
@@ -348,14 +348,14 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
       inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
       ∀ o, r = .Ok o →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      e.val < arenaLen c.en.t.scope.nodes →
+      e.val < termLen c.en.t.scope →
       ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
       RawScoped c.en.t.scope.nodes e F →
       (∃ added, ck'.en.locals.val = c.en.locals.val ++ added) ∧
       ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ∀ fam xs', o = some (fam, xs') → ∃ ps' raw', xs'.val.take xs.val.length = xs.val ∧
         List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps' ∧
-        RawTermDenotes (arenaCell ck'.en.t.scope.nodes) fam raw' ∧ TeleScoped F ps' ∧
+        RawTermDenotes (termCell ck'.en.t.scope) fam raw' ∧ TeleScoped F ps' ∧
         ∀ i, FreeIn i raw' → addQs F ps' i.val := by
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho hmeta he F hFlt hLS hRS
@@ -424,7 +424,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
               rw [hmeta2] at hk
               simp at hk)
           exact ⟨hi, hoo⟩
-        have hlt3 : e2.val < arenaLen t3.scope.nodes := by
+        have hlt3 : e2.val < termLen t3.scope := by
           obtain ⟨_, hc⟩ := rawTermDenotes_cell hsubraw
           exact arenaCell_some_lt hok3.terms.nodesWF hc
         have hxv : x.val = ck.en.locals.val.length := by rw [hxlen]
@@ -519,8 +519,8 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     {o : Option (U32 × alloc.vec.Vec U32)}
     (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) (he : e.val < arenaLen ck.en.t.scope.nodes) {raw : RawTerm}
-    (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
+    (hmeta : ck.en.«meta».val = []) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
+    (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
     ShapeScope ck' qs raw o := fun hT hra fam xs' hpo => by
   unfold inductive.recursive_argument at h

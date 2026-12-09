@@ -193,7 +193,7 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
     (hpN : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes)
     (hpM : arenaVals t0.scope.«meta» <+: arenaVals t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals t.u.levels)
-    (hmN : mark.1.val = arenaLen t0.scope.nodes) (hmL : mark.2.val = arenaLen t0.u.levels)
+    (hmN : mark.1.val = termLen t0.scope) (hmL : mark.2.val = arenaLen t0.u.levels)
     (h : term.Terms.rewind t mark = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       arenaVals t'.scope.nodes = arenaVals t0.scope.nodes ∧
@@ -252,19 +252,19 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
     have hvL : arenaVals al1 = arenaVals t0.u.levels := by
       rw [hvl, hlenL]
       exact (List.prefix_iff_eq_take.mp hpL).symm
-    have hcn' : ∀ k, arenaCell s'.nodes k = arenaCell t0.scope.nodes k := fun k => by
+    have hcn' : ∀ k, arenaCell s'.nodes k = termCell t0.scope k := fun k => by
       rw [arenaCell_eq_vals hwn', arenaCell_eq_vals hok0.terms.nodesWF, hvN]
     have hcm' : ∀ k, arenaCell s'.«meta» k = arenaCell t0.scope.«meta» k := fun k => by
       rw [arenaCell_eq_vals hwm', arenaCell_eq_vals hok0.terms.metasWF, hvM]
     have hcl' : ∀ k, arenaCell al1 k = arenaCell t0.u.levels k := fun k => by
       rw [arenaCell_eq_vals hwl', arenaCell_eq_vals hlw0.mem, hvL]
-    have hln' : arenaLen s'.nodes = arenaLen t0.scope.nodes := by
+    have hln' : arenaLen s'.nodes = termLen t0.scope := by
       rw [← arenaVals_length hwn', ← arenaVals_length hok0.terms.nodesWF, hvN]
     have hlm' : arenaLen s'.«meta» = arenaLen t0.scope.«meta» := by
       rw [← arenaVals_length hwm', ← arenaVals_length hok0.terms.metasWF, hvM]
     have hll' : arenaLen al1 = arenaLen t0.u.levels := by
       rw [← arenaVals_length hwl', ← arenaVals_length hlw0.mem, hvL]
-    have hSameBelow : ∀ k, k < n1.val → arenaCell t.scope.nodes k = arenaCell t0.scope.nodes k := by
+    have hSameBelow : ∀ k, k < n1.val → termCell t.scope k = termCell t0.scope k := by
       intro k hk
       rw [arenaCell_eq_vals hok.terms.nodesWF, arenaCell_eq_vals hok0.terms.nodesWF,
         List.prefix_iff_eq_take.mp hpN, List.getElem?_take_of_lt (by omega)]
@@ -292,7 +292,7 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
         have hlt : e.val < n1.val := by
           rw [hmN]
           exact arenaCell_some_lt hok0.terms.nodesWF hce
-        have hceVal : arenaCell t.scope.nodes e.val = some (.Free v) := by
+        have hceVal : termCell t.scope e.val = some (.Free v) := by
           rw [hSameBelow e.val hlt]
           exact hce
         obtain ⟨k, hk, hl⟩ := hok.freeNames.complete e v hceVal
@@ -426,7 +426,7 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     (hpN : arenaVals t0.scope.nodes <+: arenaVals inp.t.scope.nodes)
     (hpM : arenaVals t0.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals inp.t.u.levels)
-    (hmN : cp.terms.1.val = arenaLen t0.scope.nodes) (hmL : cp.terms.2.val = arenaLen t0.u.levels)
+    (hmN : cp.terms.1.val = termLen t0.scope) (hmL : cp.terms.2.val = arenaLen t0.u.levels)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (hwfN : InMemoryArenaWF inp.env.names)
     (hwfK : InMemoryArenaWF inp.env.name_keys) (hn : cp.names.val = (arenaVals e0.names).length)
     (hnk : cp.names.val = (arenaVals e0.name_keys).length)
@@ -507,7 +507,7 @@ theorem EnvAgrees.trans {a b c : env.Environment} (h : EnvAgrees a b) (h' : EnvA
 theorem terms_checkpoint_spec {t : term.Terms} {mark : Usize × Usize}
     (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
     (h : term.Terms.checkpoint t = Result.ok mark) :
-    mark.1.val = arenaLen t.scope.nodes ∧ mark.2.val = arenaLen t.u.levels := by
+    mark.1.val = termLen t.scope ∧ mark.2.val = arenaLen t.u.levels := by
   unfold term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   simp only [bind_ok] at h
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
@@ -812,7 +812,7 @@ theorem EnvRows.agree {ev ev' : env.Environment} {rows : U32 → Option env.Decl
 checking cache or the same one. -/
 theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows)
-    (hcN : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) (hlL : arenaLen t'.u.levels = arenaLen t.u.levels)
+    (hcN : termCell t'.scope = termCell t.scope) (hlL : arenaLen t'.u.levels = arenaLen t.u.levels)
     (hE : EnvAgrees ev' ev) (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache)
     (hwN' : InMemoryArenaWF ev'.names) : EnvOK t' ev' ctx rows where
   table := h.table.agree hE hc
@@ -869,7 +869,7 @@ def AuthorizedAgrees : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
     StoreOK t.u.levels t.scope → StoreOK t'.u.levels t'.scope →
     LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
-    arenaCell t'.scope.nodes = arenaCell t.scope.nodes → arenaCell t'.scope.«meta» = arenaCell t.scope.«meta» →
+    termCell t'.scope = termCell t.scope → arenaCell t'.scope.«meta» = arenaCell t.scope.«meta» →
     arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
     ev'.checking_cache = none → ev.checking_cache = none →
     InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names →
@@ -938,7 +938,7 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
-    (hcN : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
+    (hcN : termCell t'.scope = termCell t.scope)
     (hcM : arenaCell t'.scope.«meta» = arenaCell t.scope.«meta»)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc' : ev'.checking_cache = none) (hc : ev.checking_cache = none) (hrows : EnvRows ev rows)
@@ -1090,7 +1090,7 @@ inductive BuilderRun : parse.Input → parse.Input → Prop
   | level {inp inp1 inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
       (h : parse.Input.level inp lv = Result.ok (idx, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
   | node {inp inp1 inp' : parse.Input} {nd : expr_ast.Node} {idx : U32} {raw : RawTerm}
-      (hraw : RawOfNode (arenaCell inp.t.scope.nodes) nd raw)
+      (hraw : RawOfNode (termCell inp.t.scope) nd raw)
       (h : parse.Input.node inp nd = Result.ok (idx, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
 
 /-- Builder calls keep the term-store, environment and name-table invariants and the environment's

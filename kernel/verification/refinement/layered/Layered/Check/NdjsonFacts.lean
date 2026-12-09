@@ -247,7 +247,7 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   have hn := checkpoint_nodes hok.terms.nodesWF hck
   obtain ⟨-, -, -, hcells⟩ := terms_rewind_nodes_ok hArc hok (by rw [hmidT]; exact hok)
     (by rw [hmidT]; exact ArenaExtends.refl _) hn hrw
-  have hcM : ∀ k, arenaCell t.scope.nodes k = arenaCell mid.t.scope.nodes k := fun k => by rw [hcells, hmidT]
+  have hcM : ∀ k, termCell t.scope k = termCell mid.t.scope k := fun k => by rw [hcells, hmidT]
   have hxP : ArenaExtends mid.t.scope.nodes t.scope.nodes := fun i x h => by rw [hcM]; exact h
   have hokM : StoreOK mid.t.u.levels mid.t.scope := by rw [hmidT]; exact hok
   refine ⟨hcache, ?_, ?_, ?_, ?_, ?_, ?_⟩

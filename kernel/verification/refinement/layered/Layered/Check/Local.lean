@@ -53,13 +53,13 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
       ck' = { ck with en := { ck.en with t := t', locals := lv, local_binders := lb } } ∧
       i.val = ck.en.locals.val.length ∧ lv.val = ck.en.locals.val ++ [(ty, val)] ∧
       StoreOK t'.u.levels t'.scope ∧ ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
-      arenaCell t'.scope.nodes r.val = some (.Free i) := by
+      termCell t'.scope r.val = some (.Free i) := by
   unfold check.Checker.local at h
   obtain ⟨⟨i, e⟩, hp, h⟩ := bind_eq_ok h
   obtain ⟨hi, lv, hlv, rfl⟩ := push_local_spec hp
   have key : ∀ {t' : term.Terms}, term.Terms.node ck.en.t (.Free i) = ok (r, t') →
       StoreOK t'.u.levels t'.scope ∧ ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
-        arenaCell t'.scope.nodes r.val = some (.Free i) := fun hn => by
+        termCell t'.scope r.val = some (.Free i) := fun hn => by
     obtain ⟨hok1, hx1, hu1, _⟩ := terms_node_store_ok (node := .Free i) (r := .free i) hok rfl hn
     obtain ⟨_, _, _, ⟨old, hc, hs⟩, -⟩ := terms_node_spec hok.terms.wf hn
     cases old <;> simp only [NodeSame] at hs
@@ -80,7 +80,7 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
 
 /-- `Checker::free` (`check.rs:249-254`). -/
 theorem checker_free_ok {ck : check.Checker} {v i fv : U32} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hc : arenaCell ck.en.t.scope.nodes v.val = some (.Free fv))
+    (hc : termCell ck.en.t.scope v.val = some (.Free fv))
     (h : check.Checker.free ck v = ok i) : i = fv := by
   unfold check.Checker.free at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h

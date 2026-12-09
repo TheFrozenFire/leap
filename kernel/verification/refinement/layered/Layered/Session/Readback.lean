@@ -134,8 +134,8 @@ theorem quote_readback {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {
 
 /-- Terms read back below an engine's node arena decode there. -/
 theorem decode_all {en : nbe.Engine} (ho : OuterOKIn A rows en) :
-    ∀ xs : List U32, (∀ x ∈ xs, x.val < arenaLen en.t.scope.nodes) →
-      ∃ args, List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) xs args
+    ∀ xs : List U32, (∀ x ∈ xs, x.val < termLen en.t.scope) →
+      ∃ args, List.Forall₂ (RawTermDenotes (termCell en.t.scope)) xs args
   | [], _ => ⟨[], .nil⟩
   | x :: xs, h => by
     obtain ⟨r, hr⟩ := ho.decodes (h x (by simp))
@@ -146,9 +146,9 @@ theorem decode_all {en : nbe.Engine} (ho : OuterOKIn A rows en) :
 carrying its payload. -/
 def DiagOut (A : Bool) (rows : U32 → Option env.Decl) (G0 : Ghost) (Δ : Ctx) (en0 : nbe.Engine) :
     (U32 × nbe.Engine) ⊕ (core.result.Result U32 nbe.Failure × nbe.Engine) → Prop
-  | .inl (x, en') => ∃ G', ReadbackPostIn A rows G0 Δ en0 en' G' ∧ x.val < arenaLen en'.t.scope.nodes
+  | .inl (x, en') => ∃ G', ReadbackPostIn A rows G0 Δ en0 en' G' ∧ x.val < termLen en'.t.scope
   | .inr (r, en') => ∃ G', ReadbackPostIn A rows G0 Δ en0 en' G' ∧
-      (∀ x, r = .Ok x → x.val < arenaLen en'.t.scope.nodes) ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
+      (∀ x, r = .Ok x → x.val < termLen en'.t.scope) ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
 
 theorem DiagOut.pre {G0 G : Ghost} {Δ : Ctx} {en0 en : nbe.Engine} (hq : ReadbackPostIn A rows G0 Δ en0 en G) :
     ∀ {out}, DiagOut A rows G Δ en out → DiagOut A rows G0 Δ en0 out
@@ -166,7 +166,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
       (values : alloc.vec.Vec U32) out,
       nbe.diagnostic.diagnostic_expr_loop0 iter en i e1 len vars mentioned values s s1 ev c = Result.ok out →
       ∀ G, Inv (worldIn A en) G Δ en → OuterOKIn A rows en → EnvAt G Δ (EngineRd en) en.d i →
-        e1.val < arenaLen en.t.scope.nodes → (∀ x ∈ values.val, x.val < arenaLen en.t.scope.nodes) →
+        e1.val < termLen en.t.scope → (∀ x ∈ values.val, x.val < termLen en.t.scope) →
         DiagOut A rows G Δ en out := by
   partial_induct nbe.diagnostic.diagnostic_expr_loop0
   intro loop ih iter en mentioned values out h G hinv ho henv he1 hvals
@@ -178,7 +178,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨⟨e3, e4⟩, hsub, h⟩ := bind_eq_ok h
     obtain ⟨⟨i2, t⟩, hsm, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have key : ∃ G3, ReadbackPostIn A rows G Δ en e3 G3 ∧ ∃ te, RawTermDenotes (arenaCell e3.t.scope.nodes) e4 te := by
+    have key : ∃ G3, ReadbackPostIn A rows G Δ en e3 G3 ∧ ∃ te, RawTermDenotes (termCell e3.t.scope) e4 te := by
       split at hsub
       · cases Result.ok_injective hsub
         exact ⟨G, ReadbackPostIn.refl hinv ho, ho.decodes he1⟩
@@ -281,7 +281,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
     have hc : (∃ r, s2 = Sum.inl r) ∨
         (∃ engine m it v1 G1, s2 = Sum.inr (Sum.inl (engine, m, it, v1)) ∧ ReadbackPostIn A rows G Δ en engine G1 ∧
-          v1.val < arenaLen engine.t.scope.nodes) ∨
+          v1.val < termLen engine.t.scope) ∨
         (∃ p, s2 = Sum.inr (Sum.inr p) ∧ DiagOut A rows G Δ en (Sum.inr p)) := by
       split at hs2
       · obtain ⟨i2, -, hs2⟩ := bind_eq_ok hs2
@@ -349,9 +349,9 @@ depth. -/
 theorem diagnostic_expr_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Failure}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (henv : EnvAt G Δ (EngineRd en) en.d env1) (he : e.val < arenaLen en.t.scope.nodes)
+    (henv : EnvAt G Δ (EngineRd en) en.d env1) (he : e.val < termLen en.t.scope)
     (h : nbe.diagnostic.diagnostic_expr en env1 e = Result.ok (r, en')) :
-    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ x, r = .Ok x → x.val < arenaLen en'.t.scope.nodes) ∧
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ x, r = .Ok x → x.val < termLen en'.t.scope) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.diagnostic_expr at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -384,7 +384,7 @@ theorem diagnostic_expr_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
 function is a node of the terms, and any other node is kept. -/
 theorem build_loop_lt {en : nbe.Engine} (ho : OuterOKIn A rows en) :
     ∀ (iter : core.ops.range.Range Usize) (p q : U32), nbe.diagnostic.build_diagnostic_loop iter en p = Result.ok q →
-      p.val < arenaLen en.t.scope.nodes → q.val < arenaLen en.t.scope.nodes := by
+      p.val < termLen en.t.scope → q.val < termLen en.t.scope := by
   partial_induct nbe.diagnostic.build_diagnostic_loop
   intro loop ih iter p q h hp
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
@@ -393,7 +393,7 @@ theorem build_loop_lt {en : nbe.Engine} (ho : OuterOKIn A rows en) :
   | some _ =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨n, hn, h⟩ := bind_eq_ok h
-    have hc : arenaCell en.t.scope.nodes p.val = some n :=
+    have hc : termCell en.t.scope p.val = some n :=
       engineWorld_node ho.store.terms.nodesWF ho.nodes vw p n hvw hn
     cases n with
     | App f a =>
@@ -420,8 +420,8 @@ theorem tyAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
 
 theorem exprAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {x : nbe.diagnostic.DiagnosticExpr}
     (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en)
-    (h : ExprAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d x) :
-    ExprAt G' Δ (EngineRd en') (fun e => e.val < arenaLen en'.t.scope.nodes) en'.d x := by
+    (h : ExprAt G Δ (EngineRd en) (fun e => e.val < termLen en.t.scope) en.d x) :
+    ExprAt G' Δ (EngineRd en') (fun e => e.val < termLen en'.t.scope) en'.d x := by
   rw [hp.d]; exact ExprAt.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
 
 theorem tyOrigin_allows {W : World} {Δ : Ctx} {H : Handles} {t : nbe.Ty} (h : tyAllows H Δ t) :
@@ -459,9 +459,9 @@ theorem ty_value_step {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
 theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {x : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Failure}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (hx : ExprAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d x)
+    (hx : ExprAt G Δ (EngineRd en) (fun e => e.val < termLen en.t.scope) en.d x)
     (h : nbe.diagnostic.diagnostic_term en x = Result.ok (r, en')) :
-    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ y, r = .Ok y → y.val < arenaLen en'.t.scope.nodes) ∧
+    ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ y, r = .Ok y → y.val < termLen en'.t.scope) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.diagnostic_term at h
   cases x with
@@ -503,7 +503,7 @@ theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
 theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {kind : nbe.diagnostic.DiagnosticKind} {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Failure}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (hk : KindAt G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) en.d kind)
+    (hk : KindAt G Δ (EngineRd en) (fun e => e.val < termLen en.t.scope) en.d kind)
     (h : nbe.diagnostic.build_diagnostic en kind = Result.ok (r, en')) :
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   unfold nbe.diagnostic.build_diagnostic at h

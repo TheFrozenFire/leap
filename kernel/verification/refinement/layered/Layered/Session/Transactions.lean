@@ -134,7 +134,7 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
   obtain ⟨hok', hlw', hinst', hcN, hcM, hcL, hlN, hlL, -, -, -⟩ :=
     terms_freeze_ok hc.store hc.levels hc.inst (fun x o back hx => hArc x o back hx) h
   have hcl : InputCellsLe inp { inp with t := t' } :=
-    ⟨fun i y hy => by change arenaCell t'.scope.nodes i = _; rw [hcN]; exact hy,
+    ⟨fun i y hy => by change termCell t'.scope i = _; rw [hcN]; exact hy,
       fun i y hy => by change arenaCell t'.u.levels i = _; rw [hcL]; exact hy, fun _ _ h => h,
       fun _ d hd => ⟨d, hd⟩⟩
   obtain ⟨-, -, -, -, u5, u6, u7, u8, u9⟩ := hc.unpacked

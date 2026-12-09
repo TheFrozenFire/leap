@@ -30,8 +30,8 @@ theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     {ueq : Lvl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
     (hinst : InstOK ck.en.t)
-    (hti : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqi.ty TI)
-    (htc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqc.ty TC)
+    (hti : RawTermDenotes (termCell ck.en.t.scope) eqi.ty TI)
+    (htc : RawTermDenotes (termCell ck.en.t.scope) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
     (h : quotient.check_eq ck eq eu eqi eqc = ok (r, ck')) :
     Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
@@ -95,7 +95,7 @@ theorem check_eq_frame {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
       (by simp only [to_slice_make_val]
           exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) h9
     have S9 := (S6.trans (constant_scope h8)).trans (apps_scope h9)
-    have hargs : List.Forall₂ (RawTermDenotes (arenaCell t2.scope.nodes))
+    have hargs : List.Forall₂ (RawTermDenotes (termCell t2.scope))
         (Array.to_slice (Array.make 3#usize [a, x, x])).val [.free x0, .free x1, .free x1] := by
       simp only [to_slice_make_val]
       exact .cons (Q8.raws (a, .free x0) (by qmem)) (.cons (Q8.raws (x, .free x1) (by qmem))
@@ -156,8 +156,8 @@ type, with its universe parameters substituted by `eu`, is the canonical `Eq.ref
 theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Decl} {TI TC : RawTerm}
     {ueq : Lvl} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
     (hinst : InstOK ck.en.t)
-    (hti : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqi.ty TI)
-    (htc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) eqc.ty TC)
+    (hti : RawTermDenotes (termCell ck.en.t.scope) eqi.ty TI)
+    (htc : RawTermDenotes (termCell ck.en.t.scope) eqc.ty TC)
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
     (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
     TI = eqTypeRaw eu ∧

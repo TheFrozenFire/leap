@@ -72,9 +72,9 @@ def NestedPrefixFrame : Prop :=
     HolderOK inpR.t inpR.env inpR.checks.verdict_known inpR.checks.native ∧
     HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 ∧
     (∃ G', StoreInv (staticWorld inpR.t inpR.env inp.context inp.context.known) G' inpR.checks inpR.env) ∧
-    (∀ i ∈ nst2.inds.val, i.d.ty.val < arenaLen inpR.t.scope.nodes ∧ DeclFacts inpR.t inpR.env i.d ∧
+    (∀ i ∈ nst2.inds.val, i.d.ty.val < termLen inpR.t.scope ∧ DeclFacts inpR.t inpR.env i.d ∧
       i.d.unsafe_ = false) ∧
-    (∀ c ∈ nst2.ctors.val, c.d.ty.val < arenaLen inpR.t.scope.nodes ∧
+    (∀ c ∈ nst2.ctors.val, c.d.ty.val < termLen inpR.t.scope ∧
       (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧
     nst2.inds.val.length ≤ auxrecnames.val.length ∧ (∀ n ∈ auxrecnames.val, RecGood inpR.env n) ∧
     NestedRestoreOK inpR.t nst2 ∧ ∀ p ∈ recmap.val, RecGood inpR.env p.2

@@ -536,8 +536,8 @@ theorem CacheInst.insert {t : term.Terms} {ps us : List U32} {vals : List Lvl} {
     {e r : U32} {old : Option U32} {raw raw' : RawTerm} (h : CacheInst t ps us vals c)
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c e r = ok (old, c'))
-    (he : RawTermDenotes (arenaCell t.scope.nodes) e raw)
-    (hr : RawTermDenotes (arenaCell t.scope.nodes) r raw')
+    (he : RawTermDenotes (termCell t.scope) e raw)
+    (hr : RawTermDenotes (termCell t.scope) r raw')
     (hm : RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw') : CacheInst t ps us vals c' := by
   intro e' r' hl
   unfold std.collections.hash.map.HashMap.insert at hins
@@ -584,8 +584,8 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
       List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
       InstGrow t out.2.1 ∧ StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
         CacheInst out.2.1 ps.val us.val vals out.2.2 ∧
-        ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
-          RawTermDenotes (arenaCell out.2.1.scope.nodes) out.1 raw' ∧
+        ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+          RawTermDenotes (termCell out.2.1.scope) out.1 raw' ∧
           RawLvlMap (LevelMapped (arenaCell out.2.1.u.levels) ps.val us.val vals) raw raw' := by
   partial_induct term.Terms.instantiate_levels.go
   intro go ih t e cache out h hok hw hvals hc
@@ -614,11 +614,11 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
       obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
       rw [node_clone] at hn1
       cases Result.ok_injective hn1
-      have hlt : e.val < arenaLen t.scope.nodes := arenaCell_some_lt hok.terms.nodesWF hcell
+      have hlt : e.val < termLen t.scope := arenaCell_some_lt hok.terms.nodesWF hcell
       obtain ⟨raw0, hraw0⟩ := hok.terms.decodes e hlt
       obtain ⟨⟨t1, cache1, n2⟩, hstep, h⟩ := bind_eq_ok h
       have key : InstGrow t t1 ∧ StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-          CacheInst t1 ps.val us.val vals cache1 ∧ ∃ R', RawOfNode (arenaCell t1.scope.nodes) n2 R' ∧
+          CacheInst t1 ps.val us.val vals cache1 ∧ ∃ R', RawOfNode (termCell t1.scope) n2 R' ∧
             RawLvlMap (LevelMapped (arenaCell t1.u.levels) ps.val us.val vals) raw0 R' := by
         have hin := hok.terms.levelsIn e.val n hcell
         cases n with
@@ -746,7 +746,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
         have hsame := verified_node_eq_same_true (hbt ▸ hb)
         obtain ⟨⟨old, cache2⟩, hins, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hre : RawTermDenotes (arenaCell t1.scope.nodes) e R' := found_raw ⟨n3, hcell3, hsame⟩ hR'
+        have hre : RawTermDenotes (termCell t1.scope) e R' := found_raw ⟨n3, hcell3, hsame⟩ hR'
         refine ⟨hg1, hok1, hw1, hc1.insert hins (hraw0.mono hg1.1) hre hmR, fun raw hraw => ?_⟩
         rw [hraw.functional hraw0]
         exact ⟨R', hre, hmR⟩
@@ -794,7 +794,7 @@ theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf [] vals φ = φ :=
 /-- In a store whose level arena is well formed, every term decodes with decodable levels. -/
 theorem raw_levels_eval {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
     (hw : LevelArenaWF t.u.levels) {e : U32} {raw : RawTerm}
-    (hraw : RawTermDenotes (arenaCell t.scope.nodes) e raw) :
+    (hraw : RawTermDenotes (termCell t.scope) e raw) :
     raw.LevelsOK (fun l => ∃ lv, LvlEval (arenaCell t.u.levels) l lv) :=
   RawTerm.LevelsOK.mono (fun l hl => lvlEval_exists hw _ l rfl hl) raw
     (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw)
@@ -1083,16 +1083,16 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
     (h : term.Terms.instantiate_levels t e ps us = ok (r, t')) :
     ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.u.levels t'.u.levels ∧
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
-        RawTermDenotes (arenaCell t'.scope.nodes) r raw' ∧
+      ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+        RawTermDenotes (termCell t'.scope) r raw' ∧
         RawLvlMap (LevelMapped (arenaCell t'.u.levels) ps.val us.val vals) raw raw' := by
   have hid_refl : ∀ (hid : ∀ φ, substOf ps.val vals φ = φ)
       (hcell : ∀ i : Fin ps.val.length, ∃ hi : i.val < us.val.length,
         arenaCell t.u.levels (us.val[i.val]'hi).val = some (.Param ps.val[i])),
       ArenaExtends t.scope.nodes t.scope.nodes ∧ ArenaExtends t.u.levels t.u.levels ∧
       StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
-      ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
-        RawTermDenotes (arenaCell t.scope.nodes) e raw' ∧
+      ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+        RawTermDenotes (termCell t.scope) e raw' ∧
         RawLvlMap (LevelMapped (arenaCell t.u.levels) ps.val us.val vals) raw raw' := fun hid hcell =>
     ⟨ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
       ⟨raw, hraw, RawLvlMap.refl_of (fun l hl => ⟨levelSubst_id hid hl.1.choose_spec,
@@ -1141,7 +1141,7 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
               { out.2.1 with instantiated := out.2.2 }.scope ∧
             LevelArenaWF { out.2.1 with instantiated := out.2.2 }.u.levels ∧
             InstOK { out.2.1 with instantiated := out.2.2 } ∧
-            ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
+            ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
               RawTermDenotes (arenaCell { out.2.1 with instantiated := out.2.2 }.scope.nodes) out.1 raw' ∧
               RawLvlMap (LevelMapped (arenaCell { out.2.1 with instantiated := out.2.2 }.u.levels)
                 ps.val us.val vals) raw raw' := by

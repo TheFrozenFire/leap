@@ -108,7 +108,7 @@ theorem inductive_declare_entry_sound
     (hKOut : nbe.Known.new inp'.env synthetic.Context.LIVE = Result.ok knOut)
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell inp.t.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell inp.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell inp.t.u.levels) :
     ∃ inp1 : parse.Input,
       inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
@@ -142,7 +142,7 @@ theorem inductive_declare_entry_sound
             ArenaExtends inp.t.scope.nodes input1.t.scope.nodes ∧
             ArenaExtends inp.t.u.levels input1.t.u.levels ∧
             parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-            arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+            termCell recorded.t.scope = termCell input1.t.scope ∧
             arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
             inds.val[0]? = some i0 ∧
             (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -151,7 +151,7 @@ theorem inductive_declare_entry_sound
             (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
               i.all.val = header.names.val) ∧
             (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-              ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+              ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
                 Uniform header.names.val header.levels.val header.np.val
                   (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
                     (alloc.vec.Vec.deref header.names) = Result.ok false)
@@ -258,7 +258,7 @@ theorem inductive_declare_entry_sound
               ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
                 FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                   (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
-                (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+                (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
                   ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
                 ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
                   (decide (s.val = 0)) i0.params.val k (xs[k]'hk)) ∧
@@ -266,7 +266,7 @@ theorem inductive_declare_entry_sound
               ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) ∧
             GadgetsInv ck1.en.t rows ck1.gadgets ∧
             OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
-            (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
+            (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
               ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
                 (inductive.literal_has_occ inp2.env (Array.to_slice term.NAT_LITERAL_NAMES)
                   (alloc.vec.Vec.deref names) = Result.ok true)
@@ -295,7 +295,7 @@ theorem inductive_declare_entry_sound
             Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
             (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
               (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
-                RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+                RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
                 FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
             t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
             ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
@@ -309,7 +309,7 @@ theorem inductive_declare_entry_sound
             (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
             (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
               term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
-            Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
+            Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
             (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
             (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
             ctors.val.length = shapes.val.length ∧
@@ -400,7 +400,7 @@ theorem inductive_declare_entry_sound
                             GenKnownMatch (engineWorld ck1.en) g_ck1 →
                             WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
                               (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                                (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
+                                (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                             (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                               CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
                             ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
@@ -416,7 +416,7 @@ theorem inductive_declare_entry_sound
                               ι.nctors ⟨0, h0'⟩ = 1 ∧
                                 ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val) →
                             (∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
-                              RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+                              RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc →
                               FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
                               (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
                               (∀ s c (f : Fin (ι.ctors s c).nfields),
@@ -432,9 +432,9 @@ theorem inductive_declare_entry_sound
                                       (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
                                     (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                                     TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
-                                    ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                                    ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                       i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
-                                    ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+                                    ExprProjTeleOK L₀.E L₀.B (termCell ck1.en.t.scope) (inds.val[s.val]'s.isLt).d.ty ty' ∧
                                     (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
                                 (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
                                 CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
@@ -444,7 +444,7 @@ theorem inductive_declare_entry_sound
                                       (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
                                     (ty' : Expr L₀.ζ i0.d.params.val.length 0),
                                     TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
-                                    ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+                                    ExprDenotes L₀.E .all L₀.B (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels)
                                       i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
                                     (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
                                     CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
@@ -458,7 +458,7 @@ theorem inductive_declare_entry_sound
                             (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
                               CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
                                 c ∈ inds.val.map (·.d.name)) →
-                            (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                            (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (termCell ck3.en.t.scope) ct.d.ty rc ∧
                               rc.maxBound = 0 ∧ rc.freeBound = 0) →
                             CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                             ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
@@ -476,7 +476,7 @@ theorem inductive_declare_entry_sound
                               CtorRowBind B₁ dec
                                 (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                                 ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
-                                (arenaCell inp1.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
+                                (termCell inp1.t.scope) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
                             RecrRowsOblig B₁ dec ck1.en.t.scope.nodes inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv i0.params
                               (Slice.len inds.slice) (Slice.len selfRec.minors) k inds.val hnsorts ctors.val decls.val →
                             (∀ n dRaw occ, rows n = some dRaw →
@@ -561,14 +561,14 @@ theorem inductive_declare_entry_sound
                             let W₁ := staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut
                             let L_ck1 : LogicalWorld :=
                               LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-                                (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+                                (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
                             (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
                             InductiveBlockWF L₀.E I ∧
                             Entry.SetSupported L₀.E (.inductive I) ∧
                             ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
                               let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
                                 (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                                (arenaCell inp1.t.scope.nodes) (arenaCell inp1.t.u.levels) ps₁ hnodup₁ u₁ p₁
+                                (termCell inp1.t.scope) (arenaCell inp1.t.u.levels) ps₁ hnodup₁ u₁ p₁
                               WorldAgreesC W₁ g₁ K₁ L₁ ∧
                               ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
                                 Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))) := by

@@ -62,13 +62,13 @@ structure ImporterOK (entry : term.Terms) (i : error.Importer) : Prop where
   metasKept : ArenaExtends entry.scope.meta i.target.scope.meta
   levelsKept : ArenaExtends entry.u.levels i.target.u.levels
   mapKept : i.target.u.map.base.flat = entry.u.map.base.flat
-  exprs : MemoBelow i.exprs (arenaLen i.target.scope.nodes)
+  exprs : MemoBelow i.exprs (termLen i.target.scope)
   levels : MemoBelow i.levels (arenaLen i.target.u.levels)
 
 /-- A later importer state: same source, no fewer target cells. -/
 structure ImporterGrows (i i' : error.Importer) : Prop where
   source : i'.source = i.source
-  nodes : arenaLen i.target.scope.nodes ≤ arenaLen i'.target.scope.nodes
+  nodes : termLen i.target.scope ≤ termLen i'.target.scope
   levels : arenaLen i.target.u.levels ≤ arenaLen i'.target.u.levels
 
 theorem ImporterGrows.refl (i : error.Importer) : ImporterGrows i i := ⟨rfl, le_refl _, le_refl _⟩
@@ -105,7 +105,7 @@ theorem ImporterOK.levelStep (hArc : ArcGetMutLaw) {i : error.Importer} (hi : Im
 theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK entry i)
     {node : expr_ast.Node} {out : U32} {t' : term.Terms} {e : U32} {old : Option U32}
     {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {nc : Nat}
-    (hlive : NodeHandlesLive nc (arenaLen i.target.u.levels) (arenaLen i.target.scope.nodes) node)
+    (hlive : NodeHandlesLive nc (arenaLen i.target.u.levels) (termLen i.target.scope) node)
     (hn : term.Terms.node i.target node = Result.ok (out, t'))
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.exprs e out = Result.ok (old, hm)) :
@@ -120,7 +120,7 @@ theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK entry i)
     · rw [scope]; exact same
     · rw [scope]; exact memo.mono hx (ArenaExtends.refl _)
   have terms : ImportTermsOK t' := ⟨store, hu.symm ▸ hi.terms.levels, inst⟩
-  have hlen : arenaLen i.target.scope.nodes ≤ arenaLen t'.scope.nodes :=
+  have hlen : termLen i.target.scope ≤ termLen t'.scope :=
     arenaLen_le_of_extends hi.terms.store.terms.nodesWF store.terms.nodesWF hx
   have metaGrowth := terms_node_meta_ext hi.terms.store.terms.metasWF store.terms.metasWF hn
   refine ⟨⟨terms, hi.nodesKept.trans hx, hi.metasKept.trans metaGrowth, by rw [hu]; exact hi.levelsKept,
@@ -271,7 +271,7 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
         · obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
           have hS3 : (∃ self todo node1, s3 = .inl (self, todo, node1) ∧ ImporterOK entry self ∧
                 ImporterGrows i self ∧ ∃ nc, NodeHandlesLive nc (arenaLen self.target.u.levels)
-                  (arenaLen self.target.scope.nodes) node1) ∨
+                  (termLen self.target.scope) node1) ∨
               (∃ i3 todo, s3 = .inr (i3, todo) ∧ ImporterOK entry i3 ∧ ImporterGrows i i3) := by
             cases n with
             | «Sort» l =>
@@ -292,7 +292,7 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
               unfold term.Terms.constant at hcst
               obtain ⟨ua, hua, hcst⟩ := bind_eq_ok hcst
               have hlive : NodeHandlesLive (n1.val + 1) (arenaLen i3.target.u.levels)
-                  (arenaLen i3.target.scope.nodes) (.Const n1 ua) := by
+                  (termLen i3.target.scope) (.Const n1 ua) := by
                 refine ⟨Nat.lt_succ_self _, universe_args_canonical hua, ?_⟩
                 cases ua with
                 | none => trivial

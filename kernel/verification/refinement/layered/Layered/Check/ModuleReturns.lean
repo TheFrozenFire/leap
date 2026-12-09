@@ -666,7 +666,7 @@ theorem restored_checkpoint_physical {joined saved after : parse.Input}
     (undo : env.Environment.rollback_transaction joined.env cp.names = Result.ok after.env) :
     EnvRows after.env rows ∧ NameKeysOK after.env ∧ EnvJournaled after.env snapshots ∧
       StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
-      arenaCell after.t.scope.nodes = arenaCell saved.t.scope.nodes ∧
+      termCell after.t.scope = termCell saved.t.scope ∧
       arenaCell after.t.u.levels = arenaCell saved.t.u.levels := by
   obtain ⟨store, univs, _, nodesAt, metasAt, levelsAt, _⟩ :=
     terms_freeze_ok current.store current.levels current.inst (fun _ _ _ h => arc _ _ _ h) freeze
@@ -730,7 +730,7 @@ theorem WriterEntryReady.level {before after : parse.Input} {level : level_ast.U
 
 theorem WriterEntryReady.node {before after : parse.Input} {node : expr_ast.Node} {key : U32}
     (ready : WriterEntryReady before) (live : NodeHandlesLive (arenaLen before.env.name_keys)
-      (arenaLen before.t.u.levels) (arenaLen before.t.scope.nodes) node)
+      (arenaLen before.t.u.levels) (termLen before.t.scope) node)
     (call : parse.Input.node before node = Result.ok (key, after)) :
     WriterEntryReady after ∧ after.views = before.views := by
   obtain ⟨step, returned⟩ := input_node_call call

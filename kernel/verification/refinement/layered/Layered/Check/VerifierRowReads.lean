@@ -14,8 +14,8 @@ theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32
     {op bitwise f : U32} (table : EnvRows ev rows) (wf : InMemoryArenaWF t.scope.nodes)
     (call : native.bitwise_function t ev op bitwise = ok (some f)) :
     ∃ d v hints head us, rows op = some d ∧ d.kind = .Definition v hints ∧
-      arenaCell t.scope.nodes v.val = some (.App head f) ∧
-      arenaCell t.scope.nodes head.val = some (.Const bitwise us) := by
+      termCell t.scope v.val = some (.App head f) ∧
+      termCell t.scope head.val = some (.Const bitwise us) := by
   unfold native.bitwise_function at call
   simp only [env.Environment.impl.decls, bind_ok] at call
   obtain ⟨entry, found, call⟩ := bind_eq_ok call
@@ -50,7 +50,7 @@ theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 �
     (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
     ∃ d v hints body head args sl, rows unary = some d ∧ d.kind = .Definition v hints ∧
       ((over = false ∧ domain = none ∧ body = v) ∨
-       (over = true ∧ ∃ dom, domain = some dom ∧ arenaCell t.scope.nodes v.val = some (.Lam dom body))) ∧
+       (over = true ∧ ∃ dom, domain = some dom ∧ termCell t.scope v.val = some (.Lam dom body))) ∧
       term.Terms.spine t body = ok (head, args) ∧
       small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok sl ∧
       sl.val.length = 4 ∧ sl.val[3]? = some f := by
@@ -67,7 +67,7 @@ theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 �
     obtain ⟨route, routed, call⟩ := bind_eq_ok call
     have routed' : (∃ dp body, route = Sum.inl (dp, body) ∧
           ((over = false ∧ dp = none ∧ body = v) ∨
-           (over = true ∧ ∃ dom, dp = some dom ∧ arenaCell t.scope.nodes v.val = some (.Lam dom body)))) ∨
+           (over = true ∧ ∃ dom, dp = some dom ∧ termCell t.scope v.val = some (.Lam dom body)))) ∨
         route = Sum.inr none := by
       cases over with
       | false =>
@@ -96,11 +96,11 @@ theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 �
 private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
     {args : small_args.Arguments} {sl : Slice U32} {raw : RawTerm}
     (wf : InMemoryArenaWF t.scope.nodes)
-    (value : RawTermDenotes (arenaCell t.scope.nodes) body raw)
+    (value : RawTermDenotes (termCell t.scope) body raw)
     (spine : term.Terms.spine t body = ok (head, args))
     (sliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok sl)
     (four : sl.val.length = 4) (last : sl.val[3]? = some f) :
-    ∃ left right, raw = .app left right ∧ RawTermDenotes (arenaCell t.scope.nodes) f right := by
+    ∃ left right, raw = .app left right ∧ RawTermDenotes (termCell t.scope) f right := by
   obtain ⟨okArgs, headRead, all⟩ := terms_spine_spec wf value spine
   clear headRead
   rw [← args_deref okArgs sliced] at all
@@ -125,10 +125,10 @@ theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synt
     (envOK : EnvOK t ev ctx rows) (wf : InMemoryArenaWF t.scope.nodes)
     (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
     ∃ d v hints left right, rows unary = some d ∧ d.kind = .Definition v hints ∧
-      RawTermDenotes (arenaCell t.scope.nodes) f right ∧
-      ((over = false ∧ domain = none ∧ RawTermDenotes (arenaCell t.scope.nodes) v (.app left right)) ∨
-       (over = true ∧ ∃ dom rd, domain = some dom ∧ RawTermDenotes (arenaCell t.scope.nodes) dom rd ∧
-          RawTermDenotes (arenaCell t.scope.nodes) v (.lam rd (.app left right)))) := by
+      RawTermDenotes (termCell t.scope) f right ∧
+      ((over = false ∧ domain = none ∧ RawTermDenotes (termCell t.scope) v (.app left right)) ∨
+       (over = true ∧ ∃ dom rd, domain = some dom ∧ RawTermDenotes (termCell t.scope) dom rd ∧
+          RawTermDenotes (termCell t.scope) v (.lam rd (.app left right)))) := by
   obtain ⟨d,v,hints,body,head,args,sl,row,kind,arm,spine,sliced,four,last⟩ :=
     fix_functional_row envOK.table wf call
   obtain ⟨rv, val, _⟩ := envOK.valueClosed unary d v hints row kind
@@ -144,8 +144,8 @@ theorem bitwise_function_terms {t : term.Terms} {ev : env.Environment} {ctx : sy
     (envOK : EnvOK t ev ctx rows) (wf : InMemoryArenaWF t.scope.nodes)
     (call : native.bitwise_function t ev op bitwise = ok (some f)) :
     ∃ d v hints us rf, rows op = some d ∧ d.kind = .Definition v hints ∧
-      RawTermDenotes (arenaCell t.scope.nodes) v (.app (.const bitwise us) rf) ∧
-      RawTermDenotes (arenaCell t.scope.nodes) f rf := by
+      RawTermDenotes (termCell t.scope) v (.app (.const bitwise us) rf) ∧
+      RawTermDenotes (termCell t.scope) f rf := by
   obtain ⟨d,v,hints,head,us,row,kind,app,named⟩ := bitwise_function_row envOK.table wf call
   obtain ⟨rv,val,_⟩ := envOK.valueClosed op d v hints row kind
   obtain ⟨rc,rf,rfl,hc,hf⟩ := raw_inv app val

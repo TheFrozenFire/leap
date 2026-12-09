@@ -49,7 +49,7 @@ private structure RawChecked (a b : parse.Input) : Prop where
 
 private theorem RawChecked.dep {a b c root} (start : RawChecked a b) (tables : NameTablesOK a.env)
     (wf : InMemoryArenaWF a.t.scope.nodes) (call : parse.Input.check_dependencies b root = Result.ok (.Ok (), c)) :
-    RawChecked a c ∧ ∀ nm, LiteralAt (arenaCell a.t.scope.nodes) root nm → Spelled a.env nm := by
+    RawChecked a c ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
   have wf' := start.core.1 ▸ wf
   obtain ⟨_, _, _, mode, closed, _⟩ := dep_ok wf' start.closed call
   obtain ⟨base, lit, roots⟩ := plain_dependencies_literals start.plain (start.core.2.1 ▸ tables) wf' start.closed start.literals call
@@ -92,8 +92,8 @@ theorem raw_install_readers {a b : parse.Input} {d : env.Decl} {value : Option U
     (closed : DepClosed a) (lit : LiteralAdmission a) (room : a.jobs.val.length + 1 < parse.BATCH.val)
     (call : parse.Input.install a d value th fp = Result.ok (.Ok (), b)) :
     b.recording_deps = false ∧ b.base_verdicts = a.base_verdicts ∧ DepClosed b ∧ LiteralAdmission b ∧
-    ∀ root ∈ d.ty :: value.toList, ∀ nm, LiteralAt (arenaCell a.t.scope.nodes) root nm → Spelled a.env nm := by
-  let roots := fun (e : U32) => ∀ nm, LiteralAt (arenaCell a.t.scope.nodes) e nm → Spelled a.env nm
+    ∀ root ∈ d.ty :: value.toList, ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
+  let roots := fun (e : U32) => ∀ nm, LiteralAt (termCell a.t.scope) e nm → Spelled a.env nm
   have init : RawChecked a a := ⟨⟨rfl, rfl, rfl⟩, plain, rfl, closed, lit⟩
   unfold parse.Input.install at call
   obtain ⟨r0, _, call⟩ := bind_eq_ok call

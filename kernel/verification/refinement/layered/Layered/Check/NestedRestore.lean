@@ -186,7 +186,7 @@ theorem restore_pair
 /-- A node copied as it is. -/
 theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Node} {raw : RawTerm}
     {pqs : List (U32 × RawTerm)} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hg : ScopeGrow inp.t t) (hraw : RawOfNode (arenaCell t.scope.nodes) n raw)
+    (hg : ScopeGrow inp.t t) (hraw : RawOfNode (termCell t.scope) n raw)
     (hf : ∀ i, FreeIn i raw → paramsF pqs i.val)
     (h : (do
       let (i2, t1) ← term.Terms.node t n
@@ -277,7 +277,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
             obtain ⟨⟨i2, t1⟩, happs, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             obtain ⟨ras, hras, hrasF⟩ := forall₂_choose
-              (R := fun x y => RawTermDenotes (arenaCell inp1.t.scope.nodes) x y)
+              (R := fun x y => RawTermDenotes (termCell inp1.t.scope) x y)
               (Q := fun y => ∀ i, FreeIn i y → paramsF pqs i.val) (hv1 val rfl)
             obtain ⟨hok2, hx2, -, hraw⟩ :=
               apps_store_ok hok1 (hrc.mono hx1) (by simpa [alloc.vec.Vec.deref] using hras) happs
@@ -543,7 +543,7 @@ theorem restore_ok (recmap : Slice (U32 × U32)) :
         obtain ⟨⟨i, t⟩, happs, hr2⟩ := bind_eq_ok hr2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr2)
         obtain ⟨ras, hras, hrasF⟩ := forall₂_choose
-          (R := fun x y => RawTermDenotes (arenaCell inp1.t.scope.nodes) x y)
+          (R := fun x y => RawTermDenotes (termCell inp1.t.scope) x y)
           (Q := fun y => ∀ i, FreeIn i y → paramsF pqs i.val) (hv1 val rfl)
         obtain ⟨rt, hrt, hft⟩ := htm.mono hx1 (fun _ h => h)
         obtain ⟨hok2, hx2, -, hraw⟩ := apps_store_ok hok1 hrt (by simpa [alloc.vec.Vec.deref] using hras) happs
@@ -675,7 +675,7 @@ theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nes
     obtain ⟨re, hre, hfe⟩ := he
     obtain ⟨q, hq, hvq⟩ := forall₂_mem_left' hn.2.1.1 hp
     obtain ⟨rp, hrp, hfp⟩ := varOK_scoped hvq hq
-    have step : ∀ b rb, s1 = .inl (iter1, b) → RawTermDenotes (arenaCell i.t.scope.nodes) b rb →
+    have step : ∀ b rb, s1 = .inl (iter1, b) → RawTermDenotes (termCell i.t.scope) b rb →
         (∀ j, FreeIn j rb → paramsF pqs j.val) →
         RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope.nodes v (fun _ => False) := by
       intro b rb hs1' hrb hfb

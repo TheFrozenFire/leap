@@ -39,14 +39,14 @@ private theorem slice_index_from {s s' : Slice U32} {k : Usize}
 
 theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {i : Usize} {idxs : alloc.vec.Vec U32} {raw : RawTerm}
-    (hw : InMemoryArenaWF ck.en.t.scope.nodes) (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw)
+    (hw : InMemoryArenaWF ck.en.t.scope.nodes) (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
     (h : inductive.ind_app ck e inds params levels = ok (some (i, idxs), ck')) :
     ck' = ck ∧ ∃ ind, inds.val[i.val]? = some ind ∧
       (RawTerm.spine raw).1 = .const ind.d.name levels.val ∧
       (RawTerm.spine raw).2.length = params.val.length + ind.indices.val ∧
-      List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) params.val
+      List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) params.val
         ((RawTerm.spine raw).2.take params.val.length) ∧
-      List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) idxs.val
+      List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) idxs.val
         ((RawTerm.spine raw).2.drop params.val.length) ∧
       ∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine raw).2.drop params.val.length,

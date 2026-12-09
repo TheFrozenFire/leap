@@ -17,7 +17,7 @@ namespace Layered.Session
 formed, which keep every node and level cell, and whose level map is unpacked. -/
 theorem InputCore.ofTerms {inp : parse.Input} {t' : term.Terms} {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
-    (hinst : InstOK t') (hxN : ∀ i y, arenaCell inp.t.scope.nodes i = some y → arenaCell t'.scope.nodes i = some y)
+    (hinst : InstOK t') (hxN : ∀ i y, termCell inp.t.scope i = some y → termCell t'.scope i = some y)
     (hxL : ∀ i y, arenaCell inp.t.u.levels i = some y → arenaCell t'.u.levels i = some y)
     (hmap : t'.u.map.base.flat = none) : InputCore { inp with t := t' } rows k := by
   have hcl : InputCellsLe inp { inp with t := t' } :=
@@ -99,7 +99,7 @@ theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U
 
 /-- A node with live children decodes over the existing cells. -/
 theorem rawOfNode_live {t : term.Terms} (hok : StoreOK t.u.levels t.scope) {nc lc : Nat} {nd : expr_ast.Node}
-    (hl : NodeHandlesLive nc lc (arenaLen t.scope.nodes) nd) : ∃ raw, RawOfNode (arenaCell t.scope.nodes) nd raw := by
+    (hl : NodeHandlesLive nc lc (termLen t.scope) nd) : ∃ raw, RawOfNode (termCell t.scope) nd raw := by
   have hd := hok.terms.decodes
   cases nd with
   | Bound _ => exact ⟨_, rfl⟩
@@ -132,7 +132,7 @@ theorem rawOfNode_live {t : term.Terms} (hok : StoreOK t.u.levels t.scope) {nc l
 /-- The term-level node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k) {nc lc : Nat}
-    (hlive : NodeHandlesLive nc lc (arenaLen inp.t.scope.nodes) nd)
+    (hlive : NodeHandlesLive nc lc (termLen inp.t.scope) nd)
     (hn : term.Terms.node inp.t nd = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
     InputCore inp' rows k := by
   obtain ⟨raw, hraw⟩ := rawOfNode_live hc.store hlive
@@ -188,7 +188,7 @@ theorem input_node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32
 /-- The node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
-    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (arenaLen inp.t.scope.nodes) nd)
+    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (termLen inp.t.scope) nd)
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
   obtain ⟨hn, hinp'⟩ := input_node_call h
   exact hc.termsNode hlive hn hinp'

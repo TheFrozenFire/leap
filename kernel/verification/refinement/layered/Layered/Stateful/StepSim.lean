@@ -1089,7 +1089,7 @@ theorem rollbackCore_owned_sim {s s' : parse.Input} {k : Model.K} {m : SavedMark
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: restMarks⟩ ctr)
-    (hc : RepCachesFailed s) (hj : RepJobsFailed s)
+    (hc : RepCachesFailed s)
     (hq : Leap.Host.Transfer.CursorContractsOK q)
     (hcore : (Leap.Host.Generated.rollbackCore s m.cp).core q = .ok ((.Ok (), s'), rest)) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, restMarks⟩ ctr ∧

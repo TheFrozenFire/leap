@@ -54,10 +54,10 @@ def artifactRow (d : env.Decl) : RowView Nat :=
 noncomputable def artifactCells (input : parse.Input) : Cells Nat where
   nameCount := arenaLen input.env.name_keys
   levelCount := arenaLen input.t.u.levels
-  nodeCount := arenaLen input.t.scope.nodes
+  nodeCount := termLen input.t.scope
   key i := ((arenaCell input.env.name_keys i).bind keyV).map keyIndex
   level i := (arenaCell input.t.u.levels i).map (levelIndex ∘ levelV)
-  node i := (arenaCell input.t.scope.nodes i).map physicalNodeV
+  node i := (termCell input.t.scope i).map physicalNodeV
 
 private def artifactGroup : parse.artifact.decls.Group → Fin 5
   | .Single => 0

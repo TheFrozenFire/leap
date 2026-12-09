@@ -110,7 +110,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
     (hE₀ : EnvOK t₀ ev₀ ctx rows)
     (hL₀ : WorldAgreesC (staticWorld t₀ ev₀ ctx kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = arenaCell t₀.scope.nodes)
+    (hL₀nd : L₀.nodes = termCell t₀.scope)
     (hL₀src : L₀.srcLevels = arenaCell t₀.u.levels)
     (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
     (hAuthEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).authorized n = (staticWorld t₀ ev₀ ctx kn).authorized n)
@@ -120,7 +120,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hkm₁ : GenKnownMatch (staticWorld t₁ ev₁ ctx kn) g₀) :
     let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-      (arenaCell t₁.scope.nodes) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
+      (termCell t₁.scope) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
     WorldAgreesC (staticWorld t₁ ev₁ ctx kn) g₀ K₀ L₁ ∧
     ∃ st : DeclStreamStep ⟨staticWorld t₀ ev₀ ctx kn, g₀, K₀, L₀⟩
         ⟨staticWorld t₁ ev₁ ctx kn, g₀, K₀, L₁⟩,
@@ -128,7 +128,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
   let W₀ := staticWorld t₀ ev₀ ctx kn
   let W₁ := staticWorld t₁ ev₁ ctx kn
   let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-    (arenaCell t₁.scope.nodes) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
+    (termCell t₁.scope) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
   have hNodeEq : ∀ e nd, L₀.nodes e = some nd → L₁.nodes e = some nd := by
     intro e nd hnd; rw [hL₀nd] at hnd; exact hxN e nd hnd
   have hSrcEq : ∀ l v, L₀.srcLevels l = some v → L₁.srcLevels l = some v := by
@@ -870,9 +870,9 @@ private theorem settle_batch_loop_terms_stores (batch : Option parse.PendingBatc
         Result.ok (t', b', v', seen', none, none) →
       earliest = none ∧ panic1 = none ∧
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      arenaLen t'.scope.nodes = arenaLen t.scope.nodes ∧
+      termLen t'.scope = termLen t.scope ∧
       arenaLen t'.u.levels = arenaLen t.u.levels ∧
-      (∀ k, arenaCell t'.scope.nodes k = arenaCell t.scope.nodes k) ∧
+      (∀ k, termCell t'.scope k = termCell t.scope k) ∧
       (∀ k, arenaCell t'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
       (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
       (∀ s ∈ v'.val, s ∈ v.val ∨
@@ -974,9 +974,9 @@ theorem finish_framing
     StoreOK inp'.t.u.levels inp'.t.scope ∧
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
-    arenaLen inp'.t.scope.nodes = arenaLen inp.t.scope.nodes ∧
+    termLen inp'.t.scope = termLen inp.t.scope ∧
     arenaLen inp'.t.u.levels = arenaLen inp.t.u.levels ∧
-    (∀ k, arenaCell inp'.t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+    (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
     (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
     inp'.env.decls = inp.env.decls ∧
@@ -1134,7 +1134,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       inp.t.scope.nodes.base = tBase.scope.nodes.base →
       inp.t.scope.«meta».base = tBase.scope.«meta».base →
       inp.t.u.levels.base = tBase.u.levels.base →
-      (∀ k, arenaCell inp.t.scope.nodes k = arenaCell tBase.scope.nodes k) →
+      (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
       (∀ k, arenaCell inp.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) →
       (∀ k, arenaCell inp.t.u.levels k = arenaCell tBase.u.levels k) →
       parse.Input.dispatch_loop instOnce instMut iter inp work disp = Result.ok (.Ok disp', inp') →
@@ -1143,7 +1143,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
       inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.checks = inp.checks ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-      (∀ k, arenaCell inp'.t.scope.nodes k = arenaCell tBase.scope.nodes k) ∧
+      (∀ k, termCell inp'.t.scope k = termCell tBase.scope k) ∧
       (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell tBase.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
@@ -1156,7 +1156,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
           terms.scope.nodes.base = tBase.scope.nodes.base ∧
           terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
-          (∀ k, arenaCell terms.scope.nodes k = arenaCell tBase.scope.nodes k) ∧
+          (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           instMut.call_mut w0 (wid, terms, st) = Result.ok (cl, w1) ∧
@@ -1270,12 +1270,12 @@ theorem submit_jobs_ok
       inp'.checks = inp.checks ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
       tBase.scope.nodes.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
-      (∀ k, arenaCell tBase.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+      (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell tBase.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell tBase.u.levels k = arenaCell inp.t.u.levels k) ∧
       arenaLen tBase.u.levels = arenaLen inp.t.u.levels ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-      (∀ k, arenaCell inp'.t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+      (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
@@ -1290,7 +1290,7 @@ theorem submit_jobs_ok
           terms.scope.nodes.base = tBase.scope.nodes.base ∧
           terms.scope.«meta».base = tBase.scope.«meta».base ∧
           terms.u.levels.base = tBase.u.levels.base ∧
-          (∀ k, arenaCell terms.scope.nodes k = arenaCell tBase.scope.nodes k) ∧
+          (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
@@ -1348,7 +1348,7 @@ theorem submit_jobs_ok
         self1.transaction = inp.transaction ∧ self1.transaction_failed = inp.transaction_failed ∧
         self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.checks = inp.checks ∧
         StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
-        (∀ k, arenaCell self1.t.scope.nodes k = arenaCell tFrz.scope.nodes k) ∧
+        (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
         (∀ k, arenaCell self1.t.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
         (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) ∧
         (∀ s ∈ self1.stores.val, Pstore s) ∧
@@ -1363,7 +1363,7 @@ theorem submit_jobs_ok
             terms.scope.nodes.base = tFrz.scope.nodes.base ∧
             terms.scope.«meta».base = tFrz.scope.«meta».base ∧
             terms.u.levels.base = tFrz.u.levels.base ∧
-            (∀ k, arenaCell terms.scope.nodes k = arenaCell tFrz.scope.nodes k) ∧
+            (∀ k, termCell terms.scope k = termCell tFrz.scope k) ∧
             (∀ k, arenaCell terms.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧
             (∀ k, arenaCell terms.u.levels k = arenaCell tFrz.u.levels k) ∧
             parse.worker_entry RangesInst terms pb.env st pb.jobs.slice pb.order.slice ranges
@@ -1713,7 +1713,7 @@ theorem finish_dep_frame
     (hntA : FlushNameTablesOK a.env) (hfin : parse.Input.finish a = Result.ok (.Ok (), b)) :
     DepFields b a ∧ MapFields b a ∧
       StoreOK b.t.u.levels b.t.scope ∧ LevelArenaWF b.t.u.levels ∧ InstOK b.t ∧
-      (∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k) ∧
+      (∀ k, termCell b.t.scope k = termCell a.t.scope k) ∧
       (∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k) ∧
       b.env.decls = a.env.decls ∧ b.env.name_map = a.env.name_map ∧
       b.env.name_intern = a.env.name_intern ∧ b.env.checking_cache = a.env.checking_cache ∧
@@ -1820,7 +1820,7 @@ theorem submit_dep_frame
     inp'.dependencies = inp.dependencies ∧
     (inp'.dep_graph.owner = inp.dep_graph.owner ∨ inp'.dep_graph.owner.val = []) ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-    (∀ k, arenaCell inp'.t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+    (∀ k, termCell inp'.t.scope k = termCell inp.t.scope k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
     inp'.env.decls = inp.env.decls ∧ inp'.env.name_map = inp.env.name_map ∧
     inp'.env.name_intern = inp.env.name_intern ∧ inp'.env.checking_cache = inp.env.checking_cache ∧
@@ -1882,7 +1882,7 @@ theorem submit_dep_frame
           parse.Input.dispatch_loop iO iM it s wk d = Result.ok (.Ok d', s') →
           DepFields s' s ∧ MapFields s' s ∧ s'.env = s.env ∧
           StoreOK s'.t.u.levels s'.t.scope ∧ LevelArenaWF s'.t.u.levels ∧ InstOK s'.t ∧
-          (∀ k, arenaCell s'.t.scope.nodes k = arenaCell s.t.scope.nodes k) ∧
+          (∀ k, termCell s'.t.scope k = termCell s.t.scope k) ∧
           (∀ k, arenaCell s'.t.u.levels k = arenaCell s.t.u.levels k) := by
         intro W T1 iO iM
         partial_induct parse.Input.dispatch_loop
@@ -1917,7 +1917,7 @@ theorem submit_dep_frame
           self1.dependencies = inp1.dependencies ∧ self1.dep_graph.owner = dg1.owner ∧
           self1.env = eSnap ∧
           StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
-          (∀ k, arenaCell self1.t.scope.nodes k = arenaCell tFrz.scope.nodes k) ∧
+          (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
           (∀ k, arenaCell self1.t.u.levels k = arenaCell tFrz.u.levels k) := by
         split at hD
         · obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
@@ -2038,7 +2038,7 @@ def NativeAuthorizedEnvFrame : Prop :=
   ∀ (t0 t1 : term.Terms) (ev0 ev1 : env.Environment) (ctx : synthetic.Context)
     (rows : U32 → Option env.Decl) (n : U32),
     ctx.live = false → EnvOK t0 ev0 ctx rows → EnvOK t1 ev1 ctx rows →
-    (∀ k, arenaCell t1.scope.nodes k = arenaCell t0.scope.nodes k) →
+    (∀ k, termCell t1.scope k = termCell t0.scope k) →
     (∀ k, arenaCell t1.u.levels k = arenaCell t0.u.levels k) →
     (∀ k, arenaCell ev1.names k = arenaCell ev0.names k) →
     (∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) →
@@ -2065,7 +2065,7 @@ theorem staticWorld_congr_env_cells
     {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hlive : ctx.live = false)
     (hE0 : EnvOK t0 ev0 ctx rows) (hE1 : EnvOK t1 ev1 ctx rows)
-    (hcn : ∀ k, arenaCell t1.scope.nodes k = arenaCell t0.scope.nodes k)
+    (hcn : ∀ k, termCell t1.scope k = termCell t0.scope k)
     (hcl : ∀ k, arenaCell t1.u.levels k = arenaCell t0.u.levels k)
     (hcnE : ∀ k, arenaCell ev1.names k = arenaCell ev0.names k)
     (hckE : ∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) :

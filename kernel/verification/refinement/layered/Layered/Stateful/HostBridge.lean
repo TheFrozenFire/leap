@@ -2231,9 +2231,27 @@ theorem physLevelTree_rawUnivEval {l : U32} {u : Model.ULevel}
     ∃ ur : Lvl, RawUnivEval srcLevels l ur ∧
       ∀ (φ : Assign) (ψ : Model.Name → Nat), (∀ p nm, decodeName p = some nm → φ p = ψ nm) →
         ur φ = u.eval ψ := by
-  sorry
+  induction h with
+  | zero h => exact ⟨_, .zero h, fun _ _ _ => rfl⟩
+  | succ h _ ih =>
+    obtain ⟨ua, hra, hl⟩ := ih
+    exact ⟨_, .succ h hra, fun φ ψ hφ => by simp [Lvl.succ, Model.ULevel.eval, hl φ ψ hφ]⟩
+  | max h _ _ iha ihb =>
+    obtain ⟨ua, hra, hla⟩ := iha
+    obtain ⟨ub, hrb, hlb⟩ := ihb
+    exact ⟨_, .max h hra hrb, fun φ ψ hφ => by simp [Lvl.max, Model.ULevel.eval, hla φ ψ hφ, hlb φ ψ hφ]⟩
+  | imax h _ _ iha ihb =>
+    obtain ⟨ua, hra, hla⟩ := iha
+    obtain ⟨ub, hrb, hlb⟩ := ihb
+    exact ⟨_, .imax h hra hrb, fun φ ψ hφ => by simp [Lvl.imax, Model.ULevel.eval, hla φ ψ hφ, hlb φ ψ hφ]⟩
+  | param h hdec =>
+    exact ⟨_, .param h, fun φ ψ hφ => by simp only [Lvl.param, Model.ULevel.eval]; exact hφ _ _ hdec⟩
 
 end TreeBridges
+
+theorem level_eval_cast {a b : Nat} (h : a = b) (lv : Level a) (ν : Param b → Nat) :
+    (h ▸ lv : Level b).eval ν = lv.eval (fun i => ν (Fin.cast h i)) := by
+  subst h; rfl
 
 /-- A model level denotation over the decoded parameters is a raw one over the handles. -/
 theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
@@ -2245,7 +2263,22 @@ theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
       ur φ = u.eval ψ)
     {lv : Level psN.length} (h : Model.LvlDenotes psN u lv) :
     LvlDenotes psH ur (hps.length_eq.symm ▸ lv) := by
-  sorry
+  intro ν φ hφ
+  classical
+  let ψ : Model.Name → Nat := fun nm => if hx : ∃ p, decodeName p = some nm then φ hx.choose else 0
+  have hψ : ∀ p nm, decodeName p = some nm → φ p = ψ nm := by
+    intro p nm hd
+    have hx : ∃ p, decodeName p = some nm := ⟨p, hd⟩
+    simp only [ψ, dif_pos hx]
+    rw [hinj _ _ _ hx.choose_spec hd]
+  rw [hlink φ ψ hψ, level_eval_cast]
+  apply h
+  intro i
+  have hi : i.val < psH.length := by have := i.isLt; have := hps.length_eq; omega
+  have hget := forall₂_getElem hps i.val hi i.isLt
+  calc ψ psN[i] = φ psH[i.val] := (hψ _ _ hget).symm
+    _ = ν ⟨i.val, hi⟩ := hφ ⟨i.val, hi⟩
+    _ = ν (Fin.cast hps.length_eq.symm i) := rfl
 
 /-- A name referenced by a cone row resolves in `predBindingTable` to its handle's occurrence, whose
 coordinate is the host's coordinate of the renamed name. -/
@@ -2261,6 +2294,46 @@ theorem predBindingTable_ref {P : Model.Pred} {ν : Model.Renaming} {g : GenCont
   refine ⟨by simp [predBindingTable, hk], ?_⟩
   rw [predBindingTable_coord_eq hrC hdr, hrn]
 
+theorem _root_.Model.Term.rawUses_rename (ν : Model.Renaming) (t : Model.Term) (np f : Nat) :
+    (t.rename ν).rawUses np f ↔ t.rawUses np f := by
+  unfold Model.Term.rawUses
+  rw [Model.Term.piBodyAt_rename]
+  constructor
+  · rintro ⟨b, hb, hav⟩
+    simp only [Option.map_eq_some_iff] at hb
+    obtain ⟨b0, hb0, rfl⟩ := hb
+    exact ⟨b0, hb0, by rwa [Model.Term.avoids_rename] at hav⟩
+  · rintro ⟨b, hb, hav⟩
+    exact ⟨b.rename ν, by simp [hb], by rw [Model.Term.avoids_rename]; exact hav⟩
+
+theorem _root_.Model.Term.rawSupport_rename (ν : Model.Renaming) (t : Model.Term) (np g j : Nat) :
+    (t.rename ν).RawSupport np g j ↔ t.RawSupport np g j := by
+  constructor
+  · intro h
+    induction h with
+    | direct hj hd hav =>
+      rw [Model.Term.piDomainAt_rename, Option.map_eq_some_iff] at hd
+      obtain ⟨d0, hd0, rfl⟩ := hd
+      exact .direct hj hd0 (by rwa [Model.Term.avoids_rename] at hav)
+    | trans _ hj hd hav ih =>
+      rw [Model.Term.piDomainAt_rename, Option.map_eq_some_iff] at hd
+      obtain ⟨d0, hd0, rfl⟩ := hd
+      exact .trans ih hj hd0 (by rwa [Model.Term.avoids_rename] at hav)
+  · intro h
+    induction h with
+    | direct hj hd hav =>
+      exact .direct hj (by rw [Model.Term.piDomainAt_rename, hd]; rfl)
+        (by rw [Model.Term.avoids_rename]; exact hav)
+    | trans _ hj hd hav ih =>
+      exact .trans ih hj (by rw [Model.Term.piDomainAt_rename, hd]; rfl)
+        (by rw [Model.Term.avoids_rename]; exact hav)
+
+theorem supportConvT_rename {ζ : Sigs} {E : Env ζ} (ν : Model.Renaming) (t : Model.Term) {nl np k : Nat}
+    (PW posCtx : Metalean.Ctx ζ nl 0 (np + k)) (p : Metalean.Checker.Value.Perm k) (nf : Nat) (g : Fin k) :
+    Model.SupportConvT E (t.rename ν) PW posCtx p nf g ↔ Model.SupportConvT E t PW posCtx p nf g := by
+  unfold Model.SupportConvT
+  simp only [Model.Term.rawSupport_rename, Model.Term.rawUses_rename]
+
 /-- The written constructor telescope of a cone row's type transfers from the host to the DAG
 reading (`supportConv_iff`, `rawUses_iff`, the rename lemmas, and `predBindingTable_denoteCoord_eq`
 for the former's head term). -/
@@ -2274,7 +2347,10 @@ theorem writtenCtorTele_of_tree {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     Leap.SessionTheory.WrittenCtorTele Layered.Session.index P.E η
       (Layered.Session.tableT (predBindingTable P ν g decodeName C hc.decodeInj))
       (Layered.Session.nodesV (nodesOfWorld W)) e sSort c hi dec ty := by
-  sorry
+  obtain ⟨Pw, w, hty, hce, hok1, hok2, hconv, ⟨hd, hden, hw⟩, huses, hsupp⟩ := h
+  refine ⟨Pw, w, hty, hce, hok1, hok2, hconv, ⟨hd, hden, hw⟩, fun f hf => ?_, fun g => ?_⟩
+  · rw [rawUses_iff ht, ← Model.Term.rawUses_rename ν]; exact huses f hf
+  · rw [supportConv_iff ht, ← supportConvT_rename ν]; exact hsupp g
 
 /-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
 `predLogicalWorld` for every row `r ∈ C`. -/
