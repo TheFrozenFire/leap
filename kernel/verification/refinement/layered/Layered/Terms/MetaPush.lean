@@ -100,7 +100,7 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
     (hmt : MetaExact mt raw) (hpoly : mt.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L)))
     (h : scope_backend.Storage.pack_and_push s node mt = ok (some i, s')) :
     TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
-  obtain ⟨-, -, -, -, hi⟩ := pack_and_push_spec hwf h
+  obtain ⟨-, -, -, -, hi, -⟩ := pack_and_push_spec hwf h
   unfold scope_backend.Storage.pack_and_push at h
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
