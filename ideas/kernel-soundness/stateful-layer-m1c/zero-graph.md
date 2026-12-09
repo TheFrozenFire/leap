@@ -170,16 +170,14 @@ theorem backed_of_matched (F : FamilyMap … gp pos a i) (famIdx : (S a).sig.Sor
     (hSk : StateEqNoRec P.E I (S (famIdx (.inr a₁))) ((S a).fam (.inr a₁)))
     (fd) (his : (cert (famIdx (.inr a₁)) c_k).isChild fd = true) (a' : Fin r)
     (htgt : ((cert (famIdx (.inr a₁)) c_k).ordChild fd his).target = .inr a')
-    {tCt bCt tDom bDom : DExpr SessionHead}
+    {tCt tDom bDom : DExpr SessionHead}
     (htC : (i.syn.outss[i.b.types.length + a₁.val]?.bind (·[c₁.val]?)) = some tCt)
-    (hbC : (syn.outss[p + (famIdx (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt)
     (htD : DExpr.piDomainAt tCt (wr (famIdx (.inr a₁)) c_k fd).val = some tDom)
-    (hbD : DExpr.piDomainAt bCt (wr (famIdx (.inr a₁)) c_k fd).val = some bDom)
     (hm : matchedHead … gp (gp.groupOf a) F.famAux tDom bDom = some (.priv a'.val)) :
     NestedOrdEdgeBacked S (S a) famIdx a₁ c₁ hSk ((cert (famIdx (.inr a₁)) c_k).ordChild fd his) a' htgt
 ```
 
-`c_k` is `c₁` cast along the auxiliary's constructor count and `hSk`, as in `NestedRankAt`. `recBacked_of_matched` is the same statement for a native recursive field `r_k` in place of `(fd, his, a', htgt)`, at written position `wrRec`, with `a'` replaced by `(cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k` and conclusion `NestedRecEdgeBacked S (S a) famIdx a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k)) ((cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k)`.
+`c_k` is `c₁` cast along the auxiliary's constructor count and `hSk`, as in `NestedRankAt`. `recBacked_of_matched` is the analogous statement for a native recursive field `r_k` in place of `(fd, his, a', htgt)`, at written position `wrRec` (retaining `bCt`/`hbC`/`hbD`), with `a'` replaced by `(cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k` and conclusion `NestedRecEdgeBacked S (S a) famIdx a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k)) ((cert (famIdx (.inr a₁)) c_k).recTargetIdx r_k)`.
 
 ```lean
 theorem zero_rank_nested (hnest : ∃ a : Fin r, 0 < (bev.entry a).J.nnested)
