@@ -168,7 +168,8 @@ theorem blockRoles_coord_recRow (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
   have hn := congrArg (fun l => l[j.val]?) (blockLayoutPos_recNames hlay h0)
   simp only [List.getElem?_map, List.getElem?_drop, hr, Option.map_some] at hn
   by_cases hj : j.val < b.types.length
-  · rw [List.getElem?_append_left (by simpa using hj), List.getElem?_ofFn, dif_pos hj] at hn
+  · rw [List.getElem?_append_left (by simpa using hj), List.getElem?_ofFn] at hn
+    simp only [hj, ↓reduceDIte] at hn
     rw [Option.some.inj hn]
     have ht : toSortIdx b.types.length syn.registry.length j = .inl ⟨j.val, hj⟩ := by
       simp [toSortIdx, hj]
@@ -178,7 +179,7 @@ theorem blockRoles_coord_recRow (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
       have := j.isLt; dsimp [memberCountT] at this; omega
     rw [List.getElem?_append_right (by simp; omega), List.getElem?_ofFn] at hn
     simp only [List.length_ofFn] at hn
-    rw [dif_pos ha] at hn
+    simp only [ha, ↓reduceDIte] at hn
     rw [Option.some.inj hn]
     have ht : toSortIdx b.types.length syn.registry.length j = .inr ⟨j.val - b.types.length, ha⟩ := by
       simp [toSortIdx, hj]
@@ -468,11 +469,12 @@ theorem restoreExprT_apps_recConst (P : List (OpenBinderH GenHead))
   | none =>
     rw [restoreExprT_apps_of_head P template recName (hd := .const n us) rfl
       (fun n₁ us₁ he => by cases he; exact ⟨hr, htn⟩)
-      (by rw [restoreExprT] <;> first | (simp [OpenTermH.spine, hr, htn]; done) | (intros; contradiction)) xs,
+      (by rw [restoreExprT] <;> simp [OpenTermH.spine, hr, htn]) xs,
       Option.map_eq_some_iff] at h
     obtain ⟨xs', hxs', rfl⟩ := h
     exact ⟨xs', hxs', rfl⟩
 
+-- The proof unfolds the generated rule, its restoration and both λ-telescopes in one context.
 set_option maxHeartbeats 1600000 in
 /-- D6 at the installing step: an installed rule's right-hand side has the oriented shape, read
 off the generated rule it restores (`GenerateViewsT`, `RestoreViewsT`) and installs up to level
@@ -795,7 +797,9 @@ theorem orientedRuleRhs_of_generated (P : Pred) (b : BlockDecl) (syn : BlockSyn 
       (IndSig.RecrBinder.case (ι := ι) (s := s') s' c').resolve.val =
         ι.motivesEnd + Model.globalMinorIdx s' c' := by
     intro s' c'
-    cases s' <;> simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd, Model.globalMinorIdx] <;> omega
+    cases s' with
+    | inl => simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd, Model.globalMinorIdx]
+    | inr => simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd, Model.globalMinorIdx]; omega
   have hpos_g : pos = ι.motivesEnd + Model.globalMinorIdx (ι := ι) sSort c := by
     dsimp only [pos]; exact hpos_gG sSort c
   have hg_lt : Model.globalMinorIdx (ι := ι) sSort c < Fin.sum ι.nctors + Fin.sum ι.auxNctors := by
@@ -1372,7 +1376,7 @@ theorem blockOf_recursor_rules (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
         rw [h2, Option.map_some] at h1
         exact Option.some.inj h1
       rw [hgr1, hgcNm] at hpr_lbl
-      simp only [M, restoreMaps, Option.getD_none] at hpr_lbl
+      simp only [restoreMaps, Option.getD_none] at hpr_lbl
       have hcn : (rules[c.val]'hidx_lt).ctor = ((b.types[s]).ctors[c.val]'hc0).sig.name := by
         rw [hrl_ctor, hgiCtor, GenHead.name.inj hpr_lbl]
       have hcf : ((c.cast hlen).cast (by rw [hs])) = (⟨c.val, hc0⟩ : Fin (b.types[s]).ctors.length) :=
@@ -1398,7 +1402,7 @@ theorem blockOf_recursor_rules (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
       obtain ⟨hcLen, hcoordAux, _⟩ :=
         auxTemplate_reads_ctor P b syn bev hlay ctorNames hctorRows a ⟨c.val, hcAux⟩
       rw [hgr1, hgcNm] at hpr_lbl
-      simp only [M, restoreMaps, haLt, ↓reduceDIte, Fin.eta, List.getElem?_eq_getElem hcLen,
+      simp only [restoreMaps, haLt, ↓reduceDIte, Fin.eta, List.getElem?_eq_getElem hcLen,
         Option.map_some, Option.getD_some] at hpr_lbl
       have hcn : (rules[c.val]'hidx_lt).ctor = (ctorNames a)[c.val]'hcLen := by
         rw [hrl_ctor, hgiCtor, GenHead.name.inj hpr_lbl]
