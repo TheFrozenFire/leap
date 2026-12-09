@@ -9354,7 +9354,7 @@ private theorem installed_wr_exit_ord_aux
       g_ev.val := by
     change ((evK.stablePerm).toLean ⟨fd.val, _⟩).val = _
     have hlt : fd.val < evK.ordFields.length := fd.isLt
-    simp only [CtorEv.stablePerm, dif_pos hlt, Fin.val_cast]
+    simp only [CtorEv.stablePerm, hlt, ↓reduceDIte, Fin.val_cast]
     rfl
   have hgK : (((blockDecor P₀ bK synK bevK).ctorPerm (.inl s_K) c).toLean
       ⟨fd.val, by dsimp only [s_K, IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩).val <
@@ -9451,6 +9451,27 @@ private theorem canonWalk_specOrigin_compare_ord
         (fun p hp => hbsK p (List.mem_cons_of_mem _ hp))
         (fun j hj1 hj2 => hids (j + 1) (Nat.succ_lt_succ hj1) (Nat.succ_lt_succ hj2))
 
+/-- Every private head is a constant below `n`, and no projection has a private owner. -/
+def PrivBelow (n : Nat) : OpenTerm → Prop
+  | .const (.priv a) _ => a < n
+  | .app f a | .lam f a | .pi f a => PrivBelow n f ∧ PrivBelow n a
+  | .letE t v b => PrivBelow n t ∧ PrivBelow n v ∧ PrivBelow n b
+  | .proj (.priv _) _ _ => False
+  | .proj (.name _) _ s => PrivBelow n s
+  | _ => True
+
+private theorem privBelow_of_allPrivGood {n : Nat} {Good : Nat → Prop} (hG : ∀ a, Good a → a < n) :
+    ∀ (x : OpenTerm), AllPrivGood Good x → PrivBelow n x
+  | .const (.priv _) _, h => hG _ h
+  | .const (.name _) _, _ => trivial
+  | .app f a, h | .lam f a, h | .pi f a, h =>
+    ⟨privBelow_of_allPrivGood hG f h.1, privBelow_of_allPrivGood hG a h.2⟩
+  | .letE t v b, h => ⟨privBelow_of_allPrivGood hG t h.1, privBelow_of_allPrivGood hG v h.2.1,
+      privBelow_of_allPrivGood hG b h.2.2⟩
+  | .proj (.priv _) _ _, h => h
+  | .proj (.name _) _ s, h => privBelow_of_allPrivGood hG s h
+  | .bound _, _ | .free _, _ | .sort _, _ | .natLit _, _ | .strLit _, _ => trivial
+
 /-- An ordinary container field whose written field exits recursively at an entry `a'`: the block's
 walk passes, through the specialized field, a term related to the container's clean exit, and goes
 on to a term headed by `.priv a'`. -/
@@ -9470,10 +9491,10 @@ theorem aux_ordField_spec_walk {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
       (P_K : List Nat) (hitHead : Fin inst.syn.registry.length → Name)
       (hitLs : Fin inst.syn.registry.length → List ULevel)
       (hitPs : Fin inst.syn.registry.length → List OpenTerm)
-      (tK z_K z_s b_m z_b : OpenTerm) (bs : List OpenBinderT) (ws : List ULevel),
+      (z_K z_s b_m z_b : OpenTerm) (bs : List OpenBinderT) (ws : List ULevel),
       (∀ x p, θ x = some p → p ∈ ps) ∧
       SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs z_K z_s ∧
-      OpenTermH.LvlMapEq z_K tK ∧ OpenTerm.mentions activeK tK = false ∧
+      OpenTerm.mentions activeK z_K = false ∧ PrivBelow inst.syn.registry.length z_K ∧
       PartialRepl syn.P (syn.universes.map .param) syn.registry z_s b_m ∧
       CanonWalk P.rows syn.unaryGadgets syn.binaryGadgets b_m bs z_b ∧
       z_b.spine.1 = .const (.priv a'.val) ws := by
@@ -9649,8 +9670,28 @@ theorem aux_ordField_spec_walk {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
       hθ_closed hps_closed hhitPs_closed (installed_rows_noConst bevK) hcwK hcwB hspec0 hpr0
       hθ_bsK hfl_bs with
     ⟨z_s, b_m, bs_b2, hspecZ, hprZ, hcwB2⟩ | hstop
-  · exact ⟨synK.universes, us, θ, fl, P_K, hitHead, hitLs, hitPs, _, tail_K, z_s, b_m, tail_b_canon,
-      bs_b2, ws, hθ_mem, hspecZ, htailK_lvl, hexitAtK.1, hprZ, hcwB2, hspB⟩
+  · let Good : Nat → Prop := fun a₁ =>
+      ∃ h : a₁ < synK.registry.length,
+        ∀ p ∈ (synK.registry[a₁]'h).key.abstractedParams, DExprUnif N synK.universes bK.params 0 p
+    have hGood_init : AllPrivGood Good (fields_K[g.val]'hgK).2 :=
+      installed_field_allPrivGood layoutK bevK s_K c_K g.val hgK
+    have hgo : ∀ {y₀ : OpenTerm} {bs0 : List OpenBinderT} {z0 : OpenTerm},
+        CanonWalk P₀.rows synK.unaryGadgets synK.binaryGadgets y₀ bs0 z0 →
+        AllPrivGood Good y₀ → AllPrivGood Good z0 := by
+      intro y₀ bs0 z0 hw; induction hw with
+      | done => intro hg; exact hg
+      | expose hst _ ih =>
+        intro hg
+        exact ih ((exposeStepCanon_clean_bwd_fwd (p₀ := 0) (Good := Good)
+          (fun r hr v h hk hu hp => (installed_rows_noConst bevK r hr v h hk hu hp).2.2.2.1) hst).2 hg)
+      | peel _ _ ih =>
+        intro hg; exact ih (allPrivGood_substOne hg.2 trivial)
+    have hprivK : PrivBelow synK.registry.length tail_K :=
+      privBelow_of_allPrivGood (fun _ h => h.1) _ (hgo hcwK hGood_init)
+    have hmentK : OpenTerm.mentions activeK tail_K = false :=
+      (openTerm_mentions_lvlMapEq htailK_lvl).trans hexitAtK.1
+    exact ⟨synK.universes, us, θ, fl, P_K, hitHead, hitLs, hitPs, tail_K, z_s, b_m, tail_b_canon,
+      bs_b2, ws, hθ_mem, hspecZ, hmentK, hprivK, hprZ, hcwB2, hspB⟩
   · exfalso
     rcases hstop with ⟨b', hstep⟩ | ⟨A, B, hpi⟩
     · rcases hstep with ⟨_, _, _, _, hsp', _⟩ | ⟨_, _, _, _, hsp', _⟩ | ⟨_, _, _, _, _, _, hsp', _⟩

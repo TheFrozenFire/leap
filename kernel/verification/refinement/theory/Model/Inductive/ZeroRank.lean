@@ -405,4 +405,249 @@ termination_by sizeOf s
 
 end NoChild
 
+/-! ### 5. The specialized term of a clean container exit -/
+
+section SpecClean
+
+theorem OpenTermH.spine_app' {Hd : Type} (f a : OpenTermH Hd) :
+    (OpenTermH.app f a).spine = (f.spine.1, f.spine.2 ++ [a]) := by
+  simp only [OpenTermH.spine]
+
+theorem not_mentionsHd_of_mentions_false {active : List SessionHead} {h : SessionHead} (hh : h ∈ active) :
+    ∀ (x : OpenTerm), OpenTerm.mentions active x = false → ¬ x.MentionsHd h
+  | .const hd _, hm, hj => by
+    have hc : active.contains hd = true := List.contains_iff_mem.mpr (hj ▸ hh)
+    simp only [OpenTerm.mentions] at hm
+    rw [hc] at hm; cases hm
+  | .app f a, hm, hj | .lam f a, hm, hj | .pi f a, hm, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj
+    · exact not_mentionsHd_of_mentions_false hh f hm.1 hj
+    · exact not_mentionsHd_of_mentions_false hh a hm.2 hj
+  | .letE t v b, hm, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj | hj
+    · exact not_mentionsHd_of_mentions_false hh t hm.1.1 hj
+    · exact not_mentionsHd_of_mentions_false hh v hm.1.2 hj
+    · exact not_mentionsHd_of_mentions_false hh b hm.2 hj
+  | .proj o _ s, hm, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj
+    · have hc : active.contains o = true := List.contains_iff_mem.mpr (hj ▸ hh)
+      rw [hc] at hm; cases hm.1
+    · exact not_mentionsHd_of_mentions_false hh s hm.2 hj
+  | .bound _, _, hj | .free _, _, hj | .sort _, _, hj | .natLit _, _, hj | .strLit _, _, hj => hj.elim
+
+theorem noPriv_of_privBelow {n : Nat} {active : List SessionHead}
+    (hact : ∀ a, a < n → SessionHead.priv a ∈ active) :
+    ∀ (x : OpenTerm), PrivBelow n x → OpenTerm.mentions active x = false → ∀ j, ¬ x.MentionsHd (.priv j)
+  | .const (.priv a) _, hp, hm, j, hj => by
+    have hj' : a = j := by injection hj
+    subst hj'
+    exact not_mentionsHd_of_mentions_false (hact a hp) (.const (.priv a) _) hm rfl
+  | .const (.name _) _, _, _, _, hj => by cases hj
+  | .app f a, hp, hm, j, hj | .lam f a, hp, hm, j, hj | .pi f a, hp, hm, j, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj
+    · exact noPriv_of_privBelow hact f hp.1 hm.1 j hj
+    · exact noPriv_of_privBelow hact a hp.2 hm.2 j hj
+  | .letE t v b, hp, hm, j, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj | hj
+    · exact noPriv_of_privBelow hact t hp.1 hm.1.1 j hj
+    · exact noPriv_of_privBelow hact v hp.2.1 hm.1.2 j hj
+    · exact noPriv_of_privBelow hact b hp.2.2 hm.2 j hj
+  | .proj (.priv _) _ _, hp, _, _, _ => hp.elim
+  | .proj (.name _) _ s, hp, hm, j, hj => by
+    simp only [OpenTerm.mentions, Bool.or_eq_false_iff] at hm
+    rcases hj with hj | hj
+    · cases hj
+    · exact noPriv_of_privBelow hact s hp hm.2 j hj
+  | .bound _, _, _, _, hj | .free _, _, _, _, hj | .sort _, _, _, _, hj
+  | .natLit _, _, _, _, hj | .strLit _, _, _, _, hj => hj.elim
+
+variable {N kLevels : List Name} {us : List ULevel} {θ : Nat → Option OpenTerm} {fl : Nat → Nat}
+  {P_K : List Nat} {ps : List OpenTerm} {nK : Nat}
+  {hitHead : Fin nK → Name} {hitLs : Fin nK → List ULevel} {hitPs : Fin nK → List OpenTerm}
+
+/-- A clean container term specializes to a term with no private head when the parameters have none. -/
+theorem specOrigin_no_priv
+    (hps : ∀ p ∈ ps, ∀ j, ¬ p.MentionsHd (SessionHead.priv j)) (hθ : ∀ x p, θ x = some p → p ∈ ps) :
+    ∀ {x s : OpenTerm}, SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x s →
+      (∀ j, ¬ x.MentionsHd (SessionHead.priv j)) → ∀ j, ¬ s.MentionsHd (SessionHead.priv j) := by
+  intro x s h hx j hs
+  match h with
+  | @SpecOrigin.occ _ _ _ _ _ _ _ _ _ _ _ n rest rest' hn hrest =>
+    rcases OpenTermH.mentionsHd_apps _ _ hs with h1 | ⟨y, hy, h1⟩
+    · cases h1
+    · rcases List.mem_append.mp hy with hp | hr
+      · exact hps y hp j h1
+      · obtain ⟨x', hx', hrel⟩ := forall₂_mem_right hrest hr
+        have hlt : sizeOf y < sizeOf ((OpenTermH.const (SessionHead.name n) us).apps (ps ++ rest')) :=
+          sizeOf_lt_apps_zr _ (List.mem_append_right _ hr)
+        exact specOrigin_no_priv hps hθ hrel
+          (fun j' hj' => hx j' (OpenTermH.mentionsHd_apps_of _ _ (Or.inr ⟨x', List.mem_append_right _ hx', hj'⟩)))
+          j h1
+  | @SpecOrigin.priv _ _ _ _ _ _ _ _ _ _ _ a₁ lsK rest rest' hrest =>
+    exact hx a₁.val (OpenTermH.mentionsHd_apps_of _ _ (Or.inl rfl))
+  | .param hθx => exact hps _ (hθ _ _ hθx) j hs
+  | .free _ | .bound | .sort _ | .natLit | .strLit => exact hs
+  | .const _ hP _ => exact hP j hs
+  | .app hf ha =>
+    rcases hs with hs | hs
+    · exact specOrigin_no_priv hps hθ hf (fun j' hj' => hx j' (Or.inl hj')) j hs
+    · exact specOrigin_no_priv hps hθ ha (fun j' hj' => hx j' (Or.inr hj')) j hs
+  | .lam ht hb =>
+    rcases hs with hs | hs
+    · exact specOrigin_no_priv hps hθ ht (fun j' hj' => hx j' (Or.inl hj')) j hs
+    · exact specOrigin_no_priv hps hθ hb (fun j' hj' => hx j' (Or.inr hj')) j hs
+  | .pi ht hb =>
+    rcases hs with hs | hs
+    · exact specOrigin_no_priv hps hθ ht (fun j' hj' => hx j' (Or.inl hj')) j hs
+    · exact specOrigin_no_priv hps hθ hb (fun j' hj' => hx j' (Or.inr hj')) j hs
+  | .letE ht hv hb =>
+    rcases hs with hs | hs | hs
+    · exact specOrigin_no_priv hps hθ ht (fun j' hj' => hx j' (Or.inl hj')) j hs
+    · exact specOrigin_no_priv hps hθ hv (fun j' hj' => hx j' (Or.inr (Or.inl hj'))) j hs
+    · exact specOrigin_no_priv hps hθ hb (fun j' hj' => hx j' (Or.inr (Or.inr hj'))) j hs
+  | .proj hs0 =>
+    rcases hs with hs | hs
+    · exact hx j (Or.inl hs)
+    · exact specOrigin_no_priv hps hθ hs0 (fun j' hj' => hx j' (Or.inr hj')) j hs
+termination_by x s => sizeOf s
+
+/-- A term clean of the container's names and private heads. -/
+def SpecClean (N : List Name) (x : OpenTerm) : Prop :=
+  (∀ n ∈ N, ¬ x.MentionsHd (SessionHead.name n)) ∧ ∀ j, ¬ x.MentionsHd (SessionHead.priv j)
+
+/-- A sibling-headed spine of the specialized term of a clean term starts inside a parameter. -/
+theorem specOrigin_spine_name (hθ : ∀ x p, θ x = some p → p ∈ ps) :
+    ∀ {x s : OpenTerm}, SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x s → SpecClean N x →
+      ∀ {occ : Name} {ls : List ULevel} {args : List OpenTerm},
+        s.spine = (.const (.name occ) ls, args) → occ ∈ N →
+        ∃ p ∈ ps, ∃ xs, p.spine.1 = .const (.name occ) ls ∧ args = p.spine.2 ++ xs := by
+  intro x s h hx occ ls args hsp hocc
+  match h with
+  | @SpecOrigin.occ _ _ _ _ _ _ _ _ _ _ _ n rest rest' hn hrest =>
+    exact (hx.1 n hn (OpenTermH.mentionsHd_apps_of _ _ (Or.inl rfl))).elim
+  | @SpecOrigin.priv _ _ _ _ _ _ _ _ _ _ _ a₁ lsK rest rest' hrest =>
+    exact (hx.2 a₁.val (OpenTermH.mentionsHd_apps_of _ _ (Or.inl rfl))).elim
+  | .param hθx => exact ⟨_, hθ _ _ hθx, [], congrArg Prod.fst hsp, by rw [hsp]; simp⟩
+  | .free _ | .bound | .sort _ | .natLit | .strLit => simp [OpenTermH.spine] at hsp
+  | .lam _ _ | .pi _ _ | .letE _ _ _ | .proj _ => simp [OpenTermH.spine] at hsp
+  | .const hN _ _ =>
+    simp only [OpenTermH.spine, Prod.mk.injEq] at hsp
+    obtain ⟨hhd, _⟩ := hsp
+    injection hhd with hhd
+    exact absurd hhd (hN occ hocc)
+  | @SpecOrigin.app _ _ _ _ _ _ _ _ _ _ _ f f' a a' hf ha =>
+    rw [OpenTermH.spine_app'] at hsp
+    simp only [Prod.mk.injEq] at hsp
+    obtain ⟨hhd, hargs⟩ := hsp
+    have hsp' : f'.spine = (.const (.name occ) ls, f'.spine.2) := Prod.ext hhd rfl
+    obtain ⟨p, hp, xs, hph, hxs⟩ := specOrigin_spine_name hθ hf
+      ⟨fun n hn hm => hx.1 n hn (Or.inl hm), fun j hm => hx.2 j (Or.inl hm)⟩ hsp' hocc
+    refine ⟨p, hp, xs ++ [a'], hph, ?_⟩
+    rw [← hargs, hxs, List.append_assoc]
+
+theorem specOrigin_no_hit_root (hθ : ∀ x p, θ x = some p → p ∈ ps)
+    (hown : ∀ p ∈ ps, ∀ n ∈ N, ∀ ls pfx, p.spine = (.const (.name n) ls, pfx) →
+      pfx.length < ps.length → pfx ≠ ps.take pfx.length)
+    {occ : Name} (hocc : occ ∈ N) {x s : OpenTerm}
+    (h : SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x s) (hx : SpecClean N x) :
+    ¬ IsHitAt ps occ s := by
+  intro ⟨ls, rest, hsp⟩
+  obtain ⟨p, hp, xs, hph, hargs⟩ := specOrigin_spine_name hθ h hx hsp hocc
+  by_cases hle : ps.length ≤ p.spine.2.length
+  · have htake : ps = p.spine.2.take ps.length := by
+      have h1 := congrArg (List.take ps.length) hargs
+      rw [List.take_append_of_le_length (le_refl _), List.take_length,
+        List.take_append_of_le_length hle] at h1
+      exact h1
+    have hmem : p ∈ p.spine.2 := List.mem_of_mem_take (htake ▸ hp)
+    exact absurd (sizeOf_lt_of_mem_spine p hmem) (Nat.lt_irrefl _)
+  · have hlt : p.spine.2.length < ps.length := Nat.lt_of_not_le hle
+    have htake : p.spine.2 = ps.take p.spine.2.length := by
+      have h1 := congrArg (List.take p.spine.2.length) hargs
+      rw [List.take_append_of_le_length (Nat.le_of_lt hlt), List.take_append_of_le_length (le_refl _),
+        List.take_length] at h1
+      exact h1.symm
+    exact hown p hp occ hocc ls p.spine.2 (Prod.ext hph rfl) hlt htake
+
+/-- The specialized term of a clean term holds no replaceable sibling occurrence at the
+parameters `ps`: such an occurrence would contain a parameter it came from, or be an own prefix. -/
+theorem specOrigin_no_hit (hθ : ∀ x p, θ x = some p → p ∈ ps)
+    (hown : ∀ p ∈ ps, ∀ n ∈ N, ∀ ls pfx, p.spine = (.const (.name n) ls, pfx) →
+      pfx.length < ps.length → pfx ≠ ps.take pfx.length)
+    {occ : Name} (hocc : occ ∈ N) :
+    ∀ {x s : OpenTerm}, SpecOrigin N kLevels us θ fl P_K ps hitHead hitLs hitPs x s → SpecClean N x →
+      ¬ HasSub (IsHitAt ps occ) s := by
+  intro x s h hx hsub
+  have hr := specOrigin_no_hit_root hθ hown hocc h hx
+  match h with
+  | @SpecOrigin.occ _ _ _ _ _ _ _ _ _ _ _ n rest rest' hn hrest =>
+    exact hx.1 n hn (OpenTermH.mentionsHd_apps_of _ _ (Or.inl rfl))
+  | @SpecOrigin.priv _ _ _ _ _ _ _ _ _ _ _ a₁ lsK rest rest' hrest =>
+    exact hx.2 a₁.val (OpenTermH.mentionsHd_apps_of _ _ (Or.inl rfl))
+  | .param hθx =>
+    have hp := hθ _ _ hθx
+    have hsz := HasSub.size_lt (q := _) (fun t ⟨_, _, hsp⟩ =>
+      sizeOf_lt_of_mem_spine t (by rw [hsp]; exact List.mem_append_left _ hp)) hsub
+    exact Nat.lt_irrefl _ hsz
+  | .free _ =>
+    cases hsub with | here h' => exact hr h'
+  | .bound => cases hsub with | here h' => exact hr h'
+  | .sort hl => cases hsub with | here h' => exact hr h'
+  | .natLit => cases hsub with | here h' => exact hr h'
+  | .strLit => cases hsub with | here h' => exact hr h'
+  | .const hN hP hls => cases hsub with | here h' => exact hr h'
+  | .app hf ha =>
+    cases hsub with
+    | here h' => exact hr h'
+    | appL h' =>
+      exact specOrigin_no_hit hθ hown hocc hf
+        ⟨fun n hn hm => hx.1 n hn (Or.inl hm), fun j hm => hx.2 j (Or.inl hm)⟩ h'
+    | appR h' =>
+      exact specOrigin_no_hit hθ hown hocc ha
+        ⟨fun n hn hm => hx.1 n hn (Or.inr hm), fun j hm => hx.2 j (Or.inr hm)⟩ h'
+  | .lam ht hb =>
+    cases hsub with
+    | here h' => exact hr h'
+    | lamL h' =>
+      exact specOrigin_no_hit hθ hown hocc ht
+        ⟨fun n hn hm => hx.1 n hn (Or.inl hm), fun j hm => hx.2 j (Or.inl hm)⟩ h'
+    | lamR h' =>
+      exact specOrigin_no_hit hθ hown hocc hb
+        ⟨fun n hn hm => hx.1 n hn (Or.inr hm), fun j hm => hx.2 j (Or.inr hm)⟩ h'
+  | .pi ht hb =>
+    cases hsub with
+    | here h' => exact hr h'
+    | piL h' =>
+      exact specOrigin_no_hit hθ hown hocc ht
+        ⟨fun n hn hm => hx.1 n hn (Or.inl hm), fun j hm => hx.2 j (Or.inl hm)⟩ h'
+    | piR h' =>
+      exact specOrigin_no_hit hθ hown hocc hb
+        ⟨fun n hn hm => hx.1 n hn (Or.inr hm), fun j hm => hx.2 j (Or.inr hm)⟩ h'
+  | .letE ht hv hb =>
+    cases hsub with
+    | here h' => exact hr h'
+    | letT h' =>
+      exact specOrigin_no_hit hθ hown hocc ht
+        ⟨fun n hn hm => hx.1 n hn (Or.inl hm), fun j hm => hx.2 j (Or.inl hm)⟩ h'
+    | letV h' =>
+      exact specOrigin_no_hit hθ hown hocc hv
+        ⟨fun n hn hm => hx.1 n hn (Or.inr (Or.inl hm)), fun j hm => hx.2 j (Or.inr (Or.inl hm))⟩ h'
+    | letB h' =>
+      exact specOrigin_no_hit hθ hown hocc hb
+        ⟨fun n hn hm => hx.1 n hn (Or.inr (Or.inr hm)), fun j hm => hx.2 j (Or.inr (Or.inr hm))⟩ h'
+  | .proj hs0 =>
+    cases hsub with
+    | here h' => exact hr h'
+    | proj h' =>
+      exact specOrigin_no_hit hθ hown hocc hs0
+        ⟨fun n hn hm => hx.1 n hn (Or.inr hm), fun j hm => hx.2 j (Or.inr hm)⟩ h'
+termination_by x s => sizeOf s
+
+end SpecClean
+
 end Model
