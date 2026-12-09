@@ -144,6 +144,20 @@ theorem tryGet_of_arenaCell {α : Type} [ArenaRecord α] {a : verified_arena.Are
 
 /-! ### Exact packed metadata -/
 
+/-- The mask field `u` of a cell with a short loose bound: `U_ALL`, an exact inline mask below
+`WIDE_BIT`, or a reference to a wide-mask slot holding an exact mask other than
+`ALL_VARIABLES`. -/
+def MaskEnc (s : scope_backend.Storage) (u : U32) (raw : RawTerm) : Prop :=
+  u = scope_backend.U_ALL ∨
+    ((u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from u) raw.Occurs) ∨
+    ((u &&& 2147483648#u32) ≠ 0#u32 ∧ u ≠ scope_backend.U_ALL ∧
+      ∃ w : U64, arenaCell s.wide_masks (u &&& 2147483647#u32).val = some w ∧
+        w ≠ scope_backend.ALL_VARIABLES ∧ MaskP w raw.Occurs)
+
+theorem MaskEnc.mono {s s' : scope_backend.Storage} {u : U32} {raw : RawTerm} (h : MaskEnc s u raw)
+    (hw : ArenaExtends s.wide_masks s'.wide_masks) : MaskEnc s' u raw :=
+  h.imp id (Or.imp id fun ⟨a, b, w, c, d, e⟩ => ⟨a, b, w, hw _ _ c, d, e⟩)
+
 /-- The metadata fields of cell `e`, holding `p`, encode exact metadata for `raw`, and a cell not
 marked polymorphic mentions only levels closed in `L`. -/
 structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) (e : U32)
@@ -154,11 +168,7 @@ structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backen
   short : p.rng ≠ core.num.U16.MAX → p.rng.val = raw.looseBound
   wideBound : p.rng = core.num.U16.MAX → (p.u &&& 2147483648#u32) ≠ 0#u32 ∧
     ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ w.val = raw.looseBound
-  mask : p.rng ≠ core.num.U16.MAX →
-    p.u = scope_backend.U_ALL ∨
-    ((p.u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from p.u) raw.Occurs) ∨
-    ((p.u &&& 2147483648#u32) ≠ 0#u32 ∧ p.u ≠ scope_backend.U_ALL ∧
-      ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ MaskP w raw.Occurs)
+  mask : p.rng ≠ core.num.U16.MAX → MaskEnc s p.u raw
   poly : (p.flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
@@ -252,7 +262,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
         rw [cast_usize_val] at hcw
         refine ⟨meta_new_exact h ?_ ?_ hfv, hpoly true m (meta_new_poly h)⟩
         · rw [u16_to_u64_val]; exact hm.short hmax
-        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, hmk⟩
+        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, hmk⟩
           · exact absurd hu hall
           · exact absurd hz' hz
           · rw [hw0] at hcw; cases hcw; exact hmk
@@ -589,7 +599,7 @@ theorem CellMetaOK.mono {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
   freeSat hs := let ⟨f, hf1, hf2, hf3⟩ := h.freeSat hs; ⟨f, hf _ hf1, hf2, hf3⟩
   short := h.short
   wideBound hm := let ⟨hz, w, hw1, hw2⟩ := h.wideBound hm; ⟨hz, w, hw _ _ hw1, hw2⟩
-  mask hm := (h.mask hm).imp id (Or.imp id fun ⟨a, b, w, c, d⟩ => ⟨a, b, w, hw _ _ c, d⟩)
+  mask hm := (h.mask hm).mono hw
   poly := h.poly
 
 private theorem u8_ext {x y : U8} (h : x.bv = y.bv) : x = y := by
