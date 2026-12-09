@@ -191,8 +191,9 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       ghost := hp2.ghost
       sameEnv := hp2.sameEnv
       sameT := hp2.sameT
-      sameNodes := hp2.sameNodes
-      sameMeta := hp2.sameMeta
+      samePacked := hp2.samePacked
+      sameExtra := hp2.sameExtra
+      sameDeclMeta := hp2.sameDeclMeta
       sameKnown := hp2.sameKnown
       sameLocalsVec := hp2.sameLocalsVec
       sameContext := hp2.sameContext
@@ -205,27 +206,35 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       sameNative := hp2.sameNative
       sameVerdictKnown := hp2.sameVerdictKnown }
   have hp12 := hp1.trans hp2d
+  obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
   cases r1 with
   | Ok b =>
+    unfold core.result.Result.is_err at hbErr
+    cases Result.ok_injective hbErr
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G2, hp12, hcallPost⟩
   | Err failure =>
-    obtain ⟨f1, hbf, h⟩ := bind_eq_ok h
+    unfold core.result.Result.is_err at hbErr
+    cases Result.ok_injective hbErr
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨f1, en3⟩, hbf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G2, hp12, binder_failure_failureOK hcallPost (ValAt.post hp12 hdomV) hbf⟩
+    exact ⟨G2, hp12.trans (EnginePost.of_binder_failure hp12.inv hbf),
+      binder_failure_failureOK (en := { self2 with d := d2 }) hcallPost (ValAt.post hp12 hdomV) hbf⟩
 
 /-! ### 2. `congruent_step.closure` -/
 
 theorem congruent_step_closure_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     CongruentStepClosureSpec W
-      (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once
+      (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once
         (Proof.Core.body fs)) := by
   unfold CongruentStepClosureSpec
   intro G Δ isLam x y xv budget en en' c' ax ay vx o r
     hinv hxR hyR hxvR hpi haxB hayB hvxB hoA huX huY huXv h
-  rw [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once.eq_body] at h
-  core_opaque dsimp only [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once.body] at h
+  rw [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.eq_body] at h
+  core_opaque dsimp only [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.body] at h
   cases isLam with
   | true =>
     obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
@@ -342,7 +351,7 @@ theorem congruent_step_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     CongruentStepLoopSpec W (Proof.Core.congruent_step_loop (Proof.Core.body fs)) := by
   unfold CongruentStepLoopSpec
-  intro G Δ iter en x y budget hx sx hy sy hx1 sx1 hy1 sy1 ax ay len e c s s1 e1 c1
+  intro G Δ iter en x y budget hx sx hy sy hx1 sx1 hy1 sy1 ax ay len e c s s1 sdm e1 c1
     xVs yVs xs ys o out hinv hle hEndX hEndY hXArgs hYArgs hforX hforY hxB hyB hoA hxU hyU h
   rw [Proof.Core.congruent_step_loop.eq_body] at h
   core_opaque dsimp only [Proof.Core.congruent_step_loop.body] at h
@@ -1049,13 +1058,14 @@ theorem congruent_body_step {W : World} {fs : Proof.Core.Functions}
     · simp only [hbud0, ↓reduceIte] at h
       obtain ⟨bud1, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨r1, self1⟩, hsc, h⟩ := bind_eq_ok h
-      obtain ⟨hself1Eq, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
-      subst hself1Eq
+      obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+        exact ⟨G, hpSc, hfiSc e1 rfl⟩
       | Ok bSc =>
+        have hself1Eq := hokSc bSc rfl
+        subst hself1Eq
         cases bSc with
         | true =>
           obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1115,13 +1125,14 @@ theorem congruent_fn_step {W : World} {fs : Proof.Core.Functions}
       | none =>
         simp only [core.option.Option.is_some] at h
         obtain ⟨⟨r1, self1⟩, hsc, h⟩ := bind_eq_ok h
-        obtain ⟨hself1Eq, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
-        subst hself1Eq
+        obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
         cases r1 with
         | Err e1 =>
           obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+          exact ⟨G, hpSc, hfiSc e1 rfl⟩
         | Ok bSc =>
+          have hself1Eq := hokSc bSc rfl
+          subst hself1Eq
           cases bSc with
           | true =>
             obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
