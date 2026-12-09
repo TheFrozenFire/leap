@@ -50,10 +50,10 @@ theorem BaseExtends.trans {T : Type} {a b c : storage.Base T}
   · exact ⟨hm2.1.trans hm1.1, hm2.2.1.trans hm1.2.1, hm2.2.2.1.trans hm1.2.2.1,
       hm2.2.2.2.1.trans hm1.2.2.2.1, hm1.2.2.2.2.trans hm2.2.2.2.2⟩
 
-theorem base_push_extends_and_index {T : Type} {b b' : storage.Base T} {x : T}
+theorem base_push_extends_and_index {T : Type} {r : storage.PageRecord T} {b b' : storage.Base T} {x : T}
     (hwf : BaseLenWF b) (hpush : storage.Base.push b x = Result.ok b') :
     BaseExtends b b' ∧
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' b.len = Result.ok x := by
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' b.len = Result.ok x := by
   unfold storage.Base.push at hpush
   simp only [lift, bind_ok] at hpush
   obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
@@ -121,10 +121,10 @@ private theorem prefix_get_some {T : Type} {xs ys : List T} {i : Nat} {x : T}
   exact selected
 
 /-- Extending an owned vector or packed tail keeps every existing successful lookup. -/
-theorem BaseExtends.get_some {T : Type} {before after : storage.Base T}
+theorem BaseExtends.get_some {T : Type} {r : storage.PageRecord T} {before after : storage.Base T}
     (growth : BaseExtends before after) {i : Usize} {x : T}
-    (found : storage.Base.get before i = ok (some x)) :
-    storage.Base.get after i = ok (some x) := by
+    (found : storage.Base.get r before i = ok (some x)) :
+    storage.Base.get r after i = ok (some x) := by
   obtain ⟨beforeWF, afterWF, _, extension⟩ := growth
   unfold storage.Base.get at found ⊢
   simp only [vecGet, bind_ok] at found ⊢
@@ -152,10 +152,10 @@ theorem BaseExtends.get_some {T : Type} {before after : storage.Base T}
     · rename_i inPrefix
       simpa only [inPrefix, ↓reduceIte] using found
 
-theorem BaseExtends.index {T : Type} {before after : storage.Base T}
+theorem BaseExtends.index {T : Type} {r : storage.PageRecord T} {before after : storage.Base T}
     (growth : BaseExtends before after) {i : Usize} {x : T}
-    (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before i = ok x) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after i = ok x := by
+    (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r before i = ok x) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r after i = ok x := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found ⊢
   obtain ⟨entry, get, found⟩ := bind_eq_ok found
   cases entry with
@@ -173,8 +173,8 @@ theorem base_push_len_succ {T : Type} {before after : storage.Base T} {x : T}
     cases Result.ok_injective pushed <;>
     exact uscalar_checked_add_expect_val added
 
-theorem base_index_lt {T : Type} {b : storage.Base T} {i : Usize} {x : T}
-    (wf : BaseLenWF b) (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = ok x) :
+theorem base_index_lt {T : Type} {r : storage.PageRecord T} {b : storage.Base T} {i : Usize} {x : T}
+    (wf : BaseLenWF b) (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i = ok x) :
     i.val < b.len.val := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found
   obtain ⟨entry, get, found⟩ := bind_eq_ok found

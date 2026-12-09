@@ -125,8 +125,7 @@ structure StoreCachesEmpty (s : nbe.Store) : Prop where
 /-- Canonical root environment node pushed at index `0` by `nbe.Store.init`. -/
 def rootEnvNode : nbe.EnvNode :=
   { parent := nbe.ROOT, value := 0#u32, len := 0#u32, subst := nbe.NONE,
-    frame_start := nbe.NONE, base := nbe.ROOT, presence := 0#u64,
-    pruned := nbe.ROOT, pruned_before := nbe.ROOT }
+    link := nbe.ROOT, pruned := nbe.ROOT, presence := 0#u64 }
 
 /-- Canonical empty slice pushed at index `0` of `s.lists` by `nbe.Store.init`. -/
 def emptyU32Slice : Slice Std.U32 :=
@@ -284,6 +283,7 @@ theorem store_default_spec {s : nbe.Store}
   obtain ⟨_, hEnvs, h⟩ := bind_eq_ok h
   obtain ⟨_, hFrameValues, h⟩ := bind_eq_ok h
   obtain ⟨_, hFrameIds, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, hExactVars, h⟩ := bind_eq_ok h
   obtain ⟨_, hSparseEnvs, h⟩ := bind_eq_ok h
   obtain ⟨_, hSparseKeys, h⟩ := bind_eq_ok h
@@ -391,6 +391,7 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
   obtain ⟨envs, henvs, h⟩ := bind_eq_ok h
   obtain ⟨frame_values, hframe_values, h⟩ := bind_eq_ok h
   obtain ⟨frame_ids, hframe_ids, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨exact_vars, hexact_vars, h⟩ := bind_eq_ok h
   obtain ⟨sparse_envs, hsparse_envs, h⟩ := bind_eq_ok h
   obtain ⟨sparse_keys, hsparse_keys, h⟩ := bind_eq_ok h
