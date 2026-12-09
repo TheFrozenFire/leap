@@ -118,7 +118,7 @@ theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : scope_backend.Storage
   have ht : s.t = inp.t := hk.1.1
   have hwf' : TermStoreWF s.t.scope := by rw [ht]; exact hwf
   obtain ⟨-, -, -, hr, hdc', -⟩ := dep_for_closed h hid hwf' hk.2.2.1 hrec
-  exact ⟨(check_dependencies_for_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
+  exact ⟨(check_dependencies_monotonic_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
     MarksBelow.of_dep_for hid hwf' hwa hk.2.2.1 hrec (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
     fun h0 => by rw [hk.2.1, h0] at hrec; cases hrec⟩
 

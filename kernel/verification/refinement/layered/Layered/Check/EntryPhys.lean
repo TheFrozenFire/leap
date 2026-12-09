@@ -423,7 +423,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
       (get_update_mono hE.table hEctx.table hnone) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ (hDK2.trans hDK),
       fun h => hmk.2.2.2.1.trans h⟩
   | @declareInductive inp inp' block T₀ knLive0 knLive1
-      hNP hRA hbv' hccr hNR hKI hKOut hSafeBlock hFresh hRust
+      hRA hbv' hccr hNR hKI hKOut hSafeBlock hFresh hRust
       hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
       hLiveBridge0 hLiveBridge1 hIndAdmit =>
     dsimp only at hE₀ hC₀ hWA₀ hC₁ hP ⊢
@@ -442,7 +442,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
       _, _, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
       hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, hNodupB, hTakenB, _, _, _, hRecTakenB,
       ht3Eq, hchk3Eq, _, hE3, hK3, hrrn, hNstProv, hGenInner⟩ :=
-      inductive_declare_entry_sound hNP hRA hbv' hccr hNR
+      inductive_declare_entry_sound hRA hbv' hccr hNR
         hok hlw hinst hnt hE hlive hKI
         (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
         hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl

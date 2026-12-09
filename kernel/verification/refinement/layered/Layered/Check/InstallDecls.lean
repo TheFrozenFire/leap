@@ -495,7 +495,7 @@ theorem IChecked.dep_for {inp s s' : parse.Input} {root owner self : U32} (hk : 
   have hwf' : TermStoreWF s.t.scope := ht ▸ hwf
   obtain ⟨-, -, -, hr, hdc', hreach⟩ := dep_for_closed h hid hwf' hk.closed hrec
   obtain ⟨hlit', hroot⟩ := dep_for_literals hid hrec (he ▸ hnt) hwf' hk.closed hk.literals h
-  refine ⟨⟨(check_dependencies_for_install_core h).trans hk.core, hr.trans hk.mode, hdc', hlit'⟩,
+  refine ⟨⟨(check_dependencies_monotonic_install_core h).trans hk.core, hr.trans hk.mode, hdc', hlit'⟩,
     fun n hn => .inl (hk.declared (hreach n (ht ▸ hn))), fun nm hl => he ▸ hroot nm (ht ▸ hl)⟩
 
 theorem IChecked.uninterp {inp s s' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}

@@ -81,7 +81,7 @@ theorem inductive_declare_entry_ok
 /-- Per-call entry-point soundness for `declaration.Input.declare` on a fresh safe inductive block,
 composing `inductive_declare_entry_ok` with `inductive_add_typed_metalean_sound`. -/
 theorem inductive_declare_entry_sound
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+    (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {inp inp' : parse.Input} {block : declaration.InductiveBlock}
     {kn knOut : nbe.Known}
@@ -577,7 +577,7 @@ theorem inductive_declare_entry_sound
   have hKOut1 : nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knOut := by
     rw [← hevEq]; exact hKOut
   exact ⟨inp1, hadd, hfp, htEq, hevEq, hO', htfOut, hctx, hgenEq, hrst, hnat, hvk, hstOut, hholdOut, hKOut1,
-    inductive_add_typed_metalean_sound hNP hRA hbv authorizedMono hccr vf
+    inductive_add_typed_metalean_sound hRA hbv authorizedMono hccr vf
       hokI hlwI hinstI hEI hKI cached hclosed unpacked hNoMod localLen checks base guard hntI
       hSafeBlock hadd hKOut1 hL₀ hL₀nd hL₀src⟩
 

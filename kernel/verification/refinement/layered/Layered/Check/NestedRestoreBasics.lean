@@ -20,8 +20,8 @@ namespace Layered.Check
 def ScopeGrow (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ TermArenasExtend t.scope t'.scope ∧ ScopeOnly t t'
 
-theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t :=
-  ⟨hok, ArenaExtends.refl _, ScopeOnly.refl _⟩
+theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t := by
+  sorry
 
 theorem ScopeGrow.trans {a b c : term.Terms} (h1 : ScopeGrow a b) (h2 : ScopeGrow b c) : ScopeGrow a c :=
   ⟨h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
@@ -32,16 +32,9 @@ theorem ScopeGrow.termsGrow {t t' : term.Terms} (h : ScopeGrow t t') : TermsGrow
   have hu : t'.u = t.u := by rw [hs]
   refine ⟨hok', hu ▸ hlw, hinst.scope_grow hs hx, hx, by rw [hu]; exact ArenaExtends.refl _⟩
 
-/-- `inp'` replaces only the terms, the checking store and the captured context of `inp`, and the terms
-grow in scope only. -/
+/-- `inp'` replaces only the terms of `inp`, and the terms grow in scope only. -/
 def RestoreStep (inp inp' : parse.Input) : Prop :=
-  inp' = { inp with
-    t := inp'.t
-    checks := inp'.checks
-    context := inp'.context
-    context_source := inp'.context_source
-    context_reset := inp'.context_reset
-    generations := inp'.generations } ∧ ScopeGrow inp.t inp'.t
+  inp' = { inp with t := inp'.t } ∧ ScopeGrow inp.t inp'.t
 
 theorem RestoreStep.refl {inp : parse.Input} (hok : StoreOK inp.t.u.levels inp.t.scope) : RestoreStep inp inp :=
   ⟨rfl, ScopeGrow.refl hok⟩

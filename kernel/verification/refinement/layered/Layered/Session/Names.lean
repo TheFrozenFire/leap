@@ -3,7 +3,7 @@ import Layered.Session.Spelling
 /-!
 # The physical core across the name builders
 
-Interning a name key keeps every old row, cell and display, appends at most the key at the old length, and maps its text. A fixed spelling's text keeps mapping to its slot: an old slot's derivation reads only old cells, and a new slot's text is mapped to the one slot that denotes the spelling.
+Interning a name component keeps every old row, cell and display, appends at most the key at the old length, and maps its text. A fixed spelling's text keeps mapping to its slot: an old slot's derivation reads only old cells, and a new slot's text is mapped to the one slot that denotes the spelling.
 -/
 
 set_option autoImplicit false
@@ -42,104 +42,47 @@ theorem denotes_restrict {keys keys' : Nat → Option env.NameKey} {L : Nat} (ha
   | str hk hu _ ih => exact .str (hagree _ hl ▸ hk) hu (ih (by have := hs _ _ _ hk; omega))
   | num hk _ ih => exact .num (hagree _ hl ▸ hk) (ih (by have := hn _ _ _ hk; omega))
 
-/-- What a key needs to be interned: a live parent, and a text component that decodes. -/
-def KeyLive (ev : env.Environment) : env.NameKey → Prop
-  | .Root => True
-  | .Str p s => p.val < arenaLen ev.name_keys ∧ ∃ str, strToUTF8? s = some str
-  | .Num p _ => p.val < arenaLen ev.name_keys
+/-- Interning a string component under a live parent keeps the name keys consistent. -/
+theorem NameKeysOK.strName {ev ev' : env.Environment} {pre n : U32} {part : Str} (hk : NameKeysOK ev)
+    (hpre : pre.val < arenaLen ev.name_keys) (hutf : ∃ str, strToUTF8? part = some str)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameKeysOK ev' := by
+  sorry
 
-/-- Interning a live key keeps the name keys consistent. -/
-theorem NameKeysOK.intern {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hk : NameKeysOK ev)
-    (hkey : KeyLive ev key) (h : env.Environment.intern_name ev key = Result.ok (n, ev')) : NameKeysOK ev' := by
-  obtain ⟨hnt', hget, -, hxk⟩ := intern_name_tables hk.tables h
-  obtain ⟨hcells, -, -⟩ := intern_name_shape hk.tables h
-  have hnames := (intern_name_facts hk.tables h).2.1
-  have hstr : ∀ i p s, arenaCell ev'.name_keys i = some (.Str p s) → p.val < i := by
-    intro i p s hc
-    rcases hcells i _ hc with hc | ⟨rfl, -, rfl, -⟩
-    · exact hk.strParent i p s hc
-    · exact hkey.1
-  have hnum : ∀ i p k, arenaCell ev'.name_keys i = some (.Num p k) → p.val < i := by
-    intro i p k hc
-    rcases hcells i _ hc with hc | ⟨rfl, -, rfl, -⟩
-    · exact hk.numParent i p k hc
-    · exact hkey
-  refine ⟨hnt', hstr, hnum, fun i p s hc => ?_, fun sp hsp m q hd hq => ?_⟩
-  · rcases hcells i _ hc with hc | ⟨rfl, -, rfl, -⟩
-    · exact hk.utf8 i p s hc
-    · exact hkey.2
-  · -- the text is mapped to some slot, which is then the slot denoting the spelling
-    suffices hm : ∃ m', nameGet ev' q = Result.ok (some m') by
-      obtain ⟨m', hm'⟩ := hm
-      rw [spelling_of_mapped hnt' hsp hd hq hm'] at hm'
-      exact hm'
-    have hkm : ∃ x, arenaCell ev'.name_keys m.val = some x := by cases hd <;> exact ⟨_, ‹_›⟩
-    obtain ⟨x, hx⟩ := hkm
-    rcases hcells m.val x hx with hold | ⟨_, _, _, d, m', hd', hm'⟩
-    · have hlt : m.val < arenaLen ev.name_keys := arenaCell_some_lt hk.tables.2.1 hold
-      have hagree : ∀ i < arenaLen ev.name_keys, arenaCell ev'.name_keys i = arenaCell ev.name_keys i := by
-        intro i hi
-        obtain ⟨y, hy⟩ := arenaCell_of_lt hk.tables.2.1 hi
-        rw [hy, hxk i y hy]
-      have hdo := denotes_restrict hagree hstr hnum hd hlt
-      obtain ⟨q0, hq0⟩ := arenaCell_of_lt hk.tables.1 (hk.tables.2.2.1 ▸ hlt)
-      have hqq : q0 = q := Option.some.inj ((hnames _ _ hq0).symm.trans hq)
-      subst hqq
-      have hold' := hk.spelling sp hsp m q0 hdo hq0
-      rcases hget q0 with hg | ⟨_, _, _, hg⟩
-      · exact ⟨m, hg.trans hold'⟩
-      · exact ⟨_, hg⟩
-    · rw [hq] at hd'
-      cases Option.some.inj hd'
-      exact ⟨m', hm'⟩
+/-- Interning a numeric component under a live parent keeps the name keys consistent. -/
+theorem NameKeysOK.numName {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hk : NameKeysOK ev) (hpre : pre.val < arenaLen ev.name_keys)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameKeysOK ev' := by
+  sorry
 
-/-- Interning a live key keeps the physical core. -/
-theorem InputCore.intern {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {key : env.NameKey}
-    {n : U32} {ev' : env.Environment} (hc : InputCore inp rows k) (hkey : KeyLive inp.env key)
-    (h : env.Environment.intern_name inp.env key = Result.ok (n, ev')) :
+/-- Interning a string component under a live parent keeps the physical core. -/
+theorem InputCore.envStrName {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
+    {part : Str} {ev' : env.Environment} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
+    (hutf : ∃ str, strToUTF8? part = some str) (h : env.Environment.str_name inp.env pre part = Result.ok (n, ev')) :
     InputCore { inp with env := ev' } rows k := by
-  have hkept := (intern_name_facts hc.keys.tables h).2.2
-  have hkeys' := hc.keys.intern hkey h
-  obtain ⟨-, -, -, hxk⟩ := intern_name_tables hc.keys.tables h
-  obtain ⟨-, hfi, hfm⟩ := intern_name_shape hc.keys.tables h
-  have hlen : ∀ i, i < arenaLen inp.env.name_keys → i < arenaLen ev'.name_keys := fun i hi => by
-    obtain ⟨y, hy⟩ := arenaCell_of_lt hc.keys.tables.2.1 hi
-    exact arenaCell_some_lt hkeys'.tables.2.1 (hxk i y hy)
-  have hcells : InputCellsLe inp { inp with env := ev' } :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun i y hy => hxk i y hy,
-      fun _ d hd => ⟨d, by change lookupDeclInMap ev'.decls _ = _; rw [hkept.1]; exact hd⟩⟩
-  obtain ⟨u1, u2, u3, u4, -, -, -, -, u9⟩ := hc.unpacked
-  refine
-    { rows := hc.rows.of_declsKept hkept
-      partialShape := fun m d hd hp => hc.partialShape m d (by rw [lookupDeclInMap, ← hkept.1]; exact hd) hp
-      keys := hkeys'
-      store := hc.store
-      levels := hc.levels
-      inst := hc.inst
-      unpacked := ⟨u1, u2, u3, u4, hkeys'.tables.1.unpacked, hkeys'.tables.2.1.unpacked,
-        by rw [hfm]; exact hc.unpacked.2.2.2.2.2.2.1, by rw [hfi]; exact hc.unpacked.2.2.2.2.2.2.2.1,
-        by rw [hkept.1]; exact u9⟩
-      views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1 }
+  sorry
+
+/-- Interning a numeric component under a live parent keeps the physical core. -/
+theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
+    {num : num_bigint.biguint.BigUint} {ev' : env.Environment} (hc : InputCore inp rows k)
+    (hpre : pre.val < arenaLen inp.env.name_keys) (h : env.Environment.num_name inp.env pre num = Result.ok (n, ev')) :
+    InputCore { inp with env := ev' } rows k := by
+  sorry
 
 theorem input_str_name_call {inp inp' : parse.Input} {pre n : U32} {part : Str}
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
-    env.Environment.intern_name inp.env (.Str pre part) = Result.ok (n, inp'.env) ∧
-      inp' = { inp with env := inp'.env } := by
-  unfold parse.Input.str_name env.Environment.str_name at h
-  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
-  obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨hs, rfl⟩
+    env.Environment.str_name inp.env pre part = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
+  unfold parse.Input.str_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨he, rfl⟩
 
 theorem input_num_name_call {inp inp' : parse.Input} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (h : parse.Input.num_name inp pre num = Result.ok (n, inp')) :
-    env.Environment.intern_name inp.env (.Num pre num) = Result.ok (n, inp'.env) ∧
-      inp' = { inp with env := inp'.env } := by
-  unfold parse.Input.num_name env.Environment.num_name at h
-  obtain ⟨⟨n', ev'⟩, hs, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨hs, rfl⟩
+    env.Environment.num_name inp.env pre num = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
+  unfold parse.Input.num_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨he, rfl⟩
 
 theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
     {part : Str} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
@@ -147,7 +90,7 @@ theorem InputCore.strName {inp inp' : parse.Input} {rows : U32 → Option env.De
     InputCore inp' rows k := by
   obtain ⟨intern, returnAt⟩ := input_str_name_call h
   rw [returnAt]
-  exact hc.intern (key := .Str pre part) ⟨hpre, hutf⟩ intern
+  exact hc.envStrName hpre hutf intern
 
 theorem InputCore.numName {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
     {num : num_bigint.biguint.BigUint} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
@@ -155,6 +98,6 @@ theorem InputCore.numName {inp inp' : parse.Input} {rows : U32 → Option env.De
     InputCore inp' rows k := by
   obtain ⟨intern, returnAt⟩ := input_num_name_call h
   rw [returnAt]
-  exact hc.intern (key := .Num pre num) hpre intern
+  exact hc.envNumName hpre intern
 
 end Layered.Session

@@ -1,6 +1,9 @@
 import Layered.Stateful.InductiveZeroRank
 import LeapRefinement.Host.Transfer.Exclusive
 import Model.Module.Cone
+import Layered.Check.InductiveDeclareEntry
+import Layered.Check.CheckBlockNested
+import Layered.Check.NestedSetSupported
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -2533,7 +2536,9 @@ theorem inductive_add_typed_eq_deviceReply
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
 establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
 safe blocks, preserves `ArenasExtend`, and restores `Rep` for `k` extended by the checked inductive
-entry. -/
+entry. Proof route: `Check.inductive_declare_entry_sound` (`Check/InductiveDeclareEntry`), with
+`Check.check_block_nested_ok` (`Check/CheckBlockNested`) and `Check.check_container_levels_cert`
+(`Check/NestedSetSupported`) for nested blocks. -/
 theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock}

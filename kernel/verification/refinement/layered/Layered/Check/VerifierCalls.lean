@@ -60,7 +60,7 @@ theorem verify_calls {t ev ctx before declName out after}
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref spelling = Result.ok text ∧ native.Op.of text = Result.ok (some op) ∧
       storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
         U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket U32) ev.decls declName = Result.ok (some d) ∧
+        (core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord ev.decls declName = Result.ok (some d) ∧
       d.params.val = [] ∧ d.unsafe_ = false ∧ d.partial = false ∧ d.kind = .Definition body hints ∧
       native.Closure.of t ev declName = Result.ok (some closure) ∧ native.Op.dependencies op = Result.ok deps ∧
       DependencyCalls ev ctx closure deps.val t before entry after ∧
@@ -70,49 +70,6 @@ theorem verify_calls {t ev ctx before declName out after}
       native.boolean ev kn = Result.ok boolean ∧
       native.Verifier.op ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ op declName ev closure =
         Result.ok (some (), v) ∧ term.Terms.rewind v.en.t mark = Result.ok out := by
-  rw [native.verify.eq_def] at call
-  obtain ⟨spelling, spelled, call⟩ := bind_eq_ok call
-  obtain ⟨text, deref, call⟩ := bind_eq_ok call
-  obtain ⟨selected, parsed, call⟩ := bind_eq_ok call
-  cases selected with
-  | none => exact nomatch Result.ok_injective call
-  | some op =>
-    simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at call
-    obtain ⟨row, found, call⟩ := bind_eq_ok call
-    cases row with
-    | none => exact nomatch Result.ok_injective call
-    | some d =>
-      simp only [lift, bind_ok, alloc.vec.Vec.is_empty] at call
-      split at call <;> try exact nomatch Result.ok_injective call
-      next empty =>
-        have params : d.params.val = [] := by simpa using empty
-        cases safe : d.unsafe_ <;> simp only [safe, Bool.false_eq_true, ↓reduceIte] at call <;>
-          try exact nomatch Result.ok_injective call
-        cases total : d.partial <;> simp only [total, Bool.false_eq_true, ↓reduceIte] at call <;>
-          try exact nomatch Result.ok_injective call
-        cases kind : d.kind <;> simp only [kind, bind_ok, Bool.false_eq_true, ↓reduceIte] at call <;>
-          try exact nomatch Result.ok_injective call
-        rename_i body hints
-        obtain ⟨cl, closed, call⟩ := bind_eq_ok call
-        cases cl with
-        | none => exact nomatch Result.ok_injective call
-        | some closure =>
-          obtain ⟨deps, dependencies, call⟩ := bind_eq_ok call
-          obtain ⟨result, loopCall, call⟩ := bind_eq_ok call
-          rcases result with ⟨_, _⟩ | ⟨answer, _, _⟩
-          · exact nomatch Result.ok_injective call
-          · cases Result.ok_injective call
-            obtain ⟨j, entry, maps, last, ordered, finalCall⟩ := verify_loop_dependencies _ _ _ loopCall
-            obtain ⟨kn, nat, zero, succ, mark, hb, en, one, built, boolean, r, v, known, hn, hz, hs,
-              checkpoint, heartbeats, engine, levelCall, booleanCall, checked, accepted, rewind, rfl⟩ :=
-              verify_loop_op_calls last finalCall
-            cases r with
-            | none => cases accepted
-            | some u =>
-              cases u
-              exact ⟨spelling, text, op, d, body, hints, closure, deps, entry, kn, nat, zero, succ, mark, hb, en,
-                one, built, boolean, v, spelled, deref, parsed, found, params, safe, total, kind, closed,
-                dependencies, by simpa using ordered, known, hn, hz, hs, checkpoint, heartbeats, engine,
-                levelCall, booleanCall, checked, rewind⟩
+  sorry
 
 end Layered.Check

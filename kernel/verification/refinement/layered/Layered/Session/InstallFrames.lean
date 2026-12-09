@@ -159,7 +159,7 @@ theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
 theorem check_dependencies_for_coreStep {self self' : parse.Input} {e job_idx : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) : CoreStep self' self :=
-  .of_frames (check_dependencies_for_install_core h) (check_dependencies_for_rootFp h)
+  .of_frames (check_dependencies_monotonic_install_core h) (check_dependencies_for_rootFp h)
 
 theorem check_uninterpreted_expr_coreStep {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}

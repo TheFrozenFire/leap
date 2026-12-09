@@ -409,7 +409,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
   `ExportIndAdmit`; the binding table after the record, `B₂`, is `B₁` without the recursors the record omits. -/
   | exportInd {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
       {v w : json.Value} {e : env.Environment} {knLive0 knLive1 : nbe.Known}
-      (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hccr : ComputationRulesFrame)
+      (hRA : RecursorNamesAuthFrame) (hccr : ComputationRulesFrame)
       (hNR : AuthorizedNatReserved)
       (hn : n.val = k + 1)
       (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
@@ -641,12 +641,12 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       obtain ⟨-, hci⟩ := commit_accepted hc
       exact readStep_inert (readInv_clique_complete hbv hArc hI2 hci hlog hrec hbd hk hx hcm hmid hP)
 
-    | exportInd hNP hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
+    | exportInd hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
         KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>
       subst hinp
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
-      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_export hNP hRA hbv hccr hNR hArc hI2 hci hlog rfl hrec hadd hfp hKI
+      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_export hRA hbv hccr hNR hArc hI2 hci hlog rfl hrec hadd hfp hKI
         hKOut hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono
         hCovNew (hAdmit hE)
       exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩

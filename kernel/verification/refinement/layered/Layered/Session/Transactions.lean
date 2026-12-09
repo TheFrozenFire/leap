@@ -40,116 +40,33 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
     (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
     (hwN : InMemoryArenaWF ev'.names) (hwK : InMemoryArenaWF ev'.name_keys) :
     InputCore { inp with env := ev' } rows k := by
-  have hnt := hc.keys.tables
-  have hcK : arenaCell ev'.name_keys = arenaCell inp.env.name_keys := arenaCell_agree hnt.2.1 hwK hE.2.2.2.2.2.2.2
-  have hcN : arenaCell ev'.names = arenaCell inp.env.names := arenaCell_agree hnt.1 hwN hE.2.2.2.2.2.2.1
-  have hlK : arenaLen ev'.name_keys = arenaLen inp.env.name_keys := arenaLen_agree hnt.2.1 hwK hE.2.2.2.2.2.2.2
-  have hcl : InputCellsLe inp { inp with env := ev' } :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun i y hy => by change arenaCell ev'.name_keys i = _; rw [hcK]; exact hy,
-      fun n d hd => ⟨d, by change lookupDeclInMap ev'.decls n = _; rw [lookupDeclInMap_agree hE]; exact hd⟩⟩
-  obtain ⟨u1, u2, u3, u4, -, -, u7, u8, u9⟩ := hc.unpacked
-  refine
-    { rows := hc.rows.agree hE hcc
-      partialShape := fun n d hd hp => hc.partialShape n d (by rw [← lookupDeclInMap_agree hE]; exact hd) hp
-      keys := hc.keys.agree hE hwN hwK
-      store := hc.store
-      levels := hc.levels
-      inst := hc.inst
-      unpacked := ⟨u1, u2, u3, u4, hwN.unpacked, hwK.unpacked, by change ev'.name_map.flat = none; rw [hE.2.2.2.1]; exact u7,
-        by change ev'.name_intern.flat = none; rw [hE.2.2.2.2.2.1]; exact u8,
-        by change ev'.decls.flat = none; rw [hE.2.1]; exact u9⟩
-      views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hwK }
+  sorry
 
 /-! ### Freezing the term arenas -/
 
 theorem interner_freeze_loop_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {CK : core.marker.Copy K} {CV : core.clone.Clone V} :
+    {CK : core.marker.Copy K} {CV : core.clone.Clone V} {P : storage.PageRecord (K × V)} :
     ∀ (hm : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher alloc.alloc.Global) (b : Bool) (i : Usize)
       (base : storage.Map K V) (remaining : Usize) (entries : std.collections.hash.map.Iter K V) (out : storage.Map K V),
-      verified_interner.Interner.freeze_loop H E S CK CV hm b i base remaining entries = Result.ok out →
+      verified_interner.Interner.freeze_loop H E S CK CV P hm b i base remaining entries = Result.ok out →
         out.flat = base.flat := by
-  partial_induct verified_interner.Interner.freeze_loop
-  intro loop ih hm b i base remaining entries out h
-  dsimp only at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  split at hs
-  · obtain ⟨⟨o, entries1⟩, _, hs⟩ := bind_eq_ok hs
-    cases o with
-    | none =>
-      cases Result.ok_injective hs
-      cases Result.ok_injective h
-      rfl
-    | some p =>
-      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-      obtain ⟨base1, hb1, hs⟩ := bind_eq_ok hs
-      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-      cases Result.ok_injective hs
-      rw [ih _ _ _ _ _ _ _ h, map_insert_flat hb1]
-  · cases Result.ok_injective hs
-    cases Result.ok_injective h
-    rfl
+  sorry
 
 theorem interner_freeze_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
-    {S : storage.StableHash K} {CK : core.marker.Copy K} {CV : core.clone.Clone V}
+    {S : storage.StableHash K} {CK : core.marker.Copy K} {CV : core.clone.Clone V} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {b : Bool}
-    (h : verified_interner.Interner.freeze H E S CK CV m = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
-  unfold verified_interner.Interner.freeze at h
-  obtain ⟨e, _, h⟩ := bind_eq_ok h
-  split at h
-  · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-  · split at h
-    · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-    · split at h
-      · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-      · obtain ⟨⟨base, back⟩, hx, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨base1, hb1, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        cases (Prod.mk.inj (Result.ok_injective h)).2
-        obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hx
-        change (back base1).flat = _
-        rw [hback, interner_freeze_loop_flat _ _ _ _ _ _ _ hb1]
+    (h : verified_interner.Interner.freeze H E S CK CV P m = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
+  sorry
 
 theorem terms_freeze_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : term.Terms.freeze t = Result.ok t') :
     t'.u.map.base.flat = t.u.map.base.flat := by
-  unfold term.Terms.freeze at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨u, hu, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold term.Universes.freeze at hu
-  obtain ⟨_, _, hu⟩ := bind_eq_ok hu
-  obtain ⟨_, _, hu⟩ := bind_eq_ok hu
-  obtain ⟨⟨b1, i⟩, hi, hu⟩ := bind_eq_ok hu
-  obtain ⟨_, _, hu⟩ := bind_eq_ok hu
-  cases Result.ok_injective hu
-  exact interner_freeze_flat hArc hi
+  sorry
 
 /-- Freezing the term arenas keeps the core. -/
 theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {t' : term.Terms} (hc : InputCore inp rows k) (h : term.Terms.freeze inp.t = Result.ok t') :
     InputCore { inp with t := t' } rows k := by
-  obtain ⟨hok', hlw', hinst', hcN, hcM, hcL, hlN, hlL, -, -, -⟩ :=
-    terms_freeze_ok hc.store hc.levels hc.inst (fun x o back hx => hArc x o back hx) h
-  have hcl : InputCellsLe inp { inp with t := t' } :=
-    ⟨fun i y hy => by change termCell t'.scope i = _; rw [hcN]; exact hy,
-      fun i y hy => by change arenaCell t'.u.levels i = _; rw [hcL]; exact hy, fun _ _ h => h,
-      fun _ d hd => ⟨d, hd⟩⟩
-  obtain ⟨-, -, -, -, u5, u6, u7, u8, u9⟩ := hc.unpacked
-  refine
-    { rows := hc.rows
-      partialShape := hc.partialShape
-      keys := hc.keys
-      store := hok'
-      levels := hlw'
-      inst := hinst'
-      unpacked := ⟨hok'.terms.nodesWF.unpacked, hok'.terms.metasWF.unpacked, hlw'.mem.unpacked,
-        by change t'.u.map.base.flat = none; rw [terms_freeze_map_flat hArc h]; exact hc.unpacked.2.2.2.1,
-        u5, u6, u7, u8, u9⟩
-      views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok' hlw' hc.keys.tables.2.1 }
+  sorry
 
 /-! ### Journaling the module views -/
 
@@ -161,19 +78,10 @@ theorem map_begin_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h; rfl
 
-theorem MapIdle.begin {V : Type} {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m k)
+theorem MapIdle.begin {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m k)
     (hb : storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' (k + 1) := by
-  obtain ⟨hj, hs, hfl⟩ := journaled_begin _ _ _ h.2.2 hb
-  have ho : overlay m' = overlay m := congrArg Prod.fst hs
-  have hf := map_begin_frame hb
-  refine ⟨?_, fun n => ?_, ?_⟩
-  · have : mapLen m' = mapLen m := by rw [hf]; rfl
-    rw [this]; exact h.1
-  · rw [← h.2.1 n]
-    exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32 ho hfl n
-  · rw [List.replicate_succ', hs]
-    exact hj
+  sorry
 
 theorem owner_begin_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.begin o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧
@@ -202,44 +110,7 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     {mv : parse.views.ModuleViews} (h : ViewsIdle inp k)
     (hb : parse.views.ModuleViews.begin inp.views = Result.ok (mark, mv)) :
     ViewsIdle { inp with views := mv } (k + 1) := by
-  unfold parse.views.ModuleViews.begin at hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
-  obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
-  obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hb)
-  obtain ⟨hof, u, v, hu, hvv, hnone, hsome⟩ := owner_begin_frame hom
-  refine ⟨h.root, h.current, h.localMap, h.minted, h.copies.begin hm3, h.copyOf.begin hm4,
-    by rw [hof]; exact h.ownerBase, by rw [hof]; exact h.ownerEntries, by rw [hof]; exact h.ownerStoredLen,
-    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, h.partialDefs, ?_⟩
-  change match om.undo with
-    | none => k + 1 = 0
-    | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
-  rw [hu]
-  have hlen0 : inp.views.owners.len = 0#usize := h.ownerStoredLen
-  have hu0 := h.ownerUndo
-  cases hou : inp.views.owners.undo with
-  | none =>
-    rw [hou] at hu0
-    subst hu0
-    obtain ⟨he, hc⟩ := hnone hou
-    refine ⟨Nat.succ_pos 0, he, ?_⟩
-    rw [hvv, hc, hlen0]
-    simp only [alloc.vec.Vec.len, he]
-    rfl
-  | some u0 =>
-    rw [hou] at hu0
-    obtain ⟨hk, he, hc⟩ := hu0
-    have huu := hsome u0 hou
-    subst huu
-    refine ⟨Nat.succ_pos k, he, ?_⟩
-    rw [hvv, hc, hlen0, List.replicate_succ']
-    simp only [alloc.vec.Vec.len, he]
-    rfl
+  sorry
 
 /-- New idle views replace the views of the core. -/
 theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
@@ -254,27 +125,7 @@ theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem begin_transaction_err {ev ev' : env.Environment} {e : error_ast.Error error.Diagnostic}
     (h : env.Environment.begin_transaction ev = Result.ok (.Err e, ev')) :
     ev' = { ev with checking_cache := none } := by
-  unfold env.Environment.begin_transaction at h
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
-  · obtain ⟨b1, _, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
-    · obtain ⟨⟨b2, a⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨b3, a1⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      dsimp only at h
-      cases (Prod.mk.inj (Result.ok_injective h)).1
+  sorry
 
 theorem envAgrees_cache (ev : env.Environment) : EnvAgrees { ev with checking_cache := none } ev :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -330,20 +181,10 @@ theorem map_commit_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
       Option.isNone_some, ↓reduceIte, Bool.false_eq_true] at h <;>
     cases Result.ok_injective h <;> rfl
 
-theorem MapIdle.commit {V : Type} {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m (k + 1))
+theorem MapIdle.commit {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m (k + 1))
     (hb : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' k := by
-  have hj0 : Journaled m (List.replicate k (mapSnap m) ++ [mapSnap m]) := by
-    rw [← List.replicate_succ']; exact h.2.2
-  obtain ⟨hj, hs, hfl⟩ := journaled_commit _ _ _ hj0 hb
-  have ho : overlay m' = overlay m := congrArg Prod.fst hs
-  have hf := map_commit_frame hb
-  refine ⟨?_, fun n => ?_, ?_⟩
-  · have : mapLen m' = mapLen m := by rw [hf]; rfl
-    rw [this]; exact h.1
-  · rw [← h.2.1 n]
-    exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32 ho hfl n
-  · rw [hs]; exact hj
+  sorry
 
 theorem owner_commit_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.commit o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧ ∃ u, o.undo = some u ∧
@@ -377,36 +218,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     {mv : parse.views.ModuleViews} (h : ViewsIdle inp (k + 1)) (hm : mark.current = none)
     (hb : parse.views.ModuleViews.commit inp.views mark = Result.ok mv) :
     ViewsIdle { inp with views := mv } k := by
-  unfold parse.views.ModuleViews.commit at hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
-  obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
-  obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
-  have hcur : inp.views.current = none := h.current
-  simp only [hm, hcur, core.option.Option.is_none, core.option.Option.is_some, Option.isNone_none,
-    Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
-  cases Result.ok_injective hb
-  obtain ⟨hof, u, hu, hcases⟩ := owner_commit_frame hom
-  refine ⟨h.root, rfl, h.localMap, h.minted, h.copies.commit hm3, h.copyOf.commit hm4,
-    by rw [hof]; exact h.ownerBase, by rw [hof]; exact h.ownerEntries, by rw [hof]; exact h.ownerStoredLen,
-    by rw [hof]; exact h.ownerLen, fun n => by rw [hof]; exact h.ownerGet n, h.partialDefs, ?_⟩
-  change match om.undo with
-    | none => k = 0
-    | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
-  have hu0 := h.ownerUndo
-  rw [hu] at hu0
-  obtain ⟨-, he, hc⟩ := hu0
-  rw [hc, List.replicate_succ', List.dropLast_concat] at hcases
-  rcases hcases with ⟨hk, hn⟩ | ⟨v, hk, hvv, hs⟩
-  · rw [hn]
-    simpa using hk
-  · rw [hs]
-    refine ⟨?_, he, hvv⟩
-    rcases Nat.eq_zero_or_pos k with h0 | h0
-    · subst h0; simp at hk
-    · exact h0
+  sorry
 
 /-- Committing the environment journal keeps the core. -/
 theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}

@@ -439,7 +439,7 @@ theorem input_install_views_frame
               have hCore1 : InputInstallCoreEq self1 inp := by
                 cases unint <;> (
                   simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                     check_dependencies_install_core, check_universe_scope_install_core]
                   all_goals first
                     | (simp at hs1; done)
@@ -631,7 +631,7 @@ theorem input_install_safe_calls
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_monotonic_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -648,7 +648,7 @@ theorem input_install_safe_calls
                     | none => cases Result.ok_injective hs4; exact ⟨hC2', rfl, rfl⟩
                     | some v2 =>
                       obtain ⟨⟨r4, self3'⟩, hd4, hs4⟩ := bind_eq_ok hs4
-                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_for_install_core hd4).trans hC2'
+                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_monotonic_install_core hd4).trans hC2'
                       cases r4 with
                       | Err e => cases Result.ok_injective hs4; exact ⟨e, rfl⟩
                       | Ok _ =>

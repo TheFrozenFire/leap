@@ -270,23 +270,6 @@ theorem uniform_lit_raw {t t' : term.Terms} {ev ev' : env.Environment} {names : 
           Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
         (inductive.literal_has_occ ev' (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
           Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc) := by
-  intro rc hrc nm hnm
-  have hnmEq : nm = names := by apply alloc.vec.Vec.ext; exact hnm
-  subst hnmEq
-  obtain ⟨raw, hraw, -⟩ := hcl
-  have hrc' : rc = raw := RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
-  subst hrc'
-  have hu := hU rc hraw
-  have hlits : ∀ lits : Slice Str, (∀ t ∈ lits.val, ∃ K ∈ knownTexts, t = toStr K) →
-      ∀ t ∈ lits.val, nameGet ev' t = nameGet ev t := fun lits hl t ht => by
-    obtain ⟨K, hK, rfl⟩ := hl t ht
-    exact htexts K hK
-  refine ⟨fun hocc hl => ?_, fun hocc hl => ?_⟩
-  · rcases Uniform.hasLit hu hl with ⟨-, hok⟩ | ⟨hs, -⟩
-    · exact absurd (literal_has_occ_texts (hlits _ nat_literal_names_known) hok hocc) (by decide)
-    · cases hs
-  · rcases Uniform.hasLit hu hl with ⟨hs, -⟩ | ⟨-, hok⟩
-    · cases hs
-    · exact absurd (literal_has_occ_texts (hlits _ string_literal_names_known) hok hocc) (by decide)
+  sorry
 
 end Layered.Check

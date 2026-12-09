@@ -382,25 +382,6 @@ theorem submitted_worker_start
     (envAt inp.t) levels hl nodes univs, hs, hl, hi, pn, pm, pl, tn, tm, tl, nodes,
     fun k => (metaFork k).trans (metaBase k), univs, run⟩
 
-/-- At detachment the stored receipt comes from the batch snapshot. Eligibility supplies the class-bearing store only on a matching generation. -/
-theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.BatchReach H Q inp b mid)
-    (member : s ∈ inp.stores.val) (entry : StorePoolEntryOK inp rows s)
-    (postNodes : TermStoreWF b.post.t.scope) (postLevels : InMemoryArenaWF b.post.t.u.levels)
-    (nodes : TermStoreWF inp.t.scope) (levels : InMemoryArenaWF inp.t.u.levels) :
-    SavedStore inp.t b.pb s := by
-  obtain ⟨prefixN, _, prefixL⟩ := reach.terms
-  refine ⟨(reach.poolAtBatch s member).grow (extends_of_prefix postNodes nodes prefixN)
-    (extends_of_prefix postLevels levels prefixL) (.refl _) (.refl _) (fun _ d hd => ⟨d, hd, RowKept.refl d⟩), ?_⟩
-  intro job hj retains
-  rcases entry with ⟨_, _, fresh⟩ | ⟨tag, gen, _, _, _, _, readers⟩
-  · obtain ⟨vs, inv⟩ := fresh _ _
-    exact ⟨Ghost.init, vs, inv, fun _ => rfl⟩
-  · rcases retains with noTag | same
-    · rw [gen] at noTag; cases noTag
-    · obtain ⟨_, _, G, _, _, _, inv, empty⟩ := readers _ _ (.batch reach.batch.2.1 hj)
-          (Option.some.inj (gen.symm.trans same))
-      exact ⟨G, s.native, inv, empty⟩
-
 /-- Selection for a real member of the saved batch, after a physical freeze and fork. -/
 theorem select_saved_batch {t frozen child remaining : term.Terms} {lease : term.TermsLease}
     {pb : parse.PendingBatch} {job : parse.Job} {rows : U32 → Option env.Decl} {s out : nbe.Store}

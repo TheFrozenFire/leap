@@ -509,7 +509,7 @@ constants and the store invariant. When the nested pass finds no nested occurren
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
 replacing the formers' keep it. The checking store at the input with the recursor names interned satisfies the
 store invariant at its context. -/
-theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
@@ -670,7 +670,7 @@ recursors, the front facts and, when the nested pass finds no nested occurrence,
 pass's input with the invariants `generate_inner_ok` reads; the supplied recursors are closed and their names
 untaken, and the tail verifies them against the generated ones, installs the formers' metadata and validates the
 block's names. -/
-theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+theorem check_block_export_ok (hRA : RecursorNamesAuthFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
     {recs : alloc.vec.Vec inductive.Rec}

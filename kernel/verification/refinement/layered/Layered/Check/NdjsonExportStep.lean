@@ -22,7 +22,7 @@ open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
-theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem readStep_export (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved) (hArc : ArcGetMutLaw)
     {pre post inp inp' m1 : parse.Input} {e : env.Environment} {v w : json.Value} {T₀ : M1Target}
     {hE₀ : EnvWF T₀.E} {knLive0 knLive1 : nbe.Known}
@@ -156,7 +156,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
   obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hOld, hE₁,
     hWALive1, st₀, hst₀⟩ :=
-    inductive_add_export_step hNP hRA hbv hccr hNR hok hlw hinst hEL hKI
+    inductive_add_export_step hRA hbv hccr hNR hok hlw hinst hEL hKI
       (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩) hnt hT
       (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁ B₂
       (hAdmit rows hE)

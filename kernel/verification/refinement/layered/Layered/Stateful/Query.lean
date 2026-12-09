@@ -1,5 +1,7 @@
 import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
+import Layered.Check.QueryRead
+import Layered.Check.QueryRetry
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
@@ -103,7 +105,8 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
-establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. -/
+establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
+(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
@@ -118,7 +121,8 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.Infer e`: `open` + `Checker.infer` + `bind`
-establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. -/
+establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
+(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
@@ -133,7 +137,8 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.DefEq a b`: `open` + `Checker.defeq`
-establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. -/
+establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. Proof route: `Check.is_def_eq_under_sound`
+(`Check/Query`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
     {ps : List Model.Name} {aTm bTm : Model.Term}
@@ -170,7 +175,8 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
 /-- `parse.query.Input.query_loop` preserves full `Rep` (never poisoning, even on `Err`, via
 `EngineFrame` + `native_authorized_phys_frame` + `rep_phys_after_refused_query`), grows `s.t`
 monotonically (`TermsPrefix`), leaves `s.env` unchanged, and on `.Ok ans` establishes
-`Model.Answers k.entries`. -/
+`Model.Answers k.entries`. Proof route: the authorization rounds by `Check.query_last_pass_state`
+(`Check/QueryRetry`), the answer by the three `query_answer_*_sound`. -/
 theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
