@@ -662,11 +662,22 @@ pub(in super::super) fn expr_eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders:
         if xa == xb {
             return Ok(true);
         }
+        if super::super::handles::handle_tag(ka) != super::super::handles::handle_tag(kb) {
+            return Ok(false);
+        }
         if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
             return Ok(false);
         }
         if rt.host.hs.fvar_alts().is_empty() {
             return Ok(rt.elab().m.st_ref().expr_equal(xa, xb, binders));
+        }
+    } else if ae.is_external() != be.is_external() {
+        let (h_side, p_side) = if ae.is_external() { (ae, be) } else { (be, ae) };
+        if let Some((kh, _)) = h_side.external_word()
+            && kh & 0xff == super::super::handles::K_EXPR
+            && super::super::handles::handle_tag(kh) != p_side.obj_tag()
+        {
+            return Ok(false);
         }
     }
     // Lean rejects unequal cached hashes before traversing either expression.

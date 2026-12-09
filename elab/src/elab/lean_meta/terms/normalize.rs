@@ -16,11 +16,19 @@ struct Normalize<'a> {
     core: CoreArgs<'a>,
     component: Obj<Str>,
     beta: bool,
-    cache: FxHashMap<u32, Vec<(Obj<lean::Expr>, Obj<lean::Expr>)>>,
+    has_cancel_tk: bool,
+    max_hb: u64,
+    init_hb: u64,
+    ptr_cache: FxHashMap<usize, Obj<lean::Expr>>,
+    cache: FxHashMap<u32, smallvec::SmallVec<[(Obj<lean::Expr>, Obj<lean::Expr>); 1]>>,
 }
 
 impl Normalize<'_> {
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, budget: usize) -> R<Step> {
+        let addr = e.addr();
+        if let Some(value) = self.ptr_cache.get(&addr) {
+            return Ok(Step::Expr(value.clone()));
+        }
         let hash = expr_data(rt, e)? as u32;
         if let Some(entries) = self.cache.get(&hash) {
             for (key, value) in entries {
@@ -31,8 +39,14 @@ impl Normalize<'_> {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
-            return Ok(Step::Error(err.rethrow()));
+        let check_slow = self.has_cancel_tk || (self.max_hb != 0 && {
+            let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
+            now.saturating_sub(self.init_hb) > self.max_hb
+        });
+        if check_slow {
+            if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
+                return Ok(Step::Error(err.rethrow()));
+            }
         }
         macro_rules! visit {
             ($child:expr) => {
@@ -86,9 +100,22 @@ impl Normalize<'_> {
                 // Core.transform visits an application spine's head and arguments, then uses mkAppN;
                 // it does not visit or cache the intermediate application nodes.
                 let (head, args) = spine(rt, e)?;
-                let mut r = visit!(head);
-                for arg in args { let a = visit!(arg); r = mk_app(rt, r, a)?; }
-                r
+                let new_head = visit!(head);
+                let mut changed = !new_head.borrow().same(head);
+                let mut new_args: smallvec::SmallVec<[Obj<lean::Expr>; 8]> = smallvec::SmallVec::with_capacity(args.len());
+                for arg in args {
+                    let a = visit!(arg);
+                    changed |= !a.borrow().same(arg);
+                    new_args.push(a);
+                }
+                if !changed {
+                    drop((new_head, new_args));
+                    e.to_owned()
+                } else {
+                    let mut r = new_head;
+                    for a in new_args { r = mk_app(rt, r, a)?; }
+                    r
+                }
             }
             ExprView::Lam(b) => {
                 let n = b.binder_name(rt)?.to_owned();
@@ -125,6 +152,7 @@ impl Normalize<'_> {
             }
             _ => e.to_owned(),
         }};
+        self.ptr_cache.insert(addr, out.clone());
         self.cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
         Ok(Step::Expr(out))
     }
@@ -135,12 +163,25 @@ fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, c
     if !BETA && super::queries::levels_normalized(rt, e.borrow())? {
         return Ok(io_ok(e));
     }
-    let (max, depth) = (core.ctx.to_cold().max_rec_depth(), core.ctx.curr_rec_depth());
+    let cold = core.ctx.to_cold();
+    let (max, depth) = (cold.max_rec_depth(), core.ctx.curr_rec_depth());
     let budget = match (max.small(), depth.small()) {
         (Some(max), Some(depth)) => if max != 0 && depth <= max { max - depth } else { usize::MAX },
         _ => 0,
     };
-    let mut n = Normalize { core, component: Obj::<Str>::string_of("transform"), beta: BETA, cache: FxHashMap::default() };
+    let has_cancel_tk = cold.cancel_tk().get().is_some();
+    let max_hb = cold.max_heartbeats().to_machine::<u64>().unwrap_or(0);
+    let init_hb = cold.init_heartbeats().to_machine::<u64>().unwrap_or(u64::MAX);
+    let mut n = Normalize {
+        core,
+        component: Obj::<Str>::string_of("transform"),
+        beta: BETA,
+        has_cancel_tk,
+        max_hb,
+        init_hb,
+        ptr_cache: FxHashMap::default(),
+        cache: FxHashMap::default(),
+    };
     let out = n.visit(rt, e.borrow(), budget);
     drop(n);
     match out? {

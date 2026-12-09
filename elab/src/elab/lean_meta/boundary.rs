@@ -1346,6 +1346,183 @@ pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, 
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
+/// Single-entry native `isProp` after `isPropQuick` returned `undef`: `infer` + `whnfD` + `Sort(0)` in one `Meta` entry.
+pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<Any>>>> {
+    if !m.native(rt) {
+        return Ok(None);
+    }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, old, to_expr_here(rt, e));
+    let r = rt.elab().m.is_prop(x);
+    let ans = match engine_err(rt, r) {
+        Ok(ans) => ans,
+        Err(err) => {
+            leave(rt, old, &[])?;
+            return err.map(Some);
+        }
+    };
+    if rt.elab().m.take_rec_depth_exceeded() {
+        leave(rt, old, &[])?;
+        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
+    }
+    leave(rt, old, &[])?;
+    Ok(Some(Obj::<IoResult<Any>>::ok(Obj::bool_of(ans).erase())))
+}
+
+/// Single-entry native `isProof` after `isProofQuick` returned `undef`: `infer` + `isProp` in one `Meta` entry.
+pub(super) fn is_proof_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<Any>>>> {
+    if !m.native(rt) {
+        return Ok(None);
+    }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, old, to_expr_here(rt, e));
+    let r = (|| {
+        let t = rt.elab().m.infer(x)?;
+        rt.elab().m.is_prop(t)
+    })();
+    let ans = match engine_err(rt, r) {
+        Ok(ans) => ans,
+        Err(err) => {
+            leave(rt, old, &[])?;
+            return err.map(Some);
+        }
+    };
+    if rt.elab().m.take_rec_depth_exceeded() {
+        leave(rt, old, &[])?;
+        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
+    }
+    leave(rt, old, &[])?;
+    Ok(Some(Obj::<IoResult<Any>>::ok(Obj::bool_of(ans).erase())))
+}
+
+/// Check whether `ty` reduces under `whnfCore` to `Decidable p` (Lean's `Grind.isDecidable`).
+fn native_grind_decidable<C: Core>(m: &mut C, ty: Expr) -> crate::meta::R<Option<Expr>> {
+    let Some(decidable) = m.st_ref().names.find_str(crate::name::Name::ANON, "Decidable") else {
+        return Ok(None);
+    };
+    match m.st_ref().get(ty) {
+        E::Sort(_) | E::Pi(..) | E::Lam(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => return Ok(None),
+        E::App(f, p) => {
+            if let E::Const(c, us) = m.st_ref().get(f)
+                && c == decidable
+                && m.st_ref().lv.list_get(us).is_empty()
+            {
+                return Ok(Some(p));
+            }
+        }
+        _ => {}
+    }
+    let tw = m.whnf_core(ty)?;
+    if let E::App(f, p) = m.st_ref().get(tw)
+        && let E::Const(c, us) = m.st_ref().get(f)
+        && c == decidable
+        && m.st_ref().lv.list_get(us).is_empty()
+    {
+        return Ok(Some(p));
+    }
+    Ok(None)
+}
+
+/// Single-entry native `Grind.isProofOrDecidable` for compound `e`: `infer` + `isProp` + `isDecidable` in one `Meta` entry.
+pub(super) fn grind_proof_native<C: Core>(
+    rt: &mut Rt<H<C>>,
+    e: Ref<'_, lean::Expr>,
+    proof_known: bool,
+    m: MetaRefs<'_>,
+) -> R<Option<Obj<IoResult<lean::ProofOrDecidableResult>>>> {
+    if !m.native(rt) {
+        return Ok(None);
+    }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, old, to_expr_here(rt, e));
+    enum Out { No, Proof(Expr), Decidable(Expr) }
+    let r: crate::meta::R<Out> = (|| {
+        let ty = rt.elab().m.infer(x)?;
+        if proof_known || rt.elab().m.is_prop(ty)? {
+            return Ok(Out::Proof(ty));
+        }
+        if let Some(p) = native_grind_decidable(&mut rt.elab().m, ty)? {
+            return Ok(Out::Decidable(p));
+        }
+        Ok(Out::No)
+    })();
+    let out = match engine_err(rt, r) {
+        Ok(out) => out,
+        Err(err) => {
+            leave(rt, old, &[])?;
+            return err.map(Some);
+        }
+    };
+    if rt.elab().m.take_rec_depth_exceeded() {
+        leave(rt, old, &[])?;
+        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
+    }
+    let res = match out {
+        Out::No => {
+            leave(rt, old, &[])?;
+            Obj::<lean::ProofOrDecidableResult>::no()
+        }
+        Out::Proof(ty) => {
+            leave(rt, old, &[ty])?;
+            Obj::<lean::ProofOrDecidableResult>::proof(lean_expr(&mut rt.host, ty))
+        }
+        Out::Decidable(p) => {
+            leave(rt, old, &[p])?;
+            Obj::<lean::ProofOrDecidableResult>::decidable(lean_expr(&mut rt.host, p))
+        }
+    };
+    Ok(Some(Obj::<IoResult<lean::ProofOrDecidableResult>>::ok(res)))
+}
+
+/// Single-entry native classification of an already-declared type `ty` (preserving `ty`'s pointer on `Proof`).
+pub(super) fn grind_classify_type_native<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ty: Ref<'_, lean::Expr>,
+    m: MetaRefs<'_>,
+) -> R<Option<Obj<IoResult<lean::ProofOrDecidableResult>>>> {
+    if !m.native(rt) {
+        return Ok(None);
+    }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, old, to_expr_here(rt, ty));
+    enum Out { No, Proof, Decidable(Expr) }
+    let r: crate::meta::R<Out> = (|| {
+        if rt.elab().m.is_prop(x)? {
+            return Ok(Out::Proof);
+        }
+        if let Some(p) = native_grind_decidable(&mut rt.elab().m, x)? {
+            return Ok(Out::Decidable(p));
+        }
+        Ok(Out::No)
+    })();
+    let out = match engine_err(rt, r) {
+        Ok(out) => out,
+        Err(err) => {
+            leave(rt, old, &[])?;
+            return err.map(Some);
+        }
+    };
+    if rt.elab().m.take_rec_depth_exceeded() {
+        leave(rt, old, &[])?;
+        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
+    }
+    let res = match out {
+        Out::No => {
+            leave(rt, old, &[])?;
+            Obj::<lean::ProofOrDecidableResult>::no()
+        }
+        Out::Proof => {
+            leave(rt, old, &[])?;
+            Obj::<lean::ProofOrDecidableResult>::proof(ty.to_owned())
+        }
+        Out::Decidable(p) => {
+            leave(rt, old, &[p])?;
+            Obj::<lean::ProofOrDecidableResult>::decidable(lean_expr(&mut rt.host, p))
+        }
+    };
+    Ok(Some(Obj::<IoResult<lean::ProofOrDecidableResult>>::ok(res)))
+}
+
 /// `inferConstType name us` in the caller's `MetaM` (`m`): the constant's type at the levels `us`, which must be as
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
