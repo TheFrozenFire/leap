@@ -94,8 +94,8 @@ theorem checkpointBody_owner_between {input after : parse.Input} {cp : parse.tra
   rcases checkpointBody_return run with ⟨_, impossible, _⟩ |
     ⟨settled, mid, counter, owner, ticket, tail, flush, _, atDraw, allocate⟩
   · cases impossible
-  · obtain ⟨before, atFlush, _⟩ := (flushCore input).factors.recover _ _ _ flush
-    obtain ⟨afterDraw, atEnd, _⟩ := (afterFlushBody settled owner).implementation.factors.recover _ _ _ allocate
+  · obtain ⟨before, atFlush, _⟩ := (flushCore input).recovers _ _ _ flush
+    obtain ⟨afterDraw, atEnd, _⟩ := (afterFlushBody settled owner).implementation.recovers _ _ _ allocate
     exact ⟨before, afterDraw, counter, ticket, by rw [atFlush, atDraw, atEnd, afterFlushBody_owner allocate]⟩
 
 def rollbackModuleBody :

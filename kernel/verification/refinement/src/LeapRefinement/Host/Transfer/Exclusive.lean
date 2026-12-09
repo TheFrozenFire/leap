@@ -83,19 +83,21 @@ execution under a contract-obeying cursor yields the exact `Kernel.Funs` return 
 def HasTransfer {α : Type} (core : Core signature α) (source : Result α) : Prop :=
   ∀ q out rest, core q = ok (out, rest) → CursorContractsOK q → source = ok out
 
-/-- Base transfer for `verified_exclusive.arc_exclusive_mut` (`verified_exclusive.rs:4-6`,
-`Arc::get_mut` followed by `expect`): a `none` reply fails at `expect`, and a `some` reply obeys
-`ArcReplyOK`, matching `arcGetMutModel`. -/
-theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
+/-- Prefix-consuming contract recovery for `verified_exclusive.arc_exclusive_mut`
+(`verified_exclusive.rs:4-6`, `Arc::get_mut` followed by `expect`): a `none` reply fails at
+`expect`, and a `some` reply obeys `ArcReplyOK`, matching `arcGetMutModel`. Composes directly
+with `MBodyRecovers.ofBody` and `Body.mutual_recovers`. -/
+theorem exclusiveBody_recoversOn (harc : ArcGetMutIsModel) (k : OpeningArc)
     (arc : alloc.sync.Arc k.Value) :
-    HasTransfer (exclusiveBody k arc).implementation.core
-      (verified_exclusive.arc_exclusive_mut arc) := by
-  intro q out rest h hq
+    RecoversOn ReplyContractOK (verified_exclusive.arc_exclusive_mut arc)
+      (exclusiveBody k arc).implementation.core := by
+  intro q out rest h
   obtain ⟨⟨r, mid⟩, h1, h2⟩ := bind_eq_ok h
   obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 h1
-  have hc : ArcReplyOK arc r := hq _ List.mem_cons_self
   obtain ⟨v, hv, heq⟩ := bind_eq_ok h2
   cases Result.ok_injective heq
+  refine ⟨[⟨.exclusive k, arc, r, t⟩], rfl, fun hused => ?_⟩
+  have hc : ArcReplyOK arc r := hused _ (List.mem_singleton_self _)
   obtain ⟨o, back⟩ := r
   unfold verified_exclusive.arc_exclusive_mut
   rw [harc]
@@ -109,6 +111,15 @@ theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
     congr 1
     funext y
     exact (hback y).symm
+
+/-- Base transfer for `verified_exclusive.arc_exclusive_mut` under `CursorContractsOK`. -/
+theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
+    (arc : alloc.sync.Arc k.Value) :
+    HasTransfer (exclusiveBody k arc).implementation.core
+      (verified_exclusive.arc_exclusive_mut arc) := by
+  intro q out rest h hq
+  obtain ⟨used, rfl, hrec⟩ := exclusiveBody_recoversOn harc k arc q out rest h
+  exact hrec (fun r hr => hq r (List.mem_append_left rest hr))
 
 /-- Pure lifts transfer immediately. -/
 theorem hasTransfer_lift {α : Type} (source : Result α) :
@@ -154,19 +165,19 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
   intro q out rest h hq
   exact (returns out).2 (key start q out rest h hq)
 
-/-- Prefix-consuming contract recovery (`RecoversOn SiteContractOK`) implies `HasTransfer`. -/
+/-- Prefix-consuming contract recovery (`RecoversOn ReplyContractOK`) implies `HasTransfer`. -/
 theorem hasTransfer_of_recoversOn {α : Type} {core : Core signature α} {source : Result α}
-    (h : RecoversOn SiteContractOK source core) : HasTransfer core source := by
+    (h : RecoversOn ReplyContractOK source core) : HasTransfer core source := by
   intro q out rest hrun hq
   obtain ⟨used, rfl, hrec⟩ := h q out rest hrun
   exact hrec (fun r hr => hq r (List.mem_append_left rest hr))
 
 /-- Mutual/general recursion transfer: if every member's local `MBody` recovers `target i x`
-under `SiteContractOK`, then `BodyImplementation.mutual members i₀ x₀` transfers to `target i₀ x₀`. -/
+under `ReplyContractOK`, then `BodyImplementation.mutual members i₀ x₀` transfers to `target i₀ x₀`. -/
 theorem hasTransfer_mutual {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
     (members : ∀ i (x : In i), MBodyImpl target (target i x))
-    (hrec : ∀ i x, MBodyRecovers SiteContractOK target (target i x) (members i x).body)
+    (hrec : ∀ i x, MBodyRecovers ReplyContractOK target (target i x) (members i x).body)
     (i₀ : I) (x₀ : In i₀) :
     HasTransfer (BodyImplementation.mutual members i₀ x₀).implementation.core (target i₀ x₀) :=
   hasTransfer_of_recoversOn (Body.mutual_recovers (fun i x => (members i x).body) hrec i₀ x₀)
