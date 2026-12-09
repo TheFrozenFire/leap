@@ -714,11 +714,11 @@ fn big_alloc(sz: usize) -> O {
 /// `o` must have been allocated by `raw_alloc(sz)` (with the same `sz`), have no remaining live references,
 /// and have already had any owned Rust payload (`BigInt`/finalizer) dropped.
 #[inline(always)]
-unsafe fn raw_free(o: O, sz: usize) {
+unsafe fn raw_free(o: O, sz: usize, free: Option<&mut Free>) {
     #[cfg(feature = "rc-check")]
     // SAFETY: caller guarantees exclusive dead cell `o`; under `rc-check` cells are poisoned in place rather than freed.
     unsafe {
-        let _ = sz;
+        let _ = (sz, free);
         (*o).rc.store(POISON, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rc-check"))]
@@ -728,7 +728,7 @@ unsafe fn raw_free(o: O, sz: usize) {
         unsafe { dealloc(o as *mut u8, layout); }
     } else {
         let c = (sz + 7) / 8;
-        with_free(|f| {
+        let push = |f: &mut Free| {
             // SAFETY: `o` is a dead `8 * c`-byte small cell pushed onto this thread's free list.
             unsafe {
                 #[cfg(feature = "heap-check")]
@@ -738,7 +738,11 @@ unsafe fn raw_free(o: O, sz: usize) {
                 heap_check::mark(o as *mut u8, c);
                 f.heads[c] = o as *mut u8;
             }
-        });
+        };
+        match free {
+            Some(f) => push(f),
+            None => with_free(push),
+        }
     }
 }
 #[inline(always)]
@@ -2520,8 +2524,8 @@ fn release_ref(h: &Header) -> bool {
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
 /// publishes `o` to another thread only after marking it, through a release/acquire handoff. Reference cells
-/// synchronize access to their payloads and thunks publish their evaluation once. Pending tasks already have shared
-/// counts; a promise's result task is shared from creation.
+/// synchronize access to their payloads and thunks publish their evaluation once. Pending tasks and promises are
+/// marked shared and observed when published.
 /// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
@@ -2951,6 +2955,12 @@ fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn push_overflow(overflow: &mut Vec<O>, c: O) {
+    overflow.push(c);
+}
+
 /// # Safety
 /// The final reference to heap object `o` has just been released; no other references to `o` remain.
 unsafe fn destroy(mut o: O) {
@@ -2964,58 +2974,99 @@ unsafe fn destroy(mut o: O) {
         };
     }
     // Constructors, strings, scalar arrays, closures, and arrays have no finalizer: drain them on an uninitialized
-    // inline worklist without touching TLS `RELEASES` unless an object with a finalizer/cell protocol is reached.
-    let mut stack: smallvec::SmallVec<[O; 64]> = smallvec::SmallVec::new();
-    loop {
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        let Some(h) = r.header() else { break };
-        let tag = h.tag;
-        let size = h.cs_sz as usize;
-        let mut next: O = std::ptr::null_mut();
-        let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
-            release_ctor_children(fields, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
-        } else if tag == STRING || tag == SCALAR_ARRAY {
-            Some(r.cell_size())
-        } else if tag == ARRAY {
-            let elems = r.array_parts().expect("array").1;
-            release_ctor_children(elems, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(r.cell_size())
-        } else if tag == CLOSURE {
-            let elems = r.closure_parts().expect("closure").1;
-            release_ctor_children(elems, |c| {
-                if next.is_null() { next = c; } else { stack.push(c); }
-            });
-            Some(r.cell_size())
-        } else {
-            None
-        };
-        if let Some(sz) = free_sz {
-            // SAFETY: `o` has no finalizer, its children have been released, and no remaining references exist.
-            unsafe { raw_free(o, sz); }
-            if !next.is_null() {
-                o = next;
-                continue;
+    // stack buffer with a single hoisted `with_free` lookup unless an object with a finalizer/cell protocol is reached.
+    let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
+    let mut len: usize = 0;
+    let mut overflow: Vec<O> = Vec::new();
+    let rem = with_free(|free| {
+        // SAFETY: `o` and every object pushed onto `stack`/`overflow` have zero remaining references and no
+        // finalizer; `stack[..len]` is initialized; `with_free` ends before any finalizer in `RELEASES` runs.
+        unsafe {
+            loop {
+                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                let Some(h) = r.header() else { return Some(o) };
+                let tag = h.tag;
+                let size = h.cs_sz as usize;
+                let mut next: O = std::ptr::null_mut();
+                let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
+                    release_ctor_children(fields, |c| {
+                        if next.is_null() {
+                            next = c;
+                        } else if len < 64 {
+                            stack[len].write(c);
+                            len += 1;
+                        } else {
+                            push_overflow(&mut overflow, c);
+                        }
+                    });
+                    Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
+                } else if tag == STRING || tag == SCALAR_ARRAY {
+                    Some(r.cell_size())
+                } else if tag == ARRAY {
+                    let elems = r.array_parts().expect("array").1;
+                    release_ctor_children(elems, |c| {
+                        if next.is_null() {
+                            next = c;
+                        } else if len < 64 {
+                            stack[len].write(c);
+                            len += 1;
+                        } else {
+                            push_overflow(&mut overflow, c);
+                        }
+                    });
+                    Some(r.cell_size())
+                } else if tag == CLOSURE {
+                    let elems = r.closure_parts().expect("closure").1;
+                    release_ctor_children(elems, |c| {
+                        if next.is_null() {
+                            next = c;
+                        } else if len < 64 {
+                            stack[len].write(c);
+                            len += 1;
+                        } else {
+                            push_overflow(&mut overflow, c);
+                        }
+                    });
+                    Some(r.cell_size())
+                } else {
+                    None
+                };
+                if let Some(sz) = free_sz {
+                    raw_free(o, sz, Some(free));
+                    if !next.is_null() {
+                        o = next;
+                        continue;
+                    }
+                    if len > 0 {
+                        len -= 1;
+                        o = stack[len].assume_init();
+                        continue;
+                    }
+                    if let Some(prev) = overflow.pop() {
+                        o = prev;
+                        continue;
+                    }
+                    return None;
+                }
+                return Some(o);
             }
-            if let Some(prev) = stack.pop() {
-                o = prev;
-                continue;
-            }
-            return;
         }
-        break;
-    }
+    });
+    let Some(mut o) = rem else { return };
     RELEASES.with(|cell| {
         let releases = cell.get();
-        // SAFETY: `RELEASES` is thread-local; no Rust reference into `RELEASES` is held across `free_cell(o)`
-        // (which may run an external finalizer that reenters `destroy`).
+        // SAFETY: `RELEASES` is thread-local; `stack[..len]` is initialized; no Rust reference into `RELEASES`
+        // spans `free_cell(o)` (which may run an external finalizer that reenters `destroy`).
         unsafe {
-            if !stack.is_empty() {
-                (*releases).pending.extend_from_slice(&stack);
+            if len > 0 {
+                let pending = &mut (*releases).pending;
+                pending.reserve(len + overflow.len());
+                for slot in &stack[..len] {
+                    pending.push(slot.assume_init());
+                }
+            }
+            if !overflow.is_empty() {
+                (*releases).pending.extend_from_slice(&overflow);
             }
             if (*releases).draining {
                 (*releases).pending.push(o);
@@ -3030,7 +3081,7 @@ unsafe fn destroy(mut o: O) {
                     release_ctor_children(fields, |c| {
                         if next.is_null() { next = c; } else { (*releases).pending.push(c); }
                     });
-                    raw_free(o, sz);
+                    raw_free(o, sz, None);
                     if !next.is_null() {
                         o = next;
                         continue;
@@ -3127,7 +3178,7 @@ pub(crate) unsafe fn free_cell(o: O) {
                 finalize(data);
             }
         }
-        raw_free(o, sz);
+        raw_free(o, sz, None);
     }
 }
 
