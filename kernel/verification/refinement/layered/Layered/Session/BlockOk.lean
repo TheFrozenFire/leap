@@ -33,7 +33,7 @@ def AddTypedPhys (input out : parse.Input) : Prop :=
 
 /-- `inductive::add_typed` (`inductive.rs:518-557`) on a block of either safety returns the physical facts on success, from
 `add_typed_flat_ok` when the nested pass finds no nesting and from `hNested` on the nested arm of the same run. -/
-theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem add_typed_phys_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock} {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -62,7 +62,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) : AddTypedPhys input out := by
   obtain ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, -, -, hbh, hcb, hrec, hres,
     ⟨nst, inp1', hnew, hrep⟩, hflat⟩ :=
-    add_typed_flat_ok hNP hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
+    add_typed_flat_ok hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI h
   by_cases hm : nst1.mapping.val = []
   · obtain ⟨a, b, c, d, e, f, g, k, st, hold, -, R, hE, -, dep⟩ := hflat hm

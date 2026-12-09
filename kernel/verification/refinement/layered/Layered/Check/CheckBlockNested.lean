@@ -277,7 +277,7 @@ include hF in
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass
 finds nested occurrences, on a safe block whose header names are its types' names. The run's nested pass,
 auxiliary `generate_inner` call and its output invariants are exported. -/
-theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     (hAC : AuthorizedEnvCongr) (hNPre : NestedPrefixFrame)
     (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
@@ -330,7 +330,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
   obtain ⟨recorded, -, -, -, -, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, -, -, -, -, -, -, hlenR, -, ht3, -, hnx3, hE3, -, hcache3, hrst3, hsrc3, hflat3, hcur3, hloc3, hchecks3,
     hbase3, hnt3, hrecR, -, hok3, hlw3, hinst3, hxN3, hxL3, -, hgn, ⟨nst, inp1, hnew, hrc⟩, -, htail, -, G3, hst3⟩ :=
-    check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
+    check_block_generated_ok hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
       checks base guard hntI hnp h
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, nst, inp1, nst1, inp2, i0, hi0,
     hxN3, hxL3, hgn, hnew, hrc, fun hmap => ?_⟩

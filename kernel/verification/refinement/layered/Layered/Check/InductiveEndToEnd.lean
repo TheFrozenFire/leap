@@ -1662,7 +1662,7 @@ end RecDeclCertsLemmas
 `generate_inner_ok`, `recursor_declarations_ok`, and `storeInv_of_meta_replace` directly on any
 accepted `inductive.add_typed` run for a safe inductive block. -/
 theorem inductive_add_typed_generate_inner
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+    (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -1777,7 +1777,7 @@ theorem inductive_add_typed_generate_inner
     res, ils, i0', hi0', hcI, hcC, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3,
     hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, htail, hcalls, -⟩ :=
-    check_block_generated_ok (input := input1) hNP hRA hbv vf hok1 hlw1 hinst1
+    check_block_generated_ok (input := input1) hRA hbv vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
       (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
       (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)
@@ -3653,7 +3653,7 @@ The exported defining equations and invariants of `inds`, `ctors`, `header`, `in
    `hFormerMatch`, `CtorsOrdMatch`, `IndRowsOblig`, post-telescope `CtorRowBind`, `RecrRowsOblig`, `hSingleSub`, and
    `BindingTable`/builtin/projection side conditions). -/
 theorem inductive_add_typed_metalean_sound
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+    (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn knOut : nbe.Known}
@@ -4127,7 +4127,7 @@ theorem inductive_add_typed_metalean_sound
     nested, res, ils, i0, hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI, hcC,
     hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3, hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3,
     hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hrrn, hgn, hnest, hflat, htail, -⟩ :=
-    inductive_add_typed_generate_inner hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
+    inductive_add_typed_generate_inner hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen
       checks base guard hntI h
   refine ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, out4, decls, recursive, reflexive,
     nested, res, ils, i0, ⟨hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hrec, hre, hrn, hrl, hi0, hcI, hcC,

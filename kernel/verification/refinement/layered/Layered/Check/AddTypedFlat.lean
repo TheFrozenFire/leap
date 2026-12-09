@@ -81,7 +81,7 @@ theorem indRows_present {np : Usize} {recursive : Bool} {names : Slice U32} {res
 finds no nesting: the output satisfies the invariants, its checking store satisfies the store invariant in every
 world authorizing its verdict map, its verdict map holds receipts for its key, and its rows keep the input's and add rows named by the block's types,
 constructors and recursor names. -/
-theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
@@ -128,7 +128,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     ils, i0, hi0, hcI, hcC, hnd, htk, hfI, hfC, hlenR, hrnF, ht3, -, hnx3, hE3, hK3, hcache3, hrst3, hsrc3, hflat3, hcur3,
     hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3, hres, hgn, hnest, hP, htail, hcalls,
     G3, hstI3⟩ :=
-    check_block_generated_ok hNP hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
+    check_block_generated_ok hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI hnp h
   refine ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, fun hmap => ?_⟩
   obtain ⟨hnn, hgi, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hhold2, G2, hst2⟩ := hP hmap
@@ -293,7 +293,7 @@ theorem check_block_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFram
     have hdc3 : DeclsClosed input3.t input3.env :=
       (DeclsClosed.of_cells hclosed (by rw [ht3]; exact hrecN)).intern hntI hnt3 hst.1.1 hst.2.2.2.1 hst.2.2.2.2
         hst.2.1
-    have hnew := (hGNO hNP hRA hbv hauth hccr vf inds ctors input3 out4 recnames _ rows kn G3 hok3 hlw3 hinst3 hE3t
+    have hnew := (hGNO hRA hbv hauth hccr vf inds ctors input3 out4 recnames _ rows kn G3 hok3 hlw3 hinst3 hE3t
       hnt3 hK3 hcache3 hrst3 hsrc3 hflat3 hcur3 hloc3 hhold3 hbase3 hstI3 hdc3
       (fun x hx => ⟨(hcI x hx).lt hxN3 hok3.terms.nodesWF, (hfs' x hx).grow hxN3 hntI.1 hnt3.1 hnx3⟩)
       (fun c hc => ⟨(hcC c hc).lt hxN3 hok3.terms.nodesWF, (hcfs' c hc).1.grow hxN3 hntI.1 hnt3.1 hnx3,
@@ -377,7 +377,7 @@ the block's types and constructors are read from the block, and the output satis
 checking store satisfies the store invariant in every world authorizing its verdict map, its verdict map holds
 receipts for its key, and its rows keep the
 input's and add rows named by the block's types, constructors and recursor names. -/
-theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock} {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -429,7 +429,7 @@ theorem add_typed_flat_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     obtain ⟨tyb, -, -, hp0, -⟩ := hindsB i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))
     rw [hnp, hp0]
     exact block.params.hBounds
-  obtain ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, hflat⟩ := check_block_flat_ok (input := input1) hNP hRA hbv hauth hccr vf hok1 hlw1 hinst1
+  obtain ⟨recorded, input3, recnames, nst1, inp2, hrec, hres, hnest, hflat⟩ := check_block_flat_ok (input := input1) hRA hbv hauth hccr vf hok1 hlw1 hinst1
     (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
     (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
     (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)
