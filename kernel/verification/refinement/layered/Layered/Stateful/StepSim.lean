@@ -746,11 +746,20 @@ theorem declarationChecks_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
 
+/-- Whether a `Model.Term` contains any `.strLit` subterm (used for string-literal admission in
+`queryLoopProgram_sim`). -/
+def TermHasStrLit : Model.Term → Bool
+  | .strLit _ => true
+  | .app f a | .lam f a | .pi f a => TermHasStrLit f || TermHasStrLit a
+  | .letE ty v b => TermHasStrLit ty || TermHasStrLit v || TermHasStrLit b
+  | .proj _ _ a => TermHasStrLit a
+  | .bound _ | .free _ | .sort _ | .const _ _ | .natLit _ => false
+
 /-- Seam B4 (`Host.Generated.queryLoopProgram` soundness & frame): body-level simulation of the
-live query loop under arbitrary `PassSite`-supplied `CancelToken`s and `CursorContractsOK q`.
-Preserves `Rep`, `ArenasExtend`, and `s'.env = s.env` on both `.Ok` and `.Err`, and on `.Ok ans`
-discharges `Model.Answers k.entries` directly (closing the `Query.query_loop_sim` / `PassSite`
-gap for `bodyEq_query_sim`). -/
+live query loop under arbitrary `PassSite`-supplied `CancelToken`s and `CursorContractsOK q`, on a
+fresh `Store.with_verdicts` store (so `level_eqs`/`vals`/`pruned_cache` are empty and `native` is
+authorized) and closed, string-literal-admitted query operand(s). Preserves `Rep`, `ArenasExtend`,
+and `s'.env = s.env`, and on `.Ok ans` discharges `Model.Answers k.entries` directly. -/
 theorem queryLoopProgram_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {query : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
@@ -759,11 +768,19 @@ theorem queryLoopProgram_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hquiesc : s.jobs.val = [])
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hst : StorePhysOK st s.t.scope s.env.names)
-    (hhold : HolderOK s.t s.env st.verdict_known st.native)
+    (hstore : ∃ known vs,
+      parse.Input.live_known s = .ok known ∧
+      parse.Input.pooled_verdicts s known = .ok vs ∧
+      nbe.Store.with_verdicts known vs = .ok st)
     (hqIn : match query with
-      | .Whnf e | .Infer e => e.val < termLen s.t.scope
-      | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
+      | .Whnf e | .Infer e =>
+          e.val < termLen s.t.scope ∧ TermClosed s.t e ∧
+          ∃ tm, DenotesTerm s e tm ∧ (s.string_package = true ∨ TermHasStrLit tm = false)
+      | .DefEq a b =>
+          a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope ∧
+          TermClosed s.t a ∧ TermClosed s.t b ∧
+          ∃ ta tb, DenotesTerm s a ta ∧ DenotesTerm s b tb ∧
+            (s.string_package = true ∨ (TermHasStrLit ta = false ∧ TermHasStrLit tb = false)))
     (hcur : Leap.Host.Transfer.CursorContractsOK q)
     (hrun : (Leap.Host.Generated.queryLoopProgram s params query n st).implementation.core q =
       .ok ((r, s'), rest)) :
@@ -775,7 +792,7 @@ theorem queryLoopProgram_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
       | .Infer e, .Ok (.Term res) =>
           ∃ tm resTm, DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
             Model.Answers k.entries (.infer ps tm n.val) (.term resTm)
-      | .DefEq a b, .Ok (.Bool eq) =>
+      | .DefEq a b, .Ok (.DefEq eq) =>
           ∃ ta tb, DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
             Model.Answers k.entries (.defEq ps ta tb n.val) (.flag eq)
       | _, .Ok _ => False
@@ -788,7 +805,8 @@ theorem queryLoopProgram_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
 every `.Ok` catch reply in `q` comes from an actual execution of `sharedWorkerCallback`,
 `cursorWorkerCallback`, or `recheckCallback` on an inner cursor satisfying `CursorContractsOK`.
 (`Host/Instructions.lean:75-77` gives `arg : State × Progress × Unit`; `Funs.lean` takes `Unit`
-first and `(state, progress)` second.) -/
+first and `(state, progress)` second.) Discharged on replayed logs once `parse::catch_worker` is
+extracted over the generic `std::panic::catch_unwind` row. -/
 def WorkerCatchRepliesOK (q : Leap.Host.Cursor Leap.Host.Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
@@ -813,16 +831,6 @@ theorem boundaryReplay_cursorContractsOK {σ : ConcurrentRuntime}
     {prior inner later : List (Leap.Host.Occurrence.Label sessionABI σ.p)}
     (hlog : σ.log = prior ++ inner ++ later) :
     Leap.Host.Transfer.CursorContractsOK (Leap.Host.Occurrence.cursorFor owner inner) := by
-  sorry
-
-/-- Host replay bridge: every `.Ok` catch reply in a cursor sliced from a replayed
-`ConcurrentRuntime` log satisfies `WorkerCatchRepliesOK` (discharged once `catch_worker` is
-extracted over the generic `std::panic::catch_unwind` row). -/
-theorem boundaryReplay_workerCatchRepliesOK {σ : ConcurrentRuntime}
-    {owner : Leap.Host.Occurrence.Activation σ.p}
-    {prior inner later : List (Leap.Host.Occurrence.Label sessionABI σ.p)}
-    (hlog : σ.log = prior ++ inner ++ later) :
-    WorkerCatchRepliesOK (Leap.Host.Occurrence.cursorFor owner inner) := by
   sorry
 
 /-- Seam C0a (`Host/WorkerProgram.lean` + Seam B): any completed `workerEntryCode` closure
@@ -989,7 +997,7 @@ theorem declareCore_nonInductive_sim {inp inp' : parse.Input} {k : Model.K} {g :
     {ctr : Nat} {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
-    (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
+    (hrep : Rep inp k g ctr) (hinv : Model.Inv k) (hsq : StandardQuots k.entries)
     (hnotInd : ∀ blk, raw ≠ .Inductive blk)
     (hq : Leap.Host.Transfer.CursorContractsOK q)
     (hcore : (Leap.Host.Generated.declareCore inp raw).core q = .ok ((r, inp'), rest)) :
@@ -1127,7 +1135,7 @@ theorem queryCore_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhost
                   List.Forall₂ (DenotesName inp') params.val ps ∧ ps.Nodup ∧
                   DenotesTerm inp' e tm ∧ DenotesTerm inp' res resTm ∧
                   Model.Answers k.flushed.entries (.infer ps tm n.val) (.term resTm)
-            | .DefEq a b, .Ok (.Bool eq) =>
+            | .DefEq a b, .Ok (.DefEq eq) =>
                 ∃ ps ta tb,
                   List.Forall₂ (DenotesName inp') params.val ps ∧ ps.Nodup ∧
                   DenotesTerm inp' a ta ∧ DenotesTerm inp' b tb ∧

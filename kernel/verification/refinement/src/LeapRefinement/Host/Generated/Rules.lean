@@ -2,7 +2,6 @@
 module
 
 public import LeapRefinement.Host.BodyComposition
-public meta import LeapRefinement.Host.Derive
 
 @[expose] public section
 noncomputable section
@@ -42,6 +41,12 @@ def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.ca
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
 
+def tailCapacity (k : ArenaVector) (tail : Arg (.tailCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global tail) :=
+  BodyImplementation.read (.tailCapacity k) tail
+
+def baseCapacity (k : ArenaVector) (values : Arg (.baseCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global values) :=
+  BodyImplementation.read (.baseCapacity k) values
+
 def hintTailCapacity  (m : Arg .hintTailCapacity) : BodyImplementation (std.collections.hash.map.HashMap.capacity m) :=
   BodyImplementation.read .hintTailCapacity m
 
@@ -63,6 +68,10 @@ def onceLockGetOrInit (k : PageRecordKind) (l : OnceLockLevel) : ∀ c f, BodyIm
 def onceLockGetMut (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) : BodyImplementation (std.sync.once_lock.OnceLock.get_mut c) :=
   BodyImplementation.read (.onceLockGetMut k) c
 
+def onceLockGetMutBack (k : PageRecordKind) (back : Option (OnceLockLevel.super.Value k) → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) (v : Option (OnceLockLevel.super.Value k)) :
+    BodyImplementation (ok (back v)) :=
+  BodyImplementation.read (.onceLockGetMutBack k) (back, v)
+
 def onceLockTake (k : PageRecordKind) (c : Arg (.onceLockTake k)) : BodyImplementation (std.sync.once_lock.OnceLock.take c) :=
   BodyImplementation.read (.onceLockTake k) c
 
@@ -74,11 +83,5 @@ def mutexLock (m : MutexKind) (x : Arg (.mutexLock m)) : BodyImplementation (std
 
 def mutexUnlock (k : PageRecordKind) (g : Arg (.mutexUnlock k)) : BodyImplementation (storage.page_cache.unlock g) :=
   BodyImplementation.read (.mutexUnlock k) g
-
-def baseAppend (k : ArenaVector) (base : storage.Base k.Element) (tail : alloc.vec.Vec k.Element) :
-    BodyImplementation (storage.Base.append base tail) := by
-  unfold storage.Base.append
-  derive_host_body [alloc.vec.Vec.capacity := BodyImplementation.read (.tailCapacity k) tail,
-    alloc.vec.Vec.capacity := BodyImplementation.read (.baseCapacity k)]
 
 end Leap.Host.Generated.Rule
