@@ -12,6 +12,7 @@ Coordinator-only notes for the leap-kernel correctness proof, kept current-state
 - Each writer/prover pair shares one VM and builds in parallel in separate worktrees.
 - Neon is reserved for the highest-impact work: statement writers and the Astra reviewer. GPT/Codex is usage-limited. Before any provider switch, confirm which instance actually threw the error and move only that thread.
 - Don't grow the workforce or start sub-agents without asking.
+- Standard-library trust is a standing rule, not a per-case question for Gregor: the proof may assume the behaviour of Rust's std, as long as each assumption is minimal and stated generally, so any project relying on std could reuse it, and is not tailored to what leap needs from the method. The reviewers apply this rule and decide; Gregor only hears about trust that falls outside it, such as in-house code or narrowing the theorem.
 - Use `leap build` for Lean work once leap supports Lean 4.36. The proof projects are on v4.36.0-rc2.
 - Never compile on the host; use Boat VMs (see `AGENTS.md` and `agents/WORKER-RULES.md` on main).
 
@@ -42,12 +43,11 @@ The reviewers decide technical questions jointly: each derives independently, th
 
 - Metatheory axioms: `propext`, `Classical.choice`, `Quot.sound`; `K_consistent` adds `Cardinal.exists_inaccessibles`.
 - `ExtractionAndHostPremises`: `kernelImage`; `platform64` (`numBits = 64`; scope, Gregor informed); `sizeOfTotal` and `sizeOfUsize` (Gregor approved).
-- Standard-library models: `Arc.get_mut`; generic `OnceLock`/`Mutex`/`MutexGuard` rows (Gregor's condition: minimal and generic to the method, nothing about leap's use); the existing backward `Chars::next_back` model.
+- Standard-library models: `Arc.get_mut`; generic `OnceLock`/`Mutex`/`MutexGuard` rows (Gregor's condition: minimal and generic to the method, nothing about leap's use); the backward `Chars::next_back` and forward `Chars::next` models.
 - Extraction externals are uninterpreted non-`Prop` symbols; proof devices are refused in generated cores.
 
 ## Open items
 
-- **For Gregor:** the forward `Chars::next` model (flag 2a-11). The reviewers approve it as generic std trust mirroring `next_back`. 2a and W3 hold the patch until he answers.
 - **`refuse_in_cores` gate:** signed by both at `328e59205e` (zero exemptions). Conditions for the generator and audit: the command is last in every checked module; the end statement takes cores only from checked modules; cores never use lemmas stated about source functions.
 - **Stateful statements (wave 1):** Inductive, Declare and Flush are design-signed by both. In StepSim, S1, S2 and S5 are signed; S3 is a typo-level fix; S4 (host replay) is 2a's, below. DagSim/Module (`9e97874a21`) are blocked by Astra's D1–D5. D1 is critical: `StepGraphM6`'s begin-module step is unsatisfiable, which would make the module-DAG theorem vacuous. Fable's half of the audit is pending.
 - **Writer chain row 16:** `WriterDecodes` covers only the empty registry, while `write_bootstrap` always passes a non-empty one. Owner: 2a states the non-empty registry encoder and the extending branch; the 1c prover proves them.
