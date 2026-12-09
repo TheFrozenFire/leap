@@ -111,7 +111,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
@@ -228,7 +228,7 @@ theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b
 rule right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
 theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
-      inductive.validate_all_loop0 it inp = ok res → res.1 = .Ok () →
+      inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       DepClosed inp →
       (res.2.recording_deps = inp.recording_deps ∧ (inp.recording_deps = false → res.2.dep_graph = inp.dep_graph)) ∧
@@ -368,7 +368,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
 right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
 theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
+    (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
     ∀ n, SetMem used n → ∀ d, rows n = some d →
@@ -387,7 +387,7 @@ only nodes below the length of an arena in which the types and rule right-hand s
 `used` decode. -/
 theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
+    (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
     DepClosed inp' ∧ ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → TermArenasExtend a inp.t.scope →
@@ -409,7 +409,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
 and outside it the dependency graph. -/
 theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
+    (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hdc : DepClosed inp) :
     DepClosed inp' ∧ inp'.recording_deps = inp.recording_deps ∧
@@ -454,7 +454,7 @@ theorem declared_of_rows {a b : parse.Input} {rows : U32 → Option env.Decl} (h
   refine ⟨d', ?_⟩
   unfold parse.views.Input.get_dependency at h ⊢
   obtain ⟨r, hvis, h⟩ := bind_eq_ok h
-  have hvis' : parse.views.Input.check_dependency_visibility b n = ok r := by
+  have hvis' : parse.views.Input.check_dependency_visibility b n = Result.ok r := by
     cases r with
     | Ok u =>
       unfold parse.views.Input.check_dependency_visibility at hvis ⊢

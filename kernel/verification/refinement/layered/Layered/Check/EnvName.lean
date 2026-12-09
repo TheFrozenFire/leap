@@ -53,7 +53,7 @@ theorem EnvRows.kept {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
 
 private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
     {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
-    (h : env.Environment.name_map_mut ev = ok (m, back)) (m' : storage.Map (alloc.sync.Arc Str) U32) :
+    (h : env.Environment.name_map_mut ev = Result.ok (m, back)) (m' : storage.Map (alloc.sync.Arc Str) U32) :
     (back m').decls = ev.decls ∧ (back m').checking_cache = none := by
   unfold env.Environment.name_map_mut at h
   obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
@@ -62,17 +62,17 @@ private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc
   exact ⟨rfl, rfl⟩
 
 theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String}
-    {track : Bool} (h : env.Environment.intern_name_in ev key buf track = ok (n, ev', buf')) :
+    {track : Bool} (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     DeclsKept ev ev' := by
   sorry
 
 theorem name_loop_kept (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s ev bytes n start i = ok res → DeclsKept ev res.2 := by
+      env.Environment.name_loop s ev bytes n start i = Result.ok res → DeclsKept ev res.2 := by
   sorry
 
 theorem name_kept {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = ok (n, ev')) : DeclsKept ev ev' := by
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : DeclsKept ev ev' := by
   unfold env.Environment.name at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨o, _, h⟩ := bind_eq_ok h

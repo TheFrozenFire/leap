@@ -17,7 +17,7 @@ namespace Layered.Check
 
 /-- `inductive::replace` writes the row of `d.name` and keeps the name tables and the terms. -/
 theorem replace_rows {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (h : EnvRows inp.env rows) (hr : inductive.replace inp d = ok inp') :
+    (h : EnvRows inp.env rows) (hr : inductive.replace inp d = Result.ok inp') :
     EnvRows inp'.env (Function.update rows d.name (some d)) ∧ inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧ inp'.t = inp.t := by
@@ -45,11 +45,11 @@ theorem with_saved_decls_ok {T T1 : Type}
     {inst : core.ops.function.FnOnce T1 parse.Input
       (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
     {inp inp' : parse.Input} {f : T1} {x : T}
-    (h : parse.Input.with_saved_decls inst inp f = ok (.Ok x, inp')) :
+    (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp')) :
     ∃ inp0 inp1, inp0.env.decls = inp.env.decls ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
       inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
       inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧ inp0.t = inp.t ∧
-      inp0.package_verdicts = inp.package_verdicts ∧ inst.call_once f inp0 = ok (.Ok x, inp1) ∧
+      inp0.package_verdicts = inp.package_verdicts ∧ inst.call_once f inp0 = Result.ok (.Ok x, inp1) ∧
       inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.package_verdicts = inp1.package_verdicts := by
@@ -57,13 +57,13 @@ theorem with_saved_decls_ok {T T1 : Type}
 
 /-- `Environment::str_name` interns a structural name. -/
 theorem str_name_interns {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (h : env.Environment.str_name ev pre part = ok (n, ev')) :
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     DeclsKept ev ev' ∧ NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' := by
   sorry
 
 /-- `inductive::fresh_universe` interns a fresh universe name. -/
 theorem fresh_universe_interns {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
-    (h : inductive.fresh_universe ev ps = ok (n, ev')) :
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
     DeclsKept ev ev' ∧ NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' := by
   unfold inductive.fresh_universe at h
   iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h

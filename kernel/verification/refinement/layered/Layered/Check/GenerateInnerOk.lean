@@ -26,7 +26,7 @@ variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
 theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {locals : alloc.vec.Vec (U32 × Option U32)}
     {lb : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
-    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lb = ok ck) : ck.gadgets = none := by
+    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lb = Result.ok ck) : ck.gadgets = none := by
   unfold check.Checker.continuing at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -46,15 +46,15 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     (hEL : EnvOK ck1.en.t taken.env synthetic.Context.LIVE rows1) (hE1 : EnvOK ck1.en.t taken.env ctx rows1)
     (hsub1 : ∀ n d, rows n = some d → rows1 n = some d)
     (hnames : ArenaExtends ck1.en.env.names taken.env.names)
-    {kn2 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = ok kn2) (hKO : KnownOK taken.env ctx kn2)
+    {kn2 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = Result.ok kn2) (hKO : KnownOK taken.env ctx kn2)
     (hreuse : (ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) → kn2 = ck1.en.known ∧
       ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t taken.env ctx n)
-    (hck : captured.checks = ck1.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
+    (hck : captured.checks = ck1.en.s) (hsel : parse.Input.package_store captured ctx = Result.ok (s, taken))
     {ck2 : check.Checker}
     (hc2 : check.Checker.continuing ck1.en.t taken.env ctx s v unsafe_ ck1.en.locals
-      ck1.en.local_binders = ok ck2)
+      ck1.en.local_binders = Result.ok ck2)
     (native : NativeOK (engineWorld ck2.en) ⟨s, taken.env⟩)
-    (nativeOld : synthetic.Context.impl.known ctx = ok ck1.en.s.verdict_known →
+    (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck1.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck1.en.s, taken.env⟩)
     (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
     (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = unsafe_)
@@ -62,9 +62,9 @@ theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     {res : U32} {ul : Lvl} (hrl : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
     {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck1.en.t.scope ck1.en.locals params.val pqs)
     (hvfp : ValueFree ck1.en.locals pqs) {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ck3 : check.Checker}
-    (hcc : inductive.check_ctors ck2 ctors inds params levels res names .Positive = ok (.Ok (refl, shapes), ck3))
+    (hcc : inductive.check_ctors ck2 ctors inds params levels res names .Positive = Result.ok (.Ok (refl, shapes), ck3))
     {inp2 : parse.Input}
-    (hdc : inductive.declare_constructors { taken with t := ck3.en.t, checks := ck3.en.s } ctors np = ok (.Ok (), inp2))
+    (hdc : inductive.declare_constructors { taken with t := ck3.en.t, checks := ck3.en.s } ctors np = Result.ok (.Ok (), inp2))
     (hfs : ∀ c ∈ ctors.val, DeclFacts ck1.en.t taken.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     ∃ (G3 : Ghost) (Δ2 : Ctx), Inv (engineWorld ck3.en) G3 Δ2 ck3.en ∧ OuterOK rows1 ck3.en ∧
       ((ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) →
@@ -146,19 +146,19 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     (hinv3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en) (ho3 : OuterOK rows1 ck3.en)
     (hE2 : EnvOK ck3.en.t taken.env ctx rows2) (hsub2 : ∀ n d, rows1 n = some d → rows2 n = some d)
     (hnames : ArenaExtends ck3.en.env.names taken.env.names)
-    {kn4 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = ok kn4) (hKO : KnownOK taken.env ctx kn4)
+    {kn4 : nbe.Known} (hkn : nbe.Known.new taken.env ctx = Result.ok kn4) (hKO : KnownOK taken.env ctx kn4)
     (hreuse : (ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) → kn4 = ck3.en.known ∧
       ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t taken.env ctx n)
-    (hck : captured.checks = ck3.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
+    (hck : captured.checks = ck3.en.s) (hsel : parse.Input.package_store captured ctx = Result.ok (s, taken))
     {ck4 : check.Checker}
     (hc4 : check.Checker.continuing ck3.en.t taken.env ctx s v unsafe_ ck3.en.locals
-      ck3.en.local_binders = ok ck4)
+      ck3.en.local_binders = Result.ok ck4)
     (native : NativeOK (engineWorld ck4.en) ⟨s, taken.env⟩)
-    (nativeOld : synthetic.Context.impl.known ctx = ok ck3.en.s.verdict_known →
+    (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck3.en.s.verdict_known →
       NativeOK (engineWorld ck4.en) ⟨ck3.en.s, taken.env⟩)
     (hNat : ∀ n, (engineWorld ck4.en).authorized n → NatReservedOK (engineWorld ck4.en))
     {res : U32} {b : Bool} {ck5 : check.Checker}
-    (heo : inductive.eliminates_only_into_prop ck4 inds ctors params res = ok (.Ok b, ck5))
+    (heo : inductive.eliminates_only_into_prop ck4 inds ctors params res = Result.ok (.Ok b, ck5))
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck3.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck3.en.t.scope ck3.en.locals) params.val pqs) :
     ∃ (G5 : Ghost) (Δ4 : Ctx), Inv (engineWorld ck5.en) G5 Δ4 ck5.en ∧ OuterOK rows2 ck5.en ∧
@@ -166,7 +166,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
         WorldExtends (engineWorld ck3.en) (engineWorld ck5.en)) ∧
       ck5.en.env = taken.env ∧ ck5.en.context = ctx ∧ ck5.en.known = kn4 ∧ Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false ∧
       TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
-      (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+      (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) ∧
@@ -345,8 +345,8 @@ a fresh universe name, interned into the environment, and its level, interned in
 theorem elim_universe_ok {rows' : U32 → Option env.Decl} {t t' : term.Terms} {ev ev' : env.Environment}
     {ps : Slice U32} {n elim : U32}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (hE : EnvOK t ev synthetic.Context.LIVE rows') (hfu : inductive.fresh_universe ev ps = ok (n, ev'))
-    (hl : term.Terms.level t (level_ast.Univ.Param n) = ok (elim, t')) :
+    (hE : EnvOK t ev synthetic.Context.LIVE rows') (hfu : inductive.fresh_universe ev ps = Result.ok (n, ev'))
+    (hl : term.Terms.level t (level_ast.Univ.Param n) = Result.ok (elim, t')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧ t'.scope = t.scope ∧
       ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels elim.val = some (level_ast.Univ.Param n) ∧
       EnvOK t' ev' synthetic.Context.LIVE rows' ∧ ArenaExtends ev.names ev'.names := by
@@ -368,13 +368,13 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     (hxN7 : TermArenasExtend ck5.en.t.scope taken.t.scope)
     (hxL7 : ArenaExtends ck5.en.t.u.levels taken.t.u.levels)
     (hnames7 : ArenaExtends ck5.en.env.names taken.env.names)
-    {kn7 : nbe.Known} (hkn7 : nbe.Known.new taken.env ctx = ok kn7) (hKO7 : KnownOK taken.env ctx kn7)
+    {kn7 : nbe.Known} (hkn7 : nbe.Known.new taken.env ctx = Result.ok kn7) (hKO7 : KnownOK taken.env ctx kn7)
     (hreuse : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation) → kn7 = ck5.en.known ∧
       ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch taken.t taken.env ctx n)
-    (hck : captured.checks = ck5.en.s) (hsel : parse.Input.package_store captured ctx = ok (s, taken))
-    (hws : check.Checker.with_safety taken.t taken.env ctx s v1 unsafe_ = ok ck7)
+    (hck : captured.checks = ck5.en.s) (hsel : parse.Input.package_store captured ctx = Result.ok (s, taken))
+    (hws : check.Checker.with_safety taken.t taken.env ctx s v1 unsafe_ = Result.ok ck7)
     (native : NativeOK (engineWorld ck7.en) ⟨s, taken.env⟩)
-    (nativeOld : synthetic.Context.impl.known ctx = ok ck5.en.s.verdict_known →
+    (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck5.en.s.verdict_known →
       NativeOK (engineWorld ck7.en) ⟨ck5.en.s, taken.env⟩)
     (hNat : ∀ n, (engineWorld ck7.en).authorized n → NatReservedOK (engineWorld ck7.en)) :
     ∃ (G7 : Ghost) (Δ7 : Ctx), Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ OuterOK rows2 ck7.en ∧
@@ -409,11 +409,11 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
     {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
     (hok9 : StoreOK t9.u.levels t9.scope) (hlw9 : LevelArenaWF t9.u.levels) (hinst9 : InstOK t9)
     (hE9 : EnvOK t9 e synthetic.Context.LIVE rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
-    (hwr : inductive.without_rules decls = ok v2)
+    (hwr : inductive.without_rules decls = Result.ok v2)
     (htD : inpD.t = t9) (heD : inpD.env = e)
-    (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = ok (.Ok (), inp3))
-    (hcr : inductive.check_computation_rules inp3 decls = ok (.Ok (), inp4))
-    (hir : inductive.install_rules inp4 decls = ok inp5) :
+    (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = Result.ok (.Ok (), inp3))
+    (hcr : inductive.check_computation_rules inp3 decls = Result.ok (.Ok (), inp4))
+    (hir : inductive.install_rules inp4 decls = Result.ok inp5) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
       TermArenasExtend t9.scope inp5.t.scope ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
       inp5.env.names = e.names ∧ inp5.env.name_map = e.name_map ∧ inp5.env.name_keys = e.name_keys ∧
@@ -555,44 +555,44 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     (p3 : PackageCapture before3) (p4 : PackageCapture { p3.taken with t := t7, env := e7, checks := ck5.en.s })
     {depCtx : synthetic.Context} {depInput declared checked out : parse.Input} {without : alloc.vec.Vec env.Decl}
     (hi0 : inds.val[0]? = some i0)
-    (hpl : term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = ok (levels, t))
-    (hws : check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = ok ck0)
+    (hpl : term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t))
+    (hws : check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
     (hfd : inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
-      ok (.Ok (res, ils), ck1, params))
-    (hrec : inductive.has_recursive_ctor ck1.en.t p1.taken.env ctors (alloc.vec.Vec.deref names) = ok recursive)
+      Result.ok (.Ok (res, ils), ck1, params))
+    (hrec : inductive.has_recursive_ctor ck1.en.t p1.taken.env ctors (alloc.vec.Vec.deref names) = Result.ok recursive)
     (hdci : inductive.declare_checked_inductives { p1.taken with t := ck1.en.t, checks := ck1.en.s } inds ctors
-      (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = ok (.Ok (), before2))
+      (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), before2))
     (hc2 : check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
-      ck1.en.locals ck1.en.local_binders = ok ck2)
+      ck1.en.locals ck1.en.local_binders = Result.ok ck2)
     (hcc : inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
-      (alloc.vec.Vec.deref names) .Positive = ok (.Ok (reflexive, shapes), ck3))
+      (alloc.vec.Vec.deref names) .Positive = Result.ok (.Ok (reflexive, shapes), ck3))
     (hdc : inductive.declare_constructors { p2.taken with t := ck3.en.t, checks := ck3.en.s } ctors i0.params =
-      ok (.Ok (), before3))
+      Result.ok (.Ok (), before3))
     (hc4 : check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
-      ck3.en.locals ck3.en.local_binders = ok ck4)
-    (heo : inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = ok (.Ok b, ck5))
+      ck3.en.locals ck3.en.local_binders = Result.ok ck4)
+    (heo : inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = Result.ok (.Ok b, ck5))
     (hk : (if Slice.len inds = 1#usize then do
           let isZero ← universe.Terms.level_eq ck5.en.t res 0#u32
           if isZero then
             if Slice.len ctors = 1#usize then do
               let ctor ← Slice.index_usize ctors 0#usize
-              ok (ck5, decide (ctor.fields = 0#usize))
-            else ok (ck5, false)
-          else ok (ck5, false)
-        else ok (ck5, false)) = ok (ck5, k))
-    (hbr : (if b then ok (ck5.en.t, p3.taken.env, i0.d.params, 0#u32) else do
+              Result.ok (ck5, decide (ctor.fields = 0#usize))
+            else Result.ok (ck5, false)
+          else Result.ok (ck5, false)
+        else Result.ok (ck5, false)) = Result.ok (ck5, k))
+    (hbr : (if b then Result.ok (ck5.en.t, p3.taken.env, i0.d.params, 0#u32) else do
           let (freshName, nextEnv) ← inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref i0.d.params)
           let recParams ← alloc.vec.Vec.insert i0.d.params 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level ck5.en.t (.Param freshName)
-          ok (nextTerms, nextEnv, recParams, elimLevel)) = ok (t7, e7, recps, elim))
-    (hws7 : check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recps i0.d.unsafe_ = ok ck7)
+          Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recps, elim))
+    (hws7 : check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
     (hrd : inductive.recursor_declarations ck7 inds ctors (alloc.vec.Vec.deref shapes) recnames
-      (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = ok (.Ok decls, ck8))
-    (hdep : parse.views.Input.context { p4.taken with t := ck8.en.t, checks := ck8.en.s } = ok (depCtx, depInput))
-    (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = ok without)
-    (hdcl : inductive.declare depInput (alloc.vec.Vec.deref without) = ok (.Ok (), declared))
-    (hcr : inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = ok (.Ok (), checked))
-    (hir : inductive.install_rules checked (alloc.vec.Vec.deref decls) = ok out)
+      (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8))
+    (hdep : parse.views.Input.context { p4.taken with t := ck8.en.t, checks := ck8.en.s } = Result.ok (depCtx, depInput))
+    (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without)
+    (hdcl : inductive.declare depInput (alloc.vec.Vec.deref without) = Result.ok (.Ok (), declared))
+    (hcr : inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), checked))
+    (hir : inductive.install_rules checked (alloc.vec.Vec.deref decls) = Result.ok out)
     -- the entry: a fresh capture, its verdict holders and its store at the captured context
     (T : CacheTrack inp inp)
     (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
@@ -625,22 +625,22 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
-            (alloc.vec.Vec.deref names) = ok true)
+            (alloc.vec.Vec.deref names) = Result.ok true)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            (alloc.vec.Vec.deref names) = ok true) a) ∧
+            (alloc.vec.Vec.deref names) = Result.ok true) a) ∧
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       ils.val.length = inds.val.length ∧
       (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = p2.ctx ∧ ck3.en.known = p2.ctx.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
       ((∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-          (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp text = ok o) ∧
+          (knownOptions ck1.en.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o) ∧
         (∀ (i : Nat) (text : Str) (o1 o3 : Option U32), (knownTexts.map toStr)[i]? = some text →
           (knownOptions ck1.en.known)[i]? = some o1 → (knownOptions ck3.en.known)[i]? = some o3 →
           o3 = o1 ∨ (o1 = none ∧ ∃ n ∈ ds.map (·.name), o3 = some n ∧ arenaCell inp.env.names n.val = some text)) ∧
         ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
           (knownOptions ck3.en.known)[i]? = some (some m) →
-          nameGet ck3.en.env text = ok (some m) ∧ ((ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) m).isSome) ∧
+          nameGet ck3.en.env text = Result.ok (some m) ∧ ((ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) m).isSome) ∧
       NameTablesOK ck3.en.env ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       (p2.ctx = p1.ctx → WorldExtends (engineWorld ck1.en) (engineWorld ck3.en)) ∧
@@ -660,7 +660,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       TermArenasExtend ck3.en.t.scope ck5.en.t.scope ∧
       ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
-      (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+      (b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (termCell ck3.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
@@ -674,13 +674,13 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       ck7.en.t = t7 ∧
       ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
-      (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
-        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = ok (elim, t7)) ∧
+      (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
+        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) ∧
       Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope) ∧
       (∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False)) ∧
       (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs) ∧
       ctors.val.length = shapes.val.length ∧
-      (k = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = ok true ∧
+      (k = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
         ∃ c, ctors.val = [c] ∧ c.fields = 0#usize) ∧
       (b = true → elim = 0#u32 ∧ recps = i0.d.params) ∧
       (b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
@@ -736,7 +736,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     have := PackageCapture.envCtx p1 cache T.unpacked T.route t' rows'
     rw [hpe1] at this
     exact this h
-  have hK1 : nbe.Known.new inp.env p1.ctx = ok inp.context.known := by
+  have hK1 : nbe.Known.new inp.env p1.ctx = Result.ok inp.context.known := by
     rw [hctx1e]; exact known_new_nonlive cache.2.1
   have hKO1 : KnownOK inp.env p1.ctx inp.context.known := by rw [hctx1e]; exact cache.1.knownOK
   have hW1 : WorldOf inp.t inp.env p1.ctx inp.context.known (staticWorld inp.t inp.env inp.context inp.context.known) := by
@@ -747,7 +747,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     HolderOK.grow checks hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
   have baseT : HolderOK t inp.env inp.base_verdicts.1 inp.base_verdicts.2 :=
     HolderOK.grow base hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
-  have hsel1 : parse.Input.package_store { inp with t } p1.ctx = ok (p1.selected, p1.taken) := by
+  have hsel1 : parse.Input.package_store { inp with t } p1.ctx = Result.ok (p1.selected, p1.taken) := by
     have h := p1.selectStore
     rw [hcapt1] at h
     exact h
@@ -758,7 +758,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have native1S : NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨p1.selected, inp.env⟩ := by
     have := VerdictsOK.nativeOK_static (kn := inp.context.known) (reader := inp.env) hval1i
     rw [hctx1e] at this; exact this
-  have nativeOld1S : synthetic.Context.impl.known p1.ctx = ok inp.package_verdicts.1 →
+  have nativeOld1S : synthetic.Context.impl.known p1.ctx = Result.ok inp.package_verdicts.1 →
       NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨inp.checks, inp.env⟩ := by
     intro hk
     unfold synthetic.Context.impl.known at hk
@@ -824,7 +824,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     exact HolderOK.grow base hxN1 hxL1 (by rw [hkeys1]; exact IndexExtends.refl _) (by rw [hn1]; exact IndexExtends.refl _)
       (rowsKept_of_rows hEI.table hE1.table hsub1)
   have native2 := (p2.checker_native (ck := ck2) cache2.1 hold2 base2 htc2 hevc2 hctxc2).2
-  have nativeOld2 : synthetic.Context.impl.known p2.ctx = ok ck1.en.s.verdict_known →
+  have nativeOld2 : synthetic.Context.impl.known p2.ctx = Result.ok ck1.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck1.en.s, p2.taken.env⟩ := by
     have := p2.nativeOld (ck := ck2) cache2.1 hold2 htc2 hevc2 hctxc2
     rw [hb2c] at this; exact this
@@ -907,7 +907,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     exact HolderOK.grow h hxN3 hxL3 (by rw [hkeys2, hpe2]; exact IndexExtends.refl _)
       (by rw [hn2, hpe2]; exact IndexExtends.refl _) (rowsKept_of_rows hE1.table hE2.table hsub2)
   have native3 := (p3.checker_native (ck := ck4) cache3.1 hold3 base3 htc4 hevc4 hctxc4).2
-  have nativeOld3 : synthetic.Context.impl.known p3.ctx = ok ck3.en.s.verdict_known →
+  have nativeOld3 : synthetic.Context.impl.known p3.ctx = Result.ok ck3.en.s.verdict_known →
       NativeOK (engineWorld ck4.en) ⟨ck3.en.s, p3.taken.env⟩ := by
     have := p3.nativeOld (ck := ck4) cache3.1 hold3 htc4 hevc4 hctxc4
     rw [hb3c] at this; exact this
@@ -962,7 +962,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     hE2L.grow hxN5 ho3.levels.mem ho5.levels.mem hxL5
   -- the K-like flag
   have hkeq : k = true ↔ inds.val.length = 1 ∧
-      universe.Terms.level_eq ck5.en.t res 0#u32 = ok true ∧ ∃ c, ctors.val = [c] ∧ c.fields = 0#usize := by
+      universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧ ∃ c, ctors.val = [c] ∧ c.fields = 0#usize := by
     split at hk
     · rename_i hl1
       have hl1' : inds.val.length = 1 := by
@@ -1024,8 +1024,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       (b = false → ∃ n, arenaCell t7.u.levels elim.val = some (level_ast.Univ.Param n) ∧
         recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
       (b = true → e7 = p3.taken.env ∧ t7 = ck5.en.t) ∧
-      (b = false → ∃ n, inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
-        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = ok (elim, t7)) := by
+      (b = false → ∃ n, inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
+        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) := by
     cases b with
     | true =>
       simp only [↓reduceIte] at hbr

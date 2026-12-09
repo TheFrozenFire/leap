@@ -28,7 +28,7 @@ stops the walk. -/
 theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : Slice U32} {c0 : inductive.Ctor}
     {ck ck' : check.Checker} {count : Usize} {a b : U32} {o : Option U32} {s' : inductive.check_ctor_param_domains.closure}
     (h : inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
-      (np, params, c0) (ck, count, a, b) = ok (.Ok o, ck', s'))
+      (np, params, c0) (ck, count, a, b) = Result.ok (.Ok o, ck', s'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) :
     s' = (np, params, c0) ∧ ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (count = np → o = none) ∧ (count ≠ np → ∃ p, params.val[count.val]? = some p ∧ o = some p) := by
@@ -96,7 +96,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
     ∀ (self : check.Checker) (next : inductive.check_ctor_param_domains.closure) (values : alloc.vec.Vec U32)
       (body : U32)
       (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      check.Checker.telescope_loop inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = (np, params, c0) →
+      check.Checker.telescope_loop inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = Result.ok out → next = (np, params, c0) →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
@@ -190,7 +190,7 @@ keeps the checker invariant. -/
 theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker)
       (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) × check.Checker),
-      inductive.check_ctor_param_domains_loop params iter ck np = ok out →
+      inductive.check_ctor_param_domains_loop params iter ck np = Result.ok out →
       ∀ ck', out = (.Ok (), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
@@ -233,7 +233,7 @@ include hF in
 /-- `inductive::check_ctor_param_domains` (`inductive.rs:1131-1150`) keeps the checker invariant. -/
 theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {params : Slice U32} {np : Usize}
-    (h : inductive.check_ctor_param_domains ck ctors params np = ok (.Ok (), ck'))
+    (h : inductive.check_ctor_param_domains ck ctors params np = Result.ok (.Ok (), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
@@ -260,7 +260,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
-    (h : inductive.check_formers_and_domains ck inds ctors np params = ok out) :
+    (h : inductive.check_formers_and_domains ck inds ctors np params = Result.ok out) :
     ∀ res ils, out.1 = .Ok (res, ils) →
       ∃ G' ul, QuotePost rows G Δ ck.en out.2.1.en G' ∧ LvlEval (arenaCell out.2.1.en.t.u.levels) res ul ∧
         (∀ ind ∈ inds.val,
@@ -326,10 +326,10 @@ def piDoms : RawTerm → List RawTerm
 /-- `inductive::has_recursive_binder` loop (`inductive.rs:1187-1195`): a walk that finds no
 occurrence of `names` certifies that no leading Π domain has one. -/
 theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
-    ∀ ty, inductive.has_recursive_binder_loop names t ev ty = ok false → TermStoreWF t.scope →
+    ∀ ty, inductive.has_recursive_binder_loop names t ev ty = Result.ok false → TermStoreWF t.scope →
       ∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
-        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) a := by
   partial_induct inductive.has_recursive_binder_loop
   intro loop ih ty h hw raw hr a ha
   obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
@@ -360,10 +360,10 @@ theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev
 
 /-- `inductive::has_recursive_ctor` loop (`inductive.rs:1179-1186`). -/
 theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
-    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = ok false → TermStoreWF t.scope →
+    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = Result.ok false → TermStoreWF t.scope →
       ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
-        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+        ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) a := by
   partial_induct inductive.has_recursive_ctor_loop
   intro loop ih iter h hw c hc raw hr a ha
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -395,10 +395,10 @@ theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev :
 constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
 theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : TermStoreWF t.scope)
-    (h : inductive.has_recursive_ctor t ev ctors names = ok false) :
+    (h : inductive.has_recursive_ctor t ev ctors names = Result.ok false) :
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
-      ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
-          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+      ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) a := by
   unfold inductive.has_recursive_ctor at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
@@ -437,7 +437,7 @@ installed in order and keep the environment invariant. -/
 theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthetic.Context} :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor) (inp : parse.Input)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
-      inductive.declare_constructors_loop iter inp np = ok res → res.1 = .Ok () →
+      inductive.declare_constructors_loop iter inp np = Result.ok res → res.1 = .Ok () →
       ∀ rows, EnvOK t inp.env ctx rows →
       (∀ c ∈ sliceRest iter, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
       res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
@@ -495,7 +495,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
 /-- `inductive::declare_constructors` (`inductive.rs:3002-3013`). -/
 theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input}
     {ctors : Slice inductive.Ctor} {np : Usize} {rows : U32 → Option env.Decl}
-    (h : inductive.declare_constructors inp ctors np = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
+    (h : inductive.declare_constructors inp ctors np = Result.ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hcs : ∀ c ∈ ctors.val, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
@@ -512,7 +512,7 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
 #print axioms declare_constructors_ok
 
 theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
-    (h : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = ok (some x)) : arenaCell a i.val = some x := by
+    (h : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x)) : arenaCell a i.val = some x := by
   unfold arenaCell
   split
   · dsimp only
@@ -528,7 +528,7 @@ theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} 
           simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
           have : 0 < 2 ^ System.Platform.numBits := by positivity
           omega
-        omega)) = ok (some x) := by rw [hEq]; exact h
+        omega)) = Result.ok (some x) := by rw [hEq]; exact h
     split
     · rename_i hex
       have hspec := h'.symm.trans (Classical.choose_spec hex)
@@ -540,7 +540,7 @@ theorem try_get_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} 
 
 theorem ctors_of_loop_val (induct : U32) :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor) (names : alloc.vec.Vec U32) (out : alloc.vec.Vec U32),
-      inductive.ctors_of_loop iter induct names = ok out →
+      inductive.ctors_of_loop iter induct names = Result.ok out →
       out.val = names.val ++ ((sliceRest iter).filter fun c => decide (c.induct = induct)).map (·.d.name) := by
   partial_induct inductive.ctors_of_loop
   intro loop ih iter names out h
@@ -573,13 +573,13 @@ theorem ctors_of_loop_val (induct : U32) :
       rw [ih iter1 names out h, List.filter_cons_of_neg (by simpa using hci)]
 
 theorem vec_u32_ne_false {v1 v2 : alloc.vec.Vec U32}
-    (h : alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 v1 v2 = ok false) : v1.val = v2.val := by
+    (h : alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 v1 v2 = Result.ok false) : v1.val = v2.val := by
   unfold alloc.vec.partial_eq.PartialEqVec.ne at h
   split at h
   · rename_i hlen
-    have hu : ∀ x y : U32, core.cmp.PartialEqU32.ne x y = ok (!decide (x = y)) := fun _ _ => rfl
+    have hu : ∀ x y : U32, core.cmp.PartialEqU32.ne x y = Result.ok (!decide (x = y)) := fun _ _ => rfl
     have key : ∀ (xs ys : List U32), xs.length = ys.length →
-        List.anyM (fun x => match x with | (x0, x1) => core.cmp.PartialEqU32.ne x0 x1) (xs.zip ys) = ok false →
+        List.anyM (fun x => match x with | (x0, x1) => core.cmp.PartialEqU32.ne x0 x1) (xs.zip ys) = Result.ok false →
         xs = ys := by
       intro xs
       induction xs with
@@ -592,14 +592,14 @@ theorem vec_u32_ne_false {v1 v2 : alloc.vec.Vec U32}
           rw [List.zip_cons_cons, List.anyM_cons] at hany
           change (core.cmp.PartialEqU32.ne x y >>= fun b => if b = true then pure true else
             List.anyM (fun x : U32 × U32 => match x with | (x0, x1) => core.cmp.PartialEqU32.ne x0 x1)
-              (xs.zip ys)) = ok false at hany
+              (xs.zip ys)) = Result.ok false at hany
           rw [hu x y, bind_tc_ok] at hany
           by_cases hxy : x = y
           · subst hxy
             simp only [decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hany
             rw [ih ys (by simpa using hl) hany]
           · simp only [hxy, decide_false, Bool.not_false, ↓reduceIte] at hany
-            have hp : (pure true : Result Bool) = ok true := rfl
+            have hp : (pure true : Result Bool) = Result.ok true := rfl
             rw [hp] at hany
             exact absurd (Result.ok_injective hany) (by decide)
     exact key _ _ (by simpa [alloc.vec.Vec.length] using hlen) h
@@ -634,7 +634,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp : parse.Input) (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error
         error.Diagnostic)) × parse.Input)),
-      inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = ok out →
+      inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok out →
       ∀ inp', out = .inl inp' →
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
@@ -746,7 +746,7 @@ theorem declare_checked_inductives_loop_err (inds : Slice inductive.Ind) (ctors 
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp : parse.Input) (recursive : Bool) (result : U32)
       (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)),
-      inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = ok out →
+      inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok out →
       ∀ r inp', out = .inr (r, inp') → ∃ e, r = .Err e := by
   partial_induct inductive.declare_checked_inductives_loop
   intro loop ih iter inp recursive result out h0 r inp' hout
@@ -781,7 +781,7 @@ are installed, keeping the environment invariant. -/
 theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool}
     {result : U32} {index_levels : Slice U32} {rows : U32 → Option env.Decl} {i0 : inductive.Ind}
-    (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = ok (.Ok (), inp'))
+    (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (.Ok (), inp'))
     (hE : EnvOK inp.t inp.env ctx rows) (hlw : InMemoryArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
@@ -851,7 +851,7 @@ theorem readsVal_sort_inv {R : Rd} {v : nbe.V} {l : U32} {b : CVal} (hs : R.slot
 `true` answer certifies that the term infers to a type whose weak head is `Prop`. -/
 theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : U32} {b : Bool}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.is_prop ck e = ok (.Ok b, ck')) :
+    (h : check.Checker.is_prop ck e = Result.ok (.Ok b, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       (b = true → ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .io CEnv.empty e τ) ∧
         Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort .zero))) := by
@@ -934,7 +934,7 @@ theorem PropField.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : n
   exact hl
 
 theorem intoIter_next_cases {α : Type} {it it' : alloc.vec.into_iter.IntoIter α} {o : Option α}
-    (h : alloc.vec.into_iter.IteratorIntoIter.next it = ok (o, it')) :
+    (h : alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (o, it')) :
     (o = none ∧ it.val = []) ∨ ∃ q, o = some q ∧ it.val = q :: it'.val := by
   unfold alloc.vec.into_iter.IteratorIntoIter.next at h
   split at h
@@ -951,7 +951,7 @@ theorem has_unfixed_data_field_loop_ok (ra : small_args.Arguments) (hra : ArgsOK
     ∀ (iter : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool)
       (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
         check.Checker)),
-      inductive.has_unfixed_data_field_loop iter ck ra found = ok out →
+      inductive.has_unfixed_data_field_loop iter ck ra found = Result.ok out →
       ∀ ck' found', out = .inl (ck', found') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
       ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
@@ -1029,7 +1029,7 @@ theorem has_unfixed_data_field_loop_err (ra : small_args.Arguments) :
     ∀ (iter : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool)
       (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
         check.Checker)),
-      inductive.has_unfixed_data_field_loop iter ck ra found = ok out →
+      inductive.has_unfixed_data_field_loop iter ck ra found = Result.ok out →
       ∀ r ck', out = .inr (r, ck') → ∃ e, r = .Err e := by
   partial_induct inductive.has_unfixed_data_field_loop
   intro loop ih iter ck found out h r ck' hout
@@ -1080,7 +1080,7 @@ include hF in
 data field, each of its fields is an argument of its return type or a proposition. -/
 theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
     {params : Slice U32} {b : Bool}
-    (h : inductive.has_unfixed_data_field ck c params = ok (.Ok b, ck'))
+    (h : inductive.has_unfixed_data_field ck c params = Result.ok (.Ok b, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
@@ -1129,12 +1129,12 @@ constructor, or with one constructor whose fields are each an argument of its re
 proposition. -/
 theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {params : Slice U32} {result : U32} {b : Bool}
-    (h : inductive.eliminates_only_into_prop ck inds ctors params result = ok (.Ok b, ck'))
+    (h : inductive.eliminates_only_into_prop ck inds ctors params result = Result.ok (.Ok b, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
-      (b = false → term.Terms.positive ck.en.t result = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+      (b = false → term.Terms.positive ck.en.t result = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
   unfold inductive.eliminates_only_into_prop at h
@@ -1194,7 +1194,7 @@ def clearRules (d : env.Decl) : env.Decl :=
   | _ => d
 
 theorem clone_decls_val : ∀ (l : List env.Decl) out,
-    List.clone env.Decl.Insts.CoreCloneClone.clone l = ok out → out.val = l := by
+    List.clone env.Decl.Insts.CoreCloneClone.clone l = Result.ok out → out.val = l := by
   intro l
   induction l with
   | nil => intro out h; cases Result.ok_injective h; rfl
@@ -1211,7 +1211,7 @@ theorem clone_decls_val : ∀ (l : List env.Decl) out,
 theorem without_rules_loop_val (orig : List env.Decl) :
     ∀ (iter : core.slice.iter.IterMut env.Decl) (back : core.slice.iter.IterMut env.Decl → core.slice.iter.IterMut env.Decl)
       (out : core.slice.iter.IterMut env.Decl),
-      inductive.without_rules_loop iter back = ok out → iter.slice.val = orig → ∀ expected,
+      inductive.without_rules_loop iter back = Result.ok out → iter.slice.val = orig → ∀ expected,
       (∀ final : core.slice.iter.IterMut env.Decl, final.slice.val.length = orig.length →
         (∀ j (hj : j < orig.length), iter.i ≤ j → final.slice.val[j]? = some (clearRules (orig[j]'hj))) →
         (back final).slice.val = expected) →
@@ -1262,7 +1262,7 @@ theorem without_rules_loop_val (orig : List env.Decl) :
 
 /-- `inductive::without_rules` (`inductive.rs:1723-1731`) drops every recursor's rules. -/
 theorem without_rules_val {recs : Slice env.Decl} {out : alloc.vec.Vec env.Decl}
-    (h : inductive.without_rules recs = ok out) : out.val = recs.val.map clearRules := by
+    (h : inductive.without_rules recs = Result.ok out) : out.val = recs.val.map clearRules := by
   unfold inductive.without_rules at h
   obtain ⟨copied, hcopy, h⟩ := bind_eq_ok h
   unfold alloc.slice.Slice.to_vec Slice.clone at hcopy
@@ -1304,7 +1304,7 @@ theorem RowOK.clear_rules {t : term.Terms} {ev : env.Environment} {d : env.Decl}
 /-- `inductive::replace` keeps the environment invariant when the new row is admissible. -/
 theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {d : env.Decl}
-    (hE : EnvOK t inp.env ctx rows) (h : inductive.replace inp d = ok inp') (hrow : RowOK t inp.env d) :
+    (hE : EnvOK t inp.env ctx rows) (h : inductive.replace inp d = Result.ok inp') (hrow : RowOK t inp.env d) :
     EnvOK t inp'.env ctx (Function.update rows d.name (some d)) ∧ inp' = { inp with env := inp'.env } := by
   obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
   obtain ⟨htab, hnames, hmap, -, -, -⟩ := replace_rows hE.table h
@@ -1363,7 +1363,7 @@ theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 →
 rule-free ones, keeping the environment invariant. -/
 theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp res : parse.Input),
-      inductive.install_rules_loop iter inp = ok res →
+      inductive.install_rules_loop iter inp = Result.ok res →
       ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ sliceRest iter, RowOK t inp.env d) →
       res = { inp with env := res.env } ∧ res.env.names = inp.env.names ∧ res.env.name_map = inp.env.name_map ∧
         res.env.name_keys = inp.env.name_keys ∧ res.env.name_intern = inp.env.name_intern ∧ EnvOK t res.env ctx ((sliceRest iter).foldl (fun r d => Function.update r d.name (some d)) rows) := by
@@ -1407,11 +1407,11 @@ theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
 ones and the checking store is reset. -/
 theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input}
     {recs : Slice env.Decl} {rows : U32 → Option env.Decl}
-    (h : inductive.install_rules inp recs = ok inp') (hE : EnvOK t inp.env ctx rows)
+    (h : inductive.install_rules inp recs = Result.ok inp') (hE : EnvOK t inp.env ctx rows)
     (hrows : ∀ d ∈ recs.val, RowOK t inp.env d) :
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
-      (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+      (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok fresh ∧
         inp'.checks = { fresh with native := inp.package_verdicts.2, verdict_known := inp.package_verdicts.1 }) ∧
       (∀ W ev, NativeOK W ⟨inp'.checks, ev⟩ → StoreInv W Ghost.init inp'.checks ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
@@ -1432,7 +1432,7 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
-      inductive.declare_loop iter inp = ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
+      inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
         res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
           res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
           res.2.env.name_intern = inp.env.name_intern ∧
@@ -1478,7 +1478,7 @@ theorem declare_loop_frame :
 the environment invariant, and only the environment changes. -/
 theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input} {decls : Slice env.Decl}
     {rows : U32 → Option env.Decl}
-    (h : inductive.declare inp decls = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
+    (h : inductive.declare inp decls = Result.ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hrows : ∀ d ∈ decls.val, RowOK t inp.env d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧

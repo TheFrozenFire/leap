@@ -16,7 +16,7 @@ namespace Layered.Check.ModuleCodec
 def TermRowOperand (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifact.InstalledRows)
     (table : parse.artifact.arena.Table) (ref : WireRow) (key : U32) : Prop :=
   ∃ physical : parse.artifact.wire.Row, wireRow physical = ref ∧
-    parse.artifact.arena.resolve physical rows imports table = ok (.Ok key)
+    parse.artifact.arena.resolve physical rows imports table = Result.ok (.Ok key)
 
 /-- The term node constructed from the independent wire reading's operands. -/
 def TermNodeAt (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifact.InstalledRows) :
@@ -28,7 +28,7 @@ def TermNodeAt (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifac
     ∃ (levels : alloc.vec.Vec U32) (ops : List LevelOperand),
       us = ops.map (wireRow ∘ Prod.fst) ∧ levels.val = ops.map (·.2.1) ∧
       (∀ op ∈ ops, LevelRowAt rows imports op.1 op.2.1 op.2.2) ∧
-      term.universe_args levels.deref = ok vs
+      term.universe_args levels.deref = Result.ok vs
   | .app a b, .App x y | .lam a b, .Lam x y | .pi a b, .Pi x y =>
     TermRowOperand rows imports .Terms a x ∧ TermRowOperand rows imports .Terms b y
   | .letE a b c, .Let x y z =>
@@ -39,11 +39,11 @@ def TermNodeAt (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifac
     TermRowOperand rows imports .Terms a x
   | .natLit words, .Nat val =>
     ∃ limbs : alloc.vec.Vec U32, words = limbs.val.map UScalar.val ∧
-      num_bigint.biguint.BigUint.new limbs = ok (alloc.sync.Arc.deref val)
+      num_bigint.biguint.BigUint.new limbs = Result.ok (alloc.sync.Arc.deref val)
   | .strLit text, .Str val =>
     ∃ field : Str, Leap.EndStatement.strToUTF8? field = some text ∧
       core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str field =
-        ok (alloc.sync.Arc.deref val)
+        Result.ok (alloc.sync.Arc.deref val)
   | _, _ => False
 
 /-- The parameter flag passed to the term interner comes from the same
@@ -54,7 +54,7 @@ def TermLeafOperands (rows : parse.artifact.arena.Rows) (imports : Slice parse.a
   | .Const _ args => ∃ (levels : alloc.vec.Vec U32) (operands : List LevelOperand),
       levels.val = operands.map (·.2.1) ∧
       (∀ op ∈ operands, LevelRowAt rows imports op.1 op.2.1 op.2.2) ∧
-      term.universe_args levels.deref = ok args ∧ poly = operands.any (·.2.2)
+      term.universe_args levels.deref = Result.ok args ∧ poly = operands.any (·.2.2)
   | _ => True
 
 private abbrev Reader := parse.artifact.wire.Reader
@@ -89,9 +89,9 @@ inductive TermRowsRead (imports : Imports) :
       (wire : reads readTerm (remainingBytes reader) record (remainingBytes after))
       (operands : TermNodeAt rows imports record node)
       (leaf : TermLeafOperands rows imports poly node)
-      (intern : scope_backend.Storage.construct_artifact input.t.scope node poly = ok (some key, scope))
-      (assign : rows.terms.push key = ok termRows)
-      (needAt : needs.push need = ok nextNeeds)
+      (intern : scope_backend.Storage.construct_artifact input.t.scope node poly = Result.ok (some key, scope))
+      (assign : rows.terms.push key = Result.ok termRows)
+      (needAt : needs.push need = Result.ok nextNeeds)
       (restRead : TermRowsRead imports
         {input with t := {input.t with scope}} after {rows with terms := termRows}
         nextNeeds literals' rest out endReader outRows outNeeds outLiterals) :
@@ -126,7 +126,7 @@ private theorem read_terms_loop_rows (imports : Imports)
     (blocks : Slice U32) (arities : Slice Usize) (count : Usize) :
     ∀ input reader rows needs literals i result,
       parse.artifact.arena.read_terms_loop imports blocks arities input reader rows
-        needs literals count i = ok result →
+        needs literals count i = Result.ok result →
       match result with
       | .inl (.Err _, _, _, _) => True
       | .inl (.Ok _, _, _, _) => False
@@ -443,7 +443,7 @@ theorem read_terms_decoded {imports : Imports} {blocks : Slice U32} {arities : S
     {input output : parse.Input} {reader tail : Reader} {rows outRows : Rows}
     {needs : alloc.vec.Vec Needs} {literals : Needs}
     (call : parse.artifact.arena.read_terms input reader imports rows blocks arities =
-      ok (.Ok (needs, literals), output, tail, outRows)) :
+      Result.ok (.Ok (needs, literals), output, tail, outRows)) :
     ∃ records base start,
       reads (readVec 1 readTerm) (remainingBytes reader) (records.map Prod.fst) (remainingBytes tail) ∧
       outRows.terms.val = rows.terms.val ++ records.map Prod.snd ∧

@@ -50,10 +50,10 @@ parameters `Δ1` extended by the motives `ΔM` as a type convertible to `B` weak
 theorem ctor_base_read {L : LogicalWorld} {np : Nat} {Pc : Metalean.Ctx L.ζ L.ps.length 0 np}
     {B : Expr L.ζ L.ps.length np} {pqs : List (U32 × RawTerm)}
     (hn : np = 0 + ((pqs.map (·.1)).reverse).length)
-    {Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)} (hok1 : L.E[Δ1] ⊢ ok)
+    {Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)} (hok1 : L.E[Δ1] ⊢ Result.ok)
     (hΓP : CtxEquiv L.E Δ1 (ctxRecast rfl hn Pc)) {S : List U32}
     {ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length)
-      (0 + (S ++ (pqs.map (·.1)).reverse).length)} (hok2 : L.E[Δ1 ++ ΔM] ⊢ ok)
+      (0 + (S ++ (pqs.map (·.1)).reverse).length)} (hok2 : L.E[Δ1 ++ ΔM] ⊢ Result.ok)
     (hndP : (pqs.map (·.1)).Nodup) (hdisj : ∀ x ∈ S, x ∉ (pqs.map (·.1)).reverse)
     {ty : U32} {R rbP : RawTerm} {ty' : Expr L.ζ L.ps.length 0} (hR : RawTermDenotes L.nodes ty R)
     (hmb : R.maxBound = 0)
@@ -128,7 +128,7 @@ parameter-instantiated tail read, over the parameters and motives `Γ2`, as a te
 public fields, ending at a type convertible to the public return type. -/
 theorem minor_fields_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
     (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
-    {c2 : List U32} {Γ2 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c2.length)} (hok2 : L.E[Γ2] ⊢ ok)
+    {c2 : List U32} {Γ2 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c2.length)} (hok2 : L.E[Γ2] ⊢ Result.ok)
     {np M a : Nat} (hle : np ≤ M) (hM : M = 0 + c2.length)
     {SF : Metalean.Ctx L.ζ L.ps.length np (np + a)} {Ret : Expr L.ζ L.ps.length (np + a)}
     {h : U32} {r rbF : RawTerm} {T : Expr L.ζ L.ps.length (0 + c2.length)}
@@ -149,7 +149,7 @@ theorem minor_fields_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       (hbF : M + a = 0 + c2.length + ((fqs.map (·.1)).reverse).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (extendFreeStack (k := 0) (fun _ => none) c2)
         List.nil (varTele Γ2) fqs ((fqs.map (·.1)).reverse) ΔF (varTele (Γ2 ++ ΔF)) ∧
-      L.E[Γ2 ++ ΔF] ⊢ ok ∧ (∀ q ∈ fqs, q.2.maxBound = 0) ∧
+      L.E[Γ2 ++ ΔF] ⊢ Result.ok ∧ (∀ q ∈ fqs, q.2.maxBound = 0) ∧
       CtxEquiv L.E (Γ2 ++ ΔF) (Γ2 ++ teleRecast hM hbF (Metalean.Ctx.substN
         (fun v : Var np => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length M)) a SF)) ∧
       L.E[Γ2 ++ ΔF] ⊢ t' ≡ exprRecast rfl hbF (Ret.subst (Subst.liftN
@@ -177,7 +177,7 @@ theorem minor_fields_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
 
 /-- Convertible family types of the same family have convertible indices. -/
 theorem typeEq_ind_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls ls' : Fin ι.nlevels → Level ℓ}
+    (hΓ : E[Γ] ⊢ Result.ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls ls' : Fin ι.nlevels → Level ℓ}
     {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ n} {is₁ is₂ : Fin (ι.nindices s) → Expr ζ ℓ n}
     (h : E[Γ] ⊢ .ind η s ls ps₁ is₁ ≡ .ind η s ls' ps₂ is₂ typ) :
     ls = ls' ∧ ∀ i, ∃ t : Expr ζ ℓ n, E[Γ] ⊢ is₁ i ≡ is₂ i : t := by

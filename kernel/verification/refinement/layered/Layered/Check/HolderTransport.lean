@@ -46,7 +46,7 @@ theorem exists_headsAt (ev : env.Environment) (key : nbe.Known) :
 private noncomputable def positiveSlot (ev : env.Environment) (ctx : synthetic.Context) (text : Str) :
     Option U32 := by
   classical
-  exact if h : ∃ n, synthetic.resolve ev ctx text = ok (some n) then some h.choose else none
+  exact if h : ∃ n, synthetic.resolve ev ctx text = Result.ok (some n) then some h.choose else none
 
 /-- Freeze the positive resolutions of a context in a slot array. Only positive
 resolutions are observed by either `HeadsAt` or `HeadsKept`. -/
@@ -58,8 +58,8 @@ private noncomputable def positiveContext (ev : env.Environment) (ctx : syntheti
 
 private theorem positiveContext_resolves {ev ev' : env.Environment} {ctx : synthetic.Context}
     {text : Str} (member : text ∈ knownTexts.map toStr) {m : U32} :
-    synthetic.resolve ev (positiveContext ev' ctx) text = ok (some m) ↔
-      synthetic.resolve ev' ctx text = ok (some m) := by
+    synthetic.resolve ev (positiveContext ev' ctx) text = Result.ok (some m) ↔
+      synthetic.resolve ev' ctx text = Result.ok (some m) := by
   obtain ⟨i, pos, atText⟩ := spelling_position (known_spelling member)
   have read : (positiveContext ev' ctx).names.val[i.val]? = some (positiveSlot ev' ctx text) := by
     simp only [positiveContext, Array.make_val, List.getElem?_map, atText, Option.map_some]
@@ -72,7 +72,7 @@ private theorem positiveContext_resolves {ev ev' : env.Environment} {ctx : synth
   unfold positiveSlot
   split
   · rename_i h
-    exact ⟨fun eq => (h.choose_spec.trans (congrArg ok eq)), fun eq => Result.ok_injective (h.choose_spec.symm.trans eq)⟩
+    exact ⟨fun eq => (h.choose_spec.trans (congrArg Result.ok eq)), fun eq => Result.ok_injective (h.choose_spec.symm.trans eq)⟩
   · rename_i h
     exact ⟨(fun eq => nomatch eq), fun eq => (h ⟨m, eq⟩).elim⟩
 

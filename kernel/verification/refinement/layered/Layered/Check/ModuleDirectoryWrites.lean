@@ -28,8 +28,8 @@ def MemberParent (input : parse.Input) (earlier : EarlierMembers) (member : U32)
     (kind : env.Kind) (parent : Option Usize) : Prop :=
   match kind with
   | .Recursor .. =>
-    ∃ key suffix index, env.Environment.name_key input.env member = ok (.Str key suffix) ∧
-      lookupEarlier earlier key = ok (some index) ∧ parent = some index
+    ∃ key suffix index, env.Environment.name_key input.env member = Result.ok (.Str key suffix) ∧
+      lookupEarlier earlier key = Result.ok (some index) ∧ parent = some index
   | _ => parent = none
 
 private abbrev BlockResult :=
@@ -40,11 +40,11 @@ private abbrev BlockLoopResult := BlockResult ⊕
   (parse.artifact.arena.Encoder × parse.artifact.wire.Writer × parse.artifact.wire.Writer)
 
 inductive ParentWrite : Option Usize → parse.artifact.wire.Writer → parse.artifact.wire.Writer → Prop
-  | none {before after} (flag : before.flag false = ok after) : ParentWrite none before after
+  | none {before after} (flag : before.flag false = Result.ok after) : ParentWrite none before after
   | some {before flagEnd after index word}
-      (flag : before.flag true = ok flagEnd)
-      (narrowed : parse.artifact.wire.index32 index = ok (.Ok word))
-      (written : flagEnd.u32 word = ok after) : ParentWrite (some index) before after
+      (flag : before.flag true = Result.ok flagEnd)
+      (narrowed : parse.artifact.wire.index32 index = Result.ok (.Ok word))
+      (written : flagEnd.u32 word = Result.ok after) : ParentWrite (some index) before after
 
 /-- The directory and payload loops use the same fetched declaration for
 display, parameter count and serialized fields. -/
@@ -55,16 +55,16 @@ inductive MemberWrites (input : parse.Input) : EarlierMembers → Usize →
       MemberWrites input earlier index encoder directory payload [] encoder directory payload
   | cons {earlier index encoder directory payload nextEncoder nextDirectory nextPayload final outDir outPayload
       member members row display named reference displayEnd parent parentEnd prior nextEarlier}
-      (fetched : env.Environment.get input.env member = ok (.Ok row))
-      (spelling : parse.views.Input.committed_display_name input member = ok display)
-      (relocatable : parse.artifact.decls.check_relocation input display member = ok (.Ok ()))
-      (namedAt : encoder.name display = ok (.Ok reference, named))
-      (displayAt : directory.row reference = ok displayEnd)
+      (fetched : env.Environment.get input.env member = Result.ok (.Ok row))
+      (spelling : parse.views.Input.committed_display_name input member = Result.ok display)
+      (relocatable : parse.artifact.decls.check_relocation input display member = Result.ok (.Ok ()))
+      (namedAt : encoder.name display = Result.ok (.Ok reference, named))
+      (displayAt : directory.row reference = Result.ok displayEnd)
       (parentOf : MemberParent input earlier member row.kind parent)
       (parentAt : ParentWrite parent displayEnd parentEnd)
-      (arityAt : parentEnd.count (alloc.vec.Vec.len row.params) = ok (.Ok (), nextDirectory))
-      (payloadAt : parse.artifact.decls.write_decl named payload row = ok (.Ok (), nextEncoder, nextPayload))
-      (registered : rememberEarlier earlier member index = ok (prior, nextEarlier))
+      (arityAt : parentEnd.count (alloc.vec.Vec.len row.params) = Result.ok (.Ok (), nextDirectory))
+      (payloadAt : parse.artifact.decls.write_decl named payload row = Result.ok (.Ok (), nextEncoder, nextPayload))
+      (registered : rememberEarlier earlier member index = Result.ok (prior, nextEarlier))
       (rest : MemberWrites input nextEarlier (index.wrapping_add 1#usize) nextEncoder nextDirectory nextPayload
         members final outDir outPayload) :
       MemberWrites input earlier index encoder directory payload (member :: members) final outDir outPayload
@@ -88,7 +88,7 @@ set_option maxHeartbeats 600000 in
 private theorem write_block_loop_members (names : Slice U32) :
     ∀ input encoder directory payload row group earlier index first saved result,
       parse.artifact.decls.write_block_loop names input encoder directory payload row group
-        earlier index first saved = ok result →
+        earlier index first saved = Result.ok result →
       memberWritesResult input earlier index encoder directory payload (names.val.drop index.val) result := by
   partial_induct parse.artifact.decls.write_block_loop
   intro rec ih input encoder directory payload row group earlier index first saved result call
@@ -267,10 +267,10 @@ theorem write_block_members {input : parse.Input} {names : Slice U32}
     {address : Array U8 32#usize} {encoder final : parse.artifact.arena.Encoder}
     {directory payload outputDirectory outputPayload : parse.artifact.wire.Writer}
     (call : parse.artifact.decls.write_block input names address encoder directory payload =
-      ok (.Ok (), final, outputDirectory, outputPayload)) :
+      Result.ok (.Ok (), final, outputDirectory, outputPayload)) :
     ∃ header earlier,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-        U32 Usize rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = ok earlier ∧
+        U32 Usize rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok earlier ∧
       MemberWrites input earlier 0#usize encoder { bytes := header } payload names.val final outputDirectory
         outputPayload := by
   obtain ⟨first, row, kind, group, _, _, _, header, earlier, _, _, _, _, _, _, _, empty, result, loop, returned⟩ :=
@@ -329,13 +329,13 @@ theorem WriterBinds.member_live {H : Type} {inst : parse.artifact.SectionHasher 
   exact writes.declaration_live (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using member)
 
 theorem writer_flag_bytes {before after : parse.artifact.wire.Writer} {flag : Bool}
-    (written : before.flag flag = ok after) :
+    (written : before.flag flag = Result.ok after) :
     writerBytes after = writerBytes before ++ [if flag then 1 else 0] := by
   cases flag
-  · have write : before.byte 0#u8 = ok after := by
+  · have write : before.byte 0#u8 = Result.ok after := by
       simpa [parse.artifact.wire.Writer.flag, core.convert.num.FromU8Bool.from, lift, bind_ok] using written
     simp [writerBytes, write_byte_bytes write]
-  · have write : before.byte 1#u8 = ok after := by
+  · have write : before.byte 1#u8 = Result.ok after := by
       simpa [parse.artifact.wire.Writer.flag, core.convert.num.FromU8Bool.from, lift, bind_ok] using written
     simp [writerBytes, write_byte_bytes write]
 
@@ -370,9 +370,9 @@ as its payload and parameter count. -/
 def DirectoryMemberWritten (input : parse.Input) (key : U32) (field : DirMember) : Prop :=
   ∃ (row : env.Decl) (display : U32) (e e' : parse.artifact.arena.Encoder) (ref : parse.artifact.wire.Row)
     (earlier : EarlierMembers) (parent : Option Usize),
-    env.Environment.get input.env key = ok (.Ok row) ∧
-    parse.views.Input.committed_display_name input key = ok display ∧
-    e.name display = ok (.Ok ref, e') ∧
+    env.Environment.get input.env key = Result.ok (.Ok row) ∧
+    parse.views.Input.committed_display_name input key = Result.ok display ∧
+    e.name display = Result.ok (.Ok ref, e') ∧
     MemberParent input earlier key row.kind parent ∧
     field.display = wireRow ref ∧ field.parent = parent.map UScalar.val ∧
     field.arity = row.params.val.length
@@ -381,8 +381,8 @@ def DirectoryMemberWritten (input : parse.Input) (key : U32) (field : DirMember)
 vector at the writer's closed input. -/
 def DirectoryBlockWritten (input : parse.Input) (members : List U32) (block : DirBlock) : Prop :=
   (∃ (key : U32) (row : env.Decl) (group : parse.artifact.decls.Group),
-    members[0]? = some key ∧ env.Environment.get input.env key = ok (.Ok row) ∧
-    pendingGroup row = ok group ∧ block.group = groupView group) ∧
+    members[0]? = some key ∧ env.Environment.get input.env key = Result.ok (.Ok row) ∧
+    pendingGroup row = Result.ok group ∧ block.group = groupView group) ∧
   List.Forall₂ (DirectoryMemberWritten input) members block.members
 
 /-- Every emitted member is decoded by the independent parser, in the order
@@ -491,7 +491,7 @@ def DirectoryGuards (tag : Provenance) (members : Slice U32)
     (groupView group = .single → members.val.length = 1) ∧
     (groupView group = .bootstrapInductive → tag = .stockBootstrap)
 
-private theorem first_member_at {names : Slice U32} {key : U32} (selected : names.index_usize 0#usize = ok key) :
+private theorem first_member_at {names : Slice U32} {key : U32} (selected : names.index_usize 0#usize = Result.ok key) :
     names.val[0]? = some key := by
   obtain ⟨within, value⟩ := slice_index_val selected
   have inRange : 0 < names.val.length := by
@@ -505,9 +505,9 @@ theorem directoryGuards_of_pendingGroup {input : parse.Input} {names : Slice U32
     {address : Array U8 32#usize} {encoder final : parse.artifact.arena.Encoder}
     {directory payload outDir outPayload : parse.artifact.wire.Writer} {tag : Provenance}
     (written : parse.artifact.decls.write_block input names address encoder directory payload =
-      ok (.Ok (), final, outDir, outPayload))
+      Result.ok (.Ok (), final, outDir, outPayload))
     (shape : ∀ key row group, names.val[0]? = some key →
-      env.Environment.get input.env key = ok (.Ok row) → pendingGroup row = ok group →
+      env.Environment.get input.env key = Result.ok (.Ok row) → pendingGroup row = Result.ok group →
       (group = .Single → names.val.length = 1) ∧ group ≠ .BootstrapInductive) :
     DirectoryGuards tag names directory outDir := by
   obtain ⟨first, row, kind, group, byte, tagEnd, countEnd, header, earlier,
@@ -553,7 +553,7 @@ theorem write_block_directory_decoded {input : parse.Input} {names : Slice U32} 
     {encoder final : parse.artifact.arena.Encoder} {directory payload outDir outPayload : parse.artifact.wire.Writer}
     {tag : Provenance}
     (written : parse.artifact.decls.write_block input names address encoder directory payload =
-      ok (.Ok (), final, outDir, outPayload))
+      Result.ok (.Ok (), final, outDir, outPayload))
     (allowed : DirectoryGuards tag names directory outDir) :
     ∃ bytes block, writerBytes outDir = writerBytes directory ++ bytes ∧
       names.val.length = block.members.length ∧ 37 ≤ bytes.length ∧
@@ -665,7 +665,7 @@ theorem BlockWrites.directory_decoded {H : Type} {inst : parse.artifact.SectionH
       blocks final outDir outPayload outputAddresses)
     (guards : ∀ members ∈ blocks, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
-        ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
+        Result.ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
     ∃ (bytes : WireBytes) (fields : List DirBlock),
       writerBytes outDir = writerBytes directory ++ bytes ∧
       fields.map (fun b => b.members.length) = blocks.map (fun b => b.val.length) ∧
@@ -710,7 +710,7 @@ theorem WriterBinds.directory_decoded {H : Type} {inst : parse.artifact.SectionH
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (guards : ∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block call.closed (alloc.vec.Vec.deref members) digest e d p =
-        ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
+        Result.ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
     ∃ (pre directory post : WireBytes) (fields : List DirBlock),
       product.bytes.val.map (fun b => UInt8.ofNat b.val) = pre ++ directory ++ post ∧
       fields.map (fun b => b.members.length) = call.blocks.val.map (fun b => b.val.length) ∧

@@ -48,7 +48,7 @@ theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
       exact ⟨a, List.mem_cons_of_mem _ ha, hab⟩
 
 theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.insert v 0#usize x = ok v') : v'.val = x :: v.val := by
+    (h : alloc.vec.Vec.insert v 0#usize x = Result.ok v') : v'.val = x :: v.val := by
   unfold alloc.vec.Vec.insert at h
   split at h
   · split at h
@@ -60,7 +60,7 @@ theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 /-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
 theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t e ctx st ps unsafe_ = ok ck) : ck.gadgets = none := by
+    (h : check.Checker.with_safety t e ctx st ps unsafe_ = Result.ok ck) : ck.gadgets = none := by
   unfold check.Checker.with_safety at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -99,7 +99,7 @@ Negative entries are unconstrained: receipts are owed only for positive entries 
 Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
   ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
-    inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
+    inductive.check_computation_rules inp recs = Result.ok (.Ok (), inp') →
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧

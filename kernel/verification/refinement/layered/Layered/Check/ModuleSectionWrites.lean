@@ -37,7 +37,7 @@ theorem BlockWrites.table_growth {H : Type} {inst : parse.artifact.SectionHasher
     exact (members.table_growth canonical).trans ih
 
 private theorem writer_empty {writer : Writer}
-    (call : parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default = ok writer) :
+    (call : parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default = Result.ok writer) :
     writerBytes writer = [] := by
   unfold parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default at call
   simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at call
@@ -46,7 +46,7 @@ private theorem writer_empty {writer : Writer}
 
 private theorem encoder_initial_tables {input : parse.Input} {refs : ReferenceMap}
     {module : U32} {encoder : Encoder}
-    (call : parse.artifact.arena.Encoder.new input refs module = ok encoder) :
+    (call : parse.artifact.arena.Encoder.new input refs module = Result.ok encoder) :
     encoder.input = input ∧ encoder.module = module ∧ encoder.addresses = none ∧
       encoder.rows.names.val = [] ∧ writerBytes encoder.names = [] ∧
       encoder.rows.levels.val = [] ∧ encoder.rows.level_parameters.val = [] ∧
@@ -137,10 +137,10 @@ private theorem BlockWrites.counted_directory {H : Type} {inst : parse.artifact.
     {blocks : Slice (alloc.vec.Vec U32)} {tag : Provenance}
     (writes : BlockWrites inst input arg hasher before start payload known (alloc.vec.Vec.new BlockAddress)
       blocks.val after outDir outPayload outputAddresses)
-    (count : header.count (Slice.len blocks) = ok (.Ok (), start))
+    (count : header.count (Slice.len blocks) = Result.ok (.Ok (), start))
     (guards : ∀ members ∈ blocks.val, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
-        ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
+        Result.ok (.Ok (), e', d', p') → DirectoryGuards tag members.deref d d') :
     ∃ fields : List DirBlock,
       (fields.map (fun b => b.members.length)).sum = (blocks.val.flatMap (fun b => b.val)).length ∧
       DirectoryAddresses fields outputAddresses.val ∧
@@ -171,10 +171,10 @@ def ManifestDependenciesWritten (input : parse.Input) (module : parse.artifact.M
   List.Forall₂ DirectRefAt imports.modules.deref.val manifest.direct ∧
   ∃ (start finish : Writer) (sparse : Slice (alloc.sync.Arc parse.artifact.Installed)),
     parse.artifact.manifest.write start module.name toolchain tag imports.modules.deref sparse =
-      ok (.Ok (), finish) ∧ List.Forall₂ DirectRefAt sparse.val manifest.sparse ∧
+      Result.ok (.Ok (), finish) ∧ List.Forall₂ DirectRefAt sparse.val manifest.sparse ∧
     ∀ entry ∈ sparse.val, ∃ dep,
-      parse.views.Input.artifact_imports input module.index dep = ok true ∧
-      moduleMapGet input.views.artifacts dep = ok (some entry)
+      parse.views.Input.artifact_imports input module.index dep = Result.ok true ∧
+      moduleMapGet input.views.artifacts dep = Result.ok (some entry)
 
 /-- Read the complete byte product from the actual writer assembly. The text
 and group premises describe the source input and members at the observed writes. -/
@@ -192,7 +192,7 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
     (canonical : CanonicalQuotPayloads input)
     (guards : ∀ members ∈ blocks.val, ∀ digest e e' d p d' p',
       parse.artifact.decls.write_block input (alloc.vec.Vec.deref members) digest e d p =
-        ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
+        Result.ok (.Ok (), e', d', p') → DirectoryGuards (provenanceView tag) members.deref d d') :
     ∃ records : SectionRecords, decodeSection (built.bytes.val.map (fun b => UInt8.ofNat b.val)) = some records ∧
       records.manifest.name = moduleText ∧ records.manifest.tag = provenanceView tag ∧
       SyntaxSourcesAt input rows records ∧
@@ -233,8 +233,8 @@ theorem SectionAssembly.decoded {H : Type} {inst : parse.artifact.SectionHasher 
   have termsMatch : List.Forall₂ (TermSourceAt input) rows.terms.val terms := by
     simpa only [inputAt, termRows, termOrder, emptyTerms, List.nil_append] using termSources
   have sparseInClosure : ∀ entry ∈ encoder.imported.deref.val, ∃ dep,
-      parse.views.Input.artifact_imports input module.index dep = ok true ∧
-      moduleMapGet input.views.artifacts dep = ok (some entry) := by
+      parse.views.Input.artifact_imports input module.index dep = Result.ok true ∧
+      moduleMapGet input.views.artifacts dep = Result.ok (some entry) := by
     intro entry sparse
     obtain initialEntry | ⟨index, hImp, fromRegistry⟩ := sparseEntries.2 entry
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using sparse)

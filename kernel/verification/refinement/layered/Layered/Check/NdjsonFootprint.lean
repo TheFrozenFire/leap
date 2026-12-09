@@ -42,14 +42,14 @@ theorem DepClosed.tables {a b : parse.Input} (hab : DepTablesEq a b) (h : DepClo
 
 theorem params_within_fast_tables {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
-    (h : parse.Input.params_within_fast self root params = ok (b, self')) : DepTablesEq self' self := by
+    (h : parse.Input.params_within_fast self root params = Result.ok (b, self')) : DepTablesEq self' self := by
   change DepTablesEq (restoreUniverseScopeCaches self self') self
   rw [params_within_fast_frame h]
   exact DepTablesEq.refl self
 
 /-- `check_universe_scope` (`parse.rs:1525-1548`) succeeds without touching the dependency tables. -/
 theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : Slice U32} {nm : U32}
-    (h : parse.Input.check_universe_scope self root params nm = ok (.Ok (), self')) :
+    (h : parse.Input.check_universe_scope self root params nm = Result.ok (.Ok (), self')) :
     DepTablesEq self' self := by
   unfold parse.Input.check_universe_scope at h
   unwind h using [params_within_fast_tables]
@@ -60,7 +60,7 @@ theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : 
 
 /-- `check_dependencies_for` with a job owner keeps the dependency table in use closed. -/
 theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
-    (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self'))
+    (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self'))
     (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self)
     (hrec : self.recording_deps = true) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
@@ -79,7 +79,7 @@ and at or below its value, is declared in the input it started from. -/
 theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (hsafe : d.unsafe_ = false) (hpart : d.«partial» = false)
     (hwf : TermStoreWF inp.t.scope) (hdc : DepClosed inp)
-    (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     (∀ n, ConstReach (termCell inp.t.scope) d.ty n → Declared inp n) ∧
       ∀ v, value = some v → ∀ n, ConstReach (termCell inp.t.scope) v n → Declared inp n := by
   unfold parse.Input.install at h

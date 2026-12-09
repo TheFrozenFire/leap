@@ -3804,7 +3804,7 @@ theorem m1_chain_declare_quot_type
           | letTy h _ | letVal h _ | letBody h _ => rw [h6] at h; cases h
           | piDom h hct4 => rw [h6] at h; cases h; exact hNoLeaf (.inr (.inr (.inr h7))) hct4
           | piBody h hct4 => rw [h6] at h; cases h; exact hNoLeaf (.inr (.inl h8)) hct4
-  -- Helper: `nbe.Known.new inp.env LIVE = ok kn` with `hNoKnown` forces all 14 fields of `kn` to `none`!
+  -- Helper: `nbe.Known.new inp.env LIVE = Result.ok kn` with `hNoKnown` forces all 14 fields of `kn` to `none`!
   have hKnownNoneOfEnv : ∀ (kn : nbe.Known),
       nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn →
       kn.nat = none ∧ kn.nat_zero = none ∧ kn.nat_succ = none ∧ kn.string = none ∧
@@ -3973,8 +3973,8 @@ theorem m1_chain_declare_quot_type
                 ret := .sort l }) =
                 .forallE (.sort l) (.forallE (Quot.relType (.var ⟨0, by omega⟩)) (.sort l)) := by
               simp [HeadSpec.type, Ctx.pi]
-            have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ ok :=
-              (Tele.Forall.nil : E₁[.nil] ⊢ ok).snoc ⟨_, .sortDF⟩
+            have h0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ Result.ok :=
+              (Tele.Forall.nil : E₁[.nil] ⊢ Result.ok).snoc ⟨_, .sortDF⟩
             have hvar0 : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢ .var ⟨0, by omega⟩ : .sort l := by
               simpa [Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h0.var ⟨0, by omega⟩
             have hrel : E₁[(#t[.sort l] : Metalean.Ctx _ ℓ 0 1)] ⊢

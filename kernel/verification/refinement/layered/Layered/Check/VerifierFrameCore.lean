@@ -99,7 +99,7 @@ def HoldsRefusalFrame (rows : U32 → Option env.Decl) : Prop :=
     VerifierState rows G Δ v.en →
     ty.val < termLen v.en.t.scope → lhs.val < termLen v.en.t.scope →
     rhs.val < termLen v.en.t.scope → (∀ p ∈ ctx.val, p.2.val < termLen v.en.t.scope) →
-    native.Verifier.holds v ctx ty lhs rhs = ok (none, w) →
+    native.Verifier.holds v ctx ty lhs rhs = Result.ok (none, w) →
     TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)
 
 end Layered.Check

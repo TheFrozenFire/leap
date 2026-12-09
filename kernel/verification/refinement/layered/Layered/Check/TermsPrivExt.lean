@@ -64,7 +64,7 @@ theorem ArenaGrowth.trans {α : Type} {a b c : verified_arena.Arena α}
   ⟨k.base.trans h.base, k.privacy.trans h.privacy, h.tail.trans k.tail⟩
 
 private theorem arena_push_growth {α : Type} {a b : verified_arena.Arena α} {x : α}
-    (h : verified_arena.Arena.push a x = ok b) : ArenaGrowth a b := by
+    (h : verified_arena.Arena.push a x = Result.ok b) : ArenaGrowth a b := by
   unfold verified_arena.Arena.push at h
   obtain ⟨_, pushed, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -147,7 +147,7 @@ theorem TermArenaGrowth.trans {a b c : term.Terms} (h : TermArenaGrowth a b) (k 
   sorry
 
 theorem term_level_arena_growth {a b : term.Terms} {node i}
-    (call : term.Terms.level a node = ok (i, b)) : TermArenaGrowth a b := by
+    (call : term.Terms.level a node = Result.ok (i, b)) : TermArenaGrowth a b := by
   sorry
 
 theorem terms_level_priv_ext {t₀ t₁ t₂ : term.Terms} {n : level_ast.Univ} {r : U32}
@@ -264,19 +264,19 @@ theorem terms_abstract_free_priv_ext {t₀ t₁ t₂ : term.Terms} {e var depth 
   sorry
 
 theorem term_node_arena_growth {a b : term.Terms} {node i}
-    (call : term.Terms.node a node = ok (i, b)) : TermArenaGrowth a b := by
+    (call : term.Terms.node a node = Result.ok (i, b)) : TermArenaGrowth a b := by
   sorry
 
 theorem LevelSteps.arena_growth {a b : term.Terms} (steps : LevelSteps a b) : TermArenaGrowth a b := by
   sorry
 
-private theorem max_level_growth {a h x y o b k} (call : verified_level_store.make_max a h x y = ok (o, b, k)) :
+private theorem max_level_growth {a h x y o b k} (call : verified_level_store.make_max a h x y = Result.ok (o, b, k)) :
     ArenaGrowth a b := by
   unfold verified_level_store.make_max at call
   repeat' split at call
   all_goals first | exact level_intern_growth call | cases Result.ok_injective call; exact .refl _
 
-private theorem imax_level_growth {a h x y o b k} (call : verified_level_store.make_imax a h x y = ok (o, b, k)) :
+private theorem imax_level_growth {a h x y o b k} (call : verified_level_store.make_imax a h x y = Result.ok (o, b, k)) :
     ArenaGrowth a b := by
   unfold verified_level_store.make_imax at call
   repeat' split at call
@@ -287,7 +287,7 @@ private theorem imax_level_growth {a h x y o b k} (call : verified_level_store.m
   · exact level_intern_growth call
 
 private theorem level_substitute_growth (ps us : Slice U32) : ∀ a h i out,
-    verified_level_subst.substitute a h i ps us = ok out → ArenaGrowth a out.2.1 := by
+    verified_level_subst.substitute a h i ps us = Result.ok out → ArenaGrowth a out.2.1 := by
   partial_induct verified_level_subst.substitute
   intro sub ih a h i out call
   rcases out with ⟨o, b, k⟩
@@ -321,24 +321,24 @@ private theorem level_substitute_growth (ps us : Slice U32) : ∀ a h i out,
       | none => cases Result.ok_injective call; exact both
       | some v => first | exact both.trans (max_level_growth call) | exact both.trans (imax_level_growth call)
 
-private theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = ok (i, b)) :
+private theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
     TermArenaGrowth t b := by
   sorry
 
 private theorem subst_levels_loop_growth (ps us : Slice U32) :
     ∀ iter t v (out : term.Terms × alloc.vec.Vec U32),
-      term.Terms.instantiate_levels.subst_levels_loop ps us iter t v = ok out →
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t v = Result.ok out →
       TermArenaGrowth t out.1 := by
   sorry
 
 private theorem instantiate_go_growth (ps us : Slice U32) :
     ∀ t e cache (out : U32 × term.Terms × InstMap),
-      term.Terms.instantiate_levels.go t e ps us cache = ok out →
+      term.Terms.instantiate_levels.go t e ps us cache = Result.ok out →
       TermArenaGrowth t out.2.1 := by
   sorry
 
 theorem terms_instantiate_levels_growth {a b : term.Terms} {e i : U32} {ps us : Slice U32}
-    (call : term.Terms.instantiate_levels a e ps us = ok (i, b)) :
+    (call : term.Terms.instantiate_levels a e ps us = Result.ok (i, b)) :
     TermArenaGrowth a b := by
   sorry
 

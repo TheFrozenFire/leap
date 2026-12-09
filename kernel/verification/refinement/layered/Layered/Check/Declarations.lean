@@ -64,11 +64,11 @@ theorem RuleOut.mono {us : List U32} {a b : scope_backend.Storage}
   exact ⟨h1, h2, m, hm, hr.mono hx⟩
 
 theorem checker_bind_scopeOnly {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
-    (h : check.Checker.bind ck vars body lambda = ok (r, ck')) : ScopeOnly ck.en.t ck'.en.t := by
+    (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) : ScopeOnly ck.en.t ck'.en.t := by
   obtain ⟨t', rfl, hs⟩ := checker_bind_scope h
   exact hs
 
-theorem app_scope {t t' : term.Terms} {f a i : U32} (h : term.Terms.app t f a = ok (i, t')) : ScopeOnly t t' := by
+theorem app_scope {t t' : term.Terms} {f a i : U32} (h : term.Terms.app t f a = Result.ok (i, t')) : ScopeOnly t t' := by
   unfold term.Terms.app at h
   exact terms_node_scopeOnly h
 
@@ -76,7 +76,7 @@ theorem app_scope {t t' : term.Terms} {f a i : U32} (h : term.Terms.app t f a = 
 theorem rule_loop_scope (self : inductive.Recursors) :
     ∀ (iter : core.slice.iter.Iter (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
       (ck : check.Checker) (ihs : alloc.vec.Vec U32) (res : check.Checker × alloc.vec.Vec U32),
-      inductive.Recursors.rule_loop self iter ck ihs = ok res → ScopeOnly ck.en.t res.1.en.t := by
+      inductive.Recursors.rule_loop self iter ck ihs = Result.ok res → ScopeOnly ck.en.t res.1.en.t := by
   partial_induct inductive.Recursors.rule_loop
   intro loop ih iter ck ihs res h
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
@@ -115,7 +115,7 @@ theorem rule_loop_scope (self : inductive.Recursors) :
 /-- `Recursors::rule` writes only the checker's term scope. -/
 theorem rule_scope {self : inductive.Recursors} {ck ck' : check.Checker} {ctor minor : U32} {fields : Slice U32}
     {recursive : Slice (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)} {row : env.Rule}
-    (h : inductive.Recursors.rule self ck ctor fields recursive minor = ok (row, ck')) : ScopeOnly ck.en.t ck'.en.t := by
+    (h : inductive.Recursors.rule self ck ctor fields recursive minor = Result.ok (row, ck')) : ScopeOnly ck.en.t ck'.en.t := by
   unfold inductive.Recursors.rule at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨c, ihs⟩, hl, h⟩ := bind_eq_ok h
@@ -150,7 +150,7 @@ theorem rules_loop_ok (self : inductive.Recursors) (b : Bool) (induct : U32) (fi
     (hMiv : List.Forall₂ (VarOK N0 locals) self.minors.val Miv)
     (hsmall : self.params.val.length < 2 ^ 32 ∧ self.motives.val.length < 2 ^ 32 ∧
       self.minors.val.length < 2 ^ 32) :
-    ∀ iter ck rules out, inductive.Recursors.rules_loop self iter b ck induct first rules = ok out →
+    ∀ iter ck rules out, inductive.Recursors.rules_loop self iter b ck induct first rules = Result.ok out →
       ∀ Rs, List.Forall₂ (RuleIn self N0 locals) ((sliceRest iter.fst).zip (sliceRest iter.snd)) Rs →
       StoreOK ck.en.t.u.levels ck.en.t.scope → TermArenasExtend N0 ck.en.t.scope → ck.en.locals = locals →
       first.val + rules.val.length ≤ self.minors.val.length →
@@ -246,7 +246,7 @@ theorem rules_ok {self : inductive.Recursors} {ck ck' : check.Checker} {induct :
     (hR : List.Forall₂ (RuleIn self N0 locals) (ctors.val.zip ctor_args.val) Rs)
     (hloc : ck.en.locals = locals) (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hx0 : TermArenasExtend N0 ck.en.t.scope)
     (hfirst : first.val ≤ self.minors.val.length)
-    (h : inductive.Recursors.rules self ck induct ctors ctor_args first = ok (rules, ck')) :
+    (h : inductive.Recursors.rules self ck induct ctors ctor_args first = Result.ok (rules, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       first.val + rules.val.length ≤ self.minors.val.length ∧
@@ -338,7 +338,7 @@ theorem declarations_loop_ok (self : inductive.Recursors) (inds : Slice inductiv
     (hR : List.Forall₂ (RuleIn self N0 locals) (ctors.val.zip ctor_args.val) Rs)
     {i0 : inductive.Ind} (hi0 : inds.val[0]? = some i0) :
     ∀ iter ck generated minor_idx out,
-      inductive.Recursors.declarations_loop self inds infos ctors ctor_args iter b ck generated minor_idx = ok out →
+      inductive.Recursors.declarations_loop self inds infos ctors ctor_args iter b ck generated minor_idx = Result.ok out →
       StoreOK ck.en.t.u.levels ck.en.t.scope → TermArenasExtend N0 ck.en.t.scope → ck.en.locals = locals →
       iter.iter.slice = inds → iter.iter.i = iter.count.val → minor_idx.val = prevCtorCount inds.val Rs iter.count.val → minor_idx.val ≤ self.minors.val.length →
       ∃ new, out.1.val = generated.val ++ new ∧ out.2 = { ck with en := { ck.en with t := out.2.en.t } } ∧
@@ -470,7 +470,7 @@ theorem declarations_ok {self : inductive.Recursors} {ck ck' : check.Checker} {i
     (hR : List.Forall₂ (RuleIn self N0 ck.en.locals) (ctors.val.zip ctor_args.val) Rs)
     {i0 : inductive.Ind} (hi0 : inds.val[0]? = some i0)
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hx0 : TermArenasExtend N0 ck.en.t.scope)
-    (h : inductive.Recursors.declarations self ck inds infos ctors ctor_args = ok (decls, ck')) :
+    (h : inductive.Recursors.declarations self ck inds infos ctors ctor_args = Result.ok (decls, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       List.Forall₂ (DeclOut self inds.val ck'.en.t.scope Pv Mv Miv P M Mi Rs Is i0.params (Slice.len inds) self.k)

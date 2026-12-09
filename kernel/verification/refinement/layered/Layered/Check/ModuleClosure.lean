@@ -33,8 +33,8 @@ def ownerBit (owner : U32) : U64 := U64.wrapping_shl 1#u64 (ownerRemainder owner
 theorem includes_iff_closureHas {views : parse.views.ModuleViews} {cur owner : U32}
     {closure : alloc.vec.Vec U64}
     (stored : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-      (UScalar.cast .Usize cur) = ok closure) :
-    parse.views.ModuleViews.includes views cur owner = ok true ↔
+      (UScalar.cast .Usize cur) = Result.ok closure) :
+    parse.views.ModuleViews.includes views cur owner = Result.ok true ↔
       ClosureHas closure.deref (owner.val / 64) (ownerBit owner) := by
   unfold parse.views.ModuleViews.includes
   simp only [lift, bind_ok, stored]
@@ -58,7 +58,7 @@ theorem includes_iff_closureHas {views : parse.views.ModuleViews} {cur owner : U
       parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once,
       hRem, bind_ok, lift, Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand]
     rw [closureHas_at_word hCell, bitAt]
-    change ok ((bits &&& ownerBit owner) != 0#u64) = ok true ↔
+    change Result.ok ((bits &&& ownerBit owner) != 0#u64) = Result.ok true ↔
       bits.bv &&& (ownerBit owner).bv ≠ 0
     simp only [Result.ok.injEq, bne_iff_ne]
     change _ ↔ (bits &&& ownerBit owner).bv ≠ (0#u64).bv
@@ -100,8 +100,8 @@ private theorem singleBit_overlap {a b : Nat} (bound : a < 64) :
     simp at atBit
 
 private theorem updateClosureHas {before after : Slice U64} {i : Usize} {prev incoming mask : U64}
-    (read : Slice.index_usize before i = ok prev)
-    (update : Slice.update before i (prev ||| incoming) = ok after) (word : Nat) :
+    (read : Slice.index_usize before i = Result.ok prev)
+    (update : Slice.update before i (prev ||| incoming) = Result.ok after) (word : Nat) :
     ClosureHas after word mask ↔
       ClosureHas before word mask ∨ (word = i.val ∧ incoming.bv &&& mask.bv ≠ 0) := by
   obtain ⟨bound, hPrev⟩ := slice_index_val read
@@ -126,7 +126,7 @@ private theorem updateClosureHas {before after : Slice U64} {i : Usize} {prev in
 
 private theorem union_closure_loop_has (imported : Slice U64) (word : Nat) (mask : U64) :
     ∀ (closure after : Slice U64) (i : Usize),
-      parse.views.union_closure_loop imported closure i = ok after →
+      parse.views.union_closure_loop imported closure i = Result.ok after →
       (ClosureHas after word mask ↔ ClosureHas closure word mask ∨
         (i.val ≤ word ∧ ClosureHas imported word mask)) := by
   partial_induct parse.views.union_closure_loop
@@ -161,7 +161,7 @@ private theorem union_closure_loop_has (imported : Slice U64) (word : Nat) (mask
 
 /-- A bit occurs in the resulting closure exactly when it occurs in either input closure. -/
 theorem union_closure_has {closure imported after : Slice U64}
-    (h : parse.views.union_closure closure imported = ok after) (word : Nat) (mask : U64) :
+    (h : parse.views.union_closure closure imported = Result.ok after) (word : Nat) (mask : U64) :
     ClosureHas after word mask ↔ ClosureHas closure word mask ∨ ClosureHas imported word mask := by
   simpa using union_closure_loop_has imported word mask closure after 0#usize h
 
@@ -170,13 +170,13 @@ theorem add_module_loop_parents (imports : Slice U32) (views : parse.views.Modul
     ∀ (closure closure' : alloc.vec.Vec U64) (parents parents' : alloc.vec.Vec U32)
       (i : Usize) (views' : parse.views.ModuleViews),
       parse.views.ModuleViews.add_module_loop imports views moduleIndex closure parents i =
-        ok (.inr (views', closure', parents')) →
+        Result.ok (.inr (views', closure', parents')) →
       ∃ remaining : List (U32 × alloc.vec.Vec U64),
         views' = views ∧
         List.Forall₂ (fun key (ord, bits) =>
-          moduleMapGet views.modules key = ok (some ord) ∧
+          moduleMapGet views.modules key = Result.ok (some ord) ∧
           storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-            (UScalar.cast .Usize ord) = ok bits) (imports.val.drop i.val) remaining ∧
+            (UScalar.cast .Usize ord) = Result.ok bits) (imports.val.drop i.val) remaining ∧
         parents'.val = parents.val ++ remaining.map Prod.fst ∧
         ∀ word mask, ClosureHas closure'.deref word mask ↔
           ClosureHas closure.deref word mask ∨ ∃ p ∈ remaining, ClosureHas p.2.deref word mask := by
@@ -229,27 +229,27 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
   nativeIdentity : Option (alloc.sync.Arc Str)
   storedName : alloc.sync.Arc Str
   ordinalAtEnd : ordinal.val = before.closures.len.val
-  indexFresh : moduleMapGet before.modules moduleIndex = ok none
+  indexFresh : moduleMapGet before.modules moduleIndex = Result.ok none
   parentClosures : List (U32 × alloc.vec.Vec U64)
   orderedImports : List.Forall₂ (fun key (ord, bits) =>
-    moduleMapGet before.modules key = ok (some ord) ∧
+    moduleMapGet before.modules key = Result.ok (some ord) ∧
       storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
-        (UScalar.cast .Usize ord) = ok bits) imports.val parentClosures
+        (UScalar.cast .Usize ord) = Result.ok bits) imports.val parentClosures
   orderedParents : parents.val = parentClosures.map Prod.fst
-  nativeLookup : moduleMapGet before.native_modules moduleIndex = ok nativeIdentity
-  ownedName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from moduleName = ok storedName
+  nativeLookup : moduleMapGet before.native_modules moduleIndex = Result.ok nativeIdentity
+  ownedName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from moduleName = Result.ok storedName
   moduleIndexInsert : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before.modules moduleIndex ordinal =
-      ok after.modules
+      Result.ok after.modules
   nameInsert : storage.Map.insert
     (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-    before.ordinals_by_name storedName ordinal = ok after.ordinals_by_name
-  closureAppend : storage.Base.push before.closures closure = ok after.closures
-  identityAppend : storage.Base.push before.identities nativeIdentity = ok after.identities
-  nameAppend : storage.Base.push before.names storedName = ok after.names
-  parentAppend : storage.Base.push before.parents parents = ok after.parents
+    before.ordinals_by_name storedName ordinal = Result.ok after.ordinals_by_name
+  closureAppend : storage.Base.push before.closures closure = Result.ok after.closures
+  identityAppend : storage.Base.push before.identities nativeIdentity = Result.ok after.identities
+  nameAppend : storage.Base.push before.names storedName = Result.ok after.names
+  parentAppend : storage.Base.push before.parents parents = Result.ok after.parents
   closureBits : ∀ word mask, ClosureHas closure.deref word mask ↔
     (word = ordinal.val / 64 ∧
       (((BitVec.ofNat _ 1) <<< (ordinal.val % 64)) &&& mask.bv ≠ 0)) ∨
@@ -257,9 +257,9 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
 
 private theorem seed_closure_bits {closure : alloc.vec.Vec U64} {size index : Usize}
     {old : U64} {write : U64 → alloc.vec.Vec U64} (bit : U64)
-    (made : alloc.vec.from_elem core.clone.CloneU64 0#u64 size = ok closure)
+    (made : alloc.vec.from_elem core.clone.CloneU64 0#u64 size = Result.ok closure)
     (selected : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U64) closure index =
-      ok (old, write)) :
+      Result.ok (old, write)) :
     ∀ word mask, ClosureHas (write (old ||| bit)).deref word mask ↔
       word = index.val ∧ bit.bv &&& mask.bv ≠ 0 := by
   have filled := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64 size rfl
@@ -296,7 +296,7 @@ private theorem seed_closure_bits {closure : alloc.vec.Vec U64} {size index : Us
 
 theorem add_module_registration {before after : parse.views.ModuleViews} {moduleIndex : U32}
     {moduleName : Str} {imports : Slice U32} {ordinal : U32}
-    (h : parse.views.ModuleViews.add_module before moduleIndex moduleName imports = ok (.Ok ordinal, after)) :
+    (h : parse.views.ModuleViews.add_module before moduleIndex moduleName imports = Result.ok (.Ok ordinal, after)) :
     Nonempty (ModuleRegistration before after moduleIndex moduleName imports ordinal) := by
   unfold parse.views.ModuleViews.add_module at h
   obtain ⟨usedIndex, hUsedIndex, h⟩ := bind_eq_ok h
@@ -305,7 +305,7 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
     iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
   | false =>
-    have indexFresh : moduleMapGet before.modules moduleIndex = ok none := by
+    have indexFresh : moduleMapGet before.modules moduleIndex = Result.ok none := by
       unfold storage.Map.contains_key at hUsedIndex
       obtain ⟨entry, found, result⟩ := bind_eq_ok hUsedIndex
       cases entry with
@@ -401,7 +401,7 @@ theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
     {moduleIndex ordinal owner : U32} {moduleName : Str} {imports : Slice U32}
     (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
     (wellFormed : BaseLenWF before.closures) :
-    parse.views.ModuleViews.includes after ordinal owner = ok true ↔
+    parse.views.ModuleViews.includes after ordinal owner = Result.ok true ↔
       ordinal = owner ∨ ∃ p ∈ registration.parentClosures,
         ClosureHas p.2.deref (owner.val / 64) (ownerBit owner) := by
   have atOrdinal : UScalar.cast .Usize ordinal = before.closures.len := by
@@ -428,11 +428,11 @@ theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
 private theorem parent_closure_at {before : parse.views.ModuleViews}
     {keys : List U32} {records : List (U32 × alloc.vec.Vec U64)}
     (ordered : List.Forall₂ (fun key (ord, bits) =>
-      moduleMapGet before.modules key = ok (some ord) ∧
+      moduleMapGet before.modules key = Result.ok (some ord) ∧
       storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
-        (UScalar.cast .Usize ord) = ok bits) keys records) :
+        (UScalar.cast .Usize ord) = Result.ok bits) keys records) :
     ∀ record ∈ records, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord before.closures
-      (UScalar.cast .Usize record.1) = ok record.2 := by
+      (UScalar.cast .Usize record.1) = Result.ok record.2 := by
   induction ordered with
   | nil => simp
   | cons chosen _ ih =>
@@ -446,9 +446,9 @@ theorem ModuleRegistration.includes_parents {before after : parse.views.ModuleVi
     {moduleIndex ordinal owner : U32} {moduleName : Str} {imports : Slice U32}
     (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
     (wellFormed : BaseLenWF before.closures) :
-    parse.views.ModuleViews.includes after ordinal owner = ok true ↔
+    parse.views.ModuleViews.includes after ordinal owner = Result.ok true ↔
       ordinal = owner ∨ ∃ parent ∈ registration.parents.val,
-        parse.views.ModuleViews.includes before parent owner = ok true := by
+        parse.views.ModuleViews.includes before parent owner = Result.ok true := by
   rw [registration.includes_iff wellFormed, registration.orderedParents]
   refine or_congr Iff.rfl ⟨?_, ?_⟩
   · rintro ⟨p, hp, included⟩
@@ -459,9 +459,9 @@ theorem ModuleRegistration.includes_parents {before after : parse.views.ModuleVi
     exact ⟨p, hp, (includes_iff_closureHas (parent_closure_at registration.orderedImports p hp)).mp included⟩
 
 private theorem includes_lookup {views : parse.views.ModuleViews} {cur owner : U32}
-    (included : parse.views.ModuleViews.includes views cur owner = ok true) :
+    (included : parse.views.ModuleViews.includes views cur owner = Result.ok true) :
     ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-      (UScalar.cast .Usize cur) = ok bits := by
+      (UScalar.cast .Usize cur) = Result.ok bits := by
   unfold parse.views.ModuleViews.includes at included
   simp only [lift, bind_ok] at included
   obtain ⟨bits, read, _⟩ := bind_eq_ok included
@@ -473,18 +473,18 @@ structure ClosureOrder (views : parse.views.ModuleViews) : Prop where
   length : BaseLenWF views.closures
   stored : ∀ cur : U32, cur.val < views.closures.len.val →
     ∃ bits, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
-      (UScalar.cast .Usize cur) = ok bits
+      (UScalar.cast .Usize cur) = Result.ok bits
   refl : ∀ cur : U32, cur.val < views.closures.len.val →
-    parse.views.ModuleViews.includes views cur cur = ok true
-  earlier : ∀ {cur owner}, parse.views.ModuleViews.includes views cur owner = ok true →
+    parse.views.ModuleViews.includes views cur cur = Result.ok true
+  earlier : ∀ {cur owner}, parse.views.ModuleViews.includes views cur owner = Result.ok true →
     owner.val ≤ cur.val
-  transitive : ∀ {cur dep owner}, parse.views.ModuleViews.includes views cur dep = ok true →
-    parse.views.ModuleViews.includes views dep owner = ok true →
-    parse.views.ModuleViews.includes views cur owner = ok true
+  transitive : ∀ {cur dep owner}, parse.views.ModuleViews.includes views cur dep = Result.ok true →
+    parse.views.ModuleViews.includes views dep owner = Result.ok true →
+    parse.views.ModuleViews.includes views cur owner = Result.ok true
 
 theorem ClosureOrder.empty {views : parse.views.ModuleViews}
     (wf : BaseLenWF views.closures) (empty : views.closures.len.val = 0) : ClosureOrder views := by
-  have absent (cur owner : U32) (h : parse.views.ModuleViews.includes views cur owner = ok true) :
+  have absent (cur owner : U32) (h : parse.views.ModuleViews.includes views cur owner = Result.ok true) :
       False := by
     obtain ⟨_, stored⟩ := includes_lookup h
     have bound := base_index_lt wf stored
@@ -502,12 +502,12 @@ theorem ModuleRegistration.closureOrder {before after : parse.views.ModuleViews}
   have newLength := base_push_len_succ register.closureAppend
   have newAtEnd := register.ordinalAtEnd
   have oldIncludes (cur owner : U32) (bound : cur.val < before.closures.len.val) :
-      parse.views.ModuleViews.includes after cur owner = ok true ↔
-      parse.views.ModuleViews.includes before cur owner = ok true := by
+      parse.views.ModuleViews.includes after cur owner = Result.ok true ↔
+      parse.views.ModuleViews.includes before cur owner = Result.ok true := by
     obtain ⟨_, stored⟩ := prior.stored cur bound
     rw [includes_iff_closureHas (growth.index stored), includes_iff_closureHas stored]
   have atBound {cur owner : U32}
-      (included : parse.views.ModuleViews.includes after cur owner = ok true) :
+      (included : parse.views.ModuleViews.includes after cur owner = Result.ok true) :
       cur.val < after.closures.len.val := by
     obtain ⟨_, stored⟩ := includes_lookup included
     have cast : (UScalar.cast .Usize cur).val = cur.val := by scalar_tac
@@ -520,7 +520,7 @@ theorem ModuleRegistration.closureOrder {before after : parse.views.ModuleViews}
     simpa only [cast] using
       base_index_lt prior.length (parent_closure_at register.orderedImports record hRecord)
   have below {cur owner : U32}
-      (included : parse.views.ModuleViews.includes after cur owner = ok true) :
+      (included : parse.views.ModuleViews.includes after cur owner = Result.ok true) :
       owner.val ≤ cur.val := by
     by_cases atNew : cur = ordinal
     · subst cur
@@ -594,20 +594,20 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
     (registration : ModuleRegistration before after moduleIndex moduleName imports ordinal)
     (prior : ClosureOrder before) {input : parse.Input}
     (modules : input.views.modules = after.modules) (closures : input.views.closures = after.closures) :
-    parse.views.Input.artifact_imports input moduleIndex dependency = ok true ↔
+    parse.views.Input.artifact_imports input moduleIndex dependency = Result.ok true ↔
       dependency ≠ moduleIndex ∧ ∃ owner,
-        moduleMapGet before.modules dependency = ok (some owner) ∧
-        ∃ parent ∈ registration.parents.val, parse.views.ModuleViews.includes before parent owner = ok true := by
+        moduleMapGet before.modules dependency = Result.ok (some owner) ∧
+        ∃ parent ∈ registration.parents.val, parse.views.ModuleViews.includes before parent owner = Result.ok true := by
   have indexed (key : U32) : moduleMapGet input.views.modules key =
-      if key = moduleIndex then ok (some ordinal) else moduleMapGet before.modules key := by
+      if key = moduleIndex then Result.ok (some ordinal) else moduleMapGet before.modules key := by
     rw [modules]
     exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
       (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
-  have source : moduleMapGet input.views.modules moduleIndex = ok (some ordinal) := by
+  have source : moduleMapGet input.views.modules moduleIndex = Result.ok (some ordinal) := by
     rw [indexed, ite_eq_left rfl]
-  have included (owner : U32) : parse.views.ModuleViews.includes input.views ordinal owner = ok true ↔
+  have included (owner : U32) : parse.views.ModuleViews.includes input.views ordinal owner = Result.ok true ↔
       ordinal = owner ∨ ∃ parent ∈ registration.parents.val,
-        parse.views.ModuleViews.includes before parent owner = ok true := by
+        parse.views.ModuleViews.includes before parent owner = Result.ok true := by
     simpa only [parse.views.ModuleViews.includes, closures] using registration.includes_parents prior.length
   constructor
   · intro imported
@@ -621,7 +621,7 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
     rw [indexed, ite_eq_right other] at dstAt
     exact ⟨other, dst, dstAt, ((included dst).mp inClosure).resolve_left distinct⟩
   · rintro ⟨other, owner, ownerAt, parent, parentAt, includedBefore⟩
-    have target : moduleMapGet input.views.modules dependency = ok (some owner) := by
+    have target : moduleMapGet input.views.modules dependency = Result.ok (some owner) := by
       rw [indexed, ite_eq_right other, ownerAt]
     have incl := (included owner).mpr (.inr ⟨parent, parentAt, includedBefore⟩)
     have earlier : owner.val < ordinal.val := by
@@ -637,9 +637,9 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
 
 /-- Each entered module has a distinct ordinal within the allocated closure prefix. -/
 def ModuleOrdinals (views : parse.views.ModuleViews) : Prop :=
-  (∀ key ordinal, moduleMapGet views.modules key = ok (some ordinal) → ordinal.val < views.closures.len.val) ∧
-  (∀ {i j ordinal}, moduleMapGet views.modules i = ok (some ordinal) →
-    moduleMapGet views.modules j = ok (some ordinal) → i = j)
+  (∀ key ordinal, moduleMapGet views.modules key = Result.ok (some ordinal) → ordinal.val < views.closures.len.val) ∧
+  (∀ {i j ordinal}, moduleMapGet views.modules i = Result.ok (some ordinal) →
+    moduleMapGet views.modules j = Result.ok (some ordinal) → i = j)
 
 theorem ModuleOrdinals.congr {before after : parse.views.ModuleViews}
     (prior : ModuleOrdinals before) (length : after.closures.len = before.closures.len)
@@ -656,7 +656,7 @@ theorem ModuleRegistration.ordinals {before after : parse.views.ModuleViews}
     (registration : ModuleRegistration before after key text imports ordinal)
     (prior : ModuleOrdinals before) : ModuleOrdinals after := by
   have found (k : U32) : moduleMapGet after.modules k =
-      if k = key then ok (some ordinal) else moduleMapGet before.modules k :=
+      if k = key then Result.ok (some ordinal) else moduleMapGet before.modules k :=
     map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
       (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert k
   have length := base_push_len_succ registration.closureAppend

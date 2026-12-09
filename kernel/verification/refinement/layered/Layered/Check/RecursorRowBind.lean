@@ -44,7 +44,7 @@ is convertible to `ty₀`, is well formed at every level list and its type conve
 theorem recr_allLevels {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (s : ι.SortIdx)
     (dec : IndBlockDecor E η) {n : Nat} (hpsLen : n = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
     {ty₀ : Expr ζ n 0}
-    (hwf : E[(recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).tele] ⊢ ok ∧
+    (hwf : E[(recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).tele] ⊢ Result.ok ∧
       E[(recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).tele] ⊢
         (recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).body :
         (recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).ret)
@@ -57,7 +57,7 @@ theorem recr_allLevels {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
       let l : Level ℓ :=
         if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
       let H := recrHeadSpecWithPerm E η s lsI l dec
-      (E[H.tele] ⊢ ok) ∧ (E[H.tele] ⊢ H.body : H.ret) ∧ (E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ) := by
+      (E[H.tele] ⊢ Result.ok) ∧ (E[H.tele] ⊢ H.body : H.ret) ∧ (E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ) := by
   intro ℓ ls hlen lsFun lsI l H
   have key : H = (recrHeadSpecWithPerm E η s (recLsGen dec hpsLen) (recLGen dec hpsLen) dec).instL lsFun := by
     rw [recrHeadSpecWithPerm_instL]
@@ -89,7 +89,7 @@ def RecrTypeFacts (L : LogicalWorld) {ι : IndSig} (η : Head L.ζ (.inductive �
       let l : Level ℓ :=
         if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
       let H := recrHeadSpecWithPerm L.E η (.inl s) lsI l dec
-      (L.E[H.tele] ⊢ ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ)
+      (L.E[H.tele] ⊢ Result.ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ)
 
 /-- **A recursor row's type, at every level instance.** From the recursor declarations' certificates, the families'
 facts at the recursor's own levels, and the minor premise group, the row of family `s` reads as a closed type, convertible
@@ -100,7 +100,7 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
     (dec : IndBlockDecor L.E η) (hpsLen : L.ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
     (hAllow : (L.E.get η).block.RecAllowed (recLsGen dec hpsLen) (recLGen dec hpsLen))
     (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
-      L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++ (dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}] ⊢ ok)
+      L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++ (dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}] ⊢ Result.ok)
     (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (dec.ctorPerm (.inl s₀) c).TeleMatch
       ((((L.E.get η).block.ctors s₀ c).fieldTele (L.E.get η).block η (recLsGen dec hpsLen) .var).castEnd
         (Nat.add_assoc ..))
@@ -124,7 +124,7 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
       (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
       (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
       CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
-      L.E[Δ1 ++ ΔM] ⊢ ok →
+      L.E[Δ1 ++ ΔM] ⊢ Result.ok →
       CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
         L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
         L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
@@ -137,7 +137,7 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
         c3 = (Miv.map (·.1)).reverse ++ c2 ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
           (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
-        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ Result.ok ∧
         CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
           L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
           L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
@@ -154,13 +154,13 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
         let l : Level ℓ :=
           if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
         let H := recrHeadSpecWithPerm L.E η (.inl s) lsI l dec
-        (L.E[H.tele] ⊢ ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ) := by
+        (L.E[H.tele] ⊢ Result.ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ) := by
   have hwf := recrHeadSpecWithPerm_wf (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec L.hE hAllow h0 hsrc
     hmatch
   have hB := L.hE.inductiveWF η
   have hpsTele : TeleWF L.E (fun _ => True) .nil (L.E.get η).block.params{recLsGen dec hpsLen} := by
     simpa using hB.params.instLevel (Q := fun _ => True) (recLsGen dec hpsLen) fun _ => trivial
-  have hΓparams : L.E[(L.E.get η).block.params{recLsGen dec hpsLen}] ⊢ ok := by
+  have hΓparams : L.E[(L.E.get η).block.params{recLsGen dec hpsLen}] ⊢ Result.ok := by
     simpa using hpsTele.appendCtxWF .nil
   have hparamVars (p : Fin ι.nparams) :
       L.E[(L.E.get η).block.params{recLsGen dec hpsLen}] ⊢ Expr.var p :
@@ -169,16 +169,16 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
   have hcanonT : ∀ t : Fin ι.nsorts, L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++
       (((L.E.get η).block.indices t){recLsGen dec hpsLen}).snoc
         (.ind η t (recLsGen dec hpsLen) (fun i => (Expr.var i).wkN (ι.nindices t))
-        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok := by
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ Result.ok := by
     intro t
     have h := (hB.allMotiveTele (.inl t) hΓparams hparamVars).appendCtxWF hΓparams
     rw [Env.allMotiveTele_inl] at h
     unfold Inductive.motiveTele at h
     rw [indexTele_var_eq] at h
     exact h
-  have hTele : L.E[publicRecrTele L.E η (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec] ⊢ ok := hwf.1
+  have hTele : L.E[publicRecrTele L.E η (.inl s) (recLsGen dec hpsLen) (recLGen dec hpsLen) dec] ⊢ Result.ok := hwf.1
   have hcanonM : L.E[(L.E.get η).block.params{recLsGen dec hpsLen} ++
-      L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen)] ⊢ ok := by
+      L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen)] ⊢ Result.ok := by
     have h := hTele
     rw [publicRecrTele_inl_eq] at h
     cases h with
@@ -203,7 +203,7 @@ theorem minors_nil {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
       (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
       (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
       CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
-      L.E[Δ1 ++ ΔM] ⊢ ok →
+      L.E[Δ1 ++ ΔM] ⊢ Result.ok →
       CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
         L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
         L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
@@ -216,7 +216,7 @@ theorem minors_nil {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
         c3 = ((List.nil : List (U32 × RawTerm)).map (·.1)).reverse ++ c2 ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
           (varTele (Δ1 ++ ΔM)) List.nil c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
-        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ Result.ok ∧
         CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
           L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
           L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
@@ -492,7 +492,7 @@ def MinorsOblig (L : LogicalWorld) {ι : IndSig} (η : Head L.ζ (.inductive ι)
     (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
     (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
     CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
-    L.E[Δ1 ++ ΔM] ⊢ ok →
+    L.E[Δ1 ++ ΔM] ⊢ Result.ok →
     CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
       L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
       L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
@@ -505,7 +505,7 @@ def MinorsOblig (L : LogicalWorld) {ι : IndSig} (η : Head L.ζ (.inductive ι)
       c3 = (Miv.map (·.1)).reverse ++ c2 ∧
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
         (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
-      L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+      L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ Result.ok ∧
       CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
         L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
         L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++

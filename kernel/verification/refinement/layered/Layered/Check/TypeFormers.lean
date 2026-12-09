@@ -258,7 +258,7 @@ include hF in
 either `e` itself or a certified reduct of it. -/
 theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = ok (.Ok l, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = Result.ok (.Ok l, ck')) :
     ∃ G' w, QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       termCell ck'.en.t.scope w.val = some (.«Sort» l) ∧
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
@@ -304,7 +304,7 @@ invariant moves to the world of the written engine. -/
 theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
     {val binder : Option U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.local ck ty val binder = ok (r, ck')) :
+    (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧ ScopeOnly ck.en.t ck'.en.t ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧
@@ -323,7 +323,7 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
 /-- `Terms::max` (`term.rs`) interns the maximum of two levels. -/
 theorem terms_max_ok {t t' : term.Terms} {a b i : U32} {u v : Lvl} (hw : LevelArenaWF t.u.levels)
     (ha : LvlEval (arenaCell t.u.levels) a u) (hb : LvlEval (arenaCell t.u.levels) b v)
-    (h : term.Terms.max t a b = ok (i, t')) :
+    (h : term.Terms.max t a b = Result.ok (i, t')) :
     t' = { t with u := t'.u } ∧ LevelArenaWF t'.u.levels ∧ ArenaExtends t.u.levels t'.u.levels ∧
       LvlEval (arenaCell t'.u.levels) i (u.max v) := by
   unfold term.Terms.max at h
@@ -359,7 +359,7 @@ include hF in
 theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
     {val binder : Option U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.local ck ty val binder = ok (r, ck')) :
+    (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧ ck'.gadgets = ck.gadgets ∧
       QuotePost rows G Δ ck.en ck'.en G := by
@@ -379,7 +379,7 @@ include hF in
 theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : term.Terms}
     {te tv : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (_hloc : en.locals.val ≠ [])
     (he : RawTermDenotes (termCell en.t.scope) e te) (hv : RawTermDenotes (termCell en.t.scope) v tv)
-    (h : term.Terms.subst en.t e v = ok (r, t')) :
+    (h : term.Terms.subst en.t e v = Result.ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) r (te.substOne tv 0) := by
   obtain ⟨hso, hok', hx, hr⟩ := terms_subst_ok ho.store he hv h
@@ -493,7 +493,7 @@ theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b :
         · exact hnm c (.inl (cTermNames_back hxW hn hc' he2))
         · exact hnm c (.inr (cTermNames_back hxW hn hc' hr3))
 
-theorem usize_sub_val {a b c : Usize} (h : lift (a.wrapping_sub b) = ok c) (hle : b.val ≤ a.val) :
+theorem usize_sub_val {a b c : Usize} (h : lift (a.wrapping_sub b) = Result.ok c) (hle : b.val ≤ a.val) :
     c.val = a.val - b.val := by
   rw [← Result.ok_injective h]
   exact Leap.Refinement.Models.uscalar_wrapping_sub_val a b hle
@@ -510,7 +510,7 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
 theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : TermStoreWF ck.en.t.scope)
-    (h : check.Checker.annotation ck p = ok pt) :
+    (h : check.Checker.annotation ck p = Result.ok pt) :
     ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by
   unfold check.Checker.annotation at h
@@ -641,7 +641,7 @@ theorem former_tele_loop_ok :
       (out : _root_.Sum (Usize × U32 × U32 × check.Checker × alloc.vec.Vec U32)
         ((core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker ×
           alloc.vec.Vec U32)),
-      inductive.type_former_telescope_loop ck ty np first params ty1 count il = ok out →
+      inductive.type_former_telescope_loop ck ty np first params ty1 count il = Result.ok out →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
         ty1.val < termLen ck.en.t.scope → count.val ≤ ck.en.locals.val.length →
         ∀ pqs, OpenedRun ck.en.t.scope ck.en.locals params.val pqs →
@@ -985,7 +985,7 @@ theorem former_tele_loop_ok :
         obtain ⟨s3, hs3', hO⟩ := bind_eq_ok hK
         have hs3eq := (Result.ok_injective hs3').symm
         subst hs3eq
-        have hJ : loop ck2 ty np first params1 val count1 il1 = ok out := hO
+        have hJ : loop ck2 ty np first params1 val count1 il1 = Result.ok out := hO
         have hty2 : ty2.val < termLen t1.scope := by
           obtain ⟨n0, hc0⟩ := rtd_cell hr2
           exact arenaCell_some_lt hq2.outer.store.terms.nodesWF hc0
@@ -1330,7 +1330,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     (hparams : OpenedRun ck.en.t.scope ck.en.locals params.val pqs) (hfst0 : first = true → params.val = [])
     (hnone0 : first = false → ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets)
-    (h : inductive.type_former_telescope ck ty np first params = ok (.Ok (cnt, tyF, il), ck', params')) :
+    (h : inductive.type_former_telescope ck ty np first params = Result.ok (.Ok (cnt, tyF, il), ck', params')) :
     ∃ G' w xs, QuotePost rows G Δ ck.en ck'.en G' ∧
       (w = ty ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ ty w) ∧
       TeleSteps (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) w xs tyF ∧
@@ -1616,7 +1616,7 @@ theorem enumerate_next_cases' {α : Type}
     {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
     {o : Option (Usize × α)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorSliceIter α) iter = ok (o, iter')) :
+      (core.iter.traits.iterator.IteratorSliceIter α) iter = Result.ok (o, iter')) :
     (iter.iter.slice.val.length ≤ iter.iter.i ∧ o = none) ∨
     (∃ hlt : iter.iter.i < iter.iter.slice.val.length,
       o = some (iter.count, iter.iter.slice.val[iter.iter.i]'hlt) ∧
@@ -1640,7 +1640,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
       (params : alloc.vec.Vec U32) (result : U32) (ils : alloc.vec.Vec U32)
       (out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
         check.Checker × alloc.vec.Vec U32),
-      inductive.check_type_formers_loop iter ck np params result ils = ok out →
+      inductive.check_type_formers_loop iter ck np params result ils = Result.ok out →
       ∀ (G : Ghost) (Δ : Ctx) (ul : Lvl), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
         (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ind.d.ty.val < termLen ck.en.t.scope) →
         ∀ pqs, OpenedRun ck.en.t.scope ck.en.locals params.val pqs → TeleScoped (fun _ => False) pqs →
@@ -2011,7 +2011,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
     (htys : ∀ ind ∈ inds.val, ind.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
-    (h : inductive.check_type_formers ck inds np params = ok out) :
+    (h : inductive.check_type_formers ck inds np params = Result.ok out) :
     ∀ res ils, out.1 = .Ok (res, ils) →
       ∃ G' ul, QuotePost rows G Δ ck.en out.2.1.en G' ∧ LvlEval (arenaCell out.2.1.en.t.u.levels) res ul ∧
         (∀ ind ∈ inds.val,

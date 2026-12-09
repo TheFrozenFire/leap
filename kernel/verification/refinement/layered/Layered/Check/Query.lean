@@ -1069,7 +1069,7 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
     ∀ {ids : List U32} {zs : List (U32 × Option U32)} (hlen : ids.length = k),
       OpenedBinders L.nodes List.nil 0 bs ids zs → zs <+: zsF →
       ∃ ρ : VarMap L.ζ L.ps.length m,
-        (L.E[Ξ.toCtx] ⊢ ok) ∧ Metalean.Checker.Value.EnvTyped L.E Ξ.toCtx Ξ.letSubst ∧
+        (L.E[Ξ.toCtx] ⊢ Result.ok) ∧ Metalean.Checker.Value.EnvTyped L.E Ξ.toCtx Ξ.letSubst ∧
         (∀ i, ρ.rigid i = none) ∧ (∀ i, k ≤ i → ρ.loc i = none) ∧
         FreeMapSound ρ.loc (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
           (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var k))) Ξ.letSubst ∧
@@ -1105,7 +1105,7 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
       rw [← hrest, List.append_assoc, List.getElem?_append_right (by omega)]
       simp [show k - zs'.length = 0 by omega]
     have hnd' := (OpenedBinders.ids_ge hob').2
-    have hΓ' : L.E[Ξ.toCtx.snoc (A.subst Ξ.letSubst)] ⊢ ok := hΓ.snoc ⟨u, hA⟩
+    have hΓ' : L.E[Ξ.toCtx.snoc (A.subst Ξ.letSubst)] ⊢ Result.ok := hΓ.snoc ⟨u, hA⟩
     simp only [LocalTele.toCtx, LocalTele.letSubst]
     refine ⟨ρ.wk.extendLoc k (.var (Fin.last m)), hΓ', ?_, ?_, ?_, ?_, ?_⟩
     · intro v

@@ -43,7 +43,7 @@ theorem VarOK.mono {a b : scope_backend.Storage} {locals : alloc.vec.Vec (U32 ×
   sorry
 
 private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
+    (h : Slice.index_usize s i = Result.ok x) : s.val[i.val]? = some x := by
   unfold Slice.index_usize at h
   cases hg : s[i]? with
   | none => rw [hg] at h; exact absurd h (by simp)
@@ -68,7 +68,7 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 fl body lambda = ok out →
+        v4 o1 b4 fl body lambda = Result.ok out →
       iter.iter.i = 0 → StoreOK t.u.levels t.scope →
       ∀ xs, List.Forall₂ (VarOK t.scope v1) iter.iter.slice.val xs →
       ∀ rb, RawTermDenotes (termCell t.scope) body rb →
@@ -83,7 +83,7 @@ theorem binderRaw_absRange (lam : Bool) (T b : RawTerm) (lo hi d : Nat) :
 theorem range_rev_next {r : core.ops.range.Range U32} {o : Option U32}
     {it : core.iter.adapters.rev.Rev (core.ops.range.Range U32)}
     (h : core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
-      (core.ops.range.Range.Insts.DoubleEndedIterator core.iter.range.StepU32) ⟨r⟩ = ok (o, it)) :
+      (core.ops.range.Range.Insts.DoubleEndedIterator core.iter.range.StepU32) ⟨r⟩ = Result.ok (o, it)) :
     (r.start.val < r.«end».val → ∃ e' : U32, e'.val = r.«end».val - 1 ∧ o = some e' ∧
       it = ⟨{ r with «end» := e' }⟩) ∧ (¬ r.start.val < r.«end».val → o = none) := by
   unfold core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next at h
@@ -128,7 +128,7 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 fl o2 body lambda first last first1 last1 lo = ok out →
+        v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok out →
       iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.u.levels t.scope →
       ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope v1 lo.val xs →
       ∀ S, RawTermDenotes (termCell t.scope) body (S.absRange lo.val iter.iter.«end».val 0) →
@@ -155,7 +155,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     (hfor : List.Forall₂ (VarOK t.scope L) vars.val xs) :
     ∀ (i5 : Usize),
       check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 fl o2 i5 = ok true →
+        v4 o1 b4 fl o2 i5 = Result.ok true →
       1 ≤ i5.val → ∀ j (hj : j < xs.length), i5.val ≤ j →
         (xs[j]).1.val = (xs[j - 1]'(by omega)).1.val + 1 := by
   sorry
@@ -167,7 +167,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
     (hfor : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) vars.val xs)
     (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
-    (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
+    (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.u.levels t'.scope ∧
       TermArenasExtend ck.en.t.scope t'.scope ∧ t'.u = ck.en.t.u ∧
       RawTermDenotes (termCell t'.scope) r (bindRaw lambda xs rb) := by

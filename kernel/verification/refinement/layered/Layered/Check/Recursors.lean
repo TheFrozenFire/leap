@@ -23,7 +23,7 @@ include hF in
 reduct of it. -/
 theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.pi ck e = ok (.Ok (w, a, b), ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       termCell ck'.en.t.scope w.val = some (.Pi a b) ∧
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
@@ -58,7 +58,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
 
 /-- `Checker::is_whnf` accepts a Π node. -/
 theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
-    (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = ok true := by
+    (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = Result.ok true := by
   have hi : termCell ck.en.t.scope e.val = some (.Pi a b) := arena_index_of_cell hw (by rw [cast_usize_val]; exact hc)
   unfold check.Checker.is_whnf term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   simp only [lift, bind_ok, hi]
@@ -66,7 +66,7 @@ theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.
 /-- `Checker::whnf` keeps a Π node: `Checker::reduce` returns a term `is_whnf` accepts unchanged. -/
 theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b))
-    (h : check.Checker.whnf ck e = ok (.Ok w, ck')) : w = e := by
+    (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) : w = e := by
   simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hw hc, bind_ok, ↓reduceIte] at h
   obtain ⟨⟨r1, ck2⟩, -, h⟩ := bind_eq_ok h
   cases r1 with
@@ -79,7 +79,7 @@ theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStore
 /-- `Checker::pi` keeps a Π node. -/
 theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
     (hw : TermStoreWF ck.en.t.scope) (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
-    (h : check.Checker.pi ck e = ok (.Ok (w, a, b), ck')) : w = e := by
+    (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) : w = e := by
   unfold check.Checker.pi at h
   obtain ⟨⟨r, ck1⟩, hwh, h⟩ := bind_eq_ok h
   cases r with
@@ -169,7 +169,7 @@ body at it. The new handles are fresh locals with increasing indices. -/
 theorem binder_locals_loop_ok :
     ∀ (iter : core.ops.range.Range Usize) (c : check.Checker) (ty : U32) (locals : alloc.vec.Vec U32)
       (out : (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      inductive.binder_locals_loop iter c ty locals = ok out →
+      inductive.binder_locals_loop iter c ty locals = Result.ok out →
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals locals.val qs →
@@ -326,7 +326,7 @@ theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Ter
     ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩
 
 theorem apps_nil {t t' : term.Terms} {f i : U32} {args : Slice U32} (hargs : args.val = [])
-    (h : term.Terms.apps t f args = ok (i, t')) : t' = t ∧ i = f := by
+    (h : term.Terms.apps t f args = Result.ok (i, t')) : t' = t ∧ i = f := by
   unfold term.Terms.apps SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   cases Result.ok_injective hiter
@@ -347,7 +347,7 @@ theorem apps_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f i : U32} {args : S
     (_hloc : args.val ≠ [] → en.locals.val ≠ [])
     (hf : RawTermDenotes (termCell en.t.scope) f rf)
     (hargs : List.Forall₂ (RawTermDenotes (termCell en.t.scope)) args.val ras)
-    (h : term.Terms.apps en.t f args = ok (i, t')) :
+    (h : term.Terms.apps en.t f args = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) i (ras.foldl .app rf) := by
   obtain ⟨hok', hx, -, hr⟩ := apps_store_ok ho.store hf hargs h
@@ -357,7 +357,7 @@ include hF in
 /-- `Terms::constant` on the engine's terms as a checker step. -/
 theorem constant_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n i : U32} {us : Slice U32} {t' : term.Terms}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (h : term.Terms.constant en.t n us = ok (i, t')) :
+    (h : term.Terms.constant en.t n us = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) i (.const n us.val) := by
   unfold term.Terms.constant at h
@@ -375,7 +375,7 @@ instantiates its body at the next parameter handle, a checker local. -/
 theorem instantiate_pis_loop_ok :
     ∀ (iter : core.slice.iter.Iter U32) (c : check.Checker) (ty : U32)
       (out : (core.result.Result U32 (error_ast.Error error.Diagnostic)) × check.Checker),
-      inductive.instantiate_pis_loop iter c ty = ok out →
+      inductive.instantiate_pis_loop iter c ty = Result.ok out →
       ∀ ty' ck', out = (.Ok ty', ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope →
       ∀ ps, List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter) ps →
@@ -461,7 +461,7 @@ theorem index_locals_loop_ok :
     ∀ (c : check.Checker) (ty : U32) (indices : alloc.vec.Vec U32) (e : env.Environment)
       (c1 : synthetic.Context)
       (out : (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      inductive.index_locals_loop c ty indices e c1 = ok out →
+      inductive.index_locals_loop c ty indices e c1 = Result.ok out →
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → ty.val < termLen c.en.t.scope → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals indices.val qs →
@@ -619,7 +619,7 @@ the parameters and indices, then the motive at the Π type of the major premise 
 elimination sort. -/
 theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : inductive.Ind}
     {params levels : Slice U32} {elim : U32} {info : inductive.Info}
-    (h : inductive.motive_info ck i params levels elim = ok (.Ok info, ck'))
+    (h : inductive.motive_info ck i params levels elim = Result.ok (.Ok info, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hty : i.d.ty.val < termLen ck.en.t.scope) {pqs : List (U32 × RawTerm)}
     (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
@@ -880,7 +880,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
     ∀ (iter : core.slice.iter.Iter inductive.Ind) (ck : check.Checker) (infos : alloc.vec.Vec inductive.Info)
       (out : (core.result.Result (alloc.vec.Vec inductive.Info) (error_ast.Error error.Diagnostic)) ×
         check.Checker),
-      inductive.motive_infos_loop params levels iter ck elim infos = ok out →
+      inductive.motive_infos_loop params levels iter ck elim infos = Result.ok out →
       ∀ infos' ck', out = (.Ok infos', ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ i ∈ sliceRest iter, i.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
@@ -980,7 +980,7 @@ remain, and ends with the body after the peeled binders, instantiated at the par
 theorem tele_params_loop_ok (params : Slice U32) :
     ∀ (self : check.Checker) (next : inductive.ctor_fields.closure) (values : alloc.vec.Vec U32) (body : U32)
       (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      check.Checker.telescope_loop inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = params →
+      check.Checker.telescope_loop inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = Result.ok out → next = params →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
@@ -1108,7 +1108,7 @@ local; the walk ends at the first body that is not a Π node, instantiated at al
 theorem tele_fields_loop_ok :
     ∀ (self : check.Checker) (next : inductive.ctor_fields.closure_1) (values : alloc.vec.Vec U32) (body : U32)
       (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      check.Checker.telescope_loop inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out →
+      check.Checker.telescope_loop inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = Result.ok out →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
@@ -1232,7 +1232,7 @@ handles are used up: each further Π binder opens a fresh checked local at its u
 theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
     ∀ (self : check.Checker) (next : inductive.minor_premise.closure) (values : alloc.vec.Vec U32) (body : U32)
       (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = opened →
+      check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = Result.ok out → next = opened →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
@@ -1358,7 +1358,7 @@ fields), and the binders after them open fresh checked locals at their unannotat
 theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
     ∀ (k : Nat) (self : check.Checker) (next : inductive.minor_premise.closure) (values : alloc.vec.Vec U32) (body : U32)
       (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
-      check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = opened →
+      check.Checker.telescope_loop inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = Result.ok out → next = opened →
       ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
         ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
@@ -1478,7 +1478,7 @@ instantiated at the parameters; the remaining Π binders open fresh checked fiel
 returned type is the final body instantiated at the parameters and the fields. -/
 theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
     {params : Slice U32} {fields : alloc.vec.Vec U32} {ret : U32}
-    (h : inductive.ctor_fields ck c params = ok (.Ok (fields, ret), ck'))
+    (h : inductive.ctor_fields ck c params = Result.ok (.Ok (fields, ret), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :

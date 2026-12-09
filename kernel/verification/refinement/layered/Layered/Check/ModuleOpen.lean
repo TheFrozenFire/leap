@@ -10,10 +10,10 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Layered.Check
 
 structure OpenPreflight (inp : parse.Input) (arg : parse.artifact.Module) : Prop where
-  ready : parse.transaction.Input.transaction_ready inp = ok (.Ok ())
-  inactive : parse.views.Input.in_module inp = ok false
-  registered : parse.views.Input.native_module_name inp arg.index = ok (some arg.name)
-  owned : parse.views.Input.has_unowned_declarations inp = ok false
+  ready : parse.transaction.Input.transaction_ready inp = Result.ok (.Ok ())
+  inactive : parse.views.Input.in_module inp = Result.ok false
+  registered : parse.views.Input.native_module_name inp arg.index = Result.ok (some arg.name)
+  owned : parse.views.Input.has_unowned_declarations inp = Result.ok false
 
 /-- Empty import lists return the empty resolved vectors without reading an artifact. -/
 theorem resolve_imports_empty {arg : parse.artifact.Module} (input : parse.Input)
@@ -35,16 +35,16 @@ structure OpenBinds (before after : parse.Input) (arg : parse.artifact.Module)
   preflight : OpenPreflight before arg
   promoted : parse.Input
   marked : parse.Input
-  publication : parse.transaction.Input.checkpoint before = ok (.Ok pair.publication, promoted)
-  moduleMark : parse.transaction.Input.checkpoint promoted = ok (.Ok pair.module, marked)
+  publication : parse.transaction.Input.checkpoint before = Result.ok (.Ok pair.publication, promoted)
+  moduleMark : parse.transaction.Input.checkpoint promoted = Result.ok (.Ok pair.module, marked)
   enter : parse.views.Input.enter_module_view marked arg.index arg.name imports.direct.deref
-    arg.partial_axioms = ok (.Ok (), after)
+    arg.partial_axioms = Result.ok (.Ok (), after)
   toolchain : pair.toolchain = arg.toolchain
 
 theorem registered_name {arg : parse.artifact.Module} {found : Option Str}
     (h : core.cmp.PartialEq.ne.trait_default
       (core.option.Option.Insts.CoreCmpPartialEqOption
-        (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) found (some arg.name) = ok false) :
+        (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) found (some arg.name) = Result.ok false) :
     found = some arg.name := by
   cases found with
   | none =>
@@ -58,7 +58,7 @@ theorem registered_name {arg : parse.artifact.Module} {found : Option Str}
 
 theorem open_module_binds {before after : parse.Input} {arg : parse.artifact.Module}
     {imports : parse.artifact.ResolvedImports} {pair : parse.artifact.ModuleCheckpoint}
-    (h : parse.artifact.Input.open_module_artifact before arg imports = ok (.Ok pair, after)) :
+    (h : parse.artifact.Input.open_module_artifact before arg imports = Result.ok (.Ok pair, after)) :
     Nonempty (OpenBinds before after arg imports pair) := by
   unfold parse.artifact.Input.open_module_artifact at h
   obtain ⟨ready, hReady, h⟩ := bind_eq_ok h
@@ -78,7 +78,7 @@ theorem open_module_binds {before after : parse.Input} {arg : parse.artifact.Mod
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
       | false =>
-        have hRegistered := hFound.trans (congrArg ok (registered_name hDiffers))
+        have hRegistered := hFound.trans (congrArg Result.ok (registered_name hDiffers))
         obtain ⟨unowned, hUnowned, h⟩ := bind_eq_ok h
         cases unowned with
         | true =>
@@ -108,9 +108,9 @@ theorem open_module_binds {before after : parse.Input} {arg : parse.artifact.Mod
 
 theorem begin_module_binds {before after : parse.Input} {arg : parse.artifact.Module}
     {pair : parse.artifact.ModuleCheckpoint}
-    (h : parse.artifact.Input.begin_module_artifact before arg = ok (.Ok pair, after)) :
-    parse.Input.ensure_publishes before = ok (.Ok ()) ∧
-    ∃ imports, parse.artifact.Module.resolve_imports arg before = ok (.Ok imports) ∧
+    (h : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Ok pair, after)) :
+    parse.Input.ensure_publishes before = Result.ok (.Ok ()) ∧
+    ∃ imports, parse.artifact.Module.resolve_imports arg before = Result.ok (.Ok imports) ∧
       Nonempty (OpenBinds before after arg imports pair) := by
   unfold parse.artifact.Input.begin_module_artifact at h
   obtain ⟨canPublish, hPublish, h⟩ := bind_eq_ok h
@@ -127,26 +127,26 @@ inductive OpenRefusal (before : parse.Input) (arg : parse.artifact.Module) :
     parse.Input → Prop where
   | unchanged : OpenRefusal before arg before
   | publication {error output} :
-      parse.transaction.Input.checkpoint before = ok (.Err error, output) →
+      parse.transaction.Input.checkpoint before = Result.ok (.Err error, output) →
       OpenRefusal before arg output
   | moduleMark {publication promoted refused error verdict output} :
-      parse.transaction.Input.checkpoint before = ok (.Ok publication, promoted) →
-      parse.transaction.Input.checkpoint promoted = ok (.Err error, refused) →
-      parse.transaction.Input.rollback refused publication = ok (verdict, output) →
+      parse.transaction.Input.checkpoint before = Result.ok (.Ok publication, promoted) →
+      parse.transaction.Input.checkpoint promoted = Result.ok (.Err error, refused) →
+      parse.transaction.Input.rollback refused publication = Result.ok (verdict, output) →
       OpenRefusal before arg output
   | enter {publication moduleMark promoted marked refused imports error verdict output} :
-      parse.transaction.Input.checkpoint before = ok (.Ok publication, promoted) →
-      parse.transaction.Input.checkpoint promoted = ok (.Ok moduleMark, marked) →
+      parse.transaction.Input.checkpoint before = Result.ok (.Ok publication, promoted) →
+      parse.transaction.Input.checkpoint promoted = Result.ok (.Ok moduleMark, marked) →
       parse.views.Input.enter_module_view marked arg.index arg.name imports arg.partial_axioms =
-        ok (.Err error, refused) →
+        Result.ok (.Err error, refused) →
       parse.artifact.Input.rollback_module_artifact refused
         { module := moduleMark, publication := publication, toolchain := arg.toolchain } =
-        ok (verdict, output) →
+        Result.ok (verdict, output) →
       OpenRefusal before arg output
 
 theorem open_module_refusal {before after : parse.Input} {arg : parse.artifact.Module}
     {imports : parse.artifact.ResolvedImports} {error : error_ast.Error error.Diagnostic}
-    (call : parse.artifact.Input.open_module_artifact before arg imports = ok (.Err error, after)) :
+    (call : parse.artifact.Input.open_module_artifact before arg imports = Result.ok (.Err error, after)) :
     OpenRefusal before arg after := by
   unfold parse.artifact.Input.open_module_artifact at call
   obtain ⟨ready, _, call⟩ := bind_eq_ok call
@@ -191,7 +191,7 @@ theorem open_module_refusal {before after : parse.Input} {arg : parse.artifact.M
 
 theorem begin_module_refusal {before after : parse.Input} {arg : parse.artifact.Module}
     {error : error_ast.Error error.Diagnostic}
-    (call : parse.artifact.Input.begin_module_artifact before arg = ok (.Err error, after)) :
+    (call : parse.artifact.Input.begin_module_artifact before arg = Result.ok (.Err error, after)) :
     OpenRefusal before arg after := by
   unfold parse.artifact.Input.begin_module_artifact at call
   obtain ⟨ready, _, call⟩ := bind_eq_ok call

@@ -32,7 +32,7 @@ private theorem declaration_loop_not_ok (block : parse.artifact.decls.BlockReade
       induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10,
       block.declaration_loop i input reader group index unsafeFlag partialFlag params tyRef tag
         ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 =
-        ok (.inl (.Ok row, tail)) → False := by
+        Result.ok (.inl (.Ok row, tail)) → False := by
   partial_induct parse.artifact.decls.BlockReader.declaration_loop
   intro loop ih i input reader group index unsafeFlag partialFlag params tyRef tag ty np ni nm nn k
     induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 read
@@ -78,7 +78,7 @@ private theorem declaration_loop_not_ok (block : parse.artifact.decls.BlockReade
   · cases Result.ok_injective read
 
 private theorem group_eq_single {g : parse.artifact.decls.Group}
-    (h : parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq g .Single = ok true) :
+    (h : parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq g .Single = Result.ok true) :
     g = .Single := by
   have agrees := Result.ok_injective h
   cases g <;> simp [parse.artifact.decls.Group.read_discriminant] at agrees ⊢
@@ -108,13 +108,13 @@ private theorem payload_wire_tags :
 private theorem quotient_kind_text
     (text : Str) (valid : (do
       let isType ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "type")
-      if isType then ok true else
+      if isType then Result.ok true else
         let isCtor ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "ctor")
-        if isCtor then ok true else
+        if isCtor then Result.ok true else
           let isLift ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "lift")
-          if isLift then ok true else
+          if isLift then Result.ok true else
             let isInd ← Str.Insts.CoreCmpPartialEqStr.eq text (toStr "ind")
-            if isInd then ok true else ok false) = ok true) :
+            if isInd then Result.ok true else Result.ok false) = Result.ok true) :
     text = toStr "type" ∨ text = toStr "ctor" ∨ text = toStr "lift" ∨ text = toStr "ind" := by
   simp only [Leap.Refinement.Models.str_partialEq_spec, bind_ok] at valid
   by_cases ty : text = toStr "type"
@@ -151,8 +151,8 @@ theorem quotient_wire_strings :
 
 private theorem stringOfStr_eq_of_strToUTF8 {s : Str} {text : String}
     (h : Leap.EndStatement.strToUTF8? s = some text) :
-    core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str s = ok text := by
-  change StdModel.stringOfStr s = ok text
+    core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str s = Result.ok text := by
+  change StdModel.stringOfStr s = Result.ok text
   unfold Leap.EndStatement.strToUTF8? at h
   have hba :
       ByteArray.mk (s.val.map fun b => UInt8.ofNat b.val).toArray =
@@ -169,7 +169,7 @@ dependency tables. -/
 def WireRefResolves (rows : parse.artifact.arena.Rows) (imported : Slice parse.artifact.InstalledRows)
     (table : parse.artifact.arena.Table) (wire : WireRow) (key : U32) : Prop :=
   ∃ ref : parse.artifact.wire.Row,
-    wire = wireRow ref ∧ parse.artifact.arena.resolve ref rows imported table = ok (.Ok key)
+    wire = wireRow ref ∧ parse.artifact.arena.resolve ref rows imported table = Result.ok (.Ok key)
 
 /-- A recursor rule's decoded constructor, field count and right-hand side match
 the installed rule's resolved handles. -/
@@ -278,7 +278,7 @@ private theorem option_map_arc_identity {o : Option env.Identity}
     {mapped : Option (alloc.sync.Arc env.Identity)}
     (h : core.option.Option.map
       parse.artifact.decls.BlockReader.declaration.closure_1.Insts.CoreOpsFunctionFnOnceTupleIdentityArcIdentity
-      o () = ok mapped) :
+      o () = Result.ok mapped) :
     mapped = o.map alloc.sync.Arc.new := by
   unfold core.option.Option.map at h
   cases o with
@@ -314,19 +314,19 @@ set_option maxHeartbeats 1400000 in
 theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
-    (call : block.declaration input reader group index = ok (.Ok row, tail)) :
+    (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) :
     ∃ (unsafeFlag partialFlag : Bool) (params : alloc.vec.Vec U32)
       (operands : List (parse.artifact.wire.Row × U32)) (typeRef : parse.artifact.wire.Row)
       (kindStart kindBody : parse.artifact.wire.Reader) (kindTag : U8) (allowOwnBlock : Bool) (ty : U32),
       reads readPayloadHeader (remainingBytes reader)
         (unsafeFlag, partialFlag, operands.map (wireRow ∘ Prod.fst), wireRow typeRef)
         (remainingBytes kindStart) ∧
-      kindStart.byte = ok (.Ok kindTag, kindBody) ∧
+      kindStart.byte = Result.ok (.Ok kindTag, kindBody) ∧
       (∀ op ∈ operands, PayloadNameAt block false op.1 op.2) ∧
       params.val = operands.map Prod.snd ∧
-      block.term input typeRef allowOwnBlock = ok (.Ok ty) ∧
+      block.term input typeRef allowOwnBlock = Result.ok (.Ok ty) ∧
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.rows.declarations index =
-        ok row.name ∧ row.params = params ∧ row.ty = ty ∧ row.unsafe_ = unsafeFlag ∧
+        Result.ok row.name ∧ row.params = params ∧ row.ty = ty ∧ row.unsafe_ = unsafeFlag ∧
       row.«partial» = partialFlag ∧
       (row.«partial» = true → ∃ value hints, row.kind = .Definition value hints) ∧
       ∃ (identityStart : parse.artifact.wire.Reader) (kind : KindRec) (identity : IdentityRec),
@@ -749,7 +749,7 @@ the artifact reader and matches every decoded field to the installed declaration
 theorem declaration_payload_decoded {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
-    (call : block.declaration input reader group index = ok (.Ok row, tail)) :
+    (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) :
     ∃ record : PayloadRec,
       reads readPayload (remainingBytes reader) record (remainingBytes tail) ∧
       PayloadFieldsRead block.rows block.imported record row := by
@@ -771,7 +771,7 @@ flags clear and no identity. -/
 theorem replayed_quotient_row_shape {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl} {tag : String}
-    (read : block.declaration input reader group index = ok (.Ok row, tail))
+    (read : block.declaration input reader group index = Result.ok (.Ok row, tail))
     (kind : row.kind = .Quot tag) :
     group = .Single ∧ row.unsafe_ = false ∧ row.«partial» = false ∧ row.identity = none := by
   unfold parse.artifact.decls.BlockReader.declaration at read
@@ -929,14 +929,14 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
       (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader)}
     (onlyRow : rows.val = [row])
     (call : parse.artifact.decls.BlockReader.read_block_loop0_loop1 dir rows before reader start
-      0#usize = ok out) :
+      0#usize = Result.ok out) :
     match out with
     | .inl (after, tail) =>
       tail = reader ∧ ∃ env' display,
-        env.Environment.insert before.env row = ok (core.result.Result.Ok (), env') ∧
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) dir.display start = ok display ∧
+        env.Environment.insert before.env row = Result.ok (core.result.Result.Ok (), env') ∧
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) dir.display start = Result.ok display ∧
         parse.views.Input.register_artifact_declaration { before with env := env' }
-          row.name display = ok after
+          row.name display = Result.ok after
     | .inr (.Err _, _, _) => True
     | .inr (.Ok _, _, _) => False := by
   rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
@@ -977,16 +977,16 @@ set_option maxHeartbeats 600000 in
 and inserts and registers that same row. -/
 theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {start : Usize}
-    (call : block.read_block before reader .Single 1#usize start = ok (.Ok (), after, tail)) :
+    (call : block.read_block before reader .Single 1#usize start = Result.ok (.Ok (), after, tail)) :
     ∃ row checked count env' display,
-      block.declaration before reader .Single start = ok (.Ok row, tail) ∧
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = ok display ∧
+      block.declaration before reader .Single start = Result.ok (.Ok row, tail) ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = Result.ok display ∧
       (∀ tag, row.kind = .Quot tag →
         row.unsafe_ = false ∧ row.«partial» = false ∧ row.identity = none ∧
-        quotient.check_replayed before row display = ok (.Ok (), checked)) ∧
-      env.Environment.insert checked.env row = ok (core.result.Result.Ok (), env') ∧
+        quotient.check_replayed before row display = Result.ok (.Ok (), checked)) ∧
+      env.Environment.insert checked.env row = Result.ok (core.result.Result.Ok (), env') ∧
       parse.views.Input.register_artifact_declaration { checked with count, env := env' }
-        row.name display = ok after := by
+        row.name display = Result.ok after := by
   unfold parse.artifact.decls.BlockReader.read_block at call
   rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>
       try (intro impossible; cases impossible)
@@ -1028,8 +1028,8 @@ theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before af
     obtain ⟨stage, checkedAt, call⟩ := bind_eq_ok call
     have ready : ∃ checked, stage = .inl (block.directory, checked) ∧
         ∀ tag, row.kind = .Quot tag → ∃ display,
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = ok display ∧
-          quotient.check_replayed before row display = ok (.Ok (), checked) := by
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = Result.ok display ∧
+          quotient.check_replayed before row display = Result.ok (.Ok (), checked) := by
       cases round : row.kind <;> rw [round] at tested <;> cases Result.ok_injective tested
       all_goals try (solve | exact ⟨before, (Result.ok_injective checkedAt).symm, by simp⟩)
       simp only [↓reduceIte, firstAt, bind_ok] at checkedAt

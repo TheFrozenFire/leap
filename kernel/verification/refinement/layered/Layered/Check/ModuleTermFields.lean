@@ -14,8 +14,8 @@ appended to the term payload. -/
 inductive ArgumentWrites : Encoder → List U32 → List Row → Encoder → Prop
   | nil {encoder} : ArgumentWrites encoder [] [] encoder
   | cons {before source rest encoded row wrote refs final}
-      (level : before.level source = ok (.Ok row, encoded))
-      (reference : encoded.terms.row row = ok wrote)
+      (level : before.level source = Result.ok (.Ok row, encoded))
+      (reference : encoded.terms.row row = Result.ok wrote)
       (following : ArgumentWrites { encoded with terms := wrote } rest refs final) :
       ArgumentWrites before (source :: rest) (row :: refs) final
 
@@ -23,7 +23,7 @@ private theorem argument_writes (head : U32)
     (levels : expr_ast.universe_args.UniverseArgs) (ref : Row) (args : Slice U32)
     (input after : parse.Input) :
     ∀ encoder index output,
-      parse.artifact.arena.Encoder.write_term_loop encoder head levels ref args index input after = ok output →
+      parse.artifact.arena.Encoder.write_term_loop encoder head levels ref args index input after = Result.ok output →
       match output with
       | .inl (.Ok (), _) => False
       | .inl (.Err _, _) => True
@@ -67,64 +67,64 @@ private theorem argument_writes (head : U32)
 children already carry local indices at this boundary. -/
 inductive TermFieldWrites (before : Encoder) : Node → Encoder → Prop
   | bound {index tag final}
-      (tagAt : before.terms.byte 0#u8 = ok tag)
-      (indexAt : tag.u32 index = ok final) :
+      (tagAt : before.terms.byte 0#u8 = Result.ok tag)
+      (indexAt : tag.u32 index = Result.ok final) :
       TermFieldWrites before (.Bound index) { before with terms := final }
   | sort {level encoded row tag final}
-      (source : before.level level = ok (.Ok row, encoded))
-      (tagAt : encoded.terms.byte 1#u8 = ok tag)
-      (refAt : tag.row row = ok final) :
+      (source : before.level level = Result.ok (.Ok row, encoded))
+      (tagAt : encoded.terms.byte 1#u8 = Result.ok tag)
+      (refAt : tag.row row = Result.ok final) :
       TermFieldWrites before (.Sort level) { encoded with terms := final }
   | const {head levels encoded row tag headEnd countStart countEnd args refs final}
-      (source : before.declaration head = ok (.Ok row, encoded))
-      (tagAt : encoded.terms.byte 2#u8 = ok tag)
-      (refAt : tag.row row = ok headEnd)
+      (source : before.declaration head = Result.ok (.Ok row, encoded))
+      (tagAt : encoded.terms.byte 2#u8 = Result.ok tag)
+      (refAt : tag.row row = Result.ok headEnd)
       (counted : expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
-        levels = ok countStart)
-      (count : headEnd.count (Slice.len countStart) = ok (.Ok (), countEnd))
-      (arguments : expr_ast.universe_args.UniverseArgs.as_slice levels = ok args)
+        levels = Result.ok countStart)
+      (count : headEnd.count (Slice.len countStart) = Result.ok (.Ok (), countEnd))
+      (arguments : expr_ast.universe_args.UniverseArgs.as_slice levels = Result.ok args)
       (wrote : ArgumentWrites { encoded with terms := countEnd } args.val refs final) :
       TermFieldWrites before (.Const head levels) final
   | app {left right tag middle final}
-      (tagAt : before.terms.byte 3#u8 = ok tag)
-      (leftAt : tag.row (ownRow left) = ok middle)
-      (rightAt : middle.row (ownRow right) = ok final) :
+      (tagAt : before.terms.byte 3#u8 = Result.ok tag)
+      (leftAt : tag.row (ownRow left) = Result.ok middle)
+      (rightAt : middle.row (ownRow right) = Result.ok final) :
       TermFieldWrites before (.App left right) { before with terms := final }
   | lam {left right tag middle final}
-      (tagAt : before.terms.byte 4#u8 = ok tag)
-      (leftAt : tag.row (ownRow left) = ok middle)
-      (rightAt : middle.row (ownRow right) = ok final) :
+      (tagAt : before.terms.byte 4#u8 = Result.ok tag)
+      (leftAt : tag.row (ownRow left) = Result.ok middle)
+      (rightAt : middle.row (ownRow right) = Result.ok final) :
       TermFieldWrites before (.Lam left right) { before with terms := final }
   | pi {left right tag middle final}
-      (tagAt : before.terms.byte 5#u8 = ok tag)
-      (leftAt : tag.row (ownRow left) = ok middle)
-      (rightAt : middle.row (ownRow right) = ok final) :
+      (tagAt : before.terms.byte 5#u8 = Result.ok tag)
+      (leftAt : tag.row (ownRow left) = Result.ok middle)
+      (rightAt : middle.row (ownRow right) = Result.ok final) :
       TermFieldWrites before (.Pi left right) { before with terms := final }
   | letE {typeId valueId bodyId tag typeEnd valueEnd final}
-      (tagAt : before.terms.byte 6#u8 = ok tag)
-      (typeAt : tag.row (ownRow typeId) = ok typeEnd)
-      (valueAt : typeEnd.row (ownRow valueId) = ok valueEnd)
-      (bodyAt : valueEnd.row (ownRow bodyId) = ok final) :
+      (tagAt : before.terms.byte 6#u8 = Result.ok tag)
+      (typeAt : tag.row (ownRow typeId) = Result.ok typeEnd)
+      (valueAt : typeEnd.row (ownRow valueId) = Result.ok valueEnd)
+      (bodyAt : valueEnd.row (ownRow bodyId) = Result.ok final) :
       TermFieldWrites before (.Let typeId valueId bodyId) { before with terms := final }
   | proj {parent field child row encoded tag parentEnd fieldEnd final}
-      (source : before.declaration parent = ok (.Ok row, encoded))
-      (tagAt : encoded.terms.byte 7#u8 = ok tag)
-      (parentAt : tag.row row = ok parentEnd)
-      (fieldAt : parentEnd.u32 field = ok fieldEnd)
-      (childAt : fieldEnd.row (ownRow child) = ok final) :
+      (source : before.declaration parent = Result.ok (.Ok row, encoded))
+      (tagAt : encoded.terms.byte 7#u8 = Result.ok tag)
+      (parentAt : tag.row row = Result.ok parentEnd)
+      (fieldAt : parentEnd.u32 field = Result.ok fieldEnd)
+      (childAt : fieldEnd.row (ownRow child) = Result.ok final) :
       TermFieldWrites before (.Proj parent field child) { encoded with terms := final }
   | nat {value supported tag final}
-      (supt : before.address_literal_support false = ok (.Ok (), supported))
-      (tagAt : supported.terms.byte 8#u8 = ok tag)
+      (supt : before.address_literal_support false = Result.ok (.Ok (), supported))
+      (tagAt : supported.terms.byte 8#u8 = Result.ok tag)
       (number : parse.artifact.arena.write_nat tag (alloc.sync.Arc.deref value) =
-        ok (.Ok (), final)) :
+        Result.ok (.Ok (), final)) :
       TermFieldWrites before (.Nat value) { supported with terms := final }
   | str {value supported tag string bytes final}
-      (supt : before.address_literal_support true = ok (.Ok (), supported))
-      (tagAt : supported.terms.byte 9#u8 = ok tag)
-      (asText : alloc.string.String.as_str (alloc.sync.Arc.deref value) = ok string)
-      (asBytes : core.str.Str.as_bytes string = ok bytes)
-      (text : tag.blob bytes = ok (.Ok (), final)) :
+      (supt : before.address_literal_support true = Result.ok (.Ok (), supported))
+      (tagAt : supported.terms.byte 9#u8 = Result.ok tag)
+      (asText : alloc.string.String.as_str (alloc.sync.Arc.deref value) = Result.ok string)
+      (asBytes : core.str.Str.as_bytes string = Result.ok bytes)
+      (text : tag.blob bytes = Result.ok (.Ok (), final)) :
       TermFieldWrites before (.Str value) { supported with terms := final }
 
 open Lean.Parser.Tactic in
@@ -138,7 +138,7 @@ local macro "reduce_term_write " h:ident : tactic => do
 
 /-- A successful key write emits exactly the fields of its term constructor. -/
 theorem write_term_fields {before final : Encoder} {node : Node}
-    (written : before.write_term node = ok (.Ok (), final)) : TermFieldWrites before node final := by
+    (written : before.write_term node = Result.ok (.Ok (), final)) : TermFieldWrites before node final := by
   unfold parse.artifact.arena.Encoder.write_term at written
   cases node
   all_goals reduce_term_write written

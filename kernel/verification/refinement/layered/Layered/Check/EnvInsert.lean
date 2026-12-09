@@ -22,7 +22,7 @@ theorem lawfulEq_u32 : LawfulEq core.cmp.EqU32 := by
 
 theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment}
-    (h : env.Environment.decls_mut ev = ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
+    (h : env.Environment.decls_mut ev = Result.ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
     m = ev.decls ∧ (back m').decls = m' ∧ (back m').checking_cache = none ∧ (back m').names = ev.names ∧
       (back m').name_map = ev.name_map ∧ (back m').name_keys = ev.name_keys ∧
       (back m').name_intern = ev.name_intern := by
@@ -39,11 +39,11 @@ the name tables. -/
 theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
     {m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment} (h : EnvRows ev rows)
-    (hdm : env.Environment.decls_mut ev0 = ok (m1, back)) (hdec : ev0.decls = ev.decls)
+    (hdm : env.Environment.decls_mut ev0 = Result.ok (m1, back)) (hdec : ev0.decls = ev.decls)
     (hnm : ev0.names = ev.names) (hnmap : ev0.name_map = ev.name_map) (hnk : ev0.name_keys = ev.name_keys)
     (hni : ev0.name_intern = ev.name_intern)
     (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1 d.name d = ok m2) :
+      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1 d.name d = Result.ok m2) :
     EnvRows (back m2) (Function.update rows d.name (some d)) ∧ (back m2).names = ev.names ∧
       (back m2).name_map = ev.name_map ∧ (back m2).name_keys = ev.name_keys ∧
       (back m2).name_intern = ev.name_intern := by
@@ -51,7 +51,7 @@ theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.
 
 /-- `Environment::put` writes `d` at `d.name` and keeps the name tables. -/
 theorem env_put_rows {ev ev0 ev' : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (h : EnvRows ev rows) (hpu : env.Environment.put ev0 d = ok ev')
+    (h : EnvRows ev rows) (hpu : env.Environment.put ev0 d = Result.ok ev')
     (hd : ev0.decls = ev.decls) (hn : ev0.names = ev.names) (hm : ev0.name_map = ev.name_map)
     (hk : ev0.name_keys = ev.name_keys) (hint : ev0.name_intern = ev.name_intern) :
     EnvRows ev' (Function.update rows d.name (some d)) ∧
@@ -77,7 +77,7 @@ theorem env_put_rows {ev ev0 ev' : env.Environment} {rows : U32 → Option env.D
 
 /-- An accepted `Environment::insert` of `d` writes the row of `d.name`, which was undeclared. -/
 theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (h : EnvRows ev rows) (hi : env.Environment.insert ev d = ok (.Ok (), ev')) :
+    (h : EnvRows ev rows) (hi : env.Environment.insert ev d = Result.ok (.Ok (), ev')) :
     rows d.name = none ∧ EnvRows ev' (Function.update rows d.name (some d)) ∧
       ev'.names = ev.names ∧ ev'.name_map = ev.name_map ∧ ev'.name_keys = ev.name_keys ∧
       ev'.name_intern = ev.name_intern := by

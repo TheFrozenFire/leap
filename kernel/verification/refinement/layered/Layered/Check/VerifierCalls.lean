@@ -15,16 +15,16 @@ inductive DependencyCalls (ev : env.Environment) (ctx : synthetic.Context) (clos
     List native.Op → term.Terms → NativeVerdicts → term.Terms → NativeVerdicts → Prop
   | nil {t vs} : DependencyCalls ev ctx closure [] t vs t vs
   | cons {dep deps t vs t1 vs1 entry after text d} :
-      native.Op.spelling dep = ok text → native.Closure.get closure text = ok (some d) →
-      native.authorized t ev ctx vs d = ok (true, t1, vs1) →
+      native.Op.spelling dep = Result.ok text → native.Closure.get closure text = Result.ok (some d) →
+      native.authorized t ev ctx vs d = Result.ok (true, t1, vs1) →
       DependencyCalls ev ctx closure deps t1 vs1 entry after →
       DependencyCalls ev ctx closure (dep :: deps) t vs entry after
 
 theorem verify_loop_dependencies {ev ctx declName op closure deps answer out after}
     (i : Usize) (t : term.Terms) (vs : NativeVerdicts)
-    (call : native.verify_loop t ev ctx vs declName op closure deps i = ok (.inr (answer, out, after))) :
+    (call : native.verify_loop t ev ctx vs declName op closure deps i = Result.ok (.inr (answer, out, after))) :
     ∃ j entry maps, ¬ j < Slice.len deps ∧ DependencyCalls ev ctx closure (deps.val.drop i.val) t vs entry maps ∧
-      native.verify_loop entry ev ctx maps declName op closure deps j = ok (.inr (answer, out, after)) := by
+      native.verify_loop entry ev ctx maps declName op closure deps j = Result.ok (.inr (answer, out, after)) := by
   by_cases lt : i < Slice.len deps
   · rw [native.verify_loop.eq_def] at call
     simp only [lt, ↓reduceIte] at call
@@ -54,22 +54,22 @@ decreasing_by simp only [step]; omega
 /-- A positive verification reaches a safe definition and checks the requested operation on the
 terms returned by its last dependency. The checkpoint belongs to those terms. -/
 theorem verify_calls {t ev ctx before declName out after}
-    (call : native.verify t ev ctx before declName = ok (true, out, after)) :
+    (call : native.verify t ev ctx before declName = Result.ok (true, out, after)) :
     ∃ spelling text op d body hints closure deps entry kn nat zero succ mark hb en one built boolean v,
-      native.spelling ev declName = ok spelling ∧
-      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref spelling = ok text ∧ native.Op.of text = ok (some op) ∧
+      native.spelling ev declName = Result.ok spelling ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref spelling = Result.ok text ∧ native.Op.of text = Result.ok (some op) ∧
       storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
         U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket U32) ev.decls declName = ok (some d) ∧
+        (core.borrow.Borrow.Blanket U32) ev.decls declName = Result.ok (some d) ∧
       d.params.val = [] ∧ d.unsafe_ = false ∧ d.partial = false ∧ d.kind = .Definition body hints ∧
-      native.Closure.of t ev declName = ok (some closure) ∧ native.Op.dependencies op = ok deps ∧
+      native.Closure.of t ev declName = Result.ok (some closure) ∧ native.Op.dependencies op = Result.ok deps ∧
       DependencyCalls ev ctx closure deps.val t before entry after ∧
-      nbe.Known.new ev ctx = ok kn ∧ kn.nat = some nat ∧ kn.nat_zero = some zero ∧ kn.nat_succ = some succ ∧
-      term.Terms.checkpoint entry = ok mark ∧ native.HEARTBEATS = ok hb ∧
-      nbe.Engine.without_native entry ev ctx hb native.DEPTH = ok en ∧ term.Terms.succ en.t 0#u32 = ok (one, built) ∧
-      native.boolean ev kn = ok boolean ∧
+      nbe.Known.new ev ctx = Result.ok kn ∧ kn.nat = some nat ∧ kn.nat_zero = some zero ∧ kn.nat_succ = some succ ∧
+      term.Terms.checkpoint entry = Result.ok mark ∧ native.HEARTBEATS = Result.ok hb ∧
+      nbe.Engine.without_native entry ev ctx hb native.DEPTH = Result.ok en ∧ term.Terms.succ en.t 0#u32 = Result.ok (one, built) ∧
+      native.boolean ev kn = Result.ok boolean ∧
       native.Verifier.op ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ op declName ev closure =
-        ok (some (), v) ∧ term.Terms.rewind v.en.t mark = ok out := by
+        Result.ok (some (), v) ∧ term.Terms.rewind v.en.t mark = Result.ok out := by
   rw [native.verify.eq_def] at call
   obtain ⟨spelling, spelled, call⟩ := bind_eq_ok call
   obtain ⟨text, deref, call⟩ := bind_eq_ok call

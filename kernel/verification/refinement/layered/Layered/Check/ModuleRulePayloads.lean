@@ -21,7 +21,7 @@ the reader's own rule loop. -/
 def RuleReadAt (block : BlockReader) (input : parse.Input) (wire : RuleRec) (rule : env.Rule) : Prop :=
   ∃ ctor rhs : parse.artifact.wire.Row,
     wire.ctor = wireRow ctor ∧ wire.rhs = wireRow rhs ∧ wire.fields = rule.nfields.val ∧
-    block.decl ctor true = ok (.Ok rule.ctor) ∧ block.term input rhs true = ok (.Ok rule.rhs)
+    block.decl ctor true = Result.ok (.Ok rule.ctor) ∧ block.term input rhs true = Result.ok (.Ok rule.rhs)
 
 private abbrev RuleReadReturn :=
   (core.result.Result env.Decl (error_ast.Error error.Diagnostic) × Reader) ⊕
@@ -50,7 +50,7 @@ private theorem read_rule_loop (block : BlockReader) :
     ∀ number input reader group index unsafeFlag partialFlag params tyRef tag ty np ni nm nn k
       induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 returned,
       block.declaration_loop number input reader group index unsafeFlag partialFlag params tyRef tag
-        ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 = ok returned →
+        ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 = Result.ok returned →
       ruleReadResult { block with block := number } input reader rules j.val count.val np ni nm nn k induct returned := by
   partial_induct parse.artifact.decls.BlockReader.declaration_loop
   intro loop ih number input reader group index unsafeFlag partialFlag params tyRef tag ty np ni nm nn k
@@ -139,7 +139,7 @@ theorem read_rule_payloads {block : BlockReader} {number : U32} {input : parse.I
     {s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
     (call : block.declaration_loop number input reader group index unsafeFlag partialFlag params tyRef tag
       ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 =
-      ok (.inr (tail, np', ni', nm', nn', installed, k', induct'))) :
+      Result.ok (.inr (tail, np', ni', nm', nn', installed, k', induct'))) :
     ∃ records : List (RuleRec × env.Rule),
       records.length = count.val - j.val ∧
       reads (readMany records.length readRule) (remainingBytes reader) (records.map Prod.fst) (remainingBytes tail) ∧
@@ -156,7 +156,7 @@ theorem read_rule_payloads_header {block : BlockReader} {number : U32} {input : 
     {s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
     (call : block.declaration_loop number input reader group index unsafeFlag partialFlag params tyRef tag
       ty np ni nm nn k induct count rules j s s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 =
-      ok (.inr (tail, np', ni', nm', nn', installed, k', induct'))) :
+      Result.ok (.inr (tail, np', ni', nm', nn', installed, k', induct'))) :
     np' = np ∧ ni' = ni ∧ nm' = nm ∧ nn' = nn ∧ k' = k ∧ induct' = induct ∧
     ∃ records : List (RuleRec × env.Rule),
       records.length = count.val - j.val ∧
@@ -171,11 +171,11 @@ inductive RuleWrites : Encoder → Writer → List env.Rule → Encoder → Writ
   | nil {encoder writer} : RuleWrites encoder writer [] encoder writer
   | cons {encoder writer afterCtor ctorEnd fieldEnd nextEncoder nextWriter final output
       rule rules ctorRef rhsRef}
-      (ctor : encoder.declaration rule.ctor = ok (.Ok ctorRef, afterCtor))
-      (ctorAt : writer.row ctorRef = ok ctorEnd)
-      (fieldsAt : ctorEnd.count rule.nfields = ok (.Ok (), fieldEnd))
-      (rhs : afterCtor.term rule.rhs = ok (.Ok rhsRef, nextEncoder))
-      (rhsAt : fieldEnd.row rhsRef = ok nextWriter)
+      (ctor : encoder.declaration rule.ctor = Result.ok (.Ok ctorRef, afterCtor))
+      (ctorAt : writer.row ctorRef = Result.ok ctorEnd)
+      (fieldsAt : ctorEnd.count rule.nfields = Result.ok (.Ok (), fieldEnd))
+      (rhs : afterCtor.term rule.rhs = Result.ok (.Ok rhsRef, nextEncoder))
+      (rhsAt : fieldEnd.row rhsRef = Result.ok nextWriter)
       (rest : RuleWrites nextEncoder nextWriter rules final output) :
       RuleWrites encoder writer (rule :: rules) final output
 
@@ -190,7 +190,7 @@ private def ruleWriteResult (encoder : Encoder) (writer : Writer) (rules : List 
 private theorem write_rule_loop :
     ∀ encoder writer declName params ty np ni nm nn rules k induct unsafeFlag partialFlag id j stage1 stage2 returned,
       parse.artifact.decls.write_decl_loop encoder writer declName params ty np ni nm nn rules k induct
-        unsafeFlag partialFlag id j stage1 stage2 = ok returned →
+        unsafeFlag partialFlag id j stage1 stage2 = Result.ok returned →
       ruleWriteResult encoder writer (rules.val.drop j.val) returned := by
   partial_induct parse.artifact.decls.write_decl_loop
   intro loop ih encoder writer declName params ty np ni nm nn rules k induct unsafeFlag partialFlag id j stage1 stage2
@@ -260,7 +260,7 @@ theorem write_rule_payloads {encoder final : Encoder} {writer output : Writer}
     {declName ty induct : U32} {params : alloc.vec.Vec U32} {np ni nm nn j : Usize} {rules : Rules}
     {k unsafeFlag partialFlag : Bool} {id : Option (alloc.sync.Arc env.Identity)} {stage1 stage2 : parse.Input}
     (call : parse.artifact.decls.write_decl_loop encoder writer declName params ty np ni nm nn
-      rules k induct unsafeFlag partialFlag id j stage1 stage2 = ok (.inr (final, output))) :
+      rules k induct unsafeFlag partialFlag id j stage1 stage2 = Result.ok (.inr (final, output))) :
     RuleWrites encoder writer (rules.val.drop j.val) final output :=
   write_rule_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
 
@@ -268,7 +268,7 @@ theorem write_rule_loop_no_early_success {encoder output : Encoder} {writer tail
     {declName ty induct : U32} {params : alloc.vec.Vec U32} {np ni nm nn j : Usize} {rules : Rules}
     {k unsafeFlag partialFlag : Bool} {id : Option (alloc.sync.Arc env.Identity)} {stage1 stage2 : parse.Input}
     (call : parse.artifact.decls.write_decl_loop encoder writer declName params ty np ni nm nn
-      rules k induct unsafeFlag partialFlag id j stage1 stage2 = ok (.inl (.Ok (), output, tail))) :
+      rules k induct unsafeFlag partialFlag id j stage1 stage2 = Result.ok (.inl (.Ok (), output, tail))) :
     False :=
   write_rule_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
 
@@ -277,8 +277,8 @@ the successive encoder calls on the corresponding physical rule. -/
 inductive RuleOperandsWritten : Encoder → List env.Rule → List RuleRec → Encoder → Prop
   | nil {encoder} : RuleOperandsWritten encoder [] [] encoder
   | cons {encoder afterCtor afterRhs final rule rules ctorRef rhsRef records}
-      (ctor : encoder.declaration rule.ctor = ok (.Ok ctorRef, afterCtor))
-      (rhs : afterCtor.term rule.rhs = ok (.Ok rhsRef, afterRhs))
+      (ctor : encoder.declaration rule.ctor = Result.ok (.Ok ctorRef, afterCtor))
+      (rhs : afterCtor.term rule.rhs = Result.ok (.Ok rhsRef, afterRhs))
       (rest : RuleOperandsWritten afterRhs rules records final) :
       RuleOperandsWritten encoder (rule :: rules)
         (⟨wireRow ctorRef, rule.nfields.val, wireRow rhsRef⟩ :: records) final

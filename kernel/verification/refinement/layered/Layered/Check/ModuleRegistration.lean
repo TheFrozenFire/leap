@@ -17,7 +17,7 @@ private def familyNames (t : declaration.Inductive) : List U32 :=
 
 private theorem shared_vec_iter_rest {T : Type} {v : alloc.vec.Vec T} {iter : core.slice.iter.Iter T}
     (call : SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-      alloc.alloc.Global v = ok iter) :
+      alloc.alloc.Global v = Result.ok iter) :
     sliceRest iter = v.val := by
   unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at call
   unfold core.slice.Slice.iter at call
@@ -26,7 +26,7 @@ private theorem shared_vec_iter_rest {T : Type} {v : alloc.vec.Vec T} {iter : co
 
 private theorem constructor_names_loop :
     ∀ (iter : core.slice.iter.Iter declaration.Constructor) (names out : alloc.vec.Vec U32),
-      declaration.Declaration.names_loop0_loop0 iter names = ok out →
+      declaration.Declaration.names_loop0_loop0 iter names = Result.ok out →
       out.val = names.val ++ (sliceRest iter).map (·.signature.name) := by
   partial_induct declaration.Declaration.names_loop0_loop0
   intro loop ih iter names out call
@@ -47,7 +47,7 @@ private theorem constructor_names_loop :
 
 private theorem family_names_loop :
     ∀ (iter : core.slice.iter.Iter declaration.Inductive) (names types out formers : alloc.vec.Vec U32),
-      declaration.Declaration.names_loop0 iter names types = ok (out, formers) →
+      declaration.Declaration.names_loop0 iter names types = Result.ok (out, formers) →
       out.val = names.val ++ (sliceRest iter).flatMap familyNames ∧
       formers.val = types.val ++ (sliceRest iter).map (·.signature.name) := by
   partial_induct declaration.Declaration.names_loop0
@@ -76,7 +76,7 @@ private theorem family_names_loop :
 /-- The registration input enumerates each former immediately before its own
 constructors, and supplies the former list separately for recursor registration. -/
 theorem declaration_inductive_names {block : declaration.InductiveBlock}
-    {names types : alloc.vec.Vec U32} (call : declaration.Declaration.names (.Inductive block) = ok (names, types)) :
+    {names types : alloc.vec.Vec U32} (call : declaration.Declaration.names (.Inductive block) = Result.ok (names, types)) :
     names.val = block.types.val.flatMap (fun t => t.signature.name :: t.constructors.val.map (·.signature.name)) ∧
     types.val = block.types.val.map (·.signature.name) := by
   unfold declaration.Declaration.names at call
@@ -89,7 +89,7 @@ theorem declaration_inductive_names {block : declaration.InductiveBlock}
 /-- Registration order and canonical public-role order contain the same keys
 with the same multiplicities. Generated recursor keys are appended in both. -/
 theorem declaration_inductive_role_order {block : declaration.InductiveBlock}
-    {names types : alloc.vec.Vec U32} (call : declaration.Declaration.names (.Inductive block) = ok (names, types))
+    {names types : alloc.vec.Vec U32} (call : declaration.Declaration.names (.Inductive block) = Result.ok (names, types))
     (recursors : List U32) :
     (names.val ++ recursors).Perm (types.val ++ block.types.val.flatMap ctorNames ++ recursors) := by
   obtain ⟨decls, formers⟩ := declaration_inductive_names call
@@ -110,14 +110,14 @@ order. Each allocation uses the environment returned by the preceding one. -/
 inductive PrimaryRecursorNames : List U32 → parse.Input → List U32 → parse.Input → Prop where
   | nil {input} : PrimaryRecursorNames [] input [] input
   | cons {parents input generated after parent key env'}
-      (allocated : env.Environment.str_name input.env parent (toStr "rec") = ok (key, env'))
+      (allocated : env.Environment.str_name input.env parent (toStr "rec") = Result.ok (key, env'))
       (rest : PrimaryRecursorNames parents { input with env := env' } generated after) :
       PrimaryRecursorNames (parent :: parents) input (key :: generated) after
 
 theorem register_primary_recursors (types : Slice U32) :
     ∀ (input : parse.Input) (prior : alloc.vec.Vec U32) (i : Usize)
       (after : parse.Input) (out : alloc.vec.Vec U32) (endIdx : Usize),
-      parse.views.Input.register_installed_loop0 types input prior i = ok (after, out, endIdx) →
+      parse.views.Input.register_installed_loop0 types input prior i = Result.ok (after, out, endIdx) →
       ∃ generated, out.val = prior.val ++ generated ∧ endIdx.val = max i.val types.val.length ∧
         PrimaryRecursorNames (types.val.drop i.val) input generated after := by
   partial_induct parse.views.Input.register_installed_loop0
@@ -152,18 +152,18 @@ inductive AuxiliaryRecursorNames (parent : U32) :
     Nat → parse.Input → List U32 → parse.Input → Prop where
   | nil {k input} : AuxiliaryRecursorNames parent k input [] input
   | cons {k input generated after initial suffix text key env'} {digits : U64}
-      (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = ok initial)
+      (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
       (num : digits.val = k + 1)
-      (decimal : env.push_decimal initial digits = ok suffix)
-      (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = ok text)
-      (allocated : env.Environment.str_name input.env parent text = ok (key, env'))
+      (decimal : env.push_decimal initial digits = Result.ok suffix)
+      (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = Result.ok text)
+      (allocated : env.Environment.str_name input.env parent text = Result.ok (key, env'))
       (rest : AuxiliaryRecursorNames parent (k + 1) { input with env := env' } generated after) :
       AuxiliaryRecursorNames parent k input (key :: generated) after
 
 theorem register_auxiliary_recursors (first parent : U32) (firstCount nested : Usize) :
     ∀ (input : parse.Input) (prior : alloc.vec.Vec U32) (k : Usize)
       (after : parse.Input) (out : alloc.vec.Vec U32),
-      parse.views.Input.register_installed_loop1 input prior firstCount first parent nested k = ok (after, out) →
+      parse.views.Input.register_installed_loop1 input prior firstCount first parent nested k = Result.ok (after, out) →
       ∃ generated, out.val = prior.val ++ generated ∧ generated.length = nested.val - k.val ∧
         AuxiliaryRecursorNames parent k.val input generated after := by
   partial_induct parse.views.Input.register_installed_loop1
@@ -203,14 +203,14 @@ key and the display read at that point in the registration sequence. -/
 inductive RegisterBlockRows : List U32 → parse.Input → parse.Input → Prop where
   | nil {input} : RegisterBlockRows [] input input
   | cons {key display rest input named changed views after}
-      (displayed : parse.views.Input.display_name input key = ok (display, named))
-      (written : parse.views.ModuleViews.register named.views key display named.env = ok (changed, views))
+      (displayed : parse.views.Input.display_name input key = Result.ok (display, named))
+      (written : parse.views.ModuleViews.register named.views key display named.env = Result.ok (changed, views))
       (following : RegisterBlockRows rest { named with views } after) :
       RegisterBlockRows (key :: rest) input after
 
 theorem register_installed_rows (installed : alloc.vec.Vec U32) :
     ∀ (input : parse.Input) (changed : Bool) (i : Usize) (after : parse.Input) (changed' : Bool),
-      parse.views.Input.register_installed_loop2 input installed changed i = ok (after, changed') →
+      parse.views.Input.register_installed_loop2 input installed changed i = Result.ok (after, changed') →
       RegisterBlockRows (installed.val.drop i.val) input after := by
   partial_induct parse.views.Input.register_installed_loop2
   intro loop ih input changed i after changed' call

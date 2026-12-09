@@ -63,7 +63,7 @@ def NonrecRow : Option env.Decl → Prop
 
 /-- `rows` is the declaration map of `env`, and the checking tables agree with it. -/
 structure EnvRows (ev : env.Environment) (rows : U32 → Option env.Decl) : Prop where
-  map : ∀ n, lookupDeclInMap ev.decls n = ok (rows n)
+  map : ∀ n, lookupDeclInMap ev.decls n = Result.ok (rows n)
   names : ∀ n d, rows n = some d → d.name = n
   dense : ∀ c ds, ev.checking_cache = some c → c.dense_decls = some ds →
     ∀ n : U32, (ds.val[n.val]?).join = rows n
@@ -99,11 +99,11 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
     d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32
   reservedSafe : ∀ n d text, rows n = some d → arenaCell ev.names n.val = some text → text ∈ reservedTexts →
     d.unsafe_ = false ∧ d.«partial» = false
-  reservedNamed : ∀ text n, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some n) →
+  reservedNamed : ∀ text n, text ∈ reservedTexts → synthetic.resolve ev ctx text = Result.ok (some n) →
     arenaCell ev.names n.val = some text
   rowsNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names
   namesWF : InMemoryArenaWF ev.names
-  quotKind : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = ok x
+  quotKind : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x
 
 /-- The number of resolutions stored in a synthetic checking context. -/
 abbrev spellingSlotCount : Usize :=
@@ -119,12 +119,12 @@ def knownSlots (k : nbe.Known) : List (Option U32 × Str) :=
 
 /-- Every known constant is what its name resolves to. -/
 def KnownOK (ev : env.Environment) (ctx : synthetic.Context) (known : nbe.Known) : Prop :=
-  ∀ slot text, (slot, text) ∈ knownSlots known → synthetic.resolve ev ctx text = ok slot
+  ∀ slot text, (slot, text) ∈ knownSlots known → synthetic.resolve ev ctx text = Result.ok slot
 
 /-- Every index read of `a` answers the same in `b`. -/
 def IndexExtends {α : Type} [ArenaRecord α] (a b : verified_arena.Arena α) : Prop :=
-  ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x →
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = ok x
+  ∀ i x, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x →
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i = Result.ok x
 
 theorem IndexExtends.refl {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : IndexExtends a a :=
   fun _ _ h => h
@@ -148,13 +148,13 @@ def knownOptions (k : nbe.Known) : List (Option U32) :=
 
 def KnownResolutions (ev : env.Environment) (ctx : synthetic.Context) (k : nbe.Known) : Prop :=
   ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text → (knownOptions k)[i]? = some o →
-    synthetic.resolve ev ctx text = ok o
+    synthetic.resolve ev ctx text = Result.ok o
 
 def HeadsKept (evs : env.Environment) (ctxs : synthetic.Context) (evt : env.Environment) (ctxt : synthetic.Context) : Prop :=
-  ∀ text ∈ knownTexts.map toStr, ∀ m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m)
+  ∀ text ∈ knownTexts.map toStr, ∀ m, synthetic.resolve evs ctxs text = Result.ok (some m) → synthetic.resolve evt ctxt text = Result.ok (some m)
 
 def PartialShape (ev : env.Environment) : Prop :=
-  ∀ n d, lookupDeclInMap ev.decls n = ok (some d) → d.«partial» = true → plainKind d.kind
+  ∀ n d, lookupDeclInMap ev.decls n = Result.ok (some d) → d.«partial» = true → plainKind d.kind
 
 /-- The handles a node points to. -/
 def nodeChildren : expr_ast.Node → List U32
@@ -200,19 +200,19 @@ inductive NodeBelow (nodes : Nat → Option expr_ast.Node) (root : U32) : U32 �
 
 /-- The text of `nm`, its components joined by dots, maps to a declared slot that denotes `nm`. Stated for names whose components need no quoting, such as the literal support names, for which the joined text is the displayed text. -/
 def Spelled (ev : env.Environment) (nm : Lean.Name) : Prop :=
-  ∃ (n : U32) (d : env.Decl), nameGet ev (toStr (nm.toStringWithSep "." false)) = ok (some n) ∧
-    NameKeyDenotes (arenaCell ev.name_keys) n nm ∧ lookupDeclInMap ev.decls n = ok (some d)
+  ∃ (n : U32) (d : env.Decl), nameGet ev (toStr (nm.toStringWithSep "." false)) = Result.ok (some n) ∧
+    NameKeyDenotes (arenaCell ev.name_keys) n nm ∧ lookupDeclInMap ev.decls n = Result.ok (some d)
 
 structure DeclsClosed (t : term.Terms) (ev : env.Environment) : Prop where
   partialShape : PartialShape ev
-  consts : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ n,
-    ConstReach (termCell t.scope) root n → ∃ d', lookupDeclInMap ev.decls n = ok (some d')
-  blockMeta : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ n ∈ declMeta d,
-    ∃ d', lookupDeclInMap ev.decls n = ok (some d')
-  nat : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
+  consts : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ n,
+    ConstReach (termCell t.scope) root n → ∃ d', lookupDeclInMap ev.decls n = Result.ok (some d')
+  blockMeta : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ n ∈ declMeta d,
+    ∃ d', lookupDeclInMap ev.decls n = Result.ok (some d')
+  nat : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
     NodeBelow (termCell t.scope) root e → termCell t.scope e.val = some (.Nat k) →
     ∀ nm ∈ natLitNames, Spelled ev nm
-  str : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
+  str : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
     NodeBelow (termCell t.scope) root e → termCell t.scope e.val = some (.Str x) →
     ∀ nm ∈ strLitNames, Spelled ev nm
 

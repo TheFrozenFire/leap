@@ -114,7 +114,7 @@ theorem recOpened_cons (p : RecRaw × (U32 × RawTerm)) (w : List (RecRaw × (U3
 theorem zip_slice_next {α β : Type} {z z' : core.iter.adapters.zip.Zip (core.slice.iter.Iter α) (core.slice.iter.Iter β)}
     {o : Option (α × β)}
     (h : core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next
-      (core.iter.traits.iterator.IteratorSliceIter α) (core.iter.traits.iterator.IteratorSliceIter β) z = ok (o, z')) :
+      (core.iter.traits.iterator.IteratorSliceIter α) (core.iter.traits.iterator.IteratorSliceIter β) z = Result.ok (o, z')) :
     (o = none ∧ (sliceRest z.fst = [] ∨ sliceRest z.snd = [])) ∨
       ∃ a b, o = some (a, b) ∧ sliceRest z.fst = a :: sliceRest z'.fst ∧ sliceRest z.snd = b :: sliceRest z'.snd := by
   unfold core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next at h
@@ -139,7 +139,7 @@ theorem zip_slice_next {α β : Type} {z z' : core.iter.adapters.zip.Zip (core.s
       · rw [hrb]; exact (List.cons_head?_tail hob.symm).symm
 
 theorem vec_index_from {v : alloc.vec.Vec U32} {a : Usize} {sl : Slice U32}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) v { start := a } = ok sl) :
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) v { start := a } = Result.ok sl) :
     sl.val = v.val.drop a.val ∧ a.val ≤ v.val.length :=
   Layered.Nbe.Physical.slice_range_from_val (s := v.slice) h
 
@@ -170,7 +170,7 @@ include hF in
 theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : term.Terms} {rf ra : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hf : RawTermDenotes (termCell en.t.scope) f rf) (ha : RawTermDenotes (termCell en.t.scope) a ra)
-    (h : term.Terms.app en.t f a = ok (i, t')) :
+    (h : term.Terms.app en.t f a = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
   unfold term.Terms.app at h
   obtain ⟨hinv', ho', hX, hxN, hxL, -, hr⟩ :=
@@ -185,7 +185,7 @@ and then the fields are bound over `mt1`, and the result is a fresh checked loca
 theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 out,
       inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
-        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = ok out →
+        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = Result.ok out →
       ∀ z recs ck', out = .inr (z, recs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.locals.val ≠ [] → GadgetsInv c.en.t rows c.gadgets →
       ∀ mqs, List.Forall₂ (VarOK c.en.t.scope c.en.locals) motives.val mqs →
@@ -526,7 +526,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
 theorem minor_premise_loop_err (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 out,
       inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
-        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = ok out →
+        recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
   partial_induct inductive.minor_premise_loop
   intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 e c2 s4 s5 e1 c3
@@ -557,7 +557,7 @@ the return indices applied to the constructor at the parameters and fields. -/
 theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
     {shapes : Slice (Option (U32 × Usize))} {inds : Slice inductive.Ind} {params levels motives : Slice U32}
     {z : U32} {fields : alloc.vec.Vec U32} {recs : alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
-    (h : inductive.minor_premise ck c shapes inds params levels motives = ok (.Ok (z, fields, recs), ck'))
+    (h : inductive.minor_premise ck c shapes inds params levels motives = Result.ok (.Ok (z, fields, recs), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hne : ck.en.locals.val ≠ [])
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
@@ -790,7 +790,7 @@ include hF in
 minor premise and arguments satisfy `MinorCert`. -/
 theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ iter ck minors ctor_args out,
-      inductive.minor_premises_loop inds params levels motives iter ck minors ctor_args = ok out →
+      inductive.minor_premises_loop inds params levels motives iter ck minors ctor_args = Result.ok out →
       ∀ ms cas ck', out = (.Ok (ms, cas), ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.locals.val ≠ [] → GadgetsInv ck.en.t rows ck.gadgets →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
@@ -882,7 +882,7 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
     {params levels motives : Slice U32} {ms : alloc.vec.Vec U32}
     {cas : alloc.vec.Vec (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))}
-    (h : inductive.minor_premises ck ctors shapes inds params levels motives = ok (.Ok (ms, cas), ck'))
+    (h : inductive.minor_premises ck ctors shapes inds params levels motives = Result.ok (.Ok (ms, cas), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hne : ck.en.locals.val ≠ [])
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)

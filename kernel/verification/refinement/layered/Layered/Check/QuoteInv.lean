@@ -109,7 +109,7 @@ theorem PrivGrow.of_eq {en : nbe.Engine} {t' : term.Terms} (ho : OuterOK rows en
 /-- `Terms::node` writes privately and extends the metadata arena. -/
 theorem node_privGrow {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (ho : OuterOK rows en) (hr : RawOfNode (termCell en.t.scope) n r)
-    (h : term.Terms.node en.t n = ok (i, t')) : PrivGrow en.t t' := by
+    (h : term.Terms.node en.t n = Result.ok (i, t')) : PrivGrow en.t t' := by
   obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   exact ⟨(terms_node_priv_ext (PrivGrow.of_outer ho).1 h hr).1, hxM⟩
 
@@ -152,13 +152,13 @@ theorem FailureAt.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f :
 
 /-- A refusal made from a message records nothing. -/
 theorem into_failure_error {e : error_ast.Error error.Diagnostic} {f : nbe.Failure}
-    (h : core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromErrorDiagnostic e = ok f) :
+    (h : core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromErrorDiagnostic e = Result.ok f) :
     ∃ e', f = .Error e' := by
   simp only [core.convert.IntoFrom.into, nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from] at h
   exact ⟨_, (Result.ok_injective h).symm⟩
 
 theorem into_failure_str {m : Str} {f : nbe.Failure}
-    (h : core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str m = ok f) : ∃ e, f = .Error e := by
+    (h : core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str m = Result.ok f) : ∃ e, f = .Error e := by
   simp only [core.convert.IntoFrom.into, nbe.Failure.Insts.CoreConvertFromShared0Str.from] at h
   obtain ⟨e, -, h⟩ := bind_eq_ok h
   exact ⟨e, (Result.ok_injective h).symm⟩
@@ -191,7 +191,7 @@ def QuoteSpec (rows : U32 → Option env.Decl)
     {r : core.result.Result U32 nbe.Failure},
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
-    fn en v = ok (r, en') →
+    fn en v = Result.ok (r, en') →
     ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
       QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r ∧ QuoteLit en' G' Δ (fun W F => LitVal W strGate F a) r ∧
       (∀ f, r = .Err f → FailureAt G' Δ en' f) ∧ PrivGrow en.t en'.t
@@ -219,7 +219,7 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
-    (h : term.Terms.node en.t n = ok (i, t')) :
+    (h : term.Terms.node en.t n = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope n i := by
   obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr h
@@ -315,7 +315,7 @@ theorem lit_out_ev {W₀ W : World} {T₀ T : LocalTable} {o : LocalOrigin} {Δ 
     (Δ' := { Δ with locals := T Δ.context }) ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
-    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (o, iter')) :
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = Result.ok (o, iter')) :
     (iter.«end».val ≤ iter.start.val ∧ o = none ∧ iter = iter') ∨
     (iter.start.val < iter.«end».val ∧ o = some iter.start ∧
       iter'.start.val = iter.start.val + 1 ∧ iter'.«end» = iter.«end») := by
@@ -332,7 +332,7 @@ theorem quote_loop0_frame (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List)
     ∀ (iter : core.ops.range.Range Usize) (en : nbe.Engine) (levels : alloc.vec.Vec U32)
       (out : nbe.Engine × alloc.vec.Vec U32),
       nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop0
-        iter v en h sp n l c sp1 n1 l1 levels e c1 = ok out →
+        iter v en h sp n l c sp1 n1 l1 levels e c1 = Result.ok out →
       ∃ t', out.1 = { en with t := t' } ∧ LevelSteps en.t t' := by
   partial_induct
     nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop0
@@ -497,7 +497,7 @@ theorem of_write (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.E
 theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
     {t' : term.Terms} {r : RawTerm} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
-    (h : term.Terms.node en.t n = ok (i, t')) :
+    (h : term.Terms.node en.t n = Result.ok (i, t')) :
     ReadbackPostIn A rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope n i := by
   obtain ⟨-, -, -, hfd, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
@@ -645,7 +645,7 @@ def QuoteSpecIn (A : Bool) (rows : U32 → Option env.Decl)
     {r : core.result.Result U32 nbe.Failure},
     Inv (worldIn A en) G Δ en → OuterOKIn A rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
-    fn en v = ok (r, en') →
+    fn en v = Result.ok (r, en') →
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
       QuoteCleanIn A en' G' Δ (fun W S F => CleanVal W S F a) r ∧
       QuoteLitIn A en' G' Δ (fun W F => LitVal W strGate F a) r ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
@@ -658,7 +658,7 @@ def QuoteCallSpecIn (A : Bool) (rows : U32 → Option env.Decl)
     {r : core.result.Result U32 nbe.Failure},
     Inv (worldIn A en) G Δ en → OuterOKIn A rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
-    fn v en = ok (r, en') →
+    fn v en = Result.ok (r, en') →
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
       QuoteCleanIn A en' G' Δ (fun W S F => CleanVal W S F a) r ∧
       QuoteLitIn A en' G' Δ (fun W F => LitVal W strGate F a) r ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f
@@ -672,7 +672,7 @@ def QuoteBodySpecIn (A : Bool) (rows : U32 → Option env.Decl)
     ReadsVal (EngineRd en) v a → ((∃ d σ body, a = .lam d σ body) ∨ IsPi a) →
     ReadsVal (EngineRd en) x b → a.Below en.d.val → b.Below en.d.val →
     (G.handles.val v).Allows Δ → (G.handles.val x).Allows Δ →
-    fn en v x = ok (r, en') →
+    fn en v x = Result.ok (r, en') →
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
       QuoteCleanIn A en' G' Δ (fun W S F => CleanVal W S F a ∧ CleanVal W S F b) r ∧
       QuoteLitIn A en' G' Δ (fun W F => LitVal W strGate F a ∧ LitVal W strGate F b) r ∧
@@ -699,7 +699,7 @@ def QuoteLoopSpecIn (A : Bool) (rows : U32 → Option env.Decl)
     (∀ j, iter.start.val ≤ j → j < iter.«end».val → ∃ w a,
       en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ a.Below en.d.val ∧
         (G.handles.val w).Allows Δ) →
-    fn iter en e start = ok out →
+    fn iter en e start = Result.ok out →
     match out with
     | .inl (en', e') => ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ e'.val < termLen en'.t.scope ∧
         QuoteCleanIn A en' G' Δ (fun W S F => CleanTerm W S F e ∧ ArgsClean en iter start W S F) (.Ok e') ∧
@@ -744,7 +744,7 @@ theorem quote_fn_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows 
   intro G Δ en en' v a r hinv ho hr hb ha h
   change nbe.Engine.guarded
     ⟨Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs⟩
-    en v = ok (r, en') at h
+    en v = Result.ok (r, en') at h
   unfold nbe.Engine.guarded at h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
   split at h
@@ -889,7 +889,7 @@ theorem reads_neutral_inv {R : Rd} {v : nbe.V} {a : CVal} {hd : nbe.Head} {sp : 
     rw [hsv] at hv; cases hv
 
 theorem u32_sub_one_val {x y : U32}
-    (h : lift (x.wrapping_sub 1#u32) = ok y) (hx : 1 ≤ x.val) : y.val = x.val - 1 := by
+    (h : lift (x.wrapping_sub 1#u32) = Result.ok y) (hx : 1 ≤ x.val) : y.val = x.val - 1 := by
   rw [← Result.ok_injective h]
   exact Leap.Refinement.Models.uscalar_wrapping_sub_val x 1#u32 hx
 
@@ -1317,7 +1317,7 @@ theorem quote_inv : QuoteSpec rows nbe.Engine.quote := by
 
 theorem eval_term_ok (W : World) {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {e : U32} {v : nbe.V} (hinv : Inv W G Δ en)
-    (h : nbe.Engine.eval_term en e = ok (.Ok v, en')) :
+    (h : nbe.Engine.eval_term en e = Result.ok (.Ok v, en')) :
     ∃ G' a, EnginePost W G Δ en en' G' ∧ ReadsVal (EngineRd en') v a ∧ (∀ k, a.Below k) ∧
       (G'.handles.val v).Allows Δ ∧ Replays W G'.locals Δ (.eval CEnv.empty e a) := by
   unfold nbe.Engine.eval_term at h
@@ -1341,7 +1341,7 @@ theorem types_agree_true (W : World) {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal} (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax) (hy : ReadsVal (EngineRd en) y ay) (hbx : ax.Below en.d.val)
     (hby : ay.Below en.d.val) (hax : (G.handles.val x).Allows Δ) (hay : (G.handles.val y).Allows Δ)
-    (h : nbe.Engine.types_agree en x y = ok (.Ok true, en')) :
+    (h : nbe.Engine.types_agree en x y = Result.ok (.Ok true, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧ ConvReplays W G'.locals Δ ax ay := by
   unfold nbe.Engine.types_agree at h
   obtain ⟨⟨r0, en1⟩, hcv, h⟩ := bind_eq_ok h
@@ -1358,7 +1358,7 @@ theorem types_agree_true (W : World) {G : Ghost} {Δ : Ctx}
 /-- `Checker::defeq` accepting: both terms evaluate, and their values convert. -/
 theorem checker_defeq_true (W : World) {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {a b : U32} (hinv : Inv W G Δ ck.en)
-    (h : check.Checker.defeq ck a b = ok (.Ok true, ck')) :
+    (h : check.Checker.defeq ck a b = Result.ok (.Ok true, ck')) :
     ∃ G' va vb, EnginePost W G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       Replays W G'.locals Δ (.eval CEnv.empty a va) ∧ Replays W G'.locals Δ (.eval CEnv.empty b vb) ∧
       ConvReplays W G'.locals Δ va vb := by
@@ -1390,7 +1390,7 @@ include hF in
 /-- `Checker::infer_sort` as a quoting step: an engine call, then interning the sort's level. -/
 theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
+    (h : check.Checker.infer_sort ck e true = Result.ok (.Ok l, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧ ∃ τ u,
       LvlEval (arenaCell ck'.en.t.u.levels) l u ∧
       Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty e τ) ∧
@@ -1411,7 +1411,7 @@ include hF in
 that both are types whose values convert. -/
 theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.certify ck e w = ok (.Ok (), ck')) :
+    (h : check.Checker.certify ck e w = Result.ok (.Ok (), ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
   unfold check.Checker.certify at h
@@ -1463,7 +1463,7 @@ include hF in
 clean later world in which the term is. -/
 theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.reduce ck e = ok (.Ok w, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.reduce ck e = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       w.val < termLen ck'.en.t.scope ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
@@ -1537,7 +1537,7 @@ include hF in
 and either the term itself or a certified reduct. -/
 theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       w.val < termLen ck'.en.t.scope ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →

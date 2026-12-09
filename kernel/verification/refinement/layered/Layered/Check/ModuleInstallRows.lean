@@ -57,7 +57,7 @@ theorem installedByKey_reverse {declarations : List env.Decl} (prior : U32 → O
     · simp [installedByKey, Function.update_of_ne same]
 
 private theorem register_artifact_keeps_env {before after : parse.Input} {key display : U32}
-    (call : parse.views.Input.register_artifact_declaration before key display = ok after) :
+    (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     after.env = before.env := by
   rw [register_artifact_keeps_input call]
 
@@ -78,7 +78,7 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
     ∀ declarations input index returned prior,
       EnvRows input.env prior →
       parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory declarations input reader start index =
-        ok returned →
+        Result.ok returned →
       insertRowsResult input prior declarations.val returned := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
   intro loop ih declarations input index returned prior before call
@@ -141,7 +141,7 @@ theorem insert_registration_rows {directory : parse.artifact.decls.Directory}
     {input output : parse.Input} {declarations : alloc.vec.Vec env.Decl} {prior : U32 → Option env.Decl}
     (before : EnvRows input.env prior)
     (call : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory declarations input reader start index =
-      ok (.inl (output, tail))) :
+      Result.ok (.inl (output, tail))) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     (∀ row ∈ declarations.val, prior row.name = none) ∧
     moduleViewFields output.views = moduleViewFields input.views ∧ envNameFields output.env = envNameFields input.env :=
@@ -171,7 +171,7 @@ private theorem rechecked_definitions {rows : List env.Decl} {defs : List (env.D
 
 private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
     ∀ iter input output prior,
-      parse.Input.mutual_definitions_loop0_loop0 iter input names scope = ok (.inl output) →
+      parse.Input.mutual_definitions_loop0_loop0 iter input names scope = Result.ok (.inl output) →
       EnvRows input.env prior →
       EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
       queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
@@ -197,7 +197,7 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
 private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
     ∀ input iter output prior result,
-      parse.Input.mutual_definitions_loop0 input decls names scope iter = ok result →
+      parse.Input.mutual_definitions_loop0 input decls names scope iter = Result.ok result →
       (result = .inr output ∨ result = .inl (.Ok (), output)) →
       EnvRows input.env prior →
       (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
@@ -286,11 +286,11 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
 private theorem mutual_definitions_rows {input output : parse.Input} {defs : alloc.vec.Vec (env.Decl × U32)}
     {prior : U32 → Option env.Decl} (before : EnvRows input.env prior)
     (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
-    (call : parse.Input.mutual_definitions input defs = ok (.Ok (), output)) :
+    (call : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), output)) :
     EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
       queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
   have atEntry : ∀ it, SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-      alloc.alloc.Global defs = ok it →
+      alloc.alloc.Global defs = Result.ok it →
       ∀ pair ∈ sliceRest it, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
     intro it iterAt pair found
     unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at iterAt
@@ -315,7 +315,7 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     {prior : U32 → Option env.Decl}
     (before : EnvRows input.env prior)
     (operands : List.Forall₂ RecheckedDefinition declarations.val defs.val)
-    (check : parse.Input.mutual_definitions input defs = ok (.Ok (), checked))
+    (check : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
     checked.views = input.views ∧ checked.t = input.t ∧ queuedWork checked = queuedWork input ∧
@@ -354,7 +354,7 @@ theorem BlockPublication.preserves_terms {input output : parse.Input}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) {P : term.Terms → Prop} (entry : P input.t)
     (quotient : ∀ row display checked, declarations.val[0]? = some row →
-      Kernel.quotient.check_replayed input row display = ok (.Ok (), checked) → P checked.t) : P output.t := by
+      Kernel.quotient.check_replayed input row display = Result.ok (.Ok (), checked) → P checked.t) : P output.t := by
   cases publication with
   | inserted _ _ _ checking terms _ _ _ =>
     rw [terms]
@@ -373,7 +373,7 @@ theorem BlockPublication.name_fields {input output : parse.Input}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) :
     ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
-      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = ok (.Ok (), checked)) := by
+      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
   cases publication with
   | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
     obtain ⟨_, _, _, names⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) publish
@@ -431,12 +431,12 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
     {effective : U32 → Option env.Decl} (openedRows : EnvRows call.opened.env effective)
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : call.opened.views.current = some ordinal)
     (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
-      (UScalar.cast .Usize ordinal) = ok (some identity)) :
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity)) :
     moduleIdentityFields call.replayed.views = moduleIdentityFields call.opened.views ∧
       call.replayed.views.identities = call.opened.views.identities ∧
       call.replayed.views.next_row.val = call.opened.views.next_row.val + call.rows.declarations.val.length ∧
       (∀ i key, call.rows.declarations.val[i]? = some key →
-        ∃ slot : U32, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key = ok (some (ordinal, slot)) ∧
+        ∃ slot : U32, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key = Result.ok (some (ordinal, slot)) ∧
           slot.val = call.opened.views.next_row.val + i ∧ slot.val < U32.max) ∧
       (∀ key ∉ call.rows.declarations.val, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key =
         storage.packed.OwnerMap.lookup_entry call.opened.views.owners key) := by
@@ -450,7 +450,7 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
   have sameIdentity : call.replay.afterTerms.views.identities = call.opened.views.identities :=
     congrArg (fun f => f.2.1) sameOwners
   have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.replay.afterTerms.views.identities
-      (UScalar.cast .Usize ordinal) = ok (some identity) := sameIdentity.symm ▸ native
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity) := sameIdentity.symm ▸ native
   obtain ⟨_, identities, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
   have offset : call.replay.afterTerms.views.next_row = call.opened.views.next_row :=
     congrArg Prod.fst sameOwners
@@ -494,7 +494,7 @@ theorem ReaderBinds.replay_pending_blocks {H : Type} {inst : parse.artifact.Sect
 private theorem replace_saved_row (arc : ArcGetMutLaw)
     {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
     (envRows : EnvRows before rows)
-    (replaced : env.Environment.replace_view_declaration before row = ok after) :
+    (replaced : env.Environment.replace_view_declaration before row = Result.ok after) :
     EnvRows after (Function.update rows row.name (some row)) ∧ envNameFields after = envNameFields before := by
   unfold env.Environment.replace_view_declaration at replaced
   obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
@@ -576,7 +576,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
     (prior : U32 → Option env.Decl) {current : U32} {message : Str} :
     ∀ iter views environment outViews outEnv effective,
       parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
-        ok (.Ok (), outViews, outEnv) →
+        Result.ok (.Ok (), outViews, outEnv) →
       EnvRows environment effective → PartialMaskFrame prior effective views.partial_definitions.val →
       ∃ output, EnvRows outEnv output ∧ PartialMaskFrame prior output outViews.partial_definitions.val ∧
         outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
@@ -670,7 +670,7 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
     {views outViews : parse.views.ModuleViews} {environment outEnv : env.Environment}
     {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
     (rows : EnvRows environment prior) (empty : views.partial_definitions.val = [])
-    (call : views.select_partial_axioms environment axioms = ok (.Ok (), outViews, outEnv)) :
+    (call : views.select_partial_axioms environment axioms = Result.ok (.Ok (), outViews, outEnv)) :
     ∃ effective, EnvRows outEnv effective ∧ PartialMaskFrame prior effective outViews.partial_definitions.val ∧
       outViews.current = views.current ∧ dependencyViews outViews = dependencyViews views ∧
       envNameFields outEnv = envNameFields environment ∧
@@ -683,7 +683,7 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
 private theorem add_module_loop_views {imports : Slice U32} {views : parse.views.ModuleViews}
     {module : U32} :
     ∀ closure parents i result,
-      parse.views.ModuleViews.add_module_loop imports views module closure parents i = ok (.inr result) →
+      parse.views.ModuleViews.add_module_loop imports views module closure parents i = Result.ok (.inr result) →
       result.1 = views := by
   partial_induct parse.views.ModuleViews.add_module_loop
   intro loop ih closure parents i result call
@@ -705,7 +705,7 @@ private theorem add_module_loop_views {imports : Slice U32} {views : parse.views
 
 private theorem add_module_keeps_mask_registry {before after : parse.views.ModuleViews}
     {module owner : U32} {text : Str} {imports : Slice U32}
-    (call : before.add_module module text imports = ok (.Ok owner, after)) :
+    (call : before.add_module module text imports = Result.ok (.Ok owner, after)) :
     after.partial_definitions = before.partial_definitions ∧ after.artifacts = before.artifacts ∧
       after.installed_blocks = before.installed_blocks ∧ after.next_row = before.next_row ∧
       after.owners = before.owners ∧ after.native_modules = before.native_modules ∧
@@ -748,7 +748,7 @@ private theorem add_module_keeps_mask_registry {before after : parse.views.Modul
 private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment} :
     ∀ localMap i ranks result,
-      localMap.flat = none → views.select_all_loop terms environment localMap i ranks = ok result →
+      localMap.flat = none → views.select_all_loop terms environment localMap i ranks = Result.ok result →
       match result with
       | .inl (status, after) => after = views ∧ ∃ error, status = .Err error
       | .inr (after, localMap') => after = views ∧ localMap'.flat = none := by
@@ -781,7 +781,7 @@ private theorem select_all_loop_keeps_views {views : parse.views.ModuleViews}
 
 theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
-    (call : views.select_all terms environment = ok (.Ok (), after)) :
+    (call : views.select_all terms environment = Result.ok (.Ok (), after)) :
     moduleViewFields after = moduleViewFields views ∧ dependencyViews after = dependencyViews views ∧
       after.local.flat = none := by
   unfold parse.views.ModuleViews.select_all at call
@@ -813,7 +813,7 @@ theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
 
 theorem select_all_keeps_owner_state {before after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}
-    (call : before.select_all terms environment = ok (.Ok (), after)) :
+    (call : before.select_all terms environment = Result.ok (.Ok (), after)) :
     after.current = before.current ∧ after.installed_blocks = before.installed_blocks ∧
       decodeOwnerFields after = decodeOwnerFields before := by
   obtain ⟨fields, dependencies, _⟩ := select_all_keeps_view_fields call
@@ -826,7 +826,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
     {before after : parse.Input} {module : U32} {text : Str}
     {imports : Slice U32} {axioms : Slice (U32 × U32)} {prior : U32 → Option env.Decl}
     (rows : EnvRows before.env prior) (empty : before.views.partial_definitions.val = [])
-    (call : parse.views.Input.enter_module_view before module text imports axioms = ok (.Ok (), after)) :
+    (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after)) :
     ∃ effective, EnvRows after.env effective ∧ PartialMaskFrame prior effective after.views.partial_definitions.val ∧
       after.views.current.isSome = true ∧
       after.views.artifacts = before.views.artifacts ∧
@@ -956,7 +956,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}
     (envRows : EnvRows before rows)
-    (restored : parse.views.ModuleViews.restore_partial_definitions_loop ⟨saved⟩ before = ok after) :
+    (restored : parse.views.ModuleViews.restore_partial_definitions_loop ⟨saved⟩ before = Result.ok after) :
     EnvRows after (saved.foldl (fun (map : U32 → Option env.Decl) row =>
       Function.update map row.name (some row)) rows) ∧ after.name_keys = before.name_keys := by
   induction saved generalizing before rows with
@@ -979,7 +979,7 @@ private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
 theorem restore_partial_rows (arc : ArcGetMutLaw)
     {views afterViews : parse.views.ModuleViews} {before after : env.Environment}
     {rows : U32 → Option env.Decl} (table : EnvRows before rows)
-    (restored : parse.views.ModuleViews.restore_partial_definitions views before = ok (afterViews, after)) :
+    (restored : parse.views.ModuleViews.restore_partial_definitions views before = Result.ok (afterViews, after)) :
     EnvRows after (installedByKey views.partial_definitions.val.reverse rows) ∧
       after.name_keys = before.name_keys := by
   unfold parse.views.ModuleViews.restore_partial_definitions at restored
@@ -1007,7 +1007,7 @@ theorem restore_installed_rows (arc : ArcGetMutLaw)
     (fresh : ∀ row ∈ declarations, prior row.name = none)
     (saved : ∀ copy ∈ views.partial_definitions.val, prior copy.name = some copy)
     (unmasked : ∀ key, (∀ copy ∈ views.partial_definitions.val, copy.name ≠ key) → effective key = prior key)
-    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = ok (afterViews, afterEnv)) :
+    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = Result.ok (afterViews, afterEnv)) :
     EnvRows afterEnv (installedByKey declarations prior) := by
   have readback := (restore_partial_rows arc envRows restored).1
   have mapEq : installedByKey views.partial_definitions.val.reverse (installedByKey declarations effective) =
@@ -1048,7 +1048,7 @@ theorem ReplayBinds.restore_rows {opened replayed : parse.Input}
     (names : declarations.map (·.name) = rows.declarations.val)
     (saved : views.partial_definitions.val = opened.views.partial_definitions.val)
     (installed : EnvRows preEnv (installedByKey declarations effective))
-    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = ok (afterViews, afterEnv)) :
+    (restored : parse.views.ModuleViews.restore_partial_definitions views preEnv = Result.ok (afterViews, afterEnv)) :
     EnvRows afterEnv (installedByKey declarations prior) := by
   have fresh := call.payload_prefix_fresh.1.2
   apply restore_installed_rows arc installed _ _ _ restored

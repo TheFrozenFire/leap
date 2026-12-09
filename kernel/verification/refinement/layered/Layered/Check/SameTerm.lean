@@ -16,8 +16,8 @@ open Layered.Terms
 
 namespace Layered.Check
 
-theorem allM_eq_true {f : U32 × U32 → Result Bool} (hf : ∀ p, f p = ok (decide (p.1 = p.2))) :
-    ∀ (xs ys : List U32), List.allM f (xs.zip ys) = ok true → xs.length = ys.length → xs = ys := by
+theorem allM_eq_true {f : U32 × U32 → Result Bool} (hf : ∀ p, f p = Result.ok (decide (p.1 = p.2))) :
+    ∀ (xs ys : List U32), List.allM f (xs.zip ys) = Result.ok true → xs.length = ys.length → xs = ys := by
   intro xs
   induction xs with
   | nil =>
@@ -39,7 +39,7 @@ theorem allM_eq_true {f : U32 × U32 → Result Bool} (hf : ∀ p, f p = ok (dec
         exact absurd (Result.ok_injective hall) (by decide)
 
 theorem vec_u32_eq_true {v1 v2 : alloc.vec.Vec U32}
-    (h : alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 v1 v2 = ok true) : v1.val = v2.val := by
+    (h : alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU32 v1 v2 = Result.ok true) : v1.val = v2.val := by
   unfold alloc.vec.partial_eq.PartialEqVec.eq at h
   split at h
   · rename_i hlen
@@ -47,7 +47,7 @@ theorem vec_u32_eq_true {v1 v2 : alloc.vec.Vec U32}
   · simp at h
 
 theorem universeArgs_eq_true {x y : expr_ast.universe_args.UniverseArgs}
-    (h : expr_ast.universe_args.UniverseArgs.Insts.CoreCmpPartialEqUniverseArgs.eq x y = ok true) :
+    (h : expr_ast.universe_args.UniverseArgs.Insts.CoreCmpPartialEqUniverseArgs.eq x y = Result.ok true) :
     UniverseArgs.toList x = UniverseArgs.toList y := by
   unfold expr_ast.universe_args.UniverseArgs.Insts.CoreCmpPartialEqUniverseArgs.eq at h
   cases x with
@@ -63,7 +63,7 @@ theorem universeArgs_eq_true {x y : expr_ast.universe_args.UniverseArgs}
       exact vec_u32_eq_true h
 
 /-- `Node::eq` accepts only nodes that read alike. -/
-theorem node_eq_same {l r : expr_ast.Node} (h : expr_ast.Node.Insts.CoreCmpPartialEqNode.eq l r = ok true) :
+theorem node_eq_same {l r : expr_ast.Node} (h : expr_ast.Node.Insts.CoreCmpPartialEqNode.eq l r = Result.ok true) :
     NodeSame l r := by
   cases l <;> cases r <;>
     (try simp only [expr_ast.Node.Insts.CoreCmpPartialEqNode.eq, expr_ast.Node.read_discriminant, NodeSame,
@@ -96,7 +96,7 @@ theorem seen_contains {seen : std.collections.hash.set.HashSet (U32 × U32) rust
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket (U32 × U32))
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
-      (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) seen k = ok b) (hb : b = true) : SetMem seen k := by
+      (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) seen k = Result.ok b) (hb : b = true) : SetMem seen k := by
   rw [hashset_contains _ _ _ (B := core.borrow.Borrow.Blanket (U32 × U32)) (f := id) (fun _ => rfl) _
     lawfulEq_pair_u32] at h
   subst hb
@@ -112,7 +112,7 @@ def SameSeen (N : Nat → Option expr_ast.Node)
 /-- `inductive::same_term` (`inductive.rs:120-145`): `true` means the two handles read to the same raw
 term, and the seen set keeps only such pairs. -/
 theorem same_term_ok (t : term.Terms) :
-    ∀ (a b : U32) seen out, inductive.same_term t a b seen = ok out →
+    ∀ (a b : U32) seen out, inductive.same_term t a b seen = Result.ok out →
       TermStoreWF t.scope → SameSeen (termCell t.scope) seen →
       SameSeen (termCell t.scope) out.2 ∧
         (out.1 = true → ∀ ra rb, RawTermDenotes (termCell t.scope) a ra →

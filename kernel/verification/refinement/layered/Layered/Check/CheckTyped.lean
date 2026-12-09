@@ -20,7 +20,7 @@ namespace Layered.Check
 
 theorem verdict_ok {T : Type} {en en' : nbe.Engine} {v : T}
     {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (h : nbe.diagnostic.verdict en (.Ok v) = ok (r, en')) : r = .Ok v ∧ en' = en := by
+    (h : nbe.diagnostic.verdict en (.Ok v) = Result.ok (r, en')) : r = .Ok v ∧ en' = en := by
   unfold nbe.diagnostic.verdict at h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, rfl⟩
@@ -74,7 +74,7 @@ local macro "mismatch_tail" : tactic => `(tactic| (
 
 theorem check_typed_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {thm : Bool}
-    (hinv : Inv W G Δ en) (h : check.check_typed en d value thm = ok (.Ok (), en')) :
+    (hinv : Inv W G Δ en) (h : check.check_typed en d value thm = Result.ok (.Ok (), en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧ DeclCertificate W G'.locals Δ d value thm := by
   sorry
 

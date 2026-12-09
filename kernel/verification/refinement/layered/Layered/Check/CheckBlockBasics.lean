@@ -45,7 +45,7 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
     {t : term.Terms} {ctx : synthetic.Context} :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp res : parse.Input),
-      inductive.install_inductive_metadata_loop iter inp recursive reflexive nested result = ok res →
+      inductive.install_inductive_metadata_loop iter inp recursive reflexive nested result = Result.ok res →
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       res = { inp with env := res.env } ∧ res.env.names = inp.env.names ∧ res.env.name_map = inp.env.name_map ∧
@@ -97,7 +97,7 @@ their metadata rows, keeping the environment invariant, and only the environment
 theorem install_inductive_metadata_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {index_levels : Slice U32} {rows : U32 → Option env.Decl}
-    (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = ok inp')
+    (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = Result.ok inp')
     (hE : EnvOK t inp.env ctx rows) (hres : result.val < arenaLen t.u.levels)
     (hfs : ∀ i ∈ inds.val, DeclFacts t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
@@ -125,7 +125,7 @@ interned into the environment, and only the environment changes. -/
 theorem reserved_recursor_names_loop_ok :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = ok out →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
       out.1.val.length = recnames.val.length + (sliceRest iter).length ∧ out.2 = { inp with env := out.2.env } ∧
       DeclsKept inp.env out.2.env ∧ NamesGrow inp.env out.2.env ∧ NamesKeep inp.env out.2.env ∧
       NewCells inp.env out.2.env := by
@@ -164,7 +164,7 @@ theorem reserved_recursor_names_loop_ok :
 into the environment, which keeps the environment invariant; only the environment changes. -/
 theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) (hE : EnvOK t inp.env ctx rows) :
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) (hE : EnvOK t inp.env ctx rows) :
     recnames.val.length = names.val.length ∧ inp' = { inp with env := inp'.env } ∧
       ArenaExtends inp.env.names inp'.env.names ∧ EnvOK t inp'.env ctx rows := by
   unfold inductive.reserved_recursor_names at h
@@ -211,7 +211,7 @@ theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : Input
 
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = ok (r, self')) : InputFrame self self' := by
+    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : InputFrame self self' := by
   unfold parse.Input.string_literal_support at h
   unwind h
   all_goals (cases Result.ok_injective h; exact InputFrame.refl _)
@@ -219,7 +219,7 @@ theorem string_literal_support_input {self self' : parse.Input}
 theorem check_string_literals_loop_input (i : parse.Input) :
     ∀ (ret : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) s,
-      parse.Input.check_string_literals_loop ret i seen = ok s → InputFrame i (litOut s) := by
+      parse.Input.check_string_literals_loop ret i seen = Result.ok s → InputFrame i (litOut s) := by
   partial_induct parse.Input.check_string_literals_loop
   intro loop ih ret seen s h
   unwind h
@@ -230,7 +230,7 @@ theorem check_string_literals_loop_input (i : parse.Input) :
 /-- `Input::check_string_literals` keeps the environment, the terms and the checking store. -/
 theorem check_string_literals_input {self self' : parse.Input} {root : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_string_literals self root = ok (r, self')) : InputFrame self self' := by
+    (h : parse.Input.check_string_literals self root = Result.ok (r, self')) : InputFrame self self' := by
   unfold parse.Input.check_string_literals at h
   split at h
   · cases Result.ok_injective h; exact InputFrame.refl _
@@ -243,7 +243,7 @@ theorem check_string_literals_input {self self' : parse.Input} {root : U32}
     | inr p => cases Result.ok_injective h3; exact hf
 
 theorem check_block_literals_loop0_input :
-    ∀ iter (input : parse.Input) s, inductive.check_block_literals_loop0 iter input = ok s →
+    ∀ iter (input : parse.Input) s, inductive.check_block_literals_loop0 iter input = Result.ok s →
       InputFrame input (litOut s) := by
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
@@ -266,7 +266,7 @@ theorem check_block_literals_rules_input (recs : alloc.vec.Vec inductive.Rec) (n
     (iter1 : core.slice.iter.Iter inductive.Rec) :
     ∀ iter2 (input : parse.Input) s,
       inductive.check_block_literals_loop1_loop0 iter2 input recs n ps ty i i1 i2 i3 rules b i4 u pa id all iter1
-        = ok s → InputFrame input (litOut s) := by
+        = Result.ok s → InputFrame input (litOut s) := by
   partial_induct inductive.check_block_literals_loop1_loop0
   intro loop ih iter2 input s h
   unwind h
@@ -276,7 +276,7 @@ theorem check_block_literals_rules_input (recs : alloc.vec.Vec inductive.Rec) (n
     | (cases Result.ok_injective h; exact check_string_literals_input ‹_›)
 
 theorem check_block_literals_loop1_input :
-    ∀ iter (input : parse.Input) recs s, inductive.check_block_literals_loop1 iter input recs = ok s →
+    ∀ iter (input : parse.Input) recs s, inductive.check_block_literals_loop1 iter input recs = Result.ok s →
       InputFrame input (litOut s) := by
   partial_induct inductive.check_block_literals_loop1
   intro loop ih iter input recs s h
@@ -317,7 +317,7 @@ checking store. -/
 theorem check_block_literals_input {input input' : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursors : inductive.BlockRecords}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.check_block_literals input inds ctors recursors = ok (r, input')) : InputFrame input input' := by
+    (h : inductive.check_block_literals input inds ctors recursors = Result.ok (r, input')) : InputFrame input input' := by
   unfold inductive.check_block_literals at h
   iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨s, hs, h1⟩ := bind_eq_ok h
@@ -342,8 +342,8 @@ theorem check_block_literals_input {input input' : parse.Input} {inds : Slice in
 /-- `inductive::generate` (`inductive.rs:968-975`) accepts what `generate_inner` accepts. -/
 theorem generate_ok {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {x : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32}
-    (h : inductive.generate inp inds ctors recnames = ok (.Ok x, out)) :
-    inductive.generate_inner inp inds ctors recnames = ok (.Ok x, out) := by
+    (h : inductive.generate inp inds ctors recnames = Result.ok (.Ok x, out)) :
+    inductive.generate_inner inp inds ctors recnames = Result.ok (.Ok x, out) := by
   unfold inductive.generate at h
   obtain ⟨⟨r, inp1⟩, hgi, h1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
@@ -366,12 +366,12 @@ theorem generate_nested_flat {input out : parse.Input} {inds : Slice inductive.I
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
     (h : inductive.generate_nested input inds ctors recnames .Generated =
-      ok (.Ok (decls, recursive, reflexive, nested, res, ils), out)) :
+      Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out)) :
     ∃ (nst nst1 : inductive.Nested) (inp1 inp2 : parse.Input),
-      inductive.Nested.new input inds ctors = ok (.Ok nst, inp1) ∧
-      inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) ∧
+      inductive.Nested.new input inds ctors = Result.ok (.Ok nst, inp1) ∧
+      inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) ∧
       (nst1.mapping.val = [] → nested = 0#usize ∧
-        inductive.generate_inner inp2 inds ctors recnames = ok (.Ok (decls, recursive, reflexive, res, ils), out)) := by
+        inductive.generate_inner inp2 inds ctors recnames = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out)) := by
   unfold inductive.generate_nested at h
   obtain ⟨⟨r, inp1⟩, hnew, h1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
@@ -414,8 +414,8 @@ nested count, so an accepted run is the run with generated recursors. -/
 theorem generate_nested_export {input out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {records : inductive.BlockRecords}
     {x : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32}
-    (h : inductive.generate_nested input inds ctors recnames records = ok (.Ok x, out)) :
-    inductive.generate_nested input inds ctors recnames .Generated = ok (.Ok x, out) := by
+    (h : inductive.generate_nested input inds ctors recnames records = Result.ok (.Ok x, out)) :
+    inductive.generate_nested input inds ctors recnames .Generated = Result.ok (.Ok x, out) := by
   cases records with
   | Generated => exact h
   | Export recs =>
@@ -470,14 +470,14 @@ def NestedPassFrame : Prop :=
     EnvOK inp.t inp.env synthetic.Context.LIVE rows →
     inp.env.name_map.flat = none → inp.views.current = none →
     storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize →
     CachedContextOK inp → inp.context_reset = false →
     inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
     HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
-    inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
-    inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
+    inductive.Nested.new inp inds ctors = Result.ok (.Ok nst, inp1) →
+    inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
       TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -505,19 +505,19 @@ def NestedPassRefusalFrame : Prop :=
     EnvOK inp.t inp.env synthetic.Context.LIVE rows →
     inp.env.name_map.flat = none → inp.views.current = none →
     storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = ok 0#usize →
+      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize →
     CachedContextOK inp → inp.context_reset = false →
     inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
     HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
-    (inductive.Nested.new inp inds ctors = ok (.Err e, inp1) →
+    (inductive.Nested.new inp inds ctors = Result.ok (.Err e, inp1) →
       inp1 = { inp with t := inp1.t, checks := inp1.checks } ∧
         TermArenasExtend inp.t.scope inp1.t.scope ∧ ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
         StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
         HolderOK inp1.t inp.env inp1.package_verdicts.1 inp1.package_verdicts.2) ∧
-    (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
-      inductive.Nested.replace_ctors nst inp1 = ok (.Err e, nst1, inp2) →
+    (NameTablesOK inp.env → inductive.Nested.new inp inds ctors = Result.ok (.Ok nst, inp1) →
+      inductive.Nested.replace_ctors nst inp1 = Result.ok (.Err e, nst1, inp2) →
       inp2 = { inp with t := inp2.t, checks := inp2.checks, env := inp2.env } ∧
         TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
         StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -535,7 +535,7 @@ name tables stay consistent, the known constants are unchanged, native authoriza
 recursor names are interned names whose texts are not reserved. -/
 def RecursorNamesFrame : Prop :=
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
-    inductive.reserved_recursor_names inp names = ok (recnames, inp') →
+    inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
     nbe.Known.new inp'.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
     NameTablesOK inp'.env ∧
     (∀ rn ∈ recnames.val, rn.val < arenaLen inp'.env.names ∧
@@ -563,7 +563,7 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
 /-- Writing the name map back keeps the synthetic install counter. -/
 theorem name_map_mut_synthetic_installs {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
     {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
-    (h : env.Environment.name_map_mut ev = ok (m, back)) :
+    (h : env.Environment.name_map_mut ev = Result.ok (m, back)) :
     ∀ m', (back m').synthetic_installs = ev.synthetic_installs := by
   unfold env.Environment.name_map_mut at h
   obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
@@ -574,7 +574,7 @@ theorem name_map_mut_synthetic_installs {ev : env.Environment} {m : storage.Map 
 
 /-- Interning a name touches only the name tables: the synthetic install counter stays. -/
 theorem intern_name_synthetic_installs {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = ok (n, ev')) : ev'.synthetic_installs = ev.synthetic_installs := by
+    (h : env.Environment.intern_name ev key = Result.ok (n, ev')) : ev'.synthetic_installs = ev.synthetic_installs := by
   unfold env.Environment.intern_name at h
   obtain ⟨i, -, h⟩ := bind_eq_ok h
   obtain ⟨r, -, h⟩ := bind_eq_ok h
@@ -626,7 +626,7 @@ install counter. -/
 theorem reserved_recursor_names_loop_fixed :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
       out.2.env.name_map.flat = inp.env.name_map.flat ∧
         out.2.env.synthetic_installs = inp.env.synthetic_installs := by
   partial_induct inductive.reserved_recursor_names_loop
@@ -686,7 +686,7 @@ theorem rec_safe_spellings : ∀ K ∈ spellingStrings, K.length ≤ 1000 ∧ K 
 theorem reserved_recursor_names_loop_spellings :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
       ∀ text, SpellingText text → nameGet out.2.env text = nameGet inp.env text := by
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h hnt text hsp
@@ -716,7 +716,7 @@ names. -/
 theorem reserved_recursor_names_loop_tables :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
       NameTablesOK out.2.env ∧ (∀ K ∈ knownTexts, nameGet out.2.env (toStr K) = nameGet inp.env (toStr K)) ∧
       ArenaExtends inp.env.name_keys out.2.env.name_keys ∧
       ((∀ rn ∈ recnames.val, RecGood inp.env rn) → ∀ rn ∈ out.1.val, RecGood out.2.env rn) := by
@@ -751,7 +751,7 @@ theorem reserved_recursor_names_loop_tables :
 synthetic install counter and the views stay, and no spelling text changes its spelling. -/
 theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
     {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
-    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧
       inp'.env.synthetic_installs = inp.env.synthetic_installs ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
       inp'.env.decls = inp.env.decls ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys := by
@@ -783,7 +783,7 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
 the view route those keys take. -/
 theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U32}
     {recnames : alloc.vec.Vec U32} (route : SpellingRouteTotal inp) (hnt : NameTablesOK inp.env)
-    (call : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    (call : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     SpellingRouteTotal inp' := by
   unfold inductive.reserved_recursor_names at call
   obtain ⟨iter, iterAt, next⟩ := bind_eq_ok call
@@ -797,7 +797,7 @@ theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U3
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/
 def RecursorNamesAuthFrame : Prop :=
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
-    inductive.reserved_recursor_names inp names = ok (recnames, inp') →
+    inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
       EnvOK t' inp'.env synthetic.Context.LIVE rs' →
@@ -808,7 +808,7 @@ def RecursorNamesAuthFrame : Prop :=
 
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) :
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     ∀ K ∈ knownTexts, nameGet inp'.env (toStr K) = nameGet inp.env (toStr K) := by
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
@@ -827,7 +827,7 @@ theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFram
   obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
   refine ⟨known_new_of_texts hknO _, hntO, fun rn hrn => hgoodO (fun r hr => by
     simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn, ?_⟩
-  have hfull : inductive.reserved_recursor_names inp names = ok (recnames, inp') := by
+  have hfull : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') := by
     unfold inductive.reserved_recursor_names
     simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok]
     exact h1
@@ -839,7 +839,7 @@ theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFram
 the same engine over the environment before. -/
 theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) {en : nbe.Engine} (ht : en.t = inp.t)
     (hev : en.env = inp'.env) (hctx : en.context = synthetic.Context.LIVE) :
@@ -858,7 +858,7 @@ theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option e
 /-- The store invariant carries across the interning of the recursor names. -/
 theorem StoreInvAt.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hst : StoreInvAt inp.t inp.env kn inp.checks)
     (hv : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.package_verdicts.2) :
@@ -880,7 +880,7 @@ reserved declaration's signature on a fresh checker over the terms. -/
 def BuiltinsValidateFrame : Prop :=
   ∀ (t t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-    builtins.validate t ev ctx d = ok (r, t') →
+    builtins.validate t ev ctx d = Result.ok (r, t') →
     StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels
@@ -910,7 +910,7 @@ theorem ValidateChain.grow (hbv : BuiltinsValidateFrame) {t t' : term.Terms} (h 
 theorem check_block_loop_mem :
     ∀ (iter : core.slice.iter.Iter env.Decl)
       (used used' : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
-      inductive.check_block_loop iter used = ok used' →
+      inductive.check_block_loop iter used = Result.ok used' →
       ∀ q, SetMem used' q ↔ SetMem used q ∨ q ∈ (sliceRest iter).map (·.name) := by
   partial_induct inductive.check_block_loop
   intro loop ih iter used used' h

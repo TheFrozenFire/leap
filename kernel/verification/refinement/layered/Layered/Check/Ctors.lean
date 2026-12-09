@@ -21,7 +21,7 @@ variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
 theorem opt_ne_false {o : Option U32} {x : U32}
     (h : core.cmp.PartialEq.ne.trait_default
       (core.option.Option.Insts.CoreCmpPartialEqOption (core.cmp.PartialEqShared core.cmp.PartialEqU32)) o
-      (some x) = ok false) : o = some x := by
+      (some x) = Result.ok false) : o = some x := by
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   have hc' : c = true := by simpa using (Result.ok_injective h)
@@ -29,7 +29,7 @@ theorem opt_ne_false {o : Option U32} {x : U32}
   cases o <;> simp_all [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqU32.eq]
 
 theorem core_slice_get_eq {α : Type} {s : Slice α} {i : Usize} {o : Option α}
-    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) : o = s.val[i.val]? := by
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = Result.ok o) : o = s.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
   dsimp only at h
   unfold core.slice.index.Usize.get at h
@@ -49,7 +49,7 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
       (out : _root_.Sum ((core.result.Result (Bool × (alloc.vec.Vec (Option (U32 × Usize))))
         (error_ast.Error error.Diagnostic)) × check.Checker) (Bool × check.Checker)),
       inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
-        indices iter i s s1 e c1 s2 s3 e1 c2 = ok out →
+        indices iter i s s1 e c1 s2 s3 e1 c2 = Result.ok out →
       TermStoreOK ck.en.t.u.levels ck.en.t.scope →
       (∀ x ∈ sliceRest iter, x.val < termLen ck.en.t.scope) →
       ∀ b ck', out = .inr (b, ck') →
@@ -157,8 +157,8 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
 /-- Field domains avoid the block's names, literal occurrences included. -/
 def PosAvoid (ev : env.Environment) (nm : alloc.vec.Vec U32) (a : RawTerm) : Prop :=
   ¬ Occ (alloc.vec.Vec.deref nm).val
-    (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true)
-    (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = ok true) a
+    (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = Result.ok true)
+    (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) = Result.ok true) a
 
 /-- A term independent of the locals of the earlier fields. -/
 def PosIndep (nodes : scope_backend.Storage) (earlier : Slice U32) (a : RawTerm) : Prop :=
@@ -171,7 +171,7 @@ def FieldCert (W : World) (T : LocalTable) (Δ : Ctx) (d : U32) (ul : Lvl) : Pro
     (ul = Lvl.zero ∨ ∀ ρ, u ρ ≤ ul ρ)
 
 theorem subst_many_nil {t t' : term.Terms} {e r : U32} {values : Slice U32} (hvs : values.val = [])
-    (h : term.Terms.subst_many t e values = ok (r, t')) : t' = t := by
+    (h : term.Terms.subst_many t e values = Result.ok (r, t')) : t' = t := by
   unfold term.Terms.subst_many term.scope_adapter.many at h
   dsimp only at h
   split at h
@@ -206,7 +206,7 @@ theorem subst_many_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e r : U32} {va
     (ho : OuterOK rows en) (_hloc : values.val ≠ [] → en.locals.val ≠ [])
     (he : RawTermDenotes (termCell en.t.scope) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell en.t.scope)) values.val args)
-    (h : term.Terms.subst_many en.t e values = ok (r, t')) :
+    (h : term.Terms.subst_many en.t e values = Result.ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) r (te.substBlock args 0) := by
   obtain ⟨hso, hok', hx, hr⟩ := terms_subst_many_ok ho.store he hv h
@@ -230,7 +230,7 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
     (_hloc : ck.en.locals.val ≠ [])
     (hfor : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
-    (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
+    (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     QuotePost rows G Δ ck.en ck'.en G ∧ RawTermDenotes (termCell ck'.en.t.scope) r (bindRaw lambda xs rb) := by
   obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h
   obtain ⟨t', rfl, hok', hx, hu, hr⟩ := checker_bind_ok ho.store hfor hsmall hrb h
@@ -247,7 +247,7 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
     ⟨[], by simp⟩, rfl, hX, rfl, rfl, rfl, rfl⟩, hmeta, hr⟩
 
 theorem checker_bind_gadgets {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
-    (h : check.Checker.bind ck vars body lambda = ok (r, ck')) : ck'.gadgets = ck.gadgets := by
+    (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) : ck'.gadgets = ck.gadgets := by
   obtain ⟨_, hck, -⟩ := checker_bind_scope h
   rw [hck]
 
@@ -255,7 +255,7 @@ theorem checker_bind_gadgets {ck ck' : check.Checker} {vars : Slice U32} {body r
 handles the field's positivity walk peeled. -/
 theorem ctor_binders_loop_ok :
     ∀ (iter : core.slice.iter.Iter U32) (binders out : alloc.vec.Vec U32),
-      inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop iter binders = ok out → out.val = binders.val ++ sliceRest iter := by
+      inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop iter binders = Result.ok out → out.val = binders.val ++ sliceRest iter := by
   partial_induct inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
   intro loop ih iter binders out h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -360,7 +360,7 @@ theorem ctor_step_ok
     {r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic)} {c' : inductive.check_ctor.closure}
     {k0 k1 k2 k3 : inductive.check_ctor.closure → inductive.check_ctor.closure}
     (h : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut (np, ps, ctor, opened, rl, f, inds, lvls, rf, names, refl, shapes) (ck, count, a, binder) =
-      ok (r, ck', c', k0, k1, k2, k3))
+      Result.ok (r, ck', c', k0, k1, k2, k3))
     {o : Option U32} (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) {ra : RawTerm} (ha : RawTermDenotes (termCell ck.en.t.scope) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
@@ -887,7 +887,7 @@ theorem ctor_tele_loop_ok :
         inductive.check_ctor.closure × (inductive.check_ctor.closure → alloc.vec.Vec U32) ×
         (inductive.check_ctor.closure → alloc.vec.Vec U32) × (inductive.check_ctor.closure → Bool) ×
         (inductive.check_ctor.closure → alloc.vec.Vec (Option (U32 × Usize)))),
-      check.Checker.telescope01check_ctorclosure_loop back back1 back2 back3 self next values body = ok out →
+      check.Checker.telescope01check_ctorclosure_loop back back1 back2 back3 self next values body = Result.ok out →
       ∀ (np : Usize) (ps : Slice U32) (ctor : inductive.Ctor) (opened : alloc.vec.Vec U32) (rl : U32)
         (f : inductive.Fields) (inds : Slice inductive.Ind) (lvls : Slice U32) (rf : alloc.vec.Vec U32)
         (names : Slice U32) (refl : Bool) (shapes : alloc.vec.Vec (Option (U32 × Usize))),
@@ -1138,9 +1138,9 @@ abbrev CtorCert (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (�
       (∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine rr).2.drop params.val.length,
           ¬ Occ ns.val
-            (inductive.literal_has_occ ck0.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
+            (inductive.literal_has_occ ck0.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = Result.ok true)
             (inductive.literal_has_occ ck0.en.env (Array.to_slice term.STRING_LITERAL_NAMES) ns
-              = ok true) r) ∧
+              = Result.ok true) r) ∧
       (∀ x ∈ indices.val, ∀ raw, RawTermDenotes (termCell ck'.en.t.scope) x raw →
         ∀ y ∈ rfF.val, ∀ j, termCell ck'.en.t.scope y.val = some (.Free j) → ¬ FreeIn j raw) ∧
       i0.params.val ≤ xs.length ∧ xs.length - i0.params.val = c.fields.val ∧
@@ -1186,7 +1186,7 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       (out : _root_.Sum ((core.result.Result (Bool × (alloc.vec.Vec (Option (U32 × Usize))))
         (error_ast.Error error.Diagnostic)) × check.Checker) (Bool × check.Checker)),
       inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
-        indices iter i s s1 e c1 s2 s3 e1 c2 = ok out →
+        indices iter i s s1 e c1 s2 s3 e1 c2 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
   partial_induct inductive.check_ctor_loop
   intro loop ih ck c result fields np reflexive rf opened shapes values ty count idx indices iter i s s1 e c1
@@ -1217,7 +1217,7 @@ declared number of fields. -/
 theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {b : Bool} {shapes : alloc.vec.Vec (Option (U32 × Usize))}
-    (h : inductive.check_ctor ck c inds params levels result names fields = ok (.Ok (b, shapes), ck'))
+    (h : inductive.check_ctor ck c inds params levels result names fields = Result.ok (.Ok (b, shapes), ck'))
     {G : Ghost} {Δ : Ctx} (hsafe : c.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en)
     (ho : OuterOK rows ck.en) (hty : c.d.ty.val < termLen ck.en.t.scope)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul) {pqs : List (U32 × RawTerm)}
@@ -1329,7 +1329,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
     ∀ (iter : core.slice.iter.Iter inductive.Ctor) (c : check.Checker) (reflexive : Bool) (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
       (out : (core.result.Result (Bool × alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
         (error_ast.Error error.Diagnostic)) × check.Checker),
-      inductive.check_ctors_loop inds params levels names iter c result fields reflexive shapes = ok out →
+      inductive.check_ctors_loop inds params levels names iter c result fields reflexive shapes = Result.ok out →
       ∀ refl' shapes' ck', out = (.Ok (refl', shapes'), ck') →
       ∀ (G : Ghost) (Δ : Ctx),
       (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell c.en.t.scope) x.d.ty r) →
@@ -1392,7 +1392,7 @@ block passes `check_ctor`, and the shapes of their recursive fields are collecte
 theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
-    (h : inductive.check_ctors ck ctors inds params levels result names fields = ok (.Ok (refl, shapes), ck'))
+    (h : inductive.check_ctors ck ctors inds params levels result names fields = Result.ok (.Ok (refl, shapes), ck'))
     {G : Ghost} {Δ : Ctx}
     (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell ck.en.t.scope) x.d.ty r)
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)

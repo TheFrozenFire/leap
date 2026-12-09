@@ -45,7 +45,7 @@ theorem lookup_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index} {v 
       let o ← parse.IndexMap.get m i
       let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
       core.option.Option.ok_or_else inst o1 c : Result (core.result.Result U32 (error_ast.Error error.Diagnostic))) =
-        ok (.Ok v)) : P v := by
+        Result.ok (.Ok v)) : P v := by
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
   cases o with
@@ -68,7 +68,7 @@ theorem name_record_sound {inp inp' : parse.Input} {id pre : ingest.Index} {part
     {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
     (hT : IndexMapOK (NameOK inp.env) inp.names)
-    (h : parse.Input.name_record inp id pre part = ok (.Ok (), inp')) :
+    (h : parse.Input.name_record inp id pre part = Result.ok (.Ok (), inp')) :
     (∃ (b : Bool) (e : env.Environment) (nm : parse.IndexMap),
       inp' = { inp with env := e, names := nm, views := { inp.views with read_copy_component := b } }) ∧
     DeclsKept inp.env inp'.env ∧ NamesGrow inp.env inp'.env ∧ NamesKeep inp.env inp'.env ∧
@@ -124,7 +124,7 @@ private theorem level_leaf {inp : parse.Input} {u : level_ast.Univ} {l : U32} {t
     {id : ingest.Index} {im : parse.IndexMap} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
-    (hl : term.Terms.level inp.t u = ok (l, t')) (him : parse.IndexMap.insert inp.levels id l = ok im) :
+    (hl : term.Terms.level inp.t u = Result.ok (l, t')) (him : parse.IndexMap.insert inp.levels id l = Result.ok im) :
     let inp' : parse.Input := { inp with t := t', levels := im }
     inp'.t = { inp.t with u := inp'.t.u } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
       LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
@@ -142,7 +142,7 @@ theorem level_record_sound {inp inp' : parse.Input} {id : ingest.Index} {lv : in
     {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
-    (h : parse.Input.level_record inp id lv = ok (.Ok (), inp')) :
+    (h : parse.Input.level_record inp id lv = Result.ok (.Ok (), inp')) :
     (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', levels := im }) ∧
     inp'.t = { inp.t with u := inp'.t.u } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
       LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
@@ -153,7 +153,7 @@ theorem level_record_sound {inp inp' : parse.Input} {id : ingest.Index} {lv : in
   · obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases (Prod.mk.inj (Result.ok_injective h)).1
   · have fin : ∀ {u : level_ast.Univ} {l : U32} {t' : term.Terms} {im : parse.IndexMap},
-        term.Terms.level inp.t u = ok (l, t') → parse.IndexMap.insert inp.levels id l = ok im →
+        term.Terms.level inp.t u = Result.ok (l, t') → parse.IndexMap.insert inp.levels id l = Result.ok im →
         inp' = { inp with t := t', levels := im } →
         (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', levels := im }) ∧
         inp'.t = { inp.t with u := inp'.t.u } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
@@ -210,7 +210,7 @@ theorem level_record_sound {inp inp' : parse.Input} {id : ingest.Index} {lv : in
 
 
 private theorem expr_index_ok {inp : parse.Input} {i : ingest.Index} {v : U32} (hT : IngestTablesOK inp)
-    (h : parse.Input.expr_index inp i = ok (.Ok v)) :
+    (h : parse.Input.expr_index inp i = Result.ok (.Ok v)) :
     ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 :=
   lookup_ok hT.2.2 (by unfold parse.Input.expr_index at h; exact h)
 
@@ -219,7 +219,7 @@ private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} 
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
     (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
-    (hn : term.Terms.import_node inp.t n = ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = ok im) :
+    (hn : term.Terms.import_node inp.t n = Result.ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = Result.ok im) :
     let inp' : parse.Input := { inp with t := t', exprs := im }
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
@@ -237,7 +237,7 @@ private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} 
 
 private theorem expr_record_loop_input (i : parse.Input) :
     ∀ (iter : core.slice.iter.Iter ingest.Index) (levels : alloc.vec.Vec U32) out,
-      parse.Input.expr_record_loop iter i levels = ok out →
+      parse.Input.expr_record_loop iter i levels = Result.ok out →
         (∀ p, out = .inl p → p.1 = i) ∧ ∀ q, out = .inr q → ∃ e, q.1 = .Err e := by
   partial_induct parse.Input.expr_record_loop
   intro loop ih iter levels out h
@@ -262,13 +262,13 @@ theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ing
     {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
-    (h : parse.Input.expr_record inp id ex = ok (.Ok (), inp')) :
+    (h : parse.Input.expr_record inp id ex = Result.ok (.Ok (), inp')) :
     (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
       TermArenasExtend inp.t.scope inp'.t.scope ∧ InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
   have fin : ∀ {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {im : parse.IndexMap},
       RawOfNode (termCell inp.t.scope) n r → r.freeBound = 0 →
-      term.Terms.import_node inp.t n = ok (e, t') → parse.IndexMap.insert inp.exprs id e = ok im →
+      term.Terms.import_node inp.t n = Result.ok (e, t') → parse.IndexMap.insert inp.exprs id e = Result.ok im →
       inp' = { inp with t := t', exprs := im } →
       (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
       inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
@@ -277,8 +277,8 @@ theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ing
     subst he
     exact ⟨⟨_, _, rfl⟩, expr_leaf hok hlw hinst hE hT hr hf hn him⟩
   have errr : ∀ {e : error_ast.Error error.Diagnostic} {x : parse.Input},
-      (ok (.Err e, x) : Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) =
-        ok (.Ok (), inp') → False := fun h => by cases (Prod.mk.inj (Result.ok_injective h)).1
+      (Result.ok (.Err e, x) : Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) =
+        Result.ok (.Ok (), inp') → False := fun h => by cases (Prod.mk.inj (Result.ok_injective h)).1
   unfold parse.Input.expr_record at h
   obtain ⟨b, -, h⟩ := bind_eq_ok h
   split at h

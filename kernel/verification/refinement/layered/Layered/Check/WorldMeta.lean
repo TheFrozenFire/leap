@@ -181,7 +181,7 @@ def PackedOverlayOK (en : nbe.Engine) : Prop :=
   ∀ k x, en.packed.val[k]? = some x → arenaCell en.t.scope.packed k = some x
 
 private theorem slice_get_eq_wm {α : Type} {s : Slice α} {i : Usize} {o : Option α}
-    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = Result.ok o) :
     o = s.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
   dsimp only at h
@@ -191,7 +191,7 @@ private theorem slice_get_eq_wm {α : Type} {s : Slice α} {i : Usize} {o : Opti
 /-- A packed read through the engine's view is the arena cell, and the cell's handle decodes. -/
 theorem view_packed_cell {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t.scope)
     (hpo : PackedOverlayOK en) {vw : nbe.View} {e : U32} {p : scope_backend.PackedNode}
-    (hvw : nbe.Engine.view en = ok vw) (hp : nbe.View.impl.packed vw e = ok p) :
+    (hvw : nbe.Engine.view en = Result.ok vw) (hp : nbe.View.impl.packed vw e = Result.ok p) :
     arenaCell en.t.scope.packed e.val = some p ∧ ∃ raw, RawTermDenotes (termCell en.t.scope) e raw := by
   unfold nbe.Engine.view at hvw
   cases Result.ok_injective hvw
@@ -216,7 +216,7 @@ variable {en : nbe.Engine}
 
 private theorem packed_meta (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en)
     {vw : nbe.View} {e : U32} {p : scope_backend.PackedNode}
-    (hvw : nbe.Engine.view en = ok vw) (hp : nbe.View.impl.packed vw e = ok p) :
+    (hvw : nbe.Engine.view en = Result.ok vw) (hp : nbe.View.impl.packed vw e = Result.ok p) :
     ∃ raw, arenaCell en.t.scope.packed e.val = some p ∧ RawTermDenotes (termCell en.t.scope) e raw ∧
       CellMetaOK en.t.u.levels en.t.scope e p raw := by
   obtain ⟨hc, raw, hr⟩ := view_packed_cell hok hpo hvw hp
@@ -225,7 +225,7 @@ private theorem packed_meta (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : 
 /-- `Storage::mask_from_packed` reads an exact mask from a cell whose fields encode it. -/
 private theorem maskP_of_packed {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {bits : U64}
-    (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.mask_from_packed s p = ok bits) :
+    (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.mask_from_packed s p = Result.ok bits) :
     MaskP bits raw.Occurs := by
   unfold scope_backend.Storage.mask_from_packed at h
   obtain ⟨mt, hmt, h⟩ := bind_eq_ok h
@@ -266,8 +266,8 @@ private theorem occurs_iff_not_avoids
 theorem world_packedShortBoundZero (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.PackedNode.short_bound p = ok 0#u16 → ∀ i, Avoids W e i := by
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.PackedNode.short_bound p = Result.ok 0#u16 → ∀ i, Avoids W e i := by
   intro vw e p hvw hp hsb i
   obtain ⟨raw, -, hr, hm⟩ := packed_meta hok hpo hvw hp
   have hrng : p.rng = 0#u16 := Result.ok_injective hsb
@@ -278,8 +278,8 @@ theorem world_packedShortBoundZero (hW : ∀ (e : U32) x, termCell en.t.scope e.
 theorem world_packedMask (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode) (bits : U64),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.Storage.mask_from_packed en.t.scope p = ok bits →
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.Storage.mask_from_packed en.t.scope p = Result.ok bits →
       bits ≠ scope_backend.ALL_VARIABLES →
       ∀ i, (i < 64 ∧ bits.val.testBit i = true) ↔ ¬ Avoids W e i := by
   intro vw e p bits hvw hp hmask hne i
@@ -290,7 +290,7 @@ theorem world_packedMask (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some
 theorem world_viewMask (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (bits : U64),
-      nbe.Engine.view en = ok vw → nbe.View.mask vw e = ok bits → bits ≠ scope_backend.ALL_VARIABLES →
+      nbe.Engine.view en = Result.ok vw → nbe.View.mask vw e = Result.ok bits → bits ≠ scope_backend.ALL_VARIABLES →
       ∀ i, (i < 64 ∧ bits.val.testBit i = true) ↔ ¬ Avoids W e i := by
   intro vw e bits hvw hmask hne i
   unfold nbe.View.mask at hmask
@@ -332,8 +332,8 @@ theorem world_viewMask (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x
 theorem world_packedShortBoundLe (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode) (sb : U16),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.PackedNode.short_bound p = ok sb → sb ≤ 64#u16 →
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.PackedNode.short_bound p = Result.ok sb → sb ≤ 64#u16 →
       ∀ i, ¬ Avoids W e i → i < 64 := by
   intro vw e p sb hvw hp hsb hle i hna
   obtain ⟨raw, -, hr, hm⟩ := packed_meta hok hpo hvw hp
@@ -352,8 +352,8 @@ theorem world_packedShortBoundLe (hW : ∀ (e : U32) x, termCell en.t.scope e.va
 theorem world_packedHasFreeFalse (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.PackedNode.has_free p = ok false → ¬ HasFree W e := by
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.PackedNode.has_free p = Result.ok false → ¬ HasFree W e := by
   intro vw e p hvw hp hf hhf
   obtain ⟨raw, -, hr, hm⟩ := packed_meta hok hpo hvw hp
   unfold scope_backend.PackedNode.has_free at hf
@@ -369,8 +369,8 @@ theorem world_packedHasFreeFalse (hW : ∀ (e : U32) x, termCell en.t.scope e.va
 theorem world_packedHasFreeTrue (hW : ∀ (e : U32) x, termCell en.t.scope e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hpo : PackedOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.PackedNode.has_free p = ok true → HasFree W e := by
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.PackedNode.has_free p = Result.ok true → HasFree W e := by
   intro vw e p hvw hp hf
   obtain ⟨raw, -, hr, hm⟩ := packed_meta hok hpo hvw hp
   unfold scope_backend.PackedNode.has_free at hf
@@ -470,8 +470,8 @@ theorem world_packedPolymorphic (hW : ∀ (e : U32) x, termCell en.t.scope e.val
     (hlv : ∀ l u, LvlEval (arenaCell en.t.u.levels) l u → W.level l = some u)
     (hsrc : ∀ (l : U32) x, arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
-      nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
-      scope_backend.PackedNode.polymorphic p = ok false → ¬ HasFree W e → TermMonomorphic W e := by
+      nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
+      scope_backend.PackedNode.polymorphic p = Result.ok false → ¬ HasFree W e → TermMonomorphic W e := by
   intro vw e p hvw hp hpoly hnf
   obtain ⟨raw, -, hr, hm⟩ := packed_meta hok hpo hvw hp
   rw [polymorphic_eq] at hpoly

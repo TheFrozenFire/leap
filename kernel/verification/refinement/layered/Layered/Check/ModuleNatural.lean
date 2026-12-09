@@ -18,14 +18,14 @@ private abbrev NatRead :=
 private theorem read_nat_loop_fields (count : Usize) :
     ∀ (start : parse.artifact.wire.Reader) (words : alloc.vec.Vec U32) (i : Usize) (out : NatRead),
       i.val ≤ count.val → words.val.length = i.val →
-      parse.artifact.arena.read_nat_loop start count words i = ok out →
+      parse.artifact.arena.read_nat_loop start count words i = Result.ok out →
       match out with
       | .inl (verdict, _) => ∃ err, verdict = .Err err
       | .inr (value, tail) => ∃ (suffix : List U32) (complete : alloc.vec.Vec U32),
           reads (readMany (count.val - i.val) readU32) (remainingBytes start) (suffix.map UScalar.val)
             (remainingBytes tail) ∧
           complete.val = words.val ++ suffix ∧
-          complete.val.getLast?.all (· != 0#u32) ∧ num_bigint.biguint.BigUint.new complete = ok value := by
+          complete.val.getLast?.all (· != 0#u32) ∧ num_bigint.biguint.BigUint.new complete = Result.ok value := by
   partial_induct parse.artifact.arena.read_nat_loop
   intro loop ih start words i out hi hLen call
   dsimp only at call
@@ -110,9 +110,9 @@ private theorem read_nat_loop_fields (count : Usize) :
 /-- The natural reader reads the exact canonical limb list and constructs the
 returned big integer from that list. -/
 theorem reader_nat_fields {r r' : parse.artifact.wire.Reader} {value : num_bigint.biguint.BigUint}
-    (h : parse.artifact.arena.read_nat r = ok (.Ok value, r')) :
+    (h : parse.artifact.arena.read_nat r = Result.ok (.Ok value, r')) :
     ∃ words : alloc.vec.Vec U32, reads readBig (remainingBytes r) (words.val.map UScalar.val) (remainingBytes r') ∧
-      num_bigint.biguint.BigUint.new words = ok value := by
+      num_bigint.biguint.BigUint.new words = Result.ok value := by
   unfold parse.artifact.arena.read_nat at h
   obtain ⟨⟨result, tail⟩, hCount, h⟩ := bind_eq_ok h
   cases result with
@@ -166,7 +166,7 @@ private theorem wordBytes_length (words : List U32) :
 
 private theorem write_nat_words (words : alloc.vec.Vec U32) :
     ∀ before after (index : Usize),
-      parse.artifact.arena.write_nat_loop before words index = ok after →
+      parse.artifact.arena.write_nat_loop before words index = Result.ok after →
       after.bytes.val = before.bytes.val ++ wordBytes (words.val.drop index.val) ∧
         ∀ tail, reads (readMany (words.val.drop index.val).length readU32)
           ((wordBytes (words.val.drop index.val)).map (fun b => UInt8.ofNat b.val) ++ tail)
@@ -243,10 +243,10 @@ private theorem digits_high_word (n : Nat) :
 /-- A natural literal appends a count and the canonical little-endian words. -/
 theorem write_nat_fields {before after : parse.artifact.wire.Writer}
     {value : num_bigint.biguint.BigUint}
-    (written : parse.artifact.arena.write_nat before value = ok (.Ok (), after)) :
+    (written : parse.artifact.arena.write_nat before value = Result.ok (.Ok (), after)) :
     ∃ words middle,
-      num_bigint.biguint.BigUint.to_u32_digits value = ok words ∧
-      before.count words.len = ok (.Ok (), middle) ∧
+      num_bigint.biguint.BigUint.to_u32_digits value = Result.ok words ∧
+      before.count words.len = Result.ok (.Ok (), middle) ∧
       after.bytes.val = middle.bytes.val ++ wordBytes words.val ∧
       ∀ tail, reads (readMany words.val.length readU32)
         ((wordBytes words.val).map (fun b => UInt8.ofNat b.val) ++ tail) (words.val.map UScalar.val) tail := by
@@ -266,7 +266,7 @@ theorem write_nat_fields {before after : parse.artifact.wire.Writer}
 /-- The emitted natural reads back as its exact canonical little-endian limbs. -/
 theorem write_nat_decoded {before after : parse.artifact.wire.Writer}
     {value : num_bigint.biguint.BigUint}
-    (call : parse.artifact.arena.write_nat before value = ok (.Ok (), after)) :
+    (call : parse.artifact.arena.write_nat before value = Result.ok (.Ok (), after)) :
     ∃ words : List U32, words = num_bigint.biguint.BigUint.digits value.val ∧
       FieldOutput before after readBig (words.map UScalar.val) := by
   obtain ⟨words, middle, digits, count, appended, readback⟩ := write_nat_fields call

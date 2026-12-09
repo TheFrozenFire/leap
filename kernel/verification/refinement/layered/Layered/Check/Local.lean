@@ -15,7 +15,7 @@ open Leap.Refinement.Terms Layered.Terms
 namespace Layered.Check
 
 theorem push_local_spec {en en' : nbe.Engine} {ty : U32} {val : Option U32} {i : U32}
-    (h : nbe.Engine.push_local en ty val = ok (i, en')) :
+    (h : nbe.Engine.push_local en ty val = Result.ok (i, en')) :
     i.val = en.locals.val.length ∧
       ∃ lv : alloc.vec.Vec (U32 × Option U32), lv.val = en.locals.val ++ [(ty, val)] ∧
         en' = { en with locals := lv } := by
@@ -47,7 +47,7 @@ theorem push_local_spec {en en' : nbe.Engine} {ty : U32} {val : Option U32} {i :
 
 /-- `Checker::local` (`check.rs:232-238`). -/
 theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Option U32} {r : U32}
-    (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (h : check.Checker.local ck ty val binder = ok (r, ck')) :
+    (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
     ∃ (i : U32) (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
       (lb : alloc.vec.Vec (U32 × U32)),
       ck' = { ck with en := { ck.en with t := t', locals := lv, local_binders := lb } } ∧
@@ -59,7 +59,7 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
 /-- `Checker::free` (`check.rs:249-254`). -/
 theorem checker_free_ok {ck : check.Checker} {v i fv : U32} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hc : termCell ck.en.t.scope v.val = some (.Free fv))
-    (h : check.Checker.free ck v = ok i) : i = fv := by
+    (h : check.Checker.free ck v = Result.ok i) : i = fv := by
   sorry
 
 end Layered.Check

@@ -30,7 +30,7 @@ def ExposeStep (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option l
     raw' = (RawTerm.spine raw).2.foldl .app V')
 
 theorem split_first_some {α : Type} {s r : Slice α} {x : α}
-    (h : core.slice.Slice.split_first s = ok (some (x, r))) : s.val = x :: r.val := by
+    (h : core.slice.Slice.split_first s = Result.ok (some (x, r))) : s.val = x :: r.val := by
   unfold core.slice.Slice.split_first at h
   split at h
   · cases Result.ok_injective h
@@ -53,7 +53,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hw : LevelArenaWF ck.en.t.u.levels)
     (hinst : InstOK ck.en.t) (hE : EnvOK ck.en.t ck.en.env ctx rows)
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw)
-    (h : inductive.expose_head ck e = ok (o, ck')) :
+    (h : inductive.expose_head ck e = Result.ok (o, ck')) :
     ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧

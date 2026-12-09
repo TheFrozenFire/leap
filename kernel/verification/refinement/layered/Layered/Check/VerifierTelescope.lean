@@ -25,7 +25,7 @@ private theorem telescope_step {ctx : List (U32 × U32)} {j : Nat} {p dom : U32}
 
 theorem holds_loop_terms (ctx : Slice (U32 × U32)) (domain : U32 → RawTerm) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
-    native.Verifier.holds_loop ctx v pi l r i = ok out →
+    native.Verifier.holds_loop ctx v pi l r i = Result.ok out →
     ∀ rp rl rr, TermsPrivExt v.en.t v.en.t →
     RawTermDenotes (termCell v.en.t.scope) pi rp →
     RawTermDenotes (termCell v.en.t.scope) l rl →
@@ -80,7 +80,7 @@ theorem holds_telescope_certificate {v out : native.Verifier} {ctx : Slice (U32 
     (tl : RawTermDenotes (termCell v.en.t.scope) lhs rl)
     (tr : RawTermDenotes (termCell v.en.t.scope) rhs rr)
     (domains : ∀ pair ∈ ctx.val, RawTermDenotes (termCell v.en.t.scope) pair.2 (domain pair.2))
-    (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
+    (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), out)) :
     ∃ G' pi l r, VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
       TermsPrivExt v.en.t out.en.t ∧ SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r ∧

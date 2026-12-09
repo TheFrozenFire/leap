@@ -123,7 +123,7 @@ def RecOutcome (c ck' : check.Checker) (xs : alloc.vec.Vec U32) (o : Option (U32
 
 /-- `inductive::ind_app` reads the checker without writing it. -/
 theorem ind_app_checker {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
-    {o : Option (Usize × alloc.vec.Vec U32)} (h : inductive.ind_app ck e inds params levels = ok (o, ck')) :
+    {o : Option (Usize × alloc.vec.Vec U32)} (h : inductive.ind_app ck e inds params levels = Result.ok (o, ck')) :
     ck' = ck := by
   unfold inductive.ind_app at h
   unwind h
@@ -135,7 +135,7 @@ theorem recursive_argument_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → 
     ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32) (e1 : env.Environment) (c1 : synthetic.Context)
       (r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic))
       (ck' : check.Checker),
-      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
+      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = Result.ok (r, ck') →
       ∀ o, r = .Ok o →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → e.val < termLen c.en.t.scope →
         (∃ G', QuotePost rows G Δ c.en ck'.en G') ∧
@@ -284,7 +284,7 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {o : Option (U32 × alloc.vec.Vec U32)}
-    (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
+    (h : inductive.recursive_argument ck e inds params levels = Result.ok (r, ck')) (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (he : e.val < termLen ck.en.t.scope) :
     (∃ G', QuotePost rows G Δ ck.en ck'.en G') ∧
       (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
@@ -343,7 +343,7 @@ theorem recursive_argument_loop_scope (hF : NativeAuthorizedFrame) (rows : U32 �
     ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32) (e1 : env.Environment) (c1 : synthetic.Context)
       (r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic))
       (ck' : check.Checker),
-      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = ok (r, ck') →
+      inductive.recursive_argument_loop inds params levels c e xs e1 c1 = Result.ok (r, ck') →
       ∀ o, r = .Ok o →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → e.val < termLen c.en.t.scope →
       ∀ F : Nat → Prop, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -514,7 +514,7 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.Ind} {params levels : Slice U32}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {o : Option (U32 × alloc.vec.Vec U32)}
-    (h : inductive.recursive_argument ck e inds params levels = ok (r, ck')) (hro : r = .Ok o)
+    (h : inductive.recursive_argument ck e inds params levels = Result.ok (r, ck')) (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :

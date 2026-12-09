@@ -60,7 +60,7 @@ theorem mem_take_terms {x y z : term.Terms}
   exact (Prod.mk.inj (Result.ok_injective h)).1.symm
 
 open Lean Elab Tactic Meta in
-/-- Split the condition of an `if` at the head of `h : e = ok v`, or of the first step of a bind there, by cases on
+/-- Split the condition of an `if` at the head of `h : e = Result.ok v`, or of the first step of a bind there, by cases on
 the condition and rewriting the branch away (no simp traversal of the branches). -/
 elab "ite_split " h:ident : tactic => withMainContext do
   let ty ← instantiateMVars (← getLocalDeclFromUserName h.getId).type

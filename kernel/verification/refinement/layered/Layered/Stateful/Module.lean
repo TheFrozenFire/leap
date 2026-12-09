@@ -1010,7 +1010,7 @@ def checkpointWithDraw (drawAns : Option U64) (self : parse.Input) :
   match r with
   | core.result.Result.Ok _ =>
     parse.transaction.Input.checkpoint_after_flush self1 drawAns
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
 
 /-- Exact source pin for `checkpointWithDraw`: when the extracted `CHECKPOINTS`/`next_checkpoint`
 draw returns `o`, `parse.transaction.Input.checkpoint` is identically `checkpointWithDraw o`. -/
@@ -1249,7 +1249,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
         core.convert.IntoFrom.into
           error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
           "kernel artifact entry requires no active module")
-      ok (core.result.Result.Err e, self)
+      Result.ok (core.result.Result.Err e, self)
     else
       let o ← parse.views.Input.native_module_name self module.index
       let b1 ←
@@ -1263,7 +1263,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
           core.convert.IntoFrom.into
             error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
             "kernel artifact entry requires its registered module name")
-        ok (core.result.Result.Err e, self)
+        Result.ok (core.result.Result.Err e, self)
       else
         let b2 ← parse.views.Input.has_unowned_declarations self
         if b2
@@ -1272,7 +1272,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
             core.convert.IntoFrom.into
               error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
               "kernel artifact input contains unowned declarations; import a bootstrap section first")
-          ok (core.result.Result.Err e, self)
+          Result.ok (core.result.Result.Err e, self)
         else
           let (r1, self1) ← checkpointWithDraw draw₁ self
           match r1 with
@@ -1286,7 +1286,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
                   module.name s module.partial_axioms
               match r3 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Ok
+                Result.ok (core.result.Result.Ok
                   {
                     module := checkpoint,
                     publication := val,
@@ -1302,18 +1302,18 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
                     }
                 match r4 with
                 | core.result.Result.Ok _ =>
-                  ok (core.result.Result.Err error1, self4)
+                  Result.ok (core.result.Result.Err error1, self4)
                 | core.result.Result.Err e =>
-                  ok (core.result.Result.Err e, self4)
+                  Result.ok (core.result.Result.Err e, self4)
             | core.result.Result.Err error1 =>
               let (r3, self3) ← parse.transaction.Input.rollback self2 val
               match r3 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Err error1, self3)
+                Result.ok (core.result.Result.Err error1, self3)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self3)
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+                Result.ok (core.result.Result.Err e, self3)
+          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.Input.begin_module_artifact`
 (`Funs.lean:106424-106437`) with only `open_module_artifact` replaced by
@@ -1329,8 +1329,8 @@ def beginModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
     match r1 with
     | core.result.Result.Ok val =>
       openModuleArtifactDraw draw₁ draw₂ self module val
-    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.Input.import_hashed_artifact`
 (`Funs.lean:106245-106329`) with only `open_module_artifact` replaced by
@@ -1349,7 +1349,7 @@ def importHashedArtifactDraw {H : Type _} (SectionHasherInst : parse.artifact.Se
       core.convert.IntoFrom.into
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
         "kernel artifact section hash mismatch")
-    ok (core.result.Result.Err e, self)
+    Result.ok (core.result.Result.Err e, self)
   else
     let r ← parse.artifact.Module.resolve_imports module self
     match r with
@@ -1397,27 +1397,27 @@ def importHashedArtifactDraw {H : Type _} (SectionHasherInst : parse.artifact.Se
                   { self3 with views := { self3.views with artifacts := m } }
                   val2.publication
               match r4 with
-              | core.result.Result.Ok _ => ok (r1, self4)
+              | core.result.Result.Ok _ => Result.ok (r1, self4)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self4)
+                Result.ok (core.result.Result.Err e, self4)
             | core.result.Result.Err error1 =>
               let (r4, self4) ←
                 parse.transaction.Input.rollback self3 val2.publication
               match r4 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Err error1, self4)
+                Result.ok (core.result.Result.Err error1, self4)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self4)
+                Result.ok (core.result.Result.Err e, self4)
           | core.result.Result.Err error1 =>
             let (r3, self3) ←
               parse.artifact.Input.rollback_module_artifact self2 val2
             match r3 with
             | core.result.Result.Ok _ =>
-              ok (core.result.Result.Err error1, self3)
-            | core.result.Result.Err e => ok (core.result.Result.Err e, self3)
-        | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-      | core.result.Result.Err _ => ok (r1, self)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+              Result.ok (core.result.Result.Err error1, self3)
+            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self3)
+        | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
+      | core.result.Result.Err _ => Result.ok (r1, self)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.io.Input.import_module_artifact`
 (`Funs.lean:106334-106342`). -/

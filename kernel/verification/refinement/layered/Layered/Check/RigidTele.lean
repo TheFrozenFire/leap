@@ -34,7 +34,7 @@ theorem rigidBinder_step {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {d
     {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
     (sub : Subst L.ζ L.ps.length len n)
-    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hρ : RigidDomBelow ρ.rigid k) (hloc : LocalsOK W L Γ ρ Δ.locals) (hσB : σ.Below k)
     (hσid : σ.noSubst = true) (hfm : FreeMapAgrees ρ.loc φ sub)
     (hσ : CEnvRepOn W L Γ ρ σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W dom i)) :
@@ -45,7 +45,7 @@ theorem rigidBinder_step {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {d
       RepC W L Γ ρ d D' ∧
       (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ dom d₂ →
         L.E[Γ] ⊢ d'.subst sub ≡ d₂.subst sub : .sort lv₁) ∧
-      (L.E[Γ.snoc D'] ⊢ ok) ∧ CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') ∧
+      (L.E[Γ.snoc D'] ⊢ Result.ok) ∧ CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') ∧
       SubstEquiv L.E (Γ.snoc D') sub.lift (Ξ.snocVar d').letSubst ∧
       RigidDomBelow ((ρ.restrictRigid k).extendRigid k).rigid (k + 1) ∧
       LocalsOK W L (Γ.snoc D') ((ρ.restrictRigid k).extendRigid k) Δ.locals ∧
@@ -69,7 +69,7 @@ theorem rigidBinder_step {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {d
       ihEvD.2 L hLE k Γ ρ L.ps L.hnodup len Ξ φ Level.param sub d' hΓ hρ hloc.2 hσB hfm.1 hσ hdDen hdpt
         ⟨.sort lv₁, hdLv₁_instL⟩
     have hDEq' : L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv₁ := by simpa using hDEq (.sort lv₁) hdLv₁_instL
-    have hΓD' : L.E[Γ.snoc D'] ⊢ ok := hΓ.snoc ⟨lv₁, hDEq'.right⟩
+    have hΓD' : L.E[Γ.snoc D'] ⊢ Result.ok := hΓ.snoc ⟨lv₁, hDEq'.right⟩
     have hDsubXi : L.E[Γ] ⊢ d'.subst sub ≡ d'.subst Ξ.letSubst : .sort lv₁ :=
       Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq hdLv₁
     have hctx' : CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') :=
@@ -161,7 +161,7 @@ theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g :
     {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
     (sub : Subst L.ζ L.ps.length len n)
-    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hσid : σ.noSubst = true) (hfm : FreeMapAgrees ρ.loc φ sub)
     (hσRep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub
       (fun i => ¬ Avoids W₀ e i)) :
@@ -175,7 +175,7 @@ theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g :
       (L.E[Γ] ⊢ d'.subst sub : .sort lv₁) ∧ (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv₁) ∧
       (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ dom d₂ →
         L.E[Γ] ⊢ d'.subst sub ≡ d₂.subst sub : .sort lv₁) ∧
-      (L.E[Γ.snoc D'] ⊢ ok) ∧ CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') ∧
+      (L.E[Γ.snoc D'] ⊢ Result.ok) ∧ CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') ∧
       SubstEquiv L.E (Γ.snoc D') sub.lift (Ξ.snocVar d').letSubst ∧
       LocalsOK W₀ L (Γ.snoc D') ρ' Δ₀.locals ∧ FreeMapAgrees ρ'.loc (liftFree φ) sub.lift ∧
       CEnvRepOn W₀ L (Γ.snoc D') ρ' (maskEnv W₀ S F (σ'.push (.rigidVar k d))) L.ps L.hnodup (len + 1)
@@ -371,7 +371,7 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
     {n len kd : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
     (sub : Subst L.ζ L.ps.length len n)
-    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hΓ : L.E[Γ] ⊢ Result.ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hρ : RigidDomBelow ρ.rigid kd) (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hfm : FreeMapAgrees ρ.loc φ sub)
     {h : U32} (hhL : ∀ d b, W.node h ≠ some (.Lam d b)) (Ph : Expr L.ζ L.ps.length n → Prop)
     (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) → σ'.Below kd → σ'.noSubst = true →
@@ -539,7 +539,7 @@ inductive TeleInst {ζ : Sigs} {ℓ n a : Nat} (E : Env ζ) (Γ : Metalean.Ctx �
 /-- Applying a type equal to the Π over a telescope `Δ` instantiated at `ps` to xs many arguments xs `Δ` has
 binders: the arguments instantiate `Δ`, and the result type is the body under the arguments. -/
 theorem PiApps.tele {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) :
+    (hΓ : E[Γ] ⊢ Result.ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) :
     ∀ {b : Nat} (Δ : Metalean.Ctx ζ ℓ a b) (T : Expr ζ ℓ b) {xs : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n},
       PiApps E Γ H xs R → xs.length + a = b → (E[Γ] ⊢ H ≡ (Δ.pi T).subst ps typ) →
       ∃ σ, TeleInst E Γ ps Δ xs σ ∧ (E[Γ] ⊢ R ≡ T.subst σ typ)
@@ -602,7 +602,7 @@ theorem PiApps.split {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx �
 
 /-- `PiApps.tele` for a telescope over a prefix context, with the arguments as a function. -/
 theorem PiApps.teleFin {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) {k : Nat} (X : Metalean.Ctx ζ ℓ a (a + k)) :
+    (hΓ : E[Γ] ⊢ Result.ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) {k : Nat} (X : Metalean.Ctx ζ ℓ a (a + k)) :
     ∀ (T : Expr ζ ℓ (a + k)) {xs : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n},
       PiApps E Γ H xs R → xs.length = k → (E[Γ] ⊢ H ≡ (X.pi T).subst ps typ) →
       ∃ xsF : Fin k → Expr ζ ℓ n, (∀ (i : Fin k) (hi : i.val < xs.length), xsF i = xs[i.val]) ∧
@@ -664,7 +664,7 @@ theorem PiApps.teleFin {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {
 
 /-- Arguments that each equal the corresponding variable instantiate a closed telescope by those variables. -/
 theorem TeleInst.vars {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {ps : Subst ζ ℓ 0 n} :
+    (hΓ : E[Γ] ⊢ Result.ok) {ps : Subst ζ ℓ 0 n} :
     ∀ {b : Nat} {Δ : Metalean.Ctx ζ ℓ 0 b} {xs : List (Expr ζ ℓ n)} {σ : Subst ζ ℓ b n} (hb : b ≤ n),
       TeleInst E Γ ps Δ xs σ →
       (∀ (j : Nat) (hj : j < xs.length) (hjn : j < n), ∃ T, E[Γ] ⊢ xs[j] ≡ .var ⟨j, hjn⟩ : T) →
@@ -696,7 +696,7 @@ theorem TeleInst.vars {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} (hE : EnvWF E) {Γ 
 /-- Arguments of a telescope `X` over `Γ₀`, typed under the substitution `σ₁`, stay typed after replacing each by
 an equal argument and `σ₁` by an equal substitution `σ₂`. -/
 theorem teleArgs_congr {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {Γ₀ : Metalean.Ctx ζ ℓ 0 a} (hΓ₀ : E[Γ₀] ⊢ ok) {P : Level ℓ → Prop}
+    (hΓ : E[Γ] ⊢ Result.ok) {Γ₀ : Metalean.Ctx ζ ℓ 0 a} (hΓ₀ : E[Γ₀] ⊢ Result.ok) {P : Level ℓ → Prop}
     {σ₁ σ₂ : Subst ζ ℓ a n} (hσ : E[Γ] ⊢ σ₁ ≡ σ₂ ⊣ Γ₀) {k : Nat} (X : Metalean.Ctx ζ ℓ a (a + k)) :
     TeleWF E P Γ₀ X → ∀ (xs ys : Fin k → Expr ζ ℓ n),
       (∀ p : Fin k, E[Γ] ⊢ xs p : (X.entry (p := a + p.val) (by omega) (by omega)).subst
@@ -719,7 +719,7 @@ theorem teleArgs_congr {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {
       fun p => by
         obtain ⟨T, hT⟩ := hxy p.castSucc
         exact Defeq.retype hE hΓ hT (by simpa using hxs' p)
-    have hΓ₀X : E[Γ₀ ++ X] ⊢ ok := TeleWF.appendCtxWF hX'' hΓ₀
+    have hΓ₀X : E[Γ₀ ++ X] ⊢ Result.ok := TeleWF.appendCtxWF hX'' hΓ₀
     have htEq := Defeq.substitution_congr hΓ₀X hfam ht
     intro p
     cases p using Fin.lastCases with
@@ -750,7 +750,7 @@ theorem teleArgs_congr {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {
 arguments equal to the parameter variables and then to the indices' arguments, types each index argument
 `ys p` at the `p`-th index type instantiated at the parameter variables and the earlier `ys`. -/
 theorem idxArgs_of_piApps {ζ : Sigs} {E : Env ζ} {ℓ n np k : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} {Q₁ Q₂ : Level ℓ → Prop} (P : Metalean.Ctx ζ ℓ 0 np)
+    (hΓ : E[Γ] ⊢ Result.ok) {H : Expr ζ ℓ n} {Q₁ Q₂ : Level ℓ → Prop} (P : Metalean.Ctx ζ ℓ 0 np)
     (X : Metalean.Ctx ζ ℓ np (np + k)) (T : Expr ζ ℓ (np + k))
     (hP : TeleWF E Q₁ .nil P) (hX : TeleWF E Q₂ P X)
     (hH : E[Γ] ⊢ H ≡ (Metalean.Ctx.pi T (P ++ X)).subst Fin.elim0 typ)
@@ -766,7 +766,7 @@ theorem idxArgs_of_piApps {ζ : Sigs} {E : Env ζ} {ℓ n np k : Nat} (hE : EnvW
   obtain ⟨σP, hti, hR₁⟩ := PiApps.tele hE hΓ Fin.elim0 P (Metalean.Ctx.pi T X) hpa₁ (by omega) hH
   have hσP := TeleInst.vars hE hΓ hnp hti hvars
   obtain ⟨xsF, hxsF, htyF, -⟩ := PiApps.teleFin hE hΓ σP X T hpa₂ h₂ hR₁
-  have hPok : E[P] ⊢ ok := by
+  have hPok : E[P] ⊢ Result.ok := by
     have h := TeleWF.appendCtxWF hP Tele.Forall.nil
     rwa [Tele.nil_append] at h
   exact teleArgs_congr hE hΓ hPok hσP X hX xsF ys htyF fun p => by
@@ -815,7 +815,7 @@ theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g 
       (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
       nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ →
       SubstEquiv L.E Γ sub Ξ.letSubst → τ = .sort (u₁.imax u₂) →
-      Derives W Δ (.whnf bt (.sort u₂)) → (L.E[Γ] ⊢ ok) →
+      Derives W Δ (.whnf bt (.sort u₂)) → (L.E[Γ] ⊢ Result.ok) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' → LvlDenotes L.ps u₁ lv →
       (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
       (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d₂ →
@@ -826,7 +826,7 @@ theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g 
       (ρ : VarMap L.ζ L.ps.length n) (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
       (sub : Subst L.ζ L.ps.length len n),
       Q j e τ n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ kd, σ.Below kd) → CleanEnvFor W₀ S F e σ →
-      (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
+      (L.E[Γ] ⊢ Result.ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
       LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
       ∃ (eF : U32) (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
@@ -834,7 +834,7 @@ theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g 
         (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
         RawTermDenotes nodes eF rb ∧ Q (j + k) eF τF nF lenF ΓF ΞF φF subF ∧
         Derives W Δ (.infer .full σF eF τF) ∧ (∃ kd, σF.Below kd) ∧ CleanEnvFor W₀ S F eF σF ∧
-        (L.E[ΓF] ⊢ ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
+        (L.E[ΓF] ⊢ Result.ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
         LocalsOK W₀ L ΓF ρF Δ₀.locals ∧ σF.noSubst = true ∧ FreeMapAgrees ρF.loc φF subF ∧
         CEnvRepOn W₀ L ΓF ρF (maskEnv W₀ S F σF) L.ps L.hnodup lenF Level.param subF
           (fun i => ¬ Avoids W₀ eF i) := by

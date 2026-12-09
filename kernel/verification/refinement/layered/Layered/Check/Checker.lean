@@ -26,7 +26,7 @@ theorem checker_with_safety_grown_inv {W : World} {G : Ghost} {t : term.Terms}
     {env1 : env.Environment} {context : synthetic.Context} {store : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (hstore : StoreInv W G store env1)
-    (h : check.Checker.with_safety t env1 context store params unsafe_ = ok ck) :
+    (h : check.Checker.with_safety t env1 context store params unsafe_ = Result.ok ck) :
     ∃ G' Δ, (∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
           (lb : alloc.vec.Vec (U32 × U32)),
         WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
@@ -53,7 +53,7 @@ theorem checker_with_safety_inv {W : World} {G : Ghost} {t : term.Terms}
     {env1 : env.Environment} {context : synthetic.Context} {store : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (hstore : StoreInv W G store env1)
-    (h : check.Checker.with_safety t env1 context store params unsafe_ = ok ck)
+    (h : check.Checker.with_safety t env1 context store params unsafe_ = Result.ok ck)
     (hw : WorldMatches W ck.en) :
     ∃ G' Δ, Inv W G' Δ ck.en ∧ StoreInv W G' ck.en.s env1 ∧ FrameCurrent Δ G'.locals ∧
       Δ.depth = 0 ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false ∧
@@ -64,7 +64,7 @@ theorem checker_with_safety_inv {W : World} {G : Ghost} {t : term.Terms}
 /-- `Engine::export_level` (`nbe.rs`) writes only the engine's terms, by interning levels. -/
 theorem export_level_frame :
     ∀ (self : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
-      nbe.Engine.export_level self l = ok out → ∃ t', out.2 = { self with t := t' } ∧ LevelSteps self.t t' := by
+      nbe.Engine.export_level self l = Result.ok out → ∃ t', out.2 = { self with t := t' } ∧ LevelSteps self.t t' := by
   partial_induct nbe.Engine.export_level
   intro loop ih self l out h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
@@ -108,7 +108,7 @@ theorem export_level_frame :
     exact ⟨t, rfl, .step (hs1.trans hs2) hl⟩
 
 private theorem terms_level_cell {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
-    (hw : LevelArenaWF t.u.levels) (h : term.Terms.level t n = ok (r, t')) :
+    (hw : LevelArenaWF t.u.levels) (h : term.Terms.level t n = Result.ok (r, t')) :
     t' = { t with u := t'.u } ∧ LevelArenaWF t'.u.levels ∧ ArenaExtends t.u.levels t'.u.levels ∧
       arenaCell t'.u.levels r.val = some n := by
   unfold term.Terms.level at h
@@ -120,7 +120,7 @@ private theorem terms_level_cell {t t' : term.Terms} {n : level_ast.Univ} {r : U
 /-- `Engine::export_level` (`nbe.rs`) writes a term-store level with the value of the store level it
 exports. -/
 theorem export_level_eval :
-    ∀ (self : nbe.Engine) (l : U32) (out : U32 × nbe.Engine), nbe.Engine.export_level self l = ok out →
+    ∀ (self : nbe.Engine) (l : U32) (out : U32 × nbe.Engine), nbe.Engine.export_level self l = Result.ok out →
       ∀ u, LevelArenaWF self.t.u.levels → InMemoryArenaWF self.s.u.levels →
         LvlEval (arenaCell self.s.u.levels) l u →
         out.2 = { self with t := out.2.t } ∧ LevelArenaWF out.2.t.u.levels ∧
@@ -134,7 +134,7 @@ intern levels. -/
 theorem infer_sort_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en)
-    (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
+    (h : check.Checker.infer_sort ck e true = Result.ok (.Ok l, ck')) :
     ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ LevelSteps en1.t t' ∧
       ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, LvlEval (arenaCell t'.u.levels) l u ∧
         ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
@@ -172,7 +172,7 @@ scope with no locals at all. -/
 theorem infer_sort_closed_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en) (hnf : ¬ HasFree W e)
-    (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
+    (h : check.Checker.infer_sort ck e true = Result.ok (.Ok l, ck')) :
     ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ LevelSteps en1.t t' ∧
       ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
         Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧

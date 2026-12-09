@@ -792,7 +792,7 @@ theorem stage1_strengthen_infer_full_cond {W₀ W : World} {S_drop : U32 → Boo
     (Γ : Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
     (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
-    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hΓ : L₀.E[Γ] ⊢ Result.ok)
     (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
     (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
     (hβ : RigidDomBelow ρ.rigid d)
@@ -868,7 +868,7 @@ theorem stage1_strengthen_infer_term_cond {W₀ W : World} {S_drop : U32 → Boo
     (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
     (D' : Expr L₀.ζ L₀.ps.length n) (uD : Level L₀.ps.length)
-    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hΓ : L₀.E[Γ] ⊢ Result.ok)
     (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
     (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
     (hβ : RigidDomBelow ρ.rigid d)
@@ -1046,7 +1046,7 @@ def IndOpenCertSound {W : World} (W₀ : World) (S_drop : U32 → Bool) (L₀ : 
   ∀ {n k : Nat} (Γ : Metalean.Ctx L₀.ζ c.Δ.params.length 0 n) (ρ : VarMap L₀.ζ c.Δ.params.length n)
     (Ξ : LocalTele L₀.ζ c.Δ.params.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ c.Δ.params.length k n),
-    L₀.E[Γ] ⊢ ok →
+    L₀.E[Γ] ⊢ Result.ok →
     CtxEquiv L₀.E Ξ.toCtx Γ →
     SubstEquiv L₀.E Γ sub Ξ.letSubst →
     RigidDomBelow ρ.rigid c.d →

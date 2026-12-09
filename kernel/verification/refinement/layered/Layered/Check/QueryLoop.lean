@@ -15,8 +15,8 @@ namespace Layered.Check
 /-- The checker of a query pass at terms `t` and store `s`: a checker over the live context with native operations on demand. -/
 def QueryChecker (ev : env.Environment) (params : alloc.vec.Vec U32) (t : term.Terms) (s : nbe.Store)
     (ck : check.Checker) : Prop :=
-  ∃ v ck0, alloc.vec.CloneVec.clone core.clone.CloneU32 params = ok v ∧
-    check.Checker.new t ev synthetic.Context.LIVE s v = ok ck0 ∧
+  ∃ v ck0, alloc.vec.CloneVec.clone core.clone.CloneU32 params = Result.ok v ∧
+    check.Checker.new t ev synthetic.Context.LIVE s v = Result.ok ck0 ∧
     ck = { ck0 with en := { ck0.en with native := .OnDemand } }
 
 /-- A query pass answers `r` with checker `ck'`, which requests `wanted`. -/
@@ -24,7 +24,7 @@ def QueryPass (ev : env.Environment) (params : alloc.vec.Vec U32) (q : parse.que
     (t : term.Terms) (s : nbe.Store) (ck : check.Checker)
     (r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)) (ck' : check.Checker)
     (wanted : Option U32) : Prop :=
-  QueryChecker ev params t s ck ∧ parse.query.answer ck q n = ok (r, ck') ∧ ck'.en.wanted = wanted
+  QueryChecker ev params t s ck ∧ parse.query.answer ck q n = Result.ok (r, ck') ∧ ck'.en.wanted = wanted
 
 /-- The passes of a query from terms `t` and store `s` to the terms and store of its last pass. Each retry starts with the terms and verdict map returned by its authorization. -/
 inductive QueryPasses (ev : env.Environment) (params : alloc.vec.Vec U32) (q : parse.query.Query) (n : Usize) :
@@ -32,23 +32,23 @@ inductive QueryPasses (ev : env.Environment) (params : alloc.vec.Vec U32) (q : p
   | done {t s} : QueryPasses ev params q n t s (t, s)
   | retry {t s ck r ck' op b t2 hm out} :
       QueryPass ev params q n t s ck r ck' (some op) →
-      native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = ok (b, t2, hm) →
+      native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = Result.ok (b, t2, hm) →
       QueryPasses ev params q n t2 { ck'.en.s with native := hm } out →
       QueryPasses ev params q n t s out
 
 /-- The query's guards: its flush, then the string-literal check of each operand, the left one first. -/
 def QueryStart (inp : parse.Input) (q : parse.query.Query) (ready : parse.Input) (store : nbe.Store) : Prop :=
-  ∃ flushed known hm, inp.flush = ok (.Ok (), flushed) ∧
+  ∃ flushed known hm, inp.flush = Result.ok (.Ok (), flushed) ∧
     (match q with
-     | .Whnf e | .Infer e => flushed.check_string_literals e = ok (.Ok (), ready)
-     | .DefEq a b => ∃ mid, flushed.check_string_literals a = ok (.Ok (), mid) ∧
-         mid.check_string_literals b = ok (.Ok (), ready)) ∧
-    ready.live_known = ok known ∧ ready.pooled_verdicts known = ok hm ∧
-    nbe.Store.with_verdicts known hm = ok store
+     | .Whnf e | .Infer e => flushed.check_string_literals e = Result.ok (.Ok (), ready)
+     | .DefEq a b => ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
+         mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
+    ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
+    nbe.Store.with_verdicts known hm = Result.ok store
 
 /-- The loop runs passes until one requests nothing, and returns that pass's answer with its terms. -/
 theorem query_loop_passes (params : alloc.vec.Vec U32) (q : parse.query.Query) (n : Usize) :
-    ∀ self store r out, parse.query.Input.query_loop self params q n store = ok (r, out) →
+    ∀ self store r out, parse.query.Input.query_loop self params q n store = Result.ok (r, out) →
       ∃ t s ck ck', QueryPasses self.env params q n self.t store (t, s) ∧
         QueryPass self.env params q n t s ck r ck' none ∧ out = { self with t := ck'.en.t } := by
   partial_induct parse.query.Input.query_loop
@@ -89,7 +89,7 @@ theorem query_loop_passes (params : alloc.vec.Vec U32) (q : parse.query.Query) (
 
 /-- A returning query passes its guards, runs zero or more authorization rounds and answers from the pass of its final round. -/
 theorem query_last_pass {inp out : parse.Input} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    {answer : parse.query.Answer} (run : parse.query.Input.query inp params q n = ok (.Ok answer, out)) :
+    {answer : parse.query.Answer} (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
     ∃ ready store t s ck ck', QueryStart inp q ready store ∧
       QueryPasses ready.env params q n ready.t store (t, s) ∧
       QueryPass ready.env params q n t s ck (.Ok answer) ck' none ∧ out = { ready with t := ck'.en.t } := by

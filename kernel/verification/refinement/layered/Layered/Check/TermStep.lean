@@ -83,7 +83,7 @@ theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Gho
 
 /-- `Terms::node` writes only the term scope. -/
 theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
-    (h : term.Terms.node t n = ok (i, t')) : ScopeOnly t t' := by
+    (h : term.Terms.node t n = Result.ok (i, t')) : ScopeOnly t t' := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, s⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨i', _, h⟩ := bind_eq_ok h
@@ -95,7 +95,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {
     {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hr : RawOfNode (termCell en.t.scope) n r)
-    (h : term.Terms.node en.t n = ok (i, t')) :
+    (h : term.Terms.node en.t n = Result.ok (i, t')) :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧

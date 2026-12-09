@@ -40,13 +40,13 @@ theorem LocalsRead.bind {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Va
     ∀ (qs : List (U32 × RawTerm)) {clos : List U32} {P : Metalean.Ctx L.ζ L.ps.length 0 (k + clos.length)}
       {m : Nat} {X : Metalean.Ctx L.ζ L.ps.length (k + clos.length) m},
       LocalsRead L (extendFreeStack φ₀ clos) P qs X →
-      ∀ (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + clos.length)), L.E[Γ] ⊢ ok → CtxEquiv L.E Γ P → L.E[P] ⊢ ok →
+      ∀ (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + clos.length)), L.E[Γ] ⊢ Result.ok → CtxEquiv L.E Γ P → L.E[P] ⊢ Result.ok →
       ∃ (clos' : List U32) (hm : m = k + clos'.length)
         (Δ : Metalean.Ctx L.ζ L.ps.length (k + clos.length) (k + clos'.length)),
         clos' = (qs.map (·.1)).reverse ++ clos ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) qs clos' Δ
           (varTele (Γ ++ Δ)) ∧
-        L.E[Γ ++ Δ] ⊢ ok ∧ CtxEquiv L.E (Γ ++ Δ) (P ++ (hm ▸ X))
+        L.E[Γ ++ Δ] ⊢ Result.ok ∧ CtxEquiv L.E (Γ ++ Δ) (P ++ (hm ▸ X))
   | [], clos, P, m, X, h => by
     intro Γ hΓ hΓP _
     cases h
@@ -62,9 +62,9 @@ theorem LocalsRead.bind {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Va
       (by rw [varTele_toCtx, varTele_toCtx]; exact hΓP) (by rw [varTele_toCtx]; exact hP)
       ⟨_, by rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact hAu⟩
     have hAΓ : L.E[Γ] ⊢ A' : .sort u := ctxEquiv_toLeft hΓP hAu
-    have hΓA : L.E[Γ.snoc A'] ⊢ ok := .snoc hΓ ⟨u, hAΓ⟩
+    have hΓA : L.E[Γ.snoc A'] ⊢ Result.ok := .snoc hΓ ⟨u, hAΓ⟩
     have hAeq : L.E[Γ] ⊢ A' ≡ A typ := typeEq_ctxEquiv_toLeft hΓP hEq
-    have hPA : L.E[P.snoc A] ⊢ ok := by
+    have hPA : L.E[P.snoc A] ⊢ Result.ok := by
       obtain ⟨v, hv⟩ := hEq.right
       exact .snoc hP ⟨v, hv⟩
     obtain ⟨clos', hm, Δr, hclos', hb, hok, hctx⟩ :=
@@ -124,7 +124,7 @@ list over the field's argument locals `qsP` closing the family `raw'`, reads ove
 convertible to `Δ_rec.pi efR'` when the argument locals' types read as the entries of `Δ_rec` and the family's
 handle reads as `efR'`. -/
 theorem shape_tail_read {L : LogicalWorld} {q0 qsP : List (U32 × RawTerm)}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((q0.map (·.1)).reverse).length)} (hΓ : L.E[Γ] ⊢ ok)
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((q0.map (·.1)).reverse).length)} (hΓ : L.E[Γ] ⊢ Result.ok)
     (hnd : ((qsP.map (·.1)).reverse ++ (q0.map (·.1)).reverse).Nodup)
     {Δ_rec : Metalean.Ctx L.ζ L.ps.length (0 + ((q0.map (·.1)).reverse).length)
       (0 + ((q0.map (·.1)).reverse).length + qsP.length)}

@@ -20,7 +20,7 @@ variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
 theorem param_levels_loop_steps :
     ∀ (iter : core.slice.iter.Iter U32) (u : term.Universes) (acc : alloc.vec.Vec U32)
       (res : alloc.vec.Vec U32 × term.Universes),
-      term.Universes.param_levels_loop iter u acc = ok res →
+      term.Universes.param_levels_loop iter u acc = Result.ok res →
       ∀ t : term.Terms, t.u = u → LevelSteps t { t with u := res.2 } := by
   partial_induct term.Universes.param_levels_loop
   intro loop ih iter u acc res h t htu
@@ -36,7 +36,7 @@ theorem param_levels_loop_steps :
     obtain ⟨⟨i, u1⟩, hl, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨acc1, -, h⟩ := bind_eq_ok h
-    have hstep : term.Terms.level t (level_ast.Univ.Param p) = ok (i, { t with u := u1 }) := by
+    have hstep : term.Terms.level t (level_ast.Univ.Param p) = Result.ok (i, { t with u := u1 }) := by
       unfold term.Terms.level
       rw [htu, hl]
       simp only [bind_ok]
@@ -44,7 +44,7 @@ theorem param_levels_loop_steps :
     exact LevelSteps.trans (.step .refl hstep) (ih iter1 u1 acc1 res h { t with u := u1 } rfl)
 
 theorem terms_param_levels_steps {t t' : term.Terms} {ps : Slice U32} {ls : alloc.vec.Vec U32}
-    (h : term.Terms.param_levels t ps = ok (ls, t')) : LevelSteps t t' := by
+    (h : term.Terms.param_levels t ps = Result.ok (ls, t')) : LevelSteps t t' := by
   unfold term.Terms.param_levels at h
   obtain ⟨⟨v, u⟩, hp, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -55,7 +55,7 @@ theorem terms_param_levels_steps {t t' : term.Terms} {ps : Slice U32} {ls : allo
 theorem param_levels_loop_lvl :
     ∀ (iter : core.slice.iter.Iter U32) (u : term.Universes) (acc : alloc.vec.Vec U32)
       (res : alloc.vec.Vec U32 × term.Universes),
-      term.Universes.param_levels_loop iter u acc = ok res → LevelArenaWF u.levels →
+      term.Universes.param_levels_loop iter u acc = Result.ok res → LevelArenaWF u.levels →
       ∀ pre, List.Forall₂ (LvlEval (arenaCell u.levels)) acc.val (paramLevels pre) →
         List.Forall₂ (LvlEval (arenaCell res.2.levels)) res.1.val (paramLevels (pre ++ sliceRest iter)) := by
   partial_induct term.Universes.param_levels_loop
@@ -90,7 +90,7 @@ theorem param_levels_loop_lvl :
     simpa using this
 
 theorem terms_param_levels_lvl {t t' : term.Terms} {ps : Slice U32} {ls : alloc.vec.Vec U32}
-    (h : term.Terms.param_levels t ps = ok (ls, t')) (hw : LevelArenaWF t.u.levels) :
+    (h : term.Terms.param_levels t ps = Result.ok (ls, t')) (hw : LevelArenaWF t.u.levels) :
     List.Forall₂ (LvlEval (arenaCell t'.u.levels)) ls.val (paramLevels ps.val) := by
   unfold term.Terms.param_levels at h
   obtain ⟨⟨v, u⟩, hp, h⟩ := bind_eq_ok h
@@ -104,7 +104,7 @@ theorem terms_param_levels_lvl {t t' : term.Terms} {ps : Slice U32} {ls : alloc.
 theorem param_levels_loop_cells :
     ∀ (iter : core.slice.iter.Iter U32) (u : term.Universes) (acc : alloc.vec.Vec U32)
       (res : alloc.vec.Vec U32 × term.Universes),
-      term.Universes.param_levels_loop iter u acc = ok res → LevelArenaWF u.levels →
+      term.Universes.param_levels_loop iter u acc = Result.ok res → LevelArenaWF u.levels →
       ∀ pre, List.Forall₂ (fun l p => arenaCell u.levels l.val = some (.Param p)) acc.val pre →
         List.Forall₂ (fun l p => arenaCell res.2.levels l.val = some (.Param p)) res.1.val
           (pre ++ sliceRest iter) := by
@@ -141,7 +141,7 @@ theorem param_levels_loop_cells :
 
 /-- `Terms::param_levels` (`term.rs`) interns one `Param` level per parameter, in order. -/
 theorem terms_param_levels_cells {t t' : term.Terms} {ps : Slice U32} {ls : alloc.vec.Vec U32}
-    (h : term.Terms.param_levels t ps = ok (ls, t')) (hw : LevelArenaWF t.u.levels) :
+    (h : term.Terms.param_levels t ps = Result.ok (ls, t')) (hw : LevelArenaWF t.u.levels) :
     List.Forall₂ (fun l p => arenaCell t'.u.levels l.val = some (.Param p)) ls.val ps.val := by
   unfold term.Terms.param_levels at h
   obtain ⟨⟨v, u⟩, hp, h⟩ := bind_eq_ok h
@@ -156,7 +156,7 @@ include hF in
 /-- `inductive::binder_locals` (`inductive.rs:1459-1470`): the first `n` Π binders of `ty` become fresh
 checked locals in order. -/
 theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {n : Usize}
-    {vs : alloc.vec.Vec U32} (h : inductive.binder_locals ck ty n = ok (.Ok vs, ck'))
+    {vs : alloc.vec.Vec U32} (h : inductive.binder_locals ck ty n = Result.ok (.Ok vs, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hty : ty.val < termLen ck.en.t.scope) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' qs, QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
@@ -178,7 +178,7 @@ include hF in
 certificate; all their handles are fresh locals in order. -/
 theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {params levels : Slice U32} {elim : U32} {infos : alloc.vec.Vec inductive.Info}
-    (h : inductive.motive_infos ck inds params levels elim = ok (.Ok infos, ck'))
+    (h : inductive.motive_infos ck inds params levels elim = Result.ok (.Ok infos, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
@@ -364,7 +364,7 @@ its recursor declaration (`DeclOut`) over them. -/
 theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
-    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = ok (.Ok decls, ck'))
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}

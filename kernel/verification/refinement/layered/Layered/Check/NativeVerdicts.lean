@@ -33,9 +33,9 @@ theorem NativeMatch.of_equal_cells {t t' : term.Terms} {ev ctx n}
 
 private theorem authorization_cells (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
-    (ha : native.authorized t ev ctx vs n = ok (b, t', vs')) :
+    (ha : native.authorized t ev ctx vs n = Result.ok (b, t', vs')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     EnvOK t' ev ctx rows ∧ DeclsClosed t' ev ∧
     termCell t'.scope = termCell t.scope ∧ arenaCell t'.u.levels = arenaCell t.u.levels ∧
@@ -44,7 +44,7 @@ private theorem authorization_cells (vf : VerifierFrame) {t ev ctx rows kn vs n 
 
 /-- An approximation that returns a value agrees with the fixed point at that call. -/
 private theorem returned_of_le {α : Type} {x y : Result α} {out : α}
-    (h : x ⊑ y) (hx : x = ok out) : y = ok out := by
+    (h : x ⊑ y) (hx : x = Result.ok out) : y = Result.ok out := by
   sorry
 
 private theorem induct_below {α : Type} [CCPO α] {f : α → α} {hf : monotone f}
@@ -77,14 +77,14 @@ private abbrev AtEntry (t : term.Terms) (ev : env.Environment) (ctx : synthetic.
   DeclsClosed t ev → VerdictsOK t ev ctx vs → p
 
 private def AuthSpec (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) (f : VerdictCall) : Prop :=
-  ∀ t vs n b t' vs', f t vs n = ok (b, t', vs') →
+  ∀ t vs n b t' vs', f t vs n = Result.ok (b, t', vs') →
     AtEntry t ev ctx rows vs (VerdictsOK t ev ctx vs' ∧ (b = true → NativeMatch t ev ctx n))
 
 private def VerifySpec (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) (f : VerdictCall) : Prop :=
-  ∀ t vs n b t' vs', f t vs n = ok (b, t', vs') → AtEntry t ev ctx rows vs (VerdictsOK t ev ctx vs')
+  ∀ t vs n b t' vs', f t vs n = Result.ok (b, t', vs') → AtEntry t ev ctx rows vs (VerdictsOK t ev ctx vs')
 
 private def LoopSpec (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) (f : LoopCall) : Prop :=
-  ∀ t vs n op closure deps i out, f t vs n op closure deps i = ok out →
+  ∀ t vs n op closure deps i out, f t vs n op closure deps i = Result.ok out →
     AtEntry t ev ctx rows vs (VerdictsOK t ev ctx (loopVerdicts out))
 
 private def VerdictSpecs (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) (fs : Calls) : Prop :=
@@ -98,7 +98,7 @@ private theorem verdictSpecs_admissible (ev : env.Environment) (ctx : synthetic.
       (admissible_pprod_snd (LoopSpec ev ctx rows) (by unfold LoopSpec; admissible_call_eq_ok))))
 
 private theorem verifier_receipts (vf : VerifierFrame) {ev ctx kn}
-    (rows : U32 → Option env.Decl) (hk : nbe.Known.new ev ctx = ok kn) (hr : KnownResolutions ev ctx kn) :
+    (rows : U32 → Option env.Decl) (hk : nbe.Known.new ev ctx = Result.ok kn) (hr : KnownResolutions ev ctx kn) :
     VerdictSpecs ev ctx rows (native.authorized.mutual ev ctx) := by
   sorry
 
@@ -106,9 +106,9 @@ private theorem verifier_receipts (vf : VerifierFrame) {ev ctx kn}
 has a receipt at the returned terms. -/
 theorem authorized_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
-    (ha : native.authorized t ev ctx vs n = ok (b, t', vs')) :
+    (ha : native.authorized t ev ctx vs n = Result.ok (b, t', vs')) :
     VerdictsOK t' ev ctx vs' ∧ (b = true → NativeMatch t' ev ctx n) := by
   sorry
 
@@ -116,9 +116,9 @@ theorem authorized_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'
 arena's values and the store's packing. -/
 theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' operations}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
-    (h : native.record t ev ctx vs operations = ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+    (h : native.record t ev ctx vs operations = Result.ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
       arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
       TermArenasEq t'.scope t.scope ∧ PackingKeep t t' := by
@@ -127,9 +127,9 @@ theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' o
 /-- Every positive entry after recording has a receipt at the returned terms. -/
 theorem record_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' operations}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
-    (h : native.record t ev ctx vs operations = ok (t', vs')) : VerdictsOK t' ev ctx vs' := by
+    (h : native.record t ev ctx vs operations = Result.ok (t', vs')) : VerdictsOK t' ev ctx vs' := by
   sorry
 
 end Layered.Check

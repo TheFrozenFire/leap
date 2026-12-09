@@ -72,7 +72,7 @@ theorem seen_insert {seen seen' : std.collections.hash.set.HashSet (U32 × U32) 
       alloc.alloc.Global} {k : U32 × U32} {b : Bool}
     (h : std.collections.hash.set.HashSet.insert (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32)
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen k = ok (b, seen')) :
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen k = Result.ok (b, seen')) :
     (b = true → ¬ SetMem seen k) ∧ (b = false → SetMem seen k) ∧
       ∀ q, SetMem seen' q ↔ q = k ∨ SetMem seen q :=
   hashset_insert_mem _ _ _ lawfulEq_pair_u32 h
@@ -85,7 +85,7 @@ private theorem usize_cast_u32 {i : Usize} (h : i.val < 2 ^ 32) : (UScalar.cast 
 
 theorem slice_u32_ne_false {a b : Slice U32}
     (h : core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU32) a b =
-      ok false) : a.val = b.val := by
+      Result.ok false) : a.val = b.val := by
   simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default] at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   have hc' : c = true := by simpa using Result.ok_injective h
@@ -117,14 +117,14 @@ theorem slice_u32_ne_false {a b : Slice U32}
   · simp at hc
 
 private theorem node_ne_bound {n : expr_ast.Node} {i : U32} {b : Bool}
-    (h : core.cmp.PartialEq.ne.trait_default expr_ast.Node.Insts.CoreCmpPartialEqNode n (.Bound i) = ok b)
+    (h : core.cmp.PartialEq.ne.trait_default expr_ast.Node.Insts.CoreCmpPartialEqNode n (.Bound i) = Result.ok b)
     (hb : b = false) : n = .Bound i := by
   subst hb
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   have hc' : c = true := by simpa using (Result.ok_injective h)
   subst hc'
-  change expr_ast.Node.Insts.CoreCmpPartialEqNode.eq n (.Bound i) = ok true at hc
+  change expr_ast.Node.Insts.CoreCmpPartialEqNode.eq n (.Bound i) = Result.ok true at hc
   unfold expr_ast.Node.Insts.CoreCmpPartialEqNode.eq at hc
   cases n <;> simp_all [expr_ast.Node.read_discriminant, lift, core.cmp.impls.PartialEqU32.eq]
 
@@ -138,7 +138,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      inductive.uniform_loop it t ev e np depth seen f args n empty s n1 empty1 levelsMatch sl = ok r → r = .Ok () →
+      inductive.uniform_loop it t ev e np depth seen f args n empty s n1 empty1 levelsMatch sl = Result.ok r → r = .Ok () →
       it.iter.slice = sl → it.count.val = it.iter.i →
       ∀ j (hj : j < sl.val.length), it.iter.i ≤ j → j < depth.val ∧
         ∃ b : U32, b.val = depth.val - 1 - j ∧ termCell t.scope (sl.val[j]).val = some (.Bound b) := by
@@ -228,20 +228,20 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
     {names levels : Slice U32} {np : Usize} (hw : TermStoreWF t.scope) (hnp : np.val < 2 ^ 32) :
     ∀ (e depth : U32) (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher
         alloc.alloc.Global) res,
-      inductive.uniform t ev e names levels np depth seen = ok res → res.1 = .Ok () →
+      inductive.uniform t ev e names levels np depth seen = Result.ok res → res.1 = .Ok () →
       ∀ (raw : RawTerm) (S : List (U32 × U32)), RawTermDenotes (termCell t.scope) e raw →
       SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
-        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
-        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)) seen S →
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok false)) seen S →
       (∀ k ∈ S, ∀ r, RawTermDenotes (termCell t.scope) k.1 r → sizeOf raw < sizeOf r) →
       depth.val ≤ (stackIds S).card →
       Uniform names.val levels.val np.val
-        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
-        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok false)
         depth.val raw ∧
       SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
-        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
-        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)) res.2 S := by
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok false)) res.2 S := by
   sorry
 
 private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : parse.Input} {np : Usize}
@@ -249,20 +249,20 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
     ∀ (iter : core.slice.iter.Iter inductive.Ctor)
       (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      inductive.check_ctor_params_loop ps names levels iter inp np unsafe_ seen = ok r → r = .Ok () →
+      inductive.check_ctor_params_loop ps names levels iter inp np unsafe_ seen = Result.ok r → r = .Ok () →
       SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
-          = ok false)
+          = Result.ok false)
         (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-          names = ok false)) seen [] →
+          names = Result.ok false)) seen [] →
       (∀ c ∈ iter.slice.val.drop iter.i, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw) →
       ∀ c ∈ iter.slice.val.drop iter.i, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧
         ∀ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw →
           Uniform names.val levels.val np.val
             (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
-              names = ok false)
+              names = Result.ok false)
             (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-              names = ok false) 0 raw := by
+              names = Result.ok false) 0 raw := by
   partial_induct inductive.check_ctor_params_loop
   intro loop ih iter seen r h hr hseen hdec c hc
   beta_reduce at h
@@ -299,9 +299,9 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
     have hfacts : ∀ raw, RawTermDenotes (termCell inp.t.scope) (iter.slice[iter.i]'hlt).d.ty raw →
         Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
-            names = ok false)
+            names = Result.ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            names = ok false) 0 raw := fun raw hraw =>
+            names = Result.ok false) 0 raw := fun raw hraw =>
       (uniform_sound hw hnp _ _ _ _ hu rfl raw [] hraw hseen (fun _ hk => by cases hk) (by simp [stackIds])).1
     have hseen1 := fun raw hraw =>
       (uniform_sound hw hnp _ _ _ _ hu rfl raw [] hraw hseen
@@ -314,9 +314,9 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
       exact ⟨h1, hparams, h2, hfacts⟩
     · have hseen1' : SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
-            names = ok false)
+            names = Result.ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            names = ok false)) seen1 [] := by
+            names = Result.ok false)) seen1 [] := by
         obtain ⟨raw0, hraw0⟩ := hdec _ (by rw [hdrop]; exact .head _)
         exact hseen1 raw0 hraw0
       exact ih _ _ _ h hr hseen1' (fun c' hc' => hdec c' (by rw [hdrop]; exact List.mem_cons_of_mem _ (by simpa using hc')))
@@ -331,14 +331,14 @@ the block's types. -/
 theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Ctor} {ps names levels : Slice U32}
     {np : Usize} {unsafe_ : Bool} (hw : TermStoreWF inp.t.scope) (hnp : np.val < 2 ^ 32)
     (hdec : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw)
-    (h : inductive.check_ctor_params inp ctors ps np names levels unsafe_ = ok (.Ok ())) :
+    (h : inductive.check_ctor_params inp ctors ps np names levels unsafe_ = Result.ok (.Ok ())) :
     ∀ c ∈ ctors.val, c.d.unsafe_ = unsafe_ ∧ c.d.params.val = ps.val ∧ c.params = np ∧
       ∀ raw, RawTermDenotes (termCell inp.t.scope) c.d.ty raw →
         Uniform names.val levels.val np.val
           (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES)
-            names = ok false)
+            names = Result.ok false)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            names = ok false) 0 raw := by
+            names = Result.ok false) 0 raw := by
   unfold inductive.check_ctor_params at h
   obtain ⟨seen, hs, h⟩ := bind_eq_ok h
   obtain ⟨iter, hit, h⟩ := bind_eq_ok h
@@ -351,9 +351,9 @@ theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Cto
   cases Result.ok_injective hit
   have hempty : SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val
       (inductive.literal_has_occ inp.env (Array.to_slice term.NAT_LITERAL_NAMES) names
-        = ok false)
+        = Result.ok false)
       (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
-        names = ok false)) seen [] := fun k hk => absurd hk (hnone k)
+        names = Result.ok false)) seen [] := fun k hk => absurd hk (hnone k)
   intro c hc
   exact check_ctor_params_loop_ok hw hnp _ _ _ h rfl hempty (by simpa using hdec) c (by simpa using hc)
 

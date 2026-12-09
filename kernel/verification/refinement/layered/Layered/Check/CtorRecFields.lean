@@ -115,7 +115,7 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
     {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (φ : U32 → Option (Var n))
-    (hΓ : L.E[Γ] ⊢ ok) (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
+    (hΓ : L.E[Γ] ⊢ Result.ok) (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
     (hFree : FreeMapAgrees ρ.loc φ Subst.id)
     (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
       CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧

@@ -16,7 +16,7 @@ set_option maxHeartbeats 1200000 in
 /-- On either primitive-check verdict, only the terms can change. -/
 theorem quotient_primitive_frame {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk : U32} {eq : Option U32} {result}
-    (call : quotient.check_primitive inp d kind quot mk eq = ok (result, out)) :
+    (call : quotient.check_primitive inp d kind quot mk eq = Result.ok (result, out)) :
     out = { inp with t := out.t } := by
   unfold quotient.check_primitive at call
   obtain ⟨_, liftFlag, call⟩ := bind_eq_ok call

@@ -14,8 +14,8 @@ structure PackageCapture (entry : parse.Input) where
   captured : parse.Input
   selected : nbe.Store
   taken : parse.Input
-  capture : parse.views.Input.context entry = ok (ctx, captured)
-  selectStore : parse.Input.package_store captured ctx = ok (selected, taken)
+  capture : parse.views.Input.context entry = Result.ok (ctx, captured)
+  selectStore : parse.Input.package_store captured ctx = Result.ok (selected, taken)
 
 /-- The selected map is justified at this checker, including a generation change between stages. -/
 theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture entry) {ck : check.Checker}
@@ -57,8 +57,8 @@ theorem PackageCapture.envCtx {entry : parse.Input} (p : PackageCapture entry) (
 
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
-    (hs : nbe.Engine.impl.locals en = ok s)
-    (hsl : alloc.slice.Slice.to_vec (BuiltinClone (U32 × Option U32)) s = ok sl) : sl = en.locals := by
+    (hs : nbe.Engine.impl.locals en = Result.ok s)
+    (hsl : alloc.slice.Slice.to_vec (BuiltinClone (U32 × Option U32)) s = Result.ok sl) : sl = en.locals := by
   unfold nbe.Engine.impl.locals at hs
   cases Result.ok_injective hs
   have hsp := alloc.slice.Slice.to_vec_spec (BuiltinClone (U32 × Option U32)) (alloc.vec.Vec.deref en.locals)
@@ -69,53 +69,53 @@ theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : 
 /-- Successful generation takes four checker stores. Dependencies use a fifth context capture. -/
 theorem generate_inner_calls {inp out : parse.Input} {inds ctors names decls recursive reflexive result indexLevels}
     (run : inductive.generate_inner inp inds ctors names =
-      ok (.Ok (decls, recursive, reflexive, result, indexLevels), out)) :
+      Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture {inp with t}, ∃ ck1 end1 before2, ∃ p2 : PackageCapture before2, ∃
       ck2 end2 before3, ∃ p3 : PackageCapture before3, ∃ ck3, ∃ end3 : check.Checker, ∃ t4 e4, ∃
       p4 : PackageCapture {p3.taken with t := t4, env := e4, checks := end3.en.s}, ∃ ck4 end4
       depCtx depInput known without declared checked,
-      Slice.index_usize inds 0#usize = ok i ∧
+      Slice.index_usize inds 0#usize = Result.ok i ∧
       ps = i.d.params ∧ formCtorNames.val = inds.val.map (·.d.name) ∧
       local1 = end1.en.locals ∧ binders1 = end1.en.local_binders ∧
-      local2 = end2.en.locals ∧ binders2 = end2.en.local_binders ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = ok (levels, t) ∧
-      check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = ok ck1 ∧
+      local2 = end2.en.locals ∧ binders2 = end2.en.local_binders ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = Result.ok (levels, t) ∧
+      check.Checker.with_safety p1.taken.t p1.taken.env p1.ctx p1.selected ps i.d.unsafe_ = Result.ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
-        ok (.Ok (result, indexLevels), end1, formerParams) ∧
-      inductive.has_recursive_ctor end1.en.t p1.taken.env ctors (alloc.vec.Vec.deref formCtorNames) = ok recursive ∧
+        Result.ok (.Ok (result, indexLevels), end1, formerParams) ∧
+      inductive.has_recursive_ctor end1.en.t p1.taken.env ctors (alloc.vec.Vec.deref formCtorNames) = Result.ok recursive ∧
       inductive.declare_checked_inductives {p1.taken with t := end1.en.t, checks := end1.en.s}
-        inds ctors (alloc.vec.Vec.deref formCtorNames) recursive result (alloc.vec.Vec.deref indexLevels) = ok (.Ok (), before2) ∧
-      check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 = ok ck2 ∧
+        inds ctors (alloc.vec.Vec.deref formCtorNames) recursive result (alloc.vec.Vec.deref indexLevels) = Result.ok (.Ok (), before2) ∧
+      check.Checker.continuing p2.taken.t p2.taken.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 = Result.ok ck2 ∧
       inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
-        result (alloc.vec.Vec.deref formCtorNames) .Positive = ok (.Ok (reflexive, shapes), end2) ∧
+        result (alloc.vec.Vec.deref formCtorNames) .Positive = Result.ok (.Ok (reflexive, shapes), end2) ∧
       inductive.declare_constructors {p2.taken with t := end2.en.t, checks := end2.en.s}
-        ctors i.params = ok (.Ok (), before3) ∧
-      check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 = ok ck3 ∧
-      inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result = ok (.Ok onlyProp, end3) ∧
+        ctors i.params = Result.ok (.Ok (), before3) ∧
+      check.Checker.continuing p3.taken.t p3.taken.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 = Result.ok ck3 ∧
+      inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result = Result.ok (.Ok onlyProp, end3) ∧
       (if Slice.len inds = 1#usize then do
           let isZero ← universe.Terms.level_eq end3.en.t result 0#u32
           if isZero then
             if Slice.len ctors = 1#usize then do
               let ctor ← Slice.index_usize ctors 0#usize
-              ok (end3, decide (ctor.fields = 0#usize))
-            else ok (end3, false)
-          else ok (end3, false)
-        else ok (end3, false)) = ok (end3, k) ∧
-      (if onlyProp then ok (end3.en.t, p3.taken.env, ps, 0#u32) else do
+              Result.ok (end3, decide (ctor.fields = 0#usize))
+            else Result.ok (end3, false)
+          else Result.ok (end3, false)
+        else Result.ok (end3, false)) = Result.ok (end3, k) ∧
+      (if onlyProp then Result.ok (end3.en.t, p3.taken.env, ps, 0#u32) else do
           let (freshName, nextEnv) ← inductive.fresh_universe p3.taken.env (alloc.vec.Vec.deref ps)
           let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level end3.en.t (.Param freshName)
-          ok (nextTerms, nextEnv, recParams, elimLevel)) = ok (t4, e4, recPs, elim) ∧
-      check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recPs i.d.unsafe_ = ok ck4 ∧
+          Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t4, e4, recPs, elim) ∧
+      check.Checker.with_safety p4.taken.t p4.taken.env p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
-        (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = ok (.Ok decls, end4) ∧
-      parse.views.Input.context {p4.taken with t := end4.en.t, checks := end4.en.s} = ok (depCtx, depInput) ∧
-      synthetic.Context.impl.known depCtx = ok known ∧
-      inductive.dependencies.check depInput known inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
-      inductive.without_rules (alloc.vec.Vec.deref decls) = ok without ∧
-      inductive.declare depInput (alloc.vec.Vec.deref without) = ok (.Ok (), declared) ∧
-      inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = ok (.Ok (), checked) ∧
-      inductive.install_rules checked (alloc.vec.Vec.deref decls) = ok out := by
+        (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, end4) ∧
+      parse.views.Input.context {p4.taken with t := end4.en.t, checks := end4.en.s} = Result.ok (depCtx, depInput) ∧
+      synthetic.Context.impl.known depCtx = Result.ok known ∧
+      inductive.dependencies.check depInput known inds ctors (alloc.vec.Vec.deref decls) = Result.ok (.Ok ()) ∧
+      inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without ∧
+      inductive.declare depInput (alloc.vec.Vec.deref without) = Result.ok (.Ok (), declared) ∧
+      inductive.check_computation_rules declared (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), checked) ∧
+      inductive.install_rules checked (alloc.vec.Vec.deref decls) = Result.ok out := by
   unfold inductive.generate_inner at run
   simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
@@ -271,7 +271,7 @@ private theorem RuleCheckFrame.trans {a b c} (ab : RuleCheckFrame a b) (bc : Rul
     · exact .inr (Nat.lt_of_le_of_lt ab.generations fresh)
 
 theorem check_recursor_rules_frame {entry out : parse.Input} {d r}
-    (h : inductive.check_recursor_rules entry d = ok (r, out)) :
+    (h : inductive.check_recursor_rules entry d = Result.ok (r, out)) :
     RuleCheckFrame entry out := by
   unfold inductive.check_recursor_rules at h
   simp only [lift, alloc.sync.Arc.deref, bind_ok, check.Checker.into_parts, nbe.Engine.into_parts] at h
@@ -290,7 +290,7 @@ theorem check_recursor_rules_frame {entry out : parse.Input} {d r}
   · exact same ▸ choice
 
 private theorem check_computation_rules_loop_frame :
-    ∀ it inp res, inductive.check_computation_rules_loop it inp = ok res →
+    ∀ it inp res, inductive.check_computation_rules_loop it inp = Result.ok res →
       RuleCheckFrame inp res.2 := by
   partial_induct inductive.check_computation_rules_loop
   intro loop ih it inp res run
@@ -307,7 +307,7 @@ private theorem check_computation_rules_loop_frame :
     | Ok _ => exact step.trans (ih _ _ _ run)
 
 theorem check_computation_rules_frame {inp out : parse.Input} {recs r}
-    (run : inductive.check_computation_rules inp recs = ok (r, out)) :
+    (run : inductive.check_computation_rules inp recs = Result.ok (r, out)) :
     RuleCheckFrame inp out := by
   unfold inductive.check_computation_rules at run
   obtain ⟨_, _, run⟩ := bind_eq_ok run

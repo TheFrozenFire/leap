@@ -21,7 +21,7 @@ inductive DeclarationReads
     Usize → parse.artifact.wire.Reader → List env.Decl → parse.artifact.wire.Reader → Prop
   | nil {index reader} : DeclarationReads block input group start index reader [] reader
   | cons {index reader middle tail row rows}
-      (read : block.declaration input reader group (start.wrapping_add index) = ok (.Ok row, middle))
+      (read : block.declaration input reader group (start.wrapping_add index) = Result.ok (.Ok row, middle))
       (rest : DeclarationReads block input group start (index.wrapping_add 1#usize) middle rows tail) :
     DeclarationReads block input group start index reader (row :: rows) tail
 
@@ -33,13 +33,13 @@ private theorem block_payload_loop {block : parse.artifact.decls.BlockReader} {i
     ∀ index reader declarations,
       index.val ≤ size.val →
       parse.artifact.decls.BlockReader.read_block_loop0 block block.block input reader group size start
-        declarations index = ok (.Ok (), out, tail) →
+        declarations index = Result.ok (.Ok (), out, tail) →
       ∃ (decoded : List env.Decl) (after : parse.artifact.wire.Reader) (complete : alloc.vec.Vec env.Decl),
         decoded.length = size.val - index.val ∧
         DeclarationReads block input group start index reader decoded after ∧
         complete.val = declarations.val ++ decoded ∧
         parse.artifact.decls.BlockReader.read_block_loop0 block block.block input after group size start
-          complete size = ok (.Ok (), out, tail) := by
+          complete size = Result.ok (.Ok (), out, tail) := by
   intro index reader declarations within
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index reader declarations with
@@ -72,12 +72,12 @@ that block. The following phase receives the ordered list returned by those read
 theorem read_block_payloads {block : parse.artifact.decls.BlockReader}
     {input output : parse.Input} {group : parse.artifact.decls.Group} {size start : Usize}
     {reader tail : parse.artifact.wire.Reader}
-    (call : block.read_block input reader group size start = ok (.Ok (), output, tail)) :
+    (call : block.read_block input reader group size start = Result.ok (.Ok (), output, tail)) :
     ∃ (decoded : List env.Decl) (after : parse.artifact.wire.Reader) (complete : alloc.vec.Vec env.Decl),
       decoded.length = size.val ∧ DeclarationReads block input group start 0#usize reader decoded after ∧
       complete.val = decoded ∧
       parse.artifact.decls.BlockReader.read_block_loop0 block block.block input after group size start
-        complete size = ok (.Ok (), output, tail) := by
+        complete size = Result.ok (.Ok (), output, tail) := by
   obtain ⟨decoded, after, complete, len, trace, members, finished⟩ :=
     block_payload_loop 0#usize reader (alloc.vec.Vec.new env.Decl) (by scalar_tac) call
   simp only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero, alloc.vec.Vec.new,
@@ -96,19 +96,19 @@ inductive PayloadBlocksRead (imports : Slice parse.artifact.InstalledRows)
   | cons {index block input reader group size ordinal decoded after complete
       next middle rest out tail}
       (groupAt : alloc.vec.Vec.index
-        (core.slice.index.SliceIndexUsizeSlice parse.artifact.decls.Group) directory.groups block = ok group)
+        (core.slice.index.SliceIndexUsizeSlice parse.artifact.decls.Group) directory.groups block = Result.ok group)
       (sizeAt : alloc.vec.Vec.index
-        (core.slice.index.SliceIndexUsizeSlice Usize) directory.sizes block = ok size)
-      (numbered : parse.artifact.wire.index32 (block.wrapping_add 1#usize) = ok (.Ok ordinal))
+        (core.slice.index.SliceIndexUsizeSlice Usize) directory.sizes block = Result.ok size)
+      (numbered : parse.artifact.wire.index32 (block.wrapping_add 1#usize) = Result.ok (.Ok ordinal))
       (memberCount : decoded.length = size.val)
       (read : DeclarationReads ⟨imports, rows, needs, directory, ordinal⟩
         input group index 0#usize reader decoded after)
       (decodedAt : complete.val = decoded)
       (publication : parse.artifact.decls.BlockReader.read_block_loop0
         ⟨imports, rows, needs, directory, ordinal⟩ ordinal input after group size index complete size =
-        ok (.Ok (), next, middle))
+        Result.ok (.Ok (), next, middle))
       (call : parse.artifact.decls.BlockReader.read_block ⟨imports, rows, needs, directory, ordinal⟩
-        input reader group size index = ok (.Ok (), next, middle))
+        input reader group size index = Result.ok (.Ok (), next, middle))
       (following : PayloadBlocksRead imports needs rows directory (index.wrapping_add size)
         (block.wrapping_add 1#usize) next middle rest out tail) :
     PayloadBlocksRead imports needs rows directory index block input reader (decoded :: rest) out tail
@@ -119,7 +119,7 @@ private theorem read_payload_blocks_loop
     (out : parse.Input) (tail : parse.artifact.wire.Reader) :
     ∀ index block input reader,
       parse.artifact.decls.read_blocks_loop imports needs input reader rows directory index block =
-        ok (.Ok (), out, tail) →
+        Result.ok (.Ok (), out, tail) →
       ∃ declarations, declarations.length = directory.groups.val.length - block.val ∧
         PayloadBlocksRead imports needs rows directory index block input reader declarations out tail := by
   intro index block input reader
@@ -160,7 +160,7 @@ theorem read_blocks_payloads {imports : Slice parse.artifact.InstalledRows} {nee
     {rows : parse.artifact.arena.Rows} {directory : parse.artifact.decls.Directory}
     {input output : parse.Input} {reader tail : parse.artifact.wire.Reader}
     (call : parse.artifact.decls.read_blocks input reader imports rows directory needs =
-      ok (.Ok (), output, tail)) :
+      Result.ok (.Ok (), output, tail)) :
     ∃ declarations, declarations.length = directory.groups.val.length ∧
       PayloadBlocksRead imports needs rows directory 0#usize 0#usize input reader declarations output tail := by
   obtain ⟨declarations, len, trace⟩ :=
@@ -180,7 +180,7 @@ theorem ReaderBinds.payload_calls {H : Type} {inst : parse.artifact.SectionHashe
   read_blocks_payloads call.replay.readBlocks
 
 theorem vector_index_at {α : Type} {entries : alloc.vec.Vec α} {i : Usize} {value : α}
-    (call : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) entries i = ok value) :
+    (call : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) entries i = Result.ok value) :
     entries.val[i.val]? = some value := by
   simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq] at call
   cases found : entries.slice.val[i.val]? with
@@ -322,12 +322,12 @@ theorem ReaderBinds.dependency_operand_at {H : Type} {inst : parse.artifact.Sect
     {rows : parse.artifact.arena.Rows} {table : parse.artifact.arena.Table}
     {ref : parse.artifact.wire.Row} {key : U32}
     (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
-    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref table = ok (.Ok key)) :
+    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref table = Result.ok (.Ok key)) :
     ∃ (refs : List SparseRef) (dep : SparseRef),
       reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
         (remainingBytes call.replay.refsTail) ∧
       refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
-      (alloc.sync.Arc.deref dep.2.2).rows.get table (UScalar.cast .Usize ref.index) = ok (some key) := by
+      (alloc.sync.Arc.deref dep.2.2).rows.get table (UScalar.cast .Usize ref.index) = Result.ok (some key) := by
   rcases resolve_fields resolved with localRead | sparse
   · exact (imported localRead.1).elim
   · obtain ⟨_, installed, installedAt, keyAt⟩ := sparse
@@ -347,7 +347,7 @@ theorem ReaderBinds.dependency_level_at {H : Type} {inst : parse.artifact.Sectio
       reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
         (remainingBytes call.replay.refsTail) ∧
       refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
-      (alloc.sync.Arc.deref dep.2.2).rows.level (UScalar.cast .Usize ref.index) = ok (some (key, param)) := by
+      (alloc.sync.Arc.deref dep.2.2).rows.level (UScalar.cast .Usize ref.index) = Result.ok (some (key, param)) := by
   simp only [LevelRowAt, ite_eq_right imported] at resolved
   obtain ⟨_, installedAt, keyAt⟩ := resolved
   obtain ⟨refs, dep, read, depAt, registry, named⟩ := call.sparse_slot_at installedAt
@@ -361,13 +361,13 @@ theorem ReaderBinds.dependency_member_at {H : Type} {inst : parse.artifact.Secti
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     {rows : parse.artifact.arena.Rows} {ref : parse.artifact.wire.Row} {key : U32}
     (imported : ref.slot ≠ parse.artifact.wire.SELF_SLOT)
-    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref .Declarations = ok (.Ok key)) :
+    (resolved : parse.artifact.arena.resolve ref rows call.replay.imported.deref .Declarations = Result.ok (.Ok key)) :
     ∃ (refs : List SparseRef) (dep : SparseRef) (address : Array U8 32#usize × U32),
       reads (readVec 36 readDependency) (remainingBytes call.payload) (refs.map Prod.fst)
         (remainingBytes call.replay.refsTail) ∧
       refs[ref.slot.val]? = some dep ∧ SparseRefAt call.opened arg.index arg.toolchain dep ∧
-      (alloc.sync.Arc.deref dep.2.2).rows.get .Declarations (UScalar.cast .Usize ref.index) = ok (some key) ∧
-      (alloc.sync.Arc.deref dep.2.2).rows.address (UScalar.cast .Usize ref.index) = ok (some address) := by
+      (alloc.sync.Arc.deref dep.2.2).rows.get .Declarations (UScalar.cast .Usize ref.index) = Result.ok (some key) ∧
+      (alloc.sync.Arc.deref dep.2.2).rows.address (UScalar.cast .Usize ref.index) = Result.ok (some address) := by
   obtain ⟨refs, dep, read, depAt, registry, keyAt⟩ := call.dependency_operand_at imported resolved
   obtain ⟨address, addressAt⟩ := packed_address_of_declaration keyAt
   exact ⟨refs, dep, address, read, depAt, registry, keyAt, addressAt⟩
@@ -408,8 +408,8 @@ theorem ReaderBinds.reserved_payload_keys {H : Type} {inst : parse.artifact.Sect
         call.addresses.val[address.index]? = some (member.digest, member.member) ∧
         (∃ row : env.Decl, declarations.flatten[address.index]? = some row ∧ row.name = member.key) ∧
         ∃ index : Usize, index.val = address.index ∧
-          call.publish.packed.get .Declarations index = ok (some member.key) ∧
-          call.publish.packed.address index = ok (some (member.digest, member.member)) := by
+          call.publish.packed.get .Declarations index = Result.ok (some member.key) ∧
+          call.publish.packed.address index = Result.ok (some (member.digest, member.member)) := by
   obtain ⟨manifest, _, _, nameAt, _⟩ := call.manifest_fields
   have identified : ∃ sectionId, physicalSectionId arg expected = some sectionId := by
     unfold physicalSectionId

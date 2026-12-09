@@ -28,7 +28,7 @@ theorem bind_loop1_scope (self : check.Checker) (e : env.Environment) (c : synth
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 fl body lambda = ok out → ScopeOnly t out.1 := by
+        v4 o1 b4 fl body lambda = Result.ok out → ScopeOnly t out.1 := by
   sorry
 
 theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synthetic.Context)
@@ -41,17 +41,17 @@ theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synth
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
-        v4 o1 b4 fl o2 body lambda first last first1 last1 lo = ok out → ScopeOnly t out.1 := by
+        v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok out → ScopeOnly t out.1 := by
   sorry
 
 /-- `Checker::bind` replaces only the checker's term storage. -/
 theorem checker_bind_scope {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
-    (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
+    (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ ScopeOnly ck.en.t t' := by
   sorry
 
 theorem checker_local_scope {ck ck' : check.Checker} {ty h : U32} {val binder : Option U32}
-    (hl : check.Checker.local ck ty val binder = ok (h, ck')) : ScopeOnly ck.en.t ck'.en.t := by
+    (hl : check.Checker.local ck ty val binder = Result.ok (h, ck')) : ScopeOnly ck.en.t ck'.en.t := by
   unfold check.Checker.local at hl
   obtain ⟨⟨i, e⟩, hp, hl⟩ := bind_eq_ok hl
   obtain ⟨_, lv, _, rfl⟩ := push_local_spec hp
@@ -67,7 +67,7 @@ theorem checker_local_scope {ck ck' : check.Checker} {ty h : U32} {val binder : 
     exact terms_node_scope hn
 
 theorem constant_scope {t t' : term.Terms} {n i : U32} {us : Slice U32}
-    (h : term.Terms.constant t n us = ok (i, t')) : ScopeOnly t t' := by
+    (h : term.Terms.constant t n us = Result.ok (i, t')) : ScopeOnly t t' := by
   unfold term.Terms.constant at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact terms_node_scope h
@@ -77,7 +77,7 @@ theorem constant_scope {t t' : term.Terms} {n i : U32} {us : Slice U32}
 /-- A term store with decoded handles `rs` and local-variable handles `vs`. -/
 structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
     (rs : List (U32 × RawTerm)) (vs : List (U32 × (U32 × RawTerm))) : Prop where
-  ok : StoreOK t.u.levels t.scope
+  Result.ok : StoreOK t.u.levels t.scope
   raws : ∀ p ∈ rs, RawTermDenotes (termCell t.scope) p.1 p.2
   vars : ∀ p ∈ vs, VarOK t.scope locals p.1 p.2
   ext : TermArenasExtend t0.scope t.scope
@@ -92,13 +92,13 @@ theorem QS.extend {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option 
 theorem qs_node {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {n : expr_ast.Node} {i : U32}
     {r : RawTerm} (hq : QS t0 t locals rs vs) (hn : RawOfNode (termCell t.scope) n r)
-    (h : term.Terms.node t n = ok (i, t')) : QS t0 t' locals ((i, r) :: rs) vs := by
+    (h : term.Terms.node t n = Result.ok (i, t')) : QS t0 t' locals ((i, r) :: rs) vs := by
   sorry
 
 theorem qs_app {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {f a i : U32} {rf ra : RawTerm}
     (hq : QS t0 t locals rs vs) (hf : (f, rf) ∈ rs) (ha : (a, ra) ∈ rs)
-    (h : term.Terms.app t f a = ok (i, t')) : QS t0 t' locals ((i, .app rf ra) :: rs) vs := by
+    (h : term.Terms.app t f a = Result.ok (i, t')) : QS t0 t' locals ((i, .app rf ra) :: rs) vs := by
   obtain ⟨hok, hx, _, hr⟩ := app_store_ok hq.ok (hq.raws _ hf) (hq.raws _ ha) h
   exact hq.extend hok hx (by unfold term.Terms.app at h; exact terms_node_scope h) hr
 
@@ -106,14 +106,14 @@ theorem qs_apps {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U3
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {f i : U32} {args : Slice U32}
     {rf : RawTerm} {ras : List RawTerm} (hq : QS t0 t locals rs vs) (hf : (f, rf) ∈ rs)
     (hargs : List.Forall₂ (fun h r => (h, r) ∈ rs) args.val ras)
-    (h : term.Terms.apps t f args = ok (i, t')) : QS t0 t' locals ((i, ras.foldl .app rf) :: rs) vs := by
+    (h : term.Terms.apps t f args = Result.ok (i, t')) : QS t0 t' locals ((i, ras.foldl .app rf) :: rs) vs := by
   obtain ⟨hok, hx, _, hr⟩ := apps_store_ok hq.ok (hq.raws _ hf)
     (hargs.imp (fun _ _ hm => hq.raws _ hm)) h
   exact hq.extend hok hx (apps_scope h) hr
 
 theorem qs_constant {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {n i : U32} {us : Slice U32}
-    (hq : QS t0 t locals rs vs) (h : term.Terms.constant t n us = ok (i, t')) :
+    (hq : QS t0 t locals rs vs) (h : term.Terms.constant t n us = Result.ok (i, t')) :
     QS t0 t' locals ((i, .const n us.val) :: rs) vs := by
   obtain ⟨hok, hx, _, hr⟩ := constant_store_ok hq.ok h
   exact hq.extend hok hx (constant_scope h) hr
@@ -141,7 +141,7 @@ theorem Grown.withT {a b : check.Checker} (h : Grown a b) (t : term.Terms) :
 theorem qs_local {t0 : term.Terms} {ck ck' : check.Checker} {ty h : U32} {T : RawTerm}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} (hq : QS t0 ck.en.t ck.en.locals rs vs)
     (hty : (ty, T) ∈ rs)
-    (hl : check.Checker.local ck ty none none = ok (h, ck')) :
+    (hl : check.Checker.local ck ty none none = Result.ok (h, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧
       ck'.en.locals.val.length = ck.en.locals.val.length + 1 ∧
       QS t0 ck'.en.t ck'.en.locals ((h, .free x) :: rs) ((h, (x, T)) :: vs) ∧ Grown ck ck' ∧
@@ -152,7 +152,7 @@ theorem qs_bind {t0 : term.Terms} {ck ck' : check.Checker} {vars : Slice U32} {b
     {rb : RawTerm} {xs : List (U32 × RawTerm)} {rs : List (U32 × RawTerm)}
     {vs : List (U32 × (U32 × RawTerm))} (hq : QS t0 ck.en.t ck.en.locals rs vs)
     (hv : List.Forall₂ (fun h p => (h, p) ∈ vs) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
-    (hb : (body, rb) ∈ rs) (h : check.Checker.bind ck vars body lam = ok (r, ck')) :
+    (hb : (body, rb) ∈ rs) (h : check.Checker.bind ck vars body lam = Result.ok (r, ck')) :
     ck'.en.locals = ck.en.locals ∧ QS t0 ck'.en.t ck'.en.locals ((r, bindRaw lam xs rb) :: rs) vs ∧
       Grown ck ck' ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope := by
   obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h

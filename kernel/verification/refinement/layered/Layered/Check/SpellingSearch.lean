@@ -9,9 +9,9 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Layered.Check
 
 private theorem searchTotal {T : Type _} {cmp : T → T → Result Ordering}
-    (total : ∀ a b, ∃ ord, cmp a b = ok ord) (xs : List T) (target : T)
+    (total : ∀ a b, ∃ ord, cmp a b = Result.ok ord) (xs : List T) (target : T)
     (base size : Nat) (bound : base + size ≤ xs.length) :
-    ∃ r, StdModel.binarySearchAux cmp xs target base size bound = ok r ∧
+    ∃ r, StdModel.binarySearchAux cmp xs target base size bound = Result.ok r ∧
       (∀ i, r = .Ok i → i < xs.length) ∧ (∀ i, r = .Err i → i ≤ xs.length) := by
   rw [StdModel.binarySearchAux]
   split
@@ -29,9 +29,9 @@ termination_by size
 decreasing_by omega
 
 private theorem searchHit {T : Type _} {cmp : T → T → Result Ordering}
-    (identifies : ∀ a b, cmp a b = ok .eq → a = b) (xs : List T) (target : T)
+    (identifies : ∀ a b, cmp a b = Result.ok .eq → a = b) (xs : List T) (target : T)
     (base size : Nat) (bound : base + size ≤ xs.length) (idx : Nat)
-    (h : StdModel.binarySearchAux cmp xs target base size bound = ok (.Ok idx)) :
+    (h : StdModel.binarySearchAux cmp xs target base size bound = Result.ok (.Ok idx)) :
     xs[idx]? = some target := by
   rw [StdModel.binarySearchAux] at h
   split at h
@@ -51,7 +51,7 @@ set_option maxHeartbeats 6000000 in
 theorem spelling_search_indexed (i : Fin 25) :
     StdModel.binarySearchAux (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp
       synthetic.SPELLINGS.val (synthetic.SPELLINGS.val[i.val]'(by simp [synthetic.SPELLINGS.property]))
-      0 25 (by simp [synthetic.SPELLINGS.property]) = ok (.Ok i.val) := by
+      0 25 (by simp [synthetic.SPELLINGS.property]) = Result.ok (.Ok i.val) := by
   unfold synthetic.SPELLINGS
   simp (disch := (rw [U32.max_eq]; decide +kernel)) only [Array.make_val, toStr_eq, toStrOfLe,
     Leap.Refinement.Terms.byteArray_toList_eq_data_toList, ← String.utf8Encode_toList]

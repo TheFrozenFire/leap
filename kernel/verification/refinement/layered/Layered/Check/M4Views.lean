@@ -1614,7 +1614,7 @@ theorem select_all_views_frame {mv mv' : parse.views.ModuleViews} {t : term.Term
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
       exact ⟨rfl, (fun _ hc => by cases hc), fun _ => ⟨hFlat1, hlocSpec⟩⟩
 
-/-- Helper: when `mv.current ≠ none`, `mv.minted` is empty (`∀ c, get c = ok none`), and
+/-- Helper: when `mv.current ≠ none`, `mv.minted` is empty (`∀ c, get c = Result.ok none`), and
 `ViewsMapsTotal inp` holds, the result of a successful `select_all` satisfies the full active-view
 `ViewRoutingCoherent` for ANY `rows`. -/
 theorem select_all_viewRoutingCoherent {inp : parse.Input} {mv' : parse.views.ModuleViews}

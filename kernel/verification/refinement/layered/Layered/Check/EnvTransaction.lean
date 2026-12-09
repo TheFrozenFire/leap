@@ -27,10 +27,10 @@ namespace Layered.Check
 
 theorem arc_exclusive_mut_ok {T : Type}
     (hArc : ∀ (x : alloc.sync.Arc T) (o : Option T) (back : Option T → alloc.sync.Arc T),
-      alloc.sync.Arc.get_mut alloc.alloc.Global x = ok (o, back) →
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     {a : alloc.sync.Arc T} {t : T}
-    {back : T → alloc.sync.Arc T} (h : verified_exclusive.arc_exclusive_mut a = ok (t, back)) :
+    {back : T → alloc.sync.Arc T} (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) :
     t = a ∧ ∀ y, back y = y := by
   unfold verified_exclusive.arc_exclusive_mut at h
   obtain ⟨⟨o, gb⟩, hgm, h⟩ := bind_eq_ok h
@@ -52,7 +52,7 @@ theorem arenaCell_eq_vals {α : Type} [ArenaRecord α] {a : verified_arena.Arena
   arenaCell_eq_append hwf i
 
 theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
-    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.freeze a = ok (true, a')) :
+    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     InMemoryArenaWF a' ∧ arenaVals a' = arenaVals a := by
   obtain ⟨hwf', -, -, hcell⟩ := arena_freeze_spec hwf (fun x o back hg => hArc x o back hg) h
   refine ⟨hwf', List.ext_getElem? fun i => ?_⟩
@@ -61,7 +61,7 @@ theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_are
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
 theorem arena_truncate_vals {α : Type} (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
-    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.truncate a n = ok (true, a')) :
+    (hwf : InMemoryArenaWF a) (h : verified_arena.Arena.truncate a n = Result.ok (true, a')) :
     InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hb := hwf.baseLen
   have hbd := hwf.bounded
@@ -168,7 +168,7 @@ theorem pairwise_snoc_replace {l : List env.Environment} {x y : env.Environment}
 length of its name arena. -/
 theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps) (hwfN : InMemoryArenaWF ev.names)
-    (hwfK : InMemoryArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = ok (.Ok n, ev')) :
+    (hwfK : InMemoryArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
     EnvJournaled ev' (snaps ++ [ev]) ∧ EnvAgrees ev' ev ∧ n.val = arenaLen ev.names ∧
       InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧ ev'.checking_cache = none := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
@@ -244,7 +244,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
 lookups. -/
 theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
     {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0]))
-    (h : env.Environment.commit_transaction ev = ok ev') :
+    (h : env.Environment.commit_transaction ev = Result.ok ev') :
     EnvJournaled ev' snaps ∧ EnvAgrees ev' ev ∧ ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧
       ev'.checking_cache = ev.checking_cache := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
@@ -288,7 +288,7 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
     {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0])) (hwfN : InMemoryArenaWF ev.names)
     (hwfK : InMemoryArenaWF ev.name_keys) (hn : n.val = (arenaVals e0.names).length)
     (hnk : n.val = (arenaVals e0.name_keys).length)
-    (h : env.Environment.rollback_transaction ev n = ok ev') :
+    (h : env.Environment.rollback_transaction ev n = Result.ok ev') :
     EnvJournaled ev' snaps ∧ EnvAgrees ev' e0 ∧ InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧
       ev'.checking_cache = none := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj

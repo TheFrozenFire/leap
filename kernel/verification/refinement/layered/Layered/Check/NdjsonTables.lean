@@ -31,7 +31,7 @@ private theorem sparse_get {P : U32 → Prop} {m : parse.IndexMap} (h : IndexMap
     {o : Option U32}
     (hg : std.collections.hash.map.HashMap.get ingest.Index.Insts.CoreCmpEq ingest.Index.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket ingest.Index)
-      ingest.Index.Insts.CoreHashHash ingest.Index.Insts.CoreCmpEq m.sparse q = ok o) :
+      ingest.Index.Insts.CoreHashHash ingest.Index.Insts.CoreCmpEq m.sparse q = Result.ok o) :
     ∀ v, o = some v → P v := by
   rw [hashmap_get (f := id) _ _ _ (fun _ => rfl) _ index_lawful] at hg
   cases Result.ok_injective hg
@@ -52,7 +52,7 @@ private theorem dense_get {P : U32 → Prop} {m : parse.IndexMap} (h : IndexMapO
 
 /-- An index map looks an index up to a handle it holds. -/
 theorem indexMap_get_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index} {v : U32}
-    (h : IndexMapOK P m) (hg : parse.IndexMap.get m i = ok (some v)) : P v := by
+    (h : IndexMapOK P m) (hg : parse.IndexMap.get m i = Result.ok (some v)) : P v := by
   sorry
 
 #print axioms indexMap_get_ok
@@ -60,14 +60,14 @@ theorem indexMap_get_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Inde
 
 /-- A dense index map lookup returns a handle the map holds. -/
 theorem indexMap_next_ok {P : U32 → Prop} {m : parse.IndexMap} {n : U64} {v : U32}
-    (h : IndexMapOK P m) (hg : parse.IndexMap.next m n = ok (some v)) : P v := by
+    (h : IndexMapOK P m) (hg : parse.IndexMap.next m n = Result.ok (some v)) : P v := by
   sorry
 
 private theorem dense_set {P : U32 → Prop} {l : List U32} (hl : ∀ v ∈ l, P v) {x : U32} (hx : P x) (i : Nat) :
     ∀ v ∈ l.set i x, P v := fun v hv => (List.mem_or_eq_of_mem_set hv).elim (hl v) (fun e => e ▸ hx)
 
 private theorem dense_push {P : U32 → Prop} {d d' : alloc.vec.Vec U32} (hl : ∀ v ∈ d.val, P v) {x : U32}
-    (hx : P x) (h : alloc.vec.Vec.push d x = ok d') : ∀ v ∈ d'.val, P v := by
+    (hx : P x) (h : alloc.vec.Vec.push d x = Result.ok d') : ∀ v ∈ d'.val, P v := by
   rw [vec_push_val h]
   intro v hv
   rcases List.mem_append.mp hv with hv | hv
@@ -79,7 +79,7 @@ private theorem sparse_insert {P : U32 → Prop}
     (hs : ∀ k v, fmLook sp.contents k = some v → P v) {k : ingest.Index} {x : U32} (hx : P x)
     {old : Option U32}
     (h : std.collections.hash.map.HashMap.insert ingest.Index.Insts.CoreCmpEq ingest.Index.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher sp k x = ok (old, sp')) :
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher sp k x = Result.ok (old, sp')) :
     ∀ k v, fmLook sp'.contents k = some v → P v := by
   rw [(hm_insert _ _ _ index_lawful h).1]
   intro q v hq
@@ -92,7 +92,7 @@ private theorem sparse_remove {P : U32 → Prop}
     (hs : ∀ k v, fmLook sp.contents k = some v → P v) {k : ingest.Index} {old : Option U32}
     (h : std.collections.hash.map.HashMap.remove ingest.Index.Insts.CoreCmpEq ingest.Index.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket ingest.Index)
-      ingest.Index.Insts.CoreHashHash ingest.Index.Insts.CoreCmpEq sp k = ok (old, sp')) :
+      ingest.Index.Insts.CoreHashHash ingest.Index.Insts.CoreCmpEq sp k = Result.ok (old, sp')) :
     ∀ k v, fmLook sp'.contents k = some v → P v := by
   rw [(hm_remove _ _ _ index_lawful h).1]
   intro q v hq
@@ -123,7 +123,7 @@ private theorem leaf_inl {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Ind
 
 /-- Inserting a handle satisfying `P` keeps `IndexMapOK P`. -/
 theorem indexMap_insert_ok {P : U32 → Prop} {m m' : parse.IndexMap} {i : ingest.Index} {x : U32}
-    (h : IndexMapOK P m) (hx : P x) (hi : parse.IndexMap.insert m i x = ok m') : IndexMapOK P m' := by
+    (h : IndexMapOK P m) (hx : P x) (hi : parse.IndexMap.insert m i x = Result.ok m') : IndexMapOK P m' := by
   sorry
 
 #print axioms indexMap_insert_ok
@@ -131,7 +131,7 @@ theorem indexMap_insert_ok {P : U32 → Prop} {m m' : parse.IndexMap} {i : inges
 
 /-- Pushing a handle satisfying `P` onto the dense part keeps `IndexMapOK P`. -/
 theorem indexMap_push_ok {P : U32 → Prop} {m : parse.IndexMap} {x : U32} {d : alloc.vec.Vec U32}
-    (h : IndexMapOK P m) (hx : P x) (hp : alloc.vec.Vec.push m.dense x = ok d) :
+    (h : IndexMapOK P m) (hx : P x) (hp : alloc.vec.Vec.push m.dense x = Result.ok d) :
     IndexMapOK P { m with dense := d } :=
   ⟨dense_push h.1 hx hp, h.2⟩
 

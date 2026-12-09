@@ -108,7 +108,7 @@ written engine. -/
 theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {ty r : U32} {binder : Option U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (h : check.Checker.checked_local ck ty binder = ok (.Ok r, ck')) :
+    (h : check.Checker.checked_local ck ty binder = Result.ok (.Ok r, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, none)] ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
       ScopeOnly ck.en.t ck'.en.t ∧ termCell ck'.en.t.scope r.val = some (.Free x) ∧
@@ -212,7 +212,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
     ∀ (c : check.Checker) (e : U32) (xs : alloc.vec.Vec U32)
       (r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic))
       (ck' : check.Checker),
-      inductive.positive_loop inds params levels earlier c e xs argument names = ok (r, ck') →
+      inductive.positive_loop inds params levels earlier c e xs argument names = Result.ok (r, ck') →
       ∀ o, r = .Ok o → c.en.env = ev → c.en.context = cx →
       StoreOK c.en.t.u.levels c.en.t.scope → LevelArenaWF c.en.t.u.levels → InstOK c.en.t →
       EnvOK c.en.t ev cx rows → TermArenasExtend nodes0 c.en.t.scope →
@@ -222,9 +222,9 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
         PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
             (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES)
-              (alloc.vec.Vec.deref names) = ok true)
+              (alloc.vec.Vec.deref names) = Result.ok true)
             (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES)
-              (alloc.vec.Vec.deref names) = ok true) a)
+              (alloc.vec.Vec.deref names) = Result.ok true) a)
           (fun a => ∀ x ∈ earlier.val, ∀ i, termCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
           inds params levels e raw xs o := by
   partial_induct inductive.positive_loop
@@ -483,7 +483,7 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
     {argument : U32 × Usize}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {o : Option (U32 × alloc.vec.Vec U32)}
-    (h : inductive.positive ck e inds params levels earlier xs argument = ok (r, ck')) (hro : r = .Ok o)
+    (h : inductive.positive ck e inds params levels earlier xs argument = Result.ok (r, ck')) (hro : r = .Ok o)
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hlw : LevelArenaWF ck.en.t.u.levels) (hinst : InstOK ck.en.t)
     (hE : EnvOK ck.en.t ck.en.env ck.en.context rows) {G : Ghost} {Δ : Ctx}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
@@ -493,9 +493,9 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
       PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ ck.en.env (Array.to_slice term.NAT_LITERAL_NAMES)
-            (alloc.vec.Vec.deref names) = ok true)
+            (alloc.vec.Vec.deref names) = Result.ok true)
           (inductive.literal_has_occ ck.en.env (Array.to_slice term.STRING_LITERAL_NAMES)
-            (alloc.vec.Vec.deref names) = ok true) a)
+            (alloc.vec.Vec.deref names) = Result.ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, termCell ck.en.t.scope x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by
   unfold inductive.positive at h

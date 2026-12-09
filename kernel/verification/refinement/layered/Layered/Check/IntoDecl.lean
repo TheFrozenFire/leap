@@ -14,7 +14,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 namespace Layered.Check
 
 theorem intoIter_next {T : Type} {it it' : alloc.vec.into_iter.IntoIter T} {o : Option T}
-    (h : alloc.vec.into_iter.IteratorIntoIter.next it = ok (o, it')) :
+    (h : alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (o, it')) :
     (o = none ∧ it.val = []) ∨ ∃ x, o = some x ∧ it.val = x :: it'.val := by
   unfold alloc.vec.into_iter.IteratorIntoIter.next at h
   split at h
@@ -28,7 +28,7 @@ theorem intoIter_next {T : Type} {it it' : alloc.vec.into_iter.IntoIter T} {o : 
 theorem enumIntoIter_next {T : Type}
     {e e' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter T)} {o : Option (Usize × T)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorVecIntoIter T) e =
-      ok (o, e')) :
+      Result.ok (o, e')) :
     (o = none ∧ e.iter.val = []) ∨ ∃ k x, o = some (k, x) ∧ e.iter.val = x :: e'.iter.val := by
   unfold core.iter.adapters.enumerate.IteratorEnumerate.next at h
   obtain ⟨⟨o1, it1⟩, hn, h1⟩ := bind_eq_ok h
@@ -42,7 +42,7 @@ theorem enumIntoIter_next {T : Type}
 theorem has_duplicates_loop_false :
     ∀ (iter : core.slice.iter.Iter U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
-      parse.has_duplicates_loop iter seen = ok false →
+      parse.has_duplicates_loop iter seen = Result.ok false →
       (sliceRest iter).Nodup ∧ ∀ p ∈ sliceRest iter, ¬ SetMem seen p := by
   partial_induct parse.has_duplicates_loop
   intro loop ih iter seen h
@@ -76,7 +76,7 @@ theorem has_duplicates_loop_false :
       · exact hbt rfl
       · exact fun hs => hdis p hp ((hmem p).mpr (.inr hs))
 
-theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = ok false) : ps.val.Nodup := by
+theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = Result.ok false) : ps.val.Nodup := by
   unfold parse.has_duplicates at h
   obtain ⟨seen, hseen, h1⟩ := bind_eq_ok h
   obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
@@ -84,7 +84,7 @@ theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = ok 
   cases Result.ok_injective hiter
   simpa [sliceRest] using (has_duplicates_loop_false _ _ h2).1
 
-theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid_name inp n = ok (.Ok ())) :
+theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid_name inp n = Result.ok (.Ok ())) :
     ∃ x, arenaCell inp.env.names n.val = some x := by
   unfold declaration.Input.valid_name at h
   simp only [env.Environment.impl.names, lift, bind_ok] at h
@@ -96,7 +96,7 @@ theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid
     cases Result.ok_injective h2
   | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
 
-theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid_expr inp e = ok (.Ok ())) :
+theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid_expr inp e = Result.ok (.Ok ())) :
     ∃ x, termCell inp.t.scope e.val = some x := by
   unfold declaration.Input.valid_expr term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   simp only [lift, bind_ok] at h
@@ -117,7 +117,7 @@ def IntoDeclFacts (inp : parse.Input) (sig : declaration.Signature) (u : Bool) (
 
 theorem into_decl_loop_ok (s : declaration.Signature) (inp : parse.Input) (u p : Bool) :
     ∀ (iter : core.slice.iter.Iter U32) (nm ty : U32) (u' p' : Bool),
-      declaration.Signature.into_decl_loop iter s inp u p = ok (.inr (nm, ty, u', p')) →
+      declaration.Signature.into_decl_loop iter s inp u p = Result.ok (.inr (nm, ty, u', p')) →
       (∀ q ∈ sliceRest iter, ∃ x, arenaCell inp.env.names q.val = some x) ∧ s.params.val.Nodup ∧
         (∃ x, termCell inp.t.scope s.ty.val = some x) ∧ nm = s.name ∧ ty = s.ty ∧ u' = u ∧ p' = p := by
   partial_induct declaration.Signature.into_decl_loop
@@ -170,7 +170,7 @@ theorem into_decl_loop_ok (s : declaration.Signature) (inp : parse.Input) (u p :
 
 theorem into_decl_loop_err (s : declaration.Signature) (inp : parse.Input) (u p : Bool) :
     ∀ (iter : core.slice.iter.Iter U32) r,
-      declaration.Signature.into_decl_loop iter s inp u p = ok (.inl r) → ∃ e, r = .Err e := by
+      declaration.Signature.into_decl_loop iter s inp u p = Result.ok (.inl r) → ∃ e, r = .Err e := by
   partial_induct declaration.Signature.into_decl_loop
   intro loop ih iter r h
   unwind h
@@ -181,7 +181,7 @@ theorem into_decl_loop_err (s : declaration.Signature) (inp : parse.Input) (u p 
 
 /-- `Signature::into_decl` (`declaration.rs:167-191`) with kind `Axiom` and not partial. -/
 theorem into_decl_ok {inp : parse.Input} {sig : declaration.Signature} {u : Bool} {d : env.Decl}
-    (h : declaration.Signature.into_decl sig inp .Axiom u false = ok (.Ok d)) : IntoDeclFacts inp sig u d := by
+    (h : declaration.Signature.into_decl sig inp .Axiom u false = Result.ok (.Ok d)) : IntoDeclFacts inp sig u d := by
   unfold declaration.Signature.into_decl at h
   obtain ⟨r, hr, h1⟩ := bind_eq_ok h
   cases r with

@@ -20,13 +20,13 @@ namespace Layered.Check
 /-- `Input::check_closed` (`parse.rs`): an accepted root is a closed term of the store. -/
 theorem check_closed_ok {inp : parse.Input} {n root : U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (h : parse.Input.check_closed inp n root = ok (.Ok ())) : TermClosed inp.t root := by
+    (h : parse.Input.check_closed inp n root = Result.ok (.Ok ())) : TermClosed inp.t root := by
   sorry
 
 /-- The quotient names have no reserved shape. -/
 theorem reserved_shape_quot {x : Str}
     (hx : x = toStr "Quot" ∨ x = toStr "Quot.mk" ∨ x = toStr "Quot.lift" ∨ x = toStr "Quot.ind") :
-    builtins.reserved_shape x = ok none := by
+    builtins.reserved_shape x = Result.ok none := by
   unfold builtins.reserved_shape
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   rcases hx with rfl | rfl | rfl | rfl <;>
@@ -37,17 +37,17 @@ only when it is safe, and leaves the terms unchanged. -/
 theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {nm : alloc.sync.Arc Str} {k : String}
     (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
-      (UScalar.cast .Usize d.name) = ok nm)
-    (hq : builtins.quotient_name nm = ok true) (hs : builtins.reserved_shape nm = ok none)
+      (UScalar.cast .Usize d.name) = Result.ok nm)
+    (hq : builtins.quotient_name nm = Result.ok true) (hs : builtins.reserved_shape nm = Result.ok none)
     (hk : d.kind = .Quot k)
-    (h : builtins.validate t ev ctx d = ok (.Ok (), t')) :
+    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     d.unsafe_ = false ∧ d.«partial» = false ∧ t' = t := by
   sorry
 
 /-- An occupied cell of an in-memory arena is what indexing it returns. -/
 theorem arena_index_of_cell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
     (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some x) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = ok x := by
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x := by
   sorry
 
 private theorem cell_of_world {W : World} {nodes : Nat → Option expr_ast.Node}
@@ -126,8 +126,8 @@ matching verdict key. -/
 theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {frozen : Option term.Frozen} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = ok en) :
-    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
+    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
       en.packed.val = frozen.elim [] (fun f => (alloc.sync.Arc.deref f.packed).values.val) ∧
       en.extra.val = frozen.elim [] (fun f => (alloc.sync.Arc.deref f.extra).values.val) ∧
       en.locals.val = [] ∧ en.d = 0#u32 ∧
@@ -142,8 +142,8 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
 given, starts with empty overlays and no locals, and reads its known constants from the environment. -/
 theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
-    (h : nbe.Engine.new t none ev ctx s params unsafe_ partial_ = ok en) :
-    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
+    (h : nbe.Engine.new t none ev ctx s params unsafe_ partial_ = Result.ok en) :
+    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
       en.packed.val = [] ∧ en.extra.val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
       en.s.verdict_known = en.known ∧
       (s.verdict_known = en.known → en.s.native = s.native) ∧
@@ -153,7 +153,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   sorry
 
 /-- `synthetic::position` (`synthetic.rs`) always answers. -/
-theorem position_ok (text : Str) : ∃ r, synthetic.position text = ok r := by
+theorem position_ok (text : Str) : ∃ r, synthetic.position text = Result.ok r := by
   obtain ⟨o, ho, _⟩ := synthetic_position_total_framing text
   exact ⟨o, ho⟩
 
@@ -168,7 +168,7 @@ private theorem resolve_live (ev : env.Environment) (text : Str) :
   rfl
 
 theorem knownOK_live {ev : env.Environment} {known : nbe.Known}
-    (h : nbe.Known.new ev synthetic.Context.LIVE = ok known) : KnownOK ev synthetic.Context.LIVE known := by
+    (h : nbe.Known.new ev synthetic.Context.LIVE = Result.ok known) : KnownOK ev synthetic.Context.LIVE known := by
   unfold nbe.Known.new synthetic.known at h
   simp only [synthetic.Context.LIVE, ↓reduceIte] at h
   unfold nbe.Known.resolved at h

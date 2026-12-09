@@ -23,7 +23,7 @@ def groupView : parse.artifact.decls.Group → BlockGroup
 
 theorem reader_group_fields {r r' : parse.artifact.wire.Reader}
     {provenance : parse.artifact.manifest.Provenance} {group : parse.artifact.decls.Group}
-    (call : parse.artifact.decls.Group.read r provenance = ok (.Ok group, r')) :
+    (call : parse.artifact.decls.Group.read r provenance = Result.ok (.Ok group, r')) :
     reads readGroup (remainingBytes r) (groupView group) (remainingBytes r') ∧
       (group = .BootstrapInductive → provenance = .StockBootstrap) := by
   unfold parse.artifact.decls.Group.read at call
@@ -34,10 +34,10 @@ theorem reader_group_fields {r r' : parse.artifact.wire.Reader}
     have read := reader_byte_fields byteRead
     change readByte (remainingBytes r) = some (UInt8.ofNat byte.val, remainingBytes tail) at read
     change (match byte with
-      | 0#uscalar => ok (core.result.Result.Ok parse.artifact.decls.Group.Single, tail)
-      | 1#uscalar => ok (core.result.Result.Ok parse.artifact.decls.Group.Inductive, tail)
-      | 2#uscalar => ok (core.result.Result.Ok parse.artifact.decls.Group.Unsafe, tail)
-      | 3#uscalar => ok (core.result.Result.Ok parse.artifact.decls.Group.Partial, tail)
+      | 0#uscalar => Result.ok (core.result.Result.Ok parse.artifact.decls.Group.Single, tail)
+      | 1#uscalar => Result.ok (core.result.Result.Ok parse.artifact.decls.Group.Inductive, tail)
+      | 2#uscalar => Result.ok (core.result.Result.Ok parse.artifact.decls.Group.Unsafe, tail)
+      | 3#uscalar => Result.ok (core.result.Result.Ok parse.artifact.decls.Group.Partial, tail)
       | 4#uscalar => _
       | _ => _) = _ at call
     split at call
@@ -87,8 +87,8 @@ private abbrev DirectoryLoopReturn :=
     parse.artifact.wire.Reader × parse.artifact.arena.Rows × ReservedKeys)
 
 private def finishDirectoryBlock : DirectoryLoopReturn → Result DirectoryBlockReturn
-  | .inl stopped => ok stopped
-  | .inr (directory, input, reader, rows, reserved) => ok (.Ok (), directory, input, reader, rows, reserved)
+  | .inl stopped => Result.ok stopped
+  | .inr (directory, input, reader, rows, reserved) => Result.ok (.Ok (), directory, input, reader, rows, reserved)
 
 /-- A successful directory block enters the member loop after the actual group,
 count and block digest, with the old declaration length as its base index. -/
@@ -97,7 +97,7 @@ theorem directory_block_header {prior after : parse.artifact.decls.Directory} {i
     {rows rows' : parse.artifact.arena.Rows} {reserved reserved' : ReservedKeys} {block : U32}
     {provenance : parse.artifact.manifest.Provenance}
     (call : prior.read_block input r imported rows reserved block provenance =
-      ok (.Ok (), after, input', tail, rows', reserved')) :
+      Result.ok (.Ok (), after, input', tail, rows', reserved')) :
     ∃ (group : parse.artifact.decls.Group) (size : Usize) (digest : Digest)
       (wireAddress : Array U8 32#usize) (addressBytes : Slice U8)
       (rGroup rCount rDigest : parse.artifact.wire.Reader)
@@ -109,12 +109,12 @@ theorem directory_block_header {prior after : parse.artifact.decls.Directory} {i
       (group = .BootstrapInductive → provenance = .StockBootstrap) ∧
       reads readDigest (remainingBytes rCount) digest (remainingBytes rDigest) ∧
       digest.toArray = (addressBytes.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
-      core.array.TryFromArrayCopySlice.try_from 32#usize core.marker.CopyU8 addressBytes = ok (.Ok wireAddress) ∧
+      core.array.TryFromArrayCopySlice.try_from 32#usize core.marker.CopyU8 addressBytes = Result.ok (.Ok wireAddress) ∧
       groups.val = prior.groups.val ++ [group] ∧ sizes.val = prior.sizes.val ++ [size] ∧
       parse.artifact.decls.Directory.read_block_loop imported { prior with groups := groups, sizes := sizes }
         input rDigest rows reserved block provenance group size wireAddress (alloc.vec.Vec.len rows.declarations)
-        0#usize .Single rGroup.remaining rCount.remaining = ok result ∧
-      finishDirectoryBlock result = ok (.Ok (), after, input', tail, rows', reserved') := by
+        0#usize .Single rGroup.remaining rCount.remaining = Result.ok result ∧
+      finishDirectoryBlock result = Result.ok (.Ok (), after, input', tail, rows', reserved') := by
   unfold parse.artifact.decls.Directory.read_block at call
   obtain ⟨⟨groupResult, rGroup⟩, readGroup, call⟩ := bind_eq_ok call
   cases groupResult with
@@ -178,7 +178,7 @@ theorem directory_block_header {prior after : parse.artifact.decls.Directory} {i
               obtain ⟨digest, bytesEq, readDigest⟩ := reader_digest_fields readAddress
               have nz : 0 < size.val := Nat.pos_of_ne_zero
                 (fun h => nonempty (UScalar.eq_of_val_eq h))
-              have finish : finishDirectoryBlock result = ok (.Ok (), after, input', tail, rows', reserved') := by
+              have finish : finishDirectoryBlock result = Result.ok (.Ok (), after, input', tail, rows', reserved') := by
                 cases result with
                 | inl stopped => exact call
                 | inr value =>
@@ -191,14 +191,14 @@ theorem directory_block_header {prior after : parse.artifact.decls.Directory} {i
 
 private inductive DirectoryParentFields :
     parse.artifact.wire.Reader → Option Nat → parse.artifact.wire.Reader → Prop
-  | none {r tail} (flag : r.flag = ok (.Ok false, tail)) : DirectoryParentFields r none tail
-  | some {r mid tail word} (flag : r.flag = ok (.Ok true, mid)) (parent : mid.u32 = ok (.Ok word, tail)) :
+  | none {r tail} (flag : r.flag = Result.ok (.Ok false, tail)) : DirectoryParentFields r none tail
+  | some {r mid tail word} (flag : r.flag = Result.ok (.Ok true, mid)) (parent : mid.u32 = Result.ok (.Ok word, tail)) :
       DirectoryParentFields r (some word.val) tail
 
 private theorem directory_member_fields {r r₁ r₂ r₃ : parse.artifact.wire.Reader}
     {ref : parse.artifact.wire.Row} {arity : U32} {parent : Option Nat}
-    (row : r.row = ok (.Ok ref, r₁)) (readParent : DirectoryParentFields r₁ parent r₂)
-    (readArity : r₂.u32 = ok (.Ok arity, r₃)) :
+    (row : r.row = Result.ok (.Ok ref, r₁)) (readParent : DirectoryParentFields r₁ parent r₂)
+    (readArity : r₂.u32 = Result.ok (.Ok arity, r₃)) :
     reads readDirMember (remainingBytes r)
       ⟨⟨UInt32.ofNat ref.slot.val, UInt32.ofNat ref.index.val⟩, parent, arity.val⟩ (remainingBytes r₃) := by
   have display := reader_row_fields row
@@ -241,18 +241,18 @@ local macro "directory_advance " h:ident : tactic => `(tactic|
      obtain ⟨stepValue, stepAt, $h⟩ := bind_eq_ok $h))
 
 private theorem flag_if_true {r tail : parse.artifact.wire.Reader} {flag : Bool}
-    (read : r.flag = ok (.Ok flag, tail)) (tested : flag = true) :
-    r.flag = ok (.Ok true, tail) := by simpa only [tested] using read
+    (read : r.flag = Result.ok (.Ok flag, tail)) (tested : flag = true) :
+    r.flag = Result.ok (.Ok true, tail) := by simpa only [tested] using read
 
 private theorem flag_if_false {r tail : parse.artifact.wire.Reader} {flag : Bool}
-    (read : r.flag = ok (.Ok flag, tail)) (tested : ¬ flag = true) :
-    r.flag = ok (.Ok false, tail) := by
+    (read : r.flag = Result.ok (.Ok flag, tail)) (tested : ¬ flag = true) :
+    r.flag = Result.ok (.Ok false, tail) := by
   simpa only [Bool.eq_false_of_not_eq_true tested] using read
 
 private theorem prepend_directory_member {r r₁ r₂ r₃ tail : parse.artifact.wire.Reader}
     {ref : parse.artifact.wire.Row} {arity : U32} {count : Nat} {members : List DirMember}
     {parent : Option Nat}
-    (row : r.row = ok (.Ok ref, r₁)) (readArity : r₂.u32 = ok (.Ok arity, r₃))
+    (row : r.row = Result.ok (.Ok ref, r₁)) (readArity : r₂.u32 = Result.ok (.Ok arity, r₃))
     (rest : reads (readMany count readDirMember) (remainingBytes r₃) members (remainingBytes tail))
     (readParent : DirectoryParentFields r₁ parent r₂) :
     reads (readMany (count + 1) readDirMember) (remainingBytes r)
@@ -262,10 +262,10 @@ private theorem prepend_directory_member {r r₁ r₂ r₃ tail : parse.artifact
   simp [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure, member, rest, wireRow]
 
 private def readMemberRow {r tail : parse.artifact.wire.Reader} {ref : parse.artifact.wire.Row}
-    (_ : r.row = ok (.Ok ref, tail)) : parse.artifact.wire.Row := ref
+    (_ : r.row = Result.ok (.Ok ref, tail)) : parse.artifact.wire.Row := ref
 
 private def readMemberWord {r tail : parse.artifact.wire.Reader} {word : U32}
-    (_ : r.u32 = ok (.Ok word, tail)) : U32 := word
+    (_ : r.u32 = Result.ok (.Ok word, tail)) : U32 := word
 
 /-- Physical member fields in the order in which the directory reserves them. -/
 structure DirectoryMemberRead where
@@ -283,7 +283,7 @@ def DirectoryMemberFields (rows : parse.artifact.arena.Rows) (imported : Slice p
     (member : DirectoryMemberRead) : Prop :=
   member.wire.parent.isSome = member.generated ∧ member.wire.arity = member.arity.val ∧
   ∃ ref, member.wire.display = wireRow ref ∧
-    parse.artifact.arena.resolve ref rows imported .Names = ok (.Ok member.display)
+    parse.artifact.arena.resolve ref rows imported .Names = Result.ok (.Ok member.display)
 
 private theorem DirectoryMemberFields.declarations {rows : parse.artifact.arena.Rows}
     {decls : alloc.vec.Vec U32} {imported : Slice parse.artifact.InstalledRows} {member : DirectoryMemberRead} :
@@ -299,7 +299,7 @@ def DirectoryKeysFresh (reserved : ReservedKeys) (keys : List U32) : Prop :=
 effective declaration map and its saved masks. -/
 def DirectoryRowFrame (before after : parse.Input) (keys : List U32) : Prop :=
   DeclarationFrame before after ∧
-  ∀ key ∈ keys, Leap.EndStatement.lookupDeclInMap before.env.decls key = ok none
+  ∀ key ∈ keys, Leap.EndStatement.lookupDeclInMap before.env.decls key = Result.ok none
 
 private theorem DirectoryRowFrame.append {before middle after : parse.Input} {left right : List U32}
     (first : DirectoryRowFrame before middle left) (rest : DirectoryRowFrame middle after right) :
@@ -328,11 +328,11 @@ private theorem DirectoryReserveFrame.append {before middle after : parse.Input}
 
 private theorem directory_key_absent {input : env.Environment} {key : U32}
     {map : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    (mapAt : env.Environment.impl.decls input = ok map)
+    (mapAt : env.Environment.impl.decls input = Result.ok map)
     (absent : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) map key = ok false) :
-    Leap.EndStatement.lookupDeclInMap input.decls key = ok none := by
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) map key = Result.ok false) :
+    Leap.EndStatement.lookupDeclInMap input.decls key = Result.ok none := by
   cases Result.ok_injective mapAt
   unfold storage.Map.contains_key at absent
   obtain ⟨row, lookup, verdict⟩ := bind_eq_ok absent
@@ -367,7 +367,7 @@ private def DirectoryKeysAdded (before after : ReservedKeys) (keys : List U32) :
 
 private theorem directory_reservation_fields {before after : ReservedKeys} {key : U32}
     (call : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher before key = ok (true, after)) :
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher before key = Result.ok (true, after)) :
     DirectoryKeysAdded before after [key] := by
   have membership := Layered.Check.hs_insert _ _ _ Layered.Check.lawfulEq_u32 call
   unfold std.collections.hash.set.HashSet.insert at call
@@ -440,7 +440,7 @@ elab "directory_push_proof " vec:term " as " found:ident : tactic => withMainCon
   throwError "expected a push from the indicated directory vector"
 
 private def pushedValue {T : Type} {old new : alloc.vec.Vec T} {value : T}
-    (_ : old.push value = ok new) : T := value
+    (_ : old.push value = Result.ok new) : T := value
 
 set_option maxHeartbeats 1200000 in
 -- The extracted member loop represents each early return with nested sums.
@@ -449,7 +449,7 @@ set_option linter.unusedTactic false in
 private theorem directory_members_read (imported : Slice parse.artifact.InstalledRows) :
     ∀ directory input reader rows reserved block provenance group size address start index g s s1 returned,
       parse.artifact.decls.Directory.read_block_loop imported directory input reader rows reserved
-        block provenance group size address start index g s s1 = ok returned →
+        block provenance group size address start index g s s1 = Result.ok returned →
       directoryMemberResult imported input reader directory rows reserved block address index.val
         (size.val - index.val) returned := by
   intro directory input reader rows reserved block provenance group size address start index g s s1 returned
@@ -527,7 +527,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
               exact (show _ = true by assumption).symm
           let wireMember : DirMember := ⟨wireRow displayRef, parent, arityWord.val⟩
           let member := (pushedValue pushAddress).2
-          have atIndex : parse.artifact.wire.index32 index = ok (.Ok member) := by assumption
+          have atIndex : parse.artifact.wire.index32 index = Result.ok (.Ok member) := by assumption
           let head : DirectoryMemberRead :=
             ⟨pushedValue pushKey, pushedValue pushDisplay, pushedValue pushGenerated,
              pushedValue pushArity, address, member, wireMember⟩
@@ -598,7 +598,7 @@ theorem directory_block_placement {prior after : parse.artifact.decls.Directory}
     {rows rows' : parse.artifact.arena.Rows} {reserved reserved' : ReservedKeys} {block : U32}
     {provenance : parse.artifact.manifest.Provenance}
     (call : prior.read_block input r imported rows reserved block provenance =
-      ok (.Ok (), after, input', tail, rows', reserved')) :
+      Result.ok (.Ok (), after, input', tail, rows', reserved')) :
     ∃ decoded : DirectoryBlockRead,
       reads (readDirBlock (provenanceView provenance)) (remainingBytes r)
         decoded.record (remainingBytes tail) ∧
@@ -672,7 +672,7 @@ theorem directory_block_fields {prior after : parse.artifact.decls.Directory} {i
     {rows rows' : parse.artifact.arena.Rows} {reserved reserved' : ReservedKeys} {block : U32}
     {provenance : parse.artifact.manifest.Provenance}
     (call : prior.read_block input r imported rows reserved block provenance =
-      ok (.Ok (), after, input', tail, rows', reserved')) :
+      Result.ok (.Ok (), after, input', tail, rows', reserved')) :
     ∃ decoded, reads (readDirBlock (provenanceView provenance)) (remainingBytes r)
       decoded (remainingBytes tail) := by
   obtain ⟨b, read, _⟩ := directory_block_placement call
@@ -725,7 +725,7 @@ private def directoryReadLoopFields (provenance : parse.artifact.manifest.Proven
 private theorem directory_blocks_read (imported : Slice parse.artifact.InstalledRows) :
     ∀ input reader rows provenance count directory reserved block returned,
       parse.artifact.decls.read_directory_loop imported input reader rows provenance count directory reserved
-        block = ok returned →
+        block = Result.ok returned →
       directoryReadLoopFields provenance input reader directory rows imported reserved block.val
         (count.val - block.val) returned := by
   intro input reader rows provenance count directory reserved block returned
@@ -817,7 +817,7 @@ leaves the cursor at the first byte of the term table. -/
 theorem directory_placement {r tail : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {input output : parse.Input} {rows rows' : parse.artifact.arena.Rows}
     {provenance : parse.artifact.manifest.Provenance} {directory : parse.artifact.decls.Directory}
-    (call : parse.artifact.decls.read_directory input r imported rows provenance = ok (.Ok directory, output, tail, rows')) :
+    (call : parse.artifact.decls.read_directory input r imported rows provenance = Result.ok (.Ok directory, output, tail, rows')) :
     ∃ blocks : List DirectoryBlockRead,
       reads (readVec 37 (readDirBlock (provenanceView provenance))) (remainingBytes r)
         (blocks.map DirectoryBlockRead.record) (remainingBytes tail) ∧
@@ -953,7 +953,7 @@ leaves the cursor at the first byte of the term table. -/
 theorem directory_reads {r tail : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {input output : parse.Input} {rows rows' : parse.artifact.arena.Rows}
     {provenance : parse.artifact.manifest.Provenance} {directory : parse.artifact.decls.Directory}
-    (call : parse.artifact.decls.read_directory input r imported rows provenance = ok (.Ok directory, output, tail, rows')) :
+    (call : parse.artifact.decls.read_directory input r imported rows provenance = Result.ok (.Ok directory, output, tail, rows')) :
     ∃ blocks, reads (readVec 37 (readDirBlock (provenanceView provenance))) (remainingBytes r)
       blocks (remainingBytes tail) := by
   obtain ⟨blocks, readsAt, _⟩ := directory_placement call

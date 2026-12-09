@@ -23,7 +23,7 @@ namespace Layered.Check
 def engineView (en : nbe.Engine) : nbe.View :=
   ⟨en.t, en.s, en.packed, en.extra, en.decl_meta, en.env, en.known⟩
 
-theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok vw) :
+theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = Result.ok vw) :
     vw = engineView en := by
   unfold nbe.Engine.view at h
   exact (Result.ok_injective h).symm
@@ -68,8 +68,8 @@ def VerifierFrame : Prop :=
   ∀ (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl)
       (kn : nbe.Known) (vs : NativeVerdicts) (n : U32) (b : Bool) (t' : term.Terms) (vs' : NativeVerdicts),
     StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
-    nbe.Known.new ev ctx = ok kn → KnownResolutions ev ctx kn → DeclsClosed t ev → VerdictsOK t ev ctx vs →
-    native.authorized t ev ctx vs n = ok (b, t', vs') →
+    nbe.Known.new ev ctx = Result.ok kn → KnownResolutions ev ctx kn → DeclsClosed t ev → VerdictsOK t ev ctx vs →
+    native.authorized t ev ctx vs n = Result.ok (b, t', vs') →
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
     TermsSameFork t t' ∧ PackingKeep t t'
@@ -80,12 +80,12 @@ noncomputable def engineWorld (en : nbe.Engine) : World := by
   { node := fun e => termCell en.t.scope e.val
     srcLevel := fun l => arenaCell en.t.u.levels l.val
     level := fun l => if h : ∃ u, LvlEval (arenaCell en.t.u.levels) l u then some h.choose else none
-    decl := fun n => if h : ∃ d, nbe.View.decl (engineView en) n = ok (some d) then some (declInfo h.choose)
+    decl := fun n => if h : ∃ d, nbe.View.decl (engineView en) n = Result.ok (some d) then some (declInfo h.choose)
       else none
     known := en.known
-    natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op)
+    natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = Result.ok s ∧ native.Op.of s = Result.ok (some op)
       then some h.choose else none
-    authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op)) ∧
+    authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = Result.ok s ∧ native.Op.of s = Result.ok (some op)) ∧
       NativeMatch en.t en.env en.context n }
 
 /-- An owner can pass every recognized positive entry to the evaluator. -/
@@ -142,7 +142,7 @@ theorem forall₂_getElem' {α β : Type} {R : α → β → Prop} :
   | _, _, .cons _ hrest, i + 1, h1, h2 =>
     forall₂_getElem' hrest i (by simpa using h1) (by simpa using h2)
 
-theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Vec.push v x = ok w) :
+theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Vec.push v x = Result.ok w) :
     w.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
@@ -160,7 +160,7 @@ theorem universeArgsOfList_toList {ls : List U32} {us : expr_ast.universe_args.U
     · cases h
 
 theorem smallvec_push_val {v w : smallvec.SmallVec (Array U32 4#usize) U32} {x : U32}
-    (h : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U32) v x = ok w) :
+    (h : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U32) v x = Result.ok w) :
     w.data.val = v.data.val ++ [x] := by
   unfold smallvec.SmallVec.push at h
   obtain ⟨d, hd, h⟩ := bind_eq_ok h
@@ -168,7 +168,7 @@ theorem smallvec_push_val {v w : smallvec.SmallVec (Array U32 4#usize) U32} {x :
   exact vec_push_val hd
 
 theorem smallvec_with_capacity_val {n : Usize} {v : smallvec.SmallVec (Array U32 4#usize) U32}
-    (h : smallvec.SmallVec.with_capacity (ArrayT4.Insts.SmallvecArray U32) n = ok v) : v.data.val = [] := by
+    (h : smallvec.SmallVec.with_capacity (ArrayT4.Insts.SmallvecArray U32) n = Result.ok v) : v.data.val = [] := by
   unfold smallvec.SmallVec.with_capacity at h
   obtain ⟨sz, -, h⟩ := bind_eq_ok h
   dsimp only at h
@@ -182,7 +182,7 @@ theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls :
     (hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j]) :
     ∀ (k : Nat) (out res : smallvec.SmallVec (Array U32 4#usize) U32) (i : Usize),
       len.val - i.val = k → i.val ≤ len.val →
-      scope_backend.Storage.level_args_at_loop s off len out i = ok res →
+      scope_backend.Storage.level_args_at_loop s off len out i = Result.ok res →
       res.data.val = out.data.val ++ ls.drop i.val
   | 0, out, res, i, hk, hi, h => by
     unfold scope_backend.Storage.level_args_at_loop at h
@@ -221,7 +221,7 @@ theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.
     {ls : List U32} {sv : smallvec.SmallVec (Array U32 4#usize) U32}
     (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
     (hcl : constLevels s p = some ls)
-    (h : scope_backend.Storage.const_universe_args_from_packed s p = ok sv) : sv.data.val = ls := by
+    (h : scope_backend.Storage.const_universe_args_from_packed s p = Result.ok sv) : sv.data.val = ls := by
   unfold scope_backend.Storage.const_universe_args_from_packed at h
   obtain ⟨clt, hclt, h⟩ := bind_eq_ok h
   cases clt with
@@ -263,7 +263,7 @@ theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.
     simp
 
 private theorem slice_get_eq_ew {α : Type} {s : Slice α} {i : Usize} {o : Option α}
-    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = Result.ok o) :
     o = s.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
   dsimp only at h
@@ -271,7 +271,7 @@ private theorem slice_get_eq_ew {α : Type} {s : Slice α} {i : Usize} {o : Opti
   exact (Result.ok_injective h).symm
 
 theorem view_extra_arena (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#usize}
-    (h : nbe.View.impl.extra (engineView en) i = ok arr) : arenaCell en.t.scope.extra i.val = some arr := by
+    (h : nbe.View.impl.extra (engineView en) i = Result.ok arr) : arenaCell en.t.scope.extra i.val = some arr := by
   unfold nbe.View.impl.extra at h
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -288,34 +288,34 @@ theorem view_extra_arena (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#u
     rwa [cast_usize_val] at hc
 
 theorem terms_deref_eq {t : term.Terms} {st : scope_backend.Storage}
-    (h : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok st) : st = t.scope := by
+    (h : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = Result.ok st) : st = t.scope := by
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   exact (Result.ok_injective h).symm
 
 /-- A packed read through the engine's view decodes, field by field, to the world's node. -/
 theorem engineWorld_packed (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : NodeOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (p : scope_backend.PackedNode),
-    nbe.Engine.view en = ok vw → nbe.View.impl.packed vw e = ok p →
+    nbe.Engine.view en = Result.ok vw → nbe.View.impl.packed vw e = Result.ok p →
     ∃ n, (engineWorld en).node e = some n ∧
       (p.kind = .Bound → n = .Bound p.a) ∧
       (p.kind = .Free → n = .Free p.a) ∧
       (p.kind = .Sort → n = .«Sort» p.a) ∧
       (p.kind = .Const → ∃ us, n = .Const p.a us ∧
         (p.b = 0#u32 → Leap.EndStatement.UniverseArgs.toList us = []) ∧
-        ∀ ls, nbe.View.universe_args vw e = ok ls → ls.data.val = Leap.EndStatement.UniverseArgs.toList us) ∧
+        ∀ ls, nbe.View.universe_args vw e = Result.ok ls → ls.data.val = Leap.EndStatement.UniverseArgs.toList us) ∧
       (p.kind = .App → n = .App p.a p.b) ∧
       (p.kind = .Lam → n = .Lam p.a p.b) ∧
       (p.kind = .Pi → n = .Pi p.a p.b) ∧
       (p.kind = .Let → ∃ v b, n = .Let p.a v b ∧
-        ∀ arr, nbe.View.impl.extra vw p.b = ok arr → arr.val[0]? = some v ∧ arr.val[1]? = some b) ∧
+        ∀ arr, nbe.View.impl.extra vw p.b = Result.ok arr → arr.val[0]? = some v ∧ arr.val[1]? = some b) ∧
       (p.kind = .Proj → ∃ tn idx, n = .Proj tn idx p.a ∧
-        ∀ arr, nbe.View.impl.extra vw p.b = ok arr → arr.val[0]? = some tn ∧ arr.val[1]? = some idx) ∧
+        ∀ arr, nbe.View.impl.extra vw p.b = Result.ok arr → arr.val[0]? = some tn ∧ arr.val[1]? = some idx) ∧
       (p.kind = .Nat → ∃ bv, n = .Nat bv ∧
-        ∀ st bv', term.Terms.Insts.CoreOpsDerefDerefStorage.deref en.t = ok st →
-          scope_backend.Storage.nat_literal_at st p.a = ok bv' → bv' = bv) ∧
+        ∀ st bv', term.Terms.Insts.CoreOpsDerefDerefStorage.deref en.t = Result.ok st →
+          scope_backend.Storage.nat_literal_at st p.a = Result.ok bv' → bv' = bv) ∧
       (p.kind = .Str → ∃ s, n = .Str s ∧
-        ∀ s', nbe.View.str_literal vw e = ok s' →
-          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref (alloc.sync.Arc.deref s) = ok s') := by
+        ∀ s', nbe.View.str_literal vw e = Result.ok s' →
+          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref (alloc.sync.Arc.deref s) = Result.ok s') := by
   intro vw e p hvw hp
   have hvwE := view_eq hvw
   subst hvwE
@@ -390,8 +390,8 @@ theorem engineWorld_packed (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : N
 /-- The universe arguments the view reads at a constant are the world node's. -/
 theorem engineWorld_universeArgs (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : NodeOverlayOK en) :
     ∀ (vw : nbe.View) (e n : U32) (tus : expr_ast.universe_args.UniverseArgs) us,
-    nbe.Engine.view en = ok vw → (engineWorld en).node e = some (.Const n tus) →
-    nbe.View.universe_args vw e = ok us →
+    nbe.Engine.view en = Result.ok vw → (engineWorld en).node e = some (.Const n tus) →
+    nbe.View.universe_args vw e = Result.ok us →
     us.data.val = Leap.EndStatement.UniverseArgs.toList tus := by
   intro vw e n tus us hvw hnode hua
   have hua0 := hua
@@ -416,13 +416,13 @@ theorem engineWorld_universeArgs (hok : TermStoreOK en.t.u.levels en.t.scope) (h
 
 theorem engineWorld_decl :
     ∀ (vw : nbe.View) (n : U32) (d : env.Decl),
-      nbe.Engine.view en = ok vw → nbe.View.decl vw n = ok (some d) →
+      nbe.Engine.view en = Result.ok vw → nbe.View.decl vw n = Result.ok (some d) →
       ∃ di, (engineWorld en).decl n = some di ∧ di.params = d.params.val ∧ di.ty = d.ty ∧
         di.kind = d.kind ∧ di.unsafe_ = d.unsafe_ ∧ di.partial_ = d.«partial» := by
   classical
   intro vw n d hvw hd
   rw [view_eq hvw] at hd
-  have hex : ∃ d, nbe.View.decl (engineView en) n = ok (some d) := ⟨d, hd⟩
+  have hex : ∃ d, nbe.View.decl (engineView en) n = Result.ok (some d) := ⟨d, hd⟩
   have hch : hex.choose = d := by
     have h2 := hex.choose_spec.symm.trans hd
     have := Result.ok_injective h2
@@ -464,12 +464,12 @@ theorem engineWorld_argsDefined (hok : StoreOK en.t.u.levels en.t.scope)
 
 theorem engineWorld_natOp :
     ∀ (vw : nbe.View) (n : U32) (s : Str) (op : native.Op),
-      nbe.Engine.view en = ok vw → nbe.View.name vw n = ok s → native.Op.of s = ok (some op) →
+      nbe.Engine.view en = Result.ok vw → nbe.View.name vw n = Result.ok s → native.Op.of s = Result.ok (some op) →
       (engineWorld en).natOp n = some op := by
   classical
   intro vw n s op hvw hs hop
   rw [view_eq hvw] at hs
-  have hex : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ native.Op.of s = ok (some op) :=
+  have hex : ∃ op s, nbe.View.name (engineView en) n = Result.ok s ∧ native.Op.of s = Result.ok (some op) :=
     ⟨op, s, hs, hop⟩
   simp only [engineWorld, hex, ↓reduceDIte]
   obtain ⟨s', hs', hop'⟩ := hex.choose_spec

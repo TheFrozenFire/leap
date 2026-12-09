@@ -22,56 +22,56 @@ variable {t : term.Terms}
 
 private theorem syn_node (hwf : TermStoreWF t.scope) {e : U32} {n : expr_ast.Node}
     {s : scope_backend.Storage}
-    (hs : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = ok s)
-    (h : scope_backend.Storage.unpack s e = ok n) :
+    (hs : term.Terms.Insts.CoreOpsDerefDerefStorage.deref t = Result.ok s)
+    (h : scope_backend.Storage.unpack s e = Result.ok n) :
     termCell t.scope e.val = some n := by
   sorry
 
 private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : level_ast.Univ}
-    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = ok u) :
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok u) :
     arenaCell t.u.levels l.val = some u := by
   sorry
 
 theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
-    {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = ok true) :
-    ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = ok true ∧
-      I2.call_once b y = ok true := by
+    {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = Result.ok true) :
+    ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = Result.ok true ∧
+      I2.call_once b y = Result.ok true := by
   sorry
 
 theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool} (hwf : TermStoreWF t.scope)
-    {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = ok true) :
-    ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = ok true ∧
-      I2.call_once b y = ok true := by
+    {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = Result.ok true) :
+    ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = Result.ok true ∧
+      I2.call_once b y = Result.ok true := by
   sorry
 
 theorem syn_bound (hwf : TermStoreWF t.scope) {e i : U32}
-    (h : nbe.string_schema.Syntax.bound t e i = ok true) :
+    (h : nbe.string_schema.Syntax.bound t e i = Result.ok true) :
     termCell t.scope e.val = some (.Bound i) := by
   sorry
 
 theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bool}
     (hwf : TermStoreWF t.scope) {e c : U32} {f : T1}
-    (h : nbe.string_schema.Syntax.constant I t e c f = ok true) :
+    (h : nbe.string_schema.Syntax.constant I t e c f = Result.ok true) :
     ∃ ls sl, termCell t.scope e.val = some (.Const c ls) ∧ sl.val = UniverseArgs.toList ls ∧
-      I.call_once f sl = ok true := by
+      I.call_once f sl = Result.ok true := by
   sorry
 
 theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : TermStoreWF t.scope) {e : U32} {f : T1}
-    (h : nbe.string_schema.Syntax.sort I t e f = ok true) :
-    ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = ok true := by
+    (h : nbe.string_schema.Syntax.sort I t e f = Result.ok true) :
+    ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = Result.ok true := by
   sorry
 
 theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : InMemoryArenaWF t.u.levels) {l : U32} {f : T1}
-    (h : nbe.string_schema.Syntax.succ I t l f = ok true) :
-    ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = ok true := by
+    (h : nbe.string_schema.Syntax.succ I t l f = Result.ok true) :
+    ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = Result.ok true := by
   sorry
 
 theorem syn_zero (hwf : InMemoryArenaWF t.u.levels) {l : U32}
-    (h : nbe.string_schema.Syntax.zero t l = ok true) :
+    (h : nbe.string_schema.Syntax.zero t l = Result.ok true) :
     arenaCell t.u.levels l.val = some .Zero := by
   sorry
 
@@ -93,7 +93,7 @@ def ConstMonoRaw (t : term.Terms) (c e : U32) : Prop :=
   ∃ ls, termCell t.scope e.val = some (.Const c ls) ∧ UniverseArgs.toList ls = []
 
 private theorem slice_one {sl : Slice U32} {l : List U32} (hsl : sl.val = l) {x : U32}
-    (h1 : Slice.len sl = 1#usize) (hx : Slice.index_usize sl 0#usize = ok x) : l = [x] := by
+    (h1 : Slice.len sl = 1#usize) (hx : Slice.index_usize sl 0#usize = Result.ok x) : l = [x] := by
   have hlen : sl.val.length = 1 := by
     have := congrArg UScalar.val h1; simpa [Slice.len] using this
   rcases hv : sl.val with _ | ⟨y, _ | ⟨z, zs⟩⟩
@@ -111,31 +111,31 @@ variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
 include hn hl
 
 theorem c5_ok {e u : U32}
-    (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = ok true) : DomRaw t e u := by
+    (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = Result.ok true) : DomRaw t e u := by
   sorry
 
 theorem c3_ok {d : env.Decl} {e u i : U32}
-    (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = ok true) :
+    (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = Result.ok true) :
     ListTyRaw t d.name e u i := by
   sorry
 
 end
 
 theorem c_empty {sl : Slice U32} {l : List U32} (hsl : sl.val = l)
-    (h : core.slice.Slice.is_empty sl = ok true) : l = [] := by
+    (h : core.slice.Slice.is_empty sl = Result.ok true) : l = [] := by
   unfold core.slice.Slice.is_empty at h
   have := Result.ok_injective h
   rw [← hsl]
   simpa [Slice.len] using this
 
-theorem c_mono {d : env.Decl} (h : closure_1.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call () d = ok true) :
+theorem c_mono {d : env.Decl} (h : closure_1.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call () d = Result.ok true) :
     d.params.val = [] := by
   unfold closure_1.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call alloc.vec.Vec.is_empty at h
   have := Result.ok_injective h
   simpa using this
 
 theorem c_poly {d : env.Decl} {u : U32}
-    (h : closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call () d = ok (some u)) :
+    (h : closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call () d = Result.ok (some u)) :
     d.params.val = [u] := by
   unfold closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call at h
   have hd : (alloc.vec.Vec.deref d.params).val = d.params.val := by
@@ -159,7 +159,7 @@ theorem c_poly {d : env.Decl} {u : U32}
     · simp [hlen] at hk
 
 theorem c_safe {d : env.Decl} {c c' : closure}
-    (h : closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool.call_mut c d = ok (true, c')) :
+    (h : closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool.call_mut c d = Result.ok (true, c')) :
     d.unsafe_ = false ∧ d.«partial» = false := by
   unfold closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool.call_mut at h
   cases hu : d.unsafe_
@@ -170,7 +170,7 @@ theorem c_safe {d : env.Decl} {c c' : closure}
     cases (Prod.mk.inj (Result.ok_injective h)).1
 
 theorem is_some_and_true {T F : Type} {I : core.ops.function.FnOnce F T Bool} {o : Option T} {c : F}
-    (h : core.option.Option.is_some_and I o c = ok true) : ∃ x, o = some x ∧ I.call_once c x = ok true := by
+    (h : core.option.Option.is_some_and I o c = Result.ok true) : ∃ x, o = some x ∧ I.call_once c x = Result.ok true := by
   unfold core.option.Option.is_some_and at h
   cases o with
   | none => cases Result.ok_injective h
@@ -181,7 +181,7 @@ variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
 include hn hl
 
 theorem c_typeOne {d : env.Decl}
-    (h : closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d = ok true) :
+    (h : closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d = Result.ok true) :
     d.params.val = [] ∧ ∃ l a, termCell t.scope d.ty.val = some (.«Sort» l) ∧
       arenaCell t.u.levels l.val = some (.Succ a) ∧ arenaCell t.u.levels a.val = some .Zero := by
   unfold closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call at h
@@ -196,7 +196,7 @@ theorem c_typeOne {d : env.Decl}
     exact ⟨c_mono hb, l, a, hle, hla, syn_zero hl h⟩
 
 theorem c_ofListDom {d d1 : env.Decl} {e : U32}
-    (h : closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, d1) e = ok true) :
+    (h : closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, d1) e = Result.ok true) :
     ∃ f ch ls l0, termCell t.scope e.val = some (.App f ch) ∧
       termCell t.scope f.val = some (.Const d.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
       arenaCell t.u.levels l0.val = some .Zero ∧ ConstMonoRaw t d1.name ch := by
@@ -216,7 +216,7 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
 
 omit hl in
 theorem c_constMono7 {d : env.Decl} {e : U32}
-    (h : closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = ok true) :
+    (h : closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
   unfold closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
@@ -224,7 +224,7 @@ theorem c_constMono7 {d : env.Decl} {e : U32}
 
 omit hl in
 theorem c_constMono8 {d : env.Decl} {e : U32}
-    (h : closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = ok true) :
+    (h : closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
   unfold closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
@@ -232,14 +232,14 @@ theorem c_constMono8 {d : env.Decl} {e : U32}
 
 omit hl in
 theorem c_constMono9 {d : env.Decl} {e : U32}
-    (h : closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = ok true) :
+    (h : closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
   unfold closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
 theorem c_listSig {d : env.Decl} {u : U32}
-    (h : closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t)) u = ok true) :
+    (h : closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ DomRaw t b u := by
   unfold closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
@@ -248,7 +248,7 @@ theorem c_listSig {d : env.Decl} {u : U32}
   exact ⟨a, b, hd, c5_ok hn hl ha, c5_ok hn hl hb⟩
 
 theorem c_nilSig {d d1 : env.Decl} {u : U32}
-    (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = ok true) :
+    (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ ListTyRaw t d1.name b u 0#u32 := by
   unfold closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
@@ -257,7 +257,7 @@ theorem c_nilSig {d d1 : env.Decl} {u : U32}
   exact ⟨a, b, hd, c5_ok hn hl ha, c3_ok hn hl hb⟩
 
 theorem c_consSig {d d1 : env.Decl} {u : U32}
-    (h : closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = ok true) :
+    (h : closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
     ∃ a1 b1 a2 b2 a3 b3, termCell t.scope d.ty.val = some (.Pi a1 b1) ∧ DomRaw t a1 u ∧
       termCell t.scope b1.val = some (.Pi a2 b2) ∧ termCell t.scope a2.val = some (.Bound 0#u32) ∧
       termCell t.scope b2.val = some (.Pi a3 b3) ∧ ListTyRaw t d1.name a3 u 1#u32 ∧
@@ -281,8 +281,8 @@ end
 
 theorem all_mem {T F : Type} {N : Usize} {pred : core.ops.function.FnMut F T Bool} :
     ∀ (xs : List T) (p : F) (r : core.array.iter.IntoIter T N),
-      core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all pred ⟨xs⟩ p = ok (true, r) →
-      ∀ x ∈ xs, ∃ p' p'', pred.call_mut p' x = ok (true, p'') := by
+      core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all pred ⟨xs⟩ p = Result.ok (true, r) →
+      ∀ x ∈ xs, ∃ p' p'', pred.call_mut p' x = Result.ok (true, p'') := by
   intro xs
   induction xs with
   | nil => intro _ _ _ x hx; cases hx
@@ -302,17 +302,17 @@ theorem all_mem {T F : Type} {N : Usize} {pred : core.ops.function.FnMut F T Boo
         exact ih p1 r h x hx
 
 private theorem arr_idx {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
-    (h : Array.index_usize a i = ok x) : a.val[i.val]? = some x := by
+    (h : Array.index_usize a i = Result.ok x) : a.val[i.val]? = some x := by
   unfold Array.index_usize at h
   split at h <;> simp_all
 
 private theorem bool_all {xs : List Bool} {r : core.array.iter.IntoIter Bool 7#usize}
     (h : core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all
-      closure_13.Insts.CoreOpsFunctionFnMutTupleBoolBool ⟨xs⟩ () = ok (true, r)) :
+      closure_13.Insts.CoreOpsFunctionFnMutTupleBoolBool ⟨xs⟩ () = Result.ok (true, r)) :
     ∀ b ∈ xs, b = true := by
   intro b hb
   obtain ⟨c1, c2, hc⟩ := all_mem xs () r h b hb
-  change ok (b, c1) = ok (true, c2) at hc
+  change Result.ok (b, c1) = Result.ok (true, c2) at hc
   exact (Prod.mk.inj (Result.ok_injective hc)).1
 
 section
@@ -322,7 +322,7 @@ include hn hl
 /-- An accepted `matches_schema` (`nbe/string_schema.rs:108-208`): all ten bindings are safe rows of
 their canonical types. -/
 theorem matches_schema_ok {bs : Array (Option env.Decl) 10#usize}
-    (h : nbe.string_schema.matches_schema t bs = ok true) :
+    (h : nbe.string_schema.matches_schema t bs = Result.ok true) :
     ∃ dStr dOfList dChar dOfNat dList dNil dCons dNat dZero dSucc,
       bs.val[0]? = some (some dStr) ∧ bs.val[1]? = some (some dOfList) ∧
       bs.val[2]? = some (some dChar) ∧ bs.val[3]? = some (some dOfNat) ∧
@@ -447,7 +447,7 @@ variable {en : nbe.Engine} {rows : U32 → Option env.Decl}
 private theorem bindings_map (h : EnvRows en.env rows) :
     ∀ (ks : List (Option U32)) (ys : {ys : List (Option (alloc.sync.Arc env.Decl)) // ys.length = ks.length}),
       StdModel.mapList nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl
-        ks en.env = ok ys → ys.val = ks.map (fun k => k.bind rows) := by
+        ks en.env = Result.ok ys → ys.val = ks.map (fun k => k.bind rows) := by
   intro ks
   induction ks with
   | nil => intro ys hy; unfold StdModel.mapList at hy; cases Result.ok_injective hy; rfl
@@ -458,7 +458,7 @@ private theorem bindings_map (h : EnvRows en.env rows) :
     obtain ⟨ys', hys', hy⟩ := bind_eq_ok hy
     cases Result.ok_injective hy
     have hc : nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
-        en.env k = ok (k.bind rows, en.env) := by
+        en.env k = Result.ok (k.bind rows, en.env) := by
       unfold nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
       cases k with
       | none => simp [core.option.Option.and_then]
@@ -474,7 +474,7 @@ private theorem bindings_map (h : EnvRows en.env rows) :
 private theorem decls_map :
     ∀ (xs : List (Option (alloc.sync.Arc env.Decl))) (ys : {ys : List (Option env.Decl) // ys.length = xs.length}),
       StdModel.mapList nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl
-        xs () = ok ys → ys.val = xs := by
+        xs () = Result.ok ys → ys.val = xs := by
   intro xs
   induction xs with
   | nil => intro ys hy; unfold StdModel.mapList at hy; cases Result.ok_injective hy; rfl
@@ -485,7 +485,7 @@ private theorem decls_map :
     obtain ⟨ys', hys', hy⟩ := bind_eq_ok hy
     cases Result.ok_injective hy
     have hc : nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl.call_mut
-        () x = ok (x, ()) := by
+        () x = Result.ok (x, ()) := by
       unfold nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl.call_mut
       cases x <;> simp [core.option.Option.map,
         alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
@@ -500,7 +500,7 @@ private theorem slot_row {k : Option U32} {d : env.Decl} (h : k.bind rows = some
   | some n => exact ⟨n, rfl, h⟩
 
 private theorem of_list_shape_lam (hn : TermStoreWF en.t.scope) {d : env.Decl}
-    (h : nbe.string_schema.of_list_shape en.t en.env d = ok true) :
+    (h : nbe.string_schema.of_list_shape en.t en.env d = Result.ok true) :
     ∃ value hints dom body, d.kind = .Definition value hints ∧
       termCell en.t.scope value.val = some (.Lam dom body) := by
   sorry
@@ -540,7 +540,7 @@ values and declaration rows, with `en`'s known constants. -/
 theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
     (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels)
     (hD : ∀ n d, rows n = some d → W₀.decl n = some (declInfo d)) (hK : W₀.known = en.known) :
-    nbe.string_schema.supported en.t en.env en.known = ok true →
+    nbe.string_schema.supported en.t en.env en.known = Result.ok true →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
     (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol) := by
   intro hs
@@ -633,7 +633,7 @@ theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
 extension of `en`'s world. -/
 theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
     (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels) :
-    nbe.string_schema.supported en.t en.env en.known = ok true → ∀ W₀, WorldExtends (engineWorld en) W₀ →
+    nbe.string_schema.supported en.t en.env en.known = Result.ok true → ∀ W₀, WorldExtends (engineWorld en) W₀ →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
     (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol) := fun hs W₀ hX =>
   stringSchemaSupported_of_check (fun _ _ hx => hX.node _ _ hx)

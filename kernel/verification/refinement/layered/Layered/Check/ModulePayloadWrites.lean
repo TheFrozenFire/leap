@@ -23,8 +23,8 @@ inductive PayloadNameWrites (declarations : Bool) :
   | nil {writer encoder} : PayloadNameWrites declarations writer encoder [] [] writer encoder
   | cons {writer encoder key keys row records middle next final output}
       (selected : (if declarations then encoder.declaration key else encoder.name key) =
-        ok (.Ok row, next))
-      (written : writer.row row = ok middle)
+        Result.ok (.Ok row, next))
+      (written : writer.row row = Result.ok middle)
       (rest : PayloadNameWrites declarations middle next keys records final output) :
     PayloadNameWrites declarations writer encoder (key :: keys) (row :: records) final output
 
@@ -44,7 +44,7 @@ local macro "open_name_write " h:ident : tactic => `(tactic|
 
 private theorem write_names_loop_fields (keys : Slice U32) :
     ∀ writer encoder declarations i saved returned,
-      parse.artifact.decls.write_names_loop keys writer encoder declarations i saved = ok returned →
+      parse.artifact.decls.write_names_loop keys writer encoder declarations i saved = Result.ok returned →
       nameWriteResult declarations writer encoder (keys.val.drop i.val) returned := by
   partial_induct parse.artifact.decls.write_names_loop
   intro loop ih writer encoder declarations i saved returned call
@@ -55,7 +55,7 @@ private theorem write_names_loop_fields (keys : Slice U32) :
     have indexed := slice_index_val indexed
     obtain ⟨selection, selected, call⟩ := bind_eq_ok call
     have selectedFields : ∀ after row, selection = .inl (after, row) →
-        (if declarations then encoder.declaration key else encoder.name key) = ok (.Ok row, after) := by
+        (if declarations then encoder.declaration key else encoder.name key) = Result.ok (.Ok row, after) := by
       intro after row same
       rw [same] at selected
       split at selected <;> rename_i mode
@@ -135,9 +135,9 @@ private theorem PayloadNameWrites.decoded {declarations writer encoder keys reco
 selected by the writer. -/
 theorem write_payload_names {writer final : Writer} {encoder output : Encoder}
     {keys : Slice U32} {declarations : Bool}
-    (call : parse.artifact.decls.write_names writer keys encoder declarations = ok (.Ok (), final, output)) :
+    (call : parse.artifact.decls.write_names writer keys encoder declarations = Result.ok (.Ok (), final, output)) :
     ∃ (counted : Writer) (records : List WireOperand) (emitted : WireBytes),
-      writer.count (Slice.len keys) = ok (.Ok (), counted) ∧
+      writer.count (Slice.len keys) = Result.ok (.Ok (), counted) ∧
       PayloadNameWrites declarations counted encoder keys.val records final output ∧
       writerBytes final = writerBytes writer ++ emitted ∧
       ∀ suffix, reads (readVec 8 readRow) (emitted ++ suffix) (records.map wireRow) suffix := by
@@ -175,14 +175,14 @@ theorem write_payload_names {writer final : Writer} {encoder output : Encoder}
       simp [reads, readVec, readCount, Bind.bind, StateT.bind, List.append_assoc,
         prefixBytes, wordRead, restRead, enough, guard]
 
-private theorem flag_output {before after : Writer} {b : Bool} (call : before.flag b = ok after) :
+private theorem flag_output {before after : Writer} {b : Bool} (call : before.flag b = Result.ok after) :
     FieldOutput before after readFlag b := by
   refine ⟨[if b then 1 else 0], writer_flag_bytes call, ?_⟩
   cases b <;> intro suffix <;> rfl
 
 private theorem name_output {before after : Writer} {input output : Encoder}
     {keys : Slice U32} {declarations : Bool}
-    (call : parse.artifact.decls.write_names before keys input declarations = ok (.Ok (), after, output)) :
+    (call : parse.artifact.decls.write_names before keys input declarations = Result.ok (.Ok (), after, output)) :
     ∃ (counted : Writer) (records : List WireOperand),
       PayloadNameWrites declarations counted input keys.val records after output ∧
       FieldOutput before after (readVec 8 readRow) (records.map wireRow) := by
@@ -192,15 +192,15 @@ private theorem name_output {before after : Writer} {input output : Encoder}
 /-- A successful payload write emits both flags, the ordered parameter
 operands and the materialized type reference before its kind and identity. -/
 theorem write_declaration_header {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
-    (call : parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output)) :
+    (call : parse.artifact.decls.write_decl encoder writer row = Result.ok (.Ok (), final, output)) :
     ∃ (unsafeEnd partialEnd namesEnd typeEnd : Writer) (namesEncoder typeEncoder : Encoder)
       (params : List WireOperand) (typeRef : WireOperand) (counted : Writer),
-      writer.flag row.unsafe_ = ok unsafeEnd ∧
-      unsafeEnd.flag row.«partial» = ok partialEnd ∧
-      partialEnd.count (alloc.vec.Vec.len row.params) = ok (.Ok (), counted) ∧
+      writer.flag row.unsafe_ = Result.ok unsafeEnd ∧
+      unsafeEnd.flag row.«partial» = Result.ok partialEnd ∧
+      partialEnd.count (alloc.vec.Vec.len row.params) = Result.ok (.Ok (), counted) ∧
       PayloadNameWrites false counted encoder row.params.val params namesEnd namesEncoder ∧
-      namesEncoder.term row.ty = ok (.Ok typeRef, typeEncoder) ∧
-      namesEnd.row typeRef = ok typeEnd ∧
+      namesEncoder.term row.ty = Result.ok (.Ok typeRef, typeEncoder) ∧
+      namesEnd.row typeRef = Result.ok typeEnd ∧
       ∃ (emitted : WireBytes), writerBytes typeEnd = writerBytes writer ++ emitted ∧
         ∀ suffix, reads readPayloadHeader (emitted ++ suffix)
           (row.unsafe_, row.«partial», params.map wireRow, wireRow typeRef) suffix := by
@@ -242,7 +242,7 @@ theorem write_declaration_header {encoder final : Encoder} {writer output : Writ
             flags, unsafeValue, partialValue, List.append_assoc, paramsRead, tyRead, typeBytes]
 
 private theorem regular_hint_tail {before after : Writer} {priority : U32}
-    (call : before.u32 priority = ok after) (ref : WireOperand) :
+    (call : before.u32 priority = Result.ok after) (ref : WireOperand) :
     FieldOutput before after
       ((do
         let n ← readU32
@@ -298,19 +298,19 @@ theorem SectionGrowth.trans {before middle after : Encoder}
   exact prefixGrowth.trans (rest prefixGrowth.2.1 (utf8.of_growth prefixGrowth))
 
 theorem SectionGrowth.name {before after : Encoder} {key : U32} {ref : WireOperand}
-    (call : before.name key = ok (.Ok ref, after)) : SectionGrowth before after :=
+    (call : before.name key = Result.ok (.Ok ref, after)) : SectionGrowth before after :=
   fun mode utf8 => name_table_growth mode utf8 call
 
 private theorem SectionGrowth.level {before after : Encoder} {key : U32} {ref : WireOperand}
-    (call : before.level key = ok (.Ok ref, after)) : SectionGrowth before after :=
+    (call : before.level key = Result.ok (.Ok ref, after)) : SectionGrowth before after :=
   fun mode utf8 => level_table_growth mode utf8 call
 
 private theorem SectionGrowth.term {before after : Encoder} {key : U32} {ref : WireOperand}
-    (call : before.term key = ok (.Ok ref, after)) : SectionGrowth before after :=
+    (call : before.term key = Result.ok (.Ok ref, after)) : SectionGrowth before after :=
   fun mode utf8 => term_table_growth mode utf8 call
 
 private theorem SectionGrowth.decl {before after : Encoder} {key : U32} {ref : WireOperand}
-    (call : before.declaration key = ok (.Ok ref, after)) : SectionGrowth before after :=
+    (call : before.declaration key = Result.ok (.Ok ref, after)) : SectionGrowth before after :=
   fun mode _ => declaration_table_growth mode call
 
 private theorem PayloadNameWrites.growth {declarations : Bool} {before after : Encoder}
@@ -326,7 +326,7 @@ private theorem PayloadNameWrites.growth {declarations : Bool} {before after : E
 
 private theorem write_names_growth {declarations : Bool} {before after : Encoder}
     {start finish : Writer} {keys : Slice U32}
-    (writes : parse.artifact.decls.write_names start keys before declarations = ok (.Ok (), finish, after)) :
+    (writes : parse.artifact.decls.write_names start keys before declarations = Result.ok (.Ok (), finish, after)) :
     SectionGrowth before after := by
   obtain ⟨_, _, _, _, trace, _, _⟩ := write_payload_names writes
   exact trace.growth
@@ -347,9 +347,9 @@ local macro "write_payload_operand_state " h:ident " as " operand:ident ", " pro
    rename_i $operand:ident))
 
 private theorem strToUTF8_of_as_str {native : String} {text : Str}
-    (asStr : alloc.string.String.as_str native = ok text) :
+    (asStr : alloc.string.String.as_str native = Result.ok text) :
     Leap.EndStatement.strToUTF8? text = some native := by
-  change StdModel.strOfString native = ok text at asStr
+  change StdModel.strOfString native = Result.ok text at asStr
   unfold StdModel.strOfString at asStr
   dsimp only at asStr
   split at asStr
@@ -371,7 +371,7 @@ private theorem strToUTF8_of_as_str {native : String} {text : Str}
   · simp at asStr
 
 private theorem payloadQuotKindRead_of_as_str {native : String} {text : Str} {q : QuotKind}
-    (asStr : alloc.string.String.as_str native = ok text)
+    (asStr : alloc.string.String.as_str native = Result.ok text)
     (utf8 : Leap.EndStatement.strToUTF8? text = some (quotientText q)) :
     PayloadQuotKindRead q native := by
   have same := Option.some.inj ((strToUTF8_of_as_str asStr).symm.trans utf8)
@@ -379,7 +379,7 @@ private theorem payloadQuotKindRead_of_as_str {native : String} {text : Str} {q 
 
 private theorem option_as_deref_arc_identity {o : Option (alloc.sync.Arc env.Identity)}
     {derefed : Option env.Identity}
-    (h : core.option.Option.as_deref (core.ops.deref.DerefArc env.Identity) o = ok derefed) :
+    (h : core.option.Option.as_deref (core.ops.deref.DerefArc env.Identity) o = Result.ok derefed) :
     derefed = o.map alloc.sync.Arc.deref := by
   unfold core.option.Option.as_deref at h
   cases o with
@@ -394,7 +394,7 @@ def PayloadKindWritten (before after : Encoder) (kind : env.Kind) (wire : KindRe
   match kind with
   | .Axiom => after = before ∧ wire = .axiom
   | .Definition value hints =>
-    ∃ ref, before.term value = ok (.Ok ref, after) ∧
+    ∃ ref, before.term value = Result.ok (.Ok ref, after) ∧
       ∃ hintRec, PayloadHintRead hintRec hints ∧ wire = .definition (wireRow ref) hintRec
   | .Opaque => after = before ∧ wire = .opaque
   | .Inductive params indices ctors recursive reflexive nested all result index =>
@@ -402,16 +402,16 @@ def PayloadKindWritten (before after : Encoder) (kind : env.Kind) (wire : KindRe
         (ctorRefs allRefs : List WireOperand) (resultRef indexRef : WireOperand),
       PayloadNameWrites true w₁ before ctors.val ctorRefs w₂ e₁ ∧
       PayloadNameWrites true w₃ e₁ all.val allRefs w₄ e₂ ∧
-      e₂.level result = ok (.Ok resultRef, e₃) ∧
-      e₃.level index = ok (.Ok indexRef, after) ∧
+      e₂.level result = Result.ok (.Ok resultRef, e₃) ∧
+      e₃.level index = Result.ok (.Ok indexRef, after) ∧
       wire = .inductive params.val indices.val (ctorRefs.map wireRow) recursive reflexive
         nested.val (allRefs.map wireRow) (wireRow resultRef) (wireRow indexRef)
   | .Constructor owner params fields =>
-    ∃ ownerRef, before.declaration owner = ok (.Ok ownerRef, after) ∧
+    ∃ ownerRef, before.declaration owner = Result.ok (.Ok ownerRef, after) ∧
       wire = .ctor (wireRow ownerRef) params.val fields.val
   | .Recursor params indices motives minors rules k owner =>
     ∃ ownerRef ownerEncoder records,
-      before.declaration owner = ok (.Ok ownerRef, ownerEncoder) ∧
+      before.declaration owner = Result.ok (.Ok ownerRef, ownerEncoder) ∧
       RuleOperandsWritten ownerEncoder rules.val records after ∧
       wire = .recursor params.val indices.val motives.val minors.val k (wireRow ownerRef) records
   | .Quot native =>
@@ -426,7 +426,7 @@ def PayloadIdentityWritten (before after : Encoder) (id : Option (alloc.sync.Arc
   | some arcId =>
     match alloc.sync.Arc.deref arcId with
     | .Body value false =>
-      ∃ ref, before.term value = ok (.Ok ref, after) ∧ wire = .opaqueBody (wireRow ref)
+      ∃ ref, before.term value = Result.ok (.Ok ref, after) ∧ wire = .opaqueBody (wireRow ref)
     | .Body _ true => False
     | .Theorem fingerprint =>
       after = before ∧ wire = .theoremFingerprint fingerprint.val
@@ -437,7 +437,7 @@ def PayloadIdentityWritten (before after : Encoder) (id : Option (alloc.sync.Arc
         wire = .former params.val indices.val (ctorRefs.map wireRow) (allRefs.map wireRow)
           nested.val recursive reflexive unsafeFlag
     | .Constructor owner params fields unsafeFlag =>
-      ∃ ownerRef, before.declaration owner = ok (.Ok ownerRef, after) ∧
+      ∃ ownerRef, before.declaration owner = Result.ok (.Ok ownerRef, after) ∧
         wire = .ctor (wireRow ownerRef) params.val fields.val unsafeFlag
 
 /-- A recursor's wire payload comes from the actual owner operand and its
@@ -446,7 +446,7 @@ def PayloadRecursorWritten (before after : Encoder) (kind : env.Kind) (wire : Ki
   match kind with
   | .Recursor params indices motives minors rules k owner =>
     ∃ ownerRef ownerEncoder records,
-      before.declaration owner = ok (.Ok ownerRef, ownerEncoder) ∧
+      before.declaration owner = Result.ok (.Ok ownerRef, ownerEncoder) ∧
       RuleOperandsWritten ownerEncoder rules.val records after ∧
       wire = .recursor params.val indices.val motives.val minors.val k (wireRow ownerRef) records
   | _ => True
@@ -458,7 +458,7 @@ def PayloadFieldsWritten (encoder : Encoder) (row : env.Decl) (record : PayloadR
   ∃ (counted namesEnd : Writer) (namesEncoder typeEncoder : Encoder)
       (params : List WireOperand) (typeRef : WireOperand),
     PayloadNameWrites false counted encoder row.params.val params namesEnd namesEncoder ∧
-    namesEncoder.term row.ty = ok (.Ok typeRef, typeEncoder) ∧
+    namesEncoder.term row.ty = Result.ok (.Ok typeRef, typeEncoder) ∧
     record.params = params.map wireRow ∧ record.ty = wireRow typeRef ∧
     ∃ kindEncoder finalEncoder,
       PayloadKindWritten typeEncoder kindEncoder row.kind record.kind ∧
@@ -468,9 +468,9 @@ set_option maxHeartbeats 1800000 in
 -- The accepted result is nested through the writer's kind and identity dispatch.
 theorem write_declaration_payload_decoded {encoder final : Encoder} {writer output : Writer} {row : env.Decl}
     (canonical : ∀ native text, row.kind = .Quot native →
-      alloc.string.String.as_str native = ok text →
+      alloc.string.String.as_str native = Result.ok text →
       ∃ q, Leap.EndStatement.strToUTF8? text = some (quotientText q))
-    (call : parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output)) :
+    (call : parse.artifact.decls.write_decl encoder writer row = Result.ok (.Ok (), final, output)) :
     ∃ (rec : PayloadRec) (emitted : WireBytes),
       writerBytes output = writerBytes writer ++ emitted ∧
       SectionGrowth encoder final ∧ PayloadFieldsWritten encoder row rec ∧
@@ -799,8 +799,8 @@ theorem MemberWrites.payload_at {input earlier index encoder directory payload m
     (writes : MemberWrites input earlier index encoder directory payload members final outDir outPayload)
     {i : Nat} {key : U32} (memberAt : members[i]? = some key) :
     ∃ (row : env.Decl) (before after : Encoder) (writer output : Writer),
-      env.Environment.get input.env key = ok (.Ok row) ∧
-      parse.artifact.decls.write_decl before writer row = ok (.Ok (), after, output) := by
+      env.Environment.get input.env key = Result.ok (.Ok row) ∧
+      parse.artifact.decls.write_decl before writer row = Result.ok (.Ok (), after, output) := by
   induction writes generalizing i with
   | nil => simp at memberAt
   | cons fetched _ _ _ _ _ _ _ payloadAt _ _ ih =>
@@ -821,8 +821,8 @@ theorem BlockWrites.payload_at {H : Type} {inst : parse.artifact.SectionHasher H
     {i j : Nat} {members : alloc.vec.Vec U32} {key : U32}
     (blockAt : blocks[i]? = some members) (memberAt : members.val[j]? = some key) :
     ∃ (row : env.Decl) (before after : Encoder) (writer output : Writer),
-      env.Environment.get input.env key = ok (.Ok row) ∧
-      parse.artifact.decls.write_decl before writer row = ok (.Ok (), after, output) := by
+      env.Environment.get input.env key = Result.ok (.Ok row) ∧
+      parse.artifact.decls.write_decl before writer row = Result.ok (.Ok (), after, output) := by
   induction writes generalizing i with
   | nil => simp at blockAt
   | cons _ wrote _ _ ih =>
@@ -846,10 +846,10 @@ theorem WriterBinds.payload_member_at {H : Type} {inst : parse.artifact.SectionH
       call.blocks.val[blockIndex]? = some members ∧ members.val[memberIndex]? = some key ∧
       index.val = ((call.blocks.val.take blockIndex).map (fun b => b.val.length)).sum + memberIndex ∧
       call.addresses.val[index.val]? = some addr ∧ addr.2.val = memberIndex ∧
-      call.publish.packed.get .Declarations index = ok (some key) ∧
-      call.publish.packed.address index = ok (some addr) ∧
-      env.Environment.get call.closed.env key = ok (.Ok row) ∧
-      parse.artifact.decls.write_decl input writer row = ok (.Ok (), output, tail) := by
+      call.publish.packed.get .Declarations index = Result.ok (some key) ∧
+      call.publish.packed.address index = Result.ok (some addr) ∧
+      env.Environment.get call.closed.env key = Result.ok (.Ok row) ∧
+      parse.artifact.decls.write_decl input writer row = Result.ok (.Ok (), output, tail) := by
   obtain ⟨blockIndex, memberIndex, members, addr, blockAt, memberAt, flattened, addressAt, ordinal⟩ :=
     call.member_at keyAt
   obtain ⟨_, _, assembly⟩ := call.section_assembly
@@ -864,8 +864,8 @@ theorem WriterBinds.payload_member_at {H : Type} {inst : parse.artifact.SectionH
 /-- An emitted payload is bound to the committed row and its exact write. -/
 def PayloadSourceAt (input : parse.Input) (key : U32) (record : PayloadRec) : Prop :=
   ∃ (row : env.Decl) (encoder final : Encoder) (writer output : Writer) (bytes : WireBytes),
-    env.Environment.get input.env key = ok (.Ok row) ∧
-    parse.artifact.decls.write_decl encoder writer row = ok (.Ok (), final, output) ∧
+    env.Environment.get input.env key = Result.ok (.Ok row) ∧
+    parse.artifact.decls.write_decl encoder writer row = Result.ok (.Ok (), final, output) ∧
     PayloadFieldsWritten encoder row record ∧ writerBytes output = writerBytes writer ++ bytes ∧
     ∀ suffix, reads readPayload (bytes ++ suffix) record suffix
 
