@@ -690,7 +690,26 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
     {Ξ : LocalTele ζ₀ ps.length n m} (hΞ : LocalTeleWF E₀ Ξ) {doms : List Term}
     (h : ReturnedDomainsMatch E₀ ρ₀ ps Ξ doms) :
     ReturnedDomainsMatch E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) doms := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | @snocVar n m Ξ d doms dom D u _ htr hdq ih =>
+    cases hΞ with
+    | snocVar hΞ' _ =>
+      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      refine .snocVar (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
+      · convert TypedReads.map hext hwf hnd hΓ htr using 1
+        simp [Expr.map]
+      · rw [localTeleMap_toCtx, expr_subst_localTeleMap, expr_subst_localTeleMap]
+        simpa using Defeq.map ext hdq
+  | @snocLet n m Ξ ty v doms dom D u _ htr hdq ih =>
+    cases hΞ with
+    | snocLet hΞ' _ _ =>
+      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      refine .snocLet (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
+      · convert TypedReads.map hext hwf hnd hΓ htr using 1
+        simp [Expr.map]
+      · rw [localTeleMap_toCtx, expr_subst_localTeleMap, expr_subst_localTeleMap]
+        simpa using Defeq.map ext hdq
 
 /-- Proof idea: transport `ρ₀.coord recName` along `hext.coord_mono`; `publicIhCoreIdx` and
 `ctorPerm` are preserved by `IndBlockDecor.map`. -/
@@ -701,7 +720,15 @@ theorem OrientedRuleRhs.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Rol
     {psRec : List Name} {idx : ι.SortIdx} {c : Fin (ι.allNctors idx)} {rhs : Term}
     (h : OrientedRuleRhs ρ₀ η decor psRec idx c rhs) :
     OrientedRuleRhs ρ₁ (η.map ext.sigs) (decor.map ext) psRec idx c rhs := by
-  sorry
+  simp only [OrientedRuleRhs, Model.OrientedRuleRhs] at h ⊢
+  obtain ⟨outerDoms, body, hpeel, hrest⟩ := h
+  refine ⟨outerDoms, body, hpeel, ?_⟩
+  generalize Model.Term.appSpine body = p at hrest ⊢
+  obtain ⟨hd, args⟩ := p
+  obtain ⟨h1, h2, h3, h4⟩ := hrest
+  refine ⟨h1, h2, h3, fun q => ?_⟩
+  obtain ⟨ihNode, ihDoms, ihBody, recName, ha, hp, hc, hrest⟩ := h4 q
+  exact ⟨ihNode, ihDoms, ihBody, recName, ha, hp, hext.coord_mono _ _ hc, hrest⟩
 
 /-- Weakening of `RowMatchesE` along an environment prefix into a well-formed target environment.
 Proof idea: case split on `row.kind`, applying `TypedReads.map_nil`, `HasType.map`, `Defeq.map`,
