@@ -1595,7 +1595,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         let arg = boundary::lean_expr(&mut rt.host, root);
         let core_ctx = boundary::core_at_depth(e.core_ctx.borrow(), rt.elab().m.recursion_depth().current);
         let t1 = if prof { crate::instr::count() } else { 0 };
-        let used_before = e.sref.with_value(rt, |s| s.used_theorems().to_owned());
+        let used_before = e.sref.borrow().with_value(rt, |s| s.used_theorems().to_owned());
         // The run's context goes with the callback, for the steps it continues the run with; it comes back after.
         rt.host.simp_runs.push(ActiveRun { methods: e.methods.borrow().addr(), ctx: std::mem::take(ctx) });
         let args = [arg.erase(), e.methods.clone(), sctx_obj.erase(), e.sref.clone().erase(), meta_ctx_obj.erase(), e.ms_ref.clone().erase(),
@@ -1605,7 +1605,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         let r = r?;
         // The callback shares the run's `Simp.State`: what Lean code recorded as used in it (a `simp` of its own, run
         // with other methods) is the run's.
-        let used_changed = !e.sref.with_value(rt, |s| s.used_theorems().same(used_before.borrow()));
+        let used_changed = !e.sref.borrow().with_value(rt, |s| s.used_theorems().same(used_before.borrow()));
         if used_changed {
             let used0 = used_before.borrow().field(1).downcast::<Nat>().ok().and_then(|n| n.small()).unwrap_or(0);
             for o in simp_used_since(rt, e.sref.borrow(), used0)? {
