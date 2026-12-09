@@ -248,6 +248,8 @@ instance : KeepsPhys nbe.Pi := ⟨fun t p => match p with
   | .Term _ d b => d.val < termLen t.scope ∧ b.val < termLen t.scope
   | .Closure _ _ b => b.val < termLen t.scope
   | .Value _ => True⟩
+instance : KeepsPhys nbe.reduction.ReductionCheckpoint :=
+  ⟨fun t cp => ∀ (i : Nat) (slot : nbe.Slot), cp.vals.val[i]? = some slot → ValTermsIn (termLen t.scope) slot.val⟩
 instance : KeepsPhys nbe.reduction.Evaluation := ⟨fun t ev => ev.expr.val < termLen t.scope⟩
 instance {α β : Type} [KeepsPhys α] [KeepsPhys β] : KeepsPhys (α × β) :=
   ⟨fun t p => KeepsPhys.keeps t p.1 ∧ KeepsPhys.keeps t p.2⟩
@@ -385,7 +387,7 @@ theorem view_packed_fact (t : term.Terms) {v : nbe.View} {e : U32} {p : scope_ba
   exact ⟨arenaCell_some_lt hwf hcell, ⟨e.val, hcell⟩, packedChildrenIn_of_cell ht.store.terms hcell⟩
 
 /-- Every slot of a value vector holds term handles in range. -/
-def VecTermsIn (v : alloc.vec.Vec nbe.Slot) (sc : scope_backend.Storage) : Prop :=
+@[reducible] def VecTermsIn (v : alloc.vec.Vec nbe.Slot) (sc : scope_backend.Storage) : Prop :=
   ∀ (i : Nat) (slot : nbe.Slot), v.val[i]? = some slot → ValTermsIn (termLen sc) slot.val
 
 theorem StoreTermsIn.vecTermsIn {s : nbe.Store} {sc : scope_backend.Storage} (h : StoreTermsIn s sc) :
@@ -414,6 +416,37 @@ theorem VecTermsIn.update {v : alloc.vec.Vec nbe.Slot} {sc : scope_backend.Stora
     exact hv _ x hr
   · simp only [List.getElem?_set, hji, if_false] at hj
     exact hv j slot hj
+
+theorem mapM_with_length_id {α : Type} :
+    ∀ (l : List α) (l' : { l' : List α // l'.length = l.length }),
+      List.mapM_with_length (fun x => Result.ok x) l = .ok l' → l'.val = l := by
+  intro l
+  induction l with
+  | nil => intro l' h; unfold List.mapM_with_length at h; cases Result.ok_injective h; rfl
+  | cons x xs ih =>
+    intro l' h
+    unfold List.mapM_with_length at h
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    obtain ⟨a', ha', h⟩ := bind_eq_ok h
+    cases Result.ok_injective ha'
+    cases Result.ok_injective h
+    simp [ih r hr]
+theorem slots_clone_val {v v' : alloc.vec.Vec nbe.Slot}
+    (h : alloc.vec.CloneVec.clone nbe.Slot.Insts.CoreCloneClone v = .ok v') : v'.val = v.val := by
+  unfold alloc.vec.CloneVec.clone Slice.clone List.clone at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  obtain ⟨l, hl, hs⟩ := bind_eq_ok hs
+  cases Result.ok_injective hs
+  cases Result.ok_injective h
+  have := mapM_with_length_id _ _ hl
+  simp [this]
+
+theorem copy_from_slice_eq {α : Type} {c : core.marker.Copy α} {s src out : Slice α}
+    (h : core.slice.Slice.copy_from_slice c s src = .ok out) : out = src := by
+  unfold core.slice.Slice.copy_from_slice at h
+  split at h
+  · exact (Result.ok_injective h).symm
+  · simp at h
 
 open Lean Elab Meta Command Tactic
 
@@ -513,6 +546,19 @@ macro "phys_unfold" loc:(Lean.Parser.Tactic.location)? : tactic =>
       FailureExprPhysOK, ValTermsIn, DiagKindExprPhysOK, DiagExprSourceIn, PackedChildrenIn, reduceCtorEq,
       false_implies, Option.getD_some] $[$loc]?)
 
+/-- Drop the unwound copies of the body under proof and its returned steps other than in-place
+writes; the facts recorded from them remain. -/
+elab "phys_clear_calls" : tactic => withMainContext do
+  let mut g ← getMainGoal
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let step ← do
+      let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | pure false
+      pure (rhs.isAppOf ``Result.ok && !lhs.isAppOf ``alloc.vec.Vec.index_mut)
+    if ld.userName.eraseMacroScopes == `call || step then
+      try g ← g.clear ld.fvarId catch _ => pure ()
+  replaceMainGoal [g]
+
 /-- Rewrite the facts with the branch equations `x.field = v` of the current case. -/
 elab "phys_subst_fields" : tactic => withMainContext do
   let mut hs : Array Term := #[]
@@ -531,14 +577,15 @@ elab "phys_subst_fields" : tactic => withMainContext do
 facts and in the goal, and close each part by a fact. -/
 macro "phys_close_core" : tactic =>
   `(tactic| first
-    | trivial
+    | exact True.intro
     | assumption
-    | (try subst_vars
+    | (phys_clear_calls
+       try subst_vars
        phys_subst_fields
        phys_unfold at *
        try casesm* _ ∧ _, ∃ _, _
        repeat' first | assumption | rfl | apply And.intro
-       all_goals first | assumption | rfl | trivial | solve_by_elim (maxDepth := 3) | solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
+       all_goals first | assumption | exact True.intro | rfl | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]))
 
 /-- The parts of a carrier obligation `phys_close_core` leaves open, for error reports. -/
 def physResidue (g : MVarId) : TacticM MessageData := do
@@ -573,6 +620,11 @@ macro "phys_close" : tactic =>
        | (apply failure_error_fact _ hf; phys_close_core)
        | (apply failure_same_fact _ hf; phys_close_core)))
 
+/-- The heads of the returned calls the fact lemmas apply to. -/
+def physFactHeads : Array Name :=
+  #[``core.convert.Into.into, `Aeneas.Std.core.convert.IntoFrom.into, `core.convert.IntoFrom.into,
+    ``nbe.View.impl.packed]
+
 /-- Lemmas that conclude a carrier obligation from a returned call that has no frame. -/
 def physFactLemmas : Array Name := #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact,
   ``failure_same_fact, ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact,
@@ -598,7 +650,7 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
   let g ← getMainGoal
   let (newGoal, obligations) ← withMainContext do
     let ty ← inferType proof
-    let (mvars, _, concl) ← forallMetaTelescopeReducing ty
+    let (mvars, _, concl) ← forallMetaTelescope ty
     let full := mkAppN proof mvars
     let factName ← mkFreshUserName `physFact
     let g' ← g.assert factName concl full
@@ -637,6 +689,7 @@ def physHelperFacts (callName loopName ihName : Name) (recursive : Bool) (t ht :
       physAssertFact (mkApp3 (mkAppN frame args) rhs.appArg! (.fvar h) ht)
     | none =>
       for lem in physFactLemmas do
+        unless physFactHeads.contains (lhs.getAppFn.constName?.getD .anonymous) do continue
         let saved ← saveState
         let applied ← try
             let proof ← withMainContext do mkAppM lem #[t, .fvar h]
@@ -1019,3 +1072,96 @@ derive_phys_frame Kernel.nbe.Engine.impl.known
 derive_phys_frame Kernel.nbe.Engine.string_type
 derive_phys_frame Kernel.nbe.Engine.nat_constructor
 derive_phys_frame Kernel.nbe.Engine.string_parts
+
+helper_phys_type Kernel.nbe.Engine.whnf_walk_loop1
+theorem Kernel.nbe.Engine.whnf_walk_loop1.phys_kept : Kernel.nbe.Engine.whnf_walk_loop1.PhysFrame := by
+  unfold Kernel.nbe.Engine.whnf_walk_loop1.PhysFrame
+  intro t
+  intro_fixed_phys Kernel.nbe.Engine.whnf_walk_loop1
+  partial_induct Kernel.nbe.Engine.whnf_walk_loop1
+  intro loop ih iter e out h ht he
+  try dsimp only at h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨he, trivial⟩
+  | some node =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
+    refine ih _ _ _ h ht ?_
+    obtain ⟨het, hst, hloc, hp, hx, hf⟩ := he
+    exact ⟨het, ⟨VecTermsIn.update hst.1 hidx rfl, hst.2⟩, hloc, hp, hx, hf⟩
+
+helper_phys_type Kernel.nbe.Engine.finish_increment_pending_loop
+theorem Kernel.nbe.Engine.finish_increment_pending_loop.phys_kept :
+    Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame := by
+  unfold Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame
+  intro t
+  intro_fixed_phys Kernel.nbe.Engine.finish_increment_pending_loop
+  partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
+  intro loop ih pending e number out h ht he
+  try dsimp only at h
+  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨trivial, he, trivial⟩
+  | some p =>
+    obtain ⟨operand, application⟩ := p
+    try dsimp only at h
+    obtain ⟨number1, -, h⟩ := bind_eq_ok h
+    obtain ⟨bu, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨result, self⟩, hnat, h⟩ := bind_eq_ok h
+    have hself := Kernel.nbe.Engine.nat.phys_kept t e bu _ hnat ht he
+    simp only [lift, bind_ok] at h
+    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
+    obtain ⟨⟨s1, back1⟩, hidx1, h⟩ := bind_eq_ok h
+    refine ih _ _ _ _ h ht ?_
+    obtain ⟨-, het, hst, hloc, hp, hx, hf⟩ := hself
+    exact ⟨het, ⟨VecTermsIn.update (VecTermsIn.update hst.1 hidx (y := { s with red := result }) rfl) hidx1 rfl, hst.2⟩, hloc, hp, hx, hf⟩
+
+helper_phys_type Kernel.nbe.reduction.ReductionCheckpoint.new
+theorem Kernel.nbe.reduction.ReductionCheckpoint.new.phys_kept :
+    Kernel.nbe.reduction.ReductionCheckpoint.new.PhysFrame := by
+  unfold Kernel.nbe.reduction.ReductionCheckpoint.new.PhysFrame
+  intro t en out h _ hen
+  unfold nbe.reduction.ReductionCheckpoint.new at h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  have hvv := slots_clone_val hv
+  have hvals : VecTermsIn v t.scope := fun i s hs => by rw [hvv] at hs; exact hen.2.1.1 i s hs
+  unwind h
+  all_goals (cases Result.ok_injective h; exact hvals)
+
+helper_phys_type Kernel.nbe.reduction.ReductionCheckpoint.restore
+theorem Kernel.nbe.reduction.ReductionCheckpoint.restore.phys_kept :
+    Kernel.nbe.reduction.ReductionCheckpoint.restore.PhysFrame := by
+  unfold Kernel.nbe.reduction.ReductionCheckpoint.restore.PhysFrame
+  intro t cp en input output out h _ hcp hen
+  unfold nbe.reduction.ReductionCheckpoint.restore at h
+  simp only [lift, bind_ok, alloc.vec.Vec.truncate, alloc.vec.Vec.deref_mut,
+    Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases copy_from_slice_eq hs2
+  obtain ⟨s5, -, h⟩ := bind_eq_ok h
+  obtain ⟨pc, -, h⟩ := bind_eq_ok h
+  obtain ⟨l, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨s6, back⟩, hidx, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hen
+  have hv : VecTermsIn ({ slice := cp.vals.deref } : alloc.vec.Vec nbe.Slot) t.scope := fun i s hs =>
+    hcp i s (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using hs)
+  refine ⟨het, ⟨VecTermsIn.update hv hidx rfl, fun i li hi v hv' => hst.2 i li ?_ v hv'⟩, hloc, hp, hx, hf⟩
+  simp only [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val, List.getElem?_take] at hi
+  split at hi
+  · exact hi
+  · cases hi
+
+derive_phys_frame Kernel.nbe.Engine.finish_increment_pending
+derive_phys_frame Kernel.nbe.Engine.prune_pushed
+derive_phys_frame Kernel.nbe.Engine.prune
+derive_phys_frame Kernel.nbe.Engine.masked_key
+derive_phys_frame Kernel.nbe.Engine.sparse_key_loop1
+derive_phys_frame Kernel.nbe.Engine.sparse_key
+derive_phys_frame Kernel.nbe.Engine.fast_key_env_slow
+derive_phys_frame Kernel.nbe.Engine.fast_key_env_inline
