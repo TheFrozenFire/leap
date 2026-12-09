@@ -67,39 +67,72 @@ impl Value for InstanceEntry {
 }
 
 /// Lean's `DiscrTree.Key.lt`, including the name hash order and literal/arity tie breakers.
-pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
-    use lean_rt::views::{DiscrKeyView, LiteralView};
-    let (ta, tb) = (a.obj_tag(), b.obj_tag());
-    if ta != tb { return ta < tb; }
-    let nat_cmp = |x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>| {
-        match (x.small(), y.small()) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            _ => x.big().cmp(&y.big()),
-        }
-    };
-    match (a.view(), b.view()) {
-        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
-            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_cmp(a.val(), b.val()).is_lt(),
-            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes() < b.val().bytes(),
-            (LiteralView::NatVal(_), LiteralView::StrVal(_)) => true,
-            (LiteralView::StrVal(_), LiteralView::NatVal(_)) => false,
-        },
-        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
-            let cmp = name_quick_cmp(a.field0(), b.field0());
-            if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
-        }
-        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
-            let cmp = name_quick_cmp(a.field0(), b.field0());
-            if cmp.is_eq() { nat_cmp(a.field1(), b.field1()).is_lt() } else { cmp.is_lt() }
-        }
-        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
-            let cmp = name_quick_cmp(a.field0(), b.field0());
-            if !cmp.is_eq() { return cmp.is_lt(); }
-            let cmp = nat_cmp(a.field1(), b.field1());
-            if cmp.is_eq() { nat_cmp(a.field2(), b.field2()).is_lt() } else { cmp.is_lt() }
-        }
+#[inline]
+fn nat_cmp_ref(x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>) -> std::cmp::Ordering {
+    match (x.small(), y.small()) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => x.big().cmp(&y.big()),
+    }
+}
+
+#[inline]
+fn nat_eq_ref(x: Ref<lean_rt::view::Nat>, y: Ref<lean_rt::view::Nat>) -> bool {
+    match (x.small(), y.small()) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => x.big() == y.big(),
         _ => false,
     }
+}
+
+pub(in crate::elab::lean_meta) fn key_cmp_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> std::cmp::Ordering {
+    use lean_rt::views::{DiscrKeyView, LiteralView};
+    if a.same(b) { return std::cmp::Ordering::Equal; }
+    let (ta, tb) = (a.obj_tag(), b.obj_tag());
+    if ta != tb { return ta.cmp(&tb); }
+    match (a.view(), b.view()) {
+        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
+            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_cmp_ref(a.val(), b.val()),
+            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes().cmp(b.val().bytes()),
+            (LiteralView::NatVal(_), LiteralView::StrVal(_)) => std::cmp::Ordering::Less,
+            (LiteralView::StrVal(_), LiteralView::NatVal(_)) => std::cmp::Ordering::Greater,
+        },
+        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => {
+            name_quick_cmp(a.field0(), b.field0()).then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+        }
+        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => {
+            name_quick_cmp(a.field0(), b.field0()).then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+        }
+        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
+            name_quick_cmp(a.field0(), b.field0())
+                .then_with(|| nat_cmp_ref(a.field1(), b.field1()))
+                .then_with(|| nat_cmp_ref(a.field2(), b.field2()))
+        }
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+#[inline]
+pub(in crate::elab::lean_meta) fn key_eq_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
+    use lean_rt::views::{DiscrKeyView, LiteralView};
+    if a.same(b) { return true; }
+    if a.obj_tag() != b.obj_tag() { return false; }
+    match (a.view(), b.view()) {
+        (DiscrKeyView::Const(a), DiscrKeyView::Const(b)) => nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0()),
+        (DiscrKeyView::Fvar(a), DiscrKeyView::Fvar(b)) => nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0()),
+        (DiscrKeyView::Proj(a), DiscrKeyView::Proj(b)) => {
+            nat_eq_ref(a.field2(), b.field2()) && nat_eq_ref(a.field1(), b.field1()) && a.field0().eq(b.field0())
+        }
+        (DiscrKeyView::Lit(a), DiscrKeyView::Lit(b)) => match (a.field0().view(), b.field0().view()) {
+            (LiteralView::NatVal(a), LiteralView::NatVal(b)) => nat_eq_ref(a.val(), b.val()),
+            (LiteralView::StrVal(a), LiteralView::StrVal(b)) => a.val().bytes() == b.val().bytes(),
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
+pub(in crate::elab::lean_meta) fn key_lt_typed(a: Ref<lean_rt::views::DiscrKey>, b: Ref<lean_rt::views::DiscrKey>) -> bool {
+    key_cmp_typed(a, b).is_lt()
 }
 
 lean_rt::prim! {
@@ -110,10 +143,7 @@ lean_rt::prim! {
         };
         let key = k.fst();
         let found = children.bin_search(lo_index, hi_index, |entry| {
-            let other = entry.fst();
-            if key_lt_typed(other, key) { std::cmp::Ordering::Less }
-            else if key_lt_typed(key, other) { std::cmp::Ordering::Greater }
-            else { std::cmp::Ordering::Equal }
+            key_cmp_typed(entry.fst(), key)
         });
         Ok(match found { Some(entry) => Obj::some(entry.to_owned()), None => Obj::none() })
     }

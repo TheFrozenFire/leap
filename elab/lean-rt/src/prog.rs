@@ -117,23 +117,39 @@ pub enum Bi {
     RefTake,
     RefPut,
     RefSwap,
+    /// `String.decEq`.
+    StrEq,
+    /// `String.Pos.Raw.atEnd` / `String.Internal.atEnd`.
+    StrAtEnd,
+    /// `String.Pos.Raw.get`, `String.Internal.get`, `String.Pos.Raw.get'`, `String.decodeChar` (ASCII fast path).
+    StrGet { has_proof: bool },
+    /// `String.Pos.Raw.next`, `String.Internal.next`, `String.Pos.Raw.next'`, `String.Pos.next` (ASCII fast path).
+    StrNext { has_proof: bool },
+    /// `String.utf8ByteSize` (`string: true`) and `ByteArray.size` (`string: false`).
+    BytesSize { string: bool },
+    /// `String.getUTF8Byte`, `ByteArray.get`, and `ByteArray.uget`.
+    ByteGet { string: bool, usize: bool },
+    /// `UIntN.ofNat` / `USize.ofNat` on small naturals.
+    OfNat(u8),
+    /// `Lean.Expr.eqv` / `Lean.Expr.equal`: pointer equality and non-external hash inequality inline.
+    ExprEqv,
 }
 
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut | Bi::RefSwap)
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut | Bi::RefSwap | Bi::ByteGet { string: true, .. })
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
-        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::RefTake | Bi::RefPut | Bi::RefSwap | Bi::ArrayInsert)
+        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::RefGet | Bi::RefTake | Bi::RefPut | Bi::RefSwap | Bi::ArrayInsert | Bi::StrGet { has_proof: true } | Bi::StrNext { has_proof: true } | Bi::ByteGet { .. })
     }
 
     pub(crate) fn bool_args(self) -> Option<usize> {
         match self {
             Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
             Bi::ExprIsAppOf => Some(2),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) | Bi::StrEq | Bi::StrAtEnd | Bi::ExprEqv => Some(2),
             _ => None,
         }
     }
@@ -144,7 +160,7 @@ impl Bi {
     /// branch for plain Lean objects, and leaves external objects to the replacement. The interpreter and native code
     /// run exactly these forms for replaced functions.
     pub fn for_host(self) -> bool {
-        matches!(self, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp)
+        matches!(self, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::ExprEqv | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp)
     }
 }
 
@@ -191,6 +207,18 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "ST.Prim.Ref.take" => Bi::RefTake,
         "ST.Prim.Ref.put" => Bi::RefPut,
         "ST.Prim.Ref.swap" => Bi::RefSwap,
+        "String.decEq" => Bi::StrEq,
+        "String.Pos.Raw.atEnd" | "String.Internal.atEnd" => Bi::StrAtEnd,
+        "String.Pos.Raw.get" | "String.Internal.get" => Bi::StrGet { has_proof: false },
+        "String.Pos.Raw.get'" | "String.decodeChar" => Bi::StrGet { has_proof: true },
+        "String.Pos.Raw.next" | "String.Internal.next" => Bi::StrNext { has_proof: false },
+        "String.Pos.Raw.next'" | "String.Pos.next" => Bi::StrNext { has_proof: true },
+        "String.utf8ByteSize" => Bi::BytesSize { string: true },
+        "ByteArray.size" => Bi::BytesSize { string: false },
+        "String.getUTF8Byte" => Bi::ByteGet { string: true, usize: false },
+        "ByteArray.get" => Bi::ByteGet { string: false, usize: false },
+        "ByteArray.uget" => Bi::ByteGet { string: false, usize: true },
+        "Lean.Expr.eqv" | "Lean.Expr.equal" => Bi::ExprEqv,
         _ => {
             let (t, op) = name.split_once('.')?;
             let bits = match t {
@@ -213,6 +241,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
                 "decLt" => Bi::Lt(bits),
                 "decLe" => Bi::Le(bits),
                 "toNat" => Bi::ToNat(bits),
+                "ofNat" => Bi::OfNat(bits),
                 "toUInt8" => Bi::Trunc(8),
                 "toUInt16" => Bi::Trunc(16),
                 "toUInt32" => Bi::Trunc(32),
@@ -261,21 +290,61 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         }
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
-        Bi::NameEq | Bi::NameLt | Bi::NameCmp | Bi::NameLexLt | Bi::NameLexCmp => {
-            // SAFETY: a name builtin's arguments are two names, borrowed for the call.
-            let (x, y): (Ref<'_, crate::views::Name>, Ref<'_, crate::views::Name>) = unsafe { (Ref::from_word(a[0]).cast(), Ref::from_word(a[1]).cast()) };
-            let code = |o: std::cmp::Ordering| match o {
-                std::cmp::Ordering::Less => 0,
-                std::cmp::Ordering::Equal => 1,
-                std::cmp::Ordering::Greater => 2,
-            };
-            Some(match bi {
-                Bi::NameEq => u64::from(crate::name::eq(x, y)),
-                Bi::NameLt => u64::from(crate::name::quick_cmp(x, y).is_lt()),
-                Bi::NameCmp => code(crate::name::quick_cmp(x, y)),
-                Bi::NameLexLt => u64::from(crate::name::cmp(x, y).is_lt()),
-                _ => code(crate::name::cmp(x, y)),
-            })
+        Bi::NameEq | Bi::NameLt | Bi::NameCmp | Bi::NameLexLt | Bi::NameLexCmp
+        | Bi::StrEq | Bi::StrAtEnd | Bi::StrGet { has_proof: false } | Bi::StrNext { has_proof: false }
+        | Bi::BytesSize { .. } => {
+            // SAFETY: builtin arguments are borrowed objects for the call.
+            unsafe {
+                match bi {
+                    Bi::StrEq => {
+                        if a[0] == a[1] { return Some(1); }
+                        let (x, y): (Ref<'_, crate::view::Str>, Ref<'_, crate::view::Str>) = (Ref::from_word(a[0]).cast(), Ref::from_word(a[1]).cast());
+                        Some(u64::from(x.bytes() == y.bytes()))
+                    }
+                    Bi::StrAtEnd => {
+                        if a[1] & 1 == 0 { return Some(1); }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        Some(u64::from((a[1] >> 1) as usize >= s.bytes().len()))
+                    }
+                    Bi::StrGet { .. } => {
+                        if a[1] & 1 == 0 { return None; }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        let b = s.bytes();
+                        let i = (a[1] >> 1) as usize;
+                        if i < b.len() && b[i] < 128 { Some(b[i] as u64) } else { None }
+                    }
+                    Bi::StrNext { .. } => {
+                        if a[1] & 1 == 0 { return None; }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        let b = s.bytes();
+                        let i = (a[1] >> 1) as usize;
+                        if i < b.len() && b[i] < 128 { small_nat((i + 1) as u64) } else { None }
+                    }
+                    Bi::BytesSize { string: true } => {
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        small_nat(s.bytes().len() as u64)
+                    }
+                    Bi::BytesSize { string: false } => {
+                        let ba: Ref<'_, crate::containers::ByteArray> = Ref::from_word(a[0]).cast();
+                        small_nat(ba.as_slice().len() as u64)
+                    }
+                    _ => {
+                        let (x, y): (Ref<'_, crate::views::Name>, Ref<'_, crate::views::Name>) = (Ref::from_word(a[0]).cast(), Ref::from_word(a[1]).cast());
+                        let code = |o: std::cmp::Ordering| match o {
+                            std::cmp::Ordering::Less => 0,
+                            std::cmp::Ordering::Equal => 1,
+                            std::cmp::Ordering::Greater => 2,
+                        };
+                        Some(match bi {
+                            Bi::NameEq => u64::from(crate::name::eq(x, y)),
+                            Bi::NameLt => u64::from(crate::name::quick_cmp(x, y).is_lt()),
+                            Bi::NameCmp => code(crate::name::quick_cmp(x, y)),
+                            Bi::NameLexLt => u64::from(crate::name::cmp(x, y).is_lt()),
+                            _ => code(crate::name::cmp(x, y)),
+                        })
+                    }
+                }
+            }
         }
         Bi::JsonString => {
             // SAFETY: the builtin's arguments, its accumulator and input, given owned.
@@ -303,15 +372,31 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::Le(_) => Some((a[0] <= a[1]) as u64),
         Bi::ToNat(_) => small_nat(a[0]),
         Bi::Trunc(b) => Some(mask(b, a[0])),
+        Bi::OfNat(b) => if a[0] & 1 == 1 { Some(mask(b, a[0] >> 1)) } else { None },
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
-        Bi::PtrAddr => Some(a[1]),
-        Bi::ExprData | Bi::ExprHash => {
-            // SAFETY: a Lean `Expr` object borrowed for the call; external handles return `None` to dispatch to the host override.
-            let r = unsafe { Ref::from_word(a[0]) };
-            (!r.is_external()).then(|| {
-                let data = r.scalar_field::<u64>(r.num_objs(), 0);
-                if bi == Bi::ExprHash { data as u32 as u64 } else { data }
-            })
+        Bi::PtrAddr => {
+            crate::obj::note_addr_use();
+            Some(a[1])
+        }
+        Bi::ExprData | Bi::ExprHash | Bi::ExprEqv => {
+            if bi == Bi::ExprEqv && a[0] == a[1] {
+                return Some(1);
+            }
+            // SAFETY: Lean `Expr` object(s) borrowed for the call; external handles return `None` to dispatch to the host override.
+            let (r, p) = unsafe { (Ref::from_word(a[0]), if bi == Bi::ExprEqv { Some(Ref::from_word(a[1])) } else { None }) };
+            if let Some(p) = p {
+                if !r.is_external() && !p.is_external() {
+                    let d0 = r.scalar_field::<u64>(r.num_objs(), 0);
+                    let d1 = p.scalar_field::<u64>(p.num_objs(), 0);
+                    if d0 as u32 != d1 as u32 { return Some(0); }
+                }
+                None
+            } else {
+                (!r.is_external()).then(|| {
+                    let data = r.scalar_field::<u64>(r.num_objs(), 0);
+                    if bi == Bi::ExprHash { data as u32 as u64 } else { data }
+                })
+            }
         }
         Bi::ExprMkAppData => Some(expr_app_data(a[0], a[1])),
         Bi::ArraySize | Bi::ArrayUSize => {
@@ -376,7 +461,43 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             }
             Some(arr.rotate_insert(i, j).into_raw() as u64)
         }
-        Bi::RefGet | Bi::RefTake => Some(unsafe { Ref::from_word(a[2]) }.read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
+        Bi::RefGet | Bi::RefTake | Bi::StrGet { has_proof: true } | Bi::StrNext { has_proof: true } | Bi::ByteGet { .. } => {
+            // SAFETY: builtin arguments are valid Lean objects for the call.
+            unsafe {
+                match bi {
+                    Bi::RefGet | Bi::RefTake => Some(Ref::from_word(a[2]).read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
+                    Bi::StrGet { .. } => {
+                        if a[1] & 1 == 0 { return None; }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        let b = s.bytes();
+                        let i = (a[1] >> 1) as usize;
+                        if i < b.len() && b[i] < 128 { Some(b[i] as u64) } else { None }
+                    }
+                    Bi::StrNext { .. } => {
+                        if a[1] & 1 == 0 { return None; }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        let b = s.bytes();
+                        let i = (a[1] >> 1) as usize;
+                        if i < b.len() && b[i] < 128 { small_nat((i + 1) as u64) } else { None }
+                    }
+                    Bi::ByteGet { string: true, .. } => {
+                        // `String.getUTF8Byte` consumes `p` (a[1]); scalars need no drop, big nats fall back.
+                        if a[1] & 1 == 0 { return None; }
+                        let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();
+                        let b = s.bytes();
+                        let i = (a[1] >> 1) as usize;
+                        if i < b.len() { Some(b[i] as u64) } else { None }
+                    }
+                    Bi::ByteGet { string: false, usize } => {
+                        let i = if usize { a[1] as usize } else if a[1] & 1 == 1 { (a[1] >> 1) as usize } else { return None };
+                        let ba: Ref<'_, crate::containers::ByteArray> = Ref::from_word(a[0]).cast();
+                        let b = ba.as_slice();
+                        if i < b.len() { Some(b[i] as u64) } else { None }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
         Bi::RefPut | Bi::RefSwap => None,
         _ => unreachable!("{bi:?} is a scalar inline form"),
     }
@@ -898,6 +1019,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn taking_an_address_is_counted() {
+        let before = crate::obj::addr_uses();
+        assert_eq!(eval_bi(Bi::PtrAddr, [0, 0x1000]), Some(0x1000));
+        assert_eq!(crate::obj::addr_uses(), before + 1);
+    }
+
+    #[test]
     fn sequential_assignments_preserve_cycles_duplicates_and_unchanged_variables() {
         for n in 1usize..=6 {
             let radix = n + 1;
@@ -993,5 +1121,49 @@ mod tests {
         assert_eq!(a.borrow().ref_count(), 3);
         assert_eq!(b.borrow().ref_count(), 2);
         drop(held);
+    }
+}
+
+#[cfg(test)]
+mod bi_tests {
+    use super::*;
+
+    #[test]
+    fn inline_string_bytes_ofnat_and_expr_eqv() {
+        let s1 = Obj::<crate::view::Str>::string_of("abc");
+        let s2 = Obj::<crate::view::Str>::string_of("abc");
+        let s3 = Obj::<crate::view::Str>::string_of("abd");
+        let u = Obj::<crate::view::Str>::string_of("αb");
+        assert_eq!(eval_bi(Bi::StrEq, [s1.borrow().addr() as u64, s1.borrow().addr() as u64]), Some(1));
+        assert_eq!(eval_bi(Bi::StrEq, [s1.borrow().addr() as u64, s2.borrow().addr() as u64]), Some(1));
+        assert_eq!(eval_bi(Bi::StrEq, [s1.borrow().addr() as u64, s3.borrow().addr() as u64]), Some(0));
+        assert_eq!(eval_bi(Bi::StrAtEnd, [s1.borrow().addr() as u64, bx(2) as u64]), Some(0));
+        assert_eq!(eval_bi(Bi::StrAtEnd, [s1.borrow().addr() as u64, bx(3) as u64]), Some(1));
+        assert_eq!(eval_bi(Bi::StrGet { has_proof: false }, [s1.borrow().addr() as u64, bx(1) as u64]), Some(b'b' as u64));
+        assert_eq!(eval_bi(Bi::StrGet { has_proof: false }, [u.borrow().addr() as u64, bx(0) as u64]), None);
+        assert_eq!(eval_bi(Bi::StrNext { has_proof: false }, [s1.borrow().addr() as u64, bx(1) as u64]), Some(bx(2) as u64));
+        assert_eq!(eval_bi(Bi::StrNext { has_proof: false }, [u.borrow().addr() as u64, bx(0) as u64]), None);
+        assert_eq!(eval_bi(Bi::BytesSize { string: true }, [s1.borrow().addr() as u64, 0]), Some(bx(3) as u64));
+        assert_eq!(eval_bi_obj(Bi::StrGet { has_proof: true }, &[s1.borrow().addr() as u64, bx(2) as u64, bx(0) as u64]), Some(b'c' as u64));
+        assert_eq!(eval_bi_obj(Bi::StrNext { has_proof: true }, &[s1.borrow().addr() as u64, bx(0) as u64, bx(0) as u64]), Some(bx(1) as u64));
+        assert_eq!(eval_bi_obj(Bi::ByteGet { string: true, usize: false }, &[s1.borrow().addr() as u64, bx(1) as u64, bx(0) as u64]), Some(b'b' as u64));
+
+        let ba = Obj::<crate::containers::ByteArray>::of_slice(&[10, 20, 30]);
+        assert_eq!(eval_bi(Bi::BytesSize { string: false }, [ba.borrow().addr() as u64, 0]), Some(bx(3) as u64));
+        assert_eq!(eval_bi_obj(Bi::ByteGet { string: false, usize: false }, &[ba.borrow().addr() as u64, bx(1) as u64, bx(0) as u64]), Some(20));
+        assert_eq!(eval_bi_obj(Bi::ByteGet { string: false, usize: true }, &[ba.borrow().addr() as u64, 2, bx(0) as u64]), Some(30));
+
+        assert_eq!(eval_bi(Bi::OfNat(8), [bx(257) as u64, 0]), Some(1));
+        assert_eq!(eval_bi(Bi::OfNat(32), [bx(0x1_0000_0005) as u64, 0]), Some(5));
+
+        let mut e1 = Obj::ctor(0, [Obj::scalar(0)], 8);
+        e1.set_scalar_field(1, 0, 0x0000_0000_1111_2222u64);
+        let mut e2 = Obj::ctor(0, [Obj::scalar(0)], 8);
+        e2.set_scalar_field(1, 0, 0x0000_0000_3333_4444u64);
+        let mut e3 = Obj::ctor(0, [Obj::scalar(0)], 8);
+        e3.set_scalar_field(1, 0, 0x0000_0000_1111_2222u64);
+        assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e1.borrow().addr() as u64]), Some(1));
+        assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e2.borrow().addr() as u64]), Some(0));
+        assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e3.borrow().addr() as u64]), None);
     }
 }
