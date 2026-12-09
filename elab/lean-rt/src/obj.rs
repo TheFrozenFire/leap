@@ -1193,10 +1193,10 @@ impl Obj {
         let ctx = (owner << 2) | if converted { CONVERTED_TASK_RESULT } else { 0 };
         alloc_cell(TASK, Some(value), Some(Obj::scalar(0)), ctx, false)
     }
-    /// A pending task holding `action`, owned by `owner` and marked shared from creation.
+    /// A pending task holding `action`, owned by `owner`. Stays single-threaded until `mark_mt` or
+    /// `mark_persistent` publishes it across runtimes (which also marks `action` and observes completion).
     pub fn pending_task(action: Obj, owner: usize) -> Obj {
-        mark_mt_task_action(action.0);
-        alloc_cell(TASK, None, Some(action), owner << 2, true)
+        alloc_cell(TASK, None, Some(action), owner << 2, false)
     }
     /// A new cell (`REF`, `THUNK`, `PROMISE`) in native `context`.
     pub fn new_cell_in(tag: u8, value: Obj, fun: Obj, context: usize) -> Obj {
@@ -2525,10 +2525,7 @@ fn release_ref(h: &Header) -> bool {
 /// An `EXTERNAL_FIELDS` object's carried tag and
 /// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
 /// the host of the thread it runs on.
-pub fn mark_mt(o: O) { mark_mt_inner(o, true); }
-
-/// A task's action may run on another thread, but its references are not published as results.
-pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
+pub fn mark_mt(o: O) { mark_mt_inner(o); }
 
 /// Address ranges `[begin, end)` of mapped compacted regions (`.olean`/`.ir`/`Section::Entries`/`Section::Ir`).
 /// Every object inside a compacted region has `rc == 0` and is never a `Task` or `Promise`, so `mark_persistent`
@@ -2670,7 +2667,7 @@ fn is_in_immutable_range(addr: usize) -> bool {
     range_span(&ranges, min, max, addr).2
 }
 
-fn mark_mt_inner(o: O, observe_tasks: bool) {
+fn mark_mt_inner(o: O) {
     if is_scalar(o) || o.is_null() { return; }
     let mut imm = SpanLookup::new();
     if imm.is_immutable(o as usize) { return; }
@@ -2709,15 +2706,13 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
         let h = r.header().expect("heap object");
         let count = h.rc.load(Ordering::Relaxed);
         if count <= 0 {
-            if observe_tasks {
-                match h.tag {
-                    TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
-                    PROMISE => {
-                        let v = r.cell_val_atomic().load(Ordering::Relaxed);
-                        if !is_scalar(v) && !v.is_null() { todo.push(v); }
-                    }
-                    _ => {}
+            match h.tag {
+                TASK => mark_task_result(r, &mut todo, &mut seen_tasks),
+                PROMISE => {
+                    let v = r.cell_val_atomic().load(Ordering::Relaxed);
+                    if !is_scalar(v) && !v.is_null() { todo.push(v); }
                 }
+                _ => {}
             }
             let Some(p) = pop_heap(&mut todo) else { return; };
             cur = p;
@@ -2735,7 +2730,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
-                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                            if matches!(ch.tag, TASK | PROMISE) {
                                 if next.is_null() { next = p; } else { todo.push(p); }
                             }
                             continue;
@@ -2754,11 +2749,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                 push_borrowable_children(r, &mut todo);
             }
             TASK => {
-                if observe_tasks { mark_task_result(r, &mut todo, &mut seen_tasks); }
-                else {
-                    let res = r.task_result_raw();
-                    if !is_scalar(res) && !res.is_null() { todo.push(res); }
-                }
+                mark_task_result(r, &mut todo, &mut seen_tasks);
                 let f = r.cell_fun_atomic().load(Ordering::Acquire);
                 if !is_scalar(f) && !f.is_null() { todo.push(f); }
             }
@@ -2774,7 +2765,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
-                            if observe_tasks && matches!(ch.tag, TASK | PROMISE) {
+                            if matches!(ch.tag, TASK | PROMISE) {
                                 if next.is_null() { next = p; } else { todo.push(p); }
                             }
                             continue;
@@ -3513,6 +3504,25 @@ mod tests {
         promise.mark_mt();
         assert_eq!((promise.borrow().ref_count(), promise.borrow().promise_task_ref().ref_count()), (-1, -1));
         drop(promise);
+    }
+
+    #[test]
+    fn pending_task_stays_single_threaded_until_published() {
+        let action = Obj::ctor(0, [Obj::string("payload")], 0);
+        let task = Obj::pending_task(action.clone(), 1);
+        assert_eq!((task.borrow().ref_count(), action.borrow().ref_count()), (1, 2));
+        assert!(!task.borrow().task_has_foreign_observer());
+        task.mark_mt();
+        assert_eq!((task.borrow().ref_count(), action.borrow().ref_count()), (-1, -2));
+        assert!(task.borrow().task_has_foreign_observer());
+        drop(task);
+        drop(action);
+
+        let action2 = Obj::ctor(0, [Obj::string("persistent")], 0);
+        let task2 = Obj::pending_task(action2.clone(), 1);
+        task2.mark_persistent();
+        assert_eq!((task2.borrow().ref_count(), action2.borrow().ref_count()), (0, 0));
+        assert!(task2.borrow().task_has_foreign_observer());
     }
 
     #[test]
