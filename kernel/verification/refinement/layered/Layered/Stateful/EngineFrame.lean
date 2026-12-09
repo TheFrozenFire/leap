@@ -1,6 +1,7 @@
 import Layered.Stateful.Phys
 import Layered.Nbe.Physical.EngineTermsFrame
 import Layered.Check.VerdictProvenance
+import Layered.Nbe.Physical.InitEngine
 
 /-!
 # Pure physical `Engine`, `Checker`, `Error::import`, and `native::authorized` frame lemmas (Milestone 2, `stateful-layer-frame.md` §§3–4)
@@ -697,6 +698,68 @@ theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
 
 /-! ### Step 7: `StorePhysOK` / `StoreStrIn` lifecycle and `Engine::new` establishment -/
 
+section StoreLifecycle
+open Leap.Refinement.Fixpoint Layered.Nbe Layered.Nbe.Physical
+
+/-- `StorePhysOK` reads only the value slots and the level arena. -/
+private theorem storePhysOK_congr {st st' : nbe.Store} {sc : scope_backend.Storage}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (hv : st'.vals = st.vals) (hu : st'.u = st.u) (h : StorePhysOK st sc names) :
+    StorePhysOK st' sc names := by
+  obtain ⟨h1, ⟨h2, h3⟩⟩ := h
+  refine ⟨fun i slot e hi hs => h1 i slot e (by rw [← hv]; exact hi) hs,
+    ⟨fun i u hu' => h2 i u (by rw [← hu]; exact hu'), fun i slot hi => h3 i slot (by rw [← hv]; exact hi)⟩⟩
+
+/-- A store holding only the unused slot and `.Zero` levels satisfies `StorePhysOK`. -/
+private theorem storePhysOK_fresh {st : nbe.Store} {sc : scope_backend.Storage}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (hv : st.vals.val = [{ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE }])
+    (hl : ∀ i nd, arenaCell st.u.levels i = some nd → nd = .Zero) : StorePhysOK st sc names := by
+  have hslot : ∀ (i : Nat) (slot : nbe.Slot), st.vals.val[i]? = some slot → slot.val = .Unused := by
+    intro i slot h
+    rw [hv] at h
+    rcases i with _ | i
+    · cases h; rfl
+    · simp at h
+  refine ⟨fun i slot e h hs => ?_, ⟨fun i u hu => ?_, fun i slot h => ?_⟩⟩
+  · rw [hslot i slot h] at hs; cases hs
+  · rw [hl i u hu]; trivial
+  · simp only [hslot i slot h]
+
+private theorem vec_push_val_ef {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = .ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp
+  · simp at h
+
+/-- `Store::clear` leaves only the unused value slot and the default level arena. -/
+private theorem store_clear_fresh {s s' : nbe.Store} (h : nbe.Store.clear s = .ok s') :
+    s'.vals.val = [{ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE }] ∧
+    ∀ i nd, arenaCell s'.u.levels i = some nd → nd = .Zero := by
+  unfold nbe.Store.clear at h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨vals, hvals, h⟩ := bind_eq_ok h
+  iterate 55 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  rcases s.last_scope with ⟨_, _, _, _⟩
+  dsimp only at h
+  unfold nbe.Store.init at h
+  simp only [nbe.Slot.new, lift, bind_ok] at h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hv0 : vals.val = [] := by
+    unfold alloc.vec.Vec.clear at hvals
+    cases Result.ok_injective hvals
+    rfl
+  refine ⟨?_, (universes_default_spec hu).2⟩
+  rw [vec_push_val_ef hv, hv0]
+  rfl
+
 /-- `Store::default` satisfies `StorePhysOK` (hence `StoreStrIn` and `StoreNamesOK`) for any
 term store and `names` arena. -/
 theorem storePhysOK_default {st : nbe.Store}
@@ -704,7 +767,7 @@ theorem storePhysOK_default {st : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.Insts.CoreDefaultDefault.default = .ok st) :
     StorePhysOK st sc names := by
-  sorry
+  exact storePhysOK_fresh (store_default_spec hcall).1.vals (store_default_levels_spec hcall).2
 
 /-- `StoreStrIn` is preserved when the term store grows (name-blind monotonicity). -/
 theorem storeStrIn_mono {st : nbe.Store} {t₀ t : term.Terms}
@@ -725,7 +788,8 @@ theorem storePhysOK_clear {st st' : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.clear st = .ok st') :
     StorePhysOK st' sc names := by
-  sorry
+  obtain ⟨hv, hl⟩ := store_clear_fresh hcall
+  exact storePhysOK_fresh hv hl
 
 /-- `Store::release_values` keeps only `native`/`signatures`/`generation`/`verdict_known`, establishing `StorePhysOK`. -/
 theorem storePhysOK_release_values {st st' : nbe.Store}
@@ -733,7 +797,12 @@ theorem storePhysOK_release_values {st st' : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.release_values st = .ok st') :
     StorePhysOK st' sc names := by
-  sorry
+  unfold nbe.Store.release_values at hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::reset_keeping_verdicts` resets value/level arenas while preserving verdicts, establishing `StorePhysOK`. -/
 theorem storePhysOK_reset_keeping_verdicts {st st' : nbe.Store}
@@ -741,7 +810,11 @@ theorem storePhysOK_reset_keeping_verdicts {st st' : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.reset_keeping_verdicts st = .ok st') :
     StorePhysOK st' sc names := by
-  sorry
+  unfold nbe.Store.reset_keeping_verdicts at hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::with_verdicts` builds a fresh store with empty value/level arenas, establishing `StorePhysOK`. -/
 theorem storePhysOK_with_verdicts {known : nbe.Known}
@@ -751,7 +824,10 @@ theorem storePhysOK_with_verdicts {known : nbe.Known}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.with_verdicts known vs = .ok st) :
     StorePhysOK st sc names := by
-  sorry
+  unfold nbe.Store.with_verdicts at hcall
+  obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::for_context` preserves `StorePhysOK` on both the generation-hit (reused values) and
 generation-miss (fresh store keeping verdicts) branches. -/
@@ -761,7 +837,17 @@ theorem storePhysOK_for_context {st st' : nbe.Store} {ctx : synthetic.Context}
     (hs : StorePhysOK st sc names)
     (hcall : nbe.Store.for_context st ctx = .ok st') :
     StorePhysOK st' sc names := by
-  sorry
+  obtain ⟨k, base, vs, -, hsame, hreset, -, -, rfl⟩ := store_for_context_spec hcall
+  have hbase : StorePhysOK base sc names := by
+    rcases hg : st.generation with _ | g
+    · rw [hsame (.inl hg)]; exact hs
+    · by_cases hgc : g = ctx.generation
+      · rw [hsame (.inr (by rw [hg, hgc]))]; exact hs
+      · obtain ⟨fresh, hf, rfl⟩ := hreset g hg hgc
+        exact storePhysOK_congr (st := fresh) rfl rfl (storePhysOK_default hf)
+  exact storePhysOK_congr (st := base) rfl rfl hbase
+
+end StoreLifecycle
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreStrIn`
 alone (zero `TermNamesIn` premise). -/
