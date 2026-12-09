@@ -301,6 +301,59 @@ theorem ownsActiveCheckpoint_iff_transaction {st : HostState}
       ∃ m mrest trests, (g iid).marks = m :: mrest ∧ tids iid = tid :: trests ∧ cp = m.cp) := by
   sorry
 
+/-- The end state after `k + 1` events is the post state of event `k`. -/
+theorem endState_take_succ {pref : RustPrefix} {k : Nat} (hk : k < pref.length) :
+    endState (pref.take (k + 1)) = (pref[k]'hk).post := by
+  rw [List.take_add_one, List.getElem?_eq_getElem hk]
+  change endState (pref.take k ++ [pref[k]]) = _
+  unfold endState
+  rw [List.getLast?_concat]
+
+/-- Updating a present input leaves every absent input absent and keeps the input counter. -/
+theorem frameUpdateInput_absent {pre post : HostState} {iid : InputId} {inp inp' : parse.Input}
+    (hin : pre.inputs iid = some inp) (hf : FrameUpdateInput pre post iid inp') {x : InputId}
+    (hx : pre.inputs x = none) : post.inputs x = none ∧ pre.nextInputId ≤ post.nextInputId := by
+  have hne : x ≠ iid := by rintro rfl; rw [hx] at hin; cases hin
+  exact ⟨by simp only [hf.1 x, hne, ↓reduceIte, hx], hf.2.1.ge⟩
+
+/-- Every retained frame leaves an absent, already allocated input absent and never lowers the input
+counter. -/
+theorem retainedFrame_input_absent {ev : CallEvent} {w : ArmWitness ev.call}
+    (h : RetainedFrame ev w) {x : InputId} (hx : ev.pre.inputs x = none)
+    (hlt : x < ev.pre.nextInputId) :
+    ev.post.inputs x = none ∧ ev.pre.nextInputId ≤ ev.post.nextInputId := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  change pre.inputs x = none at hx
+  change x < pre.nextInputId at hlt
+  change post.inputs x = none ∧ pre.nextInputId ≤ post.nextInputId
+  cases c with
+  | newInput =>
+    obtain ⟨-, hin, hn, -⟩ := h
+    have hne : x ≠ pre.nextInputId := Nat.ne_of_lt hlt
+    exact ⟨by simp only [hin x, hne, ↓reduceIte, hx], by rw [hn]; exact Nat.le_succ _⟩
+  | strName | whnfUnder | inferUnder | defEqUnder =>
+    obtain ⟨⟨inp, inp'⟩, _⟩ := w; obtain ⟨hin, hf⟩ := h; exact frameUpdateInput_absent hin hf hx
+  | numName | level | node | flush | viewOp | releaseMem | takeRelease =>
+    obtain ⟨inp, inp'⟩ := w; obtain ⟨hin, hf⟩ := h; exact frameUpdateInput_absent hin hf hx
+  | inspect => obtain ⟨hin, hf⟩ := h; exact frameUpdateInput_absent hin hf hx
+  | declare =>
+    obtain ⟨inp, inp'⟩ := w; obtain ⟨hin, -, -, hf⟩ := h; exact frameUpdateInput_absent hin hf hx
+  | commitCp iid _ | rollbackCp iid _ =>
+    obtain ⟨inp, inp', cp⟩ := w
+    obtain ⟨hin, -, -, hpost, hn, -⟩ := h
+    have hne : x ≠ iid := by rintro rfl; rw [hx] at hin; cases hin
+    exact ⟨by simp only [hpost x, hne, ↓reduceIte, hx], hn.ge⟩
+  | checkpoint iid =>
+    obtain ⟨inp, inp', rawRet⟩ := w
+    obtain ⟨hin, hm⟩ := h
+    have hne : x ≠ iid := by rintro rfl; rw [hx] at hin; cases hin
+    cases rawRet <;> cases ret
+    · obtain ⟨-, hpost, hn, -⟩ := hm
+      exact ⟨by simp only [hpost x, hne, ↓reduceIte, hx], hn.ge⟩
+    · exact hm.elim
+    · exact hm.elim
+    · obtain ⟨-, hf⟩ := hm; exact frameUpdateInput_absent hin hf hx
+
 /-- Drop persistence along any `ExecToConcurrent` prefix: once `iid < st.nextInputId` is absent
 from `st.inputs` (because it was dropped via `HostFrameBetween`), `nextInputId` never decreases
 and no subsequent call can re-allocate or restore `inputs iid`. -/
@@ -310,7 +363,21 @@ theorem input_absent_after_drop {b : BuildIdentity} {pref : RustPrefix} {σ : Co
     (hlt : iid < (endState (pref.take i)).nextInputId)
     (hnone : (endState (pref.take i)).inputs iid = none) :
     (endState (pref.take j)).inputs iid = none := by
-  sorry
+  suffices h : (endState (pref.take j)).inputs iid = none ∧
+      iid < (endState (pref.take j)).nextInputId from h.1
+  induction j, hij using Nat.le_induction with
+  | base => exact ⟨hnone, hlt⟩
+  | succ c hc ih =>
+    have hk : c < pref.length := by omega
+    obtain ⟨hn, hl⟩ := ih (by omega)
+    obtain ⟨w, -, hframe, hret, -⟩ := hconc.to_bodyEq hk
+    obtain ⟨hfin, hfnext, -⟩ := hframe
+    have hpre : (pref[c]'hk).pre.inputs iid = none := by
+      rw [hfin iid, hn]; split <;> rfl
+    have hplt : iid < (pref[c]'hk).pre.nextInputId := by rw [hfnext]; exact hl
+    obtain ⟨h1, h2⟩ := retainedFrame_input_absent hret hpre hplt
+    rw [endState_take_succ hk]
+    exact ⟨h1, Nat.lt_of_lt_of_le hplt h2⟩
 
 /-- Freeze-on-drop persistence: once an allocated `iid` is dropped at index `i`, `meaningAt`
 remains identically frozen at `meaningAt _ i iid` for all `j ≥ i`. -/
@@ -821,14 +888,6 @@ theorem retainedFrame_checkpoint_ok {ev : CallEvent} {w : ArmWitness ev.call} {i
   cases rawRet with
   | Ok cp => obtain ⟨h1, -, -, -, h2, -⟩ := hm; exact ⟨h1, h2⟩
   | Err _ => exact hm.elim
-
-/-- The end state after `k + 1` events is the post state of event `k`. -/
-theorem endState_take_succ {pref : RustPrefix} {k : Nat} (hk : k < pref.length) :
-    endState (pref.take (k + 1)) = (pref[k]'hk).post := by
-  rw [List.take_add_one, List.getElem?_eq_getElem hk]
-  change endState (pref.take k ++ [pref[k]]) = _
-  unfold endState
-  rw [List.getLast?_concat]
 
 /-- Along an `ExecToConcurrent` prefix the host's checkpoint event counter never decreases. -/
 theorem execToConcurrent_nextTokenEvent_mono {b : BuildIdentity} {pref : RustPrefix}
