@@ -67,6 +67,8 @@ pub enum Info {
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
     CoeExpansion { stx: Syntax, declarations: Vec<Name> },
+    /// `ChoiceResolutionInfo`: which alternative of a `choice` syntax node was chosen.
+    ChoiceResolution { stx: Syntax, chosen_alt_idx: usize },
 }
 
 #[derive(Clone, Debug)]

@@ -2851,7 +2851,8 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
         fun_types.push(ty);
         values.push(val);
     }
-    Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams })
+    let fix_eq = info.fix_eq().get().map(|n| syntax::native_name_ref(&mut rt.host, n));
+    Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams, fix_eq })
 }
 
 /// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
