@@ -528,10 +528,31 @@ theorem same_input_owner_strict {b : BuildIdentity} {pref : RustPrefix} {σ : Co
 
 /-! #### Seam B: Arbitrary `Budget` / `PollToken` engine soundness (`Host.BudgetPoll`) -/
 
-/-- Seam B1: replacing `Budget`'s cancel token with any polled `limits.CancelToken` (as supplied by
+/-- Seam B0 (`limits.Budget.beat`): whenever `beat` returns `.Ok ()`, `reached` remains `none`
+and no non-budget state is affected (any `.Ok ()` beat agrees with an unlimited budget). -/
+theorem budget_beat_ok_no_abort {b b' : limits.Budget}
+    (hnone : b.reached = none)
+    (hcall : limits.Budget.beat b = .ok (.Ok (), b')) :
+    b'.reached = none := by
+  sorry
+
+/-- Seam B1 (`Proof.Core.induct`): any core evaluator call returning `.Ok v` under arbitrary
+`(hb, tok)` returns the identical `(v, after)` (up to `budget`) under an unlimited budget,
+because every `Budget.beat` along the `.Ok` path succeeded without aborting. -/
+theorem core_arbitrary_budget_ok_det {en after : nbe.Engine}
+    {envId : nbe.EnvId} {e : U32} {v : nbe.V}
+    {hb : U64} {tok : limits.CancelToken} {bU : limits.Budget}
+    (hunlim : limits.Budget.unlimited = .ok bU)
+    (hrun : nbe.Engine.eval { en with budget := ⟨hb, tok, none⟩ } envId e = .ok (.Ok v, after)) :
+    ∃ after₀, nbe.Engine.eval { en with budget := bU } envId e = .ok (.Ok v, after₀) ∧
+      after₀.t = after.t ∧ after₀.s = after.s := by
+  sorry
+
+/-- Seam B2: replacing `Budget`'s cancel token with any polled `limits.CancelToken` (as supplied by
 `PassSite` in `σ.replay`, `Host/BudgetPoll.lean`) preserves both physical framing and mathematical
-soundness (`Model.Answers` / `Model.Checks`) on every `.Ok` return, while `.Err` (including
-cancellation/heartbeat exhaustion) preserves the physical error core. -/
+soundness (`Model.Answers` / `Model.Checks`) on every `.Ok` return (via
+`core_arbitrary_budget_ok_det`), while `.Err` (including cancellation/heartbeat exhaustion)
+preserves the physical error core. -/
 theorem engine_arbitrary_budget_sound {env : Kernel.env.Environment} {ctx : synthetic.Context}
     {d : Kernel.env.Decl} {val : Option U32} {thm : Bool}
     {en after : nbe.Engine} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -545,10 +566,27 @@ theorem engine_arbitrary_budget_sound {env : Kernel.env.Environment} {ctx : synt
 
 /-! #### Seam C: Worker-pool delivery & `flushCore` settlement (`Host.AttemptFinish`) -/
 
-/-- Seam C1: every worker job settled as `.Ok` in a `flushCore` execution on `σ.replay` was checked
-by a dispatched worker activation whose interior satisfied `DeclarationChecks`
-(`Host/AttemptFinish.lean:119,147`), discharging `check_job_sound` on the frozen `Terms`/`Env`
-snapshot and hence `k.FlushOK` on `Ok ()`. -/
+/-- Seam C0 (`Host/AttemptFinish.lean:119,147`): every settled worker outcome delivered to
+`flushCore` along `σ.replay` was produced by a dispatched worker activation running
+`parse.worker_entry` on the frozen `(inp.t, batch.env)` snapshot, so its `covered` intervals
+satisfy `CoveredJobsChecked` and its store/error satisfy `StorePhysOK`/`ErrorPhysOK`. -/
+theorem dispatch_bodyEq_worker_entries {b : BuildIdentity} {pref : RustPrefix}
+    {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
+    {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result Unit KernelError}
+    (hconc : ExecToConcurrent b pref σ)
+    (hrep : Rep inp k g ctr) (hinv : Model.Inv k)
+    (hbody : ∃ owner prior inner later args out,
+      σ.log = prior ++ ⟨owner, .enterABI (pref[idx]'hidx).call args⟩ ::
+        (inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later) ∧
+      (Leap.Host.Generated.flushCore inp).core (Leap.Host.Occurrence.cursorFor owner inner) =
+        .ok ((r, inp'), [])) :
+    r = .Ok () → k.FlushOK ∧ ArenasExtend inp inp' ∧ ArenasExtend inp' inp ∧ inp'.jobs.val = [] := by
+  sorry
+
+/-- Seam C1: combines `dispatch_bodyEq_worker_entries` with `Flush.settle_batch_phys_frame` and
+`Flush.settle_batch_sound` to lift `flushCore` on `σ.replay` to `Model.Step.flush` / `flushRefused`
+and `Rep` / `RepFailed`. -/
 theorem flush_bodyEq_worker_deliveries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
     {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

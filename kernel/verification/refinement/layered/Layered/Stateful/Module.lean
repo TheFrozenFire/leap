@@ -205,9 +205,34 @@ theorem restore_partial_definitions_sim {mv mv' : parse.views.ModuleViews}
     mv'.partial_definitions.val = [] := by
   sorry
 
-/-- View helper V3 (`ModuleViews.select_all`): resolves every repeated display name in `mv.repeated`
-via `subsumes` and `canonical_ranks` without mutating `t` or `env`, establishing deterministic
-`local` routing and `EqRouteImmutable`. -/
+/-- View helper V3a (`parse.views.subsumes`): read-only structural/safety subsumption test
+between two installed copies `a`, `b` (`same_structure` + `prop_cheap`). -/
+theorem subsumes_read_only {t : term.Terms} {ev : env.Environment} {a b : U32} {res : Bool}
+    (hcall : parse.views.subsumes t ev a b = .ok res) :
+    res = true → ∃ da db, env.Environment.get ev a = .ok (.Ok da) ∧
+      env.Environment.get ev b = .ok (.Ok db) ∧ da.params = db.params := by
+  sorry
+
+/-- View helper V3b (`ModuleViews.canonical_ranks`): read-only Kahn topological sort over the
+current closure returning a positive rank for every module in `closure(current)`. -/
+theorem canonical_ranks_total {mv : parse.views.ModuleViews}
+    {ranks : alloc.vec.Vec Usize} {cur : U32}
+    (hcur : mv.current = some cur)
+    (hcall : parse.views.ModuleViews.canonical_ranks mv = .ok ranks) :
+    ranks.val.length = cur.val + 1 := by
+  sorry
+
+/-- View helper V3c (`ModuleViews.select`): read-only deterministic selection of the visible copy
+for one repeated display name `display`, using `subsumes` and `canonical_ranks`. -/
+theorem select_one_sim {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
+    {display : U32} {ranks ranks' : Option (alloc.vec.Vec Usize)}
+    {r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic)}
+    (hcall : parse.views.ModuleViews.select mv t ev display ranks = .ok (r, ranks')) :
+    ∀ chosen, r = .Ok (some chosen) → chosen.val < arenaLen ev.names := by
+  sorry
+
+/-- View helper V3 (`ModuleViews.select_all`): chains `select_one_sim` over `mv.repeated` without
+mutating `t` or `env`, establishing deterministic `local` routing and `EqRouteImmutable`. -/
 theorem select_all_sim {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : parse.views.ModuleViews.select_all mv t ev = .ok (r, mv')) :
@@ -679,11 +704,47 @@ theorem import_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
 
 /-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
 
+/-- Freeze helper F1a (`native.record`): calls `native.authorized` for each visible native
+operation, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals` of `t` (via rewind). -/
+theorem native_record_phys_frame {rows : U32 → Option env.Decl}
+    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs vs' : NativeVerdicts} {ops : Slice U32}
+    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
+    (hrows : EnvRows ev rows) (hen : EnvNamesIn rows (arenaLen ev.names))
+    (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
+    (hcall : native.record t ev ctx vs ops = .ok (t', vs')) :
+    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
+    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
+    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
+    arenaVals t'.u.levels = arenaVals t.u.levels := by
+  sorry
+
+/-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
+changing any logical record, preserving `RepFrozen fr k`. -/
+theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK}
+    (hfr : RepFrozen fr k)
+    (hcall : snapshot.thaw.Frozen.renew_pages fr = .ok fr') :
+    RepFrozen fr' k := by
+  sorry
+
+/-- Freeze/thaw helper F1c (`env.Environment.from_loaded`): builds a fresh unleased `Environment`
+from frozen/loaded bases and maps, establishing `EnvRows`, `NameKeysOK`, `EnvNamesIn`, and
+empty transaction journals. -/
+theorem env_from_loaded_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {nameKeys : verified_arena.Arena env.NameKey}
+    {nameMap : storage.Map (alloc.sync.Arc Str) U32}
+    {nameIntern : storage.Map env.NameKey U32}
+    {decls : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {ev : env.Environment} {rows : U32 → Option env.Decl}
+    (hdecls : ∀ n, lookupDeclInMap decls n = .ok (rows n))
+    (hcall : env.Environment.from_loaded names nameKeys nameMap nameIntern decls = .ok ev) :
+    EnvRows ev rows ∧ ev.names = names ∧ ev.name_keys = nameKeys := by
+  sorry
+
 /-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
-and lease absence before sealing; records visible native verdicts via `native::record` (rewinding
-`s.t` back to exact `arenaVals`); seals storage/tables/views and optionally calls `renew_pages`
-(pure decode-cache swap). Accepts either `RepM` or `RepMFailed` (a poisoned input is refused by
-`ensure_quiescent`, returning `s` unchanged). -/
+and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
+seals storage/tables/views and optionally calls `frozen_renew_pages_eq`. Accepts either `RepM`
+or `RepMFailed` (a poisoned input is refused by `ensure_quiescent`, returning `s` unchanged). -/
 theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {budget : Usize}
     {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
