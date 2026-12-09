@@ -861,4 +861,59 @@ theorem write_levels_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
       obtain ⟨e, he⟩ := write_levels_loop_frame hs _ _ _ _ hs2
       cases he
 
+/-- `write_names` extending a loaded base image: thirty-two bytes per name in all, and one name
+hash and one display hash per name. -/
+theorem write_names_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    {pool pool' : snapshot.encode.Pools} {tn : Usize} (hle : d.countOf NAMES ≤ tn.val)
+    {out out' : flat.writer.Writer W} {nh dh : alloc.vec.Vec U32} {done : List (List U8)} {cur : List U8}
+    (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_names wi si out inp (some img) pool tn =
+      Result.ok (.Ok (nh, dh), out', pool')) :
+    ∃ done' cur', WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.NAMES.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.NAMES.val - 1)).length =
+        (secView done cur (flat.NAMES.val - 1)).length + 32 * tn.val ∧
+      nh.val.length = tn.val ∧ dh.val.length = tn.val := by
+  unfold snapshot.encode.write_names at h
+  obtain ⟨st, hB, hC⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hB
+  obtain ⟨s1, hs1, hD⟩ := bind_eq_ok hB
+  obtain ⟨⟨r, out1⟩, hput, hE⟩ := bind_eq_ok hD
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hE
+    simp only at hC
+    cases Result.ok_injective hC
+  | Ok u =>
+    simp only [lift, Std.bind_ok, alloc.sync.Arc.deref] at hE
+    obtain ⟨start, hstart, hF⟩ := bind_eq_ok hE
+    obtain ⟨t1, -, hG⟩ := bind_eq_ok hF
+    obtain ⟨v, hv, hH⟩ := bind_eq_ok hG
+    obtain ⟨t2, -, hI⟩ := bind_eq_ok hH
+    obtain ⟨v1, hv1, hJ⟩ := bind_eq_ok hI
+    cases Result.ok_injective hJ
+    simp only at hC
+    obtain ⟨s2, hs2, hK⟩ := bind_eq_ok hC
+    rcases s2 with ⟨out2, pool2, nh2, dh2⟩ | p
+    · cases Result.ok_injective hK
+      cases u
+      have hslen := base_section_len hl (by rw [sec_NAMES_val] <;> decide)
+        (by rw [sec_NAMES_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_NAMES_val] <;> decide)
+        (by rw [sec_NAMES_val] <;> decide) hstart
+      rw [sec_NAMES_val] at hslen hst0
+      obtain ⟨d1, c1, hx1, -, -, hv1'⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, hx2, hl1, hl2, ho2, hn2⟩ := write_names_loop_count hs _ _ _ _ _ _ _ _ _ _ _ hx1 hs2
+      dsimp only at hn2
+      have hw : widths.getD (8 - 1) 0 = 32 := by decide
+      have hle' : d.countOf 8 ≤ tn.val := hle
+      refine ⟨d2, c2, hx2, fun j hj => by rw [ho2 j hj, hv1' j, ite_eq_right hj], ?_, ?_, ?_⟩
+      · rw [hn2, hv1', ite_eq_left rfl, List.length_append, hslen, hw]; omega
+      · rw [hl1, hashes_from_base_table_len hv]
+      · rw [hl2, hashes_from_base_table_len hv1]
+    · cases Result.ok_injective hK
+      obtain ⟨e, he⟩ := write_names_loop_frame hs _ _ _ _ _ _ hs2
+      cases he
+
 end Layered.Check
