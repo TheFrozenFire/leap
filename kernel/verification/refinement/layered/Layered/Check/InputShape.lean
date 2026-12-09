@@ -1,4 +1,5 @@
 import Layered.Check.MapSpec
+import Layered.Check.InputPrefix
 
 /-!
 # Unpacked storage of an input
@@ -12,20 +13,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 
 namespace Layered.Check
-
-/-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing
-(`flat = none`), i.e., in-memory storage (where `trim_decoded_pages` is a literal no-op needing
-zero `PagesTrimLaw`). -/
-def InputUnpacked (inp : parse.Input) : Prop :=
-  inp.t.scope.nodes.base.flat = none ∧
-  inp.t.scope.meta.base.flat = none ∧
-  inp.t.u.levels.base.flat = none ∧
-  inp.t.u.map.base.flat = none ∧
-  inp.env.names.base.flat = none ∧
-  inp.env.name_keys.base.flat = none ∧
-  inp.env.name_map.flat = none ∧
-  inp.env.name_intern.flat = none ∧
-  inp.env.decls.flat = none
 
 theorem map_insert_flat {K V : Type}
     {hH : core.hash.Hash K} {hE : core.cmp.Eq K} {hSH : storage.StableHash K}

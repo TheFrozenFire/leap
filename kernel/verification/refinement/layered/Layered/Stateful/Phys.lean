@@ -1,9 +1,7 @@
 import Layered.Sim.RepModel
 import Layered.Terms.Store
-import Layered.Terms.Substitute
-import Layered.Terms.AbstractRange
 import Layered.Check.InstantiationInvariant
-import Layered.Check.Transaction
+import Layered.Check.NameTables
 
 /-!
 # Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas (Milestone 2, `stateful-layer-frame.md` §§1–2)
@@ -27,7 +25,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Layered.Terms Layered.Check Layered.Sim
 
 namespace Layered.Stateful
 
@@ -50,10 +48,20 @@ def NodeNamesIn (nLen : Nat) : expr_ast.Node → Prop
   | .Proj n _ _ => n.val < nLen
   | _ => True
 
-/-- Every `Name` handle stored anywhere inside `t.u.levels` or `t.scope.nodes` is interned in `names`. -/
+/-- Every `Name` handle stored anywhere inside `t.u.levels` or the nodes of `t.scope` is interned in `names`. -/
 structure TermNamesIn (t : term.Terms) (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
   levels : ∀ i u, arenaCell t.u.levels i = some u → UnivNamesIn (arenaLen names) u
-  nodes : ∀ i n, arenaCell t.scope.nodes i = some n → NodeNamesIn (arenaLen names) n
+  nodes : ∀ i n, termCell t.scope i = some n → NodeNamesIn (arenaLen names) n
+
+/-- The seven term arenas of two stores hold the same values. -/
+structure TermArenasEq (a b : scope_backend.Storage) : Prop where
+  packed : arenaVals a.packed = arenaVals b.packed
+  extra : arenaVals a.extra = arenaVals b.extra
+  level_args : arenaVals a.level_args = arenaVals b.level_args
+  wide_masks : arenaVals a.wide_masks = arenaVals b.wide_masks
+  nats : arenaVals a.nats = arenaVals b.nats
+  strs : arenaVals a.strs = arenaVals b.strs
+  free_bounds : arenaVals a.free_bounds = arenaVals b.free_bounds
 
 /-- Every `Name` handle stored directly in a declaration row is below `nLen`. -/
 def DeclNamesIn (nLen : Nat) (d : env.Decl) : Prop :=
@@ -73,13 +81,13 @@ def EnvNamesIn (rows : U32 → Option env.Decl) (nLen : Nat) : Prop :=
 
 /-- Every expression and level handle stored directly in a declaration row is in range of `t`. -/
 def DeclHandlesIn (t : term.Terms) (d : env.Decl) : Prop :=
-  d.ty.val < arenaLen t.scope.nodes ∧
+  d.ty.val < termLen t.scope ∧
   match d.kind with
-  | .Definition vh _ => vh.val < arenaLen t.scope.nodes
+  | .Definition vh _ => vh.val < termLen t.scope
   | .Inductive _ _ _ _ _ _ _ res idx =>
       res.val < arenaLen t.u.levels ∧ idx.val < arenaLen t.u.levels
   | .Recursor _ _ _ _ rules _ _ =>
-      ∀ r ∈ rules.val, r.rhs.val < arenaLen t.scope.nodes
+      ∀ r ∈ rules.val, r.rhs.val < termLen t.scope
   | _ => True
 
 /-- Every installed row in `rows` (in both unpoisoned and failed states) has in-range expression
@@ -94,18 +102,24 @@ def QuotKindValid (rows : U32 → Option env.Decl) : Prop :=
   ∀ n d str, rows n = some d → d.kind = .Quot str → (quotKindOfStr? str).isSome
 
 /-- No snapshot lease, save holder, or term-fork lease is active on `s`.
-Holds at every quiescent session boundary (and after `declare` under S1). -/
+Holds at every quiescent session boundary. -/
 def Unleased (s : parse.Input) : Prop :=
   s.env.decls_ledger.holders.val = [] ∧
   s.env.names_ledger.holders.val = [] ∧
   s.env.names.leases = 0#usize ∧
   s.env.name_keys.leases = 0#usize ∧
-  s.t.scope.nodes.leases = 0#usize ∧
-  s.t.scope.«meta».leases = 0#usize ∧
+  s.t.scope.packed.leases = 0#usize ∧
+  s.t.scope.extra.leases = 0#usize ∧
+  s.t.scope.level_args.leases = 0#usize ∧
+  s.t.scope.wide_masks.leases = 0#usize ∧
+  s.t.scope.nats.leases = 0#usize ∧
+  s.t.scope.strs.leases = 0#usize ∧
+  s.t.scope.free_bounds.leases = 0#usize ∧
   s.t.scope.hints.heads.leases = 0#usize ∧
   s.t.scope.hints.previous.leases = 0#usize ∧
   s.t.u.levels.leases = 0#usize ∧
-  s.t.u.map.leases = 0#usize
+  s.t.u.map.leases = 0#usize ∧
+  s.env.saved_decls_undo = 0#usize
 
 /-- Part 1 (physical half) for a failed input (`RepFailed`, `stateful-layer-rep.md` §1).
 No `EnvOK` and no semantic invariant on rows or caches; suffices for `rollback`, builders,
@@ -120,6 +134,7 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   quotValid : QuotKindValid rows
   unpacked : InputUnpacked s
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
+  compactNone : s.env.compact_name_intern = none
   unleased : Unleased s
 
 /-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
@@ -130,20 +145,22 @@ structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wher
 
 /-! ### In-memory arena WF, prefix-to-cell bridge, and bound monotonicity -/
 
-/-- `RepPhysFailed` yields `InMemoryArenaWF` on all five arenas (`nodes`, `meta`, `u.levels`,
-`names`, `name_keys`), needed to bridge `arenaVals` prefix (`TermsPrefix`/`NamesPrefix`) to
-cell preservation (`ArenaExtends`) via `arenaCell_eq_vals`. -/
+/-- `RepPhysFailed` yields `InMemoryArenaWF` on the seven term arenas, `u.levels`, `names` and
+`name_keys`, needed to bridge `arenaVals` prefix (`TermsPrefix`/`NamesPrefix`) to cell preservation
+via `arenaCell_eq_vals`. -/
 theorem repPhysFailed_arenas_wf {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) :
-    InMemoryArenaWF s.t.scope.nodes ∧
-    InMemoryArenaWF s.t.scope.«meta» ∧
+    InMemoryArenaWF s.t.scope.packed ∧ InMemoryArenaWF s.t.scope.extra ∧
+    InMemoryArenaWF s.t.scope.level_args ∧ InMemoryArenaWF s.t.scope.wide_masks ∧
+    InMemoryArenaWF s.t.scope.nats ∧ InMemoryArenaWF s.t.scope.strs ∧
+    InMemoryArenaWF s.t.scope.free_bounds ∧
     InMemoryArenaWF s.t.u.levels ∧
     InMemoryArenaWF s.env.names ∧
     InMemoryArenaWF s.env.name_keys := by
   sorry
 
 /-- Prefix on `arenaVals` plus `RepPhysFailed` (`InMemoryArenaWF`) on both sides yields the full
-5-arena `ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and `ArenaExtends` on all five arenas).
+`ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and cell extension on every arena).
 Proof idea: `arenaCell_eq_vals` (`EnvTransaction.lean:49`) on each arena. -/
 theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
@@ -190,7 +207,7 @@ theorem denotesLevel_total_of_wf {s : parse.Input} {rows : U32 → Option env.De
 Proof idea: obtain `RawTermDenotes` from `StoreOK.terms.decodes`; induct on `RawTermDenotes` using
 `ArenasOK.levelsIn`, `TermNamesIn.nodes`, `denotesName_total_of_wf`, and `denotesLevel_total_of_wf`. -/
 theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {e : U32} (he : e.val < arenaLen s.t.scope.nodes) :
+    (hp : RepPhysFailed s rows) {e : U32} (he : e.val < termLen s.t.scope) :
     ∃ t, DenotesTerm s e t := by
   sorry
 
@@ -220,7 +237,7 @@ theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Opt
 
 theorem denotesTerm_restrict {s₀ s : parse.Input} {rows₀ rows : U32 → Option env.Decl}
     (hp₀ : RepPhysFailed s₀ rows₀) (hext : ArenasExtend s₀ s)
-    {e : U32} (he : e.val < arenaLen s₀.t.scope.nodes) {t : Model.Term}
+    {e : U32} (he : e.val < termLen s₀.t.scope) {t : Model.Term}
     (h : DenotesTerm s e t) : DenotesTerm s₀ e t := by
   sorry
 
@@ -241,7 +258,7 @@ theorem terms_node_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hnd : NodeNamesIn (arenaLen names) nd)
     (hcall : term.Terms.node t nd = .ok (e, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.constant` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `n < names.len`. -/
@@ -249,7 +266,7 @@ theorem terms_constant_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {n : U32} {us : Slice U32} {e : U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (hname : n.val < arenaLen names)
     (hcall : term.Terms.constant t n us = .ok (e, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.app` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
@@ -257,7 +274,7 @@ theorem terms_app_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {f a e : U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.app t f a = .ok (e, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ e.val < termLen t'.scope := by
   sorry
 
 /-- `Storage.free_variable` preserves `StoreOK`, `TermNamesIn`, and `arenaVals` prefix. -/
@@ -267,23 +284,23 @@ theorem storage_free_variable_phys_frame {t : term.Terms} {s' : scope_backend.St
     (hcall : scope_backend.Storage.free_variable t.scope v = .ok (oe, s')) :
     let t' := { t with scope := s' }
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧
-    (∀ e, oe = some e → e.val < arenaLen t'.scope.nodes) := by
+    (∀ e, oe = some e → e.val < termLen t'.scope) := by
   sorry
 
 /-- `scope_adapter.close` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
 theorem terms_close_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e var depth res : U32}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < arenaLen t.scope.nodes)
+    (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < termLen t.scope)
     (hcall : term.scope_adapter.close t e var depth = .ok (res, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.abstract_range` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`. -/
 theorem terms_abstract_range_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e lo hi res : U32}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < arenaLen t.scope.nodes)
+    (ht : TermsPhysOK t) (hn : TermNamesIn t names) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_range t e lo hi = .ok (res, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.subst_many` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e` and all
@@ -291,10 +308,10 @@ theorem terms_abstract_range_phys_frame {t t' : term.Terms}
 theorem terms_subst_many_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e res : U32} {values : Slice U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
-    (he : e.val < arenaLen t.scope.nodes)
-    (hvals : ∀ v ∈ values.val, v.val < arenaLen t.scope.nodes)
+    (he : e.val < termLen t.scope)
+    (hvals : ∀ v ∈ values.val, v.val < termLen t.scope)
     (hcall : term.Terms.subst_many t e values = .ok (res, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
@@ -302,10 +319,10 @@ and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound
 theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e res : U32} {ps us : Slice U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
-    (he : e.val < arenaLen t.scope.nodes)
+    (he : e.val < termLen t.scope)
     (hus : ∀ l ∈ us.val, l.val < arenaLen t.u.levels)
     (hcall : term.Terms.instantiate_levels t e ps us = .ok (res, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < arenaLen t'.scope.nodes := by
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
   sorry
 
 /-- `Terms.freeze` preserves `TermsPhysOK`, `TermNamesIn`, and `arenaVals` identically. -/
@@ -314,23 +331,20 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.freeze t = .ok t') :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧
-    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
-    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
+    TermArenasEq t'.scope t.scope ∧
     arenaVals t'.u.levels = arenaVals t.u.levels := by
   sorry
 
 /-- `Terms.fork_leased` yields a worker fork with identical `arenaVals`, `TermsPhysOK`, and
-`TermNamesIn` (including `base_len = arenaLen nodes`), and keeps the owner's `arenaVals` unchanged. -/
+`TermNamesIn` (including `base_len = termLen`), and keeps the owner's `arenaVals` unchanged. -/
 theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.TermsLease}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.fork_leased t = .ok ((fork, lease), owner)) :
     TermsPhysOK fork ∧ TermNamesIn fork names ∧
-    arenaVals fork.scope.nodes = arenaVals t.scope.nodes ∧
-    arenaVals fork.scope.«meta» = arenaVals t.scope.«meta» ∧
+    TermArenasEq fork.scope t.scope ∧
     arenaVals fork.u.levels = arenaVals t.u.levels ∧
-    arenaVals owner.scope.nodes = arenaVals t.scope.nodes ∧
-    arenaVals owner.scope.«meta» = arenaVals t.scope.«meta» ∧
+    TermArenasEq owner.scope t.scope ∧
     arenaVals owner.u.levels = arenaVals t.u.levels := by
   sorry
 
@@ -340,23 +354,21 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
     (hcall : term.Terms.retire t lease = .ok t') :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧
-    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
-    arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
+    TermArenasEq t'.scope t.scope ∧
     arenaVals t'.u.levels = arenaVals t.u.levels := by
   sorry
 
 /-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
 `TermNamesIn`, and exact `arenaVals` of `t₀` (preserving `EnvHandlesIn t₀ rows` for any row table
 valid at `t₀`, such as after `rollback` or `check_zero_rank`). -/
-theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : Usize × Usize}
+theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpoint}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (ht₀ : TermsPhysOK t₀) (hn₀ : TermNamesIn t₀ names)
     (ht : TermsPhysOK t) (hpre : TermsPrefix t₀ t)
     (hcp : term.Terms.checkpoint t₀ = .ok cp)
     (hcall : term.Terms.rewind t cp = .ok t') :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧
-    arenaVals t'.scope.nodes = arenaVals t₀.scope.nodes ∧
-    arenaVals t'.scope.«meta» = arenaVals t₀.scope.«meta» ∧
+    TermArenasEq t'.scope t₀.scope ∧
     arenaVals t'.u.levels = arenaVals t₀.u.levels := by
   sorry
 

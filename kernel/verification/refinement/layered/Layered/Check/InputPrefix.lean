@@ -45,4 +45,20 @@ def CachedContextOK (inp : parse.Input) : Prop :=
   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
     synthetic.resolve inp.env inp.context text = ok o
 
+/-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing
+(`flat = none`), i.e., in-memory storage (where `trim_decoded_pages` is a literal no-op needing
+zero `PagesTrimLaw`). -/
+def InputUnpacked (inp : parse.Input) : Prop :=
+  inp.t.scope.packed.base.flat = none ∧ inp.t.scope.extra.base.flat = none ∧
+  inp.t.scope.level_args.base.flat = none ∧ inp.t.scope.wide_masks.base.flat = none ∧
+  inp.t.scope.nats.base.flat = none ∧ inp.t.scope.strs.base.flat = none ∧
+  inp.t.scope.free_bounds.base.flat = none ∧
+  inp.t.u.levels.base.flat = none ∧
+  inp.t.u.map.base.flat = none ∧
+  inp.env.names.base.flat = none ∧
+  inp.env.name_keys.base.flat = none ∧
+  inp.env.name_map.flat = none ∧
+  inp.env.name_intern.flat = none ∧
+  inp.env.decls.flat = none
+
 end Layered.Check
