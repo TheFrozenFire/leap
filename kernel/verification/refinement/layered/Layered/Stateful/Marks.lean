@@ -1,5 +1,7 @@
 import Layered.Stateful.Rep
 import Layered.Stateful.Reframe
+import Layered.Session.CoreCalls
+import Layered.Check.PoolRelease
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -399,7 +401,48 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
     (hp : RepPhys s g.rows) (hc : RepCaches s g)
     (hcall : parse.Input.release_checking_memory s = .ok (.Ok (), s')) :
     RepPhys s' g.rows ∧ RepCaches s' g ∧ ArenasExtend s s' := by
-  sorry
+  unfold parse.Input.release_checking_memory at hcall
+  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | Ok u =>
+    simp only at hcall
+    obtain ⟨b, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    split at hcall
+    · obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨s1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hfr := Layered.Session.release_loop_frame s 0#usize i hi
+      have hu : InputUnpacked i := by
+        have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hp.core.unpacked
+        exact h0
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hu hs1).symm
+      have hp0 : RepPhys { i with stores := s.stores } g.rows := by rw [hfr]; exact hp
+      have hc0 : RepCaches { i with stores := s.stores } g := by rw [hfr]; exact hc
+      have hFpa : FingerprintsAgree { i with stores := s.stores } i :=
+        ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+         fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+      have hrel := release_loop_pool hi
+      obtain ⟨cached, pkg, base, pool, -, entry, lit, fps, cst⟩ := hc0
+      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+      · reframe_rep hp0 with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cached with [ArenasExtend.refl i, hFpa]
+      · reframe_rep pkg with [ArenasExtend.refl i, hFpa]
+      · reframe_rep base with [ArenasExtend.refl i, hFpa]
+      · have h0 := PoolReleased.entries hrel pool st hst
+        reframe_rep h0 with [ArenasExtend.refl i, hFpa]
+      · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hst
+        obtain ⟨old, -, run⟩ := hrel.2 k _ (List.getElem?_eq_getElem hk)
+        exact storePhysOK_release_values run
+      · reframe_rep entry with [ArenasExtend.refl i, hFpa]
+      · reframe_rep lit with [ArenasExtend.refl i, hFpa]
+      · reframe_rep fps with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cst with [ArenasExtend.refl i, hFpa]
+      · have h0 : ArenasExtend { i with stores := s.stores } i := ArenasExtend.refl i
+        rw [hfr] at h0
+        exact h0
+    · obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases (Prod.mk.inj (Result.ok_injective hcall)).1
 
 /-- `take_large_checking_release` only resets `large_checking_release`, preserving `Rep` and `RepFailed`. -/
 theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : RepGhost}
