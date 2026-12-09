@@ -1247,7 +1247,7 @@ Under no collision, proceed by strong induction on `(k, i)` (well-founded by `W.
 
 - **`RepViews s k` (replaces `ViewsIdle`):** Ties all 23 fields of `ModuleViews` + `OwnerMap` + `MappedArtifactRows` to `k : KM`: module registry (`modules`, `ordinals_by_name`, `names`, `parents`, `closures`, `identities`, `native_modules`, `native_indices`), `owners = k.owner`, `artifacts = k.artifacts`, active view (`current`, `direct_imports`, `installed_blocks`), `partial_definitions = k.masked`, display routing (`copies`, `copy_of`, `repeated`, `local`, `minted`), plus the **`Eq`-route immutability invariant** (once `visible_constant("Eq")` resolves to an installed visible declaration `eq₀` inside `views.current`, `views.local["Eq"]` cannot change while `views.current` stays open — proved from `views.rs:451, 712, 717, 888`). Flagged rows of `s.env` match `k.effectiveRows`; safe rows match `logical k.entries` identically (`effectiveRows_safe_eq`).
 - **`RepPacked s k` (generalizes `InputUnpacked`):** Covers flat-backed `storage::Map`, `Base`, `OwnerMap`, `MappedArtifactRows`, and `HintIndex` alongside local overlays, discharging `PagesTrimLaw` and mapped-base read laws from the extracted `storage/page_cache.rs` and `flat.rs`.
-- **`RepFrozen fr k`:** Ties `Arc<Frozen>`'s sealed 9 tables, views, and recorded `verdicts` (`HolderOK`) to quiescent `k : KM`.
+- **`RepFrozen fr k`:** Ties `Arc<Frozen>`'s `storage: FrozenStorage`, 7 sealed tables (`levels`, `level_map`, `names`, `name_keys`, `name_map`, `name_intern`, `decls`), `views: FrozenViews`, `count`, and recorded `verdicts` (`HolderOK`) to quiescent `k : KM` (`snapshot/thaw.rs:21-35`).
 
 ### 5.2 Named simulation lemmas (uniform 3.4 shape)
 
