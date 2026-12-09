@@ -168,7 +168,9 @@ impl<T> Cache<T> {
 
     fn trim(&mut self, limit: usize) {
         let Self { residents, cache, .. } = self;
-        let residents = residents.get_mut().unwrap();
+        let Ok(residents) = residents.get_mut() else {
+            panic!("page cache mutex poisoned");
+        };
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
                 residents.probation_bytes -= bytes;
