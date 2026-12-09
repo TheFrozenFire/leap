@@ -202,31 +202,31 @@ theorem register_auxiliary_recursors (first parent : U32) (firstCount nested : U
 key and the display read at that point in the registration sequence. -/
 inductive RegisterBlockRows : List U32 → parse.Input → parse.Input → Prop where
   | nil {input} : RegisterBlockRows [] input input
-  | cons {key display rest input named views after}
+  | cons {key display rest input named changed views after}
       (displayed : parse.views.Input.display_name input key = ok (display, named))
-      (written : parse.views.ModuleViews.register named.views key display named.env = ok views)
+      (written : parse.views.ModuleViews.register named.views key display named.env = ok (changed, views))
       (following : RegisterBlockRows rest { named with views } after) :
       RegisterBlockRows (key :: rest) input after
 
 theorem register_installed_rows (installed : alloc.vec.Vec U32) :
-    ∀ (input : parse.Input) (i : Usize) (after : parse.Input),
-      parse.views.Input.register_installed_loop2 input installed i = ok after →
+    ∀ (input : parse.Input) (changed : Bool) (i : Usize) (after : parse.Input) (changed' : Bool),
+      parse.views.Input.register_installed_loop2 input installed changed i = ok (after, changed') →
       RegisterBlockRows (installed.val.drop i.val) input after := by
   partial_induct parse.views.Input.register_installed_loop2
-  intro loop ih input i after call
+  intro loop ih input changed i after changed' call
   dsimp only at call
   by_cases more : i < alloc.vec.Vec.len installed
   · simp only [more, ↓reduceIte] at call
     obtain ⟨key, indexed, call⟩ := bind_eq_ok call
     simp only [lift, bind_ok] at call
     obtain ⟨⟨display, named⟩, read, call⟩ := bind_eq_ok call
-    obtain ⟨views, written, call⟩ := bind_eq_ok call
+    obtain ⟨⟨regChanged, views⟩, written, call⟩ := bind_eq_ok call
     rw [alloc.vec.Vec.index_slice_index] at indexed
     obtain ⟨within, lookup⟩ := vec_index_val indexed
     let next := i.wrapping_add 1#usize
     have advance : next.val = i.val + 1 := usize_wrapping_succ_val i within (by scalar_tac)
     rw [List.drop_eq_getElem_cons within, ← lookup, ← advance]
-    exact .cons read written (ih _ next after call)
+    exact .cons read written (ih _ _ next after changed' call)
   · simp only [more, ↓reduceIte] at call
     cases Result.ok_injective call
     have tested : ¬ i.val < (alloc.vec.Vec.len installed).val := more
