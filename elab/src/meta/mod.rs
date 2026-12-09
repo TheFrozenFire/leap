@@ -1644,7 +1644,7 @@ pub struct Meta {
     branch_view_changes: u64,
     /// Changes to the instance tables and other checkpointed metadata that come without a new generation (the
     /// scope's local instances, module views).
-    entries_version: u64,
+    pub(crate) entries_version: u64,
     /// The tables of the last environment checkpoint, with what they depend on.
     checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
