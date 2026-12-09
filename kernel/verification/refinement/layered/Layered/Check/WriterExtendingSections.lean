@@ -25,12 +25,14 @@ open Aeneas Aeneas.Std Result Kernel Leap.Image Leap.EndStatement Leap.SessionTh
 
 /-! ### 1. The base image and its backing -/
 
-/-- The accessors of a loaded image return, and read the sections of the backing it was loaded from. -/
+/-- The accessors of a loaded image return (`u32s` on word-aligned sections), and read the sections of
+the backing it was loaded from. -/
 theorem base_image_reads {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
     (hl : Loaded all d img) {sec : Usize} (h1 : 1 ≤ sec.val) (h20 : sec.val ≤ 20) :
     (∃ sb, flat.Image.section_bytes (alloc.sync.Arc.deref img) sec = Result.ok sb ∧
       sectionBytes (bytesOf all) d sec.val = some (bytesN sb.val)) ∧
     (∃ n, flat.Image.records (alloc.sync.Arc.deref img) sec = Result.ok n ∧ n.val = d.countOf sec.val) ∧
+    (widths.getD (sec.val - 1) 0 % 4 = 0 → ∃ ws, flat.Image.u32s (alloc.sync.Arc.deref img) sec = Result.ok ws) ∧
     (∀ ws, flat.Image.u32s (alloc.sync.Arc.deref img) sec = Result.ok ws →
       ∀ j (hj : j < ws.val.length), u32At (bytesOf all) d sec.val j = some (ws.val[j]'hj).val) ∧
     (∀ ws, flat.Image.u64s (alloc.sync.Arc.deref img) sec = Result.ok ws →
