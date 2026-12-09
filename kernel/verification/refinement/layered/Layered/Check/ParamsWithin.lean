@@ -149,12 +149,10 @@ theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (
   exact ⟨_, r, hr, rfl⟩
 
 theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
-    {us : expr_ast.universe_args.UniverseArgs} {s2 : Slice U32} {i2 i' : core.slice.iter.Iter U32}
-    (hs2 : expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok s2) (hi : core.slice.Slice.iter s2 = Result.ok i2)
-    {b : Bool} (ha : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
-      inductive.params_within.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool i2 (t, ps) = Result.ok (b, i'))
-    (hb : ¬b = true) :
-    ∀ l ∈ UniverseArgs.toList us, InScope (arenaCell t.u.levels) ps.val hnd l := by
+    {ls : Slice U32}
+    (h : inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once (t, ps) ls =
+      Result.ok false) :
+    ∀ l ∈ ls.val, InScope (arenaCell t.u.levels) ps.val hnd l := by
   sorry
 
 theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :

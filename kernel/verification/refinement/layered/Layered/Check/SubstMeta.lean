@@ -1,7 +1,7 @@
 import Layered.Check.TermsPrivExt
 import Layered.Terms.Substitute
 
-/-! Simultaneous substitution extends the node and metadata tails of the caller's fork. -/
+/-! Simultaneous substitution only appends to the term arenas of the caller's fork. -/
 
 set_option autoImplicit false
 
@@ -12,13 +12,21 @@ namespace Layered.Check
 
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
+theorem StorageGrowth.refl (s : scope_backend.Storage) : StorageGrowth s s :=
+  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+
+theorem StorageGrowth.trans {a b c : scope_backend.Storage} (h : StorageGrowth a b) (k : StorageGrowth b c) :
+    StorageGrowth a c :=
+  ⟨h.packed.trans k.packed, h.extra.trans k.extra, h.level_args.trans k.level_args,
+    h.wide_masks.trans k.wide_masks, h.nats.trans k.nats, h.strs.trans k.strs, h.free_bounds.trans k.free_bounds⟩
+
 private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm) :
     ScopeStoreContract SI :=
   let C := storeContract L args
   { C with
     extendsSt := fun a b => C.extendsSt a b ∧ StorageGrowth a b
-    ext_refl := fun s => ⟨C.ext_refl s, .refl _, .refl _⟩
-    ext_trans := fun ab bc => ⟨C.ext_trans ab.1 bc.1, ab.2.1.trans bc.2.1, ab.2.2.trans bc.2.2⟩
+    ext_refl := fun s => ⟨C.ext_refl s, .refl _⟩
+    ext_trans := fun ab bc => ⟨C.ext_trans ab.1 bc.1, ab.2.trans bc.2⟩
     denotes_mono := fun ab => C.denotes_mono ab.1
     args_mono := fun ab => C.args_mono ab.1
     intern_spec := by
@@ -33,7 +41,7 @@ private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args 
       unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨.refl _, .refl _⟩
+      exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
     saveSubst_spec := by
       intro a e v d r b te tv inv he hv hr call
       obtain ⟨inv', ext⟩ := C.saveSubst_spec inv he hv hr call
@@ -45,27 +53,23 @@ private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args 
       · obtain ⟨_, _, call⟩ := bind_eq_ok call
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨.refl _, .refl _⟩
+        exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
       · obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨.refl _, .refl _⟩ }
+        exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ }
 
 private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : scope_backend.Storage}
     {e v depth : U32} {o : Option U32} {te tv : RawTerm}
-    (hok : StoreOK L a) (he : RawTermDenotes (arenaCell a.nodes) e te)
-    (hv : RawTermDenotes (arenaCell a.nodes) v tv)
+    (hok : StoreOK L a) (he : RawTermDenotes (termCell a) e te)
+    (hv : RawTermDenotes (termCell a) v tv)
     (call : scope_backend.Storage.single a e v depth = Result.ok (o, b)) :
     StorageGrowth a b := by
   sorry
 
-private theorem set_arguments_arenas {a b : scope_backend.Storage} {vs : alloc.vec.Vec U32}
-    (call : scope_backend.Storage.set_arguments a vs = Result.ok b) : b.nodes = a.nodes ∧ b.«meta» = a.«meta» := by
-  sorry
-
 private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : scope_backend.Storage}
     {e : U32} {vs : alloc.vec.Vec U32} {o : Option U32} {te : RawTerm} {args : List RawTerm}
-    (hok : StoreOK L a) (he : RawTermDenotes (arenaCell a.nodes) e te)
-    (hv : List.Forall₂ (RawTermDenotes (arenaCell a.nodes)) vs.val args)
+    (hok : StoreOK L a) (he : RawTermDenotes (termCell a) e te)
+    (hv : List.Forall₂ (RawTermDenotes (termCell a)) vs.val args)
     (call : scope_backend.Storage.many a e vs = Result.ok (o, b)) :
     StorageGrowth a b := by
   sorry
@@ -93,13 +97,5 @@ theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
     exact many_growth hok he (by rw [cells] at hv; exact hv) sub
-
-theorem terms_subst_many_meta_ext {a b : term.Terms} {e i : U32} {vs : Slice U32}
-    {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
-    (he : RawTermDenotes (termCell a.scope) e te)
-    (hv : List.Forall₂ (RawTermDenotes (termCell a.scope)) vs.val args)
-    (call : term.Terms.subst_many a e vs = Result.ok (i, b)) :
-    ArenaExtends a.scope.«meta» b.scope.«meta» := by
-  sorry
 
 end Layered.Check

@@ -79,27 +79,27 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
 section
 variable {nodes : scope_backend.Storage} {i : U32}
 
-theorem Found.app {f a : U32} (hf : Found nodes (.App f a) i) : arenaCell nodes i.val = some (.App f a) := by
+theorem Found.app {f a : U32} (hf : Found nodes (.App f a) i) : termCell nodes i.val = some (.App f a) := by
   sorry
 
-theorem Found.lam {t b : U32} (hf : Found nodes (.Lam t b) i) : arenaCell nodes i.val = some (.Lam t b) := by
+theorem Found.lam {t b : U32} (hf : Found nodes (.Lam t b) i) : termCell nodes i.val = some (.Lam t b) := by
   sorry
 
-theorem Found.pi {t b : U32} (hf : Found nodes (.Pi t b) i) : arenaCell nodes i.val = some (.Pi t b) := by
+theorem Found.pi {t b : U32} (hf : Found nodes (.Pi t b) i) : termCell nodes i.val = some (.Pi t b) := by
   sorry
 
 theorem Found.proj {o k s : U32} (hf : Found nodes (.Proj o k s) i) :
-    arenaCell nodes i.val = some (.Proj o k s) := by
+    termCell nodes i.val = some (.Proj o k s) := by
   sorry
 
-theorem Found.bound {k : U32} (hf : Found nodes (.Bound k) i) : arenaCell nodes i.val = some (.Bound k) := by
+theorem Found.bound {k : U32} (hf : Found nodes (.Bound k) i) : termCell nodes i.val = some (.Bound k) := by
   sorry
 
-theorem Found.free {k : U32} (hf : Found nodes (.Free k) i) : arenaCell nodes i.val = some (.Free k) := by
+theorem Found.free {k : U32} (hf : Found nodes (.Free k) i) : termCell nodes i.val = some (.Free k) := by
   sorry
 
 theorem Found.sort {l : U32} (hf : Found nodes (.«Sort» l) i) :
-    arenaCell nodes i.val = some (.«Sort» l) := by
+    termCell nodes i.val = some (.«Sort» l) := by
   sorry
 
 end
