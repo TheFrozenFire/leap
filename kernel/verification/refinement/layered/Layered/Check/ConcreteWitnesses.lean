@@ -301,7 +301,7 @@ theorem treeBlock_nestedSupported :
                               (fun i => Expr.map (Sigs.Prefix.step .refl) (Fin.elim0 i)) = _
                             congr 1; funext x; exact Fin.elim0 x
                           change TypeEqNoRec E₀ I .nil _ _
-                          dsimp only ([] : List _)
+                          dsimp only []
                           rw [h1, h2]
                           exact .single ⟨.one, Metalean.NestedExamples.indHere (E₀ := E₀) (I := I)
                             (fun p => Fin.elim0 p) (fun i => Fin.elim0 i)⟩

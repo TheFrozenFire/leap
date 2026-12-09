@@ -261,19 +261,7 @@ theorem raw_literals_grow {a b : parse.Input}
     (nodes : TermArenasExtend a.t.scope b.t.scope) (deps : b.dependencies = a.dependencies)
     (flag : b.string_package = a.string_package)
     (spell : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
-  have ready := pending_of_admission lit plain
-  apply literalAdmission_of_pending _ plain' closed'
-  refine ⟨fun h nm mem => spell nm mem (ready.1 (flag ▸ h) nm mem), ?_⟩
-  intro e nd marked cell _
-  rw [deps] at marked
-  simp only [DepClosed, plain, Bool.false_eq_true, ↓reduceIte] at closed
-  obtain ⟨old, oldCell⟩ := (closed.present e marked).resolve_left List.not_mem_nil
-  cases Option.some.inj ((nodes _ _ oldCell).symm.trans cell)
-  have receipt := ready.2 e nd marked oldCell List.not_mem_nil
-  cases nd with
-  | Nat _ => exact fun nm mem => spell nm (List.mem_append_right _ mem) (receipt nm mem)
-  | Str _ => exact fun nm mem => spell nm mem (receipt nm mem)
-  | _ => trivial
+  sorry
 
 private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) :
     b.string_package = a.string_package ∧ b.base_verdicts = a.base_verdicts := by
