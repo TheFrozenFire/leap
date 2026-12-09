@@ -374,7 +374,10 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::Trunc(b) => Some(mask(b, a[0])),
         Bi::OfNat(b) => if a[0] & 1 == 1 { Some(mask(b, a[0] >> 1)) } else { None },
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
-        Bi::PtrAddr => Some(a[1]),
+        Bi::PtrAddr => {
+            crate::obj::note_addr_use();
+            Some(a[1])
+        }
         Bi::ExprData | Bi::ExprHash | Bi::ExprEqv => {
             if bi == Bi::ExprEqv && a[0] == a[1] {
                 return Some(1);
@@ -1014,6 +1017,13 @@ fn renumber(code: &mut Code) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taking_an_address_is_counted() {
+        let before = crate::obj::addr_uses();
+        assert_eq!(eval_bi(Bi::PtrAddr, [0, 0x1000]), Some(0x1000));
+        assert_eq!(crate::obj::addr_uses(), before + 1);
+    }
 
     #[test]
     fn sequential_assignments_preserve_cycles_duplicates_and_unchanged_variables() {

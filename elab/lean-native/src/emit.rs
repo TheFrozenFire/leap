@@ -49,6 +49,7 @@ const CELL_CONTEXT: u32 = std::mem::offset_of!(NativeCtx, cell_context) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
+const ADDR_USES: u32 = std::mem::offset_of!(NativeCtx, addr_uses) as u32;
 const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
 const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
 const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
@@ -864,7 +865,19 @@ impl Fun<'_> {
             _ => {}
         }
         match form {
-            Form::PtrAddr => return vs[1].clone(),
+            Form::PtrAddr => {
+                // `obj::note_addr_use`, through the context's pointer to the thread's count.
+                let cp = self.t();
+                self.line(&format!("{cp} = getelementptr i8, ptr %ctx, i64 {ADDR_USES}"));
+                let cell = self.t();
+                self.line(&format!("{cell} = load ptr, ptr {cp}"));
+                let n = self.t();
+                self.line(&format!("{n} = load i64, ptr {cell}"));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.line(&format!("store i64 {n1}, ptr {cell}"));
+                return vs[1].clone();
+            }
             Form::BytesSize { string } => {
                 // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
                 // terminator.
