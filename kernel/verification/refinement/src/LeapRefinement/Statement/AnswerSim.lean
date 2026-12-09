@@ -582,6 +582,13 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
         · exact Reads.coherent P.wf hnd hΓ hrd h2 (by rw [hsub]; exact htyp₀)
   | mutualDefs defs sf => simp [Decl.safe] at hsd
 
+/-- `RowMatchesE` ignores the quotient ghost names that `eraseQuotMetaRow` forgets. -/
+theorem rowMatchesE_eraseQuotMetaRow {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {row : Row}
+    {rc : RoleCoord (ζ := ζ)} (h : RowMatchesE E ρ row rc) :
+    RowMatchesE E ρ (eraseQuotMetaRow row) rc := by
+  obtain ⟨n₀, ps₀, ty₀, kind, u, p⟩ := row
+  cases kind <;> exact h
+
 /-- `InspectAnswerHolds` for a `getDecl` event returning `rawRow` decoded to `row ∈ allRows es`,
 evaluated at any `P` denoting and realizing a prefix `es.take mIdx` with provenance.
 Proof idea:
@@ -600,7 +607,26 @@ theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, Li
     (hnameEq : row.name = nm) (hin : ∀ r ∈ allRows es, r.name = nm → row = eraseQuotMetaRow r) :
     InspectAnswerHolds P.E (Roles.ofModel P.ρ) ((es.take mIdx).map (·.decl)) m
       ⟨.inspect iid (.getDecl rawName), .Ok rawRow⟩ := by
-  sorry
+  refine ⟨nm, row, hnm, hread, hnameEq, fun rc hrc => ?_, ?_⟩
+  · obtain ⟨row', hrow', rfl⟩ :=
+      List.mem_map.mp ((P.denotes.dom nm).mp ⟨rc, hrc⟩)
+    have hall : row' ∈ allRows es := by
+      rw [hP] at hrow'
+      simp only [logical, List.mem_filter, allRows, List.mem_flatMap] at hrow' ⊢
+      obtain ⟨⟨e, he, hre⟩, -⟩ := hrow'
+      exact ⟨e, List.mem_of_mem_take he, hre⟩
+    rw [hin row' hall rfl]
+    exact rowMatchesE_eraseQuotMetaRow
+      (rowMatchesE_of_pred (inv_take h mIdx) hP hprov hreal hrow' hrc)
+  · rintro ⟨d, hd, hflag, hnmd⟩
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+    have he' : e ∈ es := List.mem_of_mem_take he
+    obtain ⟨i, hi, hei⟩ := List.getElem_of_mem he'
+    have hrows : RowsOf (es.take i) e.decl e.rows := h.rows i _ (hei ▸ List.getElem?_eq_getElem hi)
+    obtain ⟨row', hrow', hname'⟩ := List.mem_map.mp (primaryNames_subset_rowsOf hrows nm hnmd)
+    have hall : row' ∈ allRows es := List.mem_flatMap.mpr ⟨e, he', hrow'⟩
+    rw [hin row' hall hname']
+    exact flagged_row_of_rowsOf hrows hflag row' hrow'
 
 /-! ### Top-level pure M5 trace assembly -/
 
