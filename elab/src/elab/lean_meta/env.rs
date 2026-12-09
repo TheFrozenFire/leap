@@ -3022,7 +3022,7 @@ pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: CoreRef<'_>
     let env = state.get_owned().borrow().env().to_owned();
     let already = {
         let checked = Env::resolve(rt, env.borrow())?;
-        if checked.engine() {
+        if checked.engine() && !lean_states(checked.exts()) {
             let p = match rt.host.exts.congr_kinds_ext {
                 Some(p) => p,
                 None => {
@@ -3034,21 +3034,17 @@ pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: CoreRef<'_>
             };
             let env_ext = p.field(0);
             let version = exts_version(checked.exts())?;
-            if may_have_local_ext_state(rt, env_ext, version)? {
-                let st = self::state(rt, env_ext, version)?;
-                let mut tree = st.ref_handle().field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?;
-                let mut found = false;
-                while let lean::TreeImplView::Inner(node) = tree.view() {
-                    match n.borrow().quick_cmp(node.k()) {
-                        std::cmp::Ordering::Less => tree = node.l(),
-                        std::cmp::Ordering::Greater => tree = node.r(),
-                        std::cmp::Ordering::Equal => { found = true; break; }
-                    }
+            let st = env_state(rt, env_ext, version, checked)?;
+            let mut tree = st.ref_handle().field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?;
+            let mut found = false;
+            while let lean::TreeImplView::Inner(node) = tree.view() {
+                match n.borrow().quick_cmp(node.k()) {
+                    std::cmp::Ordering::Less => tree = node.l(),
+                    std::cmp::Ordering::Greater => tree = node.r(),
+                    std::cmp::Ordering::Equal => { found = true; break; }
                 }
-                found
-            } else {
-                false
             }
+            found
         } else {
             false
         }
