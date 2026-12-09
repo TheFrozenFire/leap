@@ -2173,7 +2173,7 @@ impl<C: Core> Elab<C> {
     /// name. Returns the proof of the step and the new goals; `tactic` names the conv tactic in errors.
     pub(super) fn conv_congr(&mut self, tactic: &str, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(Expr, Vec<Expr>)> {
         let infos = self.param_deps(f, args.len())?;
-        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "'congr' conv tactic failed to create congruence theorem".to_string() };
+        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "`congr` conv tactic failed to create congruence theorem".to_string() };
         let fail = || err(fail_msg.clone());
         let cannot_select = || err(format!("`{tactic}` conv tactic failed, cannot select argument"));
         let mut kinds = if arg_zero {

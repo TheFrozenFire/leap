@@ -2525,7 +2525,13 @@ impl<C: Core> Elab<C> {
             r
         })?;
         if self.m.st_ref().ex.lbr(abst) == 0 {
-            return Err(self.rewrite_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], "Did not find an occurrence of the rewrite pattern".into()));
+            let old_t = self.m.transparency();
+            let old_no_offset = std::mem::replace(&mut self.m.cfg_mut().no_offset, !cfg.offset_constraints);
+            self.m.set_transparency(cfg.transparency);
+            let ex = self.rewrite_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], "Did not find an occurrence of the rewrite pattern".into());
+            self.m.set_transparency(old_t);
+            self.m.cfg_mut().no_offset = old_no_offset;
+            return Err(ex);
         }
         let e_new = self.m.st().instantiate1(abst, rhs);
         let e_new = self.m.instantiate_mvars(e_new);
