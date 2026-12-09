@@ -2982,53 +2982,88 @@ unsafe fn destroy(mut o: O) {
         // finalizer; `stack[..len]` is initialized; `with_free` ends before any finalizer in `RELEASES` runs.
         unsafe {
             loop {
-                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                let Some(h) = r.header() else { return Some(o) };
+                if is_scalar(o) {
+                    return Some(o);
+                }
+                let h = &*o;
                 let tag = h.tag;
                 let size = h.cs_sz as usize;
                 let mut next: O = std::ptr::null_mut();
-                let free_sz = if let Some((_, fields)) = r.ctor_header_and_fields() {
-                    release_ctor_children(fields, |c| {
-                        if next.is_null() {
-                            next = c;
-                        } else if len < 64 {
-                            stack[len].write(c);
-                            len += 1;
-                        } else {
-                            push_overflow(&mut overflow, c);
+                let free_sz = if tag <= MAX_CTOR_TAG {
+                    let n = h.other as usize;
+                    if n != 0 {
+                        let fields = std::slice::from_raw_parts((o as *const Ref<'_>).add(1), n);
+                        release_ctor_children(fields, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                    }
+                    if size > 0 && size <= SMALL {
+                        #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                        {
+                            let c = (size + 7) >> 3;
+                            *(o as *mut *mut u8) = free.heads[c];
+                            free.heads[c] = o as *mut u8;
+                            if !next.is_null() {
+                                o = next;
+                                continue;
+                            }
+                            if len > 0 {
+                                len -= 1;
+                                o = stack[len].assume_init();
+                                continue;
+                            }
+                            if let Some(prev) = overflow.pop() {
+                                o = prev;
+                                continue;
+                            }
+                            return None;
                         }
-                    });
-                    Some(if size > 0 && size <= SMALL { size } else { r.cell_size() })
-                } else if tag == STRING || tag == SCALAR_ARRAY {
-                    Some(r.cell_size())
-                } else if tag == ARRAY {
-                    let elems = r.array_parts().expect("array").1;
-                    release_ctor_children(elems, |c| {
-                        if next.is_null() {
-                            next = c;
-                        } else if len < 64 {
-                            stack[len].write(c);
-                            len += 1;
-                        } else {
-                            push_overflow(&mut overflow, c);
-                        }
-                    });
-                    Some(r.cell_size())
-                } else if tag == CLOSURE {
-                    let elems = r.closure_parts().expect("closure").1;
-                    release_ctor_children(elems, |c| {
-                        if next.is_null() {
-                            next = c;
-                        } else if len < 64 {
-                            stack[len].write(c);
-                            len += 1;
-                        } else {
-                            push_overflow(&mut overflow, c);
-                        }
-                    });
-                    Some(r.cell_size())
+                        #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                        Some(size)
+                    } else {
+                        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                        Some(r.cell_size())
+                    }
                 } else {
-                    None
+                    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                    if tag == STRING || tag == SCALAR_ARRAY {
+                        Some(r.cell_size())
+                    } else if tag == ARRAY {
+                        let elems = r.array_parts().expect("array").1;
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                        Some(r.cell_size())
+                    } else if tag == CLOSURE {
+                        let elems = r.closure_parts().expect("closure").1;
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                        Some(r.cell_size())
+                    } else {
+                        None
+                    }
                 };
                 if let Some(sz) = free_sz {
                     raw_free(o, sz, Some(free));

@@ -58,7 +58,7 @@ impl FunctionIndex {
             if word == 0 { return None; }
             if word & !self.id_mask == fingerprint {
                 let id = (word & self.id_mask) - 1;
-                if matches(fns[id as usize].name) { return Some(id); }
+                if matches(fns.imported_name(id as usize)) { return Some(id); }
             }
             i = (i + 1) & mask;
         }
