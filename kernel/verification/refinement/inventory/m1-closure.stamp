@@ -2,67 +2,61 @@
 # Dispositions: D=linked transparent def, H=host/runtime/opaque axiom or choice, I=in-house pool delivery/catch boundary, O=open (closure-reachable behind unproved dead guard), U=mechanically unreachable from M1-M3 roots (or proved unreachable)
 
 [generated_stamp]
-commit f7b82d7bdb6494ad6be61fb6a1726310570cc2dd
+commit fd7185ea7f627c08c4ea1aaaf748914cfb017492
 patches none
 mode whole
-sources 8e52ad7497e941ac3d7cbb56d172e90163b49a9ff2fca67f4660897b52eb1b21
-generated ae66640b0db8aadf98397e6829562cf8707080e57b6fe54f4ae29e2bdc583ebe
+sources 3954f759247541729041c160d452d4dc5830b0b4310cba669c39c79f3913ceae
+generated ab798c7a2c2eff4ee250d15843b3e9a28c3c758f39edb09fa90a66da840d9b4c
 charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
-aeneas 2b74466
+aeneas 2b744668
 lean leanprover/lean4:v4.36.0-rc2
 
 [callback_site_exclusions]
 EXCLUSION	M1_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 EXCLUSION	M1_M3_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 
-[open_packed_page_initializers]
-storage.page_cache.Pages.get	storage/page_cache.rs	self.cache[super_idx].get_or_init	superpage lock array
-storage.page_cache.Pages.get	storage/page_cache.rs	sub[sub_idx].get_or_init	decoded page
-
 [counts]
-template.types=47  template.funs=557  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=3  m1_m3.callsites=3692  unclassified=0
-callsites.m1_m3: total=3692  D=3409  H=245  I=17  O=21  U=0
+template.types=50  template.funs=577  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=3  m1_m3.callsites=4160  unclassified=0
+callsites.m1_m3: total=4160  D=3878  H=250  I=17  O=15  U=0
 closure.m1_public:
-  type          reachable= 25  D= 21  H=  1  I=  1  O=  2  U=  0
-  fun           reachable=274  D=244  H= 19  I=  4  O=  7  U=  0
+  type          reachable= 29  D= 27  H=  0  I=  1  O=  1  U=  0
+  fun           reachable=308  D=275  H= 23  I=  4  O=  6  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  3  D=  0  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 40  D=  0  H= 38  I=  0  O=  2  U=  0
 closure.m1_callbacks:
-  type          reachable= 25  D= 21  H=  1  I=  1  O=  2  U=  0
-  fun           reachable=274  D=244  H= 19  I=  4  O=  7  U=  0
+  type          reachable= 29  D= 27  H=  0  I=  1  O=  1  U=  0
+  fun           reachable=308  D=275  H= 23  I=  4  O=  6  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  3  D=  0  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 40  D=  0  H= 38  I=  0  O=  2  U=  0
 closure.m1_m3_callbacks:
-  type          reachable= 27  D= 21  H=  3  I=  1  O=  2  U=  0
-  fun           reachable=284  D=249  H= 24  I=  4  O=  7  U=  0
+  type          reachable= 31  D= 27  H=  2  I=  1  O=  1  U=  0
+  fun           reachable=318  D=280  H= 28  I=  4  O=  6  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  3  D=  0  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 40  D=  0  H= 38  I=  0  O=  2  U=  0
 
 [sha256]
-a76d269726b74df8be643ef56773dcd82d089c2010ae8f609863b8914a36e908  generated/Kernel/Funs.lean
-83f64888754c7f0d01441253ccd3b97d96bd41deb22c516e42bbc03e3adb630c  generated/Kernel/FunsExternal.lean
-2f293f94fa23adcffaeb44bc02ca5bc24adc1153029ea2d502895f4d6311750a  generated/Kernel/FunsExternal_Template.lean
-92f7d1501483c9fa694f9ce89131ad99601f2ca5879cf478f8d58fd617ff8874  generated/Kernel/Generated.stamp
+935cad6adfda1a98e4a092892d9e1c1baa67d1a061dff52f63b5f3aca830fd4b  generated/Kernel/Funs.lean
+e766f57b07ad8e5c09617049d0c005183da7ac66cfc8d9d501ad1a480aea7d22  generated/Kernel/FunsExternal.lean
+e5897fc425d21408fdb2fc447c783d5d0273275e8fea354206a001ff772ef20e  generated/Kernel/FunsExternal_Template.lean
+01f6ed3cea8f04bd9e05b414b98eabe1b4723e3effbea25c3a5b9a08c215ef2c  generated/Kernel/Generated.stamp
 469cfaad001e3d70ba02fce93f46b5338646c5bd9e1050cfbae7cb9c66386da5  generated/Kernel/Monotonicity.lean
-95fa82e21e482a6aa7ff2f711b6310cce7feda71023b8475c3f678f41d202635  generated/Kernel/Types.lean
-c139858095f7360150166305a0b1befcbc2b8c5d2b7f6cecfd5526f9710e4f74  generated/Kernel/TypesExternal.lean
-39e1fe0efdeb3090d9ab499ab332820a22bbd21e2cebb7fa70e644fd89b40425  generated/Kernel/TypesExternal_Template.lean
-a0df1f594855754366d49e46476a45284c648769cf169b986e7932185f5db6e3  inventory/m1-callsites.tsv
-475cd5a24438d78e00899dbb766deb9874c72402e1cc80008018acc2b31d56da  inventory/m1-closure.tsv
+9f1e5356d030932f7168386f81ce22b23f93c6fb8ef8fbd8af1aae3eb9f58775  generated/Kernel/Types.lean
+dd9f32cb4138ba6c52b5e5e90de7ed3061ff5901acbe5b57b967004ff259afc3  generated/Kernel/TypesExternal.lean
+80cd2eac2395ec5422bfc9f616e493d604d7c4b9d90b42f8de290aa0d40eec70  generated/Kernel/TypesExternal_Template.lean
+5a494140b9eb5021ad040026b22d9e92c4a9bec425edfacf6fc433024d3d8f33  inventory/m1-callsites.tsv
+9cdfe96b16fd1291bfc0d2db0c547e7ac0ae9d0b6fa24c3e72f84e606f2bf2f3  inventory/m1-closure.tsv
 e3351cf4496ea718f62955f0392477a96291f76fc0eb6dd5139341f9c748a7d3  models/KernelModel/BigUint.lean
 129662aa592dddef1709a9f78ae56fc1a1811826b4c1394c47dd7c4ff8fda90b  models/KernelModel/BigUintTypes.lean
-ea14c2e6ef96e129e6fd5d1e0461fdcfc2835344704609f99e48e8ac5d038708  models/KernelModel/Collections.lean
-74fea671e41a320d82d4d64087d02e56e1dbb1f516de2e3e7454fa85bb1de581  models/KernelModel/CollectionsTypes.lean
+a5c06c2163c73cdde0244fb85a0976e7fac9a37e1ad3627cf99eb0e63045b886  models/KernelModel/Collections.lean
+893e54ce2928479eb71d3e3545303f2e389a41d2670d8d6cb5bc9de8d4da0f24  models/KernelModel/CollectionsTypes.lean
 2a50d7065f8feb0f51fb1eea7d6d2c5af3481dae3497d54608d16e43c51b4a3e  models/KernelModel/FlatCast.lean
 3dfabb99d2ee354871cf177524e893fa0b97eb4299247f99273a1c4ab06c8df0  models/KernelModel/FxHash.lean
-7978e6a11da8fe32551f5353a5e790e326cd84c9c8f902f814feb36e3d4f6230  models/KernelModel/HashExternal.lean
-70d5450579809f92577507b16bd0b522bf5dfa1bc600b2b6b924159143d43d50  models/KernelModel/Packed.lean
-32f7bc0ff6ab2f05ba97938b8b5c3a7d1eb0c030cd4ba7962936d19a522b97ad  models/KernelModel/PackedTypes.lean
+35416ad1788d93881e0f58c3a632c37992a44f6145415d5107cfab7243ba2b89  models/KernelModel/HashExternal.lean
 62078b4578ded8829b213bafb980fdf1110e183e073e556dd1eb6738ee29b0f9  models/KernelModel/PollToken.lean
-11661c7dcb984838e0e2500cbec0da049d3d7d204f578bae935557429ca30ebd  models/KernelModel/Std.lean
-c07d85af7d267e37585fef1f8becd3afc8fb56f9e7494ca457df60d1b31c9485  models/KernelModel/StdExtra.lean
+ab7f7ea44e03b232b456d6592de90c80d471ef16488869773aca3ef43ae87ee0  models/KernelModel/Std.lean
+382473023dc4e0380e707014c1fad051e571f6fcc52269107b1cc158b5bd4871  models/KernelModel/StdExtra.lean
 ce9c902520efd6cd4e71a1312610993caf8af95d833f1c008ab196fbe2382d01  models/KernelModel/StdTypes.lean
-ac096dce6f78bdd95f3b0294f712da8a5b436625ecb69331ee7af9820a166939  models/KernelModel.lean
+9f1eb3c22f0765a78a63acf06c8a8b86745b5114d74afeeac875ac862ccee98c  models/KernelModel.lean

@@ -159,17 +159,14 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     ):
         return ("O", "unproved-dead-trait-slot")
 
-    # M4 flat-image / packed-artifact branches (behind `flat = some _`; open until proved dead).
-    if name == "storage.page_cache.Pages.get":
-        # The opaque getter initializes both the superpage's locks and the decoded page.
-        return ("O", "packed-superpage-and-decoded-page-get-or-init")
-    if name.startswith(("flat.", "storage.packed.", "storage.page_cache.Pages.")) or name == "storage.page_cache.Pages":
+    # M4 flat-image branches (behind `flat = some _`; open until proved dead).
+    if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
     # In-house concurrent shell boundary: ONLY pool delivery and catch.
     if name.startswith("parse.checkers."):
         return ("I", "in-house-pool-delivery")
-    if name in ("parse.claim_range", "parse.catch_worker", "parse.Input.ensure_quiescent"):
+    if name in ("parse.claim_range", "parse.catch_worker"):
         return ("I", "in-house-pool-catch")
 
     # Host / atomic / TLS cancellation & checkpoint counter primitives.
@@ -208,7 +205,10 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         return ("H", "host-any-typeid")
     if name in ("std.env.var_os", "std.io.stdio._eprint"):
         return ("H", "host-env-stderr")
-    if name in ("alloc.vec.Vec.capacity", "core.mem.size_of"):
+    if name.startswith("core.slice.Slice.sort_unstable"):
+        # The order of elements that compare equal is std's choice.
+        return ("H", "host-unstable-sort-order")
+    if name in ("core.mem.size_of", "core.mem.size_of_val"):
         return ("H", "host-abi-capacity")
 
     raise ValueError(f"Unclassified reachable axiom: ({kind}) {name} in {defined_in}")
@@ -370,14 +370,6 @@ def main() -> int:
     stamp_lines.extend((GEN / "Generated.stamp").read_text().splitlines())
     stamp_lines.extend(["", "[callback_site_exclusions]"])
     stamp_lines.extend(exclusions)
-    if sym_info.get("storage.page_cache.Pages.get", ())[:1] != ("O",):
-        raise SystemExit("Expected an open host disposition for the packed page getter")
-    stamp_lines.extend([
-        "",
-        "[open_packed_page_initializers]",
-        "storage.page_cache.Pages.get\tstorage/page_cache.rs\tself.cache[super_idx].get_or_init\tsuperpage lock array",
-        "storage.page_cache.Pages.get\tstorage/page_cache.rs\tsub[sub_idx].get_or_init\tdecoded page",
-    ])
     stamp_lines.append("")
     stamp_lines.append("[counts]")
     n_mod_ax = sum(1 for k, _, _ in model_internals if k == "model_axiom")
