@@ -781,4 +781,165 @@ theorem teleIdxEqNoRec_of_conv_zc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig
           exact h⟩)
       exact (Layered.Check.typeEqNoRec_symm hT).conv hl
 
+theorem aux_exit_idx_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (r : Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields.length)
+    (r_ord : Ren (bev.fe.np + ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).ordBefore
+        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val).length)
+      (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
+        ((blockSig P b syn bev).auxCtors a c).ctorNrecFields))
+    (hσ : (P.E.snoc (.inductive (blockOf P b syn bev)))[
+        (blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
+        (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c] ⊢[.noRec]
+      (fun v => .var (r_ord v)) ⊣
+      (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
+        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
+        ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le).map
+        (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl))
+    (hag : ∀ v, ((toPubPrefix (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
+          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).val
+          ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt.le v).subst
+          (fun w => (.var (auxToPosRen
+            (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq
+              ((bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).recFields[r]).isLt
+              (bev.dims_aux_nf a c)))
+            (Nat.add_assoc _ _ _).symm ((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c) w) :
+              Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _))) =
+        .var (r_ord v)) :
+    let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
+    let g := ev.recFields[r]
+    let ρ_g : Ren (bev.fe.np + g.val)
+        (bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
+          ((blockSig P b syn bev).auxCtors a c).ctorNrecFields) :=
+      auxToPosRen (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq g.isLt (bev.dims_aux_nf a c)))
+        (Nat.add_assoc _ _ _).symm ((bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c)
+    ∀ i : Fin (bev.fe.nidx (ev.recTargetFin r)),
+      ∃ T, DefeqNoRec P.E (blockOf P b syn bev)
+        ((blockOf P b syn bev).params.map (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) ++
+          (P.E.snoc (.inductive (blockOf P b syn bev))).allFieldTele .here Level.param .var (.inr a) c ++
+          Ctx.substN (fun v => .var (r_ord v)) (ev.recArity r)
+            ((collapseTele P ev g.val g.isLt.le (ev.recTele r)).map
+              (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl)))
+        ((extMap P b syn bev (ev.recIndices r i)).subst
+          (Subst.liftN (fun v => .var (ρ_g v)) (ev.recArity r)))
+        ((((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) (ev.recIndices r i)).subst
+            ((collapseSubst P ev g.val g.isLt.le).liftN (ev.recArity r))).map
+            (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl)).subst
+          (Subst.liftN (fun v => .var (r_ord v)) (ev.recArity r)))
+        T := by
+  intro ev g ρ_g i
+  let I := blockOf P b syn bev
+  let E₁ := P.E.snoc (.inductive I)
+  let stepSig : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev)) := .step .refl
+  let preStep : P.E.as ⟶ E₁.as := Env.Prefix.step .refl
+  have hMaps : HeadRuleSet.MapsTo preStep.sigs .all (HeadRuleSet.noRec (ζ₀ := P.ζ) (ι := blockSig P b syn bev)) :=
+    fun _ _ _ => trivial
+  let Γ_F := I.params.map stepSig ++ E₁.allFieldTele .here Level.param .var (.inr a) c
+  let j := Fin.natAdd b.types.length a
+  let cExp := c.cast (bev.dims_aux_ctors a)
+  let arity := ev.recArity r
+  let t' := ev.recTargetFin r
+  let Δ := ev.recTele r
+  let σ₁ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (r_ord v)
+  let σ₂ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _ _ := fun v => .var (ρ_g v)
+  have hΓF : E₁[Γ_F] ⊢[.noRec] ok := auxField_ctxWF_noRec P b syn bev hlay a c
+  have hΓF_tele : TeleWFR E₁ .noRec (fun _ => True) .nil Γ_F := by
+    have hgo : ∀ {n : Nat} {Γ : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length 0 n},
+        E₁[Γ] ⊢[.noRec] ok → TeleWFR E₁ .noRec (fun _ => True) .nil Γ := by
+      intro n Γ h
+      induction Γ with
+      | nil => exact .nil
+      | snoc Γ' t ih =>
+        cases h with
+        | snoc h' ht =>
+          obtain ⟨u, hu⟩ := ht
+          exact .snoc (ih h') ⟨u, trivial, by simpa [Tele.nil_append] using hu⟩
+    exact hgo hΓF
+  have hrecG : ev.isRec g = true := ev.recFields_get_isRec r
+  have ⟨hΔ, hconv⟩ := recExit_spec ev g hrecG
+  obtain ⟨tSyn, idxSyn, hsRec, hArgsLen, htSynVal, hArgsRd, hIdxRd⟩ := recExit_reads_zc P b syn bev j cExp r
+  have hWalk := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j cExp
+    ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
+  have ⟨_, hTailCl⟩ := fieldWalk_closedAt P b syn hlay j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
+  have hTailAv := ((syn_ctor_avoidsPriv P b syn bev hlay j cExp).2.2.2 ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).2.1
+  have hTailExit := hWalk.2.1; rw [hsRec] at hTailExit
+  obtain ⟨hdTail, _, hTailSp, hIdxLen, hIdxClean⟩ := hTailExit
+  have hStage := aux_stagePrefix_substWF P b syn bev hlay a c g
+  have hTE := aux_exit_teleEquiv_zc P b syn bev hlay a c r r_ord hσ hag
+  -- contexts and substitutions
+  have hcolWF := collapse_teleWF P ev g.val g.isLt.le hΔ
+  have hcolMap : TeleWFR E₁ .noRec (fun _ => True) ((ordCtx P ev g.val g.isLt.le).map stepSig)
+      ((collapseTele P ev g.val g.isLt.le Δ).map stepSig) :=
+    TeleWFR.map (K₂ := .noRec) preStep hMaps hcolWF
+  have hΓ : E₁[Γ_F ++ Ctx.substN σ₁ arity ((collapseTele P ev g.val g.isLt.le Δ).map stepSig)] ⊢[.noRec] ok :=
+    (TeleWFR.substitution hσ hcolMap).appendCtxWF hΓF
+  have hσc : E₁[Γ_F ++ Ctx.substN σ₁ arity ((collapseTele P ev g.val g.isLt.le Δ).map stepSig)] ⊢[.noRec]
+      σ₁.liftN arity ⊣ (ordCtx P ev g.val g.isLt.le ++ collapseTele P ev g.val g.isLt.le Δ).map (.step .refl) := by
+    rw [Ctx.map_append]; exact SubstWFR.liftN hcolMap hσ
+  have hCE : Layered.Check.CtxEquivNoRec P.E I
+      (Γ_F ++ Ctx.substN σ₂ arity (extMapCtx P b syn bev Δ))
+      (Γ_F ++ Ctx.substN σ₁ arity ((collapseTele P ev g.val g.isLt.le Δ).map stepSig)) :=
+    ctxEquivNoRec_symm (Layered.Check.TeleEquivNoRec.toCtxEquiv (Layered.Check.CtxEquivNoRec.of_teleWF hΓF_tele) hTE)
+  have hρ : E₁[Γ_F ++ Ctx.substN σ₁ arity ((collapseTele P ev g.val g.isLt.le Δ).map stepSig)] ⊢[.noRec]
+      σ₂.liftN arity ⊣ extMapCtx P b syn bev (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+        teleTake ev.Φ g.val g.isLt.le ++ Δ) := by
+    unfold extMapCtx
+    rw [axMapCtx_append]
+    intro v
+    exact Layered.Check.defeqNoRec_ctxEquiv hCE (SubstWFR.liftN (extMap_teleWF P b syn bev hlay hΔ) hStage v)
+  -- index syntax
+  have hiLen : i.val < idxSyn.length := by
+    have h1 := i.isLt; have h2 := bev.dims_idx t'
+    have h3 : idxSyn.length = syn.arity t'.val := by
+      cases tSyn with
+      | inl s₀ =>
+        have hv : s₀.val = t'.val := htSynVal
+        rw [← hv]; exact hIdxLen
+      | inr a₀ =>
+        have hv : b.types.length + a₀.val = t'.val := htSynVal
+        rw [← hv]; exact hIdxLen
+    rw [h3, ← h2]; exact h1
+  let tI : OpenTerm := idxSyn[i.val]'hiLen
+  have hSubArg : tI ∈ (syn.tails j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).spine.2 := by
+    rw [hTailSp]; exact List.mem_append_right _ (List.getElem_mem hiLen)
+  have htI_cl : (OpenTerm.close bev.priv tI).ClosedAt 0 :=
+    openTerm_close_closedAt bev.priv ((openTerm_closedAt_spine hTailCl).2 tI hSubArg)
+  have htI_avP : tI.AvoidsPriv bev.priv := (avoidsPriv_spine hTailAv).2 tI hSubArg
+  have ⟨htI_men, htI_indep⟩ := hIdxClean tI (List.getElem_mem hiLen)
+  have htI_av := avoidsPriv_close_avoidsNames P b syn bev tI htI_avP htI_men
+  have ⟨hFrCol, hPhiEq⟩ := ordLocalMap_spec P b syn bev hlay (j := j) (cExp := cExp) g.val g.isLt.le arity
+    ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)
+    tI hWalk.2.2.1 htI_indep
+  -- expanded typing of the index
+  have hΓΔ_exp_wf : bev.fe.teleEnv[bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+      teleTake ev.Φ g.val g.isLt.le ++ Δ] ⊢ ok :=
+    (bev.fe.exp_to_tele_teleWF hΔ).appendCtxWF (bev.fe.exp_to_tele_ctxWF (ev.ctxWF_prefix g.val g.isLt.le))
+  have ⟨uBody, hBody⟩ := pi_body_sort (bev.fe.exp_to_tele hconv.right)
+  have ⟨hArgs_tele, _⟩ := famAx_apps_inv P.wf bev.fe hΓΔ_exp_wf t'
+    (paramVars bev.fe.np (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))) (ev.recIndices r) hBody
+  have hiExpTy := bev.fe.tele_to_exp (hArgs_tele (Fin.natAdd bev.fe.np i))
+  simp only [Fin.append_right] at hiExpTy
+  have hclean := clean_extMap_eq_collapse_at P b syn bev hlay (j := j) (c := cExp) g.val g.isLt.le
+    (d := 0) (k := arity) (Δ := Δ)
+    (ρ_exp := σ₂.liftN arity) (σ_col := σ₁.liftN arity)
+    (φ₁ := localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
+      (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst) (bev.fe.np + g.val + arity))
+    (φ₂ := ordLocalMap ev g.val g.isLt.le arity (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
+      (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst))
+    (t := OpenTerm.close bev.priv tI) (e := ev.recIndices r i)
+    hΓ hΔ hρ hσc
+    (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
+    htI_cl hFrCol
+    (fun x v₁ v₂ h1 h2 => Or.inl (by
+      have hv := hPhiEq x v₁ v₂ h1 h2
+      change (σ₂.liftN arity v₁) = (σ₁.liftN arity v₂)
+      have e1 : σ₂.liftN arity v₁ = (Expr.var v₁).subst (σ₂.liftN arity) := rfl
+      rw [e1, hv, subst_liftN_comp_zc]
+      congr 1
+      funext w
+      exact hag w))
+    htI_av (hIdxRd i hiLen) hiExpTy
+  exact ⟨_, hclean⟩
+
 end Model
