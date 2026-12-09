@@ -164,14 +164,14 @@ theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : La
 theorem safeTerm_of_infer_full {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
     (hsafe : Δ.unsafe_ = false) (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
     SafeTerm W Δ.params e := by
-  sorry
+  exact derives_safeCheck hd rfl hsafe rfl
 
 theorem safeTerm_of_checkValue {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
     {allSame : Bool} {v ty : U32} {τ : CVal}
     (hsafe : Δ.unsafe_ = false) (hinfTy : Derives W Δ (.infer .full CEnv.empty ty τ))
     (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
     SafeTerm W Δ.params v := by
-  sorry
+  exact derives_safeCheck hd hsafe rfl (safeTerm_of_infer_full hsafe hinfTy)
 
 private theorem nd_eq {node : U32 → Option expr_ast.Node} {e : U32} {a b : expr_ast.Node}
     (h : node e = some a) (h' : node e = some b) : a = b :=
@@ -885,6 +885,54 @@ theorem predBindingTable_litN_eq {P : Model.Pred} {ν : Model.Renaming} {W : Lay
 
 /-! ### 4. Tree-to-DAG reading equivalences & native soundness adapter -/
 
+private theorem lv_eq' {lv : U32 → Option level_ast.Univ} {e : U32} {a b : level_ast.Univ}
+    (h : lv e = some a) (h' : lv e = some b) : a = b :=
+  Option.some.inj (h.symm.trans h')
+
+theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {b}, b ∈ l2 → ∃ a ∈ l1, R a b
+  | _, _, .nil, _, h => absurd h List.not_mem_nil
+  | _, _, .cons hab hrest, b, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self .., hab⟩
+    · obtain ⟨a, ha, hr⟩ := forall₂_mem_right hrest h
+      exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
+
+/-- A physical level using only `psH` decodes to a model level whose parameters are in `psN`. -/
+theorem physLevel_paramsIn {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
+    {psH : List U32} {psN : List Model.Name}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN) :
+    ∀ {l : U32} {u : Model.ULevel}, PhysLevelTree (srcLevelsOfWorld W) decodeName l u →
+      W.LevelUsesOnly l psH → u.ParamsIn psN := by
+  intro l u hl hu
+  induction hl with
+  | zero _ => trivial
+  | succ h _ ih =>
+    rw [srcLevelsOfWorld_u32] at h
+    cases hu with
+    | succ h' hu' => cases lv_eq' h h'; exact ih hu'
+    | _ => exact absurd (lv_eq' h ‹_›) (by simp)
+  | max h _ _ iha ihb =>
+    rw [srcLevelsOfWorld_u32] at h
+    cases hu with
+    | max h' ha hb => cases lv_eq' h h'; exact ⟨iha ha, ihb hb⟩
+    | _ => exact absurd (lv_eq' h ‹_›) (by simp)
+  | imax h _ _ iha ihb =>
+    rw [srcLevelsOfWorld_u32] at h
+    cases hu with
+    | imax h' ha hb => cases lv_eq' h h'; exact ⟨iha ha, ihb hb⟩
+    | _ => exact absurd (lv_eq' h ‹_›) (by simp)
+  | param h hdec =>
+    rw [srcLevelsOfWorld_u32] at h
+    cases hu with
+    | param h' hp =>
+      cases lv_eq' h h'
+      obtain ⟨nm', hnm', hd'⟩ := forall₂_mem_left hps hp
+      rw [hdec] at hd'
+      cases hd'
+      exact hnm'
+    | _ => exact absurd (lv_eq' h ‹_›) (by simp)
+
 /-- A physical term whose levels use only `psH` decodes to a model term whose levels use only the
 decoded `psN`. -/
 theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
@@ -893,7 +941,47 @@ theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Opti
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
     (hlv : Layered.Check.TermLevelsIn W psH e) :
     t.LevelsIn psN := by
-  sorry
+  induction ht with
+  | bound _ | free _ | natLit _ | strLit _ => trivial
+  | sort h hl =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | sort h' hu => cases nd_eq h h'; exact physLevel_paramsIn hps hl hu
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | const h _ hls =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | const h' hus =>
+      cases nd_eq h h'
+      intro l hl
+      obtain ⟨x, hx, hxl⟩ := forall₂_mem_right hls hl
+      exact physLevel_paramsIn hps hxl (hus x hx)
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | app h _ _ ihf iha =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | app h' hf ha => cases nd_eq h h'; exact ⟨ihf hf, iha ha⟩
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | lam h _ _ ihd ihb =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | lam h' hd hb => cases nd_eq h h'; exact ⟨ihd hd, ihb hb⟩
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | pi h _ _ ihd ihb =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | pi h' hd hb => cases nd_eq h h'; exact ⟨ihd hd, ihb hb⟩
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | letE h _ _ _ iht ihv ihb =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | letE h' ht hv hb => cases nd_eq h h'; exact ⟨iht ht, ihv hv, ihb hb⟩
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
+  | proj h _ _ ihs =>
+    rw [nodesOfWorld_u32] at h
+    cases hlv with
+    | proj h' hs => cases nd_eq h h'; exact ihs hs
+    | _ => exact absurd (nd_eq h ‹_›) (by simp)
 
 /-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes` for a
 level whose parameters are among `psN`. -/
