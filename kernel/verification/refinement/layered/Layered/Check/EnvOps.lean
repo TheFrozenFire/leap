@@ -3,10 +3,7 @@ import Layered.Check.ValidateAll
 /-!
 # Environment Operations of Inductive Admission
 
-Replacing a row (`inductive.rs:1928-1931`) writes the row at the declaration's name. Running a
-generation step under `Input::with_saved_decls` (`parse.rs`) and restoring the saved declarations
-brings back the rows from before the step while keeping the names it interned. Interning a
-structural or fresh universe name keeps the rows and only adds names.
+Replacing a row (`inductive.rs:1928-1931`) writes the row at the declaration's name. Restoring saved declarations whose lookup agrees with the earlier map, with the checking tables dropped, brings back the earlier rows. Interning a structural or fresh universe name keeps the rows and only adds names.
 -/
 
 set_option autoImplicit false
@@ -39,23 +36,6 @@ theorem EnvRows.restore {ev ev' : env.Environment} {rows : U32 → Option env.De
   metaClass c _ e := by rw [hc] at e; cases e
   metaNonrec c _ e := by rw [hc] at e; cases e
   metaPresent c _ e := by rw [hc] at e; cases e
-
-/-- `Input::with_saved_decls`: an accepted step runs on the input with its declarations held, and
-afterwards the declarations read as the saved ones while the names and terms are the step's. -/
-theorem with_saved_decls_ok {T T1 : Type}
-    {inst : core.ops.function.FnOnce T1 parse.Input
-      (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
-    {inp inp' : parse.Input} {f : T1} {x : T}
-    (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp')) :
-    ∃ inp0 inp1, (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
-      inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
-      inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧ inp0.t = inp.t ∧
-      inp0.package_verdicts = inp.package_verdicts ∧ inst.call_once f inp0 = Result.ok (.Ok x, inp1) ∧
-      (∀ n, lookupDeclInMap inp'.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp'.env.checking_cache = none ∧
-      inp'.env.names = inp1.env.names ∧
-      inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
-      inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.package_verdicts = inp1.package_verdicts := by
-  sorry
 
 /-- `Environment::str_name` interns a structural name. -/
 theorem str_name_interns {ev ev' : env.Environment} {pre n : U32} {part : Str}

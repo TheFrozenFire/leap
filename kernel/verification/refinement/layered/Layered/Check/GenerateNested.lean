@@ -383,7 +383,6 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
 #print axioms EnvOK.restored
 #print axioms DeclFacts.grow
 #print axioms former_pairwise
-#print axioms with_saved_decls_ok
 
 /-- Substituting universe arguments of the arena into a level of the arena keeps the term invariants
 and only grows the levels. -/
