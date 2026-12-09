@@ -29,46 +29,36 @@ theorem thaw_decls {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
     {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp) :
     inp.env.decls = base.decls := by
   unfold Kernel.snapshot.thaw.thaw at h
-  obtain ⟨terms, e_terms, r0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨f, e_f, r1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r0
-  obtain ⟨b, e_b, r2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r1
-  obtain ⟨a, e_a, r3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r2
-  obtain ⟨f1, e_f1, r4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r3
-  obtain ⟨b1, e_b1, r5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r4
-  obtain ⟨a1, e_a1, r6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r5
-  obtain ⟨f2, e_f2, r7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r6
-  obtain ⟨o, e_o, r8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r7
-  obtain ⟨th, e_th, r9⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r8
-  obtain ⟨f3, e_f3, r10⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r9
-  obtain ⟨c, e_c, r11⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r10
-  obtain ⟨s, e_s, r12⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r11
-  obtain ⟨f4, e_f4, r13⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r12
-  obtain ⟨b2, e_b2, r14⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r13
-  obtain ⟨a2, e_a2, r15⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r14
-  obtain ⟨f5, e_f5, r16⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r15
-  obtain ⟨m, e_m, r17⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r16
-  obtain ⟨i, e_i, r18⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r17
-  obtain ⟨input, e_input, r19⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r18
-  obtain ⟨f6, e_f6, r20⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r19
-  obtain ⟨b3, e_b3, r21⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r20
-  obtain ⟨a3, e_a3, r22⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r21
-  obtain ⟨f7, e_f7, r23⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r22
-  obtain ⟨b4, e_b4, r24⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r23
-  obtain ⟨a4, e_a4, r25⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r24
-  obtain ⟨f8, e_f8, r26⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r25
-  obtain ⟨m1, e_m1, r27⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r26
-  obtain ⟨f9, e_f9, r28⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r27
-  obtain ⟨m2, e_m2, r29⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r28
-  obtain ⟨f10, e_f10, r30⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r29
-  obtain ⟨m3, e_m3, r31⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r30
-  obtain ⟨e, e_e, r32⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r31
-  obtain ⟨f11, e_f11, r33⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r32
-  obtain ⟨f12, e_f12, r34⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r33
-  obtain ⟨input1, e_input1, r35⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r34
-  obtain ⟨f13, e_f13, r36⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r35
-  obtain ⟨p, e_p, r37⟩ := Leap.Refinement.Fixpoint.bind_eq_ok r36
-  have hf10 : f10 = base := (Result.ok_injective e_f10).symm
-  subst hf10
+  obtain ⟨terms, e_terms, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f, e_f, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨s, e_s, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f1, e_f1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b, e_b, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a, e_a, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f2, e_f2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m, e_m, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, e_i, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨input, e_input, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f3, e_f3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, e_b1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a1, e_a1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f4, e_f4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b2, e_b2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a2, e_a2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f5, e_f5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m1, e_m1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f6, e_f6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m2, e_m2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f7, e_f7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m3, e_m3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨e, e_e, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f8, e_f8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f9, e_f9, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨input1, e_input1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨f10, e_f10, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨p, e_p, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hf7 : f7 = base := (Result.ok_injective e_f7).symm
+  subst hf7
   rw [Leap.Host.Transfer.map_clone_eq _ _ (fun _ => rfl) (fun _ => rfl)] at e_m3
   cases Result.ok_injective e_m3
   unfold Kernel.env.Environment.from_loaded at e_e
@@ -80,7 +70,7 @@ theorem thaw_decls {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
   unfold Kernel.parse.Input.thaw_views at e_input1
   obtain ⟨mv, -, e_input1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok e_input1
   cases Result.ok_injective e_input1
-  cases Result.ok_injective r37
+  rw [refresh_context_env hfin]
   rfl
 
 /-- A refused branch of a freeze returns no frozen product. -/
@@ -88,45 +78,6 @@ macro "refused_branch" h:ident : tactic =>
   `(tactic| first
     | (simp at $h:ident; done)
     | (obtain ⟨_, -, hh⟩ := Leap.Refinement.Fixpoint.bind_eq_ok $h; simp at hh))
-
-theorem context_env {inp inp' : Kernel.parse.Input} {c : alloc.sync.Arc Kernel.synthetic.Context}
-    (h : Kernel.parse.views.Input.context inp = Result.ok (c, inp')) : inp'.env = inp.env := by
-  unfold Kernel.parse.views.Input.context at h
-  obtain ⟨_, -, h0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨s, hs, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h0
-  rcases s with u | q
-  · simp only at h1
-    obtain ⟨_, -, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
-    obtain ⟨_, -, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
-    obtain ⟨_, -, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
-    obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h4
-    split at h5
-    · obtain ⟨_, -, h6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
-      obtain ⟨_, -, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
-      obtain ⟨_, -, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
-      obtain ⟨_, -, h9⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h8
-      obtain ⟨_, -, h10⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h9
-      cases Result.ok_injective h10; rfl
-    · obtain ⟨_, -, h6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
-      obtain ⟨_, -, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
-      split at h7
-      · obtain ⟨_, -, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
-        cases Result.ok_injective h8; rfl
-      · obtain ⟨_, -, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
-        obtain ⟨_, -, h9⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h8
-        obtain ⟨_, -, h10⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h9
-        obtain ⟨_, -, h11⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h10
-        obtain ⟨_, -, h12⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h11
-        cases Result.ok_injective h12; rfl
-  · simp only at h1
-    cases Result.ok_injective h1
-    split at hs
-    · simp at hs
-    split at hs
-    · simp at hs
-    obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
-    cases Result.ok_injective hs
-    rfl
 
 theorem freeze_tables_decls {env env' : Kernel.env.Environment}
     {names : Kernel.storage.Base (alloc.sync.Arc Str)} {keys : Kernel.storage.Base Kernel.env.NameKey}
@@ -136,6 +87,7 @@ theorem freeze_tables_decls {env env' : Kernel.env.Environment}
       Result.ok (some (names, keys, nm, ni, decls), env')) :
     decls = env.decls := by
   unfold Kernel.env.Environment.freeze_tables at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨_, -, h0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   split at h0
   · simp at h0
@@ -178,9 +130,8 @@ theorem frozen_renew_decls {x y : Kernel.snapshot.thaw.Frozen}
   obtain ⟨_, -, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
   obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h4
   obtain ⟨_, -, h6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
-  obtain ⟨_, -, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
-  obtain ⟨m3, e3, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
-  cases Result.ok_injective h8
+  obtain ⟨m3, e3, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
+  cases Result.ok_injective h7
   exact e3
 
 /-- A returning freeze's declaration map is its input's, renewed when the freeze's shared page
@@ -210,62 +161,51 @@ theorem freeze_decls {input : Kernel.parse.Input} {budget : Usize}
   split at h5
   · refused_branch h5
   obtain ⟨_, -, h6⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
-  split at h6
-  · refused_branch h6
-  obtain ⟨⟨context, input1⟩, hctx, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
-  simp only [uncurry_apply_pair] at h7
-  have henv := context_env hctx
+  obtain ⟨_, -, h7⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h6
   obtain ⟨_, -, h8⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h7
   obtain ⟨_, -, h9⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h8
   obtain ⟨_, -, h10⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h9
   obtain ⟨_, -, h11⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h10
-  obtain ⟨_, -, h12⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h11
-  obtain ⟨⟨t, verdicts1⟩, -, h13⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h12
+  obtain ⟨⟨t, verdicts1⟩, -, h12⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h11
+  simp only [uncurry_apply_pair] at h12
+  obtain ⟨⟨o, s1⟩, -, h13⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h12
   simp only [uncurry_apply_pair] at h13
-  obtain ⟨⟨o, a⟩, -, h14⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h13
+  split at h13
+  · refused_branch h13
+  obtain ⟨⟨o1, a⟩, -, h14⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h13
   simp only [uncurry_apply_pair] at h14
   split at h14
   · refused_branch h14
-  obtain ⟨⟨o1, a1⟩, -, h15⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h14
+  obtain ⟨⟨o2, i⟩, -, h15⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h14
   simp only [uncurry_apply_pair] at h15
   split at h15
   · refused_branch h15
-  obtain ⟨⟨o2, a2⟩, -, h16⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h15
+  obtain ⟨⟨o3, e⟩, hft, h16⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h15
   simp only [uncurry_apply_pair] at h16
   split at h16
   · refused_branch h16
-  obtain ⟨⟨o3, i⟩, -, h17⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h16
-  simp only [uncurry_apply_pair] at h17
-  split at h17
-  · refused_branch h17
-  obtain ⟨⟨o4, e⟩, hft, h18⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h17
-  simp only [uncurry_apply_pair] at h18
-  split at h18
-  · refused_branch h18
   rename_i t1
   obtain ⟨names, keys, nm, ni, decls⟩ := t1
-  have hdecls : decls = input.env.decls := by rw [freeze_tables_decls hft, henv]
-  try simp only [uncurry_apply_pair] at h18
-  obtain ⟨⟨views, input2⟩, -, h19⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h18
-  simp only [uncurry_apply_pair] at h19
-  obtain ⟨_, -, h20⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h19
-  obtain ⟨_, -, h21⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h20
-  obtain ⟨_, -, h22⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h21
-  obtain ⟨_, -, h23⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h22
-  split at h23
-  · obtain ⟨frozen, hren, h24⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h23
-    obtain ⟨a3, ha3, h25⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h24
-    have h26 := Result.ok_injective h25
-    simp only [core.result.Result.Ok.injEq] at h26
-    subst h26
+  have hdecls : decls = input.env.decls := freeze_tables_decls hft
+  try simp only [uncurry_apply_pair] at h16
+  obtain ⟨⟨views, input1⟩, -, h17⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h16
+  simp only [uncurry_apply_pair] at h17
+  obtain ⟨_, -, h18⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h17
+  obtain ⟨_, -, h19⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h18
+  split at h19
+  · obtain ⟨frozen, hren, h20⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h19
+    obtain ⟨a3, ha3, h21⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h20
+    have h22 := Result.ok_injective h21
+    simp only [core.result.Result.Ok.injEq] at h22
+    subst h22
     cases Result.ok_injective ha3
     right
     rw [← hdecls]
     exact frozen_renew_decls hren
-  · obtain ⟨a3, ha3, h24⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h23
-    have h25 := Result.ok_injective h24
-    simp only [core.result.Result.Ok.injEq] at h25
-    subst h25
+  · obtain ⟨a3, ha3, h20⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h19
+    have h21 := Result.ok_injective h20
+    simp only [core.result.Result.Ok.injEq] at h21
+    subst h21
     cases Result.ok_injective ha3
     left
     exact hdecls
@@ -273,7 +213,7 @@ theorem freeze_decls {input : Kernel.parse.Input} {budget : Usize}
 /-- A packed base over `n` records reading through the cache `p`, as `Base::from_packed` builds one
 and `Base::share`/`Base::renew_pages` keep it. -/
 structure PackedAt {T : Type} (b : Kernel.storage.Base T) (n : Usize)
-    (p : _root_.storage.page_cache.Pages T) : Prop where
+    (p : Kernel.storage.page_cache.Pages T) : Prop where
   values : b.values = alloc.vec.Vec.new T
   flat : ∃ f : Kernel.storage.Flat T, b.flat = some f ∧ f.prefix_len = n ∧ f.sealed_len = n ∧
     f.tail = alloc.vec.Vec.new T ∧ f.pages = some p
@@ -284,10 +224,10 @@ theorem slice_get_new (T : Type) (i : Usize) :
   simp [core.slice.Slice.get, alloc.vec.Vec.deref, Slice.getElem?_Usize_eq, Slice.from_val]
 
 /-- A packed base reads record `i` from its cache within its records and nothing beyond. -/
-theorem base_get_packed {T : Type} {b : Kernel.storage.Base T} {n : Usize}
-    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p) (i : Usize) :
-    Kernel.storage.Base.get b i =
-      if i.val < n.val then (do let t ← _root_.storage.page_cache.Pages.get p i; Result.ok (some t))
+theorem base_get_packed {T : Type} (inst : Kernel.storage.PageRecord T) {b : Kernel.storage.Base T}
+    {n : Usize} {p : Kernel.storage.page_cache.Pages T} (hb : PackedAt b n p) (i : Usize) :
+    Kernel.storage.Base.get inst b i =
+      if i.val < n.val then (do let t ← Kernel.storage.page_cache.Pages.get inst p i; Result.ok (some t))
       else Result.ok none := by
   obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
   unfold Kernel.storage.Base.get Kernel.storage.Base.get_packed
@@ -308,9 +248,9 @@ theorem data_clone_eq (x : Kernel.flat.Data) :
 
 /-- `share` keeps a packed base, reading through the cache the `share` closure returns. -/
 theorem share_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
-    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p)
+    {p : Kernel.storage.page_cache.Pages T} (hb : PackedAt b n p)
     (h : Kernel.storage.Base.share b = Result.ok b') :
-    ∃ q, _root_.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+    ∃ q, Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
         () p = Result.ok q ∧ PackedAt b' n q := by
   obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
   unfold Kernel.storage.Base.share at h
@@ -329,9 +269,9 @@ theorem share_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
 
 /-- `renew_pages` keeps a packed base, reading through the cache `renewed` returns. -/
 theorem renew_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
-    {p : _root_.storage.page_cache.Pages T} (hb : PackedAt b n p)
+    {p : Kernel.storage.page_cache.Pages T} (hb : PackedAt b n p)
     (h : Kernel.storage.Base.renew_pages b = Result.ok b') :
-    ∃ q, _root_.storage.page_cache.Pages.renewed p = Result.ok q ∧ PackedAt b' n q := by
+    ∃ q, Kernel.storage.page_cache.Pages.renewed p = Result.ok q ∧ PackedAt b' n q := by
   obtain ⟨hv, f, hf, hpre, hseal, htail, hpg⟩ := hb
   unfold Kernel.storage.Base.renew_pages at h
   rw [hf] at h
@@ -344,13 +284,13 @@ theorem renew_packed {T : Type} {b b' : Kernel.storage.Base T} {n : Usize}
 through the cache `renewed` gives on a share of the old one. -/
 theorem renew_dense {m m' : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)}
     {fa : Kernel.storage.FlatMap U32 (alloc.sync.Arc Kernel.env.Decl)} {n : Usize}
-    {p : _root_.storage.page_cache.Pages (U32 × alloc.sync.Arc Kernel.env.Decl)}
+    {p : Kernel.storage.page_cache.Pages (U32 × alloc.sync.Arc Kernel.env.Decl)}
     {di : Kernel.storage.packed.DenseIndex}
     (hfa : m.flat = some fa) (hb : PackedAt fa.entries n p)
     (hl : fa.lookup = .MappedDense di) (h : renewDecls m = Result.ok m') :
     ∃ q b', (∃ p1,
-        _root_.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
-          () p = Result.ok p1 ∧ _root_.storage.page_cache.Pages.renewed p1 = Result.ok q) ∧
+        Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+          () p = Result.ok p1 ∧ Kernel.storage.page_cache.Pages.renewed p1 = Result.ok q) ∧
       PackedAt b' n q ∧ m' = { m with flat := some ⟨b', .MappedDense di⟩ } := by
   have hb' := hb
   obtain ⟨hv, f, hf, -, -, -, hpg⟩ := hb'
@@ -421,7 +361,8 @@ theorem dense_lookup_congr (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.en
     (fa fb : Kernel.storage.FlatMap U32 (alloc.sync.Arc Kernel.env.Decl))
     {di : Kernel.storage.packed.DenseIndex} (hfa : m.flat = some fa)
     (hla : fa.lookup = .MappedDense di) (hlb : fb.lookup = .MappedDense di)
-    (hget : ∀ i, OkEq (Kernel.storage.Base.get fa.entries i) (Kernel.storage.Base.get fb.entries i))
+    (hget : ∀ i, OkEq (Kernel.storage.Base.get DeclInst fa.entries i)
+      (Kernel.storage.Base.get DeclInst fb.entries i))
     (k : U32) :
     OkEq (lookupDeclInMap m k) (lookupDeclInMap { m with flat := some fb } k) := by
   unfold lookupDeclInMap Kernel.storage.Map.get
@@ -450,15 +391,15 @@ theorem dense_lookup_congr (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.en
     · exact OkEq.refl _
 
 /-- Packed bases on two caches of one family return the same records. -/
-theorem packed_get_okEq {T D : Type} {inst : Kernel.storage.Decoder D T}
+theorem packed_get_okEq {T : Type} {inst : Kernel.storage.PageRecord T}
     {image : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
     (hret : PagesFamilyReturn inst image n) (hreads : PagesFamilyHostReads inst image n)
     (hn : n.val + 64 ≤ Usize.max)
-    {ba bb : Kernel.storage.Base T} {p q : _root_.storage.page_cache.Pages T}
+    {ba bb : Kernel.storage.Base T} {p q : Kernel.storage.page_cache.Pages T}
     (ha : PackedAt ba n p) (hb : PackedAt bb n q)
     (hp : PagesHandle inst image n p) (hq : PagesHandle inst image n q) (i : Usize) :
-    OkEq (Kernel.storage.Base.get ba i) (Kernel.storage.Base.get bb i) := by
-  rw [base_get_packed ha, base_get_packed hb]
+    OkEq (Kernel.storage.Base.get inst ba i) (Kernel.storage.Base.get inst bb i) := by
+  rw [base_get_packed inst ha, base_get_packed inst hb]
   split
   · rename_i hi
     have hwrap : i.val / 64 * 64 + 64 ≤ Usize.max := by omega
