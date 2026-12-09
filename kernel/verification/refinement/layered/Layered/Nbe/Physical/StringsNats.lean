@@ -63,23 +63,6 @@ private theorem cast_fromChar_u32_val (c : Char) :
   have hlt : c.toNat < 2 ^ 32 := by have := c.val.toBitVec.isLt; exact this
   exact Nat.mod_eq_of_lt hlt
 
-private theorem node_clone_str {nd : expr_ast.Node} {text : alloc.sync.Arc String}
-    (h : expr_ast.Node.Insts.CoreCloneClone.clone nd = ok (.Str text)) :
-    nd = .Str text := by
-  unfold expr_ast.Node.Insts.CoreCloneClone.clone at h
-  cases nd with
-  | Str txt =>
-    simp only [lift, bind_ok, alloc.sync.Arc.clone] at h
-    cases Result.ok_injective h
-    rfl
-  | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ | Nat _ =>
-    simp only [lift, bind_ok] at h
-    cases Result.ok_injective h
-  | Const _ _ =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-
 private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U32}
     {v : nbe.V} {c : nbe.Class}
     (hinv : Inv W G Δ en) (hs : s.val = [])
@@ -114,6 +97,181 @@ private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s :
     cases hsv
     cases hhd
     exact hc0W
+
+/-! ### Forward `Chars` iteration -/
+
+/-- UTF-8 bytes (as Aeneas `U8` values) of a character list. -/
+private def charsBytes (cs : List Char) : List U8 :=
+  (String.ofList cs).toByteArray.toList.map
+    (fun b => U8.ofNatCore b.toNat (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega))
+
+private theorem map_uint8_ofNat_u8_ofNatCore (bs : List UInt8) :
+    (bs.map (fun b => U8.ofNatCore b.toNat (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega))).map
+      (fun b => UInt8.ofNat b.val) = bs := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.map_cons, ih]
+    congr 1
+    apply UInt8.eq_of_toBitVec_eq
+    simp [UInt8.ofNat]
+
+private theorem byteArray_toList_loop_eq (b : ByteArray) (i : Nat) (acc : List UInt8) :
+    ByteArray.toList.loop b i acc = acc.reverse ++ b.data.toList.drop i := by
+  rw [ByteArray.toList.loop.eq_1]
+  by_cases hi : i < b.size
+  · simp only [hi, ↓reduceIte]
+    have ih := byteArray_toList_loop_eq b (i + 1) (b.get! i :: acc)
+    rw [ih]
+    have hlt : i < b.data.toList.length := by rw [Array.length_toList]; exact hi
+    have hget : b.get! i = b.data.toList[i] := by
+      change b.data[i]! = b.data.toList[i]
+      rw [getElem!_pos b.data i hi, Array.getElem_toList]
+    rw [hget, List.reverse_cons, List.append_assoc, List.singleton_append,
+      ← List.cons_getElem_drop_succ (h := hlt)]
+  · simp only [hi, ↓reduceIte]
+    have hge : b.data.toList.length ≤ i := by rw [Array.length_toList]; exact Nat.le_of_not_lt hi
+    simp only [List.drop_eq_nil_of_le hge, List.append_nil]
+termination_by b.size - i
+
+private theorem byteArray_toList_eq_data_toList (b : ByteArray) :
+    b.toList = b.data.toList := by
+  simpa [ByteArray.toList] using byteArray_toList_loop_eq b 0 []
+
+private theorem byteArray_toList_append (a b : ByteArray) :
+    (a ++ b).toList = a.toList ++ b.toList := by
+  rw [byteArray_toList_eq_data_toList, byteArray_toList_eq_data_toList,
+    byteArray_toList_eq_data_toList]
+  rw [ByteArray.data_append, Array.toList_append]
+
+private theorem charsBytes_append (xs ys : List Char) :
+    charsBytes (xs ++ ys) = charsBytes xs ++ charsBytes ys := by
+  simp only [charsBytes, ← List.map_append]
+  congr 1
+  have hstr : String.ofList (xs ++ ys) = String.ofList xs ++ String.ofList ys := by
+    simp [String.ofList_append]
+  rw [hstr, String.toByteArray_append, byteArray_toList_append]
+
+private theorem charsBytes_singleton_length (c : Char) :
+    (charsBytes [c]).length = c.utf8Size := by
+  simp only [charsBytes, List.length_map, ByteArray.length_toList, String.size_toByteArray]
+  have hsing : String.ofList [c] = "".push c := rfl
+  rw [hsing, String.utf8ByteSize_push, String.utf8ByteSize_empty, Nat.zero_add]
+
+private theorem charsBytes_nil : charsBytes [] = [] := by
+  have h := charsBytes_append [] []
+  simp only [List.append_nil] at h
+  have hl := congrArg List.length h
+  simp only [List.length_append] at hl
+  exact List.eq_nil_of_length_eq_zero (by omega)
+
+private theorem fromUTF8_charsBytes (cs : List Char) :
+    String.fromUTF8? ⟨((charsBytes cs).map (fun b => UInt8.ofNat b.val)).toArray⟩ =
+      some (String.ofList cs) := by
+  have hba : ByteArray.mk ((List.map (fun b => UInt8.ofNat b.val) (charsBytes cs)).toArray) =
+      (String.ofList cs).toByteArray := by
+    unfold charsBytes
+    rw [map_uint8_ofNat_u8_ofNatCore, byteArray_toList_eq_data_toList, Array.toArray_toList]
+  rw [hba, String.fromUTF8?, dite_eq_left_of_eq_true (eq_true (String.ofList cs).isValidUTF8)]
+  rfl
+
+private theorem chars_next_cons {sl : Slice U8} {i : Nat} {x : Char} {rest : List Char}
+    (h : sl.val.drop i = charsBytes (x :: rest)) :
+    core.str.iter.IteratorChars.next ⟨⟨sl, i⟩⟩ = ok (some x, ⟨⟨sl, i + x.utf8Size⟩⟩) ∧
+      sl.val.drop (i + x.utf8Size) = charsBytes rest := by
+  have hsplit : charsBytes (x :: rest) = charsBytes [x] ++ charsBytes rest := by
+    rw [← charsBytes_append]; rfl
+  have hlen := charsBytes_singleton_length x
+  have hpos := Char.utf8Size_pos x
+  have hlt : i < sl.val.length := by
+    have h0 : 0 < (sl.val.drop i).length := by
+      rw [h, hsplit, List.length_append, hlen]; omega
+    simp only [List.length_drop] at h0; omega
+  refine ⟨?_, ?_⟩
+  · unfold core.str.iter.IteratorChars.next
+    simp only [hlt, ↓reduceIte, h, fromUTF8_charsBytes, String.toList_ofList, List.head?_cons]
+  · have hdd : sl.val.drop (i + x.utf8Size) = (sl.val.drop i).drop x.utf8Size := by
+      simp [List.drop_drop, Nat.add_comm]
+    rw [hdd, h, hsplit, List.drop_left' hlen]
+
+private theorem chars_next_nil {sl : Slice U8} {i : Nat} (h : sl.val.drop i = []) :
+    core.str.iter.IteratorChars.next ⟨⟨sl, i⟩⟩ = ok (none, ⟨⟨sl, i⟩⟩) := by
+  have hge : ¬ i < sl.val.length := by
+    have := List.drop_eq_nil_iff.mp h; omega
+  unfold core.str.iter.IteratorChars.next
+  simp only [hge, ↓reduceIte]
+
+private theorem iterToList_chars :
+    ∀ (cs : List Char) (sl : Slice U8) (i : Nat) (acc r : List Char),
+      sl.val.drop i = charsBytes cs →
+      alloc.vec.FromIteratorVec.iterToList core.iter.traits.iterator.IteratorChars ⟨⟨sl, i⟩⟩ acc = ok r →
+      r = acc.reverse ++ cs
+  | [], sl, i, acc, r, hd, h => by
+    rw [charsBytes_nil] at hd
+    unfold alloc.vec.FromIteratorVec.iterToList at h
+    simp only [core.iter.traits.iterator.IteratorChars, chars_next_nil hd, bind_ok] at h
+    simpa using (Result.ok_injective h).symm
+  | x :: rest, sl, i, acc, r, hd, h => by
+    obtain ⟨hn, hd'⟩ := chars_next_cons hd
+    unfold alloc.vec.FromIteratorVec.iterToList at h
+    simp only [core.iter.traits.iterator.IteratorChars, hn, bind_ok] at h
+    have := iterToList_chars rest sl _ (x :: acc) r hd' h
+    simpa using this
+
+/-- Collecting the characters of a string's UTF-8 encoding yields its characters. -/
+private theorem chars_collect_toList {text : String} {s : Str} {c : core.str.iter.Chars}
+    {v : alloc.vec.Vec Char}
+    (hs : StdModel.strOfString text = ok s) (hc : core.str.Str.chars s = ok c)
+    (hv : core.iter.traits.iterator.Iterator.collect.default core.iter.traits.iterator.IteratorChars
+      (core.iter.traits.collect.FromIteratorVec Char) c = ok v) :
+    v.val = text.toList := by
+  unfold StdModel.strOfString at hs
+  dsimp only at hs
+  split at hs
+  · cases Result.ok_injective hs
+    unfold core.str.Str.chars at hc
+    cases Result.ok_injective hc
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at hv
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hv
+    obtain ⟨l, hl, hv⟩ := bind_eq_ok hv
+    have hlEq := iterToList_chars text.toList _ 0 [] l
+      (by simp [Slice.from_val, charsBytes, String.ofList_toList]) hl
+    simp only [List.reverse_nil, List.nil_append] at hlEq
+    split at hv
+    · cases Result.ok_injective hv
+      simp [alloc.vec.Vec.from_val, hlEq]
+    · simp at hv
+  · simp at hs
+
+/-- A string literal handle reads the UTF-8 encoding of the world's string node. -/
+private theorem str_literal_world_sn {W G Δ} {en : nbe.Engine} {vw : nbe.View} {e : U32}
+    {sa : alloc.sync.Arc String} {s1 : Str}
+    (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
+    (hsa : W.node e = some (.Str sa)) (h : nbe.View.str_literal vw e = ok s1) :
+    StdModel.strOfString sa = ok s1 := by
+  have h0 := h
+  unfold nbe.View.str_literal at h0
+  obtain ⟨st, -, h0⟩ := bind_eq_ok h0
+  obtain ⟨pn, hpn, -⟩ := bind_eq_ok h0
+  obtain ⟨n, hWn, hB, hF, hS, hC, hA, hL, hP, hLet, hPr, hN, hStr⟩ := hinv.world.packed vw e pn hvw hpn
+  rw [hsa] at hWn
+  cases hWn
+  cases hk : pn.kind with
+  | Str =>
+    obtain ⟨s, hs, hlit⟩ := hStr hk
+    cases hs
+    exact hlit s1 h
+  | Bound => cases hB hk
+  | Free => cases hF hk
+  | «Sort» => cases hS hk
+  | Const => obtain ⟨us, hus, -⟩ := hC hk; cases hus
+  | App => cases hA hk
+  | Lam => cases hL hk
+  | Pi => cases hP hk
+  | Let => obtain ⟨v, b, hv, -⟩ := hLet hk; cases hv
+  | Proj => obtain ⟨tn, idx, hv, -⟩ := hPr hk; cases hv
+  | Nat => obtain ⟨bv, hv, -⟩ := hN hk; cases hv
 
 /-! ### 2. `string_list_loop` and `string_list` -/
 
@@ -243,109 +401,112 @@ theorem string_list_step {W : World} {fs : Proof.Core.Functions}
     cases hReadS with
     | str hsv0 => rw [hsv] at hsv0; exact Option.some.inj hsv0
   subst hStrEq
-  obtain ⟨nd, hnd, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨nd1, hnd1, hcall⟩ := bind_eq_ok hcall
-  cases nd1 with
-  | Str text =>
-    have hndEq : nd = .Str text := node_clone_str hnd1
-    rw [hndEq] at hnd
-    have hWNode : W.node e = some (.Str text) := hinv.world.node vw e (.Str text) hvw hnd
-    obtain ⟨⟨rParts, self1⟩, hparts, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨hself1Eq, hpartsPost⟩ := Inv.of_string_parts hinv hparts
-    subst hself1Eq
-    cases rParts with
+  obtain ⟨text, hWNode⟩ := hinv.extra.valsStr s e hsv
+  obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨chIt, hchIt, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨chars, hchars, hcall⟩ := bind_eq_ok hcall
+  have hcharsVal : chars.val = text.toList :=
+    chars_collect_toList (str_literal_world_sn hinv hvw hWNode hs1) hchIt hchars
+  obtain ⟨⟨rParts, self1⟩, hparts, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hpS, hself1Ok, hpartsPost⟩ := Inv.of_string_parts hinv hparts
+  cases rParts with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, hpS, (by receipt)⟩
+  | Ok parts =>
+    have hself1Eq := hself1Ok parts rfl
+    subst self1
+    rcases parts with ⟨char_, nil, cons, of_nat, of_list⟩
+    obtain ⟨hKnCh, hKnNi, hKnCo, hKnCn, hKnOl⟩ := hpartsPost
+    simp only [lift, bind_ok] at hcall
+    obtain ⟨⟨char_ty, self2⟩, hnm1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨G2, cCh, hp2, hFitsCh, hChR, hChO⟩ :=
+      Inv.of_named_empty hinv array_empty_to_slice_val hnm1
+    obtain ⟨⟨nil1, self3⟩, hnm2, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨G3, cNi, hp3, hFitsNi, hNiR, hNiO⟩ :=
+      Inv.of_named_one_zero hp2.inv array_one_zero_to_slice_val hnm2
+    obtain ⟨⟨cons1, self4⟩, hnm3, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨G4, cCo, hp4, hFitsCo, hCoR, hCoO⟩ :=
+      Inv.of_named_one_zero hp3.inv array_one_zero_to_slice_val hnm3
+    obtain ⟨⟨of_nat1, self5⟩, hnm4, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨G5, cCn, hp5, hFitsCn, hCnR, hCnO⟩ :=
+      Inv.of_named_empty hp4.inv array_empty_to_slice_val hnm4
+    have hp05 := hp2.trans (hp3.trans (hp4.trans hp5))
+    have hNmCh : W.Named char_ [] (.neutral (.const char_ [] cCh) []) := ⟨cCh, hFitsCh, rfl⟩
+    have hNmNi : W.Named nil [Lvl.zero] (.neutral (.const nil [Lvl.zero] cNi) []) := ⟨cNi, hFitsNi, rfl⟩
+    have hNmCo : W.Named cons [Lvl.zero] (.neutral (.const cons [Lvl.zero] cCo) []) := ⟨cCo, hFitsCo, rfl⟩
+    have hNmCn : W.Named of_nat [] (.neutral (.const of_nat [] cCn) []) := ⟨cCn, hFitsCn, rfl⟩
+    have hChCl : Closed (.neutral (.const char_ [] cCh) []) := closed_of_named hNmCh
+    have hNiCl : Closed (.neutral (.const nil [Lvl.zero] cNi) []) := closed_of_named hNmNi
+    have hCoCl : Closed (.neutral (.const cons [Lvl.zero] cCo) []) := closed_of_named hNmCo
+    have hChR5 := hChR.mono (hp3.trans (hp4.trans hp5)).ext
+    have hChO5 := ((hp3.trans (hp4.trans hp5)).ghost.valOrigin hChR).trans hChO
+    have hNiR5 := hNiR.mono (hp4.trans hp5).ext
+    have hNiO5 := ((hp4.trans hp5).ghost.valOrigin hNiR).trans hNiO
+    obtain ⟨⟨r1, self6⟩, happ1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨G6, hp6, happ1Post⟩ := hc.apply hp5.inv hNiR5 hChR5 (hNiCl _) (hChCl _)
+      (by rw [hNiO5]; trivial) (by rw [hChO5]; trivial) happ1
+    have hp06 := hp05.trans hp6
+    cases r1 with
     | Err err =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
-    | Ok parts =>
-      rcases parts with ⟨char_, nil, cons, of_nat, of_list⟩
-      obtain ⟨hKnCh, hKnNi, hKnCo, hKnCn, hKnOl⟩ := hpartsPost
-      simp only [lift, bind_ok] at hcall
-      obtain ⟨⟨char_ty, self2⟩, hnm1, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨G2, cCh, hp2, hFitsCh, hChR, hChO⟩ :=
-        Inv.of_named_empty hinv array_empty_to_slice_val hnm1
-      obtain ⟨⟨nil1, self3⟩, hnm2, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨G3, cNi, hp3, hFitsNi, hNiR, hNiO⟩ :=
-        Inv.of_named_one_zero hp2.inv array_one_zero_to_slice_val hnm2
-      obtain ⟨⟨cons1, self4⟩, hnm3, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨G4, cCo, hp4, hFitsCo, hCoR, hCoO⟩ :=
-        Inv.of_named_one_zero hp3.inv array_one_zero_to_slice_val hnm3
-      obtain ⟨⟨of_nat1, self5⟩, hnm4, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨G5, cCn, hp5, hFitsCn, hCnR, hCnO⟩ :=
-        Inv.of_named_empty hp4.inv array_empty_to_slice_val hnm4
-      have hp05 := hp2.trans (hp3.trans (hp4.trans hp5))
-      have hNmCh : W.Named char_ [] (.neutral (.const char_ [] cCh) []) := ⟨cCh, hFitsCh, rfl⟩
-      have hNmNi : W.Named nil [Lvl.zero] (.neutral (.const nil [Lvl.zero] cNi) []) := ⟨cNi, hFitsNi, rfl⟩
-      have hNmCo : W.Named cons [Lvl.zero] (.neutral (.const cons [Lvl.zero] cCo) []) := ⟨cCo, hFitsCo, rfl⟩
-      have hNmCn : W.Named of_nat [] (.neutral (.const of_nat [] cCn) []) := ⟨cCn, hFitsCn, rfl⟩
-      have hChCl : Closed (.neutral (.const char_ [] cCh) []) := closed_of_named hNmCh
-      have hNiCl : Closed (.neutral (.const nil [Lvl.zero] cNi) []) := closed_of_named hNmNi
-      have hCoCl : Closed (.neutral (.const cons [Lvl.zero] cCo) []) := closed_of_named hNmCo
-      have hChR5 := hChR.mono (hp3.trans (hp4.trans hp5)).ext
-      have hChO5 := ((hp3.trans (hp4.trans hp5)).ghost.valOrigin hChR).trans hChO
-      have hNiR5 := hNiR.mono (hp4.trans hp5).ext
-      have hNiO5 := ((hp4.trans hp5).ghost.valOrigin hNiR).trans hNiO
-      obtain ⟨⟨r1, self6⟩, happ1, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨G6, hp6, happ1Post⟩ := hc.apply hp5.inv hNiR5 hChR5 (hNiCl _) (hChCl _)
-        (by rw [hNiO5]; trivial) (by rw [hChO5]; trivial) happ1
-      have hp06 := hp05.trans hp6
-      cases r1 with
+      exact ⟨G6, hp06, (by receipt)⟩
+    | Ok val1 =>
+      obtain ⟨l0, hl0R, hl0Sc, hl0U, hl0Ev⟩ := happ1Post
+      rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
+      have hl0O : G6.handles.val val1 = .independent := usableBy_indep_eq hl0U
+      have hl0Cl : Closed l0 := scopedBy_closed2 hNiCl hChCl hl0Sc
+      have hStr0 : Evidence W G6.locals .independent (.strList false [] l0) := by
+        intro Δ' hcur _
+        exact .strNil (T := .sort Lvl.zero) hKnCh hKnNi hKnCo.1 hKnCn.1 hKnOl hNmCh hNmNi
+          (hl0Ev Δ' hcur trivial) (fun h => by cases h)
+      have hp46 := hp5.trans hp6
+      have hCoR7 := hCoR.mono hp46.ext
+      have hCoO7 := (hp46.ghost.valOrigin hCoR).trans hCoO
+      have hChR7 := hChR.mono (hp3.trans (hp4.trans hp46)).ext
+      have hChO7 := ((hp3.trans (hp4.trans hp46)).ghost.valOrigin hChR).trans hChO
+      obtain ⟨⟨r2, self8⟩, happ2, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨G8, hp8, happ2Post⟩ := hc.apply hp6.inv hCoR7 hChR7 (hCoCl _) (hChCl _)
+        (by rw [hCoO7]; trivial) (by rw [hChO7]; trivial) happ2
+      have hp08 := hp06.trans hp8
+      cases r2 with
       | Err err =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G6, hp06, (by receipt)⟩
-      | Ok val1 =>
-        obtain ⟨l0, hl0R, hl0Sc, hl0U, hl0Ev⟩ := happ1Post
-        rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
-        have hl0O : G6.handles.val val1 = .independent := usableBy_indep_eq hl0U
-        have hl0Cl : Closed l0 := scopedBy_closed2 hNiCl hChCl hl0Sc
-        have hStr0 : Evidence W G6.locals .independent (.strList false [] l0) := by
-          intro Δ' hcur _
-          exact .strNil (T := .sort Lvl.zero) hKnCh hKnNi hKnCo.1 hKnCn.1 hKnOl hNmCh hNmNi
-            (hl0Ev Δ' hcur trivial) (fun h => by cases h)
-        have hp46 := hp5.trans hp6
-        have hCoR7 := hCoR.mono hp46.ext
-        have hCoO7 := (hp46.ghost.valOrigin hCoR).trans hCoO
-        have hChR7 := hChR.mono (hp3.trans (hp4.trans hp46)).ext
-        have hChO7 := ((hp3.trans (hp4.trans hp46)).ghost.valOrigin hChR).trans hChO
-        obtain ⟨⟨r2, self8⟩, happ2, hcall⟩ := bind_eq_ok hcall
-        obtain ⟨G8, hp8, happ2Post⟩ := hc.apply hp6.inv hCoR7 hChR7 (hCoCl _) (hChCl _)
-          (by rw [hCoO7]; trivial) (by rw [hChO7]; trivial) happ2
-        have hp08 := hp06.trans hp8
-        cases r2 with
-        | Err err =>
+        exact ⟨G8, hp08, (by receipt)⟩
+      | Ok val2 =>
+        obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
+        rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
+        have hc1O : G8.handles.val val2 = .independent := usableBy_indep_eq hc1U
+        have hc1Cl : Closed c1Val := scopedBy_closed2 hCoCl hChCl hc1Sc
+        obtain ⟨s6, hs6, hcall⟩ := bind_eq_ok hcall
+        have hp58 := hp6.trans hp8
+        have hStr08 := Evidence.mono_locals hp8.ghost.locals hStr0
+        have hloop := hc.string_list_loop hp8.inv (Nat.le_refl _)
+          (hCnR.mono hp58.ext) (closed_of_named hNmCn) ((hp58.ghost.valOrigin hCnR).trans hCnO)
+          (hl0R.mono hp8.ext) hl0Cl ((hp8.ghost.valOrigin hl0R).trans hl0O)
+          hc1R hc1Cl hc1O
+          hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn hc1Ev
+          (by
+            have hlen : (alloc.vec.Vec.len chars).val = chars.val.length := by
+              simp [alloc.vec.Vec.len]
+            rw [hlen, List.drop_length]; exact hStr08) hs6
+        cases s6 with
+        | inl p =>
+          rcases p with ⟨r6, e6⟩
+          obtain ⟨G9, hp9, hr9⟩ := hloop.1 r6 e6 rfl
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G8, hp08, (by receipt)⟩
-        | Ok val2 =>
-          obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
-          rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
-          have hc1O : G8.handles.val val2 = .independent := usableBy_indep_eq hc1U
-          have hc1Cl : Closed c1Val := scopedBy_closed2 hCoCl hChCl hc1Sc
-          obtain ⟨s7, hs7, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨chIt, hchIt, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
-          have hrem : RevCharsRem iter text.toList := rev_chars_init hs7 hchIt hiter
-          obtain ⟨s8, hs8, hcall⟩ := bind_eq_ok hcall
-          have hp58 := hp6.trans hp8
-          have hStr08 := Evidence.mono_locals hp8.ghost.locals hStr0
-          have hloop := hc.string_list_loop hp8.inv hrem hKnCh hKnCo hKnCn hNmCh hNmCo hNmCn
-            (hCnR.mono hp58.ext) ((hp58.ghost.valOrigin hCnR).trans hCnO)
-            hc1R hc1Cl hc1O hc1Ev
-            (hl0R.mono hp8.ext) hl0Cl
-            ((hp8.ghost.valOrigin hl0R).trans hl0O)
-            hStr08 hs8
-          cases s8 with
-          | inl p =>
-            rcases p with ⟨v2, e1⟩
-            obtain ⟨G9, rVal, hp9, hOutR, hOutCl, hOutO, hOutEv⟩ := hloop
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            refine ⟨G9, hp08.trans hp9, text, rVal, hWNode, hOutR, hOutCl, hOutO, ?_⟩
-            simpa using hOutEv
-          | inr p =>
-            rcases p with ⟨rErr, e1⟩
-            obtain ⟨G9, err, rfl, hp9, hf9⟩ := hloop
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G9, hp08.trans hp9, hf9⟩
-  | _ => simp at hcall
+          refine ⟨G9, hp08.trans hp9, ?_⟩
+          cases r6 with
+          | Err f => exact hr9
+          | Ok vOut =>
+            obtain ⟨a, h1, h2, h3, h4⟩ := hr9
+            exact ⟨text, a, hWNode, h1, h2, h3, hcharsVal ▸ h4⟩
+        | inr p =>
+          rcases p with ⟨v3, e6⟩
+          obtain ⟨G9, a, hp9, h1, h2, h3, h4⟩ := hloop.2 v3 e6 rfl
+          simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G9, hp08.trans hp9, text, a, hWNode, h1, h2, h3, hcharsVal ▸ h4⟩
 
 /-! ### 3. `string_constructor` and `string_type` -/
 
