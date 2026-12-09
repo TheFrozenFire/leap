@@ -16,7 +16,7 @@ This is the table of milestone 2 of the [stateful layer plan](stateful-layer-pla
 | Bld | the builders | `str_name`, `num_name`, `level`, `node`, `parse.rs:777-797` |
 | Ins | inspections and view-naming queries | `get_decl`, `name_key`, `name_text`, `name_count`, `get_level`, `get_node`, `term_counts`, `count`, `parse.rs:743-775`; `visible_constant`, `declaration_name`, `declared`, `display_name`, `parse/views.rs:689-831` |
 | Dc | declare of a safe constant, deferred | `declare` → `declaration` → `install`, `declaration.rs:223-246`, `parse.rs:1746-1824` |
-| Df | declare checked at once without the engine's package store: a flagged constant, mutual definitions | `install` with `uninterpreted`, `parse.rs:1776-1789, 1811-1815`; `mutual_definitions`, `:1825` |
+| Df | declare checked at once without the engine's package store: a flagged constant, mutual definitions | `install` with `uninterpreted`, `parse.rs:1777-1789, 1811-1815`; `mutual_definitions`, `:1825` |
 | Dq | declare of a quotient member | `quotient::declare` under `finish_package`, `declaration.rs:300-301`, `quotient.rs` |
 | Di | declare of an inductive block | `inductive::add_typed` under `finish_package`, `declaration.rs:294-295`, `inductive.rs:721-819` |
 | Id | declare that finds an identical redeclaration | `identical_redeclaration`, `declaration.rs:258`, `declaration/identical.rs:377` |
