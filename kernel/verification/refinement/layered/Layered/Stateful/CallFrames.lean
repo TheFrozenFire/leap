@@ -1,4 +1,5 @@
 import Layered.Stateful.Rep
+import Layered.Session.Transactions
 
 /-!
 # Per-call frames of the session builders and transaction steps
@@ -58,11 +59,26 @@ def TermsBackingKept (t t' : term.Terms) : Prop :=
 
 theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBackingKept s.env s'.env)
     (ht : TermsBackingKept s.t s'.t) : Unleased s' := by
-  sorry
+  obtain ⟨e1, e2, e3, e4, -, -, -, -, -, -, e11, -⟩ := he
+  obtain ⟨t1, t2, t3, t4, t5, t6, t7, -, -, -, -, -, -, -, t15, t16, -, -, t19, -, t21, -⟩ := ht
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := h
+  exact ⟨by rw [e1]; exact h1, by rw [e2]; exact h2, by rw [e3]; exact h3, by rw [e4]; exact h4,
+    by rw [t1]; exact h5, by rw [t2]; exact h6, by rw [t3]; exact h7, by rw [t4]; exact h8,
+    by rw [t5]; exact h9, by rw [t6]; exact h10, by rw [t7]; exact h11, by rw [t15]; exact h12,
+    by rw [t16]; exact h13, by rw [t19]; exact h14, by rw [t21]; exact h15, by rw [e11]; exact h16⟩
 
 theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
     (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
-  sorry
+  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
+    intro β o o' he ho
+    subst ho
+    simpa using he
+  obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := he
+  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22⟩ := ht
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
+  exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
+    keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
+
 
 /-! ### Interning a name component -/
 
@@ -212,7 +228,12 @@ theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMar
     {mv : parse.views.ModuleViews} (hv : ViewsIdle s k)
     (h : parse.views.ModuleViews.begin s.views = Result.ok (mark, mv)) :
     ViewsIdle { s with views := mv } (k + 1) ∧ mark.current = none := by
-  sorry
+  refine ⟨ViewsIdle.begin hv h, ?_⟩
+  unfold parse.views.ModuleViews.begin at h
+  iterate 8 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only at h
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact hv.current
 
 /-- `ModuleViews::commit` (`parse/views.rs`) on idle views closes one frame. -/
 theorem viewsIdle_commit {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
@@ -256,7 +277,37 @@ theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
              count := s.count
              string_package := s.string_package
              views := mark } := by
-  sorry
+  unfold parse.transaction.Input.checkpoint_after_flush at h
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases r with
+  | Err e =>
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok o =>
+    have ho : owner = some o := by
+      cases owner with
+      | none => simp [core.option.Option.ok_or] at hr
+      | some o' => simp [core.option.Option.ok_or] at hr; rw [hr]
+    try simp only at h
+    obtain ⟨t, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, e⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases r1 with
+    | Err e1 => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok n =>
+      try simp only at h
+      obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im2, him2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨mark, mv⟩, hmv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨parent, o'⟩, hrep, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      simp only [core.option.Option.replace] at hrep
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
+      obtain ⟨tc, htc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨deps, hdeps, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨hcp, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hcp
+      exact ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, ho, ht, he, him, him1, him2, hmv, htc, hdeps,
+        rfl, rfl⟩
 
 /-- `commit_checkpoint` (`parse/transaction.rs`) on an owned checkpoint with no view current: after
 the flush, the environment, the three index maps and the views close their frame, and the input's
@@ -283,6 +334,45 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
         transaction := cp.parent
         dependency_undo := undo
         transaction_failed := false } := by
-  sorry
+  unfold parse.transaction.Input.commit_checkpoint at h
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    try simp only at h
+    have hcm : ∀ b : Bool, (if b = true then parse.views.Input.in_module s else Result.ok false) =
+        Result.ok false := by
+      intro b
+      split
+      · simp [parse.views.Input.in_module, hcur]
+      · rfl
+    obtain ⟨cm, hcm', h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    rw [hcm] at hcm'
+    cases Result.ok_injective hcm'
+    simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+    obtain ⟨⟨r1, s1⟩, hfl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases r1 with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u1 =>
+      try simp only [bind_ok] at h
+      obtain ⟨e, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im2, him2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨mv, hmv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · rename_i hp
+        obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        refine ⟨s1, e, im, im1, im2, mv, _, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
+        have hp' : cp.parent = none := by simpa using hp
+        simp [hp', alloc.vec.Vec.new]
+      · rename_i hp
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨s1, e, im, im1, im2, mv, s1.dependency_undo, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
+        have hp' : cp.parent ≠ none := by simpa using hp
+        simp [hp']
 
 end Layered.Stateful
