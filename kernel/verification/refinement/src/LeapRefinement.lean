@@ -41,4 +41,4 @@ public import LeapRefinement.Export.Format
 public import LeapRefinement.EndStatement.ModuleJournal
 public import LeapRefinement.EndStatement.ModuleJournalSession
 public import LeapRefinement.EndStatement.ModuleStatement
-public import LeapRefinement.Host.MapClone
+public import LeapRefinement.Host.Transfer.MapClone
