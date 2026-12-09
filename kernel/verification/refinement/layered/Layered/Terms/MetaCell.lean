@@ -942,7 +942,7 @@ theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scop
       (fun f hf => free_slow_mono hfb (htail _) hf)
   · rw [hcell] at hn'; exact hok.levelsIn e n hn'
   · rw [hb, hlen]; exact hok.tailBase (ht ▸ hne)
-  · obtain ⟨h1, h2, h3, h4, h5⟩ := hok.freeBounds
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hok.freeBounds
     refine ⟨fun i j a b hij ha hb' => h1 i j a b hij (hfb ▸ ha) (hfb ▸ hb'),
       fun i a ha => hlen ▸ h2 i a (hfb ▸ ha), fun hne i a ha => hb ▸ h3 (ht ▸ hne) i a (hfb ▸ ha),
       fun hne => ?_, fun hne e p hp' hsat hge => ?_, by rw [hbl, hlen]; exact h6,
