@@ -9,7 +9,7 @@ public import Metalean.Level.Quot.Order
 Single authoritative home for the reviewed low-level decoding definitions shared by both
 `LeapRefinement.EndStatement.*` and the proof libraries (`LeapRefinement.Terms.*`,
 `LeapRefinement.Levels.*`):
-- `arenaLen`, `arenaCell`
+- `ArenaRecord`, `arenaLen`, `arenaCell`
 - `strToUTF8?`, `NameKeyDenotes`
 - `UniverseArgs.toList`
 - `RawUnivDenotes`, `UnivDenotes`
@@ -24,6 +24,24 @@ open Aeneas Aeneas.Std Metalean
 
 namespace Leap.EndStatement
 
+/-- The `PageRecord` dictionary Rust selects for an arena element type: arena reads go through
+`Arena::try_get`, which decodes a packed base through it. -/
+class ArenaRecord (α : Type) where
+  record : Kernel.storage.PageRecord α
+
+noncomputable instance : ArenaRecord Kernel.scope_backend.PackedNode := ⟨Kernel.scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (Array U32 2#usize) := ⟨Kernel.ArrayU322.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord U32 := ⟨Kernel.U32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord U64 := ⟨Kernel.U64.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (alloc.sync.Arc num_bigint.biguint.BigUint) := ⟨Kernel.alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (alloc.sync.Arc String) := ⟨Kernel.alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (alloc.sync.Arc Str) := ⟨Kernel.alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord Kernel.level_ast.Univ := ⟨Kernel.level_ast.Univ.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord Kernel.env.NameKey := ⟨Kernel.env.NameKey.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (alloc.vec.Vec U32) := ⟨Kernel.alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (alloc.vec.Vec U64) := ⟨Kernel.alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : ArenaRecord (Option (alloc.sync.Arc Str)) := ⟨Kernel.core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord⟩
+
 /-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
 def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
   a.base.len.val + a.tail.val.length
@@ -31,7 +49,8 @@ def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
 /-- Physical cell reading of a `verified_arena.Arena` at index `i`, routed directly through the
 extracted `Kernel.verified_arena.Arena.try_get` function (covering both in-memory bases and
 packed bases without bypassing the extracted lookup). -/
-noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i : Nat) : Option α :=
+noncomputable def arenaCell {α : Type} [ArenaRecord α] (a : Kernel.verified_arena.Arena α) (i : Nat) :
+    Option α :=
   if hi : i ≤ Usize.max then
     let idx := Usize.ofNatCore i (by
       have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
@@ -40,7 +59,8 @@ noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i 
         omega
       omega)
     letI := Classical.propDecidable
-    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get a idx = Result.ok o then
+    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get ArenaRecord.record a idx =
+        Result.ok o then
       Classical.choose h
     else
       none
