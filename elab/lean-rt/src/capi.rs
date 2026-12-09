@@ -56,13 +56,13 @@ pub unsafe extern "C" fn lean_alloc_object(sz: usize) -> O {
 
 /// `lean_alloc_small_object`'s allocation, counted as Lean's runtime counts it (`lean_alloc_object` is not).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_alloc_small_object_core(sz: u32) -> O {
+pub extern "C" fn lean_alloc_small_object_core(sz: u32) -> O {
     crate::obj::count_object();
     unsafe { lean_alloc_object(sz as usize) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_free_object(o: O) {
+pub extern "C" fn lean_free_object(o: O) {
     unsafe { free_cell(o) }
 }
 
@@ -72,7 +72,7 @@ pub extern "C" fn lean_inc_ref_cold(o: O) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_dec_ref_cold(o: O) {
+pub extern "C" fn lean_dec_ref_cold(o: O) {
     // SAFETY: C runtime calls `lean_dec_ref_cold` to release one owned reference.
     drop(unsafe { Obj::from_word(o as u64) })
 }
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn lean_dec_ref_cold(o: O) {
 /// `lean_inc_ref_n` beyond `LEAN_RC_INC_MAX` references (`lean_mk_array`'s of its element): all `n` of them, and a
 /// count they would overflow an internal panic.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
+pub extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
     let count = unsafe { Ref::from_word(o as u64) }.ref_count().unsigned_abs() as u64;
     match u32::try_from(n) {
         Ok(n) if count + n as u64 <= i32::MAX as u64 => inc_n(o, n),
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 
 /// `s ++ t`: `s` owned, `t` borrowed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
+pub extern "C" fn lean_string_append(s: O, t: O) -> O {
     // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `push_str` handles aliasing.
     unsafe { Obj::from_word(s as u64).cast::<crate::view::Str>().push_str(Ref::from_word(t as u64).cast()).into_raw() }
 }
@@ -140,7 +140,7 @@ pub extern "C" fn lean_string_push_cold(s: O, c: u32) -> O {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_array_push(a: O, v: O) -> O {
+pub extern "C" fn lean_array_push(a: O, v: O) -> O {
     // SAFETY: the C ABI passes `a`, an array, and `v` owned.
     unsafe { Obj::from_word(a as u64).cast::<Array<Any>>().push(Obj::from_word(v as u64)).into_raw() }
 }
@@ -164,12 +164,12 @@ fn parse(s: *const c_char) -> BigInt {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_cstr_to_nat(s: *const c_char) -> O {
+pub extern "C" fn lean_cstr_to_nat(s: *const c_char) -> O {
     num::mk_nat(parse(s))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lean_cstr_to_int(s: *const c_char) -> O {
+pub extern "C" fn lean_cstr_to_int(s: *const c_char) -> O {
     num::mk_int(parse(s))
 }
 
