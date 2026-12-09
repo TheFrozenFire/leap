@@ -144,7 +144,7 @@ def ArtCert (secOfHash : Digest → Option ASection) (k : KM) (idx : ModIdx) (ts
       ∃ ridx rart, ridx ∈ closureReach k.artifacts art.direct ∧
         k.artifactOf ridx = some rart ∧ rart.name = p.1 ∧ rart.hash = p.2) ∧
     RefsInBounds k σ ∧
-    ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) =
+    ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows) =
       σ.inst (fun i => (art.rows[i]?).getD .anonymous) (depRowOf k σ) ∧
     σ.blocks.map (·.length) = ((k.entries.take ts).filter (·.owner == some idx)).map (·.rows.length) ∧
     art.rows.length = σ.rowCount ∧
@@ -271,7 +271,7 @@ theorem ArtifactsCertified.of_flushed {secOfHash : Digest → Option ASection} {
       ((k.entries.take ts).filter (·.owner == some idx)).map (fun e => { e with checked := true }) := by
     simp [KM.flushed, ← List.map_take, List.filter_map, Function.comp_def]
   refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
-  · change ((k.flushed.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change ((k.flushed.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [hf, List.flatMap_map]
     exact h7
   · change σ.blocks.map (·.length) = ((k.flushed.entries.take ts).filter (·.owner == some idx)).map
@@ -287,7 +287,7 @@ theorem ArtifactsCertified.of_append_entry {secOfHash : Digest → Option ASecti
   have hts : ts ≤ k.entries.length := hinv.artifactsMono.2 _ hp
   have ht : (k.entries ++ [e]).take ts = k.entries.take ts := List.take_append_of_le_length hts
   refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
-  · change (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [ht]
     exact h7
   · change σ.blocks.map (·.length) = (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).map
@@ -365,7 +365,7 @@ theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} 
     refine ⟨refName, refHash, idx', art', hs, ?_, hi⟩
     rw [show refName = (refName, refHash).1 from rfl, hbyName _ (List.mem_of_getElem? hs)]
     exact hby
-  · change (((k.entries.take mk.len).take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change (((k.entries.take mk.len).take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [htake, hdep]
     exact h7
   · change σ.blocks.map (·.length) = (((k.entries.take mk.len).take ts).filter
@@ -419,7 +419,7 @@ theorem ArtifactsCertified.of_commitModule {secOfHash : Digest → Option ASecti
     have hrowsEq : (fun i : Nat => (((rowNamesOf (k.flushed.entries.filter
         (·.owner == some M.index)))[i]?).getD (Lean.Name.anonymous : Name))) =
         (fun i : Nat => ((((k.flushed.entries.filter (·.owner == some M.index)).flatMap
-          (·.rows))[i]?).map (fun r : Row => r.name)).getD (Lean.Name.anonymous : Name)) := by
+          (·.wireRows))[i]?).map (fun r : Row => r.name)).getD (Lean.Name.anonymous : Name)) := by
       funext i
       simp [rowNamesOf, List.getElem?_map]
     refine ⟨σ, hreg, hrefs.1.symm, ?_, hrefs.2.2.2.2.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
