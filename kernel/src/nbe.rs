@@ -1137,7 +1137,7 @@ impl Store {
             generation: _,
             verdict_known: _,
         } = self;
-        let (um_base_len, _, um_tail_len, _) = u.map.allocation_counts();
+        let (um_base_len, um_tail_len) = u.map.entry_counts();
         u.levels.len() * std::mem::size_of::<crate::term::Univ>()
             + (um_base_len + um_tail_len) * (std::mem::size_of::<(crate::term::Univ, Level)>() + 1)
             + map(level_eqs)
@@ -2544,7 +2544,7 @@ impl<'a> Engine<'a> {
                     _ => {}
                 }
             }
-            self.s.sparse_bytes += vars.capacity() * std::mem::size_of::<u32>();
+            self.s.sparse_bytes += vars.len() * std::mem::size_of::<u32>();
             self.s.exact_vars.insert(e, vars);
         }
     }
@@ -2646,7 +2646,7 @@ impl<'a> Engine<'a> {
         let canonical = match self.s.sparse_envs.get(&key) {
             Some(&canonical) => canonical,
             None => {
-                self.s.sparse_bytes += key.1.capacity() * std::mem::size_of::<(u32, V)>();
+                self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
                 let canonical = self.prune_sparse(env, &key.1);
                 self.s.sparse_envs.insert(key, canonical);
                 canonical
@@ -4018,7 +4018,7 @@ impl<'a> Engine<'a> {
     fn observe_whnf(&mut self, v: V, name: Name, start: usize) -> Result<V> {
         if self.admission.head == Some(name)
             && start >= self.admission.observe_at.saturating_add(128 * 1024)
-            && start < 1024 * 1024 && self.s.size() < 160 * 1024 * 1024
+            && start < 1024 * 1024 && self.s.live_size() < 100 * 1024 * 1024
         {
             return self.scoped_whnf(v);
         }
@@ -7661,7 +7661,7 @@ mod tests {
         let before = engine.s.size();
         engine.key_env(env, term).ok().unwrap();
         assert!(engine.s.size() >= before + engine.s.sparse_bytes);
-        let expected_sparse_bytes = engine.s.exact_vars[&term].capacity() * std::mem::size_of::<u32>()
+        let expected_sparse_bytes = engine.s.exact_vars[&term].len() * std::mem::size_of::<u32>()
             + std::mem::size_of::<(u32, V)>();
         assert_eq!(engine.s.sparse_bytes, expected_sparse_bytes);
         assert!(!engine.s.exact_vars.is_empty());

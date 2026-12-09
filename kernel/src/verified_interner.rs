@@ -40,6 +40,9 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
         entries.extend(self.tail.iter());
         entries
     }
+    pub fn entry_counts(&self) -> (usize, usize) {
+        (self.base.len(), self.tail.len())
+    }
     pub fn allocation_counts(&self) -> (usize, usize, usize, usize) {
         (
             self.base.len(),
