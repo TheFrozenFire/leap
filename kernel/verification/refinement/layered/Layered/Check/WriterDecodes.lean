@@ -603,7 +603,7 @@ theorem image_prefix_all_eq_some_reply (self : scope_backend.Storage)
                       by_cases heq6 : n_str = i11
                       · simp only [heq6, ↓reduceIte] at h
                         obtain ⟨o6, ho6, h⟩ := bind_eq_ok h
-                        obtain ⟨b5, hb5, h⟩ := bind_eq_ok h
+                        obtain ⟨b5, hb5, hres⟩ := bind_eq_ok h
                         cases o6 with
                         | none =>
                           unfold core.option.Option.is_some_and at hb5
@@ -613,7 +613,7 @@ theorem image_prefix_all_eq_some_reply (self : scope_backend.Storage)
                           unfold imagePrefixAllReply
                           simp only [ho, ho1, ho2, ho3, ho4, ho5, hi, hi1, heq1, hi3, heq2, hi5, heq3,
                             hi7, heq4, hi9, heq5, hi11, heq6, ho6, Std.bind_ok, ↓reduceIte]
-                          exact h
+                          exact hres
                         | some ta =>
                           unfold core.option.Option.is_some_and at hb5
                           dsimp only [scope_backend.Storage.image_prefix_all.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool,
@@ -624,7 +624,7 @@ theorem image_prefix_all_eq_some_reply (self : scope_backend.Storage)
                           unfold imagePrefixAllReply
                           simp only [ho, ho1, ho2, ho3, ho4, ho5, hi, hi1, heq1, hi3, heq2, hi5, heq3,
                             hi7, heq4, hi9, heq5, hi11, heq6, ho6, hhi_v, ha_v, Std.bind_ok, ↓reduceIte]
-                          exact h
+                          exact hres
                       · simp only [heq6, ↓reduceIte] at h
                         refine ⟨⟨true, true, true, true, true, false, false, false, false, false⟩, ?_⟩
                         unfold imagePrefixAllReply
