@@ -2277,6 +2277,57 @@ theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhos
   obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
   exact snapshot_encode_sim hrep hq hr
 
+/-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
+def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
+
+/-- `ByteBuf`'s writer and seeker follow the file-sink model. -/
+theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
+    SinkFollows (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr) ByteBuf.sink := by
+  sorry
+
+/-- A quiescent `RepM` input meets the writer's input invariants and the single-base-image premise. -/
+theorem repM_writer_inputs {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent) :
+    Layered.Check.WriterStoreOK s ∧ arenaLen s.t.scope.wide_masks < 2 ^ 31 - 1 ∧
+      ∃ baseOpt, Layered.Check.SingleBaseImageCoherent s baseOpt ∧
+        ∀ img, baseOpt = some img → Layered.Check.ExtendingBaseOK s img := by
+  sorry
+
+/-- Row 16's consumer for a plain snapshot (empty bootstrap): `WriterDecodesAny` and `EncodeDirChecksAny`
+give `ImageEncodesInput` for every image loaded from the written bytes. -/
+theorem snapshot_encode_sim_of_decodes (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    (hdec : Layered.Check.WriterDecodesAny) (hdir : Layered.Check.EncodeDirChecksAny)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {r : Layered.Check.PtrEqReplies} {src : U64 × U64} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (Slice.from ([] : List _) (by simp)) src ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing src = .ok (.Ok img) →
+      ImageEncodesInput img s ([] : List UInt8) := by
+  sorry
+
+/-- Row 16's consumer for a bootstrap image: `encode_bootstrap_registry` followed by `encodeReply` at
+`BOOTSTRAP_SOURCE`, which `WriteBootstrapDecodes` and `EncodeDirChecksAny` describe, gives
+`ImageEncodesInput` with the registry as its bootstrap payload. -/
+theorem bootstrap_encode_sim_of_decodes (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    (hboot : Layered.Check.WriteBootstrapDecodes) (hdir : Layered.Check.EncodeDirChecksAny)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hviews : Layered.Check.BootstrapViewsOK s rawSecs)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
+  sorry
+
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
 structural `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
 into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
