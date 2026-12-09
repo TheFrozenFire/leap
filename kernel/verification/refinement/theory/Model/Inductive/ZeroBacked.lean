@@ -179,4 +179,114 @@ theorem ind_idx_inj_at {n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
 
 end StageInjectivity
 
+/-! ### 2. Inverting convertible `Π`-telescopes over older families at `.noRec` -/
+
+section PiInv
+
+variable {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+
+theorem teleEqNoRec_cons_zb {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A₁ A₂ : Expr (ζ₀.snoc (.inductive ι)) ℓ n} (hA : TypeEqNoRec E₀ I Γ A₁ A₂) :
+    ∀ {m : Nat} {Δ₁ Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ (n + 1) m},
+      TeleEqNoRec E₀ I (Γ.snoc A₁) Δ₁ Δ₂ →
+      TeleEqNoRec E₀ I Γ ((Ctx.nil.snoc A₁) ++ Δ₁) ((Ctx.nil.snoc A₂) ++ Δ₂)
+  | _, .nil, .nil, .nil => .snoc .nil hA
+  | _, .snoc Δ₁' B₁, .snoc Δ₂' B₂, .snoc hrest hB => by
+    have ih := teleEqNoRec_cons_zb hA hrest
+    refine .snoc ih ?_
+    change TypeEqNoRec E₀ I (Γ ++ ((Ctx.nil.snoc A₁) ++ Δ₁')) B₁ B₂
+    have happ : Γ ++ ((Ctx.nil.snoc A₁) ++ Δ₁') = (Γ.snoc A₁) ++ Δ₁' := by
+      rw [← Tele.append_assoc]; rfl
+    rwa [happ]
+
+/-- Two convertible `Π`-telescopes over older families at `.noRec` have the same length,
+binder-wise convertible telescopes and convertible families. -/
+theorem pi_ind_typeEqNoRec_inv {ℓ : Nat} (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I) :
+    ∀ {k₁ k₂ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+      (Δ₁ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n (n + k₁)) (Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n (n + k₂))
+      {ι₁ ι₂ : IndSig} {η₁ : Head ζ₀ (.inductive ι₁)} {η₂ : Head ζ₀ (.inductive ι₂)}
+      {s₁ : Fin ι₁.nsorts} {s₂ : Fin ι₂.nsorts}
+      {ls₁ : Fin ι₁.nlevels → Level ℓ} {ls₂ : Fin ι₂.nlevels → Level ℓ}
+      {ps₁ : Fin ι₁.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ (n + k₁)}
+      {ps₂ : Fin ι₂.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ (n + k₂)}
+      {is₁ : Fin (ι₁.nindices s₁) → Expr (ζ₀.snoc (.inductive ι)) ℓ (n + k₁)}
+      {is₂ : Fin (ι₂.nindices s₂) → Expr (ζ₀.snoc (.inductive ι)) ℓ (n + k₂)},
+      ((E₀.snoc (.inductive I))[Γ] ⊢[.noRec] ok) →
+      TypeEqNoRec E₀ I Γ (Ctx.pi (Expr.ind (.there η₁) s₁ ls₁ ps₁ is₁) Δ₁)
+        (Ctx.pi (Expr.ind (.there η₂) s₂ ls₂ ps₂ is₂) Δ₂) →
+      ∃ (hk : k₁ = k₂),
+        TeleEqNoRec E₀ I Γ Δ₁ (Δ₂.castEnd (congrArg (n + ·) hk.symm)) ∧
+        ((E₀.snoc (.inductive I))[Γ ++ Δ₁] ⊢[.noRec] ok) ∧
+        TypeEqNoRec E₀ I (Γ ++ Δ₁) (Expr.ind (.there η₁) s₁ ls₁ ps₁ is₁)
+          ((Expr.ind (.there η₂) s₂ ls₂ ps₂ is₂).rename (Fin.cast (congrArg (n + ·) hk.symm))) := by
+  intro k₁
+  induction k₁ with
+  | zero =>
+    intro k₂ n Γ Δ₁ Δ₂ ι₁ ι₂ η₁ η₂ s₁ s₂ ls₁ ls₂ ps₁ ps₂ is₁ is₂ hΓ h
+    have hΔ₁ : Δ₁ = .nil := tele_nil_of_eq_zi Δ₁
+    subst hΔ₁
+    cases k₂ with
+    | zero =>
+      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq_zi Δ₂
+      subst hΔ₂
+      refine ⟨rfl, .nil, hΓ, ?_⟩
+      rwa [expr_rename_cast_rfl_zi]
+    | succ k₂' =>
+      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp_zi Δ₂
+      rw [pi_castEnd_zi, pi_snoc_append_zi] at h
+      obtain ⟨l, hl⟩ := TypeEqR.sort_uniq_at hE₀ hI (Or.inl rfl) hΓ h
+      exact False.elim (ind_forallE_absurd_at hE₀ hI (Or.inl rfl) hΓ hl)
+  | succ k₁' ih =>
+    intro k₂ n Γ Δ₁ Δ₂ ι₁ ι₂ η₁ η₂ s₁ s₂ ls₁ ls₂ ps₁ ps₂ is₁ is₂ hΓ h
+    obtain ⟨A₁, Δ₁', rfl⟩ := tele_cons_decomp_zi Δ₁
+    cases k₂ with
+    | zero =>
+      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq_zi Δ₂
+      subst hΔ₂
+      rw [pi_castEnd_zi, pi_snoc_append_zi] at h
+      obtain ⟨l, hl⟩ := TypeEqR.sort_uniq_at hE₀ hI (Or.inl rfl) hΓ (TypeEqR.symm h)
+      exact False.elim (ind_forallE_absurd_at hE₀ hI (Or.inl rfl) hΓ hl)
+    | succ k₂' =>
+      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp_zi Δ₂
+      rw [pi_castEnd_zi, pi_castEnd_zi, pi_snoc_append_zi, pi_snoc_append_zi] at h
+      obtain ⟨l, hl⟩ := TypeEqR.sort_uniq_at hE₀ hI (Or.inl rfl) hΓ h
+      obtain ⟨hA, hbody⟩ := forallE_inj_at hE₀ hI (Or.inl rfl) hΓ hl
+      have hΓA : (E₀.snoc (.inductive I))[Γ.snoc A₁] ⊢[.noRec] ok := .snoc hΓ (TypeEqR.left hA)
+      simp only [Expr.rename] at hbody
+      obtain ⟨hk', htele', hΓ', hind'⟩ := ih Δ₁' Δ₂' hΓA hbody
+      subst hk'
+      have hApp : Γ ++ ((Ctx.nil.snoc A₁) ++ Δ₁') = (Γ.snoc A₁) ++ Δ₁' := by
+        rw [← Tele.append_assoc]; rfl
+      refine ⟨rfl, ?_, ?_, ?_⟩
+      · have hcons := teleEqNoRec_cons_zb hA htele'
+        have hcast : ∀ {a b : Nat} (hab : a = b) (D₁ D₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n a),
+            TeleEqNoRec E₀ I Γ D₁ D₂ → TeleEqNoRec E₀ I Γ (D₁.castEnd hab) (D₂.castEnd hab) := by
+          intro a b hab D₁ D₂ hD; subst hab; exact hD
+        exact hcast (show n + 1 + k₁' = n + (k₁' + 1) by omega) _ _ hcons
+      · have hcast : ∀ {a b : Nat} (hab : a = b) (D₁ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n a),
+            ((E₀.snoc (.inductive I))[Γ ++ D₁] ⊢[.noRec] ok) →
+            ((E₀.snoc (.inductive I))[Γ ++ D₁.castEnd hab] ⊢[.noRec] ok) := by
+          intro a b hab D₁ hok; subst hab; exact hok
+        exact hcast (show n + 1 + k₁' = n + (k₁' + 1) by omega) ((Ctx.nil.snoc A₁) ++ Δ₁')
+          (by rwa [hApp])
+      · have hcast : ∀ {a b : Nat} (hab : a = b) (D₁ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n a)
+            (e₁ e₂ : Expr (ζ₀.snoc (.inductive ι)) ℓ b),
+            TypeEqNoRec E₀ I (Γ ++ D₁) (e₁.rename (Fin.cast hab.symm)) (e₂.rename (Fin.cast hab.symm)) →
+            TypeEqNoRec E₀ I (Γ ++ D₁.castEnd hab) e₁ (e₂.rename (Fin.cast rfl)) := by
+          intro a b hab D₁ e₁ e₂ hte; subst hab
+          rw [expr_rename_cast_rfl_zi, expr_rename_cast_rfl_zi] at hte
+          rwa [expr_rename_cast_rfl_zi]
+        apply hcast (show n + 1 + k₁' = n + (k₁' + 1) by omega) ((Ctx.nil.snoc A₁) ++ Δ₁')
+        rw [hApp]
+        have hrfl_ren : (Expr.ind (.there η₂) s₂ ls₂
+            (fun a => (ps₂ a).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)))
+            (fun a => (is₂ a).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)))).rename
+              (Fin.cast rfl) =
+            (Expr.ind (.there η₂) s₂ ls₂ ps₂ is₂).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)) := by
+          rw [expr_rename_cast_rfl_zi]; rfl
+        rw [hrfl_ren] at hind'
+        exact hind'
+
+end PiInv
+
 end Model

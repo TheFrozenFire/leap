@@ -100,16 +100,16 @@ def TeleEqAll {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat}
     (Γ : Ctx ζ ℓ 0 n) (Δ₁ Δ₂ : Ctx ζ ℓ n m) : Prop :=
   Tele.Forall₂ (fun Δ₁' _ A B => E[Γ ++ Δ₁'] ⊢ A ≡ B typ) Δ₁ Δ₂
 
-private theorem expr_rename_cast_rfl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
+theorem expr_rename_cast_rfl_zi {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
     e.rename (Fin.cast (rfl : n = n)) = e :=
   Expr.rename_id e
 
-private theorem tele_nil_of_eq {ζ : Sigs} {ℓ n : Nat} (Δ : Ctx ζ ℓ n n) : Δ = .nil := by
+theorem tele_nil_of_eq_zi {ζ : Sigs} {ℓ n : Nat} (Δ : Ctx ζ ℓ n n) : Δ = .nil := by
   cases Δ with
   | nil => rfl
   | snoc Δ₀ _ => have hlt := Tele.le Δ₀; omega
 
-private theorem tele_cons_decomp {ζ : Sigs} {ℓ n : Nat} :
+theorem tele_cons_decomp_zi {ζ : Sigs} {ℓ n : Nat} :
     ∀ {k : Nat} (Δ : Ctx ζ ℓ n (n + (k + 1))),
       ∃ (A : Expr ζ ℓ n) (Δ' : Ctx ζ ℓ (n + 1) (n + 1 + k)),
         Δ = ((Ctx.nil.snoc A) ++ Δ').castEnd (by omega) := by
@@ -119,7 +119,7 @@ private theorem tele_cons_decomp {ζ : Sigs} {ℓ n : Nat} :
     intro Δ
     cases Δ with
     | snoc Δ₀ A =>
-      have h0 : Δ₀ = .nil := tele_nil_of_eq Δ₀
+      have h0 : Δ₀ = .nil := tele_nil_of_eq_zi Δ₀
       subst h0
       exact ⟨A, .nil, rfl⟩
   | succ k ih =>
@@ -133,7 +133,7 @@ private theorem tele_cons_decomp {ζ : Sigs} {ℓ n : Nat} :
       have hcast : ∀ {a b : Nat} (hab : a = b) (G : Ctx ζ ℓ n a) (X : Expr ζ ℓ a),
           Ctx.snoc (G.castEnd hab) (X.rename (Fin.cast hab)) =
             (Ctx.snoc G X).castEnd (congrArg (· + 1) hab) := by
-        intro a b hab G X; subst hab; exact congrArg (Ctx.snoc G) (expr_rename_cast_rfl X)
+        intro a b hab G X; subst hab; exact congrArg (Ctx.snoc G) (expr_rename_cast_rfl_zi X)
       have h1 := hcast hEq1.symm ((Ctx.nil.snoc A) ++ Δ') (B.rename (Fin.cast hEq1))
       rw [Expr.rename_rename] at h1
       have hid : B.rename (Ren.comp (Fin.cast hEq1.symm) (Fin.cast hEq1)) = B := by
@@ -143,12 +143,12 @@ private theorem tele_cons_decomp {ζ : Sigs} {ℓ n : Nat} :
       rw [hid] at h1
       exact h1
 
-private theorem pi_castEnd_zi {ζ : Sigs} {ℓ a b b' : Nat} (h : b = b')
+theorem pi_castEnd_zi {ζ : Sigs} {ℓ a b b' : Nat} (h : b = b')
     (Δ : Ctx ζ ℓ a b) (e : Expr ζ ℓ b') :
     Ctx.pi e (Δ.castEnd h) = Ctx.pi (e.rename (Fin.cast h.symm)) Δ := by
-  subst h; exact congrArg (Ctx.pi · Δ) (expr_rename_cast_rfl e).symm
+  subst h; exact congrArg (Ctx.pi · Δ) (expr_rename_cast_rfl_zi e).symm
 
-private theorem pi_snoc_append_zi {ζ : Sigs} {ℓ n m : Nat} (A : Expr ζ ℓ n)
+theorem pi_snoc_append_zi {ζ : Sigs} {ℓ n m : Nat} (A : Expr ζ ℓ n)
     (Δ : Ctx ζ ℓ (n + 1) m) (e : Expr ζ ℓ m) :
     Ctx.pi e ((Ctx.nil.snoc A) ++ Δ) = .forallE A (Ctx.pi e Δ) := by
   induction Δ with
@@ -188,29 +188,29 @@ private theorem pi_ind_typeEq_inv {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : Env
   induction k₁ with
   | zero =>
     intro k₂ n Γ Δ₁ Δ₂ ι₁ ι₂ η₁ η₂ s₁ s₂ ls₁ ls₂ ps₁ ps₂ is₁ is₂ hΓ h
-    have hΔ₁ : Δ₁ = .nil := tele_nil_of_eq Δ₁
+    have hΔ₁ : Δ₁ = .nil := tele_nil_of_eq_zi Δ₁
     subst hΔ₁
     cases k₂ with
     | zero =>
-      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq Δ₂
+      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq_zi Δ₂
       subst hΔ₂
       refine ⟨rfl, .nil, hΓ, ?_⟩
-      rwa [expr_rename_cast_rfl]
+      rwa [expr_rename_cast_rfl_zi]
     | succ k₂' =>
-      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp Δ₂
+      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp_zi Δ₂
       rw [pi_castEnd_zi, pi_snoc_append_zi] at h
       exact False.elim (typeEq_ind_forallE_absurd hE hΓ h)
   | succ k₁' ih =>
     intro k₂ n Γ Δ₁ Δ₂ ι₁ ι₂ η₁ η₂ s₁ s₂ ls₁ ls₂ ps₁ ps₂ is₁ is₂ hΓ h
-    obtain ⟨A₁, Δ₁', rfl⟩ := tele_cons_decomp Δ₁
+    obtain ⟨A₁, Δ₁', rfl⟩ := tele_cons_decomp_zi Δ₁
     cases k₂ with
     | zero =>
-      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq Δ₂
+      have hΔ₂ : Δ₂ = .nil := tele_nil_of_eq_zi Δ₂
       subst hΔ₂
       rw [pi_castEnd_zi, pi_snoc_append_zi] at h
       exact False.elim (typeEq_ind_forallE_absurd hE hΓ h.symm)
     | succ k₂' =>
-      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp Δ₂
+      obtain ⟨A₂, Δ₂', rfl⟩ := tele_cons_decomp_zi Δ₂
       rw [pi_castEnd_zi, pi_castEnd_zi, pi_snoc_append_zi, pi_snoc_append_zi] at h
       obtain ⟨hA, hbody⟩ := TypeEq.forallE_inj hE hΓ h
       have hΓA : E[Γ.snoc A₁] ⊢ ok := .snoc hΓ hA.left
@@ -234,14 +234,14 @@ private theorem pi_ind_typeEq_inv {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : Env
             (E[Γ ++ D₁] ⊢ e₁.rename (Fin.cast hab.symm) ≡ e₂.rename (Fin.cast hab.symm) typ) →
             (E[Γ ++ D₁.castEnd hab] ⊢ e₁ ≡ e₂.rename (Fin.cast rfl) typ) := by
           intro a b hab D₁ e₁ e₂ hte; subst hab
-          rw [expr_rename_cast_rfl, expr_rename_cast_rfl] at hte
-          rwa [expr_rename_cast_rfl]
+          rw [expr_rename_cast_rfl_zi, expr_rename_cast_rfl_zi] at hte
+          rwa [expr_rename_cast_rfl_zi]
         apply hcast (show n + 1 + k₁' = n + (k₁' + 1) by omega) ((Ctx.nil.snoc A₁) ++ Δ₁')
         rw [hApp]
         have hrfl_ren : (Expr.ind η₂ s₂ ls₂ (fun a => (ps₂ a).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)))
             (fun a => (is₂ a).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)))).rename (Fin.cast rfl) =
             (Expr.ind η₂ s₂ ls₂ ps₂ is₂).rename (Fin.cast (show n + (k₁' + 1) = n + 1 + k₁' by omega)) := by
-          rw [expr_rename_cast_rfl]; rfl
+          rw [expr_rename_cast_rfl_zi]; rfl
         rw [hrfl_ren] at hind'
         exact hind'
 
@@ -275,8 +275,8 @@ theorem teleEqAll_to_teleEqNoRec {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
   induction k with
   | zero =>
     intro Δ₁ Δ₂ h
-    have h1 : Δ₁ = .nil := tele_nil_of_eq Δ₁
-    have h2 : Δ₂ = .nil := tele_nil_of_eq Δ₂
+    have h1 : Δ₁ = .nil := tele_nil_of_eq_zi Δ₁
+    have h2 : Δ₂ = .nil := tele_nil_of_eq_zi Δ₂
     subst h1; subst h2; exact .nil
   | succ k ih =>
     intro Δ₁ Δ₂ h
@@ -999,7 +999,7 @@ private theorem ctx_substN_substN_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ₁ : Subst ζ ℓ m₁ m₂) (σ₂ : Subst ζ ℓ m₂ m₃) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ m₁ (m₁ + k)),
       Ctx.substN σ₂ k (Ctx.substN σ₁ k Δ) = Ctx.substN (fun v => (σ₁ v).subst σ₂) k Δ
-  | 0, Δ => by rw [tele_nil_of_eq Δ]; rfl
+  | 0, Δ => by rw [tele_nil_of_eq_zi Δ]; rfl
   | k + 1, .snoc Δ' A => by
     change Ctx.snoc (Ctx.substN σ₂ k (Ctx.substN σ₁ k Δ'))
       ((A.subst (σ₁.liftN k)).subst (σ₂.liftN k)) =
@@ -1011,7 +1011,7 @@ private theorem ctx_substN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ : Subst ζ ℓ m₁ m₂) (ρ : Ren m₂ m₃) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ m₁ (m₁ + k)),
       Ctx.renameN ρ (Ctx.substN σ k Δ) = Ctx.substN (fun v => (σ v).rename ρ) k Δ
-  | 0, Δ => by rw [tele_nil_of_eq Δ]; rfl
+  | 0, Δ => by rw [tele_nil_of_eq_zi Δ]; rfl
   | k + 1, .snoc Δ' A => by
     change Ctx.snoc (Ctx.renameN ρ (Ctx.substN σ k Δ')) ((A.subst (σ.liftN k)).rename (ρ.liftN k)) =
       Ctx.snoc (Ctx.substN (fun v => (σ v).rename ρ) k Δ') (A.subst (Subst.liftN (fun v => (σ v).rename ρ) k))
