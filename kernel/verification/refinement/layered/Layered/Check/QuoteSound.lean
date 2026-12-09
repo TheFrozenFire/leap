@@ -35,7 +35,7 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
     (sp1 n1 : U32) (l1 : nbe.List) (e : env.Environment) (c1 : synthetic.Context) (us : List Lvl) :
     ∀ (iter : core.ops.range.Range Usize) (en : nbe.Engine) (levels : alloc.vec.Vec U32)
       (out : nbe.Engine × alloc.vec.Vec U32),
-      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop0
+      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
         iter v en h sp n l c sp1 n1 l1 levels e c1 = Result.ok out →
       LevelArenaWF en.t.u.levels → InMemoryArenaWF en.s.u.levels →
       levels.val.length = us.length → iter.«end».val = us.length →
@@ -44,7 +44,7 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
         (iter.start.val ≤ i → LvlEval (arenaCell en.s.u.levels) levels.val[i] us[i])) →
       List.Forall₂ (fun l u => LvlEval (arenaCell out.1.t.u.levels) l u) out.2.val us := by
   partial_induct
-    nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop0
+    nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
   intro loop ih iter en levels out hl hw hsw hlen hend hpt
   obtain ⟨⟨o, iter1⟩, hnext, hl⟩ := bind_eq_ok hl
   rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
@@ -141,9 +141,9 @@ theorem MotiveQuote.of_world_eq {g : GenContextC} {e₁ e₂ : nbe.Engine} {G : 
 
 /-- `quote` on a value that reads in the current frame reads back the value. -/
 def QuoteSoundSpec (rows : U32 → Option env.Decl)
-    (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result U32 nbe.Failure},
+    {r : core.result.Result U32 nbe.Fail},
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn en v = Result.ok (r, en') →
@@ -152,10 +152,10 @@ def QuoteSoundSpec (rows : U32 → Option env.Decl)
 
 /-- The body of `quote`. -/
 def QuoteCallSoundSpec (rows : U32 → Option env.Decl)
-    (fn : nbe.Engine.quote.closure → nbe.Engine → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) :
+    (fn : nbe.Engine.quote.closure → nbe.Engine → Result ((core.result.Result U32 nbe.Fail) × nbe.Engine)) :
     Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result U32 nbe.Failure},
+    {r : core.result.Result U32 nbe.Fail},
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn v en = Result.ok (r, en') →
@@ -164,9 +164,9 @@ def QuoteCallSoundSpec (rows : U32 → Option env.Decl)
 
 /-- `quote_body` on a binder value and the fresh variable standing for its bound variable. -/
 def QuoteBodySoundSpec (rows : U32 → Option env.Decl)
-    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result U32 nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v x : nbe.V} {a b : CVal}
-    {r : core.result.Result U32 nbe.Failure},
+    {r : core.result.Result U32 nbe.Fail},
     Inv (engineWorld en) G Δ en → OuterOK rows en →
     ReadsVal (EngineRd en) v a → ((∃ d σ body, a = .lam d σ body) ∨ IsPi a) →
     ReadsVal (EngineRd en) x b → a.Below en.d.val → b.Below en.d.val →
@@ -179,9 +179,9 @@ def QuoteBodySoundSpec (rows : U32 → Option env.Decl)
 reads back as that term applied to the remaining arguments. -/
 def QuoteLoopSoundSpec (rows : U32 → Option env.Decl)
     (fn : core.ops.range.Range Usize → nbe.Engine → U32 → U32 →
-      Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine))) : Prop :=
+      Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Fail) × nbe.Engine))) : Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {e start : U32}
-    {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine)},
+    {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Fail) × nbe.Engine)},
     Inv (engineWorld en) G Δ en → OuterOK rows en → e.val < termLen en.t.scope →
     (∀ j, iter.start.val ≤ j → j < iter.«end».val → ∃ w a,
       en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ a.Below en.d.val ∧
@@ -198,10 +198,10 @@ def QuoteLoopSoundSpec (rows : U32 → Option env.Decl)
 structure QuoteSoundContract (rows : U32 → Option env.Decl) (fs : Proof.Quote.Functions) : Prop where
   quote : QuoteSoundSpec rows (Proof.Quote.quote fs)
   call : QuoteCallSoundSpec rows
-    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs)
+    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once fs)
   body : QuoteBodySoundSpec rows (Proof.Quote.quote_body fs)
   loop : QuoteLoopSoundSpec rows
-    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1 fs)
+    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 fs)
 
 private theorem QuoteSoundSpec_adm : Lean.Order.admissible (QuoteSoundSpec rows) := by
   unfold QuoteSoundSpec; admissible_call_eq_ok
@@ -214,17 +214,17 @@ private theorem QuoteLoopSoundSpec_adm : Lean.Order.admissible (QuoteLoopSoundSp
 
 theorem QuoteSoundContract_admissible : Lean.Order.admissible (QuoteSoundContract rows) := fun c hch hmem =>
   { quote := Proof.Quote.quote.admissible _ QuoteSoundSpec_adm c hch (fun _ h => (hmem _ h).quote)
-    call := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once.admissible
+    call := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.admissible
       _ QuoteCallSoundSpec_adm c hch (fun _ h => (hmem _ h).call)
     body := Proof.Quote.quote_body.admissible _ QuoteBodySoundSpec_adm c hch (fun _ h => (hmem _ h).body)
-    loop := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1.admissible
+    loop := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1.admissible
       _ QuoteLoopSoundSpec_adm c hch (fun _ h => (hmem _ h).loop) }
 
 theorem quote_sound_fn_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
     QuoteSoundSpec rows (Proof.Quote.quote (Proof.Quote.body fs)) := by
   intro G Δ en en' v a r hinv ho hr hb ha h
   change nbe.Engine.guarded
-    ⟨Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs⟩
+    ⟨Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once fs⟩
     en v = Result.ok (r, en') at h
   unfold nbe.Engine.guarded at h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
@@ -247,11 +247,11 @@ variable (hF : NativeAuthorizedFrame)
 include hF in
 theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
     QuoteLoopSoundSpec rows
-      (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1
+      (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1
         (Proof.Quote.body fs)) := by
   intro G Δ iter en e start out hinv ho he hargs h
   dsimp only [Proof.Quote.body,
-    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1] at h
+    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1] at h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
   · cases Result.ok_injective h
@@ -542,11 +542,11 @@ theorem view_lam_iff {R : Rd} {v : nbe.V} {a : CVal} {xv : nbe.Val} {bb : Bool}
 include hF in
 theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
     QuoteCallSoundSpec rows
-      (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once
+      (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
         (Proof.Quote.body fs)) := by
   intro G Δ en en' v a r hinv ho hr hb ha h
   dsimp only [Proof.Quote.body,
-    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once] at h
+    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨xv, hxv, h⟩ := bind_eq_ok h
   obtain ⟨-, -, -, hsv⟩ := view_val_spec hvw hxv
