@@ -118,6 +118,11 @@ pub enum Kind {
 impl Kind {
     pub const AXIOM: u8 = 0;
     pub const DEFINITION: u8 = 1;
+    pub const THEOREM: u8 = 2;
+    pub const OPAQUE: u8 = 3;
+    pub const QUOT: u8 = 4;
+    pub const INDUCT: u8 = 5;
+    pub const CTOR: u8 = 6;
     pub const RECURSOR: u8 = 7;
     /// The kind's tag in an artifact's constant record: 0 axiom, 1 definition, 2 theorem, 3 opaque, 4 quotient,
     /// 5 inductive, 6 constructor, 7 recursor.

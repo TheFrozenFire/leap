@@ -146,12 +146,9 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        if self.imv_done.get(e.0 as u64) == Some(self.assign_epoch) {
-            return e;
-        }
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
-        if let Some((v, ep, uep)) = self.imv_memo.get(e.0 as u64)
+        if let Some((v, ep, uep)) = self.imv_memo.get(e.0)
             && ((uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
                 || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
@@ -210,12 +207,8 @@ impl Meta {
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
-        if self.imv_done.get(e.0 as u64) == Some(self.assign_epoch) {
-            cache.put(e, 0, e);
-            return e;
-        }
         // A shared subterm may already be instantiated by a different traversal in this epoch.
-        if let Some((v, epoch, undo)) = self.imv_memo.get(e.0 as u64)
+        if let Some((v, epoch, undo)) = self.imv_memo.get(e.0)
             && ((epoch == self.assign_epoch && undo == self.undo_epoch)
                 || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
@@ -326,9 +319,11 @@ impl Meta {
             }
             _ => e,
         };
-        self.imv_memo.put(e.0 as u64, (r.0, self.assign_epoch, self.undo_epoch));
+        self.imv_memo.put(e.0, r.0, self.assign_epoch, self.undo_epoch);
         // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
-        self.imv_done.put(r.0 as u64, self.assign_epoch);
+        if r != e && self.st.ex.has_any_mvar(r) {
+            self.imv_memo.put(r.0, r.0, self.assign_epoch, self.undo_epoch);
+        }
         r
     }
 
@@ -426,17 +421,28 @@ impl Meta {
     /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders; with `used_let_only`, a let
     /// variable `e` does not use is left out (`usedLetOnly`).
     pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, used_let_only: bool, generalize_nondep: bool) -> R<Expr> {
-        let xs: Vec<super::binding::Bound> = xs.iter().map(|&x| super::binding::Bound::FVar(x)).collect();
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let xs: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(x)).collect();
         let o = super::binding::BindingOpts { lambda, used_only, used_let_only, eta_reduce: false, generalize_nondep, mvar_bi: BI::Implicit };
         self.mk_binding_vars(&xs, e, o, &[])
     }
     pub fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
-        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
-        self.mk_binding(true, &ids, e, false)
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let bounds: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(self.fvar_id(x))).collect();
+        let o = super::binding::BindingOpts { lambda: true, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit };
+        self.mk_binding_vars(&bounds, e, o, &[])
     }
     pub fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
-        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
-        self.mk_binding(false, &ids, e, false)
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let bounds: SmallVec<[super::binding::Bound; 8]> = xs.iter().map(|&x| super::binding::Bound::FVar(self.fvar_id(x))).collect();
+        let o = super::binding::BindingOpts { lambda: false, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit };
+        self.mk_binding_vars(&bounds, e, o, &[])
     }
 
     /// Eliminate dependencies of metavariables of `e` on `xs` (`elimMVarDeps`).
