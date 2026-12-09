@@ -474,8 +474,8 @@ theorem restoreExprT_apps_recConst (P : List (OpenBinderH GenHead))
     obtain ⟨xs', hxs', rfl⟩ := h
     exact ⟨xs', hxs', rfl⟩
 
--- The proof unfolds the generated rule, its restoration and both λ-telescopes in one context.
 set_option maxHeartbeats 1600000 in
+-- The proof unfolds the generated rule, its restoration and both λ-telescopes in one context.
 /-- D6 at the installing step: an installed rule's right-hand side has the oriented shape, read
 off the generated rule it restores (`GenerateViewsT`, `RestoreViewsT`) and installs up to level
 values (`InstalledPackageT`), whose recursor heads keep the row's literal levels (`HasConst`). -/
