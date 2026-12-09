@@ -181,33 +181,90 @@ structure EnginePhysOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop
   terms : EngineTermsPhysOK en
   names : EngineNamesOK rows en
 
+end Layered.Stateful
+
+/-! Term-field frames of the core evaluator entry points the outer checks call, in the shape the
+frame derivation looks up by name. -/
+
+helper_frame_type Kernel.nbe.Engine.infer
+theorem Kernel.nbe.Engine.infer.terms_kept : Kernel.nbe.Engine.infer.TermsFrame := by
+  unfold Kernel.nbe.Engine.infer.TermsFrame
+  intro self checked envId e out h
+  obtain ⟨r, en'⟩ := out
+  exact ⟨trivial, Layered.Check.engine_infer_terms_frame h⟩
+
+helper_frame_type Kernel.nbe.Engine.eval
+theorem Kernel.nbe.Engine.eval.terms_kept : Kernel.nbe.Engine.eval.TermsFrame := by
+  unfold Kernel.nbe.Engine.eval.TermsFrame
+  intro self envId e out h
+  obtain ⟨r, en'⟩ := out
+  rw [← Proof.Core.eval.eq_functions] at h
+  exact ⟨trivial, by terms_from_core h⟩
+
+helper_frame_type Kernel.nbe.Engine.conv_types
+theorem Kernel.nbe.Engine.conv_types.terms_kept : Kernel.nbe.Engine.conv_types.TermsFrame := by
+  unfold Kernel.nbe.Engine.conv_types.TermsFrame
+  intro self x y out h
+  obtain ⟨r, en'⟩ := out
+  rw [← Proof.Core.conv_types.eq_functions] at h
+  exact ⟨trivial, by terms_from_core h⟩
+
+helper_frame_type Kernel.nbe.Engine.sort_level
+theorem Kernel.nbe.Engine.sort_level.terms_kept : Kernel.nbe.Engine.sort_level.TermsFrame := by
+  unfold Kernel.nbe.Engine.sort_level.TermsFrame
+  intro self v out h
+  obtain ⟨r, en'⟩ := out
+  rw [← Proof.Core.sort_level.eq_functions] at h
+  exact ⟨trivial, by terms_from_core h⟩
+
+helper_frame_type Kernel.nbe.Engine.source_sort_level
+theorem Kernel.nbe.Engine.source_sort_level.terms_kept :
+    Kernel.nbe.Engine.source_sort_level.TermsFrame := by
+  unfold Kernel.nbe.Engine.source_sort_level.TermsFrame
+  intro self v envId e out h
+  obtain ⟨r, en'⟩ := out
+  rw [← Proof.Core.source_sort_level.eq_functions] at h
+  exact ⟨trivial, by terms_from_core h⟩
+
+derive_terms_frame Kernel.nbe.Engine.take_failure
+derive_terms_frame Kernel.nbe.Engine.check_value_binders_loop0_loop0
+derive_terms_frame Kernel.nbe.Engine.check_value_binders_loop0
+derive_terms_frame Kernel.nbe.Engine.check_value_binders
+derive_terms_frame Kernel.nbe.Engine.check_value
+derive_terms_frame Kernel.nbe.Engine.check_telescope_inner_loop0_loop0
+derive_terms_frame Kernel.nbe.Engine.check_telescope_inner_loop0
+derive_terms_frame Kernel.nbe.Engine.check_telescope_inner
+derive_terms_frame Kernel.nbe.Engine.check_telescope
+
+namespace Layered.Stateful
+
 /-! ### Step 1: Core evaluator terms-frame projections (`stateful-layer-frame.md` §0.1, §3.2) -/
 
 /-- Core `Engine.eval` never mutates `en.t` (`evaluator_keeps_terms`). -/
 theorem engine_eval_terms_frame {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32}
     {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.eval en envId e = .ok (r, en')) : en'.t = en.t := by
-  sorry
+  exact (Kernel.nbe.Engine.eval.terms_kept _ _ _ _ h).2
 
 theorem engine_conv_types_terms_frame {en en' : nbe.Engine} {x y : nbe.V}
     {r : core.result.Result Bool nbe.Fail}
     (h : nbe.Engine.conv_types en x y = .ok (r, en')) : en'.t = en.t := by
-  sorry
+  exact (Kernel.nbe.Engine.conv_types.terms_kept _ _ _ _ h).2
 
 theorem engine_sort_level_terms_frame {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 nbe.Fail}
     (h : nbe.Engine.sort_level en v = .ok (r, en')) : en'.t = en.t := by
-  sorry
+  exact (Kernel.nbe.Engine.sort_level.terms_kept _ _ _ h).2
 
 theorem engine_check_telescope_terms_frame {en en' : nbe.Engine} {ty : U32}
     {r : core.result.Result U32 nbe.Fail}
     (h : nbe.Engine.check_telescope en ty = .ok (r, en')) : en'.t = en.t := by
-  sorry
+  exact (Kernel.nbe.Engine.check_telescope.terms_kept _ _ _ h).2
 
 theorem engine_check_value_terms_frame {en en' : nbe.Engine} {val ty : U32}
     {r : core.result.Result Bool nbe.Fail}
     (h : nbe.Engine.check_value en val ty = .ok (r, en')) : en'.t = en.t := by
-  sorry
+  exact (Kernel.nbe.Engine.check_value.terms_kept _ _ _ _ h).2
 
 /-! ### Steps 2–4: Name-blind (`EngineTermsPhysOK`) and full (`EnginePhysOK`) frames for
 `export_level`, `quote`, core evaluator, and `diagnostic::verdict` -/
