@@ -170,6 +170,7 @@ def KM.effectiveRows (k : KM) : List Row
 - `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, .session, k.view, k.masked⟩` to `marks`.
 - `commit`: requires `k.FlushOK`, `k.marks = m :: ms` with `m.kind = .session`, and `m.view = none → k.view = none`; sets `marks := ms`. The last premise is the kernel's refusal to commit the checkpoint that entered an import root's view (`commit_checkpoint`, `parse/transaction.rs:546-551`: `closes_module && in_root_view()` returns `Err` before the flush); that refusal is the step that leaves `k`. A session mark with view `none` under an open module view cannot be on top, since the module's two marks are above it.
 - `rollback`: when `k.marks = ⟨m, .session, v, mask⟩ :: ms`, sets `entries := k.entries.take m`, `marks := ms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
+- `declare` refused: `declareRefused` sets `failed := true`, as in 1a. An import root's `declare` that `root_declaration` refuses (outside the root's view, or a fresh protected spelling at its exact name; `declaration.rs:228-230, 248-256`) returns before `transaction_result` and leaves the input unfailed: it is the `sessionRefusedBefore` step, whose calls include `declare`, and it leaves `k`.
 
 New steps. The calls not listed with a refused step of their own refuse as 1a's `refusedBefore` does, leaving `k`:
 
