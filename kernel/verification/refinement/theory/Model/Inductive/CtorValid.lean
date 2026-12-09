@@ -5720,6 +5720,7 @@ private theorem installed_fields_length_eq {P : Pred} {b : BlockDecl} {syn : Blo
   exact h1.trans h2.symm
 
 set_option maxHeartbeats 400000 in
+-- Elaborating the combined `PartialRepl` and `SpecOrigin` unpacking over `BlockLayoutPos` projections.
 /-- Unpacked version of `specOrigin_init` avoiding dependent casts across `inst.sig_eq`. -/
 private theorem specOrigin_init_unpacked
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -5899,7 +5900,7 @@ private theorem specOrigin_init_unpacked
     have hdomCl := dexpr_piDomainAt_closedAt g.val hseedCl hdom_seed_K
     simp only [Fin.getElem_fin] at hopen_K
     rw [← hopen_K]
-    simpa only [Nat.add_zero, hexKLen] using
+    simpa only [Nat.add_zero, hexKLen, hlenFields] using
       specOrigin_of_dexprUnif (N := N) (kLevels := synK.universes) (ls := key.rawLevels) (us := us)
         (θ := θ) (fl := fl) (P_K := P_K) (extra_K := extra_K) (extra_b := extra_b) (P := syn.P)
         (absParams := key.abstractedParams) (ps := ps)
@@ -5930,7 +5931,7 @@ private theorem specOrigin_init_unpacked
       simpa only [hPKlen, hexKLen, Nat.zero_add, Nat.add_zero] using hrb_Kg
     simp only [Fin.getElem_fin] at hopen_K
     rw [← hopen_K]
-    simpa only [Nat.add_zero, hexKLen] using
+    simpa only [Nat.add_zero, hexKLen, hlenFields] using
       specOrigin_of_replaceBodyAt (containers := synK.containerFn) (N := N) (kLevels := synK.universes)
         (ls := key.rawLevels) (us := us) (θ := θ) (fl := fl) (P_K := P_K) (extra_K := extra_K)
         (extra_b := extra_b) (P := syn.P) (absParams := key.abstractedParams) (ps := ps)
@@ -5989,6 +5990,304 @@ theorem specOrigin_init {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List
   dsimp only
   intro hθP hθex hflex
   exact specOrigin_init_unpacked hlay bev a sig_eq layoutK rows_subK head_eqK rolesK c g θ fl
+    (fun q => hθP q.val q.isLt _) hθex (fun j => hflex j.val j.isLt _)
+
+private theorem dexprUnif_peelPis {N ps : List Name} {np : Nat} :
+    ∀ {d k : Nat} {e ret : DExpr SessionHead},
+      DExprUnif N ps np d e → DExpr.peelPis k e = some ret →
+      DExprUnif N ps np (d + k) ret := by
+  intro d k e ret hu hpeel
+  induction k generalizing d e with
+  | zero =>
+    simp only [DExpr.peelPis, Option.some.injEq] at hpeel; subst hpeel
+    simpa using hu
+  | succ k ih =>
+    cases e with
+    | pi A B =>
+      simp only [DExpr.peelPis] at hpeel
+      have hres := ih (dexprUnif_pi_inv hu).2 hpeel
+      rwa [show d + 1 + k = d + (k + 1) by omega] at hres
+    | _ => simp [DExpr.peelPis] at hpeel
+
+private theorem replaceBodyAt_peelPis_bwd {Hd Pl : Type} {containers primary privAt litSupport np lsB} :
+    ∀ {cb e out ret_b σ τ} (k : Nat),
+      ReplaceBodyAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cb e σ out τ →
+      DExpr.peelPis k out = some ret_b →
+      ∃ ret_s σ₁ τ₁,
+        DExpr.peelPis k e = some ret_s ∧
+        σ.1 <+: σ₁.1 ∧ τ₁.1 <+: τ.1 ∧
+        ReplaceBodyAt containers primary privAt litSupport np lsB (cb + k) ret_s σ₁ ret_b τ₁
+  | cb, e, out, ret_b, σ, τ, 0, hrb, hpeel => by
+    simp only [DExpr.peelPis, Option.some.injEq] at hpeel; subst hpeel
+    exact ⟨e, σ, τ, rfl, List.prefix_refl _, List.prefix_refl _, by simpa using hrb⟩
+  | cb, e, .pi A' B', ret_b, σ, τ, k + 1, hrb, hpeel => by
+    simp only [DExpr.peelPis] at hpeel
+    obtain ⟨A, B, μ, rfl, hA, hB⟩ := replaceBodyAt_pi_inv_bwd hrb
+    obtain ⟨ret_s, σ₁, τ₁, hds, h1, h2, hrb'⟩ := replaceBodyAt_peelPis_bwd k hB hpeel
+    refine ⟨ret_s, σ₁, τ₁, hds, (replaceBodyAt_reg_prefix_cv hA).trans h1, h2, ?_⟩
+    simpa [Nat.add_assoc, Nat.add_comm 1 k] using hrb'
+  | _, _, .bound _, _, _, _, _ + 1, _, hpeel | _, _, .sort _, _, _, _, _ + 1, _, hpeel
+  | _, _, .const _ _, _, _, _, _ + 1, _, hpeel | _, _, .app _ _, _, _, _, _ + 1, _, hpeel
+  | _, _, .lam _ _, _, _, _, _ + 1, _, hpeel | _, _, .letE _ _ _, _, _, _, _ + 1, _, hpeel
+  | _, _, .proj _ _ _, _, _, _, _ + 1, _, hpeel | _, _, .natLit _, _, _, _, _ + 1, _, hpeel
+  | _, _, .strLit _, _, _, _, _ + 1, _, hpeel => by simp [DExpr.peelPis] at hpeel
+
+set_option maxHeartbeats 400000 in
+-- Elaborating the combined `PartialRepl` and `SpecOrigin` return-type unpacking over `BlockLayoutPos`.
+private theorem specOrigin_init_ret_unpacked
+    {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length)
+    {P₀ : Pred} {bK : BlockDecl} {synK : BlockSyn bK} {rsK : List Row} {bevK : BlockEv P₀ bK synK}
+    {extK : (P₀.E.snoc (.inductive (blockOf P₀ bK synK bevK))).as ⟶ P.E.as}
+    (sig_eq : blockSig P₀ bK synK bevK = (bev.entry a).J)
+    (layoutK : BlockLayoutPos P₀.rows bK synK rsK)
+    (rows_subK : ∀ r ∈ P₀.rows ++ rsK, r ∈ P.rows)
+    (head_eqK : sig_eq ▸ (Head.here.map extK.sigs) = (bev.entry a).η)
+    (rolesK : Roles.Extends (blockRoles P₀ bK synK bevK) P.ρ extK)
+    (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
+    let inst : Installed P (bev.entry a).η :=
+      ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
+    let key := (syn.registry[a]).key
+    let N := bK.types.map (·.sig.name)
+    let us := key.rawLevels.map ULevel.ofRaw
+    let ps := key.abstractedParams.map (dexprOpenAt syn.P)
+    let hitHead (a₁ : Fin synK.registry.length) := (synK.registry[a₁]).key.containerOcc
+    let hitLs (a₁ : Fin synK.registry.length) :=
+      (specOrigin_hitData a inst a₁).choose.map ULevel.ofRaw
+    let hitPs (a₁ : Fin synK.registry.length) :=
+      (specOrigin_hitData a inst a₁).choose_spec.choose.map (dexprOpenAt syn.P)
+    let s_K : Fin bK.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts sig_eq.symm)
+    let c_K : Fin (bK.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
+    let c_K_out : Fin (ctorsOfT synK.outss s_K.val) := c_K.cast (bevK.dims_prim_ctors s_K)
+    let c_aux : Fin (ctorsOfT syn.outss (b.types.length + a.val)) := c.cast (bev.dims_aux_ctors a)
+    let fields_K := synK.fields (Fin.castAdd synK.registry.length s_K) c_K_out
+    let fields_b := syn.fields (Fin.natAdd b.types.length a) c_aux
+    let P_K := synK.P.map Prod.fst
+    let extra_K := fields_K.map Prod.fst
+    let extra_b := fields_b.map Prod.fst
+    (∀ q : Fin P_K.length, θ P_K[q] = some (ps[q.val]'(by
+      have h1 : ps.length = (bev.entry a).J.nparams := by
+        simpa [ps, key, List.length_map] using (bev.reads.2.2.2.2.2.1 a).2.2.1
+      have h2 : P_K.length = bK.params := by
+        simpa [P_K, List.length_map] using layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      have h3 : (bev.entry a).J.nparams = bK.params := by
+        rw [← sig_eq]; exact bevK.np_eq
+      omega))) →
+    (∀ x ∈ extra_K, θ x = none) →
+    (∀ j : Fin extra_K.length, fl extra_K[j] = extra_b[j.val]'(by
+      have hlenK : fields_K.length = fields_b.length := installed_fields_length_eq bev a inst c
+      have hj : j.val < extra_K.length := j.isLt
+      simp only [extra_K, extra_b, List.length_map] at hj ⊢; omega)) →
+    ∃ (specRet : DExpr SessionHead),
+      (∃ hspecLen : c_K.val < (syn.registry[a]).specializedCtorBodies.length,
+        DExpr.peelPis fields_b.length ((syn.registry[a]).specializedCtorBodies[c_K.val]'hspecLen) = some specRet) ∧
+      let r_0 := openAtDepth 0 (syn.P.map Prod.fst ++ extra_b) (dexprToOpen specRet)
+      PartialRepl syn.P (syn.universes.map .param) syn.registry r_0 (syn.ret (Fin.natAdd b.types.length a) c_aux) ∧
+      SpecOrigin N synK.universes us θ fl P_K ps hitHead hitLs hitPs
+        (synK.ret (Fin.castAdd synK.registry.length s_K) c_K_out) r_0 := by
+  intro inst key N us ps hitHead hitLs hitPs s_K c_K c_K_out c_aux fields_K fields_b P_K extra_K extra_b
+    hθ_P hθ_ex hfl_ex
+  have hlenFields : fields_K.length = fields_b.length := installed_fields_length_eq bev a inst c
+  have hexLen : extra_K.length = extra_b.length := by
+    simp only [extra_K, extra_b, List.length_map, hlenFields]
+  have hlenK : synK.universes.length = key.rawLevels.length := by
+    have h1 : key.rawLevels.length = (bev.entry a).J.nlevels := by
+      simpa [key, List.length_map] using (bev.reads.2.2.2.2.2.1 a).2.1.1
+    have h2 : synK.universes.length = (bev.entry a).J.nlevels := congrArg IndSig.nlevels sig_eq
+    omega
+  have hPKlen : P_K.length = bK.params := by
+    simpa [P_K, List.length_map] using layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hps_len : key.abstractedParams.length = P_K.length := by
+    have h1 : key.abstractedParams.length = (bev.entry a).J.nparams := by
+      simpa [key, List.length_map] using (bev.reads.2.2.2.2.2.1 a).2.2.1
+    have h2 : (bev.entry a).J.nparams = bK.params := by rw [← sig_eq]; exact bevK.np_eq
+    omega
+  have habs_cl : ∀ p ∈ key.abstractedParams, (dexprToOpen p).ClosedAt syn.P.length :=
+    entry_absParams_closedAt hlay bev a
+  obtain ⟨_, _, hspecLen₀, hctLink⟩ := entry_installed_ctor_link hlay bev a inst
+  obtain ⟨seed_K, copied, out_b, σ₁, τ₁, hseedK_get, hseedK_bind₀, hcopy_seed, hspecEq₀,
+    hout_b_get, hσ1_pre, hτ1_pre, hrb_b⟩ := hctLink c
+  have hspecLen : (syn.registry[a]).specializedCtorBodies.length = (bK.types[s_K]).ctors.length := by
+    simpa only [Fin.getElem_fin] using hspecLen₀
+  have hseedK_bind : (OpenTerm.toClosedDExpr ((bK.types[s_K]).ctors[c_K]).sig.type.toOpen).bind
+      (DExpr.peelPis bK.params) = some seed_K := by
+    simpa only [Fin.getElem_fin] using hseedK_bind₀
+  have hspecEq : (syn.registry[a]).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm) =
+      DExpr.instTerms key.abstractedParams 0 copied := by
+    simpa only [Fin.getElem_fin, key, c_K] using hspecEq₀
+  clear hseedK_bind₀ hspecEq₀ hctLink
+  have hreg_ne : syn.registry ≠ [] := by intro h; rw [h] at a; exact Fin.elim0 a
+  obtain ⟨_, ret_out_b, hret_out_b, hopen_b⟩ := expandedRoot_field_extract hlay (Fin.natAdd b.types.length a) c_aux
+    (fun h => absurd h hreg_ne) (fun _ => hout_b_get)
+  obtain ⟨specRet, σ_r, τ_r, hspecRet₀, hσr, hτr, hrb_r⟩ := replaceBodyAt_peelPis_bwd fields_b.length hrb_b hret_out_b
+  have hspecRet : DExpr.peelPis fields_b.length
+      ((syn.registry[a]).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm)) = some specRet := by
+    simpa only [Fin.getElem_fin, c_K] using hspecRet₀
+  clear hspecRet₀
+  have hPR : PartialRepl syn.P (syn.universes.map .param) syn.registry
+      (openAtDepth 0 (syn.P.map Prod.fst ++ extra_b) (dexprToOpen specRet))
+      (syn.ret (Fin.natAdd b.types.length a) c_aux) := by
+    have hPLenB : syn.P.length = b.params := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    have hcatB := containerFn_cat_facts hlay
+    have hlsRaw : (syn.universes.map ULevel.param).map ULevel.toRaw = syn.universes.map RawUniv.param := by
+      simp [List.map_map, Function.comp_def, ULevel.toRaw]
+    have hrb_r' : ReplaceBodyAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
+        sessionLitSupport b.params ((syn.universes.map ULevel.param).map ULevel.toRaw) fields_b.length
+        specRet σ_r ret_out_b τ_r := by
+      simpa only [Nat.zero_add, hlsRaw] using hrb_r
+    have hpr0 := PartialRepl.of_replaceBodyAt (reg := syn.registry) (P := syn.P) (lsB := syn.universes.map .param)
+      hPLenB (fun hd ci h => ⟨(hcatB.2.1 hd ci h).1, hcatB.2.2 hd ci h⟩) hrb_r'
+      ((replaceBodyAt_reg_prefix_cv hrb_r).trans (hτr.trans hτ1_pre))
+      (hτr.trans hτ1_pre)
+    have hregCl : ∀ a' : Fin syn.registry.length, ∀ p ∈ syn.registry[a'].key.abstractedParams,
+        (dexprOpenAt syn.P p).ClosedAt 0 :=
+      fun a' p hp => dexprOpenAt_closedAt (entry_absParams_closedAt hlay bev a' p hp)
+    have hpr1 := partialRepl_openAtDepth_aux hregCl 0 extra_b hpr0
+    have hexBLen : extra_b.length = fields_b.length := List.length_map _
+    rw [← hopen_b, openAtDepth_append_cv, openAtDepth_append_cv, Nat.zero_add, hexBLen]
+    exact hpr1
+  obtain ⟨seed_K', out_K, σK, τK, hseedK'_get, houtK_get, hσK_pre, hτK_pre, hrb_K⟩ :=
+    prim_seed_replaceBodyAt layoutK s_K c_K
+  have hseedEq : seed_K' = seed_K := by
+    have h1 : (synK.seeds[s_K.val]?.bind (·[c_K.val]?)) = some seed_K := hseedK_get
+    rw [hseedK'_get] at h1; exact Option.some.inj h1
+  subst seed_K'
+  have hseedUnif : DExprUnif N synK.universes P_K.length 0 seed_K := by
+    obtain ⟨bodyT, hbodyEq, hbodyU⟩ := layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 s_K c_K
+    rw [hseedK_bind] at hbodyEq
+    have hu := dexprUnif_of_term hbodyU hbodyEq.symm
+    rwa [← hPKlen] at hu
+  have hseedCl : (dexprToOpen seed_K).ClosedAt P_K.length := by
+    have hpub := layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 s_K c_K
+    have hroot : synK.pubRoot s_K c_K = ((bK.types[s_K]).ctors[c_K]).sig.type :=
+      layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 s_K c_K
+    have hrootCl : (((bK.types[s_K]).ctors[c_K]).sig.type).toOpen.ClosedAt 0 := by
+      rw [← hroot, hpub.2.1]
+      exact bindRaw_closedAt hpub.2.2.2.2.1 (bindRaw_closedAt hpub.2.2.2.2.2.1 hpub.2.2.2.2.2.2)
+    cases hto : OpenTerm.toClosedDExpr (((bK.types[s_K]).ctors[c_K]).sig.type).toOpen with
+    | none => rw [hto] at hseedK_bind; cases hseedK_bind
+    | some droot =>
+      rw [hto, Option.bind_some] at hseedK_bind
+      have hdrootCl : (dexprToOpen droot).ClosedAt 0 := by
+        unfold dexprToOpen; rwa [openTerm_ofDExpr_toClosedDExpr hto]
+      have h := dexpr_peelPis_closedAt bK.params hdrootCl hseedK_bind
+      simpa [hPKlen] using h
+  refine ⟨specRet, ⟨by rw [hspecLen]; exact c_K.isLt, hspecRet⟩, hPR, ?_⟩
+  by_cases hnilK : synK.registry = []
+  · have hnil_ext : synK.registry = [] → ∃ r,
+        OpenTerm.toClosedDExpr (synK.expandedRoot (Fin.castAdd synK.registry.length s_K) c_K_out) = some r ∧
+        DExpr.peelPis bK.params r = some seed_K := by
+      intro hnil
+      have hexp0 := (layoutK.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        (Fin.castAdd synK.registry.length s_K) c_K_out).1 hnil
+      have hc_lt : c_K.val < (bK.types[s_K.val]'s_K.isLt).ctors.length := c_K.isLt
+      simp only [c_K_out, Fin.val_castAdd, Fin.val_cast, List.getElem?_eq_getElem s_K.isLt,
+        Option.bind_some, List.getElem?_eq_getElem hc_lt, Option.map_some] at hexp0
+      injection hexp0 with hexpEq
+      rw [← hexpEq]
+      cases hto : OpenTerm.toClosedDExpr ((bK.types[s_K]).ctors[c_K]).sig.type.toOpen with
+      | none => rw [hto] at hseedK_bind; cases hseedK_bind
+      | some r => rw [hto, Option.bind_some] at hseedK_bind; exact ⟨r, rfl, hseedK_bind⟩
+    obtain ⟨_, ret_seed_K, hret_seed_K, hopen_K⟩ := expandedRoot_field_extract layoutK
+      (Fin.castAdd synK.registry.length s_K) c_K_out hnil_ext (fun h => absurd hnilK h)
+    obtain ⟨ret_copied, hret_copied, hcopy_ret⟩ := dexpr_copyLevels_peelPis fields_K.length hcopy_seed hret_seed_K
+    have hspecRet' := dexpr_instTerms_peelPis key.abstractedParams fields_K.length 0 hret_copied
+    rw [← hspecEq, Nat.zero_add, hlenFields] at hspecRet'
+    rw [hspecRet] at hspecRet'; injection hspecRet' with hEq; subst hEq
+    have hexKLen : extra_K.length = fields_K.length := List.length_map _
+    have hretUnif := dexprUnif_peelPis hseedUnif hret_seed_K
+    have hretCl := dexpr_peelPis_closedAt fields_K.length hseedCl hret_seed_K
+    rw [← hopen_K]
+    simpa only [Nat.add_zero, hexKLen, hlenFields] using
+      specOrigin_of_dexprUnif (N := N) (kLevels := synK.universes) (ls := key.rawLevels) (us := us)
+        (θ := θ) (fl := fl) (P_K := P_K) (extra_K := extra_K) (extra_b := extra_b) (P := syn.P)
+        (absParams := key.abstractedParams) (ps := ps)
+        (hitHead := hitHead) (hitLs := hitLs) (hitPs := hitPs)
+        bevK.universes_nodup hlenK rfl hps_len rfl habs_cl hexLen hθ_P hθ_ex hfl_ex
+        (inner := 0)
+        (by simpa [hexKLen] using hretUnif)
+        (by simpa [hexKLen, Nat.add_comm] using hretCl)
+        hcopy_ret
+  · obtain ⟨_, ret_out_K, hret_out_K, hopen_K⟩ := expandedRoot_field_extract layoutK
+      (Fin.castAdd synK.registry.length s_K) c_K_out
+      (fun h => absurd h hnilK) (fun _ => by
+        change (synK.outss[s_K.val]?.bind (·[c_K.val]?)) = some out_K; exact houtK_get)
+    obtain ⟨ret_seed_K, σK_r, τK_r, hret_seed_K, hσKr, hτKr, hrb_Kr⟩ :=
+      replaceBodyAt_peelPis_bwd fields_K.length hrb_K hret_out_K
+    obtain ⟨ret_copied, hret_copied, hcopy_ret⟩ := dexpr_copyLevels_peelPis fields_K.length hcopy_seed hret_seed_K
+    have hspecRet' := dexpr_instTerms_peelPis key.abstractedParams fields_K.length 0 hret_copied
+    rw [← hspecEq, Nat.zero_add, hlenFields] at hspecRet'
+    rw [hspecRet] at hspecRet'; injection hspecRet' with hEq; subst hEq
+    have hexKLen : extra_K.length = fields_K.length := List.length_map _
+    have hretUnif := dexprUnif_peelPis hseedUnif hret_seed_K
+    have hretCl := dexpr_peelPis_closedAt fields_K.length hseedCl hret_seed_K
+    have hcatK := containerFn_cat_facts layoutK
+    have hrb_Kr' : ReplaceBodyAt synK.containerFn (N.map .name) SessionHead.priv sessionLitSupport
+        P_K.length (synK.universes.map RawUniv.param) (extra_K.length + 0) ret_seed_K σK_r ret_out_K τK_r := by
+      simpa only [hPKlen, hexKLen, Nat.zero_add, Nat.add_zero] using hrb_Kr
+    rw [← hopen_K]
+    simpa only [Nat.add_zero, hexKLen, hlenFields] using
+      specOrigin_of_replaceBodyAt (containers := synK.containerFn) (N := N) (kLevels := synK.universes)
+        (ls := key.rawLevels) (us := us) (θ := θ) (fl := fl) (P_K := P_K) (extra_K := extra_K)
+        (extra_b := extra_b) (P := syn.P) (absParams := key.abstractedParams) (ps := ps)
+        (regK := synK.registry) (hitHead := hitHead) (hitLs := hitLs) (hitPs := hitPs)
+        bevK.universes_nodup hlenK rfl hps_len rfl habs_cl hexLen hθ_P hθ_ex hfl_ex
+        hcatK.1 hcatK.2.1 hcatK.2.2
+        (fun _ => rfl)
+        (fun a₁ => ⟨(specOrigin_hitData a inst a₁).choose,
+          (specOrigin_hitData a inst a₁).choose_spec.choose_spec.1, rfl⟩)
+        (fun a₁ => ⟨(specOrigin_hitData a inst a₁).choose_spec.choose,
+          (specOrigin_hitData a inst a₁).choose_spec.choose_spec.2, rfl⟩)
+        hrb_Kr'
+        ((replaceBodyAt_reg_prefix_cv hrb_Kr).trans (hτKr.trans hτK_pre))
+        (hτKr.trans hτK_pre)
+        (by simpa [hexKLen] using hretUnif)
+        (by simpa [hexKLen, Nat.add_comm] using hretCl)
+        hcopy_ret
+
+/-- Return-type analogue of `specOrigin_init`: the opened return type of `inst.syn.outss[e.sort][c]`
+is `SpecOrigin`-related to `r_0` (from `syn.registry[a].specializedCtorBodies[c]`), and `r_0` is
+`PartialRepl`-related to `syn.ret (Fin.natAdd p a) c_aux`. -/
+theorem specOrigin_init_ret {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) (inst : Installed P (bev.entry a).η)
+    (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (θ : Nat → Option OpenTerm) (fl : Nat → Nat) :
+    let key := (syn.registry[a]).key
+    let N := inst.b.types.map (·.sig.name)
+    let us := key.rawLevels.map ULevel.ofRaw
+    let ps := key.abstractedParams.map (dexprOpenAt syn.P)
+    let hitHead (a₁ : Fin inst.syn.registry.length) := (inst.syn.registry[a₁]).key.containerOcc
+    let hitLs (a₁ : Fin inst.syn.registry.length) :=
+      (specOrigin_hitData a inst a₁).choose.map ULevel.ofRaw
+    let hitPs (a₁ : Fin inst.syn.registry.length) :=
+      (specOrigin_hitData a inst a₁).choose_spec.choose.map (dexprOpenAt syn.P)
+    let s_K : Fin inst.b.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
+    let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
+    let c_K_out : Fin (ctorsOfT inst.syn.outss s_K.val) := c_K.cast (inst.bev.dims_prim_ctors s_K)
+    let c_aux : Fin (ctorsOfT syn.outss (b.types.length + a.val)) := c.cast (bev.dims_aux_ctors a)
+    let fields_K := inst.syn.fields (Fin.castAdd inst.syn.registry.length s_K) c_K_out
+    let fields_b := syn.fields (Fin.natAdd b.types.length a) c_aux
+    let P_K := inst.syn.P.map Prod.fst
+    let extra_K := fields_K.map Prod.fst
+    let extra_b := fields_b.map Prod.fst
+    (∀ q (hq1 : q < P_K.length) (hq2 : q < ps.length), θ (P_K[q]'hq1) = some (ps[q]'hq2)) →
+    (∀ x ∈ extra_K, θ x = none) →
+    (∀ j (hj1 : j < extra_K.length) (hj2 : j < extra_b.length), fl (extra_K[j]'hj1) = extra_b[j]'hj2) →
+    ∃ (specRet : DExpr SessionHead),
+      (∃ hspecLen : c_K.val < (syn.registry[a]).specializedCtorBodies.length,
+        DExpr.peelPis fields_b.length ((syn.registry[a]).specializedCtorBodies[c_K.val]'hspecLen) = some specRet) ∧
+      let r_0 := openAtDepth 0 (syn.P.map Prod.fst ++ extra_b) (dexprToOpen specRet)
+      PartialRepl syn.P (syn.universes.map .param) syn.registry r_0
+        (syn.ret (Fin.natAdd b.types.length a) c_aux) ∧
+      SpecOrigin N inst.syn.universes us θ fl P_K ps hitHead hitLs hitPs
+        (inst.syn.ret (Fin.castAdd inst.syn.registry.length s_K) c_K_out) r_0 := by
+  rcases inst with ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
+  dsimp only
+  intro hθP hθex hflex
+  exact specOrigin_init_ret_unpacked hlay bev a sig_eq layoutK rows_subK head_eqK rolesK c θ fl
     (fun q => hθP q.val q.isLt _) hθex (fun j => hflex j.val j.isLt _)
 
 /-! ### 7. `aux_recField_isRec` and unparameterized §1 prefix alignment -/
