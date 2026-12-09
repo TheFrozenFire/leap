@@ -1,13 +1,14 @@
 module
 
 public import LeapRefinement.Image.StreamRead
-public import LeapRefinement.Image.WriterHost
+public import LeapRefinement.Image.FreshSpine
 
 /-!
 # The declaration visit of the fresh encoder
 
-Running the callback of `write_decls` over a list of entries (`visitFold`) to a success appends one
-eight-word record per entry to the `DECLS` section and nothing else (`visitFold_writes`). Each
+Running `write_decls`'s loop over sorted sources to a success reads each source as a declaration
+(`SourceRead`) and appends one eight-word record per entry to the `DECLS` section and nothing else
+(`decls_loop0_writes`). Each
 record reads back, over any image holding the returned pool, as its entry's declaration at its key
 (`RecReads`). The pool only grows, the record counter counts the entries, and the declaration index
 is the input's with each entry's key slot set to its one-based record number (`idxAfter`).
@@ -68,121 +69,134 @@ theorem vec_index_mut_spec {T : Type} {v : alloc.vec.Vec T} {i : Usize} {x : T} 
 theorem wordsN_set (l : List U32) (n : Nat) (y : U32) : wordsN (l.set n y) = (wordsN l).set n y.val := by
   simp [wordsN, List.map_set]
 
-/-- The callback of `write_decls` over entries in order, to a success: one decodable record per
-entry appended to `DECLS`, the pool extended, the counter advanced and the index slots set. -/
-theorem visitFold_writes {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
-    {abs : W → FileSink} (hs : SinkFollows wi si abs) :
-    ∀ (es : List (U32 × alloc.sync.Arc Kernel.env.Decl)) (c : Kernel.snapshot.encode.write_decls.closure W)
-      (done : List (List U8)) (cur : List U8) (cf : Kernel.snapshot.encode.write_decls.closure W),
-      WriterAt abs c.2.2.2 done cur → c.2.1.val + es.length < 2 ^ 32 →
-      visitFold wi si es c = Result.ok (.Ok (), cf) →
-      ∃ recs : List (List U32),
-        List.Forall₂ (fun rec e => rec.length = 8 ∧ RecReads cf.1 e.1 e.2 rec) recs es ∧
-        PoolExt c.1 cf.1 ∧ cf.2.1.val = c.2.1.val + es.length ∧
-        wordsN cf.2.2.1.val = idxAfter (wordsN c.2.2.1.val) c.2.1.val es ∧
-        (∀ e ∈ es, e.1.val < c.2.2.1.val.length) ∧
-        ∃ done' cur', WriterAt abs cf.2.2.2 done' cur' ∧ done.length ≤ done'.length ∧
-          ∀ j, secView done' cur' j = if j = Kernel.flat.DECLS.val - 1 then
-            secView done cur j ++ leBytes32 recs.flatten else secView done cur j
-  | [], c, done, cur, cf, hx, _, h => by
-    rw [visitFold.eq_def] at h
-    dsimp only at h
+/-- Source `src` of key `k` in `decls` reads, through `get_sorted_value_uncached`, as declaration `d`. -/
+def SourceRead (decls : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) (k : U32)
+    (src : Kernel.storage.producer.SortedSource) (d : Kernel.env.Decl) : Prop :=
+  ∃ er a, Kernel.storage.producer.Map.get_sorted_value_uncached Kernel.U32.Insts.CoreHashHash core.cmp.EqU32
+      Kernel.U32.Insts.Leap_kernelStorageStableHash Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+      decls k src = Result.ok er ∧
+    Kernel.storage.producer.EntryRef.as_ref er = Result.ok a ∧ a = d
+
+theorem into_iter_next {T : Type} {it : alloc.vec.into_iter.IntoIter T} {o : Option T}
+    {it' : alloc.vec.into_iter.IntoIter T} (h : alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (o, it')) :
+    match it.val with
+    | [] => o = none
+    | x :: tl => o = some x ∧ it'.val = tl := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at h
+  split at h
+  · rename_i hv
+    rw [hv]
     cases Result.ok_injective h
-    refine ⟨[], .nil, PoolExt.refl _, by simp, rfl, by simp, done, cur, hx, Nat.le_refl _, fun j => ?_⟩
-    split <;> simp [leBytes32]
-  | e :: es, c, done, cur, cf, hx, hfit, h => by
-    rw [visitFold.eq_def] at h
-    dsimp only at h
-    obtain ⟨⟨r, c', rest⟩, hc, h⟩ := bind_eq_ok h
+    rfl
+  · rename_i x tl hv
+    rw [hv]
+    cases Result.ok_injective h
+    exact ⟨rfl, alloc.vec.Vec.from_val _ _⟩
+
+/-- `write_decls`'s loop over sorted sources, to a success: each source read as a declaration, one
+decodable record per entry appended to `DECLS`, the pool extended, the counter advanced and the
+index slots set. -/
+theorem decls_loop0_writes {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
+    {abs : W → FileSink} (hs : SinkFollows wi si abs)
+    {decls : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)} :
+    ∀ (iter : alloc.vec.into_iter.IntoIter (U32 × Kernel.storage.producer.SortedSource))
+      (out : Kernel.flat.writer.Writer W) (pool : Kernel.snapshot.encode.Pools) (w : Usize)
+      (idx : alloc.vec.Vec U32) s,
+      Kernel.snapshot.encode.write_decls_loop0 wi si iter out pool w idx decls = Result.ok s →
+      match s with
+      | .inl (out', pool', idx') => ∀ (done : List (List U8)) (cur : List U8),
+        WriterAt abs out done cur → w.val + iter.val.length < 2 ^ 32 →
+        ∃ (es : List (U32 × Kernel.env.Decl)) (recs : List (List U32)),
+          List.Forall₂ (fun e p => e.1 = p.1 ∧ SourceRead decls p.1 p.2 e.2) es iter.val ∧
+          List.Forall₂ (fun rec e => rec.length = 8 ∧ RecReads pool' e.1 e.2 rec) recs es ∧
+          PoolExt pool pool' ∧
+          wordsN idx'.val = idxAfter (wordsN idx.val) w.val es ∧
+          (∀ e ∈ es, e.1.val < idx.val.length) ∧
+          ∃ done' cur', WriterAt abs out' done' cur' ∧ done.length ≤ done'.length ∧
+            ∀ j, secView done' cur' j = if j = Kernel.flat.DECLS.val - 1 then
+              secView done cur j ++ leBytes32 recs.flatten else secView done cur j
+      | .inr _ => True := by
+  partial_induct Kernel.snapshot.encode.write_decls_loop0
+  intro f ih iter out pool w idx s h
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  have hnx := into_iter_next hn
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    intro done cur hx _
+    split at hnx
+    · rename_i hv
+      rw [hv]
+      refine ⟨[], [], .nil, .nil, PoolExt.refl _, rfl, by simp, done, cur, hx, Nat.le_refl _, fun j => ?_⟩
+      split <;> simp [leBytes32]
+    · cases hnx.1
+  | some p =>
+    obtain ⟨nm, source⟩ := p
+    obtain ⟨er, her, h⟩ := bind_eq_ok h
+    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨rec, pool1⟩, hrec, h⟩ := bind_eq_ok h
+    obtain ⟨w1, hw1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨y0, back⟩, hix, h⟩ := bind_eq_ok h
+    obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, out1⟩, hw, h⟩ := bind_eq_ok h
     cases r with
-    | Err err => exact absurd (Result.ok_injective h) (by simp)
+    | Err e =>
+      cases Result.ok_injective h
+      trivial
     | Ok u =>
-    obtain ⟨k, d⟩ := e
-    obtain ⟨pool, written, idx, x⟩ := c
-    unfold Kernel.snapshot.encode.write_decls.closure.Insts.CoreOpsFunctionFnMutPairShared4U32Shared5ArcDeclResultTupleError.call_mut at hc
-    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hc
-    obtain ⟨⟨rec, p1⟩, hrec, hc⟩ := bind_eq_ok hc
-    obtain ⟨i2, hi2, hc⟩ := bind_eq_ok hc
-    obtain ⟨⟨y0, back⟩, hix, hc⟩ := bind_eq_ok hc
-    obtain ⟨⟨r1, w1⟩, hw1, hc⟩ := bind_eq_ok hc
-    have hh := Result.ok_injective hc
-    have hr1 := congrArg Prod.fst hh
-    have hc' := congrArg (fun t => t.2.1) hh
-    simp only at hr1 hc'
-    subst hr1 hc'
-    simp only at hx hfit ⊢
-    have hlen1 : written.val + 1 < 2 ^ 32 := by simp at hfit; omega
-    have hwv : (Usize.wrapping_add written 1#usize).val = written.val + 1 := wadd_one rfl hlen1
-    have hi2v : i2.val = written.val + 1 := by rw [narrow_val hi2, hwv]
-    have hkv : (UScalar.cast UScalarTy.Usize k).val = k.val := by
+    cases u
+    have ih' := ih _ _ _ _ _ _ h
+    split at ih'
+    swap
+    · trivial
+    rename_i out' pool' idx'
+    intro done cur hx hfit
+    split at hnx
+    · cases hnx
+    rename_i x tl hv
+    obtain ⟨hxe, htl⟩ := hnx
+    cases hxe
+    rw [hv] at hfit ⊢
+    simp only [List.length_cons] at hfit
+    simp only [lift] at hw1 hi1 hsl hd1
+    cases Result.ok_injective hd1
+    cases Result.ok_injective hw1
+    cases Result.ok_injective hi1
+    cases Result.ok_injective hsl
+    have hlen1 : w.val + 1 < 2 ^ 32 := by omega
+    have hwv : (Usize.wrapping_add w 1#usize).val = w.val + 1 := wadd_one rfl hlen1
+    have hi2v : i2.val = w.val + 1 := by rw [narrow_val hi2, hwv]
+    have hkv : (UScalar.cast UScalarTy.Usize nm).val = nm.val := by
       rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (lt_of_lt_of_le k.bv.isLt (Nat.pow_le_pow_right (by decide) (by
+      exact Nat.mod_eq_of_lt (lt_of_lt_of_le nm.bv.isLt (Nat.pow_le_pow_right (by decide) (by
         rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
     obtain ⟨hkl, hback⟩ := vec_index_mut_spec hix
     rw [hkv] at hkl hback
     obtain ⟨hext1, hreads⟩ := decl_record_reads hrec
-    obtain ⟨done1, cur1, hx1, hl1, -, hv1⟩ := u32s_view hs hx hw1
-    obtain ⟨recs, hF, hext2, hwr, hidx, hkeys, done', cur', hx', hl', hv'⟩ :=
-      visitFold_writes hs es (p1, Usize.wrapping_add written 1#usize, back i2, w1) done1 cur1 cf hx1
-        (by simp only; rw [hwv]; simp at hfit; omega) h
+    obtain ⟨done1, cur1, hx1, hl1, -, hv1⟩ := u32s_view hs hx hw
+    obtain ⟨es, recs, hS, hF, hext2, hidx, hkeys, done', cur', hx', hl', hv'⟩ :=
+      ih' done1 cur1 hx1 (by rw [htl, hwv]; omega)
+    rw [htl] at hS
     have hsv : (Std.Array.to_slice rec).val = rec.val := by simp [Std.Array.to_slice, Slice.from_val]
-    refine ⟨rec.val :: recs, .cons ⟨by simp, RecReads.mono (fun b dir Wd Bd i hr hin hrd => hreads b dir Wd Bd i hr hin hrd)
-      hext2⟩ hF, hext1.trans hext2, ?_, ?_, ?_, done', cur', hx', hl1.trans hl', fun j => ?_⟩
-    · simp only at hwr; rw [hwr, hwv]; simp; omega
-    · simp only at hidx
-      rw [hidx, hback, wordsN_set, hi2v, hwv]
+    refine ⟨(nm, alloc.sync.Arc.deref a) :: es, rec.val :: recs,
+      .cons ⟨rfl, er, a, her, ha, rfl⟩ hS,
+      .cons ⟨by simp, RecReads.mono (fun b dir Wd Bd i hr hin hrd => hreads b dir Wd Bd i hr hin hrd) hext2⟩ hF,
+      hext1.trans hext2, ?_, ?_, done', cur', hx', hl1.trans hl', fun j => ?_⟩
+    · rw [hidx, hback, wordsN_set, hi2v, hwv]
       rfl
     · intro e he
       rcases List.mem_cons.mp he with rfl | he
       · exact hkl
       · have := hkeys e he
-        simp only at this
         rw [hback] at this
         simpa using this
     · rw [hv', hv1]
       split
       · simp [hsv, leBytes32_append, List.append_assoc]
       · rfl
-
-
-/-- A successful visit indexes every entry's key within the declaration index. -/
-theorem visitFold_keys {W : Type} {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W} :
-    ∀ (es : List (U32 × alloc.sync.Arc Kernel.env.Decl)) (c cf : Kernel.snapshot.encode.write_decls.closure W),
-      visitFold wi si es c = Result.ok (.Ok (), cf) → ∀ e ∈ es, e.1.val < c.2.2.1.val.length
-  | [], _, _, _ => by simp
-  | e :: es, c, cf, h => by
-    rw [visitFold.eq_def] at h
-    dsimp only at h
-    obtain ⟨⟨r, c', rest⟩, hc, h⟩ := bind_eq_ok h
-    cases r with
-    | Err err => exact absurd (Result.ok_injective h) (by simp)
-    | Ok u =>
-    obtain ⟨k, d⟩ := e
-    obtain ⟨pool, written, idx, x⟩ := c
-    unfold Kernel.snapshot.encode.write_decls.closure.Insts.CoreOpsFunctionFnMutPairShared4U32Shared5ArcDeclResultTupleError.call_mut at hc
-    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hc
-    obtain ⟨⟨rec, p1⟩, -, hc⟩ := bind_eq_ok hc
-    obtain ⟨i2, -, hc⟩ := bind_eq_ok hc
-    obtain ⟨⟨y0, back⟩, hix, hc⟩ := bind_eq_ok hc
-    obtain ⟨⟨r1, w1⟩, -, hc⟩ := bind_eq_ok hc
-    have hh := Result.ok_injective hc
-    have hc' := congrArg (fun t => t.2.1) hh
-    simp only at hc'
-    subst hc'
-    have hkv : (UScalar.cast UScalarTy.Usize k).val = k.val := by
-      rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (lt_of_lt_of_le k.bv.isLt (Nat.pow_le_pow_right (by decide) (by
-        rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
-    obtain ⟨hkl, hback⟩ := vec_index_mut_spec hix
-    rw [hkv] at hkl hback
-    have ih := visitFold_keys es _ cf h
-    intro e he
-    rcases List.mem_cons.mp he with rfl | he
-    · exact hkl
-    · have := ih e he
-      simp only at this
-      rw [hback] at this
-      simpa using this
 
 /-- A strictly ascending list of naturals below `n` has at most `n` entries. -/
 theorem ascending_length_le : ∀ (l : List Nat) (n : Nat), l.Pairwise (· < ·) → (∀ x ∈ l, x < n) → l.length ≤ n
