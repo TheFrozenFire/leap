@@ -121,6 +121,7 @@ pub enum Prim {
     Skip,
     DocCommentOpen,
     CommentBody,
+    VersoCommentBody,
     Pp(super::engine::PpOp),
     PpWrap(super::engine::PpOp),
     SepByIndent(bool),
@@ -250,6 +251,7 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("sepBy1Indent", SepByIndent(true), 4),
         ("Command.docCommentOpen", DocCommentOpen, 1),
         ("Command.commentBody", CommentBody, 0),
+        ("Command.versoCommentBody", VersoCommentBody, 0),
         ("evalInsideQuot", Identity, 2),
         ("dbgTraceState", Identity, 2),
         ("withSetOption", WithSetOption(false), 1),
@@ -1193,6 +1195,34 @@ impl<'a, 'b> Eval<'a, 'b> {
                 let inner = self.g.add(P::CommentBody);
                 let kind = self.src.names_mut().of("Lean.Parser.Command.commentBody");
                 return self.add(P::Node(kind, inner));
+            }
+            VersoCommentBody => {
+                let verso_name = self.src.names_mut().of("Lean.Parser.Command.versoCommentBody");
+                let mut kinds = Vec::new();
+                let doc_kinds = self.src.names_mut().of("Lean.Doc.Parser.documentKinds");
+                if let Ok(v) = self.constant(doc_kinds)
+                    && let Ok(xs) = self.list(&Self::val(v))
+                {
+                    for x in xs {
+                        if let Ok(k) = self.name(&x) {
+                            kinds.push(k);
+                        }
+                    }
+                }
+                let fail_kind = self.src.names_mut().of("Lean.Doc.parseFailureKind");
+                if let Ok(v) = self.constant(fail_kind)
+                    && let Ok(k) = self.name(&Self::val(v))
+                {
+                    kinds.push(k);
+                }
+                let info = PInfo { first: First::Unknown, tokens: Vec::new(), kinds };
+                let fn_id = if self.src.runs_lean() {
+                    self.lean_parser(verso_name, Vec::new()).unwrap_or_else(|_| self.g.add(P::Unsupported(verso_name)))
+                } else {
+                    self.g.add(P::Unsupported(verso_name))
+                };
+                let inner = self.g.add(P::Mk(fn_id, Rc::new(info)));
+                return self.add(P::Node(verso_name, inner));
             }
             Identity => return self.force(a.last().unwrap()),
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
