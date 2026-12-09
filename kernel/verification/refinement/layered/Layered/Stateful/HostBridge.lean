@@ -2026,54 +2026,203 @@ section TreeBridges
 variable {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
   {decodeName : U32 → Option Model.Name}
 
+theorem nv_of {e : U32} {n : expr_ast.Node} (h : nodes e.val = some n) :
+    Layered.Session.nodesV nodes (Layered.Session.index e) = some (Layered.Session.nodeV n) := by
+  simp [Layered.Session.nodesV, Layered.Session.index, h]
+
+theorem nv_eq {e : U32} {n : expr_ast.Node} {v : Leap.SessionTheory.NodeView U32}
+    (h : nodes e.val = some n)
+    (h' : Layered.Session.nodesV nodes (Layered.Session.index e) = some v) :
+    v = Layered.Session.nodeV n := by
+  rw [nv_of h] at h'; exact (Option.some.inj h').symm
+
 theorem nodesAvoids_iff {e : U32} {t : Model.Term}
     (ht : PhysTermTree nodes srcLevels decodeName e t) (i : Nat) :
     Leap.SessionTheory.NodesAvoids Layered.Session.index (Layered.Session.nodesV nodes) e i ↔
       t.avoids i = true := by
-  sorry
+  induction ht generalizing i with
+  | bound h =>
+    constructor
+    · intro hav
+      cases hav with
+      | bound h' hj => cases nv_eq h h'; simpa [Model.Term.avoids] using hj
+      | _ => cases nv_eq h ‹_›
+    · intro hav; exact .bound (nv_of h) (by simpa [Model.Term.avoids] using hav)
+  | free h => exact ⟨fun _ => rfl, fun _ => .free (nv_of h)⟩
+  | sort h _ => exact ⟨fun _ => rfl, fun _ => .sort (nv_of h)⟩
+  | const h _ _ => exact ⟨fun _ => rfl, fun _ => .const (nv_of h)⟩
+  | natLit h => exact ⟨fun _ => rfl, fun _ => .nat (nv_of h)⟩
+  | strLit h => exact ⟨fun _ => rfl, fun _ => .str (nv_of h)⟩
+  | app h _ _ ihf iha =>
+    constructor
+    · intro hav
+      cases hav with
+      | app h' hf ha =>
+        cases nv_eq h h'
+        simp [Model.Term.avoids, (ihf i).mp hf, (iha i).mp ha]
+      | _ => cases nv_eq h ‹_›
+    · intro hav
+      simp only [Model.Term.avoids, Bool.and_eq_true] at hav
+      exact .app (nv_of h) ((ihf i).mpr hav.1) ((iha i).mpr hav.2)
+  | lam h _ _ ihd ihb =>
+    constructor
+    · intro hav
+      cases hav with
+      | lam h' hd hb =>
+        cases nv_eq h h'
+        simp [Model.Term.avoids, (ihd i).mp hd, (ihb (i + 1)).mp hb]
+      | _ => cases nv_eq h ‹_›
+    · intro hav
+      simp only [Model.Term.avoids, Bool.and_eq_true] at hav
+      exact .lam (nv_of h) ((ihd i).mpr hav.1) ((ihb (i + 1)).mpr hav.2)
+  | pi h _ _ ihd ihb =>
+    constructor
+    · intro hav
+      cases hav with
+      | pi h' hd hb =>
+        cases nv_eq h h'
+        simp [Model.Term.avoids, (ihd i).mp hd, (ihb (i + 1)).mp hb]
+      | _ => cases nv_eq h ‹_›
+    · intro hav
+      simp only [Model.Term.avoids, Bool.and_eq_true] at hav
+      exact .pi (nv_of h) ((ihd i).mpr hav.1) ((ihb (i + 1)).mpr hav.2)
+  | letE h _ _ _ iht ihv ihb =>
+    constructor
+    · intro hav
+      cases hav with
+      | letE h' ht' hv hb =>
+        cases nv_eq h h'
+        simp [Model.Term.avoids, (iht i).mp ht', (ihv i).mp hv, (ihb (i + 1)).mp hb]
+      | _ => cases nv_eq h ‹_›
+    · intro hav
+      simp only [Model.Term.avoids, Bool.and_eq_true] at hav
+      exact .letE (nv_of h) ((iht i).mpr hav.1.1) ((ihv i).mpr hav.1.2) ((ihb (i + 1)).mpr hav.2)
+  | proj h _ _ ihs =>
+    constructor
+    · intro hav
+      cases hav with
+      | proj h' hs => cases nv_eq h h'; simpa [Model.Term.avoids] using (ihs i).mp hs
+      | _ => cases nv_eq h ‹_›
+    · intro hav; exact .proj (nv_of h) ((ihs i).mpr (by simpa [Model.Term.avoids] using hav))
 
 theorem piBodyAt_tree {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     {k : Nat} {b : U32}
     (hb : Leap.SessionTheory.PiBodyAt Layered.Session.index (Layered.Session.nodesV nodes) e k b) :
     ∃ tb, PhysTermTree nodes srcLevels decodeName b tb ∧ t.piBodyAt k = some tb := by
-  sorry
+  induction hb generalizing t with
+  | zero hv =>
+    cases ht with
+    | pi h _ hbt => cases nv_eq h hv; exact ⟨_, hbt, rfl⟩
+    | _ => cases nv_eq ‹_› hv
+  | succ hv _ ih =>
+    cases ht with
+    | pi h _ hbt => cases nv_eq h hv; exact ih hbt
+    | _ => cases nv_eq ‹_› hv
 
 theorem tree_piBodyAt {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     {k : Nat} {tb : Model.Term} (hb : t.piBodyAt k = some tb) :
     ∃ b, Leap.SessionTheory.PiBodyAt Layered.Session.index (Layered.Session.nodesV nodes) e k b ∧
       PhysTermTree nodes srcLevels decodeName b tb := by
-  sorry
+  induction k generalizing e t with
+  | zero =>
+    cases ht with
+    | pi h _ hbt =>
+      simp only [Model.Term.piBodyAt, Option.some.injEq] at hb
+      subst hb
+      exact ⟨_, .zero (nv_of h), hbt⟩
+    | _ => simp [Model.Term.piBodyAt] at hb
+  | succ k ih =>
+    cases ht with
+    | pi h _ hbt =>
+      simp only [Model.Term.piBodyAt] at hb
+      obtain ⟨r, hr, htr⟩ := ih hbt hb
+      exact ⟨r, .succ (nv_of h) hr, htr⟩
+    | _ => simp [Model.Term.piBodyAt] at hb
 
 theorem piDomainAt_tree {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     {k : Nat} {d : U32}
     (hd : Leap.SessionTheory.PiDomainAt Layered.Session.index (Layered.Session.nodesV nodes) e k d) :
     ∃ td, PhysTermTree nodes srcLevels decodeName d td ∧ t.piDomainAt k = some td := by
-  sorry
+  induction hd generalizing t with
+  | zero hv =>
+    cases ht with
+    | pi h hdt _ => cases nv_eq h hv; exact ⟨_, hdt, rfl⟩
+    | _ => cases nv_eq ‹_› hv
+  | succ hv _ ih =>
+    cases ht with
+    | pi h _ hbt => cases nv_eq h hv; exact ih hbt
+    | _ => cases nv_eq ‹_› hv
 
 theorem tree_piDomainAt {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     {k : Nat} {td : Model.Term} (hd : t.piDomainAt k = some td) :
     ∃ d, Leap.SessionTheory.PiDomainAt Layered.Session.index (Layered.Session.nodesV nodes) e k d ∧
       PhysTermTree nodes srcLevels decodeName d td := by
-  sorry
+  induction k generalizing e t with
+  | zero =>
+    cases ht with
+    | pi h hdt _ =>
+      simp only [Model.Term.piDomainAt, Option.some.injEq] at hd
+      subst hd
+      exact ⟨_, .zero (nv_of h), hdt⟩
+    | _ => simp [Model.Term.piDomainAt] at hd
+  | succ k ih =>
+    cases ht with
+    | pi h _ hbt =>
+      simp only [Model.Term.piDomainAt] at hd
+      obtain ⟨r, hr, htr⟩ := ih hbt hd
+      exact ⟨r, .succ (nv_of h) hr, htr⟩
+    | _ => simp [Model.Term.piDomainAt] at hd
 
 theorem rawUses_iff {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     (np f : Nat) :
     Leap.SessionTheory.RawUses Layered.Session.index (Layered.Session.nodesV nodes) e np f ↔
       t.rawUses np f := by
-  sorry
+  constructor
+  · rintro ⟨b, hb, hna⟩
+    obtain ⟨tb, htb, hpb⟩ := piBodyAt_tree ht hb
+    refine ⟨tb, hpb, ?_⟩
+    cases h : tb.avoids 0
+    · rfl
+    · exact absurd ((nodesAvoids_iff htb 0).mpr h) hna
+  · rintro ⟨tb, hpb, hav⟩
+    obtain ⟨b, hb, htb⟩ := tree_piBodyAt ht hpb
+    exact ⟨b, hb, fun hna => by rw [(nodesAvoids_iff htb 0).mp hna] at hav; cases hav⟩
 
 theorem rawSupport_iff {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
     (np g j : Nat) :
     Leap.SessionTheory.RawSupport Layered.Session.index (Layered.Session.nodesV nodes) e np g j ↔
       t.RawSupport np g j := by
-  sorry
+  constructor
+  · intro h
+    induction h with
+    | direct hj hd hna =>
+      obtain ⟨td, htd, hpd⟩ := piDomainAt_tree ht hd
+      refine .direct hj hpd ?_
+      cases h : td.avoids _
+      · rfl
+      · exact absurd ((nodesAvoids_iff htd _).mpr h) hna
+    | trans _ hj hd hna ih =>
+      obtain ⟨td, htd, hpd⟩ := piDomainAt_tree ht hd
+      refine .trans ih hj hpd ?_
+      cases h : td.avoids _
+      · rfl
+      · exact absurd ((nodesAvoids_iff htd _).mpr h) hna
+  · intro h
+    induction h with
+    | direct hj hpd hav =>
+      obtain ⟨d, hd, htd⟩ := tree_piDomainAt ht hpd
+      exact .direct hj hd (fun hna => by rw [(nodesAvoids_iff htd _).mp hna] at hav; cases hav)
+    | trans _ hj hpd hav ih =>
+      obtain ⟨d, hd, htd⟩ := tree_piDomainAt ht hpd
+      exact .trans ih hj hd (fun hna => by rw [(nodesAvoids_iff htd _).mp hna] at hav; cases hav)
 
 theorem supportConv_iff {ζ : Sigs} {E : Env ζ} {e : U32} {t : Model.Term}
     (ht : PhysTermTree nodes srcLevels decodeName e t) {nl np k : Nat}
     (PW posCtx : Metalean.Ctx ζ nl 0 (np + k)) (p : Metalean.Checker.Value.Perm k) (nf : Nat) (g : Fin k) :
     Leap.SessionTheory.SupportConv Layered.Session.index E (Layered.Session.nodesV nodes) e PW posCtx p nf g ↔
       Model.SupportConvT E t PW posCtx p nf g := by
-  sorry
+  unfold Leap.SessionTheory.SupportConv Model.SupportConvT
+  simp only [rawSupport_iff ht, rawUses_iff ht]
 
 /-- A physical level tree evaluates as a raw level, and its value at an assignment of handles is the
 model level's value at any assignment of names that agrees through `decodeName`. -/
