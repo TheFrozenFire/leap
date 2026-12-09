@@ -254,7 +254,7 @@ unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : Syst
 /-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
 module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin and build
 their native inputs inside the already-loaded workspace without a second resolver invocation. -/
-unsafe def meta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
+unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let (targets, custom) ← resolveTargets ws specs
   let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
@@ -308,7 +308,7 @@ unsafe def meta (ws : Workspace) (out keep nativesSysroot nativesOut : System.Fi
   if !nativesOut.toString.isEmpty then
     let stdin ← IO.getStdin
     let input ← stdin.readToEnd
-    let reqLines := input.splitOn "\n" |>.map String.trim |>.filter (!·.isEmpty) |>.toArray
+    let reqLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
     if !reqLines.isEmpty then
       let install ← LeanInstall.get nativesSysroot (collocated := true)
       let ws := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
@@ -333,7 +333,7 @@ unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO U
 (`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s as static libraries) built, by Lake's build of the
 workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
 unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
-  let lines := (← IO.FS.lines libraries).map String.trim |>.filter (!·.isEmpty)
+  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
   buildNativesLines ws lines out
 
 /-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
@@ -403,7 +403,7 @@ toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
-      meta (← loadWorkspaceHere installPath) out keep nativesSysroot nativesOut specs
+      workspaceMeta (← loadWorkspaceHere installPath) out keep nativesSysroot nativesOut specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
