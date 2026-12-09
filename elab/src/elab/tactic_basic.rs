@@ -729,7 +729,7 @@ impl<C: Core> Elab<C> {
                     "\nis not definitionally equal to the target",
                 ),
             };
-            let diff = MsgData::ExprDiff { before, lhs: t, between, rhs: old };
+            let diff = MsgData::ExprDiff { before, lhs: t, between, rhs: old, disable_smart_unfolding: false };
             let msg = if matches!(error, ChangeError::ShowMany) {
                 crate::md![diff, "\n(Errors for other goals omitted)"]
             } else {
