@@ -160,23 +160,6 @@ theorem realizes_pred_seed :
 
 /-! ### `EnvExtends` across `extendPred` -/
 
-/-- Factored inductive-block extension step (keeps `Model/Inductive.lean` untouched for 1c merge):
-when 1c populates `BlockRows`/`BlockCheckEv`/`extendBlock`, `extendBlock` preserves `EnvExtends`
-and extends `Realizes` from `es.map (·.decl)` to `es.map (·.decl) ++ [.inductive b.params b.types]`.
-Proof idea: currently `False.elim hrows`; after 1c merge, `block_wf` yields `RolesExtend` (hence
-`EnvExtends`), `BlockOK`, `Declared` for every former and constructor via `denotes.reads`,
-`outside` via `fresh_outside_of_inv`, and no new axiom via `NoNewAxiom`. -/
-theorem extendBlock_realizes (P : Pred) {es : List Entry}
-    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
-    {b : BlockDecl} {rs : List Row}
-    (hrows : BlockRows P.rows (flaggedNames es) b rs) (ev : BlockCheckEv P b rs)
-    (hprov : P.Provenance)
-    (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
-    let P' := extendBlock P hrows ev hprov
-    EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) ∧
-    Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.inductive b.params b.types]) := by
-  sorry
-
 /-- `extendBlock` extends `(P.E, P.ρ)`: an unsafe block leaves `P` unchanged, and a safe block
 snocs one entry whose roles extend `P.ρ` (`extendBlock_safe_shape`). -/
 theorem extendBlock_envExtends (P : Pred) {flagged : List Name} {b : BlockDecl} {rs : List Row}
@@ -792,6 +775,207 @@ theorem realizes_step_quot (P : Pred) {es : List Entry}
   · subst hq
     exact realizes_step_quot_type P hinv hP hrows ev hreal
   · exact realizes_step_quot_member P hinv hP hq hrows ev hreal
+
+/-- Factored inductive-block extension step (keeps `Model/Inductive.lean` untouched for 1c merge):
+when 1c populates `BlockRows`/`BlockCheckEv`/`extendBlock`, `extendBlock` preserves `EnvExtends`
+and extends `Realizes` from `es.map (·.decl)` to `es.map (·.decl) ++ [.inductive b.params b.types]`.
+Proof idea: currently `False.elim hrows`; after 1c merge, `block_wf` yields `RolesExtend` (hence
+`EnvExtends`), `BlockOK`, `Declared` for every former and constructor via `denotes.reads`,
+`outside` via `fresh_outside_of_inv`, and no new axiom via `NoNewAxiom`. -/
+theorem extendBlock_realizes (P : Pred) {es : List Entry}
+    (hinv : Inv ⟨es, List.nil, false⟩) (hP : P.rows = logical es)
+    {b : BlockDecl} {rs : List Row}
+    (hrows : BlockRows P.rows (flaggedNames es) b rs) (ev : BlockCheckEv P b rs)
+    (hprov : P.Provenance)
+    (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl))) :
+    let P' := extendBlock P hrows ev hprov
+    EnvExtends P.E (Roles.ofModel P.ρ) P'.E (Roles.ofModel P'.ρ) ∧
+    Realizes P'.E (Roles.ofModel P'.ρ) (es.map (·.decl) ++ [.inductive b.params b.types]) := by
+  intro P'
+  refine ⟨extendBlock_envExtends P hrows ev hprov, ?_⟩
+  have hfr := Model.BlockRows.fresh hrows
+  have hprim := (Model.BlockRows.primary_mem hrows).2
+  -- every submitted name of the block is a row of `rs`
+  have hsubRs : ∀ s ∈ Decl.sigs (.inductive b.params b.types), s.name ∈ rs.map (·.name) := by
+    intro s hs
+    simp only [Decl.sigs, List.mem_flatMap, List.mem_cons] at hs
+    obtain ⟨t, ht, rfl | hs⟩ := hs
+    · exact (hprim t ht).1
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hs
+      exact (hprim t ht).2 c hc
+  -- rows of `rs` are outside `P.rows`
+  have hrsOut : ∀ n ∈ rs.map (·.name), n ∉ P.rows.map (·.name) := by
+    intro n hn hmem
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+    exact (hfr.2 r hr).2.1 hmem
+  cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+  · have hP' : extendBlock P hrows ev hprov = P := Model.extendBlock_unsafe P hrows ev hprov hsafe
+    change Realizes (extendBlock P hrows ev hprov).E (Roles.ofModel (extendBlock P hrows ev hprov).ρ) _
+    rw [hP']
+    refine Realizes.snoc_flagged hreal hsafe fun s hs => ?_
+    cases hc : P.ρ.coord s.name with
+    | none => exact hc
+    | some rc => exact absurd ((P.denotes.dom s.name).mp ⟨rc, hc⟩) (hrsOut _ (hsubRs s hs))
+  · obtain ⟨ι, I, ρ', heq, hExt, hnp, hdec, ⟨hs, htypes⟩, hnested, hnew⟩ :=
+      Model.extendBlock_safe_shape P hrows ev hprov hsafe
+    suffices H : Realizes (P.E.snoc (.inductive I)) (Roles.ofModel ρ')
+        (es.map (·.decl) ++ [.inductive b.params b.types]) by
+      exact (congrArg (fun X : (Σ ζ : Sigs, Σ E : Env ζ, Σ pre : punitEnv.as ⟶ E.as, Model.Roles E pre) =>
+        Realizes X.2.1 (Roles.ofModel X.2.2.2) (es.map (·.decl) ++ [.inductive b.params b.types]))
+        heq).mpr H
+    have hwf : EnvWF (P.E.snoc (.inductive I)) :=
+      (congrArg (fun X : (Σ ζ : Sigs, Σ E : Env ζ, Σ pre : punitEnv.as ⟶ E.as, Model.Roles E pre) =>
+        EnvWF X.2.1) heq).mp P'.wf
+    have hext : EnvExtends P.E (Roles.ofModel P.ρ) (P.E.snoc (.inductive I)) (Roles.ofModel ρ') :=
+      EnvExtends.ofModel hExt
+    have hc1 : ∀ n rc₀, P.ρ.coord n = some rc₀ → ρ'.coord n = some (rc₀.map (.step .refl)) :=
+      hExt.coord_mono
+    -- `Declared` for the new submitted signatures, from the rows the block installs
+    have hdeclNew : ∀ r ∈ rs, r.unsafeFlag = false → r.partialFlag = false → ∀ s : Signature,
+        r.name = s.name → r.params = s.params → r.type = s.type →
+        Declared (P.E.snoc (.inductive I)) (Roles.ofModel ρ') s none false := by
+      intro r hr hu hp s h1 h2 h3
+      have hmem : r ∈ P'.rows := by
+        rw [Model.extendBlock_rows]
+        exact List.mem_append_right _ (List.mem_filter.mpr ⟨hr, by simp [hu, hp]⟩)
+      exact (congrArg (fun X : (Σ ζ : Sigs, Σ E : Env ζ, Σ pre : punitEnv.as ⟶ E.as, Model.Roles E pre) =>
+        Declared X.2.1 (Roles.ofModel X.2.2.2) s none false) heq).mp
+        (declared_of_rowReadsT_no_val P' (P'.denotes.reads r hmem) h1 h2 h3)
+    -- the new submitted signatures: types and constructors, by position
+    have hnewSig : ∀ s ∈ Decl.sigs (.inductive b.params b.types),
+        Declared (P.E.snoc (.inductive I)) (Roles.ofModel ρ') s none false ∧
+        ∃ rc, ρ'.coord s.name = some rc ∧ rc.entryIndex = P.ζ.length := by
+      intro s hs
+      simp only [Decl.sigs, List.mem_flatMap, List.mem_cons] at hs
+      obtain ⟨t, ht, rfl | hs⟩ := hs
+      · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ht
+        obtain ⟨hco, -, -, ⟨r, hr, h1, h2, h3, hu, hp⟩, -⟩ := htypes ⟨i, hi⟩
+        exact ⟨hdeclNew r hr hu hp _ h1 h2 h3, _, hco, rfl⟩
+      · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ht
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+        obtain ⟨-, -, -, -, hcs, hctors⟩ := htypes ⟨i, hi⟩
+        obtain ⟨hco, -, r, hr, h1, h2, h3, hu, hp⟩ := hctors ⟨j, hj⟩
+        exact ⟨hdeclNew r hr hu hp _ h1 h2 h3, _, hco, rfl⟩
+    have hsafeOf : ∀ d', Decl.addsEntry d' = true → Decl.safe d' = true := by
+      intro d' h
+      cases d' with
+      | quotient sig qk => rfl
+      | _ => simpa [Decl.addsEntry] using h
+    have hadds : Decl.addsEntry (.inductive b.params b.types) = true := hsafe
+    have hfilt : (es.map (fun e : Entry => e.decl) ++ [Decl.inductive b.params b.types]).filter
+        Decl.addsEntry = (es.map (fun e : Entry => e.decl)).filter Decl.addsEntry ++
+          [Decl.inductive b.params b.types] := by
+      simp [List.filter_append, hadds]
+    have hbound : ∀ d' ∈ es.map (·.decl), Decl.safe d' = true → ∀ s ∈ Decl.sigs d',
+        ∃ rc, P.ρ.coord s.name = some rc := by
+      intro d' hd' hs' s hss
+      obtain ⟨-, -, h, -, -, -, hh, -⟩ := hreal.declared d' hd' hs' s hss
+      simp only [Roles.head, Roles.ofModel] at hh
+      cases hc : P.ρ.coord s.name with
+      | none => rw [hc] at hh; simp at hh
+      | some rc => exact ⟨rc, rfl⟩
+    -- every name of an earlier declaration is a row name of `es`, hence logical or flagged
+    have hearly : ∀ d' ∈ es.map (·.decl), ∀ s ∈ Decl.sigs d',
+        s.name ∈ (logical es).map (·.name) ∨ s.name ∈ flaggedNames es := by
+      intro d' hd' s hss
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd'
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+      obtain ⟨x, hx, hxn⟩ := List.mem_map.mp (primaryNames_subset_rowsOf
+        (hinv.rows j _ (List.getElem?_eq_getElem hj)) s.name (List.mem_map_of_mem hss))
+      have hxa : x ∈ allRows es := List.mem_flatMap.mpr ⟨_, he, hx⟩
+      cases hs' : (!x.unsafeFlag && !x.partialFlag)
+      · right
+        rw [← hxn]
+        refine List.mem_map_of_mem (List.mem_filter.mpr ⟨hxa, ?_⟩)
+        revert hs'
+        cases x.unsafeFlag <;> cases x.partialFlag <;> simp
+      · left
+        rw [← hxn]
+        exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hxa, hs'⟩)
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro d' hd' hs' s hss
+      rcases List.mem_append.mp hd' with h | h
+      · exact Declared.map hext hwf (hreal.declared d' h hs' s hss)
+      · simp only [List.mem_singleton] at h
+        subst h
+        exact (hnewSig s hss).1
+    · intro d' hd' hs'
+      rcases List.mem_append.mp hd' with h | h
+      · exact KindOK.map hext (hreal.kinds d' h hs')
+      · simp only [List.mem_singleton] at h
+        subst h
+        refine ⟨ι, .here, hs, hnp, hdec, fun i => ?_, hnested⟩
+        obtain ⟨h1, h2, h3, -, hc, hctors⟩ := htypes i
+        exact ⟨h1, h2, h3, hc, fun j => ⟨(hctors j).1, (hctors j).2.1⟩⟩
+    · rw [hfilt, List.length_append, List.length_singleton]
+      have := hreal.count
+      simp only [Sigs.length]
+      omega
+    · intro i hi
+      revert hi
+      rw [hfilt]
+      intro hi s hss rc hrc
+      by_cases hlt : i < ((es.map (·.decl)).filter Decl.addsEntry).length
+      · rw [List.getElem_append_left hlt] at hss
+        have hd' := List.mem_filter.mp (List.getElem_mem hlt)
+        obtain ⟨rc₀, hrc₀⟩ := hbound _ hd'.1 (hsafeOf _ hd'.2) s hss
+        change ρ'.coord s.name = some rc at hrc
+        rw [hc1 _ _ hrc₀] at hrc
+        cases hrc
+        rw [Layered.Check.roleCoord_entryIndex_map]
+        exact hreal.position i hlt s hss rc₀ hrc₀
+      · have hi' : i = ((es.map (·.decl)).filter Decl.addsEntry).length := by
+          simp only [List.length_append, List.length_singleton] at hi; omega
+        subst hi'
+        simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self,
+          List.getElem_cons_zero] at hss
+        obtain ⟨-, rc', hrc', hidx⟩ := hnewSig s hss
+        change ρ'.coord s.name = some rc at hrc
+        rw [hrc'] at hrc
+        cases hrc
+        have := hreal.count
+        omega
+    · intro n rc hrc
+      change ρ'.coord n = some rc at hrc
+      rcases hnew n rc hrc with ⟨rc₀, hrc₀, rfl⟩ | ⟨-, hsub | ⟨s, rfl⟩⟩
+      · rcases hreal.named n rc₀ hrc₀ with ⟨d', hd', hs', hmem⟩ | ⟨ι₀, η, s, rfl⟩
+        · exact Or.inl ⟨d', List.mem_append_left _ hd', hs', hmem⟩
+        · exact Or.inr ⟨ι₀, η.map _, s, rfl⟩
+      · refine Or.inl ⟨_, List.mem_append_right _ (List.mem_singleton_self _), hsafe, ?_⟩
+        obtain ⟨t, ht, rfl | ⟨c, hc, rfl⟩⟩ := hsub
+        · simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap]
+          exact ⟨t, ht, by simp⟩
+        · simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+            List.map_map]
+          exact ⟨t, ht, Or.inr (List.mem_map.mpr ⟨c, hc, rfl⟩)⟩
+      · exact Or.inr ⟨ι, .here, s, rfl⟩
+    · intro nl η
+      cases η with
+      | there η₀ =>
+        obtain ⟨s, hs', hc⟩ := hreal.axioms η₀
+        refine ⟨s, List.mem_append_left _ hs', ?_⟩
+        change ρ'.coord s.name = _
+        rw [hc1 _ _ hc]
+        rfl
+    · intro d' hd' hs' s hss
+      rcases List.mem_append.mp hd' with h | h
+      · change ρ'.coord s.name = none
+        cases hc : ρ'.coord s.name with
+        | none => rfl
+        | some rc =>
+          rcases hnew s.name rc hc with ⟨rc₀, hrc₀, -⟩ | ⟨hrs, -⟩
+          · have := hreal.outside d' h hs' s hss
+            change P.ρ.coord s.name = none at this
+            rw [this] at hrc₀; cases hrc₀
+          · obtain ⟨r, hr, hrn⟩ := List.mem_map.mp hrs
+            rcases hearly d' h s hss with hl | hf
+            · exact absurd (by rw [hP]; rw [← hrn] at hl; exact hl) (hfr.2 r hr).2.1
+            · exact absurd (by rw [← hrn] at hf; exact hf) (hfr.2 r hr).2.2.1
+      · simp only [List.mem_singleton] at h
+        subst h
+        have hsd : Decl.safe (.inductive b.params b.types) = true := hsafe
+        rw [hsd] at hs'; cases hs'
 
 /-- Single-step `Realizes` extension along `extendPred` (`stateful-layer-end.md` §2.3).
 Proof idea: dispatch by `d` to `Realizes.snoc_flagged` (using `FreshName` + `P.denotes.dom`),
