@@ -609,7 +609,7 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
         (fun r hr => List.mem_append_left rs hr) ?_ hprov
       intro ι η' hnot _
       cases η' with
-      | there η₀ => exact hnot η₀ rfl
+      | there η₀ => exact False.elim (hnot η₀ rfl)
     | true => exact hprov
   | definition sig v hints sf =>
     cases sf with
@@ -621,7 +621,7 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
         (fun r hr => List.mem_append_left rs hr) ?_ hprov
       intro ι η' hnot _
       cases η' with
-      | there η₀ => exact hnot η₀ rfl
+      | there η₀ => exact False.elim (hnot η₀ rfl)
     | «unsafe» => exact hprov
     | «partial» => exact hprov
   | «theorem» sig v =>
@@ -631,7 +631,7 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
       (fun r hr => List.mem_append_left rs hr) ?_ hprov
     intro ι η' hnot _
     cases η' with
-    | there η₀ => exact hnot η₀ rfl
+    | there η₀ => exact False.elim (hnot η₀ rfl)
   | «opaque» sig v u =>
     cases u with
     | false =>
@@ -641,7 +641,7 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
         (fun r hr => List.mem_append_left rs hr) ?_ hprov
       intro ι η' hnot _
       cases η' with
-      | there η₀ => exact hnot η₀ rfl
+      | there η₀ => exact False.elim (hnot η₀ rfl)
     | true => exact hprov
   | quotient sig qk =>
     cases qk with
@@ -652,28 +652,28 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
         (fun r hr => List.mem_append_left rs hr) ?_ hprov
       intro ι η' hnot _
       cases η' with
-      | there η₀ => exact hnot η₀ rfl
+      | there η₀ => exact False.elim (hnot η₀ rfl)
     | ctor =>
       refine provenance_ext (P := P) (P' := extendQuot P hP hrows ev)
         Metalean.Env.Prefix.refl
         (P.ρ.addCoord_extends sig.name (.quotMk (quotFamHead P hP hrows (by decide)))
           (quotFresh P hP hrows) (quotRoleFresh_ctor P hP hrows) (quotSeedPriv_ctor P hP hrows))
         (fun r hr => List.mem_append_left rs hr)
-        (fun η' hnot _ => hnot η' rfl) hprov
+        (fun η' hnot _ => False.elim (hnot η' rfl)) hprov
     | lift =>
       refine provenance_ext (P := P) (P' := extendQuot P hP hrows ev)
         Metalean.Env.Prefix.refl
         (P.ρ.addCoord_extends sig.name (.quotLift (quotFamHead P hP hrows (by decide)))
           (quotFresh P hP hrows) (quotRoleFresh_lift P hP hrows) (quotSeedPriv_lift P hP hrows))
         (fun r hr => List.mem_append_left rs hr)
-        (fun η' hnot _ => hnot η' rfl) hprov
+        (fun η' hnot _ => False.elim (hnot η' rfl)) hprov
     | ind =>
       refine provenance_ext (P := P) (P' := extendQuot P hP hrows ev)
         Metalean.Env.Prefix.refl
         (P.ρ.addCoord_extends sig.name (.quotInd (quotFamHead P hP hrows (by decide)))
           (quotFresh P hP hrows) (quotRoleFresh_ind P hP hrows) (quotSeedPriv_ind P hP hrows))
         (fun r hr => List.mem_append_left rs hr)
-        (fun η' hnot _ => hnot η' rfl) hprov
+        (fun η' hnot _ => False.elim (hnot η' rfl)) hprov
   | «inductive» np types =>
     exact provenance_block P
       (Eq.mp (congrArg (fun x => BlockRows x (flaggedNames before) ⟨np, types⟩ rs) hP.symm) hrows)
