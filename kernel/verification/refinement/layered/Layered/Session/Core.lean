@@ -1,4 +1,5 @@
 import Layered.Check.InputShape
+import Layered.Check.NameTables
 import Layered.Check.InputBuilders
 import Layered.Check.EnvTransaction
 import Layered.Check.EnvInsert
@@ -17,15 +18,6 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
-
-structure NameKeysOK (ev : env.Environment) : Prop where
-  tables : NameTablesOK ev
-  strParent : ∀ i p s, arenaCell ev.name_keys i = some (.Str p s) → p.val < i
-  numParent : ∀ i p k, arenaCell ev.name_keys i = some (.Num p k) → p.val < i
-  utf8 : ∀ i p s, arenaCell ev.name_keys i = some (.Str p s) → ∃ str, strToUTF8? s = some str
-  /-- The text of a slot whose key is a fixed spelling is mapped to that slot. -/
-  spelling : ∀ sp ∈ fixedSpellings, ∀ (n : U32) q, NameKeyDenotes (arenaCell ev.name_keys) n sp →
-    arenaCell ev.names n.val = some q → nameGet ev q = Result.ok (some n)
 
 /-- The length of a map with `U32` keys. -/
 noncomputable abbrev mapLen {V : Type} (m : storage.Map U32 V) : Result Usize :=

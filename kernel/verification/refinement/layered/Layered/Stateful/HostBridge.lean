@@ -1998,6 +1998,131 @@ theorem exprProjTeleOK_iff_projTeleOK {P : Model.Pred} {ν : Model.Renaming} {W 
         refine .proj h (by simp [predBindingTable, hk]) (hco0.trans hco) hdec huniq hlt hf
           ((ihs (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm]))).mpr hs) hprop
 
+/-! #### Row-clause bridges for `rowReadsT_to_rowReadsAsC`
+
+`RowReadsAsC` and `Model.RowReadsT` have the same clauses. The type and value clauses go through
+`reads_to_exprDenotes` and `exprProjTeleOK_iff_projTeleOK`; the role coordinates of the row, its
+inductive, constructors and rule constructors through `predBindingTable_ref` (every such name is a
+reference of a cone row, so `ConeRefsClosed` puts its row in `C`); the former's result level through
+`physLevelTree_rawUnivEval` and `lvlDenotes_of_model`; the constructor telescope through
+`writtenCtorTele_of_tree`, which reduces to the syntactic bridges below (`Term.rename` changes only
+constant names, so it commutes with `avoids`, `piBodyAt` and `piDomainAt`). The remaining clauses are
+the same typing judgments on both sides. -/
+
+theorem _root_.Model.Term.avoids_rename (ν : Model.Renaming) (t : Model.Term) (i : Nat) :
+    (t.rename ν).avoids i = t.avoids i := by
+  sorry
+
+theorem _root_.Model.Term.piBodyAt_rename (ν : Model.Renaming) (t : Model.Term) (k : Nat) :
+    (t.rename ν).piBodyAt k = (t.piBodyAt k).map (·.rename ν) := by
+  sorry
+
+theorem _root_.Model.Term.piDomainAt_rename (ν : Model.Renaming) (t : Model.Term) (k : Nat) :
+    (t.rename ν).piDomainAt k = (t.piDomainAt k).map (·.rename ν) := by
+  sorry
+
+section TreeBridges
+
+variable {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+  {decodeName : U32 → Option Model.Name}
+
+theorem nodesAvoids_iff {e : U32} {t : Model.Term}
+    (ht : PhysTermTree nodes srcLevels decodeName e t) (i : Nat) :
+    Leap.SessionTheory.NodesAvoids Layered.Session.index (Layered.Session.nodesV nodes) e i ↔
+      t.avoids i = true := by
+  sorry
+
+theorem piBodyAt_tree {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    {k : Nat} {b : U32}
+    (hb : Leap.SessionTheory.PiBodyAt Layered.Session.index (Layered.Session.nodesV nodes) e k b) :
+    ∃ tb, PhysTermTree nodes srcLevels decodeName b tb ∧ t.piBodyAt k = some tb := by
+  sorry
+
+theorem tree_piBodyAt {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    {k : Nat} {tb : Model.Term} (hb : t.piBodyAt k = some tb) :
+    ∃ b, Leap.SessionTheory.PiBodyAt Layered.Session.index (Layered.Session.nodesV nodes) e k b ∧
+      PhysTermTree nodes srcLevels decodeName b tb := by
+  sorry
+
+theorem piDomainAt_tree {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    {k : Nat} {d : U32}
+    (hd : Leap.SessionTheory.PiDomainAt Layered.Session.index (Layered.Session.nodesV nodes) e k d) :
+    ∃ td, PhysTermTree nodes srcLevels decodeName d td ∧ t.piDomainAt k = some td := by
+  sorry
+
+theorem tree_piDomainAt {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    {k : Nat} {td : Model.Term} (hd : t.piDomainAt k = some td) :
+    ∃ d, Leap.SessionTheory.PiDomainAt Layered.Session.index (Layered.Session.nodesV nodes) e k d ∧
+      PhysTermTree nodes srcLevels decodeName d td := by
+  sorry
+
+theorem rawUses_iff {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    (np f : Nat) :
+    Leap.SessionTheory.RawUses Layered.Session.index (Layered.Session.nodesV nodes) e np f ↔
+      t.rawUses np f := by
+  sorry
+
+theorem rawSupport_iff {e : U32} {t : Model.Term} (ht : PhysTermTree nodes srcLevels decodeName e t)
+    (np g j : Nat) :
+    Leap.SessionTheory.RawSupport Layered.Session.index (Layered.Session.nodesV nodes) e np g j ↔
+      t.RawSupport np g j := by
+  sorry
+
+theorem supportConv_iff {ζ : Sigs} {E : Env ζ} {e : U32} {t : Model.Term}
+    (ht : PhysTermTree nodes srcLevels decodeName e t) {nl np k : Nat}
+    (PW posCtx : Metalean.Ctx ζ nl 0 (np + k)) (p : Metalean.Checker.Value.Perm k) (nf : Nat) (g : Fin k) :
+    Leap.SessionTheory.SupportConv Layered.Session.index E (Layered.Session.nodesV nodes) e PW posCtx p nf g ↔
+      Model.SupportConvT E t PW posCtx p nf g := by
+  sorry
+
+/-- A physical level tree evaluates as a raw level, and its value at an assignment of handles is the
+model level's value at any assignment of names that agrees through `decodeName`. -/
+theorem physLevelTree_rawUnivEval {l : U32} {u : Model.ULevel}
+    (h : PhysLevelTree srcLevels decodeName l u) :
+    ∃ ur : Lvl, RawUnivEval srcLevels l ur ∧
+      ∀ (φ : Assign) (ψ : Model.Name → Nat), (∀ p nm, decodeName p = some nm → φ p = ψ nm) →
+        ur φ = u.eval ψ := by
+  sorry
+
+end TreeBridges
+
+/-- A model level denotation over the decoded parameters is a raw one over the handles. -/
+theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
+    (hinj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
+    {psH : List U32} {psN : List Model.Name}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    {ur : Lvl} {u : Model.ULevel}
+    (hlink : ∀ (φ : Assign) (ψ : Model.Name → Nat), (∀ p nm, decodeName p = some nm → φ p = ψ nm) →
+      ur φ = u.eval ψ)
+    {lv : Level psN.length} (h : Model.LvlDenotes psN u lv) :
+    LvlDenotes psH ur (hps.length_eq.symm ▸ lv) := by
+  sorry
+
+/-- A name referenced by a cone row resolves in `predBindingTable` to its handle's occurrence, whose
+coordinate is the host's coordinate of the renamed name. -/
+theorem predBindingTable_ref {P : Model.Pred} {ν : Model.Renaming} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {hdecodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂}
+    {h : U32} {nm : Model.Name} (hC : ∃ r ∈ C, r.name = nm) (hd : decodeName h = some nm) :
+    (predBindingTable P ν g decodeName C hdecodeInj).resolve h = some (handleOcc h) ∧
+      (predBindingTable P ν g decodeName C hdecodeInj).coord (handleOcc h) = P.ρ.coord (ν.f nm) := by
+  sorry
+
+/-- The written constructor telescope of a cone row's type transfers from the host to the DAG
+reading (`supportConv_iff`, `rawUses_iff`, the rename lemmas, and `predBindingTable_denoteCoord_eq`
+for the former's head term). -/
+theorem writtenCtorTele_of_tree {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    {e : U32} {t : Model.Term} (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    {ι : IndSig} {η : Head P.ζ (.inductive ι)} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    {hi : IsEmpty (Fin (ι.nindices sSort))} {dec : IndBlockDecor P.E η} {ty : Expr P.ζ ι.nlevels 0}
+    (h : Model.WrittenCtorTeleT P.E η P.ρ (t.rename ν) sSort c hi dec ty) :
+    Leap.SessionTheory.WrittenCtorTele Layered.Session.index P.E η
+      (Layered.Session.tableT (predBindingTable P ν g decodeName C hc.decodeInj))
+      (Layered.Session.nodesV (nodesOfWorld W)) e sSort c hi dec ty := by
+  sorry
+
 /-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
 `predLogicalWorld` for every row `r ∈ C`. -/
 theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}

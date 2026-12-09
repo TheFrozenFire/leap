@@ -1,4 +1,5 @@
 import Layered.Check.ArcLaw
+import Layered.Check.InputPrefix
 import Layered.Check.MapJournal
 import Layered.Check.EnvNames
 import Layered.Check.InternName
@@ -135,10 +136,6 @@ def EnvAgrees (ev e : env.Environment) : Prop :=
     mapSnap ev.name_map = mapSnap e.name_map ∧ ev.name_map.flat = e.name_map.flat ∧
     mapSnap ev.name_intern = mapSnap e.name_intern ∧ ev.name_intern.flat = e.name_intern.flat ∧
     arenaVals ev.names = arenaVals e.names ∧ arenaVals ev.name_keys = arenaVals e.name_keys
-
-/-- The name arenas of one environment are prefixes of another's. -/
-def NamesPrefix (e e' : env.Environment) : Prop :=
-  arenaVals e.names <+: arenaVals e'.names ∧ arenaVals e.name_keys <+: arenaVals e'.name_keys
 
 /-- The environments at the open checkpoints of `ev`, outermost first: its maps are journaled with
 their states over unchanged flat bases, and their name arenas extend one another up to `ev`'s. -/
