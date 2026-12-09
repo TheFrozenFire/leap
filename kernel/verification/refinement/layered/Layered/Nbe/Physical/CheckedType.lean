@@ -19,6 +19,58 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 
 namespace Layered.Nbe.Physical
 
+private theorem headTy_const_inv {W Δ g n us c T}
+    (h : Derives W Δ (.headTy g (.const n us c) T)) :
+    Derives W Δ (.constType n us T) ∧
+      ∃ d, W.decl n = some d ∧ d.params.length = us.length ∧
+        (g = .full → (Δ.unsafe_ = false → d.Safe) ∧ ∀ u ∈ us, Δ.Allows u) := by
+  cases h with
+  | headConst hd hlen hfull hct => exact ⟨hct, _, hd, hlen, hfull⟩
+
+private theorem vtype_sort_inv {W Δ g u τ}
+    (h : Derives W Δ (.vtype g (.sort u) τ)) : τ = .sort u.succ := by
+  generalize hJ : Form.vtype g (.sort u) τ = J at h
+  induction h generalizing g u τ with
+  | vSortIO => cases hJ; rfl
+  | vSortFull => cases hJ; rfl
+  | vPiIO hpi _ => cases hJ; cases hpi
+  | vtypeVariant hv _ ih =>
+    cases hJ
+    cases hv
+    exact ih rfl
+  | vtypeIOOfFull _ ih =>
+    cases hJ
+    exact ih rfl
+  | _ => cases hJ
+
+private theorem vtype_sort_full {W Δ u τ}
+    (h : Derives W Δ (.vtype .io (.sort u) τ)) (hall : Δ.Allows u) :
+    Derives W Δ (.vtype .full (.sort u) τ) := by
+  rw [vtype_sort_inv h]
+  exact .vSortFull hall
+
+private theorem vtype_nat_inv {W Δ g k τ}
+    (h : Derives W Δ (.vtype g (.nat k) τ)) :
+    ∃ n, W.ReservedSafe W.known.nat n ∧ W.Named n [] τ := by
+  generalize hJ : Form.vtype g (.nat k) τ = J at h
+  induction h generalizing g k τ with
+  | vNat hrs hnm => cases hJ; exact ⟨_, hrs, hnm⟩
+  | vPiIO hpi _ => cases hJ; cases hpi
+  | vtypeVariant hv _ ih =>
+    cases hJ
+    cases hv
+    exact ih rfl
+  | vtypeIOOfFull _ ih =>
+    cases hJ
+    exact ih rfl
+  | _ => cases hJ
+
+private theorem vtype_nat_full {W Δ k τ}
+    (h : Derives W Δ (.vtype .io (.nat k) τ)) :
+    Derives W Δ (.vtype .full (.nat k) τ) := by
+  obtain ⟨n, hrs, hnm⟩ := vtype_nat_inv h
+  exact .vNat hrs hnm
+
 /-- Batch D step theorem for `nbe.Engine.checked_head_type` on `Proof.Core`. -/
 theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -73,12 +125,13 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
     | const hl =>
       rename_i us
       obtain ⟨⟨r0, self1⟩, hchk, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨rfl, hchkOk⟩ := Inv.of_check_constant hinv hl hchk
+      obtain ⟨hpC, hself1, hchkOk⟩ := Inv.of_check_constant hinv hl hchk
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+        exact ⟨G, hpC, (by receipt)⟩
       | Ok u0 =>
+        cases hself1 rfl
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
         obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow hcall
         refine ⟨G1, hp1, ?_⟩
@@ -88,7 +141,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
           refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
             fun Δ' hcur hp' _ hu' _ hΔ' => ?_⟩
-          have hct := (Derives.headTy_const_inv (hevT Δ' hcur hΔ')).1
+          have hct := (headTy_const_inv (hevT Δ' hcur hΔ')).1
           exact .headConst hd hlen (fun _ => ⟨fun huF => hsafe (by simpa [hu'] using huF),
             fun u huMem => by simpa [Ctx.Allows, hp'] using hallows u huMem⟩) hct
   | Var lv ty =>
@@ -365,7 +418,12 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             | Err e3 =>
               obtain ⟨e3', rfl, hbf⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G5, hp15, (by receipt)⟩
+              have hdom5 : ValAt G5 Δ (EngineRd en4') en3.d valD := by
+                have h4 := ValAt.post hp4 hdomV
+                rw [hp4.sameD] at h4
+                exact ValAt.mono hp5.ext hp5.ghost h4
+              exact ⟨G5, hp15, binder_failure_failureIn (en := { en4' with d := en3.d }) (u0 := ())
+                (FailureIn.of_rd_failure (en := en4') (u := ()) (u' := ()) rfl rfl hccOut) hdom5 hbf⟩
             | Ok valBt =>
               subst hr3Spec
               obtain ⟨bt, _, _, _, hevBt⟩ := hccOut
@@ -474,7 +532,12 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
             | Err e3 =>
               obtain ⟨e3', rfl, hbf⟩ := hr3Spec
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-              exact ⟨G5, hp15, (by receipt)⟩
+              have hdom5 : ValAt G5 Δ (EngineRd en4') en3.d valD := by
+                have h4 := ValAt.post hp4 hdomV
+                rw [hp4.sameD] at h4
+                exact ValAt.mono hp5.ext hp5.ghost h4
+              exact ⟨G5, hp15, binder_failure_failureIn (en := { en4' with d := en3.d }) (u0 := ())
+                (FailureIn.of_rd_failure (en := en4') (u := ()) (u' := ()) rfl rfl hccOut) hdom5 hbf⟩
             | Ok l2 =>
               subst hr3Spec
               obtain ⟨u2, bt, hl2, hevBt, hwhBt⟩ := hccOut
@@ -562,7 +625,12 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           | Err e2 =>
             obtain ⟨e2', rfl, hbf⟩ := hr2Spec
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-            exact ⟨G4, hp14, (by receipt)⟩
+            have hdom4 : ValAt G4 Δ (EngineRd en3') en2.d dom := by
+              have h3 := ValAt.post hp3 hdomV
+              rw [hp3.sameD] at h3
+              exact ValAt.mono hp4.ext hp4.ghost h3
+            exact ⟨G4, hp14, binder_failure_failureIn (en := { en3' with d := en2.d }) (u0 := ())
+              (FailureIn.of_rd_failure (en := en3') (u := ()) (u' := ()) rfl rfl hccOut) hdom4 hbf⟩
           | Ok l2 =>
             subst hr2Spec
             obtain ⟨u2, B, bt, hl2, hevInst, hevBt, hwhBt⟩ := hccOut
@@ -608,9 +676,9 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at hcall
         obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨⟨f1, self1⟩, hdiag, hcall⟩ := bind_eq_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+        exact ⟨G, EnginePost.of_fail hinv hdiag, (by receipt)⟩
       | true =>
         simp only [↓reduceIte] at hcall
         have hallowU := (Inv.of_level_allowed hinv hl hb).1
@@ -622,7 +690,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
           refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
             fun Δ' hcur hp' _ _ _ hΔ' => ?_⟩
-          exact Derives.vtype_sort_full (hevτ Δ' hcur hΔ') (by simpa [Ctx.Allows, hp'] using hallowU)
+          exact vtype_sort_full (hevτ Δ' hcur hΔ') (by simpa [Ctx.Allows, hp'] using hallowU)
     | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | nat hsv' _ | str hsv' | unused hsv' =>
       rw [hsv] at hsv'; cases hsv'
   | Nat idx =>
@@ -638,7 +706,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
         refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
           fun Δ' hcur _ _ _ _ hΔ' => ?_⟩
-        exact Derives.vtype_nat_full (hevτ Δ' hcur hΔ')
+        exact vtype_nat_full (hevτ Δ' hcur hΔ')
     | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | str hsv' | unused hsv' =>
       rw [hsv] at hsv'; cases hsv'
   | Str e =>
@@ -658,9 +726,9 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
     | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | unused hsv' =>
       rw [hsv] at hsv'; cases hsv'
   | Unused =>
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨f1, self1⟩, hdiag, hcall⟩ := bind_eq_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    exact ⟨G, EnginePost.of_fail_str hinv hdiag, (by receipt)⟩
 
 /-- Batch D step theorem for `nbe.Engine.checked_type` on `Proof.Core`. -/
 theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
@@ -703,9 +771,9 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
             UsableBy (G.handles.val v) (G1.handles.val val) ∧
             ScopedEvidence W G1 (G.handles.val v) Δ.scope (.vtype .full a τ) := by
       rcases guarded_spec hinv hguard with ⟨rfl, hp, hfG⟩ | ⟨d1, d2, en2, hcc, rfl, hinv1⟩
-      · exact ⟨G, hp, trivial⟩
+      · exact ⟨G, hp, hfG⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
-          hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+          hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hccOut⟩ := hc.checked_type_c hinv1 hread hbel hallow hcc
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
