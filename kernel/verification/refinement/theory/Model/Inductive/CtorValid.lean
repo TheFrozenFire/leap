@@ -2740,66 +2740,6 @@ private theorem entry_installed_out_body {P : Pred} {b : BlockDecl} {syn : Block
     (replaceBodyAt_reg_prefix_cv hrb).trans (hτ1.trans hτA_pre), hτ1.trans hτA_pre, hrb⟩
   rw [← hseedsLenB, houtA_get, Option.bind_some, List.getElem?_eq_getElem (by omega)]
 
-/-- A registry entry's specialized constructor bodies are its container's constructor rows,
-peeled past the container parameters, level-copied and instantiated at the entry's key, and each is
-replaced into the block's output for the entry. -/
-theorem entry_ctor_alloc {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
-    (hlay : BlockLayoutPos P.rows b syn rs) (a : Fin syn.registry.length) :
-    ∃ (rK : Row) (np ni : Nat) (cs : List Name) (recB reflB : Bool) (nst : Nat) (all : List Name)
-      (res idx : ULevel),
-      rK ∈ P.rows ∧ rK.name = (syn.registry[a]).key.containerOcc ∧
-      rK.kind = .former np ni cs recB reflB nst all res idx ∧
-      (syn.registry[a]).specializedCtorBodies.length = cs.length ∧
-      ∀ (c : Nat) (hc : c < cs.length),
-        ∃ (rc : Row) (peeled copied out : DExpr SessionHead) (σ τ : RunState SessionHead Name),
-          rc ∈ P.rows ∧ rc.name = cs[c] ∧
-          (OpenTerm.toClosedDExpr rc.type.toOpen).bind (DExpr.peelPis np) = some peeled ∧
-          DExpr.copyLevels rK.params (syn.registry[a]).key.rawLevels peeled = some copied ∧
-          (syn.registry[a]).specializedCtorBodies[c]? =
-            some (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied) ∧
-          (syn.outss[b.types.length + a.val]?.bind (·[c]?)) = some out ∧
-          σ.1 <+: syn.registry ∧ τ.1 <+: syn.registry ∧
-          ReplaceBodyAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
-            sessionLitSupport b.params (syn.universes.map RawUniv.param) 0
-            (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied) σ out τ := by
-  obtain ⟨_, hall⟩ := blockLayoutPos_regAllocInv hlay
-  obtain ⟨hd, ci, ls, absDs, entries, hcont, hsib, hentMem, _⟩ := hall (syn.registry[a]) (List.getElem_mem a.isLt)
-  obtain ⟨_, _, _, hperAll⟩ := hsib
-  obtain ⟨nC, rfl, hciMem⟩ := containerFn_mem_containers hcont
-  obtain ⟨jE, hjE, hgetE⟩ := List.mem_iff_getElem.mp hentMem
-  have hci := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.1).2.2.1 (nC, ci) hciMem
-  have hjE_ns : jE < ci.nsorts := by omega
-  have hper := hperAll ⟨jE, hjE_ns⟩
-  dsimp only at hper
-  rw [hgetE] at hper
-  obtain ⟨hkeyA, hspecF2⟩ := hper
-  obtain ⟨hsibJ, hctJ, rSib, hrSib, hrSibNm, hrSibParams, _, _, niS, csS, recS, reflS, nstS, resS, idxS,
-    hkSib, hcsLen, hctRows⟩ := hci.2.2.2.2.2.2.2 ⟨jE, hjE_ns⟩
-  have hkOcc : (syn.registry[a]).key.containerOcc = ci.siblingOccs[jE]'hsibJ :=
-    congrArg AuxKeyAt.containerOcc hkeyA
-  have hlsEq : (syn.registry[a]).key.rawLevels = ls := congrArg AuxKeyAt.rawLevels hkeyA
-  have habsEq : (syn.registry[a]).key.abstractedParams = absDs := congrArg AuxKeyAt.abstractedParams hkeyA
-  have hlenT : csS.length = (ci.siblingCtors[jE]'hctJ).length := hcsLen
-  have hlenS : (ci.siblingCtors[jE]'hctJ).length = (syn.registry[a]).specializedCtorBodies.length :=
-    hspecF2.length_eq
-  have hspecLen : (syn.registry[a]).specializedCtorBodies.length = csS.length := by
-    omega
-  refine ⟨rSib, ci.nparams, niS, csS, recS, reflS, nstS, ci.siblingOccs, resS, idxS, hrSib,
-    hrSibNm.trans hkOcc.symm, hkSib, hspecLen, fun c hc => ?_⟩
-  obtain ⟨rc, hrcMem, hrcNm, _, _, _, _, _, hrcDExpr⟩ := hctRows ⟨c, hc⟩
-  have hcLt1 : c < (ci.siblingCtors[jE]'hctJ).length := by omega
-  have hcLt2 : c < (syn.registry[a]).specializedCtorBodies.length := by omega
-  obtain ⟨peeled, copied, hpeel, hcopy, hspecEq⟩ :=
-    (List.forall₂_iff_get.mp hspecF2).2 c hcLt1 hcLt2
-  simp only [List.get_eq_getElem] at hpeel hcopy hspecEq
-  obtain ⟨out_b, σ₁, τ₁, hout_b, hσ1_pre, hτ1_pre, hrb⟩ := entry_installed_out_body hlay a c hcLt2
-  rw [hspecEq] at hrb
-  refine ⟨rc, peeled, copied, out_b, σ₁, τ₁, hrcMem, hrcNm, ?_, ?_, ?_, hout_b, hσ1_pre, hτ1_pre, ?_⟩
-  · rw [hrcDExpr, Option.bind_some]; exact hpeel
-  · rw [hrSibParams, hlsEq]; exact hcopy
-  · rw [List.getElem?_eq_getElem hcLt2, hspecEq, habsEq]
-  · rw [habsEq]; exact hrb
-
 private theorem entry_installed_ctor_link_aux {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length) {ι : IndSig} {η : Head P.ζ (.inductive ι)}
