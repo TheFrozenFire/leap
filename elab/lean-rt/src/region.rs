@@ -316,7 +316,11 @@ fn map_region_bytes(
         // image parts (including relocation dependencies) out of the resident set.
         r.root = unrelocated_root;
     } else {
-        r.root = relocate_to(&r, deps, r.begin).map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
+        r.root = (if deps.is_empty() {
+            relocate_to::<false, true>(&r, deps, r.begin)
+        } else {
+            relocate_to::<false, false>(&r, deps, r.begin)
+        }).map_err(|e| Error::Format(format!("{}: {e}", path.display())))?.expect("non-rejecting relocation");
     }
     crate::obj::register_immutable_range(r.begin, r.size);
     Ok(r)
@@ -362,10 +366,9 @@ pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Opti
         root: std::ptr::null_mut(),
         fingerprint: [0; 32],
     };
-    if holds_mutable_cells(&tmp) {
+    let Some(root) = relocate_to::<true, true>(&tmp, &[], target_base).map_err(Error::Format)? else {
         return Ok(None);
-    }
-    let root = relocate_to(&tmp, &[], target_base).map_err(Error::Format)?;
+    };
     let root_addr = root as usize;
     buf[80..88].copy_from_slice(&target_base.to_le_bytes());
     buf[HEADER..HEADER + 8].copy_from_slice(&root_addr.to_le_bytes());
@@ -513,45 +516,69 @@ pub fn file_identity(metadata: &std::fs::Metadata) -> [u8; 56] {
     bytes
 }
 
-fn fix(p: O, own: &Region, deps: &[Region], target_base: usize) -> Result<O, String> {
-    if is_scalar(p) {
-        return Ok(p);
-    }
-    let a = p as usize;
-    if a >= own.base && a < own.base + own.size {
-        return Ok(std::ptr::with_exposed_provenance_mut(target_base + (a - own.base)));
-    }
-    for d in deps {
-        if a >= d.base && a < d.base + d.size {
-            return Ok(std::ptr::with_exposed_provenance_mut(d.begin + (a - d.base)));
-        }
-    }
-    Err(format!("pointer {a:#x} outside the region and its dependencies"))
-}
-
 /// The walk of `region_reader::read`: objects follow the root slot back to back, 8-byte aligned.
-fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, String> {
+fn relocate_to<const REJECT_MUTABLE: bool, const SELF_ONLY: bool>(
+    r: &Region, deps: &[Region], target_base: usize,
+) -> Result<Option<O>, String> {
+    let own_base = r.base;
+    let own_size = r.size;
+    let own_delta = target_base.wrapping_sub(own_base);
+    let dep_spans: smallvec::SmallVec<[(usize, usize, usize); 8]> = if SELF_ONLY {
+        smallvec::SmallVec::new()
+    } else {
+        deps.iter().map(|d| (d.base, d.size, d.begin.wrapping_sub(d.base))).collect()
+    };
+    let mut last_dep = dep_spans.first().copied().unwrap_or((0, 0, 0));
+    let mut fix_ptr = |p: O| -> Result<O, String> {
+        if is_scalar(p) {
+            return Ok(p);
+        }
+        let a = p as usize;
+        if a.wrapping_sub(own_base) < own_size {
+            return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(own_delta)));
+        }
+        if !SELF_ONLY {
+            if a.wrapping_sub(last_dep.0) < last_dep.1 {
+                return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(last_dep.2)));
+            }
+            for &(base, size, delta) in &dep_spans {
+                if a.wrapping_sub(base) < size {
+                    last_dep = (base, size, delta);
+                    return Ok(std::ptr::with_exposed_provenance_mut(a.wrapping_add(delta)));
+                }
+            }
+        }
+        Err(format!("pointer {a:#x} outside the region and its dependencies"))
+    };
     unsafe {
-        let root = fix(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)), r, deps, target_base)?;
+        let root = fix_ptr(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)))?;
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
-            let r_o = Ref::from_word(o as u64);
             let t = tag(o);
             let sz;
             if t <= MAX_CTOR_TAG {
                 let fields = (o as *mut O).add(1);
                 for i in 0..(*o).other as usize {
-                    *fields.add(i) = fix(*fields.add(i), r, deps, target_base)?;
+                    let slot = fields.add(i);
+                    let p = *slot;
+                    if !is_scalar(p) {
+                        *slot = fix_ptr(p)?;
+                    }
                 }
                 sz = (*o).cs_sz as usize;
             } else {
+                let r_o = Ref::from_word(o as u64);
                 match t {
                     ARRAY => {
                         let data = (o as *mut u8).add(crate::layout::ARRAY_DATA as usize) as *mut O;
                         for i in 0..r_o.array_size() {
-                            *data.add(i) = fix(*data.add(i), r, deps, target_base)?;
+                            let slot = data.add(i);
+                            let p = *slot;
+                            if !is_scalar(p) {
+                                *slot = fix_ptr(p)?;
+                            }
                         }
                         sz = 24 + 8 * r_o.array_cap();
                     }
@@ -564,15 +591,22 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
                         sz = 24 + 8 * n;
                     }
                     THUNK | REF | TASK => {
+                        if REJECT_MUTABLE {
+                            return Ok(None);
+                        }
                         let val = (o as *mut u8).add(crate::layout::CELL_VALUE as usize) as *mut O;
-                        *val = fix(*val, r, deps, target_base)?;
+                        *val = fix_ptr(*val)?;
                         sz = if t == REF { 16 } else { 24 };
                     }
                     CLOSURE => {
                         let fun = (o as *mut u8).add(crate::layout::CLOSURE_FUN as usize) as *mut usize;
-                        *fun = fix(std::ptr::with_exposed_provenance_mut(*fun), r, deps, target_base)? as usize;
+                        *fun = fix_ptr(std::ptr::with_exposed_provenance_mut(*fun))? as usize;
                         for i in 0..closure_fixed(o) {
-                            *closure_args(o).add(i) = fix(*closure_args(o).add(i), r, deps, target_base)?;
+                            let slot = closure_args(o).add(i);
+                            let p = *slot;
+                            if !is_scalar(p) {
+                                *slot = fix_ptr(p)?;
+                            }
                         }
                         sz = 24 + 8 * closure_fixed(o);
                     }
@@ -581,12 +615,12 @@ fn relocate_to(r: &Region, deps: &[Region], target_base: usize) -> Result<O, Str
             }
             next += (sz + 7) & !7;
         }
-        Ok(root)
+        Ok(Some(root))
     }
 }
 
 /// The objects of region `r`, in the order they are laid out, along with their tags.
-fn for_each_object(r: &Region, mut f: impl FnMut(O, u8)) {
+fn for_each_object(r: &Region, mut f: impl FnMut(O, u8) -> bool) {
     unsafe {
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
@@ -606,7 +640,9 @@ fn for_each_object(r: &Region, mut f: impl FnMut(O, u8)) {
                     _ => unreachable!("an image's objects are sized when it is mapped"),
                 }
             };
-            f(o, t);
+            if !f(o, t) {
+                return;
+            }
             next += (sz + 7) & !7;
         }
     }
@@ -619,14 +655,20 @@ pub fn closures(r: &Region) -> Vec<O> {
     if unsafe { *((r.begin + 5) as *const u8) } != CLOSURE_VERSION {
         return out;
     }
-    for_each_object(r, |o, t| if t == CLOSURE { out.push(o) });
+    for_each_object(r, |o, t| { if t == CLOSURE { out.push(o) } true });
     out
 }
 
 /// Whether region `r` holds a mutable cell (a `Ref`, `Thunk` or `Task`): one without any holds only immutable values.
 pub fn holds_mutable_cells(r: &Region) -> bool {
     let mut mutable = false;
-    for_each_object(r, |_, t| mutable |= matches!(t, REF | THUNK | TASK));
+    for_each_object(r, |_, t| {
+        if matches!(t, REF | THUNK | TASK) {
+            mutable = true;
+            return false;
+        }
+        true
+    });
     mutable
 }
 

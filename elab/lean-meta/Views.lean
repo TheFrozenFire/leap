@@ -36,7 +36,7 @@ def rustKeywords : List String :=
 def handleMethods : List String :=
   ["raw", "to_owned", "erase", "cast", "same", "is_scalar", "unbox", "index", "tag", "obj_tag", "is_external",
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
-   "this", "clone", "new"]
+   "this", "clone", "new", "id"]
 
 /-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=

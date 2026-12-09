@@ -232,7 +232,7 @@ fn build_with(
     let kernel_worker = crate::kernel::worker::BuildKernel::start();
     if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
-    let mut kernel_setup = dependency_start - kernel_start;
+    let mut kernel_setup = dependency_start.saturating_sub(kernel_start);
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
@@ -618,6 +618,15 @@ fn build_with(
         // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
         crate::elab::lean_meta::plan_build_warm_layers(&cx.e, &planned_modules);
         let mut entered_target = None;
+        for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, &planned_modules) {
+            if entered_target != Some(target) {
+                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                enter_module_name(&mut cx, mod_name);
+                entered_target = Some(target);
+                cx.e.lean_meta_warm_image_parser_decodes();
+                cx.e.lean_meta_warm_source_map_base();
+            }
+        }
         for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
             if entered_target != Some(target) {
                 let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
@@ -1212,8 +1221,8 @@ fn command_status(errors: &[String]) -> &'static str {
 /// lines report it), with the build thread's instruction counters there: without the import work the meta layer does on
 /// first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count (`IO.getNumHeartbeats`) the command's
 /// budgets are measured against, with its engine parts, the meta layer's instructions in interpreted Lean code and in
-/// the native callbacks it makes, and the native work units per path. A command's last end adds how it ended
-/// (`command_status`).
+/// the native callbacks it makes, the native work units per path, and the times Lean code took an object's address
+/// (`obj::addr_uses`). A command's last end adds how it ended (`command_status`).
 fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
     let [meta_native, meta_ir] = meta_instructions();
@@ -1226,8 +1235,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     };
     let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        meta_ir {meta_ir} meta_native {meta_native}{units}{status}", clock.tv_sec, clock.tv_nsec,
-        crate::instr::count(), crate::instr::raw());
+        meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {}{status}", clock.tv_sec, clock.tv_nsec,
+        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.

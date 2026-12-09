@@ -722,7 +722,12 @@ impl Handles {
     }
     #[inline(always)]
     fn entry(&self, d: usize) -> &ExternalEntry {
-        let entry = if d & LOCAL != 0 { &self.local_entries[d & !LOCAL] } else { &self.entries[d] };
+        let entry = if d & LOCAL != 0 {
+            lean_rt::obj::mark_impure();
+            &self.local_entries[d & !LOCAL]
+        } else {
+            &self.entries[d]
+        };
         entry.as_ref().expect("a live handle's slot")
     }
     fn entry_mut(&mut self, d: usize) -> &mut ExternalEntry {
@@ -936,6 +941,7 @@ pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> 
         };
         h.hs.entries[d].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned()
     } else {
+        lean_rt::obj::mark_impure();
         let d = match h.hs.local.get(&e.0) {
             Some(&d) => d,
             None => expr_uncached(h, e, false),
@@ -949,6 +955,7 @@ pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> 
 fn term_slot<C: Core>(h: &mut MetaHost<C>, e: Expr) -> usize {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
+    if !lasting { lean_rt::obj::mark_impure(); }
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     match map.get(&e.0) {
         Some(&d) => d,

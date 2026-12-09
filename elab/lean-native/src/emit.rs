@@ -49,6 +49,7 @@ const CELL_CONTEXT: u32 = std::mem::offset_of!(NativeCtx, cell_context) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
+const ADDR_USES: u32 = std::mem::offset_of!(NativeCtx, addr_uses) as u32;
 const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
 const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
 const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
@@ -158,7 +159,7 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
         "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
-        "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
+        "String.Pos.Raw.get'" | "String.decodeChar" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
         "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
         "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
@@ -864,7 +865,19 @@ impl Fun<'_> {
             _ => {}
         }
         match form {
-            Form::PtrAddr => return vs[1].clone(),
+            Form::PtrAddr => {
+                // `obj::note_addr_use`, through the context's pointer to the thread's count.
+                let cp = self.t();
+                self.line(&format!("{cp} = getelementptr i8, ptr %ctx, i64 {ADDR_USES}"));
+                let cell = self.t();
+                self.line(&format!("{cell} = load ptr, ptr {cp}"));
+                let n = self.t();
+                self.line(&format!("{n} = load i64, ptr {cell}"));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.line(&format!("store i64 {n1}, ptr {cell}"));
+                return vs[1].clone();
+            }
             Form::BytesSize { string } => {
                 // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
                 // terminator.
@@ -1910,7 +1923,14 @@ last:
   br i1 %one, label %free, label %shared
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %free, label %done, !prof !0
+  br i1 %mt, label %atomic, label %done, !prof !0
+atomic:
+  %old = atomicrmw add ptr %p, i32 1 acq_rel
+  %dead = icmp eq i32 %old, -1
+  br i1 %dead, label %free_mt, label %done, !prof !0
+free_mt:
+  store i32 1, ptr %p
+  br label %free
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp

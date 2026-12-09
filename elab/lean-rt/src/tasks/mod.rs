@@ -499,7 +499,7 @@ fn action(kind: u8, source: Obj, function: Obj, priority: usize) -> Obj {
     Obj::ctor(kind, [source, function, Obj::scalar(priority)], 0)
 }
 
-/// A pending task is shared from creation, as its result may be awaited or resolved by another runtime.
+/// A pending task stays single-threaded until published across runtimes by `mark_mt` or `mark_persistent`.
 pub(super) fn pending_task<H: Host>(rt: &mut Rt<H>, action: Obj) -> Obj {
     Obj::pending_task(action, rt.tasks.id)
 }
@@ -548,6 +548,12 @@ fn advance<H: Host>(rt: &mut Rt<H>, task: Ref<'_>) -> R<()> {
         return complete(rt, task, res);
     }
     let forward = action(FORWARD | (kind & (SYNC | IO)), inner.clone(), Obj::scalar(0), a.field(2).unbox());
+    let rc = task.ref_count();
+    if rc < 0 {
+        forward.mark_mt();
+    } else if rc == 0 {
+        forward.borrow().lasting();
+    }
     drop(task.task_replace_action(forward));
     wait_on(rt, inner.borrow(), task);
     process_shared_completions(rt, false)?;
@@ -572,6 +578,7 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: Ref<'_>, error: Trap) {
         message.mark_mt();
         drop(t.task_replace_action(Obj::scalar(FAILED_ACTION)));
         t.task_mark_result_converted();
+        t.task_mark_result_stable();
         let observed = t.task_publish(message);
         wake_waiters(rt, t);
         if let Some((_, deps)) = rt.tasks.dependents.remove(&t.addr()) {
@@ -759,6 +766,7 @@ crate::prim! {
 crate::prim! {
     /// `Task.get (t)`, consuming `t`.
     pub(crate) fn task_get_own(rt, _t: Erased, t: Obj) -> Obj {
+        crate::obj::mark_impure();
         task_value(rt, t)
     }
 }

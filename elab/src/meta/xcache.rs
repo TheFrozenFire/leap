@@ -14,9 +14,11 @@
 //! (`synthPending` while unifying): those read and filled the declaration's own cache, whose answers Lean reuses
 //! for later goals equal up to binder names, binder names included, which an answer replayed elsewhere would skip.
 //!
-//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
-//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
-//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
+//! The key assumes the instances, unification hints and reducibility statuses the answers were found under. A change
+//! to the instances or the hints clears every answer, as it drops stock's persistent tier (`Environment.synthCache`).
+//! A change to a constant's reducibility keeps the answers stored before that constant was added, which no search could
+//! have observed, as stock keeps an entry whose logged declaration changes are all about later declarations
+//! (`Environment.checkDeclChangeLog`); any other change to the reducibility statuses clears them.
 use super::Meta;
 use super::synth::Cached;
 use crate::expr::{BI, E, Expr};
@@ -57,7 +59,11 @@ impl LayeredSet {
 
 #[derive(Default)]
 pub struct XCache {
-    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
+    /// Answers by key, with the constants looked up by the declaration that found each and the number of constants the
+    /// environment had when it was stored.
+    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found, u32)>,
+    /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
+    pub(super) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
@@ -91,6 +97,13 @@ impl XCache {
     pub(super) fn has_scoped(&self, ns: &Name) -> bool {
         self.scoped.contains(ns)
     }
+    /// Keep only the answers stored while the environment had at most `index` constants: those found before the constant
+    /// at `index` was added, which no search they came from could have observed. A change to that constant's
+    /// reducibility leaves them valid, as stock's persistent tier keeps an entry whose logged declaration changes are
+    /// all about declarations added after it (`Environment.checkDeclChangeLog`).
+    pub(super) fn keep_older_than(&mut self, index: usize) {
+        self.map.retain(|_, (_, _, consts)| *consts as usize <= index);
+    }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
         self.map.clear();
@@ -107,6 +120,7 @@ struct XAnswer {
     expr: Vec<u32>,
     num_mvars: u32,
     lparams: Vec<Name>,
+    size: u32,
 }
 
 /// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
@@ -294,8 +308,9 @@ impl Meta {
                     self.ser_key(v, toks, vars, lvars, extra)?;
                 }
             } else {
+                let ty = self.mvar_ty(i);
                 let d = &self.mvars[i as usize];
-                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
+                let (kind, depth) = (d.kind, d.depth);
                 let ty = self.instantiate_mvars(ty);
                 toks.push(kind as u32);
                 toks.push(self.depth.saturating_sub(depth));
@@ -310,10 +325,14 @@ impl Meta {
     }
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
+        self.xcache_get_sized(k).map(|o| o.map(|(c, _)| c))
+    }
+
+    pub(crate) fn xcache_get_sized(&mut self, k: &XKey) -> Option<Option<(Cached, u32)>> {
         if k.generation != self.xcache.shape_generation {
             return None;
         }
-        let (a, found) = self.xcache.map.get(&k.toks)?;
+        let (a, found, _) = self.xcache.map.get(&k.toks)?;
         if !self.shared_readable(found) {
             self.xcache.refused += 1;
             return None;
@@ -323,11 +342,15 @@ impl Meta {
         Some(a.map(|a| {
             let mut p = 0;
             let expr = self.deser(&a.expr, &mut p, &k.vars, &k.lvars);
-            Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }
+            (Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }, a.size)
         }))
     }
 
     pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
+        self.xcache_put_sized(k, v, 1);
+    }
+
+    pub(crate) fn xcache_put_sized(&mut self, k: XKey, v: &Option<Cached>, size: u32) {
         // A key made before the answers were cleared names forgotten shapes, which later ones may have taken.
         if k.generation != self.xcache.shape_generation {
             return;
@@ -347,12 +370,18 @@ impl Meta {
                 if self.ser(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS).is_none() || vars.len() > n || lvars.len() > ln {
                     return;
                 }
-                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone() })
+                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone(), size })
             }
         };
         self.xcache.stores += 1;
         let found = self.found.clone();
-        self.xcache.map.insert(k.toks, (a, found));
+        let consts = self.env.len() as u32;
+        self.xcache.map.insert(k.toks, (a, found, consts));
+    }
+
+    #[inline]
+    pub(crate) fn xcache_len(&self) -> usize {
+        self.xcache.map.len()
     }
 
     /// `e` in a key: its shape, then the numbers in `vars` and `lvars` of its variables and universe metavariables
@@ -903,5 +932,22 @@ mod tests {
         check(&mut m);
         m.lassign[ui as usize] = None;
         check(&mut m);
+    }
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::XCache;
+
+    #[test]
+    fn a_reducibility_change_keeps_the_answers_found_before_its_constant_existed() {
+        let mut c = XCache::default();
+        for (key, consts) in [(1u32, 5u32), (2, 7), (3, 10)] {
+            c.map.insert(vec![key], (None, Default::default(), consts));
+        }
+        c.keep_older_than(7);
+        let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
+        kept.sort();
+        assert_eq!(kept, [1, 2]);
     }
 }

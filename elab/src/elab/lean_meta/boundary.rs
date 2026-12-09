@@ -734,42 +734,168 @@ fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<
     }
 }
 
-/// Weak-head normalization returns binders, sorts and literals with their original
-/// subterms. Lean code can index those subterms by pointer after hash-consing them.
-fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    let value = matches!(e.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_));
+#[inline]
+fn is_unreducible_fvar(lctx: Ref<'_, lean::LocalContext>, id: Ref<'_, lean::Name>) -> bool {
+    super::phm::id_value(lctx.fvar_id_to_decl(), id).is_some_and(|d| match d.view() {
+        lean::LocalDeclView::Cdecl(_) => true,
+        lean::LocalDeclView::Ldecl(l) => l.nondep(),
+    })
+}
+
+#[inline]
+fn is_nat_const(name: Ref<'_, lean::Name>) -> bool {
+    match name.view() {
+        lean_rt::views::NameView::Str(s) => match s.pre().view() {
+            lean_rt::views::NameView::Str(p) => p.pre().is_scalar() && p.str().bytes() == b"Nat",
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Weak-head normalization returns binders, sorts, literals, bound variables, and non-let free variables
+/// immediately without entering the engine or checking recursion depth/heartbeats (matching `Meta::whnf`).
+fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+    if e.is_external() && let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
+        let value = match rt.elab().m.st_ref().get(native) {
+            E::Sort(_) | E::Lam(..) | E::Pi(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => true,
+            E::FVar(x) => {
+                let id = handles::fvar_name(&mut rt.host, x);
+                is_unreducible_fvar(m.ctx.lctx(), id.borrow())
+            }
+            _ => false,
+        };
+        return Ok(value.then(|| Obj::<IoResult<lean::Expr>>::ok(e.to_owned())));
+    }
+    let value = match e.view(rt)? {
+        ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Bvar(_) => true,
+        ExprView::Fvar(v) => is_unreducible_fvar(m.ctx.lctx(), v.fvar_id(rt)?),
+        _ => false,
+    };
     Ok(value.then(|| Obj::<IoResult<lean::Expr>>::ok(e.to_owned())))
 }
 
-/// An inductive type at the head has no reduction rule. Its arguments are not
-/// inspected by weak-head normalization, so a saved context need not be imported.
-fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx()) { return Ok(None); }
-    if super::options::core_diag(m.cctx) { return Ok(None); }
+/// Head of `term` along `Expr.app` chains, walking `K_EXPR` handles directly in the native store without projecting.
+enum WhnfHead<'a> {
+    Fvar(Ref<'a, lean::Name>),
+    FvarOwned(Obj<lean::Name>),
+    Const(Ref<'a, lean::Name>),
+    ConstNative(crate::name::Name, Obj<lean::Name>),
+    Other,
+}
+
+fn whnf_head<'a, C: Core>(rt: &mut Rt<H<C>>, term: Ref<'a, lean::Expr>) -> R<(bool, WhnfHead<'a>)> {
+    let mut is_app = false;
     let mut head = term;
-    while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
-    let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
-    let name = constant.decl_name(rt)?;
-    // The state is read, not held: a write to it while a copy is alive would copy it whole.
-    let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name)? };
-    let Some(info) = info else { return Ok(None) };
-    if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
-    let name = super::syntax::native_name_ref(&mut rt.host, name);
-    let info = rt.elab().m.info();
-    if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
+    loop {
+        if head.is_external() && let Some(native) = handles::expr_handle(&mut rt.host, head.erase())? {
+            let (h, nargs) = rt.elab().m.st_ref().app_head(native);
+            is_app |= nargs > 0;
+            return Ok((is_app, match rt.elab().m.st_ref().get(h) {
+                E::FVar(x) => WhnfHead::FvarOwned(handles::fvar_name(&mut rt.host, x)),
+                E::Const(c, _) => WhnfHead::ConstNative(c, super::syntax::lean_name_owned(&mut rt.host, c)),
+                _ => WhnfHead::Other,
+            }));
+        }
+        match head.view(rt)? {
+            ExprView::App(app) => {
+                is_app = true;
+                head = app.fn_(rt)?;
+            }
+            ExprView::Fvar(v) => return Ok((is_app, WhnfHead::Fvar(v.fvar_id(rt)?))),
+            ExprView::Const(c) => return Ok((is_app, WhnfHead::Const(c.decl_name(rt)?))),
+            _ => return Ok((is_app, WhnfHead::Other)),
+        }
+    }
+}
+
+/// Fast path for `whnf` when the head is guaranteed not to reduce at transparency `mode`, avoiding
+/// `m.enter` / `sync_context` / `to_expr` / `leave` while still enforcing recursion depth and heartbeats.
+fn whnf_unchanged<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>, mode: u8) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+    if super::options::core_diag(m.cctx) || m.ctx.custom_can_unfold_predicate().get().is_some() {
+        return Ok(None);
+    }
+    let (is_app, head) = whnf_head(rt, term)?;
+    let (native_hint, name_owned, name_ref);
+    let unchanged = match head {
+        WhnfHead::Fvar(id) => is_unreducible_fvar(m.ctx.lctx(), id),
+        WhnfHead::FvarOwned(id) => is_unreducible_fvar(m.ctx.lctx(), id.borrow()),
+        WhnfHead::Other => false,
+        WhnfHead::Const(_) | WhnfHead::ConstNative(_, _) => {
+            match head {
+                WhnfHead::Const(n) => { native_hint = None; name_owned = None; name_ref = Some(n); }
+                WhnfHead::ConstNative(c, o) => { native_hint = Some(c); name_owned = Some(o); name_ref = None; }
+                _ => unreachable!(),
+            }
+            let name = match (&name_owned, name_ref) {
+                (Some(o), _) => o.borrow(),
+                (_, Some(r)) => r,
+                _ => unreachable!(),
+            };
+            // The state is read, not held: a write to it while a copy is alive would copy it whole.
+            let (env_opt, info) = {
+                let core = m.csref.get_owned();
+                let env = core.borrow().env();
+                let info = super::env::lookup_constant_info(rt, env, name)?;
+                let need_env = mode != 0 && mode != 4 && info.as_ref().is_some_and(|ci| matches!(ci.borrow().view(), lean::ConstantInfoView::DefnInfo(_)));
+                (need_env.then(|| env.to_owned()), info)
+            };
+            let Some(info) = info else { return Ok(None) };
+            use lean::ConstantInfoView as V;
+            match info.borrow().view() {
+                V::InductInfo(_) | V::ThmInfo(_) | V::OpaqueInfo(_) | V::AxiomInfo(_) => true,
+                V::CtorInfo(_) => !is_app || !is_nat_const(name),
+                V::RecInfo(_) | V::QuotInfo(_) => !is_app,
+                V::DefnInfo(_) => {
+                    if mode == 0 || (is_app && is_nat_const(name)) {
+                        false
+                    } else {
+                        let native = native_hint.unwrap_or_else(|| super::syntax::native_name_ref(&mut rt.host, name));
+                        let meta = &rt.elab().m;
+                        let imported = meta.env().index_of(native).is_some_and(|i| i < meta.env().imported_len());
+                        if !imported || meta.is_hidden(native) || meta.info().matchers.contains_key(&native) || meta.info().aux_recursors.contains(&native) {
+                            false
+                        } else if mode == 4 {
+                            true
+                        } else if matches!(mode, 3 | 5) && is_app && meta.info().projections.get(&native).is_some_and(|p| p.from_class) {
+                            false
+                        } else {
+                            let env = env_opt.expect("env cloned for DefnInfo");
+                            let status = reducibility_status_cached(rt, env.borrow(), name)?;
+                            match mode {
+                                1 => status == 2,
+                                2 => status != 0,
+                                3 => status != 0 && status != 4,
+                                5 => !matches!(status, 0 | 3 | 4),
+                                _ => false,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    if !unchanged {
+        return Ok(None);
+    }
     let mut depth = core_recursion_depth(m.cctx);
     if let Err(error) = depth.enter(0) { return ex_result(rt, error).map(Some); }
-    let label = Obj::<lean_rt::view::Str>::string_of("whnf");
-    let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
-    if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
+    if let Some(err) = check_system_of(rt, Err("whnf"), m.cctx, m.csref)? {
+        return Ok(Some(err.rethrow()));
+    }
     Ok(Some(Obj::<IoResult<lean::Expr>>::ok(term.to_owned())))
 }
 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 /// `whnf e` in the caller's `MetaM` (`m`).
 fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    if let Some(value) = whnf_value(rt, e)? { return Ok(value); }
-    if let Some(value) = whnf_frozen_inductive(rt, e, m)? { return Ok(value); }
+    if let Some(value) = whnf_value(rt, e, m)? { return Ok(value); }
+    let mode = m.ctx.keyed_config().config().transparency();
+    if let Some(value) = whnf_unchanged(rt, e, m, mode)? { return Ok(value); }
+    whnf_enter(rt, e, m)
+}
+
+fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.whnf(x);
@@ -790,34 +916,43 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
 
 /// `whnfD`, `whnfR` and `whnfI` (`MODE`, a transparency) change only the reader's transparency before calling `whnf`.
 fn whnf_fixed_of<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    if let Some(value) = whnf_value(rt, e, m)? { return Ok(value); }
+    if let Some(value) = whnf_unchanged(rt, e, m, MODE)? { return Ok(value); }
     let keyed = m.ctx.keyed_config();
     if keyed.config().transparency() == MODE {
-        return whnf_of(rt, e, m);
+        return whnf_enter(rt, e, m);
     }
     let keyed = lean_rt::calls::config_set_transparency(rt, MODE, keyed.to_owned())?;
     let mut ctx = m.ctx.to_owned().into_mut();
     ctx.set_keyed_config(keyed);
     let ctx = ctx.into_obj();
-    whnf_of(rt, e, MetaRefs { ctx: ctx.borrow(), ..m })
+    whnf_enter(rt, e, MetaRefs { ctx: ctx.borrow(), ..m })
 }
 
 /// `Core.checkSystem moduleName`'s common case in the caller's `CoreM` (`cctx`, `csref`); Lean constructs cancellation
 /// and timeout exceptions.
-pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_rt::view::Str>, cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>) -> R<Obj<IoResult<Any>>> {
+pub(super) fn check_system_of<C: Core>(
+    rt: &mut Rt<H<C>>, module: Result<Ref<'_, lean_rt::view::Str>, &str>,
+    cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>,
+) -> R<Option<Obj<IoResult<Any>>>> {
     let cold = cctx.to_cold();
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
     if let Some(token) = cold.cancel_tk().get() && token.set_ref().with_value(rt, |set| set.obj_tag() != 0) {
-        return lean_rt::calls::throw_interrupt(rt, cctx, csref, Erased);
+        return lean_rt::calls::throw_interrupt(rt, cctx, csref, Erased).map(Some);
     }
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
     if let Some(max) = limit.to_machine::<u64>() && max != 0 {
         let now = if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() };
         if now.saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max {
-            return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
+            let label = match module {
+                Ok(s) => s.to_owned(),
+                Err(s) => Obj::<lean_rt::view::Str>::string_of(s),
+            };
+            return lean_rt::calls::throw_heartbeats(rt, label, limit, cctx, csref, Erased).map(Some);
         }
     }
-    Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
+    Ok(None)
 }
 
 
@@ -1027,7 +1162,7 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
                     if mode == 4 {
                         return Ok(true);
                     }
-                    let status = lean_rt::calls::get_reducibility_status_core(rt, env, name)?;
+                    let status = reducibility_status_cached(rt, env.borrow(), name.borrow())?;
                     Ok(match mode {
                         2 => status != 0,
                         1 => status == 2,
@@ -1159,7 +1294,7 @@ pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, 
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, super::env::Env::of(core.borrow().env())?, name.erase()) };
+            let bound = { let core = m.csref.get_owned(); let env = super::env::Env::resolve(rt, core.borrow().env())?; super::env::has_current_type_binding(rt, env, name.erase()) };
             if !bound {
                 let levels = v.us(rt)?;
                 return infer_const_type_of(rt, name, levels, m);
@@ -1215,11 +1350,14 @@ pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, 
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
-    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, super::env::Env::of(core.borrow().env())?, name.erase())? };
+    let found = { let core = m.csref.get_owned(); let env = super::env::Env::resolve(rt, core.borrow().env())?; super::env::find_const_val_in(rt, env, name.erase())? };
     let found: Obj<Opt<lean::ConstantVal>> = found.downcast().map_err(Trap)?;
     let Some(cv) = found.borrow().get() else {
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
+    if cv.level_params().is_scalar() && us.is_scalar() {
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(cv.type_().to_owned()));
+    }
     if cv.level_params().iter().count() == us.iter().count() {
         if let Some(hit) = super::terms::core_type_cache(rt, cv, us, m.csref)? {
             return Ok(hit);
@@ -1605,13 +1743,6 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, 
         }
         return terms::constructors::instantiate_native_expr(rt, native, 0, subst, rev);
     }
-    if let Some(mut values) = known_terms(rt, subst)?
-        && let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
-    {
-        if !rev { values.reverse(); }
-        let r = rt.elab().m.st().instantiate_rev(native, &values);
-        return Ok(lean_expr(&mut rt.host, r));
-    }
     terms::instantiate(rt, e, 0, subst, rev)
 }
 /// `instantiateRange` and `instantiateRevRange`: `subst[begin..end]`, which must be within it.
@@ -1628,22 +1759,24 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     if xs.is_empty() || handles::expr_flags(rt, e.erase())? & (3 << 40) == 0 {
         return Ok(e.to_owned());
     }
-    let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-    let mut all_known_fvars = true;
-    for &x in xs {
-        match handles::known_expr(&mut rt.host, x.erase())? {
-            Some(ex) => match rt.elab().m.st_ref().get(ex) {
-                E::FVar(i) => ids.push(i),
-                _ => { all_known_fvars = false; break; }
-            },
-            None => { all_known_fvars = false; break; }
+    if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
+        let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+        let mut all_known_fvars = true;
+        for &x in xs {
+            match handles::known_expr(&mut rt.host, x.erase())? {
+                Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                    E::FVar(i) => ids.push(i),
+                    _ => { all_known_fvars = false; break; }
+                },
+                None => { all_known_fvars = false; break; }
+            }
+        }
+        if all_known_fvars {
+            let r = rt.elab().m.st().abstract_fvars(native, &ids);
+            return Ok(lean_expr(&mut rt.host, r));
         }
     }
-    if all_known_fvars && let Some(e0) = handles::known_expr(&mut rt.host, e.erase())? {
-        let r = rt.elab().m.st().abstract_fvars(e0, &ids);
-        return Ok(lean_expr(&mut rt.host, r));
-    }
-    // Lean code's own variables, or metavariables abstracted (`abstractM`).
+    // Plain Lean objects, Lean code's own variables, or metavariables abstracted (`abstractM`).
     terms::abstract_(rt, e, xs)
 }
 /// `Expr.liftLooseBVars e s d`.
@@ -1654,7 +1787,7 @@ fn lift_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, 
     if s >= range { return Ok(e.to_owned()); }
     let d: u32 = u32::try_from(d).ok().filter(|&d| d <= MAX_BVAR_RANGE.saturating_sub(range))
         .ok_or_else(|| Trap("too many bound variables".into()))?;
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lift_loose(e, s, d);
             Ok(lean_expr(&mut rt.host, r))
@@ -1667,7 +1800,7 @@ fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_,
     let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned()) };
     let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned()) };
     if s >= handles::expr_range(rt, e.erase())? { return Ok(e.to_owned()); }
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lower_loose(e, s, d);
             Ok(lean_expr(&mut rt.host, r))
@@ -1678,8 +1811,8 @@ fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_,
 /// `Expr.hasLooseBVar e index`.
 pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, index: Ref<'_, Nat>) -> R<bool> {
     let Some(i) = index.to_machine::<u32>() else { return Ok(false) };
-    if i >= handles::expr_range(rt, e.erase())? { return Ok(false); }
-    match handles::known_expr(&mut rt.host, e.erase())? {
+    if i >= handles::expr_range(rt, e.erase())? { return Ok(false) };
+    match handles::expr_handle(&mut rt.host, e.erase())? {
         Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i)),
         None => terms::has_loose_bvar(rt, e, i),
     }
@@ -1688,7 +1821,7 @@ pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Exp
 /// `Expr.replaceImpl f e`: replace subterms where `f` gives a replacement, top-down.
 fn replace_of<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
     // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
-    if let Some(x) = handles::known_expr(&mut rt.host, e.erase())? {
+    if let Some(x) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut memo = rustc_hash::FxHashMap::default();
         if let Some(r) = replace_go(rt, f, x, &mut memo)? {
             // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not
@@ -3078,8 +3211,7 @@ lean_rt::prim! {
 /// Cached `getReducibilityStatusCore (env) (name)` in `rt.host.reducibility`, avoiding interpreter dispatch on hit.
 pub(super) fn reducibility_status_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<u8> {
     rt.host.reducibility.at(env);
-    let key = lean_rt::name::NameKey::of(name);
-    if let Some(&value) = rt.host.reducibility.values.get(&key) {
+    if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameRef(name)) {
         return Ok(value as u8);
     }
     lean_rt::calls::get_reducibility_status_core(rt, env.to_owned(), name.to_owned())
@@ -3088,8 +3220,7 @@ pub(super) fn reducibility_status_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_
 /// Cached `getProjectionFnInfo? (env) (name)` (isSome check) in `rt.host.reducibility`, avoiding dispatch on hit.
 pub(super) fn is_projection_fn_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
     rt.host.reducibility.at(env);
-    let key = lean_rt::name::NameKey::of(name);
-    if let Some(value) = rt.host.reducibility.projections.get(&key) {
+    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameRef(name)) {
         return Ok(value.borrow().get().is_some());
     }
     Ok(lean_rt::calls::get_projection_fn_info(rt, env.to_owned(), name.to_owned())?.borrow().get().is_some())
@@ -3118,7 +3249,7 @@ fn can_unfold_default_of<C: Core>(rt: &mut Rt<H<C>>, cfg: Ref<'_, lean::MetaConf
     // `ConstantInfo`'s value's `ConstantVal`'s name.
     let name = info.erase().field(0).field(0).field(0).downcast::<lean::Name>().map_err(Trap)?;
     let env = csref.get_owned().borrow().env().to_owned();
-    let status = lean_rt::calls::get_reducibility_status_core(rt, env, name.to_owned())?;
+    let status = reducibility_status_cached(rt, env.borrow(), name)?;
     unfolds(match mode {
         1 => status != 2,
         2 => status == 0,
@@ -3397,7 +3528,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Core.checkSystem (moduleName)` in `CoreM`.
     fn check_system_prim[C: Core](rt: H<C>) for lean_rt::overrides::CoreCheckSystem => (module, cctx, csref, _w) -> Obj<IoResult<Any>> {
-        check_system_of(rt, module.borrow(), cctx, csref)
+        Ok(check_system_of(rt, Ok(module.borrow()), cctx, csref)?.unwrap_or_else(|| Obj::<IoResult<Any>>::ok(Obj::scalar(0))))
     }
 }
 
@@ -4278,7 +4409,7 @@ mod expression_tests {
                     let expected = rt.call_ir_sig(ir, (module.clone(), ctx.borrow(), core_state.borrow(), Erased)).unwrap();
                     lean_rt::obj::set_heartbeats(now);
                     let exclusive = ctx.is_exclusive();
-                    let actual = check_system_of(rt, module.borrow(), ctx.borrow(), core_state.borrow()).unwrap();
+                    let actual = check_system_of(rt, Ok(module.borrow()), ctx.borrow(), core_state.borrow()).unwrap().unwrap_or_else(|| Obj::<IoResult<Any>>::ok(Obj::scalar(0)));
                     assert_eq!(ctx.is_exclusive(), exclusive, "checkSystem retained its caller's context");
                     let at = format!("cancel {cancel}, init {init}, max {max}, now {now}");
                     match (expected.into_result(), actual.into_result()) {

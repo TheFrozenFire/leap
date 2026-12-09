@@ -75,6 +75,8 @@ mod state;
 mod tactic_dispatch;
 mod syntax;
 mod terms;
+mod keyed_decls;
+mod parser_ext;
 mod trie;
 #[cfg(test)]
 mod test_util;
@@ -160,6 +162,13 @@ pub struct MetaHost<C: Core> {
     /// The term primitives' Lean functions, resolved at load.
     term_fns: Option<terms::Fns>,
     info_epoch: usize,
+    /// Cached persistent empty `MetavarContext` for info tree conversion.
+    info_empty_mctx: Option<Obj<lean_rt::views::MetavarContext>>,
+    info_body_name: Option<Obj<lean_rt::views::Name>>,
+    info_elab_ext_indices: Option<[usize; 4]>,
+    info_elaborators_key: Option<[Option<env::State>; 4]>,
+    info_elaborators: FxHashMap<(u8, u32), Obj<lean_rt::views::Name>>,
+    boxed_fn_cache: FxHashMap<u32, u32>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
@@ -303,6 +312,10 @@ pub struct MetaHost<C: Core> {
     /// image index: the first import that reaches the image (a module's header, an `importModules` with `loadExts`)
     /// runs them (`env::run_initializers`), as Lean's `runInitAttrs` does at import.
     pending_inits: FxHashMap<usize, Vec<u32>>,
+    /// Imported image functions carrying `Lean.regularInitAttr` (whether already run or still pending).
+    imported_regular_inits: rustc_hash::FxHashSet<u32>,
+    imported_regular_inits_ready: bool,
+    imported_fns_len: usize,
     /// How many initializers waited for an import when the runtime started.
     pending_at_start: usize,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
@@ -535,6 +548,7 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
+    fn check_global_constant(rt: &mut Rt<Self>, value: Ref<'_>) -> bool { env::check_global_constant(rt, value) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]
     fn est_return<T>(rt: &mut Rt<Self>, r: Obj<lean_rt::view::IoResult<T>>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<T>>> {
@@ -1377,6 +1391,12 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
 
 /// Lean's interpreter uses the boxed entry point for function values that require one.
 fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<u32> {
+    if let Some(&g) = rt.host.boxed_fn_cache.get(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&f)
+        && !rt.host.exts.resolved_ir.contains_key(&g)
+    {
+        return Ok(g);
+    }
     if rt.fns[f as usize].head.is_none() {
         <MetaHost<C> as Host>::resolve(rt, f)?;
     }
@@ -1398,7 +1418,11 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
             <MetaHost<C> as Host>::resolve(rt, g)?.then_some(g)
         }
     };
-    Ok(g.unwrap_or(f))
+    let out = g.unwrap_or(f);
+    if !rt.host.exts.resolved_ir.contains_key(&f) && !rt.host.exts.resolved_ir.contains_key(&out) {
+        rt.host.boxed_fn_cache.insert(f, out);
+    }
+    Ok(out)
 }
 
 /// A function value has the boxed, consuming ABI used by Lean's closure applications.
@@ -1837,6 +1861,12 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
+        info_empty_mctx: None,
+        info_body_name: None,
+        info_elab_ext_indices: None,
+        info_elaborators_key: None,
+        info_elaborators: FxHashMap::default(),
+        boxed_fn_cache: FxHashMap::default(),
         info_conv: None,
         frozen_mctxs: Default::default(),
         info_projection: None,
@@ -1905,6 +1935,9 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         native_lib: None,
         native_stale: Vec::new(),
         pending_inits: FxHashMap::default(),
+        imported_regular_inits: rustc_hash::FxHashSet::default(),
+        imported_regular_inits_ready: false,
+        imported_fns_len: 0,
         pending_at_start: 0,
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
@@ -1940,6 +1973,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lsp_server::register(rt);
         grind::register(rt);
         parser::register(rt);
+        parser_ext::register(rt);
         trie::register(rt);
     };
     match shared {
@@ -2160,6 +2194,9 @@ impl<C: Core> Meta<C> {
                 assert_eq!(origins.len(), rt.init_order.len(), "an origin for each imported initializer");
                 let order = std::mem::take(&mut rt.init_order);
                 for (f, (image, regular)) in order.into_iter().zip(origins) {
+                    if regular {
+                        rt.host.imported_regular_inits.insert(f);
+                    }
                     if runs[image] {
                         rt.init_order.push(f);
                         continue;
@@ -2171,6 +2208,8 @@ impl<C: Core> Meta<C> {
                     }
                 }
                 rt.host.pending_at_start = rt.host.pending_inits.values().map(Vec::len).sum();
+                rt.host.imported_regular_inits_ready = true;
+                rt.host.imported_fns_len = rt.fns.len();
             }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
@@ -2883,6 +2922,14 @@ pub fn plan_build_warm_layers(e: &Elab<crate::meta::Meta>, targets: &[u32]) {
     env::lifetimes::plan_build_warm_layers(&mut meta.rt, e, targets);
 }
 
+pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
+    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
+    env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' parser decode cover: {t}");
+        Vec::new()
+    })
+}
+
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -3380,6 +3427,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
+    rt.host.info_elaborators_key = None;
+    rt.host.info_elaborators.clear();
+    rt.host.boxed_fn_cache.clear();
     let source = persistent_source(text);
     rt.host.source = source.clone();
     let r = set_source_file(rt, file, source)

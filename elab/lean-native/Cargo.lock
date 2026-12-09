@@ -96,6 +96,7 @@ dependencies = [
  "bincode",
  "blake3",
  "hashbrown",
+ "leap-sys",
  "libc",
  "num-bigint",
  "num-integer",
@@ -103,6 +104,13 @@ dependencies = [
  "rustc-hash",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "leap-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

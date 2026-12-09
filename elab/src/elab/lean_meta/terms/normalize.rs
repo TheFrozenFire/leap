@@ -31,9 +31,9 @@ impl Normalize<'_> {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let checked = super::super::boundary::check_system_of(rt, self.component.borrow(), self.core.ctx, self.core.state)?;
-        if checked.borrow().ok().is_none() { return Ok(Step::Error(checked.rethrow())); }
-        drop(checked);
+        if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
+            return Ok(Step::Error(err.rethrow()));
+        }
         macro_rules! visit {
             ($child:expr) => {
                 match self.visit(rt, $child, budget - 1)? { Step::Expr(e) => e, out => return Ok(out) }

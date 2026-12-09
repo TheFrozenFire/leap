@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 use super::*;
 use lean_rt::name::{eq as name_eq, hash as name_hash};
+use lean_rt::view::Array;
+use lean_rt::views::{AssocList, AssocListMut, AssocListView, HashMapRaw, SMap};
 
 const CONTAINS: &str = "Lean.SMap.contains._at_.Lean.isClass.spec_0";
 const FIND: [&str; 2] = [
@@ -181,6 +183,146 @@ fn aliases<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>, skip_protected: bool) -> O
     list
 }
 
+
+#[inline(always)]
+fn bucket_index(hash: u64, len: usize) -> usize {
+    let fold = hash ^ (hash >> 32);
+    ((fold ^ (fold >> 16)) as usize) & (len - 1)
+}
+
+fn assoc_contains(mut list: Ref<'_, AssocList<lean::Name, Any>>, key: Ref<'_, lean::Name>) -> bool {
+    while let AssocListView::Cons(c) = list.view() {
+        if name_eq(c.key(), key) { return true; }
+        list = c.tail();
+    }
+    false
+}
+
+fn assoc_replace(
+    list: Obj<AssocList<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+    value: Obj<Any>,
+) -> Obj<AssocList<lean::Name, Any>> {
+    match list.into_mut() {
+        AssocListMut::Nil => Obj::<AssocList<lean::Name, Any>>::nil(),
+        AssocListMut::Cons(mut c) => {
+            let matched = match c.get().view() {
+                AssocListView::Cons(v) => name_eq(v.key(), key.borrow()),
+                AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            if matched {
+                c.set_key(key);
+                c.set_value(value);
+            } else {
+                c.update_tail(|tail| assoc_replace(tail, key, value));
+            }
+            c.into_obj()
+        }
+    }
+}
+
+/// `Std.DHashMap.Internal.Raw₀.expand` for `Name` keys, reusing exclusive `AssocList.cons` cells in place.
+fn hashmap_expand_name(mut source: Obj<Array<AssocList<lean::Name, Any>>>) -> Obj<Array<AssocList<lean::Name, Any>>> {
+    let old_len = source.borrow().len();
+    let new_len = old_len * 2;
+    let mut target = Obj::array_of((0..new_len).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+    for i in 0..old_len {
+        let mut es = source.replace(i, Obj::<AssocList<lean::Name, Any>>::nil());
+        while let AssocListMut::Cons(mut c) = es.into_mut() {
+            let tail = c.replace_tail(Obj::<AssocList<lean::Name, Any>>::nil());
+            let hash = match c.get().view() {
+                AssocListView::Cons(v) => name_hash(v.key()),
+                AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            let idx = bucket_index(hash, new_len);
+            target.update(idx, |bkt| {
+                c.set_tail(bkt);
+                c.into_obj()
+            });
+            es = tail;
+        }
+    }
+    target
+}
+
+/// `Std.DHashMap.Internal.Raw₀.insert` for `Name` keys, mutating in place when exclusive.
+fn hashmap_raw_insert_name(
+    map: Obj<HashMapRaw<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+    value: Obj<Any>,
+) -> Obj<HashMapRaw<lean::Name, Any>> {
+    let old_size = map.borrow().size().to_machine::<usize>().expect("HashMapRaw size");
+    let len = map.borrow().buckets().len();
+    let idx = bucket_index(name_hash(key.borrow()), len);
+    let exists = assoc_contains(map.borrow().buckets().get(idx).expect("a bucket"), key.borrow());
+    let mut map = map.into_mut();
+    if exists {
+        map.update_buckets(|mut buckets| {
+            buckets.update(idx, |bkt| assoc_replace(bkt, key, value));
+            buckets
+        });
+        return map.into_obj();
+    }
+    let new_size = old_size + 1;
+    map.set_size(Obj::small(new_size));
+    map.update_buckets(|mut buckets| {
+        buckets.update(idx, |bkt| Obj::<AssocList<lean::Name, Any>>::cons(key, value, bkt));
+        if (new_size * 4) / 3 > len {
+            hashmap_expand_name(buckets)
+        } else {
+            buckets
+        }
+    });
+    map.into_obj()
+}
+
+struct NameKeys;
+impl super::super::phm::Keys<lean::Name> for NameKeys {
+    type Error = std::convert::Infallible;
+    fn hash(&mut self, key: Ref<'_, lean::Name>) -> Result<u64, Self::Error> { Ok(name_hash(key)) }
+    fn equal(&mut self, a: Ref<'_, lean::Name>, b: Ref<'_, lean::Name>) -> Result<bool, Self::Error> { Ok(name_eq(a, b)) }
+}
+
+/// `Lean.SMap.insert` for `Name`-keyed staged maps (`stage₁` HashMap or `stage₂` PersistentHashMap).
+fn smap_insert_name(
+    map: Obj<SMap<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+    value: Obj<Any>,
+) -> Obj<SMap<lean::Name, Any>> {
+    let stage1 = map.borrow().field0();
+    let mut map = map.into_mut();
+    if stage1 {
+        map.update_field1(|m1| hashmap_raw_insert_name(m1, key, value));
+    } else {
+        let hash = name_hash(key.borrow());
+        map.update_field2(|m2| {
+            let Ok(m2) = super::super::phm::phm_insert(&mut NameKeys, m2, hash, 1, key, value);
+            m2
+        });
+    }
+    map.into_obj()
+}
+
+macro_rules! smap_insert_prims {
+    ($($fn_name:ident => $sig:ident;)*) => {$(
+        lean_rt::prim! {
+            fn $fn_name[C: Core](_rt: H<C>) for lean_rt::overrides::$sig => (map, key, val) -> Obj<SMap<lean::Name, Any>> {
+                Ok(smap_insert_name(map, key, val))
+            }
+        }
+    )*};
+}
+
+smap_insert_prims! {
+    smap_insert_class_state => SMapInsertClassStateRedArg;
+    smap_insert_match_state => SMapInsertMatchStateRedArg;
+    smap_insert_scoped_entries => SMapInsertScopedEntriesRedArg;
+    smap_insert_keyed_decls => SMapInsertKeyedDeclsRedArg;
+    smap_insert_simp_congr => SMapInsertSimpCongrRedArg;
+    smap_insert_alias => SMapInsertAliasRedArg;
+    smap_insert_constant_fold => SMapInsertConstantFoldRedArg;
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Lean.isClass", is_class::<C>());
     rt.over_typed("Lean.isClass._boxed", is_class_boxed::<C>());
@@ -197,6 +339,13 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
         for name in FIND { rt.over(&format!("{name}{suffix}._boxed"), find, Own::Borrow); }
         rt.over(&format!("{CONTAINS}{suffix}._boxed"), contains::<C, true>, Own::Borrow);
     }
+    rt.over_sig(smap_insert_class_state::<C>());
+    rt.over_sig(smap_insert_match_state::<C>());
+    rt.over_sig(smap_insert_scoped_entries::<C>());
+    rt.over_sig(smap_insert_keyed_decls::<C>());
+    rt.over_sig(smap_insert_simp_congr::<C>());
+    rt.over_sig(smap_insert_alias::<C>());
+    rt.over_sig(smap_insert_constant_fold::<C>());
 }
 
 #[cfg(test)]
@@ -348,6 +497,74 @@ mod tests {
                         }
                     }
                 }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn smap_insert_name_matches_lean_ir_in_stage1_expand_and_stage2() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let f = super::super::super::fun(rt, "Lean.SMap.insert._at_.Lean.ClassState.addEntry.spec_0._redArg");
+            let empty_smap = || -> Obj {
+                let buckets = Obj::array_of((0..8).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+                let m1 = Obj::<HashMapRaw<lean::Name, Any>>::new(Obj::small(0), buckets);
+                let entries = Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, Any, lean::PhmNode<lean::Name, Any>>>::null()));
+                let m2 = Obj::<lean::PhmNode<lean::Name, Any>>::entries(entries);
+                Obj::<SMap<lean::Name, Any>>::new(true, m1, m2).erase()
+            };
+            let keys: Vec<Obj<lean::Name>> = (0..40).map(|i| Obj::<lean::Name>::of_str(&format!("SMapTest.k{i}"))).collect();
+            let mut ir_map = empty_smap();
+            let mut rust_map = empty_smap();
+            // Stage 1: inserts triggering multiple expansions (8 -> 16 -> 32 -> 64) + replacements + shared copies
+            for (i, k) in keys.iter().enumerate() {
+                let v = Obj::scalar(i + 1);
+                let keep_ir = (i % 7 == 0).then(|| ir_map.clone());
+                let keep_rust = (i % 7 == 0).then(|| rust_map.clone());
+                ir_map = rt.call_ir_values(f, vec![Value::Obj(ir_map), Value::Obj(k.clone().erase()), Value::Obj(v.clone())]).unwrap();
+                rust_map = rt.call_values(f, vec![Value::Obj(rust_map), Value::Obj(k.clone().erase()), Value::Obj(v)]).unwrap();
+                drop((keep_ir, keep_rust));
+            }
+            for (i, k) in keys.iter().enumerate().step_by(3) {
+                let v = Obj::scalar(1000 + i);
+                ir_map = rt.call_ir_values(f, vec![Value::Obj(ir_map), Value::Obj(k.clone().erase()), Value::Obj(v.clone())]).unwrap();
+                rust_map = rt.call_values(f, vec![Value::Obj(rust_map), Value::Obj(k.clone().erase()), Value::Obj(v)]).unwrap();
+            }
+            // Check stage-1 structural equality of size, bucket count, and every lookup
+            let ir_s = ir_map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+            let ru_s = rust_map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+            assert_eq!(ir_s.field1().size().small(), ru_s.field1().size().small());
+            assert_eq!(ir_s.field1().buckets().len(), ru_s.field1().buckets().len());
+            for k in &keys {
+                let a = lookup(ir_s, k.borrow()).map(Ref::unbox);
+                let b = lookup(ru_s, k.borrow()).map(Ref::unbox);
+                assert_eq!(a, b);
+            }
+            // Switch both to stage 2 and insert/replace more keys
+            let switch = |m: Obj| {
+                let mut sm = m.downcast::<SMap<lean::Name, Any>>().unwrap().into_mut();
+                sm.set_field0(false);
+                sm.into_obj().erase()
+            };
+            let mut ir_map = switch(ir_map);
+            let mut rust_map = switch(rust_map);
+            for i in 30..55 {
+                let k = Obj::<lean::Name>::of_str(&format!("SMapTest.k{i}"));
+                let v = Obj::scalar(2000 + i);
+                ir_map = rt.call_ir_values(f, vec![Value::Obj(ir_map), Value::Obj(k.clone().erase()), Value::Obj(v.clone())]).unwrap();
+                rust_map = rt.call_values(f, vec![Value::Obj(rust_map), Value::Obj(k.clone().erase()), Value::Obj(v)]).unwrap();
+            }
+            let ir_s = ir_map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+            let ru_s = rust_map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+            for i in 0..55 {
+                let k = Obj::<lean::Name>::of_str(&format!("SMapTest.k{i}"));
+                let a = lookup(ir_s, k.borrow()).map(Ref::unbox);
+                let b = lookup(ru_s, k.borrow()).map(Ref::unbox);
+                assert_eq!(a, b);
             }
         }).unwrap().join().unwrap();
     }
