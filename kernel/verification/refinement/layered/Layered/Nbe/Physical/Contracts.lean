@@ -1548,14 +1548,15 @@ def StringListLoopSpec (W : World)
     (fn : nbe.Engine → alloc.vec.Vec Char → nbe.V → nbe.V → nbe.V → Usize →
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine))) : Prop :=
   ∀ {G Δ} {en : nbe.Engine} {chars : alloc.vec.Vec Char} {of_nat list cons : nbe.V} {i : Usize}
-    {vOfNat vList vCons : CVal}
+    {vOfNat vList vCons : CVal} {ch co cn : U32} {chC coC : CVal}
     {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)},
     Inv W G Δ en → i.val ≤ chars.val.length →
     ReadsVal (EngineRd en) of_nat vOfNat → Closed vOfNat → G.handles.val of_nat = .independent →
     ReadsVal (EngineRd en) list vList → Closed vList → G.handles.val list = .independent →
     ReadsVal (EngineRd en) cons vCons → Closed vCons → G.handles.val cons = .independent →
-    (∃ cn, W.known.char_of_nat = some cn ∧ vOfNat = .neutral (.const cn [] .Definition) []) →
-    (∃ cl, W.known.list_cons = some cl ∧ vCons = .neutral (.const cl [.zero] .Constructor) [.neutral (.const (W.known.char_.getD 0#u32) [] .Inductive) []]) →
+    W.Known W.known.char_ ch → W.Known W.known.list_cons co → W.Known W.known.char_of_nat cn →
+    W.Named ch [] chC → W.Named co [Lvl.zero] coC → W.Named cn [] vOfNat →
+    Evidence W G.locals .independent (.apply coC chC vCons) →
     Evidence W G.locals .independent (.strList false (chars.val.drop i.val) vList) →
     fn en chars of_nat list cons i = ok out →
     (∀ r en', out = .inl (r, en') →
