@@ -387,14 +387,10 @@ impl<'a, 'p> Renaming<'a, 'p> {
                     todo.extend([(f, g, at, Some(Step::Function), in_arg), (x, y, at, Some(Step::Argument), true)]);
                     true
                 }
-                (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) => {
+                (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
                     todo.extend([(t, s, at, Some(Step::Domain), in_arg), (e, f, at, Some(Step::Body), in_arg)]);
-                    i == j && self.binder(n, m)
-                }
-                (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
-                    todo.extend([(t, s, at, Some(Step::Domain), in_arg), (e, f, at, Some(Step::Body), in_arg)]);
-                    let arrow_in_arg = in_arg && !has_loose_bvar(ex, e, 0) && !has_loose_bvar(ex, f, 0);
-                    i == j && (arrow_in_arg || self.binder(n, m))
+                    let const_in_arg = in_arg && !has_loose_bvar(ex, e, 0) && !has_loose_bvar(ex, f, 0);
+                    i == j && (const_in_arg || self.binder(n, m))
                 }
                 // Stock's exports write every `let` as dependent (`have`s included): the flag is not compared.
                 (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) => {

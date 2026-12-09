@@ -68,6 +68,18 @@ impl<C: Core> Elab<C> {
 
     /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
     /// branch, while the equation itself retains the caller's export context.
+    /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
+    /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
+    fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
+        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| {
+            let view = me.m.enter_view(false);
+            let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
+            me.m.leave_view(view);
+            r
+        }));
+        types
+    }
+
     fn eqn_realization_value<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::replace(&mut self.async_branch, true);
         let r = f(self);
@@ -592,7 +604,7 @@ impl<C: Core> Elab<C> {
             if start.is_some() {
                 // A proof branch that realizes the equations again receives the first realization's diagnostics.
                 // Its memo includes nested realizations such as the unfolding equation.
-                self.eqn_realization_value(|me| me.eqn_statements(c))?;
+                self.realize_eqn_types(c)?;
                 if let Some(made) = self.realization_of(eq1) {
                     for &n in made.iter() {
                         if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
@@ -658,8 +670,7 @@ impl<C: Core> Elab<C> {
         // caller's under `withEqnOptions`; each equation's proof in its `realizeConst`, under `c`'s declaration options
         // and in the realization's environment: for a public declaration of the module its exported view, whatever
         // scope asks, where `tryURefl` does not see what the module imports privately.
-        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))));
-        let types = types?;
+        let types = self.realize_eqn_types(c)?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             self.check_realization_owner(c)?;
