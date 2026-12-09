@@ -992,7 +992,7 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
     context.set(0, saved);
     drop(out);
     let n = super::super::syntax::native_name_ref(&mut rt.host, name);
-    rt.elab().enable_realization_context(n);
+    rt.elab().enable_realizations(n);
     rt.host.exts.realizations.declared.insert(n.0, State::from(context.clone()));
     let f = rt.host.fns.realization_helpers[3];
     let map = helper_obj(rt, f, [after.to_owned(), name.to_owned(), context])?;
