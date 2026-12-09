@@ -80,6 +80,8 @@ def RepTokens (σ : HostState) (g : RepGhost) : Prop :=
 structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop where
   mark : ∀ i m, g.marks[i]? = some m → MarkOK (g.marks.length - 1 - i) m
   views : ViewsIdle s g.marks.length
+  /-- Every mark was saved while no view was current. -/
+  savedIdle : ∀ m ∈ g.marks, m.cp.views.current = none
   readers : IndexIdle s.names ([0#u32]) g.marks.length ∧
     IndexIdle s.levels ([0#u32]) g.marks.length ∧
     IndexIdle s.exprs ([]) g.marks.length

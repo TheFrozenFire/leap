@@ -1,0 +1,252 @@
+import Layered.Stateful.Rep
+
+/-!
+# Per-call frames of the session builders and transaction steps
+
+What each builder and transaction step changes of an input, as an equation between structures,
+together with what it keeps of the representation (ledgers, leases, backings) and the facts on the new
+state that `Rep`'s parts read: interning a name component (`str_name`, `num_name`), appending a level
+or a node, building a new input, and the steps of `checkpoint_after_flush`, `commit_checkpoint` and
+`rollback` on idle views.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Check
+
+namespace Layered.Stateful
+
+/-! ### What the steps keep of the representation -/
+
+/-- What interning and the transaction steps keep of an environment's representation: the ledgers'
+holders, the name arenas' leases and backings, the maps' backings, the compact interning table, the
+saved-declarations undo depth and the written set. -/
+def EnvBackingKept (ev ev' : env.Environment) : Prop :=
+  ev'.decls_ledger.holders = ev.decls_ledger.holders ∧
+  ev'.names_ledger.holders = ev.names_ledger.holders ∧
+  ev'.names.leases = ev.names.leases ∧ ev'.name_keys.leases = ev.name_keys.leases ∧
+  ev'.names.base.flat = ev.names.base.flat ∧ ev'.name_keys.base.flat = ev.name_keys.base.flat ∧
+  ev'.name_map.flat = ev.name_map.flat ∧ ev'.name_intern.flat = ev.name_intern.flat ∧
+  ev'.decls.flat = ev.decls.flat ∧
+  ev'.compact_name_intern = ev.compact_name_intern ∧
+  ev'.saved_decls_undo = ev.saved_decls_undo ∧ ev'.written = ev.written
+
+/-- What appending a level or a node keeps of a term store's representation: the arenas' leases and
+backings, the hint index's leases and packed index, and the base length. -/
+def TermsBackingKept (t t' : term.Terms) : Prop :=
+  t'.scope.packed.leases = t.scope.packed.leases ∧ t'.scope.extra.leases = t.scope.extra.leases ∧
+  t'.scope.level_args.leases = t.scope.level_args.leases ∧
+  t'.scope.wide_masks.leases = t.scope.wide_masks.leases ∧
+  t'.scope.nats.leases = t.scope.nats.leases ∧ t'.scope.strs.leases = t.scope.strs.leases ∧
+  t'.scope.free_bounds.leases = t.scope.free_bounds.leases ∧
+  t'.scope.packed.base.flat = t.scope.packed.base.flat ∧
+  t'.scope.extra.base.flat = t.scope.extra.base.flat ∧
+  t'.scope.level_args.base.flat = t.scope.level_args.base.flat ∧
+  t'.scope.wide_masks.base.flat = t.scope.wide_masks.base.flat ∧
+  t'.scope.nats.base.flat = t.scope.nats.base.flat ∧ t'.scope.strs.base.flat = t.scope.strs.base.flat ∧
+  t'.scope.free_bounds.base.flat = t.scope.free_bounds.base.flat ∧
+  t'.scope.hints.heads.leases = t.scope.hints.heads.leases ∧
+  t'.scope.hints.previous.leases = t.scope.hints.previous.leases ∧
+  t'.scope.hints.packed = t.scope.hints.packed ∧ t'.scope.base_len = t.scope.base_len ∧
+  t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat = t.u.levels.base.flat ∧
+  t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat = t.u.map.base.flat
+
+theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBackingKept s.env s'.env)
+    (ht : TermsBackingKept s.t s'.t) : Unleased s' := by
+  sorry
+
+theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
+    (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
+  sorry
+
+/-! ### Interning a name component -/
+
+/-- `Environment::str_name` (`env.rs:539-542`) without a compact interning table changes only the
+name tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
+theorem str_name_frame {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
+      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with names := names, name_keys := keys, name_map := map, name_intern := intern,
+        checking_cache := cache, names_ledger := ledger, last_label := label } ∧
+      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
+  sorry
+
+/-- `Environment::num_name` (`env.rs`) without a compact interning table changes only the name
+tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
+theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
+      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with names := names, name_keys := keys, name_map := map, name_intern := intern,
+        checking_cache := cache, names_ledger := ledger, last_label := label } ∧
+      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
+  sorry
+
+/-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
+an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
+are extended, and every name the map resolved resolves as before. Displays are escaped, so a fresh
+key's display is not yet in the name map. -/
+theorem str_name_keys {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.names)
+    (hutf : ∃ str, strToUTF8? part = some str)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+    arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ n.val < arenaLen ev'.names ∧
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  sorry
+
+/-- `Environment::num_name` on consistent name tables returns the slot of the key `.Num pre num`,
+an existing one or a fresh one at the end of both arenas. -/
+theorem num_name_keys {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.names)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+    arenaCell ev'.name_keys n.val = some (.Num pre num) ∧ n.val < arenaLen ev'.names ∧
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  sorry
+
+/-! ### Appending a level or a node -/
+
+/-- `Input::level` (`parse.rs:787-792`) changes only the term store's universes, keeping the
+representation. -/
+theorem input_level_frame {s s' : parse.Input} {u : level_ast.Univ} {l : U32}
+    (h : parse.Input.level s u = Result.ok (l, s')) :
+    ∃ t', term.Terms.level s.t u = Result.ok (l, t') ∧ s' = { s with t := t' } ∧
+      t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
+  sorry
+
+/-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
+the representation. -/
+theorem input_node_frame {s s' : parse.Input} {nd : expr_ast.Node} {e : U32}
+    (h : parse.Input.node s nd = Result.ok (e, s')) :
+    ∃ t', term.Terms.node s.t nd = Result.ok (e, t') ∧ s' = { s with t := t' } ∧
+      t'.u = s.t.u ∧ TermsBackingKept s.t t' := by
+  sorry
+
+/-! ### A new input -/
+
+/-- `Environment::new` (`env.rs`): consistent name tables holding only the root, no partial
+declaration, no compact interning table, no written set, unheld ledgers, unleased name arenas, no
+saved-declarations undo, and nothing packed. -/
+theorem env_new_rep {e : env.Environment} (he : env.Environment.new = Result.ok e) :
+    NameKeysOK e ∧ PartialShape e ∧ e.compact_name_intern = none ∧ e.written = none ∧
+    e.decls_ledger.holders.val = [] ∧ e.names_ledger.holders.val = [] ∧
+    e.names.leases = 0#usize ∧ e.name_keys.leases = 0#usize ∧ e.saved_decls_undo = 0#usize ∧
+    e.names.base.flat = none ∧ e.name_keys.base.flat = none := by
+  sorry
+
+/-- `Terms::new` (`term.rs`): unleased, unpacked arenas, no packed hint index and no base. -/
+theorem terms_new_rep {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
+    t.scope.packed.leases = 0#usize ∧ t.scope.extra.leases = 0#usize ∧
+    t.scope.level_args.leases = 0#usize ∧ t.scope.wide_masks.leases = 0#usize ∧
+    t.scope.nats.leases = 0#usize ∧ t.scope.strs.leases = 0#usize ∧
+    t.scope.free_bounds.leases = 0#usize ∧ t.scope.hints.heads.leases = 0#usize ∧
+    t.scope.hints.previous.leases = 0#usize ∧ t.u.levels.leases = 0#usize ∧ t.u.map.leases = 0#usize ∧
+    t.scope.packed.base.flat = none ∧ t.scope.extra.base.flat = none ∧
+    t.scope.level_args.base.flat = none ∧ t.scope.wide_masks.base.flat = none ∧
+    t.scope.nats.base.flat = none ∧ t.scope.strs.base.flat = none ∧
+    t.scope.free_bounds.base.flat = none ∧ t.u.levels.base.flat = none ∧ t.u.map.base.flat = none ∧
+    t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize := by
+  sorry
+
+/-- `Input::new` (`parse.rs`): built from `Terms::new` and `Environment::new`, with idle views and
+index maps, no transaction, a clean spelling context, empty package and base verdicts, no pooled
+store, no job, admitted literals and valid fingerprints. -/
+theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
+    (hnew : parse.Input.new threads = Result.ok s) :
+    term.Terms.new = Result.ok s.t ∧ env.Environment.new = Result.ok s.env ∧
+    s.transaction_failed = false ∧ s.transaction = none ∧ s.dependency_undo.val = [] ∧
+    ViewsIdle s 0 ∧ IndexIdle s.names ([0#u32]) 0 ∧ IndexIdle s.levels ([0#u32]) 0 ∧
+    IndexIdle s.exprs ([]) 0 ∧ CachedContextOK s ∧
+    HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2 ∧
+    HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 ∧
+    s.stores.val = [] ∧ s.jobs.val = [] ∧ LiteralAdmission s ∧ FingerprintsValidFor s s.fingerprints ∧
+    s.recording_deps = false := by
+  sorry
+
+/-! ### Transaction steps on idle views -/
+
+/-- `Environment::begin_transaction` (`env.rs`) on an accepted begin keeps the representation, the
+name tables and the rows, and drops the checking cache. -/
+theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → Option env.Decl}
+    (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
+    EnvBackingKept ev ev' ∧ ev'.checking_cache = none ∧
+    (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
+    (PartialShape ev → PartialShape ev') ∧
+    ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
+  sorry
+
+/-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
+and the checking cache. -/
+theorem env_commit_frame {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
+    (h : env.Environment.commit_transaction ev = Result.ok ev') :
+    EnvBackingKept ev ev' ∧ ev'.checking_cache = ev.checking_cache ∧
+    (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
+    (PartialShape ev → PartialShape ev') ∧
+    ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
+  sorry
+
+/-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
+view is current. -/
+theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
+    {mv : parse.views.ModuleViews} (hv : ViewsIdle s k)
+    (h : parse.views.ModuleViews.begin s.views = Result.ok (mark, mv)) :
+    ViewsIdle { s with views := mv } (k + 1) ∧ mark.current = none := by
+  sorry
+
+/-- `ModuleViews::commit` (`parse/views.rs`) on idle views closes one frame. -/
+theorem viewsIdle_commit {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
+    {mv : parse.views.ModuleViews} (hv : ViewsIdle s (k + 1))
+    (h : parse.views.ModuleViews.commit s.views mark = Result.ok mv) :
+    ViewsIdle { s with views := mv } k := by
+  sorry
+
+/-- `checkpoint_after_flush` (`parse/transaction.rs`) with a drawn owner: the term store is frozen,
+the environment opens a transaction, the three index maps and the views open a frame, and the
+checkpoint records the frozen store's checkpoint, the environment's name count, the dependency
+counts, the parent transaction and the views' mark. -/
+theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (h : parse.transaction.Input.checkpoint_after_flush s owner = Result.ok (.Ok cp, s')) :
+    ∃ (o : U64) (t : term.Terms) (e : env.Environment) (n : Usize) (im im1 im2 : parse.IndexMap)
+      (mark : parse.views.ViewsMark) (mv : parse.views.ModuleViews) (tc : term.TermsCheckpoint)
+      (deps : Usize),
+      owner = some o ∧ term.Terms.freeze s.t = Result.ok t ∧
+      env.Environment.begin_transaction s.env = Result.ok (.Ok n, e) ∧
+      parse.IndexMap.begin s.names = Result.ok im ∧ parse.IndexMap.begin s.levels = Result.ok im1 ∧
+      parse.IndexMap.begin s.exprs = Result.ok im2 ∧
+      parse.views.ModuleViews.begin s.views = Result.ok (mark, mv) ∧
+      term.Terms.checkpoint t = Result.ok tc ∧
+      node_memo.NodeMemo.impl.len core.marker.CopyBool Bool.Insts.CoreDefaultDefault s.dependencies =
+        Result.ok deps ∧
+      s' = { s with t := t, env := e, names := im, levels := im1, exprs := im2,
+        transaction := some o, views := mv } ∧
+      cp = { owner := o, parent := s.transaction, terms := tc, names := n, dependencies := deps,
+        dependency_undo := alloc.vec.Vec.len s.dependency_undo, count := s.count,
+        string_package := s.string_package, views := mark } := by
+  sorry
+
+/-- `commit_checkpoint` (`parse/transaction.rs`) on an owned checkpoint with no view current: after
+the flush, the environment, the three index maps and the views close their frame, and the input's
+transaction becomes the checkpoint's parent (the dependency undo log is cleared at the outermost
+one). -/
+theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcur : s.views.current = none)
+    (h : parse.transaction.Input.commit_checkpoint s cp = Result.ok (.Ok (), s')) :
+    ∃ (s1 : parse.Input) (e : env.Environment) (im im1 im2 : parse.IndexMap)
+      (mv : parse.views.ModuleViews) (undo : alloc.vec.Vec Usize),
+      parse.transaction.Input.owns_checkpoint s cp = Result.ok (.Ok ()) ∧
+      parse.Input.flush s = Result.ok (.Ok (), s1) ∧
+      env.Environment.commit_transaction s1.env = Result.ok e ∧
+      parse.IndexMap.commit s1.names = Result.ok im ∧ parse.IndexMap.commit s1.levels = Result.ok im1 ∧
+      parse.IndexMap.commit s1.exprs = Result.ok im2 ∧
+      parse.views.ModuleViews.commit s1.views cp.views = Result.ok mv ∧
+      (if cp.parent = none then undo.val = [] else undo = s1.dependency_undo) ∧
+      s' = { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv,
+        transaction := cp.parent, dependency_undo := undo, transaction_failed := false } := by
+  sorry
+
+end Layered.Stateful

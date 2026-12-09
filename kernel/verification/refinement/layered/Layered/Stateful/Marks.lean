@@ -1,4 +1,5 @@
 import Layered.Stateful.Rep
+import Layered.Stateful.CallFrames
 import Layered.Stateful.Reframe
 import Layered.Session.CoreCalls
 import Layered.Check.PoolRelease
@@ -567,10 +568,11 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
   sorry
 
 /-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
-`rest.length + 1`, rolling back to `m.cp.views` restores `ViewsIdle` at depth `rest.length`. -/
+`rest.length + 1`, rolling back to a mark saved with no view current restores `ViewsIdle` at depth
+`rest.length`. -/
 theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Environment}
     {mv' : parse.views.ModuleViews} {m : SavedMark} {n : Nat}
-    (hv : ViewsIdle s (n + 1))
+    (hv : ViewsIdle s (n + 1)) (hcur : m.cp.views.current = none)
     (hcall : parse.views.ModuleViews.rollback s.views t' e' m.cp.views = .ok mv') :
     ViewsIdle { s with views := mv' } n := by
   sorry
