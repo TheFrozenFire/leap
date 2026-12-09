@@ -246,6 +246,15 @@ theorem Inv.of_decl {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {n 
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨EnginePost.refl hinv, fun d' hd' => by cases hd'; exact ⟨rfl, ho⟩⟩
 
+/-- A returned declaration leaves the engine alone and is the world's declaration. -/
+theorem Inv.of_decl_ok {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {n : U32} {d : env.Decl}
+    (hinv : Inv W G Δ en) (h : nbe.Engine.decl en n = Result.ok (.Ok d, en')) :
+    en' = en ∧ ∃ di, W.decl n = some di ∧ di.params = d.params.val ∧ di.ty = d.ty ∧
+      di.kind = d.kind ∧ di.unsafe_ = d.unsafe_ ∧ di.partial_ = d.«partial» := by
+  obtain ⟨-, hd⟩ := Inv.of_decl hinv h
+  obtain ⟨rfl, hg⟩ := hd d rfl
+  exact ⟨rfl, hinv.world.decl _ n d rfl (by unfold nbe.View.decl; exact hg)⟩
+
 theorem Inv.of_known {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {k : Option U32} {what : Str} {r : core.result.Result U32 nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.impl.known en k what = Result.ok (r, en')) :

@@ -122,11 +122,11 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
 theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W
-      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
+      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.eq_body]
+  rw [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerR, huInner⟩ := hinv.of_extend hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hjoinRef : ((G.handles.env env1).join (G.handles.val x)).Refines o := by
@@ -163,11 +163,11 @@ theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
 theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     CheckedTypeClosure1Spec W
-      (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once
+      (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once.eq_body]
+  rw [Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerR, huInner⟩ := hinv.of_extend hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hjoinRef : ((G.handles.env env1).join (G.handles.val x)).Refines o := by
@@ -216,11 +216,11 @@ theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
 theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     CheckedTypeClosure2Spec W
-      (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once
+      (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.eq_body]
+  rw [Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.eq_body]
   intro G Δ en en' p x vp vx r hinv hpR hpi hxR hpBel hxBel hallowP hallowX hcall
-  core_opaque dsimp only [Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.body] at hcall
   obtain ⟨⟨r0, en1⟩, hinst, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinstOut⟩ := hc.instantiate hinv hpR hpi hxR hpBel hxBel hallowP hallowX hinst
   cases r0 with
@@ -262,11 +262,11 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
 theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     CheckedTypeClosureSpec W
-      (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once
+      (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.eq_body]
   intro G Δ en en' v a r hinv hread hbel hallow hcall
-  core_opaque dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.body] at hcall
   obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
   obtain ⟨v1, hv1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1

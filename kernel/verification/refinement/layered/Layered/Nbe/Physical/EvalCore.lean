@@ -76,11 +76,11 @@ private theorem not_hasFree_bound {W : World} {e i : U32}
 theorem scoped_eval_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalClosureSpec W
-      (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
+      (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.eq_body]
+  rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.eq_body]
   intro G Δ en en' c σ r hinv hrep hbel hallow h
-  core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.body] at h
   exact hc.eval_compound hinv hrep hbel hallow h
 
 theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}

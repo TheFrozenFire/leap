@@ -53,7 +53,7 @@ private theorem field_index_val {params fields arity index offset : Usize}
   omega
 
 private def ProjectResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
-    (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
+    (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Fail) : Prop :=
   ∃ G', EnginePost W G Δ en en' G' ∧
     match r with
     | .Err f => FailureIn W G' Δ en' f
@@ -78,7 +78,7 @@ private theorem neutral_proj_ok {W G Δ} {en en' : nbe.Engine} {s out : nbe.V} {
 private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs)
     {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {vs : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hinv : Inv W G Δ en) (hread : ReadsVal (EngineRd en) s vs)
     (hbel : vs.Below en.d.val)
     (hallow : (G.handles.val s).Allows Δ)
@@ -91,59 +91,64 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
         | nbe.Head.Const c _ c1 =>
           match c1 with
           | nbe.Class.Constructor =>
-            let declView ← nbe.Engine.view en
-            let r0 ← nbe.View.decl declView c
-            match r0 with
+            let (r, self2) ← nbe.Engine.decl en c
+            match r with
             | core.result.Result.Ok val =>
               match val.kind with
               | env.Kind.Constructor induct params fields =>
-                if induct = n then
+                if induct = n
+                then
                   let i1 ← lift (UScalar.cast .Usize i)
-                  if i1 < fields then
-                    let spineView ← nbe.Engine.view en
-                    let i2 ← nbe.View.spine_len spineView sp
+                  if i1 < fields
+                  then
+                    let v4 ← nbe.Engine.view self2
+                    let i2 ← nbe.View.spine_len v4 sp
                     let i3 ← lift (UScalar.cast .Usize i2)
                     let i4 ← nbe.add_arity params fields
-                    if i3 = i4 then
-                      let (r1, self2) ← nbe.Engine.never_zero en n
+                    if i3 = i4
+                    then
+                      let (r1, self3) ← nbe.Engine.never_zero self2 n
                       match r1 with
                       | core.result.Result.Ok val1 =>
-                        if val1 = true then
-                          let v4 ← nbe.Engine.view self2
-                          let s3 ← nbe.View.args v4 sp
+                        if val1
+                        then
+                          let v5 ← nbe.Engine.view self3
+                          let s3 ← nbe.View.args v5 sp
                           let i5 ← lift (UScalar.cast .Usize i)
-                          let i6 ← lift (Usize.wrapping_add params i5)
-                          let v5 ← Slice.index_usize s3 i6
-                          ok (core.result.Result.Ok v5, self2)
+                          let i6 ← lift (Std.Usize.wrapping_add params i5)
+                          let v6 ← Slice.index_usize s3 i6
+                          ok (core.result.Result.Ok v6, self3)
                         else
-                          let (r2, self3) ← Proof.Core.checked_type fs self2 s
+                          let (r2, self4) ← Proof.Core.checked_type fs self3 s
                           match r2 with
                           | core.result.Result.Ok val2 =>
-                            let (r3, self4) ← Proof.Core.projection_type fs self3 s val2 n i true
+                            let (r3, self5) ←
+                              Proof.Core.projection_type fs self4 s val2 n i true
                             match r3 with
                             | core.result.Result.Ok _ =>
-                              let v4 ← nbe.Engine.view self4
-                              let s3 ← nbe.View.args v4 sp
+                              let v5 ← nbe.Engine.view self5
+                              let s3 ← nbe.View.args v5 sp
                               let i5 ← lift (UScalar.cast .Usize i)
-                              let i6 ← lift (Usize.wrapping_add params i5)
-                              let v5 ← Slice.index_usize s3 i6
-                              ok (core.result.Result.Ok v5, self4)
-                            | core.result.Result.Err _ => ok (r3, self4)
-                          | core.result.Result.Err _ => ok (r2, self3)
-                      | core.result.Result.Err e => ok (core.result.Result.Err e, self2)
+                              let i6 ← lift (Std.Usize.wrapping_add params i5)
+                              let v6 ← Slice.index_usize s3 i6
+                              ok (core.result.Result.Ok v6, self5)
+                            | core.result.Result.Err _ => ok (r3, self5)
+                          | core.result.Result.Err _ => ok (r2, self4)
+                      | core.result.Result.Err e =>
+                        ok (core.result.Result.Err e, self3)
                     else
-                      let (v4, self2) ← nbe.Engine.neutral_proj en s n i
-                      ok (core.result.Result.Ok v4, self2)
+                      let (v5, self3) ← nbe.Engine.neutral_proj self2 s n i
+                      ok (core.result.Result.Ok v5, self3)
                   else
-                    let (v4, self2) ← nbe.Engine.neutral_proj en s n i
-                    ok (core.result.Result.Ok v4, self2)
+                    let (v4, self3) ← nbe.Engine.neutral_proj self2 s n i
+                    ok (core.result.Result.Ok v4, self3)
                 else
-                  let (v4, self2) ← nbe.Engine.neutral_proj en s n i
-                  ok (core.result.Result.Ok v4, self2)
+                  let (v4, self3) ← nbe.Engine.neutral_proj self2 s n i
+                  ok (core.result.Result.Ok v4, self3)
               | _ =>
-                let (v4, self2) ← nbe.Engine.neutral_proj en s n i
-                ok (core.result.Result.Ok v4, self2)
-            | core.result.Result.Err e => ok (core.result.Result.Err e, en)
+                let (v4, self3) ← nbe.Engine.neutral_proj self2 s n i
+                ok (core.result.Result.Ok v4, self3)
+            | core.result.Result.Err e => ok (core.result.Result.Err e, self2)
           | _ =>
             let (v4, self2) ← nbe.Engine.neutral_proj en s n i
             ok (core.result.Result.Ok v4, self2)
@@ -151,7 +156,9 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
           let (v4, self2) ← nbe.Engine.neutral_proj en s n i
           ok (core.result.Result.Ok v4, self2)
       | _ =>
-        let (f, self2) ← nbe.Engine.projection_error en s n i (toStr "projection of a non-structure value")
+        let (f, self2) ←
+          nbe.Engine.projection_error en s n i (toStr
+            "projection of a non-structure value")
         ok (core.result.Result.Err f, self2)) = ok (r, en')) :
     ProjectResult W G Δ en en' s n i vs r := by
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨vs, hread, hbel, hallow⟩
@@ -172,13 +179,14 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
         | @const _ _ _ us hlvls =>
           cases c1 with
           | Constructor =>
-            obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+            obtain ⟨⟨r0, en2⟩, hr0, h⟩ := bind_eq_ok h
             cases r0 with
             | Err e0 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+              exact ⟨G, (Inv.of_decl hinv hr0).1, (by receipt)⟩
             | Ok val =>
-              obtain ⟨di, hdi, _, _, hkind, _, _⟩ := hinv.world.decl v2 c val hv2 hr0
+              obtain ⟨hen2, di, hdi, _, _, hkind, _, _⟩ := hinv.of_decl_ok hr0
+              subst en2
               change (match val.kind with | env.Kind.Constructor _ _ _ => _ | _ => _) = ok (r, en') at h
               cases hk : val.kind with
               | Constructor induct params fields =>
@@ -193,10 +201,11 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                     cases Result.ok_injective hi1; exact cast_u32_usize_val i
                   split at h
                   · rename_i hiLt
+                    obtain ⟨vw4, hvw4, h⟩ := bind_eq_ok h
                     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
                     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
                     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
-                    have hi2Val : i2.val = bvs.length := view_spine_len_spec hv2 hbvs hi2
+                    have hi2Val : i2.val = bvs.length := view_spine_len_spec hvw4 hbvs hi2
                     have hi3Val : i3.val = bvs.length := by
                       cases Result.ok_injective hi3
                       rw [cast_u32_usize_val]; exact hi2Val
@@ -207,22 +216,21 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                       have hargsEq : args.length = params.val + fields.val := by
                         rw [hargsLen, ← hi3Val, hlenEq, hi4Val]
                       obtain ⟨⟨r1, self2⟩, hnz, h⟩ := bind_eq_ok h
-                      obtain ⟨hself2Eq, hnzOut⟩ := hinv.of_never_zero hnz
-                      subst self2
+                      obtain ⟨hpNZ, hnzOut⟩ := hinv.of_never_zero hnz
                       cases r1 with
                       | Err e0 =>
                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                        exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+                        exact ⟨G, hpNZ, (by receipt)⟩
                       | Ok val1 =>
                         cases val1 with
                         | true =>
                           change (do
-                            let v4 ← nbe.Engine.view en
+                            let v4 ← nbe.Engine.view self2
                             let s3 ← nbe.View.args v4 sp
                             let i5 ← lift (UScalar.cast .Usize i)
                             let i6 ← lift (Usize.wrapping_add params i5)
                             let v5 ← Slice.index_usize s3 i6
-                            ok (core.result.Result.Ok v5, en)) = ok (r, en') at h
+                            ok (core.result.Result.Ok v5, self2)) = ok (r, en') at h
                           obtain ⟨v4, hv4, h⟩ := bind_eq_ok h
                           obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
                           obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
@@ -230,7 +238,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           obtain ⟨v5, hv5, h⟩ := bind_eq_ok h
                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                           have hs3Val : s3.val = bvs :=
-                            view_args_spec hv4 hbvs hs3
+                            view_args_spec hv4 (hbvs.mono hpNZ.ext) hs3
                           have hi5Val : i5.val = i.val := by
                             cases Result.ok_injective hi5; exact cast_u32_usize_val i
                           have hi6Val : i6.val = params.val + i.val := by
@@ -239,21 +247,22 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             have hg := slice_index_usize_eq hv5
                             rw [hs3Val, hi6Val] at hg; exact hg
                           obtain ⟨vr, hgetA, hreadV5⟩ := forall₂_getElem_some hforB hgetB
-                          refine ⟨G, EnginePost.refl hinv, vr, hreadV5,
+                          refine ⟨G, hpNZ, vr, hreadV5.mono hpNZ.ext,
                             fun _ hbel => CVal.Below.neutral_arg hbel hgetA,
                             hargUs v5 (List.mem_of_getElem? hgetB),
                             fun Δ' _ _ => .ctorProjNever hdi hdiKind hargsEq hgetA (hnzOut rfl)⟩
                         | false =>
                           change (do
-                            let (r2, self3) ← Proof.Core.checked_type fs en s
+                            let (r2, self3) ← Proof.Core.checked_type fs self2 s
                             match r2 with
                             | core.result.Result.Ok val2 => _
                             | core.result.Result.Err _ => _) = ok (r, en') at h
                           obtain ⟨⟨r2, self3⟩, hct, h⟩ := bind_eq_ok h
                           have hsRead2 : ReadsVal (EngineRd en) s (.neutral (.const c us .Constructor) args) :=
                             Reads.neutral hsv (.const hlvls) hspR
-                          obtain ⟨G3, hp2, hctOut⟩ := hc.checked_type
-                            hinv hsRead2 hbel hallow hct
+                          obtain ⟨G3, hp2', hctOut⟩ := hc.checked_type
+                            hpNZ.inv (hsRead2.mono hpNZ.ext) (hpNZ.sameD.symm ▸ hbel) hallow hct
+                          have hp2 := hpNZ.trans hp2'
                           cases r2 with
                           | Err e0 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -376,9 +385,8 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
   | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     obtain ⟨⟨f, self2⟩, hpe, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hEq := projection_error_spec hpe
-    subst hEq
-    exact ⟨G, EnginePost.refl hinv, (by receipt)⟩
+    obtain ⟨hpE, hfail⟩ := projection_error_spec hinv hpe
+    exact ⟨G, hpE, hfail vs hread hbel hallow⟩
 
 /-- Physical-gate step theorem for `nbe.Engine.project` on `Proof.Core`. -/
 theorem project_step {W : World} {fs : Proof.Core.Functions}
