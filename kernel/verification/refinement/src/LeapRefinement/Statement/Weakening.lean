@@ -24,33 +24,48 @@ open Model (Name ULevel Term Signature Decl IndDecl CtorDecl QuotKind Row)
 
 /-! ### `LocalTele` context well-formedness and prefix-mapping equations -/
 
+theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
+    (Ξ : LocalTele ζ₀ ℓ n m) :
+    localTeleMap pre Ξ = Layered.Check.localTeleMap pre Ξ := by
+  induction Ξ with
+  | nil => rfl
+  | snocVar _ _ ih => simp [localTeleMap, Layered.Check.localTeleMap, ih]
+  | snocLet _ _ _ ih => simp [localTeleMap, Layered.Check.localTeleMap, ih]
+
 /-- `LocalTeleWF` implies Metalean context well-formedness for `Ξ.toCtx`.
 Proof idea: induction on `h`, applying `CtxWF.snoc` in `snocVar`. -/
 theorem LocalTeleWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
     {Ξ : LocalTele ζ ℓ n m} (h : LocalTeleWF E Ξ) :
     E[Ξ.toCtx] ⊢ ok := by
-  sorry
+  induction h with
+  | nil => exact Tele.Forall.nil
+  | snocVar _ hd ih => exact ih.snoc ⟨_, hd⟩
+  | snocLet _ _ _ ih => exact ih
 
 /-- `localTeleMap` commutes with `LocalTele.toCtx`.
 Proof idea: induction on `Ξ`. -/
 theorem localTeleMap_toCtx {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
     (Ξ : LocalTele ζ₀ ℓ n m) :
     (localTeleMap pre Ξ).toCtx = Ξ.toCtx.map pre := by
-  sorry
+  rw [localTeleMap_eq_layered]
+  exact Layered.Check.localTeleMap_toCtx pre Ξ
 
 /-- `localTeleMap` commutes pointwise with `LocalTele.letSubst`.
 Proof idea: induction on `Ξ` and `Fin.lastCases` on `v`, using `Expr.map_wk` and `Expr.map_subst`. -/
 theorem localTeleMap_letSubst {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
     (Ξ : LocalTele ζ₀ ℓ n m) (v : Var n) :
     (localTeleMap pre Ξ).letSubst v = (Ξ.letSubst v).map pre := by
-  sorry
+  rw [localTeleMap_eq_layered]
+  exact congrFun (Layered.Check.localTeleMap_letSubst pre Ξ) v
 
 /-- `Expr.subst` with a mapped `LocalTele` equals mapping after substitution.
 Proof idea: rewrite via `Expr.map_subst` and `funext (localTeleMap_letSubst pre Ξ)`. -/
 theorem expr_subst_localTeleMap {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
     (Ξ : LocalTele ζ₀ ℓ n m) (e : Expr ζ₀ ℓ n) :
     (e.map pre).subst (localTeleMap pre Ξ).letSubst = (e.subst Ξ.letSubst).map pre := by
-  sorry
+  rw [Expr.map_subst, show (localTeleMap pre Ξ).letSubst = fun v => (Ξ.letSubst v).map pre from
+    funext (localTeleMap_letSubst pre Ξ)]
+  rfl
 
 /-! ### Context-equivalence and substitution-equivalence helpers for `Reads.coherent` -/
 
@@ -523,7 +538,13 @@ theorem TypedReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E�
     {t : Term} {r : Expr ζ₀ ps.length n} {T : Expr ζ₀ ps.length m}
     (h : TypedReads E₀ ρ₀ ps Ξ t r T) :
     TypedReads E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) t (r.map ext.sigs) (T.map ext.sigs) := by
-  sorry
+  obtain ⟨hr, ht, -⟩ := h
+  have hr' := Reads.map hext hnd hr
+  have ht' : E₁[(localTeleMap ext.sigs Ξ).toCtx] ⊢
+      (r.map ext.sigs).subst (localTeleMap ext.sigs Ξ).letSubst : T.map ext.sigs := by
+    rw [localTeleMap_toCtx, expr_subst_localTeleMap]
+    exact Defeq.map ext ht
+  exact ⟨hr', ht', fun r' h2 => Reads.coherent hwf hnd hΓ hr' h2 ht'⟩
 
 /-- Specialization of `TypedReads.map` at the empty telescope `.nil` (context WF is `.nil`).
 Proof idea: `TypedReads.map hext hwf hnd .nil h`. -/
@@ -533,7 +554,7 @@ theorem TypedReads.map_nil {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Role
     {t : Term} {r T : Expr ζ₀ ps.length 0}
     (h : TypedReads E₀ ρ₀ ps .nil t r T) :
     TypedReads E₁ ρ₁ ps .nil t (r.map ext.sigs) (T.map ext.sigs) := by
-  sorry
+  exact TypedReads.map hext hwf hnd (Ξ := .nil) Tele.Forall.nil h
 
 /-- `Declared` is preserved under `EnvExtends` into a well-formed target environment.
 Proof idea: transport `TypedReads` via `TypedReads.map_nil`, `ρ.head` via `Model.Roles.head_map`
@@ -567,7 +588,21 @@ universal clauses over `[]` are vacuous, `count : 1 = 1 + 0`, and `axioms` is va
 `punitSigs` has no `.const .axiom` head. -/
 theorem realizes_seed :
     ∃ ρ : Roles punitEnv, Realizes punitEnv ρ ([] : List Decl) := by
-  sorry
+  let ρ₀ : Roles punitEnv := {
+    seed := Env.Prefix.refl
+    coord := fun _ => none
+    indDecor := fun _ => none
+    coordInj := fun _ _ _ h => by cases h
+    seedPriv := fun _ _ h => by cases h }
+  refine ⟨ρ₀, ?_⟩
+  exact {
+    declared := fun _ h => by cases h
+    kinds := fun _ h => by cases h
+    count := rfl
+    position := fun _ h => by cases h
+    named := fun _ _ h => by cases h
+    axioms := fun η => by cases η with | there η => cases η
+    outside := fun _ h => by cases h }
 
 /-- Proof idea: induction on `h`, using `Reads.map`. -/
 theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
@@ -577,14 +612,28 @@ theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles
     {bs : List (Term ⊕ (Term × Term))} {Ξ : LocalTele ζ₀ ps.length n m}
     (h : PeelTeleReads E₀ ρ₀ ps bs Ξ) :
     PeelTeleReads E₁ ρ₁ ps bs (localTeleMap ext.sigs Ξ) := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | snocVar _ hd ih => exact .snocVar ih (Reads.map hext hnd hd)
+  | snocLet _ hty hv ih => exact .snocLet ih (Reads.map hext hnd hty) (Reads.map hext hnd hv)
 
 /-- Proof idea: induction on `h`, using `HasType.map`, `localTeleMap_toCtx`, and
 `expr_subst_localTeleMap`. -/
 theorem LocalTeleWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
     {ℓ n m : Nat} {Ξ : LocalTele ζ₀ ℓ n m} (h : LocalTeleWF E₀ Ξ) :
     LocalTeleWF E₁ (localTeleMap ext.sigs Ξ) := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | @snocVar n m Ξ d u _ hd ih =>
+    refine .snocVar (u := u) ih ?_
+    rw [localTeleMap_toCtx, expr_subst_localTeleMap]
+    simpa using Defeq.map ext hd
+  | @snocLet n m Ξ ty v u _ hty hv ih =>
+    refine .snocLet (u := u) ih ?_ ?_
+    · rw [localTeleMap_toCtx, expr_subst_localTeleMap]
+      simpa using Defeq.map ext hty
+    · rw [localTeleMap_toCtx, expr_subst_localTeleMap, expr_subst_localTeleMap]
+      exact Defeq.map ext hv
 
 /-- Weakening of `ReturnedDomainsMatch` along an environment prefix into a well-formed target
 environment, given well-formedness of `Ξ` (providing `CtxWF` at every prefix telescope for
