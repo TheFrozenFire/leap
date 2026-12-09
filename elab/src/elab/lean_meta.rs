@@ -1591,7 +1591,12 @@ fn prefault_artifact_headers(roots: &[String]) {
         let mut out = Vec::new();
         while let Some(name) = stack.pop() {
             if !seen.insert(name.clone()) { continue; }
-            let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
+            let is_leap_meta = name == "LeapMeta" || name.starts_with("LeapMeta.");
+            let d = if is_leap_meta {
+                toolchain.as_ref().and_then(|t| t.get(&name)).or_else(|| deps.get(&name))
+            } else {
+                deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)))
+            };
             let Some(d) = d else { continue };
             for imp in &d.header.direct {
                 if !seen.contains(&imp.module) {
@@ -4237,7 +4242,9 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let toolchain = toolchain_set();
     let built = toolchain.as_ref().and_then(|t| t.get(module).cloned());
     let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
+    let is_leap_meta = module == "LeapMeta" || module.starts_with("LeapMeta.");
     let d = match (DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned()), built) {
+        (_, Some(t)) if is_leap_meta => t,
         (Some(d), Some(t)) if d.hash != t.hash => panic!("{module}: the dependency set's build ({}) is not the toolchain's ({})",
             crate::artifact::hex(&d.hash), crate::artifact::hex(&t.hash)),
         (Some(d), _) | (None, Some(d)) => d,
