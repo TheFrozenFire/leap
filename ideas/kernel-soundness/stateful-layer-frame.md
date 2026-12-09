@@ -309,9 +309,6 @@ Notice that **every single term-store operation above already has its `StoreOK`/
 ### 3.1 Exact Lean statement (zero `EnvOK`, zero `StoreInv`, zero `Context` resolution semantics)
 
 ```lean
-/-- Purely syntactic bounds on `nbe::Store`: every `Val::Str(e)` holds an in-range node handle,
-and every `Name` handle inside `s.u.levels`, `s.vals`, and `s.neus` is interned in `names`.
-No semantic `StoreInv` and no `EnvOK`. -/
 /-- Name-blind string-handle bound on `nbe::Store` (Finding F2): every `Val::Str(e)` pushed into
 `s.vals` is a valid handle into `scope.packed`. -/
 def StoreStrIn (s : nbe.Store) (scope : scope_backend.Storage) : Prop :=
@@ -432,7 +429,7 @@ structure EnginePhysOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop
   names : EngineNamesOK rows en
 ```
 
-**Why `EngineTermsPhysOK` and `EngineNamesOK` are kept separate (do not merge them):** inside `Nested::check_zero_rank_inner` (`inductive.rs:2519-2799`), `Nested::new_template` mints synthetic auxiliary name ids counted down from `u32::MAX` (`fresh_local_name`, `inductive.rs:2432-2442`) and `tmpl.replace_ctors` stores `Node::Const` nodes with those out-of-table ids in `input.t`. Between the first `replace_ctors` and the single `input.t.rewind(t_cp)` after the group loop (`:2513`), global `TermNamesIn` — and therefore `EngineNamesOK` — is false, while `tmpl.bind` (`:2998-3012`) and subsequent groups' `Nested::new_template` (`:2613`, calling `param_locals` which runs `Checker`) still execute. None of the structural term-store invariants (`TermsPhysOK`, `StoreStrIn`, `LocalsIn`, `frozen`, `FailureExprPhysOK`) depends on `env.names`: the builders take no `Environment`, and any panic on an out-of-table name lookup (`env.names()[n]`) produces `Result.fail` in Aeneas, where `= ok` is vacuous. So `check_zero_rank_inner` runs entirely under the name-blind half `EngineTermsPhysOK`, and `input.t.rewind(t_cp)` restores exact `arenaVals` of `t₀` and recovers global `TermNamesIn` in one line on both `Ok` and `Err`.
+**Why `EngineTermsPhysOK` and `EngineNamesOK` are kept separate (do not merge them):** inside `Nested::check_zero_rank_inner` (`inductive.rs:2519-2794`), `Nested::new_template` mints synthetic auxiliary name ids counted down from `u32::MAX` (`fresh_local_name`, `inductive.rs:2432-2442`) and `tmpl.replace_ctors` stores `Node::Const` nodes with those out-of-table ids in `input.t`. Between the first `replace_ctors` and the single `input.t.rewind(t_cp)` after the group loop (`:2513`), global `TermNamesIn` — and therefore `EngineNamesOK` — is false, while `tmpl.bind` (`:2998-3012`) and subsequent groups' `Nested::new_template` (`:2613`, calling `param_locals` which runs `Checker`) still execute. None of the structural term-store invariants (`TermsPhysOK`, `StoreStrIn`, `LocalsIn`, `frozen`, `FailureExprPhysOK`) depends on `env.names`: the builders take no `Environment`, and any panic on an out-of-table name lookup (`env.names()[n]`) produces `Result.fail` in Aeneas, where `= ok` is vacuous. So `check_zero_rank_inner` runs entirely under the name-blind half `EngineTermsPhysOK`, and `input.t.rewind(t_cp)` restores exact `arenaVals` of `t₀` and recovers global `TermNamesIn` in one line on both `Ok` and `Err`.
 
 **Main theorems (`engine_terms_phys_frame` and `engine_phys_frame`, stated for every `Engine` constructor/entry point and every outcome `r`):**
 
