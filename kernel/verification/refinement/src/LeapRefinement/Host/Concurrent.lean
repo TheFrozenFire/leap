@@ -192,6 +192,7 @@ structure ConcurrentRuntime where
   replay : BoundaryReplay (sessionPublicOps p) atom [] base log now
   initAct : base.activations = Activations.empty code
   initPub : base.public = HostState.empty
+  initDraws : base.cells.draws = DrawState.initial p
   codeAbi : ∀ c args, code (.abi c args) = sessionEntryCode c args
   disjoint : DisjointLivePublic log
   bracketed : PublicWellBracketed log
@@ -939,7 +940,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     simp at this
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _, initAct := rfl, initPub := rfl, codeAbi := fun _ _ => rfl,
+      replay := .nil _ _, initAct := rfl, initPub := rfl, initDraws := rfl, codeAbi := fun _ _ => rfl,
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
