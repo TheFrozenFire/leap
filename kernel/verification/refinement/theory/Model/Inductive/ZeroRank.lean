@@ -1476,4 +1476,59 @@ theorem zero_rank_nested_of (hprov : P.Provenance) {rs : List Row} (hlay : Block
 
 end RankNested
 
+/-! ### 13. Assembly over the IH slots and the nested rank -/
+
+section Assembly
+
+/-- The zero graph of the block, given its IH slots and the rank of a nested registry. -/
+theorem block_zeroGraph_of (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (hih : ∀ (a : Fin (blockSig P b syn bev).nnested) (c : Fin ((blockSig P b syn bev).auxNctors a))
+      (f : Fin ((blockSig P b syn bev).auxCtors a c).nIhs),
+      NestedIhChild (nestedStates P b syn bev) id (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+        (nestedStates_haux P b syn bev) a c f)
+    (hrankN : (∃ φ, syn.resultLevel.eval φ = 0) → (∃ a : Fin syn.registry.length, 0 < (bev.entry a).J.nnested) →
+      ∃ (famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
+          Fin syn.registry.length) (rank : Fin syn.registry.length → Nat)
+        (hstate : ∀ k₀ t, StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev (famIdx k₀ t))
+          ((nestedStates P b syn bev k₀).fam t)),
+        (∀ k₀, famIdx k₀ (.inl (nestedStates P b syn bev k₀).sort) = k₀) ∧
+        ∀ k₀, NestedRankAt (nestedStates P b syn bev) (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+          famIdx rank hstate k₀)
+    (hz : ∃ ls : Fin (blockSig P b syn bev).nlevels → Level 0, (blockOf P b syn bev).level{ls}.eval ![] = 0) :
+    NestedZeroGraph (nestedStates P b syn bev) id (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+      (nestedStates_haux P b syn bev) where
+  idxTyping := zero_idxTyping P.wf _
+  rank := by
+    have hzero := (zero_capable_iff P b syn bev).mp hz
+    by_cases hnest : ∃ a : Fin syn.registry.length, 0 < (bev.entry a).J.nnested
+    · exact hrankN hzero hnest
+    · exact zero_rank_ordinary P b syn bev hprov hlay (fun a => by
+        by_contra h
+        exact hnest ⟨a, Nat.pos_of_ne_zero h⟩)
+  ihChild := hih
+
+/-- Nested support of a block with a nonempty registry, given its IH slots and nested rank. -/
+theorem block_nestedSupported₀_of (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (hih : ∀ (a : Fin (blockSig P b syn bev).nnested) (c : Fin ((blockSig P b syn bev).auxNctors a))
+      (f : Fin ((blockSig P b syn bev).auxCtors a c).nIhs),
+      NestedIhChild (nestedStates P b syn bev) id (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+        (nestedStates_haux P b syn bev) a c f)
+    (hrankN : (∃ φ, syn.resultLevel.eval φ = 0) → (∃ a : Fin syn.registry.length, 0 < (bev.entry a).J.nnested) →
+      ∃ (famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
+          Fin syn.registry.length) (rank : Fin syn.registry.length → Nat)
+        (hstate : ∀ k₀ t, StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev (famIdx k₀ t))
+          ((nestedStates P b syn bev k₀).fam t)),
+        (∀ k₀, famIdx k₀ (.inl (nestedStates P b syn bev k₀).sort) = k₀) ∧
+        ∀ k₀, NestedRankAt (nestedStates P b syn bev) (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+          famIdx rank hstate k₀) :
+    (blockOf P b syn bev).NestedSupported₀ P.E where
+  ordSmall := nested_ordSmall P b syn bev
+  recSmall := nested_recSmall P b syn bev
+  recIdxNoHere := nested_recIdxNoHere P b syn bev
+  primAuxParamsUniform := blockOf_primAuxParamsUniform hlay
+  graph := ⟨_, nestedStates P b syn bev, id, fun k => nestedStateValid₀ P b syn bev hlay hprov k,
+    nestedStates_haux P b syn bev, block_zeroGraph_of P b syn bev hprov hlay hih hrankN⟩
+
+end Assembly
+
 end Model
