@@ -103,15 +103,19 @@ def seal(text, name):
     args = " ".join(n for g in binders for n in binder_names(g))
     bs = " ".join(binders)
     p = preamble_start(lines, i)
+    # Each declaration carries its own documentation comment: Aeneas output is split into declarations there.
     sealed = [
+        f"/-- The value of the sealed stand-in `{name}`. -/",
         f"def {name}.source {bs} : {ty} :={body}",
         "",
+        f"/-- The opaque carrier of `{name}`'s value: the kernel cannot unfold `{name}` past it. -/",
         f"opaque {name}.sealed {bs} : {{r : {ty} // r = @{name}.source {args}}} := ⟨_, rfl⟩",
         "",
         *lines[p:i],
         f"def {name} {bs} : {ty} :=",
         f"  (@{name}.sealed {args}).1",
         "",
+        f"/-- `{name}` is its value, as functions. -/",
         f"theorem {name}.eq_source : @{name} = @{name}.source := by",
         f"  funext {args}",
         f"  exact (@{name}.sealed {args}).2",

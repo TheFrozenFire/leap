@@ -128,14 +128,15 @@ def check_site_functions(bodies):
     `Store::size` (capacity and layout reads, read by `parse::check_one`) and `snapshot::pages::decoded_bytes`
     (layout, `String::capacity` and `BigUint::bits`, through the page records' `decoded_bytes` from
     `Cache::decode_page`). `page_cache::unlock` is the drop of its guard."""
-    graph = pure_closure(bodies, ["nbe.Store.size"], LAYOUT | CAPACITY, set(), "Store::size")
+    # A sealed stand-in's value is its `source` definition.
+    graph = pure_closure(bodies, ["nbe.Store.size.source"], LAYOUT | CAPACITY, set(), "Store::size")
     readers = sorted(name for name, called in graph.items() if "nbe.Store.size" in called)
     if readers != ["parse.check_one"]:
         raise ValueError(f"Store::size has readers besides parse::check_one: {readers}")
 
     footprints = sorted(n for n in bodies if n.endswith("Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes")
                         or n == "snapshot.pages.Footprint.indirect_bytes.default")
-    pure_closure(bodies, ["snapshot.pages.decoded_bytes", *footprints],
+    pure_closure(bodies, ["snapshot.pages.decoded_bytes.source", *footprints],
                  LAYOUT | {"core.mem.size_of_val", "alloc.string.String.capacity", "num_bigint.biguint.BigUint.bits"},
                  {"indirect_bytes"}, "decoded_bytes")
     wrappers = sorted(name for name, called in graph.items() if "snapshot.pages.decoded_bytes" in called)
@@ -1342,6 +1343,11 @@ def computes(body):
     return ty.split(" → ")[-1].startswith("Result ")
 
 
+# The Aeneas library's `partial_fixpoint`s a body derives through (`Vec::from_iter`'s `iterToList`) are not exposed by
+# their module: the derivation modules import its private scope to unfold them and realize their equations.
+LIBRARY_FIXPOINTS = "import all Aeneas.Std.Alloc.Vec.IntoIter"
+
+
 def emit_bodies(out):
     """`derive_host_bodies` over the monomorphic site-reaching functions, one core module per chunk of a topological
     layer, importing the modules of the monomorphic functions its functions reach through generic ones; and beside
@@ -1425,16 +1431,18 @@ def emit_bodies(out):
         core = header + ["public import LeapRefinement.Host.Generated.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
-        core += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.Refused"]
+        core += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
+                 "public meta import LeapRefinement.Host.Refused"]
         core += options + [f"derive_host_bodies {refused}", functions]
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
-        spec += ["public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
+        spec += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
+                 "public meta import LeapRefinement.Host.ReadCheck"]
         spec += options + [f"derive_host_recovers {refused}", functions, "", "check_host_reads"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
-        "public import Kernel", "public meta import LeapRefinement.Host.DeriveBodies", "",
+        "public import Kernel", LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies", "",
         "/-! The unfolding equations of the kernel's `partial_fixpoint`s, realized once for every core module. -/", "",
         "realize_unfold_equations"]) + "\n")
     for d, what in ((out, "Bodies"), (recovers, "Recovers")):

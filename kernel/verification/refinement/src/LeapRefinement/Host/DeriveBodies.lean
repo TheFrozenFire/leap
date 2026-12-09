@@ -93,13 +93,14 @@ def context (refused : Array Name) (recovers : Bool) : MetaM Context := do
     stack := stack ++ uses.getD n #[]
   return { rules, reaching, recovers, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
 
-/-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into, is a `Lean.Order.fix`. -/
+/-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into (its own, or its mutual
+block's, named after another member), is a `Lean.Order.fix`. -/
 def isFixpoint (f : Name) : MetaM Bool := do
-  let some value := (← getConstInfo f).value? | return false
+  let .defnInfo d ← getConstInfo f | return false
   let fix (e : Expr) := (e.find? (·.isConstOf ``Lean.Order.fix)).isSome
-  if fix value then return true
-  for c in value.getUsedConstants do
-    if f.isPrefixOf c && c != f then
+  if fix d.value then return true
+  for c in d.value.getUsedConstants do
+    if c != f && d.all.any (·.isPrefixOf c) then
       if let some v := (← getConstInfo c).value? then
         if fix v then return true
   return false
@@ -115,7 +116,7 @@ def appliesBackFn (e : Expr) : MetaM Bool := do
     | .const ``Prod.snd _ =>
       if e.getAppNumArgs ≥ 4 then some (mkAppN e.getAppFn (e.getAppArgs.extract 0 3), e.getArg! 2) else none
     | _ => none) | return false
-  unless r.isFVar do return false
+  unless r.isFVar && !f.hasLooseBVars do return false
   let .forallE _ _ out _ ← whnf (← inferType f) | return false
   return out.getAppFn.isConstOf ``std.sync.once_lock.OnceLock
 
@@ -123,7 +124,7 @@ def appliesBackFn (e : Expr) : MetaM Bool := do
 def appliesGetMutBack (e : Expr) : MetaM Bool := do
   let found ← IO.mkRef false
   forEachExpr e fun s => do
-    if s.isApp && !s.hasLooseBVars then
+    if s.isApp then
       if ← appliesBackFn s then found.set true
   found.get
 
@@ -423,6 +424,17 @@ def instanceImpl (key core : Name) (cx : Context) (keyE : Expr) : MetaM Expr := 
 
 end bodies
 
+/-- Whether the match `body` reduces once its discriminant `d` is any constructor of its type. -/
+def splitsByConstructor (body d : Expr) : MetaM Bool := do
+  let .const ind us := (← whnf (← inferType d)).getAppFn | return false
+  let .inductInfo info ← getConstInfo ind | return false
+  let params := (← whnf (← inferType d)).getAppArgs
+  let srcFun := mkLambda `x .default (← inferType d) (← kabstract body d)
+  info.ctors.allM fun ctor => do
+    forallTelescope (← instantiateForall (← inferType (mkConst ctor us)) (params.extract 0 info.numParams)) fun fields _ => do
+      let value := mkAppN (mkConst ctor us) (params.extract 0 info.numParams ++ fields)
+      return (← reduceRecMatcher? (mkApp srcFun value).headBeta).isSome
+
 mutual
 
 partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM Unit := do
@@ -496,6 +508,20 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
         | _ =>
           let names ← args.filterMapM fun a => if a.isFVar then some <$> a.fvarId!.getUserName else pure none
           throwError "{applying.size} rules for {c} apply to {body} (local arguments {names}): {applying.map (·.1)}"
+      -- A cast whose motive ignores the index (a literal match's branch) is the cast value.
+      if c == ``Eq.rec && args.size ≥ 6 then
+        let constant ← lambdaTelescope args[2]! fun xs b => do
+          let b ← Core.betaReduce (← instantiateMVars b)
+          return xs.size == 2 && !xs.any fun x => b.containsFVar x.fvarId!
+        if constant then
+          let extra := args.extract 6 args.size
+          let eq ← match extra with
+            | #[] => mkAppM ``Leap.Host.Occurrence.eqRec_const #[args[3]!, args[5]!]
+            | #[x] => mkAppM ``Leap.Host.Occurrence.eqRec_const_apply #[args[3]!, args[5]!, x]
+            | _ => throwError "a cast applied to {extra.size} arguments: {body}"
+          let sub ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! (mkAppN args[3]! extra).headBeta)
+          goal.assign (← mkAppM (impl ++ `of_eq) #[eq, sub])
+          return ← derive cx loc sub.mvarId!
       -- A concrete dictionary's method.
       if let some next ← reduceProjection body then
         return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
@@ -574,9 +600,21 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
     if let some m ← matchMatcherApp? body (alsoCasesOn := true) then
       if let some d := m.discrs[0]? then
+        -- A match whose patterns are not the constructors of its first discriminant (numeric literals) does not
+        -- reduce at a constructor: it is unfolded to the case tree it compiles to.
+        if (← isMatcher head.constName!) && !(← splitsByConstructor body d) then
+          let .const c us := head | throwError "a match without a matcher head: {body}"
+          let next := (mkAppN (← instantiateValueLevelParams (← getConstInfo c) us) args).headBeta
+          -- `isDefEq` does not unfold a matcher's definition; the kernel does, and checks this ascription.
+          let m ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! next)
+          goal.assign (← mkExpectedTypeHint m (← goal.getType))
+          return ← derive cx loc m.mvarId!
         return ← deriveCases cx loc goal ty body d
     unless head.isConstOf ``ite || head.isConstOf ``dite do
-      throwError "unsupported host call in {body}"
+      let detail ← match head with
+        | .const c _ => pure m!" {c}, definition {(← getConstInfo c).isDefinition}, matcher {← isMatcher c}, {args.size} arguments{if c == ``Eq.rec then m!", motive {args[2]!}" else m!""}"
+        | _ => pure m!""
+      throwError "unsupported host call in {body} (head {head.ctorName}{detail})"
     if marked cx args[1]! then throwError "host instruction in branch condition: {body}"
     -- Each branch is the conditional's value under its hypothesis.
     let (α, c, inst, t, e) := (args[0]!, args[1]!, args[2]!, args[3]!, args[4]!)
@@ -714,7 +752,7 @@ partial def fixBody (cx : Context) (f : Name) (key : Expr) (goal : MVarId) : Tac
     let remaining ← Tactic.run member.mvarId! do
       let (p, g) ← (← getMainGoal).intro1P
       g.withContext do
-        let eq := mkAppN (← mkConstWithFreshMVarLevels eqn) (key.getAppArgs ++ (← untuple arity (.fvar p)))
+        let eq := mkAppN (mkConst eqn key.getAppFn.constLevels!) (key.getAppArgs ++ (← untuple arity (.fvar p)))
         let some (_, lhs, rhs) := (← instantiateMVars (← inferType eq)).eq? | throwError "equation of {f}"
         let m ← mkFreshExprMVar (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl #[I, In, Out, target, out, rhs])
         g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq #[I, In, Out, target, out, lhs, rhs, eq, m])
@@ -766,7 +804,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
       let remaining ← Tactic.run member.mvarId! do
         let (p, g) ← (← getMainGoal).intro1P
         g.withContext do
-          let eq := mkAppN (← mkConstWithFreshMVarLevels eqn) (← untuple arity (.fvar p))
+          let eq := mkAppN (mkConst eqn []) (← untuple arity (.fvar p))
           let some (_, lhs, rhs) := (← instantiateMVars (← inferType eq)).eq? | throwError "equation of {f}"
           let m ← mkFreshExprMVar (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl #[I, In, Out, target, out, rhs])
           g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq #[I, In, Out, target, out, lhs, rhs, eq, m])
@@ -855,13 +893,15 @@ elab "derive_host_recovers " "[" refused:ident,* "]" fs:(ppSpace ident)* : comma
       (← getMainGoal).assign (mkConst ``Unit.unit)
 
 open Leap.Host.DeriveBodies in
-/-- Realize the unfolding equation of every `partial_fixpoint` of the generated kernel and its models, so that the
-core modules, which may declare nothing that names a source function, find them imported. -/
+/-- Realize the unfolding equation of every `partial_fixpoint` of the generated kernel, its models and the Aeneas
+standard library whose definitions this module sees, so that the core modules, which may declare nothing that names a
+source function, find them imported. -/
 elab "realize_unfold_equations" : command => liftTermElabM do
   let env ← getEnv
   for (n, info) in env.constants.map₁.toList do
     unless info.isDefinition && !n.isInternal do continue
     let some idx := env.getModuleIdxFor? n | continue
-    unless (env.allImportedModuleNames[idx.toNat]!).getRoot ∈ [`Kernel, `KernelModel] do continue
+    let m := env.allImportedModuleNames[idx.toNat]!
+    unless m.getRoot ∈ [`Kernel, `KernelModel] || (`Aeneas.Std).isPrefixOf m do continue
     if ← isFixpoint n then
       let _ ← getUnfoldEqnFor? n (nonRec := true)

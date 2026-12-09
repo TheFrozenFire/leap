@@ -331,9 +331,11 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
   core.result.Result T E → core.fmt.Formatter → Result ((core.result.Result
     Unit core.fmt.Error) × core.fmt.Formatter)
 
+/-- The value of the sealed stand-in `alloc.sync.Arc.get_mut`. -/
 def alloc.sync.Arc.get_mut.source {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   ok (some a, fun o => o.getD a)
 
+/-- The opaque carrier of `alloc.sync.Arc.get_mut`'s value: the kernel cannot unfold `alloc.sync.Arc.get_mut` past it. -/
 opaque alloc.sync.Arc.get_mut.sealed {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : {r : Result ((Option T) × (Option T → alloc.sync.Arc T)) // r = @alloc.sync.Arc.get_mut.source T A a} := ⟨_, rfl⟩
 
 /-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
@@ -348,13 +350,25 @@ opaque alloc.sync.Arc.get_mut.sealed {T : Type _} (A : Type _) (a : alloc.sync.A
 def alloc.sync.Arc.get_mut {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   (@alloc.sync.Arc.get_mut.sealed T A a).1
 
+/-- `alloc.sync.Arc.get_mut` is its value, as functions. -/
 theorem alloc.sync.Arc.get_mut.eq_source : @alloc.sync.Arc.get_mut = @alloc.sync.Arc.get_mut.source := by
   funext T A a
   exact (@alloc.sync.Arc.get_mut.sealed T A a).2
 
+/-- `Arc::get_mut` as modeled: the holder gets the contents, and writing back a value makes it the `Arc`; a `none`
+reply would write back the `Arc` itself. -/
+theorem alloc.sync.Arc.get_mut.law {T : Type _} (A : Type _) (a : alloc.sync.Arc T) (o : Option T)
+    (back : Option T → alloc.sync.Arc T) (h : alloc.sync.Arc.get_mut A a = ok (o, back)) :
+    (o = none ∧ back none = a) ∨ (o = some a ∧ ∀ y, back (some y) = y) := by
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  cases Result.ok_injective h
+  exact .inr ⟨rfl, fun _ => rfl⟩
+
+/-- The value of the sealed stand-in `alloc.vec.Vec.capacity`. -/
 def alloc.vec.Vec.capacity.source {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
   ok (alloc.vec.Vec.len v)
 
+/-- The opaque carrier of `alloc.vec.Vec.capacity`'s value: the kernel cannot unfold `alloc.vec.Vec.capacity` past it. -/
 opaque alloc.vec.Vec.capacity.sealed {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : {r : Result Std.Usize // r = @alloc.vec.Vec.capacity.source T A v} := ⟨_, rfl⟩
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
@@ -368,6 +382,7 @@ opaque alloc.vec.Vec.capacity.sealed {T : Type _} (A : Type _) (v : alloc.vec.Ve
 def alloc.vec.Vec.capacity {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
   (@alloc.vec.Vec.capacity.sealed T A v).1
 
+/-- `alloc.vec.Vec.capacity` is its value, as functions. -/
 theorem alloc.vec.Vec.capacity.eq_source : @alloc.vec.Vec.capacity = @alloc.vec.Vec.capacity.source := by
   funext T A v
   exact (@alloc.vec.Vec.capacity.sealed T A v).2
@@ -1328,75 +1343,92 @@ axiom core.iter.traits.exact_size.ExactSizeIterator.len.default
 No body core or arm equation calls these symbols: every reach is a host site. A cell's identity is
 the `cell` field of its value; its content lives in the host cell, not in the value. -/
 
+/-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.new`. -/
 def std.sync.once_lock.OnceLock.new.source (T : Type) : Result (std.sync.once_lock.OnceLock T) :=
   ok ⟨0⟩
 
+/-- The opaque carrier of `std.sync.once_lock.OnceLock.new`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.new` past it. -/
 opaque std.sync.once_lock.OnceLock.new.sealed (T : Type) : {r : Result (std.sync.once_lock.OnceLock T) // r = @std.sync.once_lock.OnceLock.new.source T} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::new"]
 def std.sync.once_lock.OnceLock.new (T : Type) : Result (std.sync.once_lock.OnceLock T) :=
   (@std.sync.once_lock.OnceLock.new.sealed T).1
 
+/-- `std.sync.once_lock.OnceLock.new` is its value, as functions. -/
 theorem std.sync.once_lock.OnceLock.new.eq_source : @std.sync.once_lock.OnceLock.new = @std.sync.once_lock.OnceLock.new.source := by
   funext T
   exact (@std.sync.once_lock.OnceLock.new.sealed T).2
 
+/-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.get_or_init`. -/
 def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
   coreopsfunctionFnOnceFTupleTInst.call_once f ()
 
+/-- The opaque carrier of `std.sync.once_lock.OnceLock.get_or_init`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.get_or_init` past it. -/
 opaque std.sync.once_lock.OnceLock.get_or_init.sealed {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : {r : Result T // r = @std.sync.once_lock.OnceLock.get_or_init.source T F coreopsfunctionFnOnceFTupleTInst c f} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_or_init"]
 def std.sync.once_lock.OnceLock.get_or_init {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
   (@std.sync.once_lock.OnceLock.get_or_init.sealed T F coreopsfunctionFnOnceFTupleTInst c f).1
 
+/-- `std.sync.once_lock.OnceLock.get_or_init` is its value, as functions. -/
 theorem std.sync.once_lock.OnceLock.get_or_init.eq_source : @std.sync.once_lock.OnceLock.get_or_init = @std.sync.once_lock.OnceLock.get_or_init.source := by
   funext T F coreopsfunctionFnOnceFTupleTInst c f
   exact (@std.sync.once_lock.OnceLock.get_or_init.sealed T F coreopsfunctionFnOnceFTupleTInst c f).2
 
+/-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.get_mut`. -/
 def std.sync.once_lock.OnceLock.get_mut.source {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) :=
   ok (none, fun _ => c)
 
+/-- The opaque carrier of `std.sync.once_lock.OnceLock.get_mut`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.get_mut` past it. -/
 opaque std.sync.once_lock.OnceLock.get_mut.sealed {T : Type} (c : std.sync.once_lock.OnceLock T) : {r : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) // r = @std.sync.once_lock.OnceLock.get_mut.source T c} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_mut"]
 def std.sync.once_lock.OnceLock.get_mut {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (Option T → std.sync.once_lock.OnceLock T)) :=
   (@std.sync.once_lock.OnceLock.get_mut.sealed T c).1
 
+/-- `std.sync.once_lock.OnceLock.get_mut` is its value, as functions. -/
 theorem std.sync.once_lock.OnceLock.get_mut.eq_source : @std.sync.once_lock.OnceLock.get_mut = @std.sync.once_lock.OnceLock.get_mut.source := by
   funext T c
   exact (@std.sync.once_lock.OnceLock.get_mut.sealed T c).2
 
+/-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.take`. -/
 def std.sync.once_lock.OnceLock.take.source {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (std.sync.once_lock.OnceLock T)) :=
   ok (none, c)
 
+/-- The opaque carrier of `std.sync.once_lock.OnceLock.take`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.take` past it. -/
 opaque std.sync.once_lock.OnceLock.take.sealed {T : Type} (c : std.sync.once_lock.OnceLock T) : {r : Result ((Option T) × (std.sync.once_lock.OnceLock T)) // r = @std.sync.once_lock.OnceLock.take.source T c} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::take"]
 def std.sync.once_lock.OnceLock.take {T : Type} (c : std.sync.once_lock.OnceLock T) : Result ((Option T) × (std.sync.once_lock.OnceLock T)) :=
   (@std.sync.once_lock.OnceLock.take.sealed T c).1
 
+/-- `std.sync.once_lock.OnceLock.take` is its value, as functions. -/
 theorem std.sync.once_lock.OnceLock.take.eq_source : @std.sync.once_lock.OnceLock.take = @std.sync.once_lock.OnceLock.take.source := by
   funext T c
   exact (@std.sync.once_lock.OnceLock.take.sealed T c).2
 
+/-- The value of the sealed stand-in `std.sync.poison.mutex.Mutex.new`. -/
 def std.sync.poison.mutex.Mutex.new.source {T : Type} (v : T) : Result (std.sync.poison.mutex.Mutex T) :=
   ok ⟨0, v⟩
 
+/-- The opaque carrier of `std.sync.poison.mutex.Mutex.new`'s value: the kernel cannot unfold `std.sync.poison.mutex.Mutex.new` past it. -/
 opaque std.sync.poison.mutex.Mutex.new.sealed {T : Type} (v : T) : {r : Result (std.sync.poison.mutex.Mutex T) // r = @std.sync.poison.mutex.Mutex.new.source T v} := ⟨_, rfl⟩
 
 @[rust_fun "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new"]
 def std.sync.poison.mutex.Mutex.new {T : Type} (v : T) : Result (std.sync.poison.mutex.Mutex T) :=
   (@std.sync.poison.mutex.Mutex.new.sealed T v).1
 
+/-- `std.sync.poison.mutex.Mutex.new` is its value, as functions. -/
 theorem std.sync.poison.mutex.Mutex.new.eq_source : @std.sync.poison.mutex.Mutex.new = @std.sync.poison.mutex.Mutex.new.source := by
   funext T v
   exact (@std.sync.poison.mutex.Mutex.new.sealed T v).2
 
+/-- The value of the sealed stand-in `std.sync.poison.mutex.Mutex.lock`. -/
 def std.sync.poison.mutex.Mutex.lock.source {T : Type} (m : std.sync.poison.mutex.Mutex T) : Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) :=
   ok (.Ok ⟨m.cell, m.init⟩)
 
+/-- The opaque carrier of `std.sync.poison.mutex.Mutex.lock`'s value: the kernel cannot unfold `std.sync.poison.mutex.Mutex.lock` past it. -/
 opaque std.sync.poison.mutex.Mutex.lock.sealed {T : Type} (m : std.sync.poison.mutex.Mutex T) : {r : Result (core.result.Result (std.sync.poison.mutex.MutexGuard T)
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) // r = @std.sync.poison.mutex.Mutex.lock.source T m} := ⟨_, rfl⟩
 
@@ -1405,6 +1437,7 @@ def std.sync.poison.mutex.Mutex.lock {T : Type} (m : std.sync.poison.mutex.Mutex
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard T))) :=
   (@std.sync.poison.mutex.Mutex.lock.sealed T m).1
 
+/-- `std.sync.poison.mutex.Mutex.lock` is its value, as functions. -/
 theorem std.sync.poison.mutex.Mutex.lock.eq_source : @std.sync.poison.mutex.Mutex.lock = @std.sync.poison.mutex.Mutex.lock.source := by
   funext T m
   exact (@std.sync.poison.mutex.Mutex.lock.sealed T m).2
@@ -1438,9 +1471,11 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
 @[rust_fun "std::process::id"]
 axiom std.process.id : Result Std.U32
 
+/-- The value of the sealed stand-in `core.mem.size_of_val`. -/
 def core.mem.size_of_val.source {T : Type _} (x : T) : Result Std.Usize :=
   ok 0#usize
 
+/-- The opaque carrier of `core.mem.size_of_val`'s value: the kernel cannot unfold `core.mem.size_of_val` past it. -/
 opaque core.mem.size_of_val.sealed {T : Type _} (x : T) : {r : Result Std.Usize // r = @core.mem.size_of_val.source T x} := ⟨_, rfl⟩
 
 /-- [core::mem::size_of_val]:
@@ -1453,13 +1488,16 @@ opaque core.mem.size_of_val.sealed {T : Type _} (x : T) : {r : Result Std.Usize 
 def core.mem.size_of_val {T : Type _} (x : T) : Result Std.Usize :=
   (@core.mem.size_of_val.sealed T x).1
 
+/-- `core.mem.size_of_val` is its value, as functions. -/
 theorem core.mem.size_of_val.eq_source : @core.mem.size_of_val = @core.mem.size_of_val.source := by
   funext T x
   exact (@core.mem.size_of_val.sealed T x).2
 
+/-- The value of the sealed stand-in `alloc.string.String.capacity`. -/
 def alloc.string.String.capacity.source (s : String) : Result Std.Usize :=
   ok 0#usize
 
+/-- The opaque carrier of `alloc.string.String.capacity`'s value: the kernel cannot unfold `alloc.string.String.capacity` past it. -/
 opaque alloc.string.String.capacity.sealed (s : String) : {r : Result Std.Usize // r = @alloc.string.String.capacity.source s} := ⟨_, rfl⟩
 
 /-- [alloc::string::{alloc::string::String}::capacity]:
@@ -1472,6 +1510,7 @@ opaque alloc.string.String.capacity.sealed (s : String) : {r : Result Std.Usize 
 def alloc.string.String.capacity (s : String) : Result Std.Usize :=
   (@alloc.string.String.capacity.sealed s).1
 
+/-- `alloc.string.String.capacity` is its value, as functions. -/
 theorem alloc.string.String.capacity.eq_source : @alloc.string.String.capacity = @alloc.string.String.capacity.source := by
   funext s
   exact (@alloc.string.String.capacity.sealed s).2

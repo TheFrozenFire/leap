@@ -212,6 +212,15 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
           onceLocks := s.onceLocks.set k .super arg.cell
             (some ⟨reply.1, some (owner, reply.1.isSome)⟩) } ∧
         preds = []
+  | ⟨.onceLockGetMutBack k, arg, reply, _⟩ =>
+      -- The write-back of the `get_mut` borrow this activation holds: the cell takes the written value and is
+      -- released.
+      reply = arg.1 arg.2 ∧
+        (∃ held, s.onceLocks.entries k .super reply.cell = some ⟨held, some (owner, held.isSome)⟩) ∧
+        t = { s with
+          draws := t.draws
+          onceLocks := s.onceLocks.set k .super reply.cell (some ⟨arg.2, none⟩) } ∧
+        preds = []
   | ⟨.onceLockTake k, arg, reply, _⟩ =>
       s.onceLocks.entries k .page arg.cell = some ⟨reply.1, none⟩ ∧
         reply.2 = arg ∧
@@ -482,7 +491,7 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
     | exclusive _ | tailCapacity _ | baseCapacity _ | hintTailCapacity | cacheCapacity
       | onceLockNew _ _ | onceLockGetOrInit _ _ | mutexNew _ =>
       obtain ⟨_, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
-    | onceLockGetMut _ | onceLockTake _ =>
+    | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
       obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
     | mutexLock _ =>
       obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
@@ -617,7 +626,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
     | exclusive _ | tailCapacity _ | baseCapacity _ | hintTailCapacity | cacheCapacity
       | onceLockNew _ _ | onceLockGetOrInit _ _ | mutexNew _ =>
       obtain ⟨_, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
-    | onceLockGetMut _ | onceLockTake _ =>
+    | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
       obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
     | mutexLock _ =>
       obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩

@@ -14,7 +14,8 @@ in the shape of the recovery proofs instead.
   combinators `lift`, `bind`, `dite`, `fix`, `ofBody`, `call`, the rules (a core reads a site only through its
   rule), the recoveries of other cores, and
   `casesOn` with such trees as cases; `of_eq` may rewrite only with `if_pos`, `if_neg`, `dif_pos`, `dif_neg`,
-  `(bind_ok v k).symm` and the unfolding equation of the recovery's own source function. Any other term where a
+  `eqRec_const`, `eqRec_const_apply` (dropping a cast whose motive ignores its index), `(bind_ok v k).symm` and the
+  unfolding equation of the recovery's own source function. Any other term where a
   combinator is expected is an error.
 * `check_host_rules` checks that every rule is one `read` of the site it is named for.
 * `check_site_heads` checks that every site a rule reads has a `sourceCall` that, unfolded with the kernel's full
@@ -69,7 +70,9 @@ def isRecovery (c : Name) : MetaM Bool := do
 def checkEquation (ownEqn : Option Name) (h : Expr) : MetaM Unit := do
   let h := h.headBeta
   let some c := h.getAppFn.constName? | throwError "of_eq with a non-constant equation {h}"
-  if [``if_pos, ``if_neg, ``dif_pos, ``dif_neg].contains c || ownEqn == some c then return
+  if [``if_pos, ``if_neg, ``dif_pos, ``dif_neg, ``Leap.Host.Occurrence.eqRec_const,
+      ``Leap.Host.Occurrence.eqRec_const_apply].contains c || ownEqn == some c then
+    return
   if c == ``Eq.symm && h.appArg!.headBeta.isAppOf ``Aeneas.Std.bind_ok then return
   throwError "of_eq with the equation {c}, which is not a conditional's, `bind_ok`'s or the source's unfolding"
 

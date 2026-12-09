@@ -1084,9 +1084,11 @@ def
     PageRecordInst
 }
 
+/-- The value of the sealed stand-in `storage.page_cache.unlock`. -/
 def storage.page_cache.unlock.source {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : Result Unit := do
   core.mem.drop guard
 
+/-- The opaque carrier of `storage.page_cache.unlock`'s value: the kernel cannot unfold `storage.page_cache.unlock` past it. -/
 opaque storage.page_cache.unlock.sealed {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : {r : Result Unit // r = @storage.page_cache.unlock.source T guard} := ⟨_, rfl⟩
 
 /-- [leap_kernel::storage::page_cache::unlock]:
@@ -1094,6 +1096,7 @@ opaque storage.page_cache.unlock.sealed {T : Type _} (guard : std.sync.poison.mu
 def storage.page_cache.unlock {T : Type _} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) : Result Unit :=
   (@storage.page_cache.unlock.sealed T guard).1
 
+/-- `storage.page_cache.unlock` is its value, as functions. -/
 theorem storage.page_cache.unlock.eq_source : @storage.page_cache.unlock = @storage.page_cache.unlock.source := by
   funext T guard
   exact (@storage.page_cache.unlock.sealed T guard).2
@@ -2079,6 +2082,7 @@ def P.Insts.CoreOpsFunctionFnMutTupleShared0SelfUsize {Self : Type _}
     FootprintInst
 }
 
+/-- The value of the sealed stand-in `snapshot.pages.decoded_bytes`. -/
 def snapshot.pages.decoded_bytes.source {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : Result Std.Usize := do
   let i ← core.mem.size_of_val page
   let i1 ← core.slice.Slice.iter page
@@ -2093,6 +2097,7 @@ def snapshot.pages.decoded_bytes.source {T : Type _} (FootprintInst : snapshot.p
       Usize.Insts.CoreIterTraitsAccumSumUsize m
   ok (Std.Usize.wrapping_add i i2)
 
+/-- The opaque carrier of `snapshot.pages.decoded_bytes`'s value: the kernel cannot unfold `snapshot.pages.decoded_bytes` past it. -/
 opaque snapshot.pages.decoded_bytes.sealed {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : {r : Result Std.Usize // r = @snapshot.pages.decoded_bytes.source T FootprintInst page} := ⟨_, rfl⟩
 
 /-- [leap_kernel::snapshot::pages::decoded_bytes]:
@@ -2100,6 +2105,7 @@ opaque snapshot.pages.decoded_bytes.sealed {T : Type _} (FootprintInst : snapsho
 def snapshot.pages.decoded_bytes {T : Type _} (FootprintInst : snapshot.pages.Footprint T) (page : Slice T) : Result Std.Usize :=
   (@snapshot.pages.decoded_bytes.sealed T FootprintInst page).1
 
+/-- `snapshot.pages.decoded_bytes` is its value, as functions. -/
 theorem snapshot.pages.decoded_bytes.eq_source : @snapshot.pages.decoded_bytes = @snapshot.pages.decoded_bytes.source := by
   funext T FootprintInst page
   exact (@snapshot.pages.decoded_bytes.sealed T FootprintInst page).2
@@ -102191,6 +102197,7 @@ def nbe.env_index.IdIndex.size
   let i1 ← core.mem.size_of Std.U32
   ok (Std.Usize.wrapping_mul i i1)
 
+/-- The value of the sealed stand-in `nbe.Store.size`. -/
 def nbe.Store.size.source (self : nbe.Store) : Result Std.Usize := do
   let (u_base_cap, u_tail_cap) ←
     verified_arena.Arena.allocation_counts self.u.levels
@@ -102382,6 +102389,7 @@ def nbe.Store.size.source (self : nbe.Store) : Result Std.Usize := do
   let i104 ← nbe.Store.size.vec v
   ok (Std.Usize.wrapping_add i103 i104)
 
+/-- The opaque carrier of `nbe.Store.size`'s value: the kernel cannot unfold `nbe.Store.size` past it. -/
 opaque nbe.Store.size.sealed (self : nbe.Store) : {r : Result Std.Usize // r = @nbe.Store.size.source self} := ⟨_, rfl⟩
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size]:
@@ -102389,6 +102397,7 @@ opaque nbe.Store.size.sealed (self : nbe.Store) : {r : Result Std.Usize // r = @
 def nbe.Store.size (self : nbe.Store) : Result Std.Usize :=
   (@nbe.Store.size.sealed self).1
 
+/-- `nbe.Store.size` is its value, as functions. -/
 theorem nbe.Store.size.eq_source : @nbe.Store.size = @nbe.Store.size.source := by
   funext self
   exact (@nbe.Store.size.sealed self).2

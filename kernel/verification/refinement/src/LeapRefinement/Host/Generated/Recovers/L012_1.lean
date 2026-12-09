@@ -11,6 +11,7 @@ public import LeapRefinement.Host.Generated.Recovers.L003_6
 public import LeapRefinement.Host.Generated.Recovers.L004_6
 public import LeapRefinement.Host.Generated.Recovers.L005_5
 public import LeapRefinement.Host.Generated.Recovers.L011_0
+import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.ReadCheck
 

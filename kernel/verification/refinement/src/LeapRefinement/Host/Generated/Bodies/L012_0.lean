@@ -11,6 +11,7 @@ public import LeapRefinement.Host.Generated.Bodies.L004_5
 public import LeapRefinement.Host.Generated.Bodies.L005_0
 public import LeapRefinement.Host.Generated.Bodies.L005_4
 public import LeapRefinement.Host.Generated.Bodies.L011_0
+import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
 

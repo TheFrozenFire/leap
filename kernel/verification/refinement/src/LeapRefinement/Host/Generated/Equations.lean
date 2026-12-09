@@ -2,6 +2,7 @@
 module
 
 public import Kernel
+import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 
 /-! The unfolding equations of the kernel's `partial_fixpoint`s, realized once for every core module. -/

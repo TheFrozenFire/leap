@@ -141,7 +141,8 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
             src_dir = {"Kernel": "generated", "KernelModel": "models"}.get(module.split(".")[0])
             path = ROOT / src_dir / (module.replace(".", "/") + ".lean") if src_dir else None
         text = path.read_text() if path else ""
-        if re.search(rf"^theorem {re.escape(base)}\.eq_source\b", text, re.M):
+        if (re.search(rf"^opaque {re.escape(base)}\.sealed\b", text, re.M)
+                and re.search(rf"^theorem {re.escape(base)}\.eq_source\b", text, re.M)):
             return ("D", "sealed-stand-in")
 
     if kind in ("model_axiom", "model_opaque"):

@@ -174,9 +174,11 @@ def iterPosition (f : core.ops.function.FnMut F T Bool) : F → List T → Resul
 
 end KernelModel
 
+/-- The value of the sealed stand-in `std.collections.hash.map.HashMap.capacity`. -/
 def std.collections.hash.map.HashMap.capacity.source {K : Type _} {V : Type _} {S : Type _} {A : Type _} (m : std.collections.hash.map.HashMap K V S A) : Result Std.Usize :=
   ok (KernelModel.mapCapacity m)
 
+/-- The opaque carrier of `std.collections.hash.map.HashMap.capacity`'s value: the kernel cannot unfold `std.collections.hash.map.HashMap.capacity` past it. -/
 opaque std.collections.hash.map.HashMap.capacity.sealed {K : Type _} {V : Type _} {S : Type _} {A : Type _} (m : std.collections.hash.map.HashMap K V S A) : {r : Result Std.Usize // r = @std.collections.hash.map.HashMap.capacity.source K V S A m} := ⟨_, rfl⟩
 
 -- External collection entry points.
@@ -189,6 +191,7 @@ opaque std.collections.hash.map.HashMap.capacity.sealed {K : Type _} {V : Type _
 def std.collections.hash.map.HashMap.capacity {K : Type _} {V : Type _} {S : Type _} {A : Type _} (m : std.collections.hash.map.HashMap K V S A) : Result Std.Usize :=
   (@std.collections.hash.map.HashMap.capacity.sealed K V S A m).1
 
+/-- `std.collections.hash.map.HashMap.capacity` is its value, as functions. -/
 theorem std.collections.hash.map.HashMap.capacity.eq_source : @std.collections.hash.map.HashMap.capacity = @std.collections.hash.map.HashMap.capacity.source := by
   funext K V S A m
   exact (@std.collections.hash.map.HashMap.capacity.sealed K V S A m).2

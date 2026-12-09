@@ -1278,4 +1278,15 @@ noncomputable def BodyImplementation.fix {A B : Type} {f : A → Result B}
     (x₀ : A) : BodyImplementation (f x₀) :=
   BodyImplementation.mutual (fun _ x => member x) () x₀
 
+/-- A cast along an equation whose motive ignores the index is the cast value. A match on literals compiles to such
+casts. -/
+theorem eqRec_const {α : Sort _} {a : α} {β : Sort _} (m : β) {b : α} (h : a = b) :
+    @Eq.rec α a (fun _ _ => β) m b h = m := by
+  subst h; rfl
+
+/-- `eqRec_const` for a cast function applied to its argument. -/
+theorem eqRec_const_apply {α : Sort _} {a : α} {γ : Sort _} {δ : γ → Sort _} (f : (x : γ) → δ x) {b : α}
+    (h : a = b) (x : γ) : @Eq.rec α a (fun _ _ => (x : γ) → δ x) f b h x = f x := by
+  subst h; rfl
+
 end Leap.Host.Occurrence
