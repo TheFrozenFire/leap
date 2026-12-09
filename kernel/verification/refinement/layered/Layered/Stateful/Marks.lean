@@ -278,11 +278,13 @@ theorem owns_checkpoint_iff {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
 theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {tid : TokenId} {cp : parse.transaction.Checkpoint}
     (hm : RepMarks s k g ctr) (htok : RepTokens σ g)
-    (hget : σ.tokens tid = some cp)
+    (_hget : σ.tokens tid = some cp)
     (hown : parse.transaction.Input.owns_checkpoint s cp = .ok (.Ok ()))
     (huniq : ∀ tid' cp', σ.tokens tid' = some cp' → cp'.owner = cp.owner → cp' = cp) :
     ∃ m rest, g.marks = m :: rest ∧ m.cp = cp := by
-  sorry
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hown
+  obtain ⟨m, rest, hmr, ho⟩ := hiff.mp rfl
+  exact ⟨m, rest, hmr, huniq m.tokenId m.cp (htok m (by simp [hmr])) ho⟩
 
 /-! ### `Input::new` initialization and builder frames -/
 
@@ -422,7 +424,16 @@ theorem rep_commit_checkpoint_wrong_owner {s s' : parse.Input} {k : Model.K} {g 
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
     (hcall : parse.transaction.Input.commit_checkpoint s cp = .ok (.Err err, s')) :
     s' = s := by
-  sorry
+  unfold parse.transaction.Input.commit_checkpoint at hcall
+  obtain ⟨r, hr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hr
+  cases r with
+  | Ok u =>
+    obtain ⟨m, rest, hmr, ho⟩ := hiff.mp (by cases u; rfl)
+    exact absurd ho (hnot m rest hmr)
+  | Err e =>
+    simp only at hcall
+    exact (Prod.mk.inj (Result.ok_injective hcall)).2.symm
 
 /-- Rollback helper 1 (`env.Environment.rollback_transaction`): rolls back `decls`, `names`,
 `name_keys`, `name_map`, and `name_intern` to the exact rows and name arenas of `m.inpC.env`,
@@ -488,7 +499,16 @@ theorem rep_rollback_wrong_owner {s s' : parse.Input} {k : Model.K} {g : RepGhos
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Err err, s')) :
     s' = s := by
-  sorry
+  unfold parse.transaction.Input.rollback at hcall
+  obtain ⟨r, hr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hr
+  cases r with
+  | Ok u =>
+    obtain ⟨m, rest, hmr, ho⟩ := hiff.mp (by cases u; rfl)
+    exact absurd ho (hnot m rest hmr)
+  | Err e =>
+    simp only at hcall
+    exact (Prod.mk.inj (Result.ok_injective hcall)).2.symm
 
 
 /-- Idle view naming calls (`declaration_name` and `display_name`) under `ViewsIdle` leave the
@@ -498,9 +518,36 @@ theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : ViewCallOp} {ret :
     s' = s := by
   sorry
 
-/-- On a poisoned input (`s.transaction_failed = true`), every call gated by `transaction_ready`
-(`declare`, `flush`, `checkpoint`, `commit_checkpoint`, `whnf_under`, `infer_under`,
-`is_def_eq_under`) returns `.Err` without mutating `s`. -/
+private theorem transaction_ready_failed {s : parse.Input} (hfail : s.transaction_failed = true)
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.transaction.Input.transaction_ready s = .ok r) : ∃ e, r = .Err e := by
+  unfold parse.transaction.Input.transaction_ready at h
+  rw [hfail] at h
+  simp only [↓reduceIte] at h
+  obtain ⟨e, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨e, (Result.ok_injective h).symm⟩
+
+private theorem flush_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.flush s = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
+  unfold parse.Input.flush parse.Input.flush_with_order at h
+  obtain ⟨r0, hr0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨e, rfl⟩ := transaction_ready_failed hfail hr0
+  have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+  exact ⟨⟨_, rfl⟩, rfl⟩
+
+private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
+    {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
+  unfold parse.query.Input.query at h
+  obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+  have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+  exact ⟨⟨_, rfl⟩, rfl⟩
+
 theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_failed = true) :
     (∀ d r, declaration.Input.declare s d = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
     (∀ r, parse.Input.flush s = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
@@ -513,6 +560,74 @@ theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_
       (∃ err, r = .Err err) ∧ s' = s) ∧
     (∀ ps a b n r, parse.query.Input.is_def_eq_under s ps a b n = .ok (r, s') →
       (∃ err, r = .Err err) ∧ s' = s) := by
-  sorry
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro d r h
+    unfold declaration.Input.declare at h
+    obtain ⟨r0, hr0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨e, rfl⟩ := transaction_ready_failed hfail hr0
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro r h
+    exact flush_failed hfail h
+  · intro r h
+    unfold parse.transaction.Input.checkpoint at h
+    obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro cp r h
+    unfold parse.transaction.Input.commit_checkpoint at h
+    obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | Err e =>
+      try simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨⟨e, rfl⟩, rfl⟩
+    | Ok _ =>
+      try simp only at h
+      obtain ⟨cm, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases sm with
+      | inr p =>
+        try simp only at h
+        cases Result.ok_injective h
+        split at hsm
+        · obtain ⟨b1, -, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+          split at hsm
+          · obtain ⟨e, -, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+            cases Result.ok_injective hsm
+            exact ⟨⟨e, rfl⟩, rfl⟩
+          · cases Result.ok_injective hsm
+        · cases Result.ok_injective hsm
+      | inl _ =>
+        try simp only at h
+        obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+        have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+        exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps e n r h
+    unfold parse.query.Input.whnf_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps e n r h
+    unfold parse.query.Input.infer_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps a b n r h
+    unfold parse.query.Input.is_def_eq_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
 
 end Layered.Stateful
