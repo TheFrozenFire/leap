@@ -18,7 +18,6 @@ elab/kernel_maxheartbeats.lean	The kernel reaches a proof type mismatch before i
 elab/isDefEqCheckAssignmentBug.lean	The trace includes the internal `MonadEval` instance search while elaborating `#eval`; the search steps differ, and the metavariable scope check succeeds.
 elab/tc_cache_check_hits_stale.lean	Deliberately triggers stock Lean's SynthInstanceCache staleness bug (Core.saveState rollback bypassing Meta.SavedState.restore) and asserts #guard_panic and a stale answer; leap tracks environment changes and returns the fresh instance.
 elab/asyncThmExportedInfo.lean	Expects concurrent command elaboration so a later command unblocks a theorem proof waiting on wait_for_sync; leap elaborates commands sequentially in a module.
-elab/grind_hom_large_coeff.lean	Temporary (kernel performance item with Kernel Proof): leap_kernel::nbe takes >60s reducing unary CommRing.eq_norm_exprC on 2^64-1; remove once the kernel fix lands.
 elab/grind_nestedDecidable_kernel_issue.lean	Our kernel accepts the proof within the heartbeat budget; stock hits `(kernel) deterministic timeout`.
 elab/3554.lean	leap uses fewer heartbeats per recursion step, so the diverging recursion hits `maxRecDepth` before exhausting `maxHeartbeats 100`.
 elab/try_heartbeats.lean	Under `maxHeartbeats 500`, leap's `exact?` solves `CustomGoal` within budget and short-circuits `try?` before reaching `expensive_meta_tactic`; stock's `exact?` exhausts 500 heartbeats first.
