@@ -559,7 +559,7 @@ impl Conv {
     }
 
     fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info, roots: TacticRoots) -> R<Obj<lean::Info>> {
-        use lean_rt::calls::{async_body_info, coe_expansion_info, unused_simp_args_info};
+        use lean_rt::calls::{async_body_info, choice_resolution_info, coe_expansion_info, unused_simp_args_info};
         let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| syntax::lean_name_owned(&mut rt.host, n);
         let out = match i {
             Info::Term { elaborator, stx, lctx, expected, expr, is_binder, displayable } => {
@@ -1827,7 +1827,7 @@ fn freeze_info_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContex
             }
         }
         IV::OfCommandInfo(_) | IV::OfOptionInfo(_) | IV::OfErrorNameInfo(_) | IV::OfFieldRedeclInfo(_)
-        | IV::OfChoiceInfo(_) | IV::OfDocInfo(_) | IV::OfDocElabInfo(_) => Ok(info.to_owned()),
+        | IV::OfChoiceInfo(_) | IV::OfChoiceResolutionInfo(_) | IV::OfDocInfo(_) | IV::OfDocElabInfo(_) => Ok(info.to_owned()),
     }
 }
 
