@@ -121,6 +121,10 @@ impl SimpEnv {
 pub struct ActiveRun {
     /// The methods' address.
     methods: usize,
+    /// The `Simp.State` ref and `Simp.Context` theorems/config addresses handed to the callback.
+    sref: usize,
+    simp_theorems: usize,
+    config: usize,
     ctx: SimpCtx,
 }
 
@@ -1601,7 +1605,13 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         let t1 = if prof { crate::instr::count() } else { 0 };
         let used_before = e.sref.borrow().with_value(rt, |s| s.used_theorems().to_owned());
         // The run's context goes with the callback, for the steps it continues the run with; it comes back after.
-        rt.host.simp_runs.push(ActiveRun { methods: e.methods.borrow().addr(), ctx: std::mem::take(ctx) });
+        rt.host.simp_runs.push(ActiveRun {
+            methods: e.methods.borrow().addr(),
+            sref: e.sref.borrow().addr(),
+            simp_theorems: sctx_obj.borrow().simp_theorems().addr(),
+            config: sctx_obj.borrow().config().addr(),
+            ctx: std::mem::take(ctx),
+        });
         let args = [arg.erase(), e.methods.clone(), sctx_obj.erase(), e.sref.clone().erase(), meta_ctx_obj.erase(), e.ms_ref.clone().erase(),
             core_ctx.erase(), e.cs_ref.clone().erase(), Obj::scalar(0)];
         let r: R<Obj<lean::EstOut<Any, Any, T>>> = rt.apply_obj(f.clone(), args);
@@ -1966,13 +1976,67 @@ fn step_roots(s: &Step) -> Vec<Expr> {
 }
 
 
+/// Push `used` theorems from a nested `Simp.simp`/`Simp.dsimp` back into Lean's `Simp.State` ref so that
+/// Lean-side `save`/`restore` (e.g. `Simp.discharge?'` discarding lemmas from an unsuccessful discharge)
+/// rolls them back cleanly before the enclosing `callback_in` reads `sref.usedTheorems`.
+fn record_used_in_sref<C: Core>(
+    rt: &mut Rt<H<C>>,
+    sref: Ref<'_, StRef<lean::MetaSimpState>>,
+    used: crate::elab::simp_stats::UsedSimps,
+) -> R<()> {
+    if used.is_empty() {
+        return Ok(());
+    }
+    let used_arr = Obj::<Array<lean::SimpOrigin>>::array_of(
+        used.to_array().into_iter().map(|o| lean_origin(rt, &[], &o)),
+    );
+    let empty_used_counts = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::array_of(std::iter::empty());
+    let empty_tried = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::array_of(std::iter::empty());
+    let empty_congr = Obj::<Array<Prod<lean::Name, Nat>>>::array_of(std::iter::empty());
+    let empty_bad = Obj::<Array<BadKey>>::array_of(std::iter::empty());
+    let cur = sref.get_owned();
+    let steps = cur.borrow().num_steps().to_owned();
+    let updated = lean_rt::calls::simp_state_with(
+        rt, cur, used_arr.borrow(), empty_used_counts.borrow(),
+        empty_tried.borrow(), empty_congr.borrow(), empty_bad.borrow(), steps,
+    )?;
+    let _ = sref.swap(rt, updated)?;
+    Ok(())
+}
+
 lean_rt::prim! {
     /// `Simp.simp e` (`simpImpl`) in `SimpM`: the native run's simp when the methods are a native run's, else Lean's.
     fn simp_impl[C: Core](rt: H<C>) for lean_rt::overrides::SimpImpl => (e, methods, ctx, sref, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, lean::MetaSimpResult>> {
         let Some(run) = active_run(rt, methods.borrow()) else {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, res_roots, |m, ctx, e| m.simp(ctx, e))?;
+        let ar = &rt.host.simp_runs[run];
+        if sref.borrow().addr() != ar.sref
+            || ctx.borrow().simp_theorems().addr() != ar.simp_theorems
+            || ctx.borrow().config().addr() != ar.config
+        {
+            return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
+        }
+        let call_depth = ctx.borrow().discharge_depth();
+        let call_in_dsimp = ctx.borrow().in_d_simp();
+        let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
+        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, res_roots, |m, rctx, e| {
+            let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
+            let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
+            let saved_used = std::mem::take(&mut rctx.stats.used);
+            let saved_cache = (call_depth > outer_depth).then(|| rctx.take_caches());
+            let res = m.simp(rctx, e);
+            if let Some(cache) = saved_cache {
+                rctx.set_caches(cache);
+            }
+            delta_used = std::mem::replace(&mut rctx.stats.used, saved_used);
+            rctx.discharge_depth = outer_depth;
+            rctx.in_dsimp = outer_in_dsimp;
+            res
+        })?;
+        if r.is_ok() {
+            record_used_in_sref(rt, sref.borrow(), delta_used)?;
+        }
         step_out(rt, r, lean_result)
     }
 }
@@ -1983,7 +2047,29 @@ lean_rt::prim! {
         let Some(run) = active_run(rt, methods.borrow()) else {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
+        let ar = &rt.host.simp_runs[run];
+        if sref.borrow().addr() != ar.sref
+            || ctx.borrow().simp_theorems().addr() != ar.simp_theorems
+            || ctx.borrow().config().addr() != ar.config
+        {
+            return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
+        }
+        let call_depth = ctx.borrow().discharge_depth();
+        let call_in_dsimp = ctx.borrow().in_d_simp();
+        let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
+        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, |&e| vec![e], |m, rctx, e| {
+            let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
+            let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
+            let saved_used = std::mem::take(&mut rctx.stats.used);
+            let res = m.dsimp(rctx, e);
+            delta_used = std::mem::replace(&mut rctx.stats.used, saved_used);
+            rctx.discharge_depth = outer_depth;
+            rctx.in_dsimp = outer_in_dsimp;
+            res
+        })?;
+        if r.is_ok() {
+            record_used_in_sref(rt, sref.borrow(), delta_used)?;
+        }
         step_out(rt, r, |rt, e| boundary::lean_expr(&mut rt.host, e))
     }
 }
