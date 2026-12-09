@@ -38,7 +38,33 @@ Proof idea: instantiate `p := 0`, `lane₀ := ⟨0⟩`, `tls₀` with default un
 as the trivial leaf body returning on `returnInputs`; `replay := .nil`. -/
 theorem singleLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     ∃ σ : ConcurrentRuntime, Nonempty (SingleLaneSerial b List.nil σ) := by
-  sorry
+  let code : CodeTable sessionABI := fun e =>
+    match e with
+    | .abi c args => sessionEntryCode c args
+    | .site _ _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+    | .work _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+  let lane₀ : ResourceId 0 .lane := ⟨0⟩
+  let tls₀ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
+  let atom : AtomicExecution 0 :=
+    { event := fun _ => some ⟨lane₀, [], .other⟩, initial := fun _ => none,
+      source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
+  let heap : WorkerHeap 0 := Heap.empty.setEntry .lane lane₀ (some ⟨.threadLocal, tls₀⟩)
+  let r : Resources code 0 :=
+    { «public» := HostState.empty, cells := ⟨heap, DrawState.initial 0⟩,
+      stack := fun _ => [], nextTicket := 0 }
+  have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
+    intro α pre l h
+    have := h.length_le
+    simp at this
+  let σ : ConcurrentRuntime :=
+    { p := 0, code := code, atom := atom, base := r, now := r, log := [],
+      replay := .nil _ _, initAct := rfl, initPub := rfl, codeAbi := fun _ _ => rfl,
+      disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
+      bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
+  refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
+      fun pre l h => absurd h (hnil pre l)⟩, lane₀, tls₀, fun _ => rfl, ?_, rfl, rfl⟩⟩
+  simp [σ, r, heap, Heap.read, Heap.setEntry_here]
+  rfl
 
 /-- A cursor `q` is replayable on a single lane `(lane₀, tls₀)` when it contains no `.draw`
 (checkpoint) site and every `.declaring` / `.pass` reply satisfies `heapEffect`'s guard. -/
