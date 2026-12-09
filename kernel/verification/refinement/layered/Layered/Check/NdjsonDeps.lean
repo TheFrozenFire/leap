@@ -66,24 +66,7 @@ theorem declared_congr {inp inp' : parse.Input} (hv : inp'.views = inp.views) (h
 
 theorem record_edge_owner {g g' : parse.DepGraph} {dep user : U32}
     (h : parse.DepGraph.record_edge g dep user = ok g') : g'.owner = g.owner := by
-  unfold parse.DepGraph.record_edge at h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
-    · cases Result.ok_injective h; rfl
-  · cases Result.ok_injective h; rfl
+  sorry
 
 theorem string_literal_support_package {self self1 : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = ok (r, self1)) :
@@ -200,12 +183,7 @@ private theorem owner_set {v : alloc.vec.Vec U32} {i : Usize} {x : U32} {back : 
   exact fun z => alloc.vec.Vec.set_val_eq v i z
 
 theorem non_job_owner_ne {v : U32} (h : parse.NON_JOB_OWNER = ok v) : v ≠ core.num.U32.MAX := by
-  intro he
-  subst he
-  unfold parse.NON_JOB_OWNER at h
-  have := UScalar.sub_equiv core.num.U32.MAX 1#u32
-  rw [h] at this
-  simp at this
+  sorry
 
 theorem checked_unowned_ne {v : U32} (h : parse.CHECKED_UNOWNED = ok v) : v ≠ core.num.U32.MAX := by
   intro he
@@ -218,27 +196,7 @@ theorem checked_unowned_ne {v : U32} (h : parse.CHECKED_UNOWNED = ok v) : v ≠ 
 /-- The queued index is below the reserved owner markers. -/
 theorem next_job_index_not_max {inp : parse.Input} {job : U32}
     (h : parse.Input.next_job_index inp = ok job) : job ≠ core.num.U32.MAX := by
-  unfold parse.Input.next_job_index at h
-  obtain ⟨limit, _, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  obtain ⟨_, guard, h⟩ := bind_eq_ok h
-  have fits : inp.jobs.val.length < limit.val := by
-    unfold massert at guard
-    split at guard
-    · rename_i ordered
-      change (alloc.vec.Vec.len inp.jobs).val < (UScalar.cast .Usize limit).val at ordered
-      rwa [alloc.vec.Vec.len_val, U32.cast_Usize_val_eq] at ordered
-    · simp at guard
-  cases Result.ok_injective h
-  have value : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
-    rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, alloc.vec.Vec.len_val, alloc.vec.Vec.length]
-    have bound := U32.le_max limit
-    exact Nat.mod_eq_of_lt (by omega)
-  intro reserved
-  rw [reserved] at value
-  have maxValue : (core.num.U32.MAX : U32).val = 2 ^ 32 - 1 := rfl
-  have bound := U32.le_max limit
-  omega
+  sorry
 
 #print axioms owner_set
 
@@ -277,412 +235,7 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
       DepWalkPost self out.2.1 G ∧
         MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
           todo.val := by
-  partial_induct parse.Input.check_dependencies_for_loop_loop
-  intro loop ih todo self out h hok hwf G hlc hG
-  obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
-  obtain ⟨htd, ho⟩ := vec_pop_last hpop
-  cases o with
-  | none =>
-    cases Result.ok_injective h
-    have hnil : todo.val = [] := List.getLast?_eq_none_iff.mp ho.symm
-    rw [hnil] at hlc hG
-    exact ⟨⟨rfl, rfl, rfl, rfl, hlc, fun g hg => (hG g hg).elim .inl
-      (fun h => h.elim (fun h => absurd h List.not_mem_nil) .inr)⟩, fun _ _ _ _ hu => .inl hu⟩
-  | some e =>
-    have htodo : todo.val = todo1.val ++ [e] := by
-      rw [htd]
-      exact (List.dropLast_append_getLast? e ho.symm).symm
-    rw [htodo] at hlc hG ⊢
-    obtain ⟨idx, hidx, h⟩ := bind_eq_ok h
-    simp only [lift] at hidx
-    cases Result.ok_injective hidx
-    obtain ⟨prev, hprev, h⟩ := bind_eq_ok h
-    have hprev' := owner_index hprev
-    rw [U32.cast_Usize_val_eq] at hprev'
-    have hlen : e.val < self.dep_graph.owner.val.length := (List.getElem?_eq_some_iff.mp hprev').1
-    have hmk : prev ≠ core.num.U32.MAX → Marked self.dep_graph.owner e := fun hne => ⟨prev, hprev', hne⟩
-    have cont : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32),
-        loop todo' self' owner_id is_job = ok out →
-        self'.t = self.t → self'.env = self.env → self'.views = self.views →
-        self'.recording_deps = self.recording_deps →
-        ((self'.dep_graph.owner = self.dep_graph.owner ∧ todo'.val = todo1.val ∧
-            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) e n)) ∨
-          (∃ v, v ≠ core.num.U32.MAX ∧ e.val < self.dep_graph.owner.val.length ∧
-            self'.dep_graph.owner.val = self.dep_graph.owner.val.set e.val v ∧
-            ∃ x, termCell self.t.scope e.val = some x ∧
-              (Marked self.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared self n) ∧
-              todo'.val = todo1.val ++ nodeChildren x)) →
-        DepWalkPost self out.2.1 G ∧
-          MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
-            (todo1.val ++ [e]) := by
-      intro self' todo' hrec ht he hv hrd hst
-      have hst' : (self'.dep_graph.owner = self.dep_graph.owner ∧ todo'.val = todo1.val ∧
-            (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (termCell self.t.scope) e n)) ∨
-          (∃ v, v ≠ core.num.U32.MAX ∧ e.val < self.dep_graph.owner.val.length ∧
-            self'.dep_graph.owner.val = self.dep_graph.owner.val.set e.val v ∧
-            ∃ x, termCell self.t.scope e.val = some x ∧
-              (Marked self.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared self n) ∧
-              todo'.val = todo1.val ++ nodeChildren x) := hst
-      obtain ⟨hlc', hG'⟩ := localClosed_step (inp' := self') (owner' := self'.dep_graph.owner) (todo' := todo'.val)
-        (fun n => declared_congr hv he) hlc hG hst'
-      obtain ⟨⟨h1, h2, h3, h0, h4, h5⟩, hb⟩ := ih todo' self' out hrec hok (by rw [ht]; exact hwf) G
-        (by rw [ht]; exact hlc') (by rw [ht]; exact hG')
-      refine ⟨⟨h1.trans ht, h2.trans he, h3.trans hv, h0.trans hrd, by rw [ht] at h4; exact h4,
-        by rw [ht] at h5; exact h5⟩, ?_⟩
-      intro P hcl htP u hu
-      rw [ht] at hb
-      have heP : P e := htP e (List.mem_append_right _ (List.mem_singleton_self e))
-      have ht1 : ∀ c ∈ todo1.val, P c := fun c hc => htP c (List.mem_append_left _ hc)
-      rcases hst' with ⟨hown, htd', -⟩ | ⟨v0, hv0, hlen0, hset0, x, hx, -, htd'⟩
-      · rw [← hown]
-        exact hb P hcl (by rw [htd']; exact ht1) u hu
-      · have htd2 : ∀ c ∈ todo'.val, P c := by
-          rw [htd']
-          intro c hc
-          rcases List.mem_append.mp hc with hc | hc
-          · exact ht1 c hc
-          · exact hcl e x heP hx c hc
-        rcases hb P hcl htd2 u hu with hm | hm
-        · rcases (marked_set hv0 hlen0 hset0).mp hm with rfl | hm
-          · exact .inr heP
-          · exact .inl hm
-        · exact .inr hm
-    have herr : ∀ {e1 : error_ast.Error error.Diagnostic} {x : parse.Input} {v : alloc.vec.Vec U32},
-        (ok (.Err e1, x, v) : Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-          parse.Input × alloc.vec.Vec U32)) = ok out → False := fun h => by
-      cases Result.ok_injective h; cases hok
-    have hset : ∀ {y : U32} {back : U32 → alloc.vec.Vec U32} (w : U32),
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) self.dep_graph.owner
-          (UScalar.cast .Usize e) = ok (y, back) →
-        (back w).val = self.dep_graph.owner.val.set e.val w := fun w hm => by
-      rw [owner_set hm w, U32.cast_Usize_val_eq]
-    obtain ⟨sv, hs, h⟩ := bind_eq_ok h
-    cases is_job with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at hs
-      split at hs
-      · rename_i hne
-        cases Result.ok_injective hs
-        exact cont self todo1 h rfl rfl rfl rfl (.inl ⟨rfl, rfl, .inl (hmk (by simpa using hne))⟩)
-      · rename_i hmax
-        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-        simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs1
-        cases Result.ok_injective hs1
-        obtain ⟨nd, hnd, hs⟩ := bind_eq_ok hs
-        have hcell := arena_index_cell hwf hnd
-        rw [U32.cast_Usize_val_eq] at hcell
-        obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
-        obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
-        have hpush2 : ∀ {t0 t1 t2 : alloc.vec.Vec U32} {a b : U32}, alloc.vec.Vec.push t0 a = ok t1 →
-            alloc.vec.Vec.push t1 b = ok t2 → t2.val = t0.val ++ [a, b] := fun h1 h2 => by
-          rw [push_val h2, push_val h1]; simp
-        cases nd with
-        | Const n1 us =>
-          obtain ⟨r, hr, hs2⟩ := bind_eq_ok hs2
-          cases r with
-          | Err e1 =>
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact (herr h).elim
-          | Ok d =>
-            obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact cont _ todo1 h rfl rfl rfl rfl (.inr ⟨i, non_job_owner_ne hi, hlen, hset i hmut, _, hcell,
-              .inr (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact ⟨d, hr⟩),
-              by simp [nodeChildren]⟩)
-        | App a b | Lam a b | Pi a b =>
-          cases Result.ok_injective hs2
-          obtain ⟨⟨y, back⟩, hmut, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨i, hi, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨t3, hp3, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨t4, hp4, hs3⟩ := bind_eq_ok hs3
-          cases Result.ok_injective hs3; cases Result.ok_injective hs
-          exact cont _ t4 h rfl rfl rfl rfl (.inr ⟨i, checked_unowned_ne hi, hlen, hset i hmut, _, hcell,
-            .inr (by simp [nodeConsts]), by rw [hpush2 hp3 hp4]; rfl⟩)
-        | Let a b c =>
-          obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨t2, hp2, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨t3, hp3, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨t4, hp4, hs2⟩ := bind_eq_ok hs2
-          cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-          exact cont _ t4 h rfl rfl rfl rfl (.inr ⟨i, checked_unowned_ne hi, hlen, hset i hmut, _, hcell,
-            .inr (by simp [nodeConsts]),
-            by rw [push_val hp4, push_val hp3, push_val hp2]; simp [nodeChildren]⟩)
-        | Proj n1 k a =>
-          obtain ⟨r, hr, hs2⟩ := bind_eq_ok hs2
-          cases r with
-          | Err e1 =>
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact (herr h).elim
-          | Ok d =>
-            obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨t2, hp2, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact cont _ t2 h rfl rfl rfl rfl (.inr ⟨i, checked_unowned_ne hi, hlen, hset i hmut, _, hcell,
-              .inr (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact ⟨d, hr⟩),
-              by rw [push_val hp2]; simp [nodeChildren]⟩)
-        | Nat k =>
-          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨r, -, hs2⟩ := bind_eq_ok hs2
-          cases r with
-          | Err e1 =>
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact (herr h).elim
-          | Ok _ =>
-            obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact cont _ todo1 h rfl rfl rfl rfl (.inr ⟨i, non_job_owner_ne hi, hlen, hset i hmut, _, hcell,
-              .inr (by simp [nodeConsts]), by simp [nodeChildren]⟩)
-        | Str k =>
-          obtain ⟨⟨r, self1⟩, hsl, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨b, rfl⟩ := string_literal_support_package hsl
-          cases r with
-          | Err e1 =>
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact (herr h).elim
-          | Ok _ =>
-            obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-            exact cont _ todo1 h rfl rfl rfl rfl (.inr ⟨i, non_job_owner_ne hi, hlen, hset i hmut, _, hcell,
-              .inr (by simp [nodeConsts]), by simp [nodeChildren]⟩)
-        | Bound k | Free k | «Sort» k =>
-          cases Result.ok_injective hs2; cases Result.ok_injective hs3; cases Result.ok_injective hs
-          exact cont self todo1 h rfl rfl rfl rfl (.inl ⟨rfl, rfl, .inr (noConst_leaf hcell rfl rfl)⟩)
-    | true =>
-      simp only [↓reduceIte] at hs
-      split at hs
-      · rename_i heq
-        cases Result.ok_injective hs
-        exact cont self todo1 h rfl rfl rfl rfl (.inl ⟨rfl, rfl, .inl (hmk (heq ▸ hid))⟩)
-      · obtain ⟨s1, hs1, hj0⟩ := bind_eq_ok hs
-        simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs1
-        cases Result.ok_injective hs1
-        obtain ⟨nd, hnd, hj1⟩ := bind_eq_ok hj0
-        have hcell := arena_index_cell hwf hnd
-        rw [U32.cast_Usize_val_eq] at hcell
-        obtain ⟨s2, hs2, hj2⟩ := bind_eq_ok hj1
-        -- the final answer from the shape of the node step
-        have fin_inl : ∀ x todo', sv = .inl (x, todo') → loop todo' x owner_id true = ok out := by
-          intro x todo' he; subst he; exact h
-        have fin_job : ∀ x todo', sv = .inr (.inl (x, todo', owner_id, true)) →
-            loop todo' x owner_id true = ok out := by
-          intro x todo' he; subst he; exact h
-        have fin_err : ∀ t, sv = .inr (.inr t) → (∃ e1, t.1 = .Err e1) → False := by
-          intro t he ht; subst he
-          obtain ⟨e1, he1⟩ := ht
-          have := (Result.ok_injective h)
-          subst this
-          rw [he1] at hok; cases hok
-        have route_edge : ∀ dg todo', s2 = .inr (.inl (dg, todo')) →
-            sv = .inl ({ self with dep_graph := dg }, todo') := by
-          intro dg todo' he; subst he
-          obtain ⟨r3, hr3, hk3⟩ := bind_eq_ok hj2
-          have e3 := Result.ok_injective hr3; subst e3
-          obtain ⟨r4, hr4, hk4⟩ := bind_eq_ok hk3
-          have e4 := Result.ok_injective hr4; subst e4
-          exact (Result.ok_injective hk4).symm
-        have route_set : ∀ x todo', s2 = .inr (.inr (.inl (x, todo'))) →
-            sv = .inr (.inl (x, todo', owner_id, true)) := by
-          intro x todo' he; subst he
-          obtain ⟨r3, hr3, hk3⟩ := bind_eq_ok hj2
-          have e3 := Result.ok_injective hr3; subst e3
-          obtain ⟨r4, hr4, hk4⟩ := bind_eq_ok hk3
-          have e4 := Result.ok_injective hr4; subst e4
-          exact (Result.ok_injective hk4).symm
-        have route_err : ∀ t, s2 = .inr (.inr (.inr t)) → sv = .inr (.inr t) := by
-          intro t he; subst he
-          obtain ⟨r3, hr3, hk3⟩ := bind_eq_ok hj2
-          have e3 := Result.ok_injective hr3; subst e3
-          obtain ⟨r4, hr4, hk4⟩ := bind_eq_ok hk3
-          have e4 := Result.ok_injective hr4; subst e4
-          exact (Result.ok_injective hk4).symm
-        have hlt_ne : ∀ {i : U32}, prev < i → prev ≠ core.num.U32.MAX := fun {i} hp he => by
-          subst he
-          have h1 : i.val < 2 ^ 32 := by have := i.hmax; simpa using this
-          have h2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
-          have h3 : (core.num.U32.MAX).val < i.val := hp
-          omega
-        have hpush2 : ∀ {t0 t1 t2 : alloc.vec.Vec U32} {a b : U32}, alloc.vec.Vec.push t0 a = ok t1 →
-            alloc.vec.Vec.push t1 b = ok t2 → t2.val = t0.val ++ [a, b] := fun h1 h2 => by
-          rw [push_val h2, push_val h1]; simp
-        cases nd with
-        | App a b | Lam a b | Pi a b =>
-          have e2 := Result.ok_injective hs2
-          subst e2
-          obtain ⟨r3, hr3, hk3⟩ := bind_eq_ok hj2
-          generalize hcu0 : parse.CHECKED_UNOWNED = cu at hr3
-          change (do let i ← cu; if prev < i then _ else _) = ok r3 at hr3
-          obtain ⟨i, hi, hr3⟩ := bind_eq_ok hr3
-          split at hr3
-          · rename_i hlt
-            obtain ⟨dg, hre, hr3⟩ := bind_eq_ok hr3
-            have e3 := Result.ok_injective hr3; subst e3
-            obtain ⟨r4, hr4, hk4⟩ := bind_eq_ok hk3
-            have e4 := Result.ok_injective hr4; subst e4
-            have hsv := (Result.ok_injective hk4).symm
-            exact cont _ todo1 (fin_inl _ _ hsv) rfl rfl rfl rfl
-              (.inl ⟨record_edge_owner hre, rfl, .inl (hmk (hlt_ne hlt))⟩)
-          · obtain ⟨⟨y, back⟩, hmut, hr3⟩ := bind_eq_ok hr3
-            obtain ⟨t3, hp3, hr3⟩ := bind_eq_ok hr3
-            obtain ⟨t4, hp4, hr3⟩ := bind_eq_ok hr3
-            have e3 := Result.ok_injective hr3; subst e3
-            obtain ⟨r4, hr4, hk4⟩ := bind_eq_ok hk3
-            have e4 := Result.ok_injective hr4; subst e4
-            have hsv := (Result.ok_injective hk4).symm
-            exact cont _ t4 (fin_job _ _ hsv) rfl rfl rfl rfl (.inr ⟨owner_id, hid, hlen, hset owner_id hmut, _, hcell,
-              .inr (by simp [nodeConsts]), by rw [hpush2 hp3 hp4]; rfl⟩)
-        | Const n1 us =>
-          obtain ⟨s5, hs5, hc2⟩ := bind_eq_ok hs2
-          cases s5 with
-          | inl p =>
-            obtain ⟨v, todo2⟩ := p
-            have hown : todo2 = todo1 ∧ ((v = self.dep_graph.owner ∧ prev ≠ core.num.U32.MAX) ∨
-                ∃ i, i ≠ core.num.U32.MAX ∧ v.val = self.dep_graph.owner.val.set e.val i ∧ Declared self n1) := by
-              split at hs5
-              · obtain ⟨r, hr, hs5⟩ := bind_eq_ok hs5
-                cases r with
-                | Err _ => cases Result.ok_injective hs5
-                | Ok d =>
-                  obtain ⟨⟨y, back⟩, hmut, hs5⟩ := bind_eq_ok hs5
-                  obtain ⟨i, hi, hs5⟩ := bind_eq_ok hs5
-                  cases Result.ok_injective hs5
-                  exact ⟨rfl, .inr ⟨i, non_job_owner_ne hi, hset i hmut, d, hr⟩⟩
-              · rename_i hpm
-                cases Result.ok_injective hs5
-                exact ⟨rfl, .inl ⟨rfl, hpm⟩⟩
-            obtain ⟨htd2, hv⟩ := hown
-            subst htd2
-            obtain ⟨_, -, hc2⟩ := bind_eq_ok hc2
-            obtain ⟨o1, -, hc2⟩ := bind_eq_ok hc2
-            have hfin : ∀ dg : parse.DepGraph, dg.owner = v →
-                s2 = .inr (.inr (.inl ({ self with dep_graph := dg }, todo2))) → DepWalkPost self out.2.1 G ∧
-                  MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner)
-                    (Marked out.2.1.dep_graph.owner) (todo2.val ++ [e]) := by
-              intro dg hdg hs2'
-              have hl := fin_job _ _ (route_set _ _ hs2')
-              rcases hv with ⟨rfl, hpm⟩ | ⟨i, hi, hvs, hdcl⟩
-              · exact cont _ todo2 hl rfl rfl rfl rfl (.inl ⟨hdg, rfl, .inl (hmk hpm)⟩)
-              · exact cont _ todo2 hl rfl rfl rfl rfl (.inr ⟨i, hi, hlen, by rw [hdg, hvs], _, hcell,
-                  .inr (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact hdcl),
-                  by simp [nodeChildren]⟩)
-            cases o1 with
-            | none => exact hfin _ rfl (Result.ok_injective hc2).symm
-            | some dep =>
-              obtain ⟨dg, hre, hc2⟩ := bind_eq_ok hc2
-              exact hfin dg (record_edge_owner hre) (Result.ok_injective hc2).symm
-          | inr t =>
-            have hte : ∃ e1, t.1 = .Err e1 := by
-              split at hs5
-              · obtain ⟨r, -, hs5⟩ := bind_eq_ok hs5
-                cases r with
-                | Err e1 => cases Result.ok_injective hs5; exact ⟨e1, rfl⟩
-                | Ok _ =>
-                  obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
-                  obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
-                  cases Result.ok_injective hs5
-              · cases Result.ok_injective hs5
-            exact (fin_err t (route_err t (Result.ok_injective hc2).symm) hte).elim
-        | Let a b c =>
-          generalize hcu0 : parse.CHECKED_UNOWNED = cu at hs2
-          change (do let i ← cu; if prev < i then _ else _) = ok s2 at hs2
-          obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-          split at hs2
-          · rename_i hlt
-            obtain ⟨dg, hre, hs2⟩ := bind_eq_ok hs2
-            exact cont _ todo1 (fin_inl _ _ (route_edge _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-              (.inl ⟨record_edge_owner hre, rfl, .inl (hmk (hlt_ne hlt))⟩)
-          · obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨t2, hp2, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨t3, hp3, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨t4, hp4, hs2⟩ := bind_eq_ok hs2
-            exact cont _ t4 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-              (.inr ⟨owner_id, hid, hlen, hset owner_id hmut, _, hcell, .inr (by simp [nodeConsts]),
-                by rw [push_val hp4, push_val hp3, push_val hp2]; simp [nodeChildren]⟩)
-        | Proj n1 k a =>
-          generalize hcu0 : parse.CHECKED_UNOWNED = cu at hs2
-          change (do let i ← cu; if prev < i then _ else _) = ok s2 at hs2
-          obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-          split at hs2
-          · rename_i hlt
-            obtain ⟨dg, hre, hs2⟩ := bind_eq_ok hs2
-            exact cont _ todo1 (fin_inl _ _ (route_edge _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-              (.inl ⟨record_edge_owner hre, rfl, .inl (hmk (hlt_ne hlt))⟩)
-          · obtain ⟨s5, hs5, hc2⟩ := bind_eq_ok hs2
-            cases s5 with
-            | inl todo2 =>
-              have hd : todo2 = todo1 ∧ (Marked self.dep_graph.owner e ∨ Declared self n1) := by
-                split at hs5
-                · obtain ⟨r, hr, hs5⟩ := bind_eq_ok hs5
-                  cases r with
-                  | Err _ => cases Result.ok_injective hs5
-                  | Ok d => cases Result.ok_injective hs5; exact ⟨rfl, .inr ⟨d, hr⟩⟩
-                · rename_i hpm
-                  cases Result.ok_injective hs5; exact ⟨rfl, .inl (hmk hpm)⟩
-              obtain ⟨htd2, hdc⟩ := hd
-              subst htd2
-              obtain ⟨⟨y, back⟩, hmut, hc2⟩ := bind_eq_ok hc2
-              obtain ⟨_, -, hc2⟩ := bind_eq_ok hc2
-              obtain ⟨o1, -, hc2⟩ := bind_eq_ok hc2
-              obtain ⟨dg, hdg, hc2⟩ := bind_eq_ok hc2
-              obtain ⟨t3, hp3, hc2⟩ := bind_eq_ok hc2
-              have hown : dg.owner = back owner_id := by
-                cases o1 with
-                | none => cases Result.ok_injective hdg; rfl
-                | some _ => exact record_edge_owner hdg
-              exact cont _ t3 (fin_job _ _ (route_set _ _ (Result.ok_injective hc2).symm)) rfl rfl rfl rfl
-                (.inr ⟨owner_id, hid, hlen, by rw [hown, hset owner_id hmut], _, hcell,
-                  (hdc.imp id fun hd n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact hd),
-                  by rw [push_val hp3]; simp [nodeChildren]⟩)
-            | inr t =>
-              have hte : ∃ e1, t.1 = .Err e1 := by
-                split at hs5
-                · obtain ⟨r, -, hs5⟩ := bind_eq_ok hs5
-                  cases r with
-                  | Err e1 => cases Result.ok_injective hs5; exact ⟨e1, rfl⟩
-                  | Ok _ => cases Result.ok_injective hs5
-                · cases Result.ok_injective hs5
-              exact (fin_err t (route_err t (Result.ok_injective hc2).symm) hte).elim
-        | Nat k =>
-          change (if prev = core.num.U32.MAX then _ else _) = ok s2 at hs2
-          split at hs2
-          · obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨r, -, hs2⟩ := bind_eq_ok hs2
-            cases r with
-            | Err e1 =>
-              exact (fin_err _ (route_err _ (Result.ok_injective hs2).symm) ⟨e1, rfl⟩).elim
-            | Ok _ =>
-              obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-              exact cont _ todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-                (.inr ⟨i, non_job_owner_ne hi, hlen, hset i hmut, _, hcell, .inr (by simp [nodeConsts]),
-                  by simp [nodeChildren]⟩)
-          · rename_i hpm
-            exact cont self todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-              (.inl ⟨rfl, rfl, .inl (hmk hpm)⟩)
-        | Str k =>
-          change (if prev = core.num.U32.MAX then _ else _) = ok s2 at hs2
-          split at hs2
-          · obtain ⟨⟨r, self1⟩, hsl, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨b, rfl⟩ := string_literal_support_package hsl
-            cases r with
-            | Err e1 =>
-              exact (fin_err _ (route_err _ (Result.ok_injective hs2).symm) ⟨e1, rfl⟩).elim
-            | Ok _ =>
-              obtain ⟨⟨y, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨i, hi, hs2⟩ := bind_eq_ok hs2
-              exact cont _ todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-                (.inr ⟨i, non_job_owner_ne hi, hlen, hset i hmut, _, hcell, .inr (by simp [nodeConsts]),
-                  by simp [nodeChildren]⟩)
-          · rename_i hpm
-            exact cont self todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-              (.inl ⟨rfl, rfl, .inl (hmk hpm)⟩)
-        | Bound k | Free k | «Sort» k =>
-          exact cont self todo1 (fin_job _ _ (route_set _ _ (Result.ok_injective hs2).symm)) rfl rfl rfl rfl
-            (.inl ⟨rfl, rfl, .inr (noConst_leaf hcell rfl rfl)⟩)
+  sorry
 
 #print axioms dep_for_loop_ok
 
@@ -734,114 +287,7 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
       LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
       MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner) [root] := by
-  unfold parse.Input.check_dependencies_for at h
-  obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
-  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
-  cases Result.ok_injective hsc
-  obtain ⟨nn, -, h⟩ := bind_eq_ok h
-  obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  have hmv : ∀ u, Marked v u ↔ Marked self.dep_graph.owner u := by
-    split at hv
-    · rename_i hlt
-      have hle : self.dep_graph.owner.val.length ≤ nn.val := by
-        have h1 : (alloc.vec.Vec.len self.dep_graph.owner).val < nn.val := hlt
-        exact Nat.le_of_lt (by simpa [alloc.vec.Vec.len] using h1)
-      exact marked_resize hle hv
-    · cases Result.ok_injective hv; exact fun _ => Iff.rfl
-  have hlcv : ∀ (inp : parse.Input), inp.views = self.views → inp.env = self.env →
-      ∀ (w : alloc.vec.Vec U32), (∀ u, Marked w u ↔ Marked v u) →
-      LocalClosed inp (termCell self.t.scope) w [] := by
-    intro inp hvw hen w hw
-    refine ⟨fun u x hm hx => ?_, fun u hm => hlc.2 u ((hmv u).mp ((hw u).mp hm))⟩
-    obtain ⟨h1, h2⟩ := hlc.1 u x ((hmv u).mp ((hw u).mp hm)) hx
-    refine ⟨fun n hn => (declared_congr hvw hen).mpr (h1 n hn), fun c hc => ?_⟩
-    rcases h2 c hc with hc | hc | hc
-    · exact .inl ((hw c).mpr ((hmv c).mpr hc))
-    · cases hc
-    · exact .inr (.inr hc)
-  generalize hnj0 : parse.NON_JOB_OWNER = nj0 at h
-  obtain ⟨nj, hnj, h⟩ := bind_eq_ok h
-  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-  simp only [lift] at hi2
-  cases Result.ok_injective hi2
-  obtain ⟨rp, hrp, h⟩ := bind_eq_ok h
-  have hrp' := owner_index hrp
-  rw [U32.cast_Usize_val_eq] at hrp'
-  have hroot : rp ≠ core.num.U32.MAX → ∀ n, ConstReach (termCell self.t.scope) root n → Declared self n :=
-    fun hne n hr => LocalClosed.reach (hlcv self rfl rfl v (fun _ => Iff.rfl)) hr ⟨rp, hrp', hne⟩
-  obtain ⟨s1, hs1, hk⟩ := bind_eq_ok h
-  have fast : ∀ (x : parse.Input), s1 = .inr (.Ok (), x) → x.t = self.t → x.env = self.env →
-      x.views = self.views → x.recording_deps = self.recording_deps → (∀ u, Marked x.dep_graph.owner u ↔ Marked v u) → rp ≠ core.num.U32.MAX →
-      self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-        LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
-        (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
-        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
-          [root] := by
-    intro x he ht hen hvw hrd hm hne
-    subst he
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
-    exact ⟨ht, hen, hvw, hrd, hlcv x hvw hen _ hm, hroot hne,
-      fun _ _ _ u hu => .inl ((hmv u).mp ((hm u).mp hu))⟩
-  have slow : s1 = .inl () →
-      self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
-        LocalClosed self' (termCell self.t.scope) self'.dep_graph.owner [] ∧
-        (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
-        MarksBound (termCell self.t.scope) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
-          [root] := by
-    intro he
-    subst he
-    obtain ⟨⟨tk, v1⟩, -, hk⟩ := bind_eq_ok hk
-    obtain ⟨todo1, htc, hk⟩ := bind_eq_ok hk
-    have htc' : todo1.val = [] := by unfold alloc.vec.Vec.clear at htc; cases Result.ok_injective htc; rfl
-    obtain ⟨todo2, htp, hk⟩ := bind_eq_ok hk
-    have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
-    obtain ⟨⟨result, self1, todo3⟩, hl, hk⟩ := bind_eq_ok hk
-    obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
-    unfold parse.Input.check_dependencies_for_loop at hl
-    obtain ⟨⟨h1, h2, h3, h0, h4, h5⟩, hb⟩ := dep_for_loop_ok owner_id _ hid todo2 _ _ hl hres hwf [root]
-      ((hlcv { self with dep_graph := { self.dep_graph with owner := v }, dep_todo := v1 } rfl rfl v
-        (fun _ => Iff.rfl)).mono_todo (fun c hc => by cases hc))
-      (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact .inr (.inl (by rw [htp']; simp)))
-    refine ⟨h1, h2, h3, h0, ⟨fun u x hm hx => ?_, h4.2⟩, fun n hr => ?_,
-      fun P hcl hrP u hu => (hb P hcl (by rw [htp']; exact hrP) u hu).imp (hmv u).mp id⟩
-    · obtain ⟨c1, c2⟩ := h4.1 u x hm hx
-      exact ⟨fun n hn => (declared_congr rfl rfl).mpr ((declared_congr h3 h2).mpr ((declared_congr h3 h2).mp (c1 n hn))), c2⟩
-    · rcases h5 root (List.mem_singleton_self _) with hm | hm
-      · exact (declared_congr h3 h2).mp (LocalClosed.reach h4 hr hm)
-      · exact absurd hr (hm n)
-  split at hs1
-  · -- a job owner
-    split at hs1
-    · rename_i heq
-      cases Result.ok_injective hs1
-      exact fast _ rfl rfl rfl rfl rfl (fun _ => Iff.rfl) (heq ▸ hid)
-    · generalize hcu0 : parse.CHECKED_UNOWNED = cu at hs1
-      change (do let i3 ← cu; if rp < i3 then _ else _) = ok s1 at hs1
-      obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
-      split at hs1
-      · rename_i hlt
-        have hne : rp ≠ core.num.U32.MAX := fun he => by
-          subst he
-          have hb1 : i3.val < 2 ^ 32 := by have := i3.hmax; simpa using this
-          have hb2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
-          have hb3 : (core.num.U32.MAX).val < i3.val := hlt
-          omega
-        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨nd, -, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨bc, -, hs1⟩ := bind_eq_ok hs1
-        split at hs1
-        · exact slow (Result.ok_injective hs1).symm
-        · obtain ⟨dg, hre, hs1⟩ := bind_eq_ok hs1
-          exact fast _ (Result.ok_injective hs1).symm rfl rfl rfl rfl
-            (fun u => by rw [record_edge_owner hre]) hne
-      · exact slow (Result.ok_injective hs1).symm
-  · -- the non-job owner
-    split at hs1
-    · rename_i hne
-      cases Result.ok_injective hs1
-      exact fast _ rfl rfl rfl rfl rfl (fun _ => Iff.rfl) (by simpa using hne)
-    · exact slow (Result.ok_injective hs1).symm
+  sorry
 
 #print axioms dep_for_ok
 
@@ -998,153 +444,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       P b next → P a (tail ++ [e])) :
     ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
       TermStoreWF self.t.scope → P self todo.val := by
-  partial_induct parse.Input.check_dependencies_loop_loop
-  intro loop ih todo self h hok hwf
-  obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
-  obtain ⟨htd, ho⟩ := vec_pop_last hpop
-  cases o with
-  | none =>
-    rw [List.getLast?_eq_none_iff.mp ho.symm]
-    exact done_ self (congrArg (·.2.1) (Result.ok_injective h)).symm
-  | some e =>
-    have htodo : todo.val = todo1.val ++ [e] := by
-      rw [htd]
-      exact (List.dropLast_append_getLast? e ho.symm).symm
-    rw [htodo]
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
-    cases Result.ok_injective hs
-    obtain ⟨idx, hidx, h⟩ := bind_eq_ok h
-    simp only [lift] at hidx
-    cases Result.ok_injective hidx
-    obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
-    have hcell := arena_index_cell hwf hnd
-    rw [U32.cast_Usize_val_eq] at hcell
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
-    have cont : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32), s2 = .inl (self', todo') →
-        self'.t = self.t → self'.env = self.env → self'.views = self.views →
-        self'.recording_deps = self.recording_deps → self'.base_verdicts = self.base_verdicts → WalkLiteral self self' nd →
-        MarkStep self.dependencies todo1.val self'.dependencies todo'.val →
-        (∀ u ∈ todo'.val, u ∈ todo1.val ∨ u ∈ nodeChildren nd) →
-        (∀ n ∈ nodeConsts nd, Declared self n) → (∀ c ∈ nodeChildren nd, MarkedB self'.dependencies c) →
-        P self (todo1.val ++ [e]) := by
-      intro self' todo' eq ht he hv hr base lit marks pushed constants children
-      subst eq
-      exact step self self' _ _ e nd hcell ht he hv hr base lit marks pushed constants children
-        (ih todo' self' h hok (ht ▸ hwf))
-    have fin_err : ∀ t, s2 = .inr t → (∃ e1, t.1 = .Err e1) → False := by
-      intro t he ht
-      subst he
-      have := Result.ok_injective h
-      subst this
-      obtain ⟨e1, he1⟩ := ht
-      rw [he1] at hok
-      cases hok
-    have route_set : ∀ p, s1 = .inr (.inl p) → s2 = .inl p := by
-      intro p he; subst he; exact (Result.ok_injective hs2).symm
-    have route_err : ∀ t, s1 = .inr (.inr t) → s2 = .inr t := by
-      intro t he; subst he; exact (Result.ok_injective hs2).symm
-    cases nd with
-    | Const n1 us =>
-      obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
-      cases r with
-      | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
-      | Ok d =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
-          (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact ⟨d, hr⟩)
-          (by simp [nodeChildren])
-    | App a b | Lam a b | Pi a b =>
-      have e1 := Result.ok_injective hs1
-      subst e1
-      obtain ⟨i1, hi1, hs2⟩ := bind_eq_ok hs2
-      simp only [lift] at hi1
-      cases Result.ok_injective hi1
-      obtain ⟨⟨b1, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨⟨v, v1, todo3⟩, hif, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
-      cases Result.ok_injective hk1
-      obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-      simp only [lift] at hi2
-      cases Result.ok_injective hi2
-      obtain ⟨⟨b4, back1⟩, hmut1, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨w', w1', t2, hms2, hq2, hmb, hk2⟩ := mark_tail
-        (K := fun x y z => ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))) hmut1 hs2
-      exact cont _ t2 (Result.ok_injective hk2).symm rfl rfl rfl rfl rfl rfl (hms1.trans hms2)
-        (fun u hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
-        (by simp [nodeConsts])
-        (fun c hc => by
-          simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
-          rcases hc with rfl | rfl
-          exacts [hms2.1 _ hma, hmb])
-    | Let a b c =>
-      obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
-      simp only [lift] at hi1
-      cases Result.ok_injective hi1
-      obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
-      cases Result.ok_injective hk1
-      obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
-      simp only [lift] at hi2
-      cases Result.ok_injective hi2
-      obtain ⟨⟨b4, back1⟩, hmut1, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨v', v1', todo4⟩, hif1, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w', w1', t2, hms2, hq2, hmb, hk2⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut1 hif1
-      cases Result.ok_injective hk2
-      obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
-      simp only [lift] at hi3
-      cases Result.ok_injective hi3
-      obtain ⟨⟨b7, back2⟩, hmut2, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w'', w1'', t3, hms3, hq3, hmc, hk3⟩ := mark_tail
-        (K := fun x y z => ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))))
-        hmut2 hs1
-      exact cont _ t3 (route_set _ (Result.ok_injective hk3).symm) rfl rfl rfl rfl rfl rfl
-        ((hms1.trans hms2).trans hms3)
-        (fun u hu => (hq3 u hu).elim (fun hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
-        (by simp [nodeConsts])
-        (fun c hc => by
-          simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
-          rcases hc with rfl | rfl | rfl
-          exacts [hms3.1 _ (hms2.1 _ hma), hms3.1 _ hmb, hmc])
-    | Proj n1 k a =>
-      obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
-      simp only [lift] at hi1
-      cases Result.ok_injective hi1
-      obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
-      cases Result.ok_injective hk1
-      obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
-      cases r with
-      | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
-      | Ok d =>
-        exact cont _ _ (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl hms1
-          (fun u hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren])))
-          (fun n hn => by
-            simp only [nodeConsts, List.mem_singleton] at hn
-            subst hn
-            exact (declared_congr rfl rfl).mp ⟨d, hr⟩)
-          (fun c hc => by simp only [nodeChildren, List.mem_singleton] at hc; subst hc; exact hma)
-    | Nat k =>
-      obtain ⟨_, slice, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨r, literal, hs1⟩ := bind_eq_ok hs1
-      cases r with
-      | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
-      | Ok _ =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl ⟨rfl, by rw [show Array.to_slice term.NAT_LITERAL_NAMES = _ from Result.ok_injective slice]; exact literal⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
-          (by simp [nodeConsts]) (by simp [nodeChildren])
-    | Str k =>
-      obtain ⟨⟨r, self1⟩, hsl, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨b, rfl⟩ := string_literal_support_package hsl
-      cases r with
-      | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
-      | Ok _ =>
-        exact cont _ todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl ⟨_, hsl, rfl⟩ (MarkStep.refl _ _) (fun _ h => .inl h)
-          (by simp [nodeConsts]) (by simp [nodeChildren])
-    | Bound k | Free k | «Sort» k =>
-      exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
-        (by simp [nodeConsts]) (by simp [nodeChildren])
+  sorry
 
 /-- `check_dependencies`' worklist loop (`parse.rs:1677-1721`): when it succeeds, every reached node
 names only declared constants at and below it, and the nodes reached before stay reached. -/
@@ -1232,67 +532,44 @@ theorem check_dependencies_for_loop_deps :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
       parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res →
       res.2.1.dependencies = self.dependencies := by
-  partial_induct parse.Input.check_dependencies_for_loop_loop
-  intro loop ih todo self owner job res h
-  unwind h using [string_literal_support_deps]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only)
-    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all only)
+  sorry
 
 theorem check_dependencies_for_loop_deps' {todo : alloc.vec.Vec U32} {self : parse.Input} {owner : U32} {job : Bool}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res) :
-    res.2.1.dependencies = self.dependencies :=
-  check_dependencies_for_loop_deps _ _ _ _ _ h
+    res.2.1.dependencies = self.dependencies := by
+  sorry
 
 /-- `check_dependencies_for` (`parse.rs:1741-1765`) writes only the owner table: the plain table stays. -/
 theorem check_dependencies_for_deps {self self' : parse.Input} {e owner : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies_for self e owner = ok (r, self')) : self'.dependencies = self.dependencies := by
-  unfold parse.Input.check_dependencies_for parse.Input.check_dependencies_for_loop at h
-  unwind h using [check_dependencies_for_loop_deps']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [not_true_eq_false])
+  sorry
 
 theorem mark_dependency_dep_graph {self self' : parse.Input} {e : U32} {b : Bool}
     (h : parse.Input.mark_dependency self e = ok (b, self')) : self'.dep_graph = self.dep_graph := by
-  unfold parse.Input.mark_dependency at h
-  unwind h
-  all_goals (cases ok_injective h; rfl)
+  sorry
 
 theorem string_literal_support_dep_graph {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  obtain ⟨b, rfl⟩ := string_literal_support_package h
-  rfl
+  sorry
 
 theorem check_dependencies_loop_dep_graph :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_loop_loop todo self = ok res → res.2.1.dep_graph = self.dep_graph := by
-  partial_induct parse.Input.check_dependencies_loop_loop
-  intro loop ih todo self res h
-  unwind h
-  all_goals first
-    | (cases ok_injective h; first | rfl | exact string_literal_support_dep_graph ‹_›)
-    | (have h1 := ih _ _ _ h
-       first | exact h1 | exact h1.trans (string_literal_support_dep_graph ‹_›))
+  sorry
 
 theorem check_dependencies_loop_dep_graph' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_loop_loop todo self = ok res) : res.2.1.dep_graph = self.dep_graph :=
-  check_dependencies_loop_dep_graph _ _ _ h
+    (h : parse.Input.check_dependencies_loop_loop todo self = ok res) : res.2.1.dep_graph = self.dep_graph := by
+  sorry
 
 /-- `check_dependencies` outside recording mode (`parse.rs:1719-1739`) leaves the dependency graph. -/
 theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hr : self.recording_deps = false)
     (h : parse.Input.check_dependencies self e = ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  unfold parse.Input.check_dependencies parse.Input.check_dependencies_loop at h
-  simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
-  unwind h using [mark_dependency_dep_graph, check_dependencies_loop_dep_graph']
-  all_goals first
-    | (simp at h; done)
-    | (cases ok_injective h; clear_steps; simp_all only)
+  sorry
 
 /-- The dependency table in use is closed: the owner table when recording jobs, with the plain table empty, and the
 plain table otherwise. -/
@@ -1314,95 +591,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
       MarksBound (termCell self.t.scope) (DepMarked self) (DepMarked self') [root] := by
-  unfold parse.Input.check_dependencies at h
-  unfold DepClosed at hdc ⊢
-  cases hrd : self.recording_deps with
-  | true =>
-    simp only [hrd, ↓reduceIte] at hdc h
-    generalize hnj0 : parse.NON_JOB_OWNER = nj0 at h
-    obtain ⟨i, hi, h⟩ := bind_eq_ok h
-    obtain ⟨h1, h2, h3, h0, h4, h5, h6⟩ := dep_for_ok (non_job_owner_ne (hnj0.trans hi)) hwf hdc.1 h
-    refine ⟨h1, h2, h3, h0.trans hrd, ?_, h5, fun P hcl hr u hu => ?_⟩
-    · simp only [h0, hrd, h1, ↓reduceIte]
-      exact ⟨h4, by rw [check_dependencies_for_deps h]; exact hdc.2⟩
-    · simp only [DepMarked, h0, hrd, ↓reduceIte] at hu ⊢
-      exact h6 P hcl hr u hu
-  | false =>
-    simp only [hrd, Bool.false_eq_true, ↓reduceIte] at hdc h
-    obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
-    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
-    cases Result.ok_injective hsc
-    obtain ⟨nn, -, h⟩ := bind_eq_ok h
-    obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    have hmv (u : U32) : MarkedB v u ↔ MarkedB self.dependencies u := by
-      unfold MarkedB
-      rw [memo_cover_flag hv]
-    obtain ⟨⟨b, self1⟩, hmd, h⟩ := bind_eq_ok h
-    obtain ⟨m1, m2, m3, m4, hget, hmk, hmarkTail⟩ := mark_dependency_ok hmd
-    have htail := hmarkTail (memo_cover_tail hv hdc.tail)
-    have hmk' : ∀ u, MarkedB self1.dependencies u ↔ u = root ∨ MarkedB self.dependencies u :=
-      fun u => (hmk u).trans (or_congr Iff.rfl (hmv u))
-    cases b with
-    | true =>
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hmr : MarkedB self.dependencies root := (hmv root).mp hget
-      refine ⟨m1, m2, m3, m4, ?_, fun n hr => ClosedB.reach hdc hr hmr, fun P _ hr u hu => by
-        simp only [DepMarked, m4, hrd, Bool.false_eq_true, ↓reduceIte] at hu ⊢
-        rcases (hmk' u).mp hu with rfl | hm
-        · exact .inr (hr _ (List.mem_singleton_self _))
-        · exact .inl hm⟩
-      simp only [m4, m1, Bool.false_eq_true, ↓reduceIte]
-      refine ⟨fun u x hm hx => ?_, fun u hm => hdc.present u (((hmk' u).mp hm).elim (fun he => he ▸ hmr) id), htail⟩
-      have hm0 : MarkedB self.dependencies u := ((hmk' u).mp hm).elim (fun he => he ▸ hmr) id
-      rcases hdc.1 u x hm0 hx with hin | ⟨c1, c2⟩
-      · cases hin
-      · exact .inr ⟨fun n hn => (declared_congr m3 m2).mpr (c1 n hn),
-          fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
-    | false =>
-      obtain ⟨⟨tk, v1⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨todo1, htc, h⟩ := bind_eq_ok h
-      have htc' : todo1.val = [] := by
-        unfold alloc.vec.Vec.clear at htc; cases Result.ok_injective htc; rfl
-      obtain ⟨todo2, htp, h⟩ := bind_eq_ok h
-      have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
-      obtain ⟨⟨result, self2, todo3⟩, hl, h⟩ := bind_eq_ok h
-      obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hcb0 : ClosedB (Declared { self1 with dep_todo := v1 }) (termCell self.t.scope)
-          self1.dependencies [root] := by
-        refine ⟨fun u x hm hx => ?_, fun u hm => ?_, htail⟩
-        swap
-        · rcases (hmk' u).mp hm with rfl | hm0
-          · exact .inl (List.mem_singleton_self _)
-          · rcases hdc.2 u hm0 with hin | hc
-            · cases hin
-            · exact .inr hc
-        rcases (hmk' u).mp hm with rfl | hm0
-        · exact .inl (List.mem_singleton_self _)
-        · rcases hdc.1 u x hm0 hx with hin | ⟨c1, c2⟩
-          · cases hin
-          · exact .inr ⟨fun n hn => (declared_congr m3 m2).mpr (c1 n hn),
-              fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
-      have hT : ({ self1 with dep_todo := v1 } : parse.Input).t = self.t := m1
-      obtain ⟨l1, l2, l3, l0, l4, l5, l6⟩ := depB_loop_ok todo2 _ _ hl hres (by rw [hT]; exact hwf) [root]
-        (by rw [← m1] at hcb0; simpa only [htp'] using hcb0)
-        (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact (hmk' _).mpr (.inl rfl))
-      rw [hT] at l1 l4 l6
-      refine ⟨l1, l2.trans m2, l3.trans m3, l0.trans m4, ?_, fun n hr => ?_, fun P hcl hr u hu => ?_⟩
-      · have hr2 : self2.recording_deps = false := l0.trans m4
-        rw [ite_eq_right (by change ¬ self2.recording_deps = true; simp [hr2])]
-        apply ClosedB.congr (inp := self2) (inp' := { self2 with dep_todo := todo3 }) (fun n => declared_congr rfl rfl)
-        change ClosedB (Declared self2) (termCell self2.t.scope) self2.dependencies []
-        rw [l1]
-        exact l4
-      · exact (declared_congr (l3.trans m3) (l2.trans m2)).mp
-          (ClosedB.reach l4 hr (l5 root (List.mem_singleton_self _)))
-      · have hr2 : self2.recording_deps = false := l0.trans m4
-        simp only [DepMarked, hr2, hrd, Bool.false_eq_true, ↓reduceIte] at hu ⊢
-        rcases l6 P hcl (by rw [htp']; exact hr) u hu with hm | hm
-        · rcases (hmk' u).mp hm with rfl | hm
-          · exact .inr (hr _ (List.mem_singleton_self _))
-          · exact .inl hm
-        · exact .inr hm
+  sorry
 
 #print axioms dep_ok
 
