@@ -200,4 +200,81 @@ theorem ctorOrdCtx_auxField_substWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b
 
 end Prefix
 
+/-! ### 2. Readings of an exit telescope and its indices -/
+
+/-- The written recursive field `ev.recFields[r]` of any member's constructor exits recursively
+in the syntax, and the exit's binders and indices are `Reads` of the walked binder and index
+trees (generalization of the primary-constructor extraction in `PrimaryExchange`). -/
+theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    (j : Fin (b.types.length + syn.registry.length)) (cExp : Fin (ctorsOfT syn.outss j.val))
+    (r : Fin (bev.ctor j cExp).recFields.length) :
+    let ev := bev.ctor j cExp
+    let g := ev.recFields[r]
+    let arityR := ev.recArity r
+    let t' := ev.recTargetFin r
+    ∃ tSyn idxSyn,
+      syn.exits j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩ = .recursive tSyn idxSyn ∧
+      (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).length = arityR ∧
+      (match tSyn with | .inl s₀ => s₀.val | .inr a₀ => b.types.length + a₀.val) = t'.val ∧
+      (∀ (i : Fin arityR) (hi : i.val < (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).length),
+        Reads bev.fe.expEnv .all
+          (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
+          syn.universes bev.universes_nodup
+          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+            teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele r) i.val i.isLt.le))
+          (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
+            ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).take i.val).map Prod.fst)
+            (bev.fe.np + g.val + i.val))
+          (OpenTerm.close bev.priv ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩)[i.val]'hi).2)
+          (teleAt (ev.recTele r) i)) ∧
+      (∀ (i : Fin (bev.fe.nidx t')) (hi : i.val < idxSyn.length),
+        Reads bev.fe.expEnv .all
+          (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
+          syn.universes bev.universes_nodup
+          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+            teleTake ev.Φ g.val g.isLt.le ++ ev.recTele r))
+          (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
+            (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)
+            (bev.fe.np + g.val + arityR))
+          (OpenTerm.close bev.priv (idxSyn[i.val]'hi)) (ev.recIndices r i)) := by
+  intro ev g arityR t'
+  have hrecG : ev.isRec g = true := ev.recFields_get_isRec r
+  have hExRead := bev.reads.2.2.1 j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩
+  dsimp only at hExRead
+  cases hs : syn.exits j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩ with
+  | ordinary =>
+    rw [hs] at hExRead
+    cases he : ev.exit g with
+    | ordinary _ _ => simp [CtorEv.isRec, he] at hrecG
+    | recursive _ _ _ _ _ _ => simp [ev, he] at hExRead
+  | recursive tSyn idxSyn =>
+    rw [hs] at hExRead
+    cases he : ev.exit g with
+    | ordinary _ _ => simp [CtorEv.isRec, he] at hrecG
+    | recursive a0 Δ0 t0 κ0 _ _ =>
+      simp only [ev, he] at hExRead
+      have h1 : arityR = a0 := by
+        dsimp only [arityR, CtorEv.recArity, CtorEv.recExit, CtorEv.recExitAux, g]
+        split
+        · rename_i hE; rw [he] at hE; cases hE
+        · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
+      have h2 : t' = t0 := by
+        dsimp only [t', CtorEv.recTargetFin, CtorEv.recExit, CtorEv.recExitAux, g]
+        split
+        · rename_i hE; rw [he] at hE; cases hE
+        · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
+      have h3 : HEq (ev.recTele r) Δ0 := by
+        dsimp only [CtorEv.recTele, CtorEv.recExit, CtorEv.recExitAux, g]
+        split
+        · rename_i hE; rw [he] at hE; cases hE
+        · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
+      have h4 : HEq (ev.recIndices r) κ0 := by
+        dsimp only [CtorEv.recIndices, CtorEv.recExit, CtorEv.recExitAux, g]
+        split
+        · rename_i hE; rw [he] at hE; cases hE
+        · rename_i a1 Δ1 t1 κ1 _ _ hE; rw [he] at hE; cases hE; rfl
+      subst h1; subst h2; cases h3; cases h4
+      exact ⟨tSyn, idxSyn, rfl, hExRead.1, hExRead.2.1, fun i hi => (hExRead.2.2.1 i hi).1,
+        fun i hi => (hExRead.2.2.2 i hi).1⟩
+
 end Model
