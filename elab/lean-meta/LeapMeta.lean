@@ -4814,18 +4814,27 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables used outside ownership instructions, in first-use order. -/
-private partial def usesBody (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody (usesBody acc v) b
-  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b => usesBody (useVar acc x) b
-  | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => usesBody acc b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+private abbrev RcOnlySlots := Std.HashMap JoinPointId (Array Bool)
+
+/-- The variables used outside ownership instructions (and outside ownership-only join-point
+argument slots listed in `rcOnly`), in first-use order. -/
+private partial def usesBody (acc : Uses) (b : FnBody) (rcOnly : RcOnlySlots := {}) : Uses :=
+  match b with
+  | .vdecl _ _ e b => usesBody (usesExpr acc e) b rcOnly
+  | .jdecl _ _ v b => usesBody (usesBody acc v rcOnly) b rcOnly
+  | .set x _ y b => usesBody (useArg (useVar acc x) y) b rcOnly
+  | .setTag x _ b => usesBody (useVar acc x) b rcOnly
+  | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => usesBody acc b rcOnly
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b rcOnly
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody acc b
+    | .ctor _ b | .default b => usesBody acc b rcOnly
   | .ret a => useArg acc a
-  | .jmp _ ys => ys.foldl useArg acc
+  | .jmp j ys =>
+    match rcOnly[j]? with
+    | some mask =>
+      (Array.range ys.size).foldl (init := acc) fun acc i =>
+        if mask.getD i false then acc else useArg acc ys[i]!
+    | none => ys.foldl useArg acc
   | .unreachable => acc
 
 private inductive OwnershipKind where
@@ -4860,21 +4869,25 @@ where
 section
 attribute [local instance] lexOrd
 
-private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody {} v
+private def paramOrder (rcOnly : RcOnlySlots) (xs : Array Param) (v : FnBody) : Array Nat × Array Bool :=
+  let uses := usesBody {} v rcOnly
   let indices := Array.range xs.size
-  if xs.all (fun p => uses.contains p.x.idx) then
-    indices.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
-  else
-    let rcParams : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
-      if uses.contains p.x.idx then acc else acc.insert p.x.idx
-    let refs := ((rcUses rcParams.contains v).run (0, {})).2.2
-    let used := indices.filter fun i => uses.contains xs[i]!.x.idx || refs.contains xs[i]!.x.idx
-    let keys := xs.map fun p =>
-      match uses[p.x.idx]? with
-      | some first => (first, 0, false, [])
-      | none => (uses.size, p.ty.ctorIdx, p.borrow, refs[p.x.idx]?.getD [])
-    used.qsort fun i j => compare keys[i]! keys[j]! == .lt
+  let order :=
+    if xs.all (fun p => uses.contains p.x.idx) then
+      indices.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+    else
+      let rawUses := if rcOnly.isEmpty then uses else usesBody {} v {}
+      let rcParams : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
+        if uses.contains p.x.idx then acc else acc.insert p.x.idx
+      let refs := ((rcUses rcParams.contains v).run (0, {})).2.2
+      let used := indices.filter fun i => rawUses.contains xs[i]!.x.idx || refs.contains xs[i]!.x.idx
+      let keys := xs.map fun p =>
+        match uses[p.x.idx]? with
+        | some first => (first, 0, false, [])
+        | none => (uses.size, p.ty.ctorIdx, p.borrow, refs[p.x.idx]?.getD [])
+      used.qsort fun i j => compare keys[i]! keys[j]! == .lt
+  let mask := order.map fun i => !uses.contains xs[i]!.x.idx
+  (order, mask)
 
 end
 
@@ -4971,34 +4984,36 @@ private def normalizeJumpPreparation (ops : Array JumpPreparation) (before after
   return result ++ (orderJumpInputs before after casts).map JumpPreparation.cast
 
 /-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
-private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
-    (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
+private partial def canonBody (orderFor : RcOnlySlots → JoinPointId → Array Param → FnBody → Option (Array Nat × Array Bool))
+    (perms : Std.HashMap JoinPointId (Array Nat)) (rcOnly : RcOnlySlots := {}) : FnBody → FnBody
   | .jdecl j xs v b =>
-    let v := canonBody orderFor perms v
-    match orderFor j xs v with
-    | some order => .jdecl j (order.map (xs[·]!)) v (canonBody orderFor (perms.insert j order) b)
-    | none => .jdecl j xs v (canonBody orderFor perms b)
+    let v := canonBody orderFor perms rcOnly v
+    match orderFor rcOnly j xs v with
+    | some (order, mask) =>
+      let rcOnly' := if mask.any id then rcOnly.insert j mask else rcOnly
+      .jdecl j (order.map (xs[·]!)) v (canonBody orderFor (perms.insert j order) rcOnly' b)
+    | none => .jdecl j xs v (canonBody orderFor perms rcOnly b)
   | .jmp j ys => match perms[j]? with
     | some order => .jmp j (order.map (ys[·]!))
     | none => .jmp j ys
   | b@(.vdecl _ _ (.unbox _) _) =>
     let (ops, rest) := takeJumpPreparation b
-    let tail := canonBody orderFor perms rest
+    let tail := canonBody orderFor perms rcOnly rest
     let ops := match rest, tail with
       | .jmp _ before, .jmp _ after => normalizeJumpPreparation ops before after
       | _, _ => ops
     ops.foldr JumpPreparation.attach tail
-  | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms b)
-  | .set x i y b => .set x i y (canonBody orderFor perms b)
-  | .setTag x i b => .setTag x i (canonBody orderFor perms b)
-  | .uset x i y b => .uset x i y (canonBody orderFor perms b)
-  | .sset x i o y t b => .sset x i o y t (canonBody orderFor perms b)
-  | .inc x n c p b => .inc x n c p (canonBody orderFor perms b)
-  | .dec x n c p b => .dec x n c p (canonBody orderFor perms b)
-  | .del x b => .del x (canonBody orderFor perms b)
+  | .vdecl x t e b => .vdecl x t e (canonBody orderFor perms rcOnly b)
+  | .set x i y b => .set x i y (canonBody orderFor perms rcOnly b)
+  | .setTag x i b => .setTag x i (canonBody orderFor perms rcOnly b)
+  | .uset x i y b => .uset x i y (canonBody orderFor perms rcOnly b)
+  | .sset x i o y t b => .sset x i o y t (canonBody orderFor perms rcOnly b)
+  | .inc x n c p b => .inc x n c p (canonBody orderFor perms rcOnly b)
+  | .dec x n c p b => .dec x n c p (canonBody orderFor perms rcOnly b)
+  | .del x b => .del x (canonBody orderFor perms rcOnly b)
   | .case tid x t cs => .case tid x t (cs.map fun c => match c with
-    | .ctor i b => .ctor i (canonBody orderFor perms b)
-    | .default b => .default (canonBody orderFor perms b))
+    | .ctor i b => .ctor i (canonBody orderFor perms rcOnly b)
+    | .default b => .default (canonBody orderFor perms rcOnly b))
   | b => b
 
 private structure JoinTies where
@@ -5007,12 +5022,13 @@ private structure JoinTies where
   jumps : Array (Array Arg) := #[]
 
 /-- Contiguous ownership-only slots tied by `paramOrder`. -/
-private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := Id.run do
-  if xs.size < 2 then return #[]
-  let uses := usesBody {} v
+private def tiedParams (rcOnly : RcOnlySlots) (xs : Array Param) (v : FnBody) : Array (Nat × Nat) × Array Bool := Id.run do
+  let uses := usesBody {} v rcOnly
+  let mask := xs.map fun p => !uses.contains p.x.idx
+  if xs.size < 2 then return (#[], mask)
   let tracked : Std.HashSet Nat := xs.foldl (init := {}) fun acc p =>
     if uses.contains p.x.idx then acc else acc.insert p.x.idx
-  if tracked.size < 2 then return #[]
+  if tracked.size < 2 then return (#[], mask)
   let refs := ((rcUses tracked.contains v).run (0, {})).2.2
   let mut groups := #[]
   let mut start := 0
@@ -5023,18 +5039,19 @@ private def tiedParams (xs : Array Param) (v : FnBody) : Array (Nat × Nat) := I
         p.ty != q.ty || p.borrow != q.borrow || refs[p.x.idx]? != refs[q.x.idx]? then
       if stop > start + 1 then groups := groups.push (start, stop)
       start := stop
-  return groups
+  return (groups, mask)
 
-private partial def collectJoinTies (b : FnBody) : StateM (Std.HashMap JoinPointId JoinTies) Unit := do
+private partial def collectJoinTies (b : FnBody) (rcOnly : RcOnlySlots := {}) : StateM (Std.HashMap JoinPointId JoinTies) Unit := do
   match b with
   | .jdecl j xs v b =>
-    let groups := tiedParams xs v
+    let (groups, mask) := tiedParams rcOnly xs v
     unless groups.isEmpty do modify (·.insert j { size := xs.size, groups })
-    collectJoinTies v
-    collectJoinTies b
+    collectJoinTies v rcOnly
+    let rcOnly' := if mask.any id then rcOnly.insert j mask else rcOnly
+    collectJoinTies b rcOnly'
   | .jmp j ys => modify (·.modify j fun t => { t with jumps := t.jumps.push ys })
-  | .case _ _ _ alts => alts.forM fun a => collectJoinTies a.body
-  | b => unless b.isTerminal do collectJoinTies b.body
+  | .case _ _ _ alts => alts.forM fun a => collectJoinTies a.body rcOnly
+  | b => unless b.isTerminal do collectJoinTies b.body rcOnly
 
 private def argOrder : Arg → Nat
   | .erased => 0
@@ -5057,6 +5074,80 @@ private def JoinTies.order (ties : JoinTies) : Array Nat := Id.run do
       order := order.set! (start + i) ordered[i]!
   return order
 
+/-- Normalize IR `VarId` and `JoinPointId` namespaces separately so a join-point index never
+shadows a parameter or local variable of the same numeric index. -/
+private abbrev NormM := ReaderT (Std.HashMap Nat Nat × Std.HashMap Nat Nat) (StateM Nat)
+
+private def normFresh : NormM Nat :=
+  modifyGet fun n => (n, n + 1)
+
+private def normVar (x : VarId) : NormM VarId := do
+  return ⟨(← read).1.getD x.idx x.idx⟩
+
+private def normJP (j : JoinPointId) : NormM JoinPointId := do
+  return ⟨(← read).2.getD j.idx j.idx⟩
+
+private def normArg : Arg → NormM Arg
+  | .var x => return .var (← normVar x)
+  | .erased => return .erased
+
+private def normArgs (as : Array Arg) : NormM (Array Arg) :=
+  as.mapM normArg
+
+private def normExpr : IR.Expr → NormM IR.Expr
+  | .ctor i ys => return .ctor i (← normArgs ys)
+  | .reset n x => return .reset n (← normVar x)
+  | .reuse x i u ys => return .reuse (← normVar x) i u (← normArgs ys)
+  | .proj i x => return .proj i (← normVar x)
+  | .uproj i x => return .uproj i (← normVar x)
+  | .sproj n o x => return .sproj n o (← normVar x)
+  | .fap c ys => return .fap c (← normArgs ys)
+  | .pap c ys => return .pap c (← normArgs ys)
+  | .ap x ys => return .ap (← normVar x) (← normArgs ys)
+  | .box t x => return .box t (← normVar x)
+  | .unbox x => return .unbox (← normVar x)
+  | .isShared x => return .isShared (← normVar x)
+  | e@(.lit _) => return e
+
+private def withNormParams (ps : Array Param) (k : Array Param → NormM α) : NormM α := do
+  let (vm, jm) ← read
+  let mut vm := vm
+  let mut ps' := Array.mkEmpty ps.size
+  for p in ps do
+    let n ← normFresh
+    vm := vm.insert p.x.idx n
+    ps' := ps'.push { p with x := ⟨n⟩ }
+  withReader (fun _ => (vm, jm)) (k ps')
+
+private partial def normFnBody : FnBody → NormM FnBody
+  | .vdecl x t v b => do
+    let v ← normExpr v
+    let n ← normFresh
+    let b ← withReader (fun (vm, jm) => (vm.insert x.idx n, jm)) (normFnBody b)
+    return .vdecl ⟨n⟩ t v b
+  | .jdecl j ys v b => do
+    let (ys, v) ← withNormParams ys fun ys => return (ys, ← normFnBody v)
+    let n ← normFresh
+    let b ← withReader (fun (vm, jm) => (vm, jm.insert j.idx n)) (normFnBody b)
+    return .jdecl ⟨n⟩ ys v b
+  | .set x i y b => return .set (← normVar x) i (← normArg y) (← normFnBody b)
+  | .uset x i y b => return .uset (← normVar x) i (← normVar y) (← normFnBody b)
+  | .sset x i o y t b => return .sset (← normVar x) i o (← normVar y) t (← normFnBody b)
+  | .setTag x i b => return .setTag (← normVar x) i (← normFnBody b)
+  | .inc x n c p b => return .inc (← normVar x) n c p (← normFnBody b)
+  | .dec x n c p b => return .dec (← normVar x) n c p (← normFnBody b)
+  | .del x b => return .del (← normVar x) (← normFnBody b)
+  | .case tid x t cs => return .case tid (← normVar x) t (← cs.mapM fun c => c.modifyBodyM normFnBody)
+  | .jmp j ys => return .jmp (← normJP j) (← normArgs ys)
+  | .ret x => return .ret (← normArg x)
+  | .unreachable => return .unreachable
+
+private def normalizeDeclIds : IR.Decl → IR.Decl
+  | .fdecl f xs ty b info =>
+    let (xs', b') := ((withNormParams xs fun xs' => return (xs', ← normFnBody b)).run ({}, {})).run' 1
+    .fdecl f xs' ty b' info
+  | d => d
+
 private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
@@ -5065,7 +5156,7 @@ private def orderTiedJoins (d : IR.Decl) : IR.Decl :=
       let order := t.order
       if order == Array.range t.size then acc else acc.insert j order
     if orders.isEmpty then d
-    else (IR.Decl.fdecl f xs ty (canonBody (fun j _ _ => orders[j]?) {} b) info).normalizeIds
+    else normalizeDeclIds (.fdecl f xs ty (canonBody (fun _ j _ _ => orders[j]?.map (·, #[])) {} {} b) info)
   | _ => d
 
 private def ownershipRun (increment : Bool) (ops : Array (Nat × Nat × FnBody)) :
@@ -5098,8 +5189,8 @@ private def canonParams (params : Array Param) : Array Param :=
 private def normalizeArgumentSchedule (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
-    let b := canonBody (fun _ xs v => some (paramOrder xs v)) {} b
-    let normalized := (IR.Decl.fdecl f xs ty b info).normalizeIds
+    let b := canonBody (fun rcOnly _ xs v => some (paramOrder rcOnly xs v)) {} {} b
+    let normalized := normalizeDeclIds (IR.Decl.fdecl f xs ty b info)
     match orderTiedJoins normalized with
     | .fdecl f xs ty b info => .fdecl f (canonParams xs) ty (normalizeOwnershipRuns b) info
     | d => d
