@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Fixpoint
 public import LeapRefinement.Terms.Arena
 import all Aeneas.Std.Scalar.CheckedOps.Add

@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Levels.Compare
 import all Init.Data.List.Control
 

@@ -89,7 +89,7 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     refine ⟨f i.val, hf i hi, Leap.Host.Transfer.pages_get_of_decode inst hlay (by rw [hl]; exact hi)
       (hrep i hi) (fun idx _ h2 => by rw [him]; exact hf idx (by rw [hl] at h2; omega))
       (by rw [him]; exact hbytes)⟩
-  refine ⟨by simp [alloc.vec.Vec.new], fun fl hfl => ?_⟩
+  refine ⟨by simp [alloc.vec.Vec.new], fun h => by cases h, fun fl hfl => ?_⟩
   cases hfl
   refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
     fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
@@ -214,7 +214,7 @@ theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Are
     have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by simp [arenaLen, h.baseLen]
     exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
   past _ hi := arenaCell_none_of_ge h hi
-  base := ⟨by rw [h.baseLen], fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
+  base := ⟨by rw [h.baseLen], fun _ => h.baseLen.symm, fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
 
 theorem arenaVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : ArenaWF a) : (arenaVals a).length = arenaLen a :=
