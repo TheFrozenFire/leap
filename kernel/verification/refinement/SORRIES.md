@@ -1,6 +1,6 @@
 # Remaining `sorry` Inventory (`model-wave2`)
 
-Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layered}`. `theory/Model/*`, `Layered/{Terms,Nbe,Check,Session,Sim}/*`, `Host/*` (outside `Host/Transfer/*`), and `Statement/{Restrict,TraceSim,RealizesStep,Weakening,ConsistencyBridge,AnswerSim}` have 0 sorries.
+Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layered}`. `theory/Model/*`, `Layered/{Terms,Nbe,Check,Session,Sim}/*`, `Host/*` (outside `Host/Transfer/{Chains,EnvBranches}.lean`), and `Statement/{Restrict,TraceSim,RealizesStep,Weakening,ConsistencyBridge,AnswerSim}` have 0 sorries.
 
 ## Per-Milestone Summary
 
@@ -9,10 +9,10 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | M2 | 112 | 0 | 112 | 0 | 0 | 63 / 45 / 4 |
 | M3 | 102 | 0 | 100 | 1 | 1 | 31 / 71 / 0 |
 | M4 | 23 | 0 | 21 | 0 | 2 | 7 / 16 / 0 |
-| M5 | 93 | 19 | 65 | 0 | 9 | 59 / 34 / 0 |
+| M5 | 74 | 0 | 65 | 0 | 9 | 42 / 32 / 0 |
 | M6 | 63 | 0 | 63 | 0 | 0 | 27 / 34 / 2 |
 | M6d | 6 | 0 | 1 | 0 | 5 | 1 / 5 / 0 |
-| **Total** | **399** | **19** | **362** | **1** | **17** | **188 / 205 / 6** |
+| **Total** | **380** | **0** | **362** | **1** | **17** | **171 / 203 / 6** |
 
 ## Complete Inventory
 
@@ -373,7 +373,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `declare_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`declare_and_then_body_sim`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `declare_closure1_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`declare_inner_body_sim`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `declare_inner_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`add_typed_body_sim`) | S |
-| `src/LeapRefinement/Host/Transfer/Chains.lean` | `envBeginBody_transfer` | M5 | `c34cd01426` re-extraction; other sorry (`baseAppendBody_transfer`, `exclusiveBody_transfer`) | S |
+| `src/LeapRefinement/Host/Transfer/Chains.lean` | `envBeginBody_transfer` | M5 | `c34cd01426` re-extraction; other sorry (`baseAppendBody_transfer`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `generate_nested_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`with_saved_decls_body_sim`) | M |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `internerClearLocalBody_transfer` | M5 | `c34cd01426` re-extraction | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `map_shared_page_bytes_body_frame` | M5 | `c34cd01426` re-extraction | S |
@@ -383,29 +383,10 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `pages_trim_decoded_pages_body_frame` | M5 | `c34cd01426` re-extraction; other sorry (`pages_budget_visit_input_body_frame`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `release_checking_memory_body_frame` | M5 | `c34cd01426` re-extraction; other sorry (`pages_trim_decoded_pages_body_frame`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `save_decls_body_frame` | M5 | `c34cd01426` re-extraction | S |
-| `src/LeapRefinement/Host/Transfer/Chains.lean` | `termsFreezeBody_transfer` | M5 | `c34cd01426` re-extraction; other sorry (`baseAppendBody_transfer`, `exclusiveBody_transfer`) | S |
+| `src/LeapRefinement/Host/Transfer/Chains.lean` | `termsFreezeBody_transfer` | M5 | `c34cd01426` re-extraction; other sorry (`baseAppendBody_transfer`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `with_saved_decls_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`save_decls_body_frame`) | M |
-| `src/LeapRefinement/Host/Transfer/EnvBranches.lean` | `insert_arc_branch_confluent` | M5 | `c34cd01426` re-extraction; other sorry (`map_entry_insert_if_absent_eq_contains_insert`, `decl_map_clone_eq_self`) | M |
-| `src/LeapRefinement/Host/Transfer/EnvBranches.lean` | `map_entry_insert_if_absent_eq_contains_insert` | M5 | provable now | M |
-| `src/LeapRefinement/Host/Transfer/EnvBranches.lean` | `record_new_name_branch_confluent` | M5 | `c34cd01426` re-extraction; other sorry (`map_entry_insert_if_absent_eq_contains_insert`, `name_map_clone_eq_self`) | M |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `exclusiveBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `hasTransfer_bind` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `hasTransfer_iterate` | M5 | provable now | M |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `hasTransfer_lift` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `inputNewBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `levelInsertBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `levelInternBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `storeDefaultBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `termsDefaultBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `termsNewBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `universeDefaultBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/Exclusive.lean` | `universeLevelBody_transfer` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `decl_map_clone_eq_self` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `hashMap_clone_eq_self` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `hashSet_clone_eq_self` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `mapUndo_clone_eq_self` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `name_map_clone_eq_self` | M5 | provable now | S |
-| `src/LeapRefinement/Host/Transfer/MapClone.lean` | `storage_map_clone_eq_self` | M5 | provable now | S |
+| `src/LeapRefinement/Host/Transfer/EnvBranches.lean` | `insert_arc_branch_confluent` | M5 | `c34cd01426` re-extraction (restate on generated `insertArcBody`) | M |
+| `src/LeapRefinement/Host/Transfer/EnvBranches.lean` | `record_new_name_branch_confluent` | M5 | `c34cd01426` re-extraction (restate on generated `recordNewNameBody`) | M |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `non_vacuous_bad` | M5 | other sorry (`step_*`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `non_vacuous_good` | M5 | other sorry (`step_*`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_declare_def` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | M |
