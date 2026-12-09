@@ -301,7 +301,10 @@ theorem ChainOK.extend {es : List Entry} {chain : List Pred} {j : Nat}
     intro r hr
     rw [Model.Row.rename_id, hP]
     exact (Model.cone_sublist _ _ _ _).subset hr
-  obtain ⟨ev'⟩ := hchk _ .id hhosts (Model.RecStable.id _)
+  have hclosed : Model.RowRefsClosed
+      (Model.cone es[j].spelled (es.take j) es[j].decl es[j].rows) :=
+    Model.rowRefsClosed_cone_of_pred (chain[j]'hjc) hP (hinv.rows_take j)
+  obtain ⟨ev'⟩ := hchk hclosed _ .id hhosts (Model.RecStable.id _)
   have ev : Model.CheckEv (chain[j]'hjc) es[j].decl es[j].rows := by
     rw [Model.Decl.rename_id, Model.rows_rename_id] at ev'
     exact ev'

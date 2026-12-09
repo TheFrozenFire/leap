@@ -1,5 +1,6 @@
 import Layered.Stateful.Inductive
 import Layered.Stateful.Flush
+import Layered.Check.WriterDecodes
 import Model.Module.Dag
 
 /-!
@@ -2245,11 +2246,27 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
       (digestOfArray rawTc) := by
   sorry
 
-/-- Snapshot writer (`snapshot.encode.encode` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I):
-encodes a quiescent `RepM` input (via either the fresh 20-section or `shared_base_image` extending
-path, with zero `Arc::ptr_eq` axiom via `RepPacked.baseCoherence`) so that any `flat.Image.load`
-over a `Backing` exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List bootstrap.val)`. -/
+/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I):
+universally quantified over every 10-bit `PtrEqReplies` record `r` (so runs answering two
+`Arc::ptr_eq` calls on equal images differently are covered), encodes a quiescent `RepM` input
+via either the fresh 20-section or `shared_base_image` extending path so that any
+`flat.Image.load` over a `Backing` exposing `buf.bytes` satisfies
+`ImageEncodesInput img s (bytesOfU8List bootstrap.val)`. -/
 theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {r : Layered.Check.PtrEqReplies} {bootstrap : Slice Std.U8} {src : U64 × U64}
+    {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s bootstrap src ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing src = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List bootstrap.val) := by
+  sorry
+
+/-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
+`Layered.Check.encode_eq_some_reply`. -/
+theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {bootstrap : Slice Std.U8} {src : U64 × U64} {ioErr : core.io.error.Error} {buf : ByteBuf}
     (hrep : RepM s k g ctr) (hq : k.Quiescent)
     (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
@@ -2258,7 +2275,8 @@ theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
       BackingBytes backing buf.bytes →
       flat.Image.load backing src = .ok (.Ok img) →
       ImageEncodesInput img s (bytesOfU8List bootstrap.val) := by
-  sorry
+  obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
+  exact snapshot_encode_sim hrep hq hr
 
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
 structural `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
@@ -2276,19 +2294,20 @@ theorem from_image_sim {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
 
 /-- Bootstrap registry decoder (`parse.artifact.io.bootstrap.decode_bootstrap_registry`) paired
 with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: takes separate writer
-`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, proves that a successful load
-verifies the loader's sections and toolchain against the encoded bootstrap registry, and restores
+`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, quantifies over any `PtrEqReplies`
+record `r` on `Layered.Check.encodeReply r`, proves that a successful load verifies the loader's
+sections and toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
     {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
     {rawTcW rawTcL : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8} {hreg : reg.val.length ≤ Usize.max}
-    {ioErr : core.io.error.Error} {buf : ByteBuf}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     {threads : NonZeroUsize} (isRoot : Bool)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
     (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
-    (himgEnc : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+    (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s₀ (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
     (hload : (if isRoot then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)

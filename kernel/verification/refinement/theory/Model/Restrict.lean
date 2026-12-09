@@ -179,14 +179,15 @@ theorem rowsOf_restrict {sp : List Name} {before before' : List Entry}
     (fun r hr => by rw [Row.rename_id]; exact hcone r hr) (RecStable.id rs) hfresh hSafeRes hquot
   rwa [Decl.rename_id, rows_rename_id] at h
 
-/-- `Checks` transfers across any `before'` whose cone contains `cone sp before d rs`.
-Proof idea: weaken `Hosts P ν (cone sp before' d rs)` to `Hosts P ν (cone sp before d rs)`. -/
+/-- `Checks` transfers across any `before'` whose cone contains `cone sp before d rs` and pulls
+reference closure back. -/
 theorem checks_restrict {sp : List Name} {before before' : List Entry}
     {d : Decl} {rs : List Row}
     (hchk : Checks sp before d rs)
-    (hsub : ∀ r ∈ cone sp before d rs, r ∈ cone sp before' d rs) :
+    (hsub : ∀ r ∈ cone sp before d rs, r ∈ cone sp before' d rs)
+    (hclosed : RowRefsClosed (cone sp before' d rs) → RowRefsClosed (cone sp before d rs)) :
     Checks sp before' d rs :=
-  fun P ν hH hR => hchk P ν (fun r hr => hH r (hsub r hr)) hR
+  fun hcl' P ν hH hR => hchk (hclosed hcl') P ν (fun r hr => hH r (hsub r hr)) hR
 
 /-! ### Dependency-closed entry sublists -/
 
@@ -287,7 +288,24 @@ theorem checkEv_of_depClosedSublist {es es' : List Entry}
     intro row hrow
     rw [Row.rename_id, hP]
     exact hsub.coneIn r row hrow
-  obtain ⟨ev⟩ := h.checks _ _ he hck P .id hhosts (RecStable.id _)
+  have hrowsTake : ∀ (j : Nat) (e : Entry), (es'.take r.val)[j]? = some e →
+      RowsOf ((es'.take r.val).take j) e.decl e.rows := by
+    intro j e hj
+    have hjLt : j < (es'.take r.val).length := (List.getElem?_eq_some_iff.mp hj).1
+    have hjr : j < r.val := by simp only [List.length_take] at hjLt; omega
+    have hjLen : j < es'.length := Nat.lt_trans hjr r.isLt
+    rw [List.getElem?_take_of_lt hjr, List.getElem?_eq_getElem hjLen] at hj
+    injection hj with heq
+    subst heq
+    rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hjr)]
+    exact rowsOf_of_depClosedSublist h hsub ⟨j, hjLen⟩
+  have hclosed : RowRefsClosed
+      (cone (es'[r]).spelled (es.take (hsub.idx r).val) (es'[r]).decl (es'[r]).rows) := by
+    intro row hrow n hn
+    obtain ⟨y, hyL', hyn⟩ :=
+      rowRefsClosed_of_pred P hP hrowsTake row (hsub.coneIn r row hrow) n hn
+    exact ⟨y, cone_closed_refs hrow (hyn ▸ hn) (hsub.logical_take_subset r y hyL'), hyn⟩
+  obtain ⟨ev⟩ := h.checks _ _ he hck hclosed P .id hhosts (RecStable.id _)
   rw [Decl.rename_id, rows_rename_id] at ev
   exact ⟨ev⟩
 
@@ -426,6 +444,10 @@ theorem inv_of_depClosedSublist {es es' : List Entry}
   · intro i e hi hck
     obtain ⟨r, rfl, rfl, he'⟩ := he i e hi
     exact checks_restrict (h.checks _ _ he' hck) (cone_subset_of_depClosedSublist h hsub r)
+      (fun hcl' x hx n hn => by
+        obtain ⟨y, hy, hyn⟩ := hcl' x (cone_subset_of_depClosedSublist h hsub r x hx) n hn
+        exact ⟨y, cone_closed_refs hx (hyn ▸ hn)
+          (hsub.logical_take_subset r y ((cone_sublist _ _ _ _).subset hy)), hyn⟩)
   · intro i e hi
     obtain ⟨r, rfl, -, he'⟩ := he i e hi
     exact h.spelled _ _ he'

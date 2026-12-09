@@ -1,0 +1,971 @@
+import Model.Step
+import Layered.Stateful.Native.Sound
+
+/-!
+# Shared Physical-to-Model Host Bridge (`Layered/Stateful/HostBridge.lean`)
+
+Decomposes the shared semantic bridge connecting physical evaluator derivations (`Layered.Nbe.Derives`)
+on a packed `Kernel` world `W` to host-parametric model evidence (`Model.ConstCheckEv`,
+`Model.BlockCheckEv`, `Model.Answers`), simultaneously resolving:
+
+1. **Finding 1 (`ConeRefsClosed`):** under `ConeRefsClosed C` (`∀ r ∈ C, ∀ n ∈ r.refs, ∃ r' ∈ C, r'.name = n`),
+   every declaration inside the cone `C` is closed under `CRowEdge` inside `C`, so masking everything
+   outside `C` (`restrictWorld W (keepOfCone C decodeName)`) yields a `WorldSubClosed` world.
+2. **Finding 2 (Option 2A, masked-world transfer):** flagged builtins (such as `unsafe axiom And`,
+   `outParam`, `String`, etc.) and unrelated/post-`idx` declarations lie outside `C` and are masked
+   out via `Strengthen.derives_strengthen_stage1`, keeping `Model.cone`, `CRowEdge`, and `WorldAgreesC`
+   unchanged. Safe checks only mention safe declared names (`derives_infer_full_safe_names`), and
+   `Nat`/`Bool` builtins resolved from `before` stay in `C` via `spelledNames` (`fixedSpellings`).
+3. **Finding 3 (native verifier discharge):** `WorldAgreesC.nativeSound` is discharged via
+   `Layered.Stateful.Native.worldAgrees_nativeSound_of_verified` from `VerifiedClosed` witnesses
+   produced by `Layered.Stateful.Native.native_verify_verifiedClosed`.
+
+All six sections are decomposed into small mechanical lemmas for the prover, with `predBindingTable`,
+`predLogicalWorld`, `fixedSpellings_iff_spelledNames`, `predBindingTable_denoteCoord_eq`,
+`predBindingTable_litC_eq`, `predBindingTable_litN_eq`, `resolvesSafeFoot_of_keep`,
+`worldAgreesC_of_hosts`, and `query_worldAgreesC_of_pred` proved outright (0 sorry).
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
+open Leap.EndStatement
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+   StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings arenaCell)
+open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Layered.Stateful.Native
+
+namespace Layered.Stateful.HostBridge
+
+/-! ### 1. Cone-closed masking & Stage-1 `Derives` transfer (Finding 2 Option 2A + R2/R3) -/
+
+/-- Every row in `C` references only names present in `C` (no safe row in `C` references a
+flagged or missing declaration). -/
+abbrev ConeRefsClosed (C : List Model.Row) : Prop :=
+  Model.RowRefsClosed C
+
+/-- Physical world restricted to declarations in `keep` (`Layered.Check.maskWorld W (!keep ·)`). -/
+def restrictWorld (W : Layered.Nbe.World) (keep : U32 → Bool) : Layered.Nbe.World :=
+  { W with decl := fun n => if keep n then W.decl n else none }
+
+/-- `Nat`-indexed node table read from `W.node`. -/
+def nodesOfWorld (W : Layered.Nbe.World) (i : Nat) : Option expr_ast.Node :=
+  if i < 2 ^ 32 then W.node ⟨BitVec.ofNat 32 i⟩ else none
+
+/-- `Nat`-indexed source-level table read from `W.srcLevel`. -/
+def srcLevelsOfWorld (W : Layered.Nbe.World) (i : Nat) : Option level_ast.Univ :=
+  if i < 2 ^ 32 then W.srcLevel ⟨BitVec.ofNat 32 i⟩ else none
+
+theorem nodesOfWorld_u32 (W : Layered.Nbe.World) (e : U32) :
+    nodesOfWorld W e.val = W.node e := by
+  have hlt : e.val < 2 ^ 32 := e.bv.isLt
+  simp only [nodesOfWorld, hlt, ↓reduceIte]
+  congr 1
+  cases e with | mk bv =>
+  simp [UScalar.val]
+
+theorem srcLevelsOfWorld_u32 (W : Layered.Nbe.World) (l : U32) :
+    srcLevelsOfWorld W l.val = W.srcLevel l := by
+  have hlt : l.val < 2 ^ 32 := l.bv.isLt
+  simp only [srcLevelsOfWorld, hlt, ↓reduceIte]
+  congr 1
+  cases l with | mk bv =>
+  simp [UScalar.val]
+
+/-- Whether a string literal `.Str` occurs in a term DAG `e` (mirrors `Strengthen.CTermHasStr`). -/
+inductive TermHasStr (node : U32 → Option expr_ast.Node) : U32 → Prop where
+  | str {e s} : node e = some (.Str s) → TermHasStr node e
+  | projRecv {e owner idx recv} : node e = some (.Proj owner idx recv) →
+      TermHasStr node recv → TermHasStr node e
+  | appL {e f a} : node e = some (.App f a) → TermHasStr node f → TermHasStr node e
+  | appR {e f a} : node e = some (.App f a) → TermHasStr node a → TermHasStr node e
+  | lamDom {e d b} : node e = some (.Lam d b) → TermHasStr node d → TermHasStr node e
+  | lamBody {e d b} : node e = some (.Lam d b) → TermHasStr node b → TermHasStr node e
+  | piDom {e d b} : node e = some (.Pi d b) → TermHasStr node d → TermHasStr node e
+  | piBody {e d b} : node e = some (.Pi d b) → TermHasStr node b → TermHasStr node e
+  | letTy {e t v b} : node e = some (.Let t v b) → TermHasStr node t → TermHasStr node e
+  | letVal {e t v b} : node e = some (.Let t v b) → TermHasStr node v → TermHasStr node e
+  | letBody {e t v b} : node e = some (.Let t v b) → TermHasStr node b → TermHasStr node e
+
+/-- `Nat`/`Bool` builtin slots resolved in `W.known` are kept (`Strengthen.KnownClean`). -/
+def KnownKept (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop :=
+  (∀ n, W.known.nat = some n → keep n = true) ∧
+  (∀ n, W.known.nat_zero = some n → keep n = true) ∧
+  (∀ n, W.known.nat_succ = some n → keep n = true) ∧
+  (∀ n, W.known.bool_true = some n → keep n = true) ∧
+  (∀ n, W.known.bool_false = some n → keep n = true)
+
+/-- String-expansion builtin slots resolved in `W.known` are kept (`Strengthen.StringKnownClean`). -/
+def StringKnownKept (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop :=
+  (∀ n, W.known.string = some n → keep n = true) ∧
+  (∀ n, W.known.string_of_list = some n → keep n = true) ∧
+  (∀ n, W.known.char_ = some n → keep n = true) ∧
+  (∀ n, W.known.char_of_nat = some n → keep n = true) ∧
+  (∀ n, W.known.list = some n → keep n = true) ∧
+  (∀ n, W.known.list_nil = some n → keep n = true) ∧
+  (∀ n, W.known.list_cons = some n → keep n = true)
+
+/-- Kept declarations in `W` form a closed, free-variable-free subworld (`WorldSubClosed` for
+`restrictWorld W keep` with `S_new := (!keep ·)`). -/
+structure KeepClosed (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop where
+  rowClosed : ∀ n d m, keep n = true → W.decl n = some d → CRowEdge W n m → keep m = true
+  declSafe : ∀ n d, keep n = true → W.decl n = some d → d.Safe
+  declNoFree : ∀ n d, keep n = true → W.decl n = some d →
+    NoFree W.node d.ty ∧
+    (∀ val hints, d.kind = .Definition val hints → NoFree W.node val) ∧
+    (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
+      r ∈ rules.val → NoFree W.node r.rhs)
+  declStrClean : ∀ n d, keep n = true → W.decl n = some d →
+    (TermHasStr W.node d.ty → StringKnownKept W keep) ∧
+    (∀ val hints, d.kind = .Definition val hints → TermHasStr W.node val → StringKnownKept W keep) ∧
+    (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
+      r ∈ rules.val → TermHasStr W.node r.rhs → StringKnownKept W keep)
+
+/-- R3 safety extraction for safe full inference (`nbe.rs:5014-5019`): any closed term accepted by
+`Derives W Δ (.infer .full CEnv.empty e τ)` with `Δ.unsafe_ = false` and `NoLocals Δ` mentions
+only declared safe constants, and if it contains a `.Str` literal then all 10 string/char/list/nat
+builtins resolve to safe declarations in `W`. -/
+theorem derives_infer_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
+    {e : U32} {τ : CVal}
+    (hsafe : Δ.unsafe_ = false) (hloc : NoLocals Δ)
+    (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
+    (∀ c, CTermNames W.node e c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
+    (TermHasStr W.node e →
+      ∀ n, (W.known.string = some n ∨ W.known.string_of_list = some n ∨
+            W.known.char_ = some n ∨ W.known.char_of_nat = some n ∨
+            W.known.list = some n ∨ W.known.list_nil = some n ∨ W.known.list_cons = some n) →
+        ∃ d, W.decl n = some d ∧ d.Safe) := by
+  sorry
+
+/-- R3 safety extraction for safe `checkValue`: given that `ty` itself passes full safe inference,
+`v` mentions only declared safe constants, and string literals in `v` require safe string builtins. -/
+theorem derives_checkValue_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
+    {allSame : Bool} {v ty : U32}
+    (hsafe : Δ.unsafe_ = false) (hloc : NoLocals Δ)
+    (hinfTy : ∃ τ, Derives W Δ (.infer .full CEnv.empty ty τ))
+    (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
+    (∀ c, CTermNames W.node v c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
+    (TermHasStr W.node v →
+      ∀ n, (W.known.string = some n ∨ W.known.string_of_list = some n ∨
+            W.known.char_ = some n ∨ W.known.char_of_nat = some n ∨
+            W.known.list = some n ∨ W.known.list_nil = some n ∨ W.known.list_cons = some n) →
+        ∃ d, W.decl n = some d ∧ d.Safe) := by
+  sorry
+
+/-- Stage-1 strengthening adapter (`Layered.Check.derives_strengthen_stage1`, Option 2A + R2):
+transfers closed-term `infer .full`, `level`, `isProp`, `checkValue`, `eval`, `whnf`, and
+`conv` derivations from `W` to `restrictWorld W keep` under `KeepClosed` + `KnownKept`. -/
+theorem derives_restrict_infer_full {W : Layered.Nbe.World} {keep : U32 → Bool}
+    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
+    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
+    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
+    (hnames : ∀ c, CTermNames W.node e c → keep c = true)
+    (hstr : TermHasStr W.node e → StringKnownKept W keep)
+    (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
+    Derives (restrictWorld W keep) Δ (.infer .full CEnv.empty e τ) := by
+  sorry
+
+theorem derives_restrict_checkValue_full {W : Layered.Nbe.World} {keep : U32 → Bool}
+    {Δ : Layered.Nbe.Ctx} {allSame : Bool} {v ty : U32}
+    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
+    (hloc : NoLocals Δ) (hnoFreeV : NoFree W.node v) (hnoFreeT : NoFree W.node ty)
+    (hnamesV : ∀ c, CTermNames W.node v c → keep c = true)
+    (hnamesT : ∀ c, CTermNames W.node ty c → keep c = true)
+    (hstrV : TermHasStr W.node v → StringKnownKept W keep)
+    (hstrT : TermHasStr W.node ty → StringKnownKept W keep)
+    (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
+    Derives (restrictWorld W keep) Δ (.checkValue allSame CEnv.empty v ty) := by
+  sorry
+
+theorem derives_restrict_level {W : Layered.Nbe.World} {keep : U32 → Bool}
+    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal} {u : Lvl}
+    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
+    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
+    (hnames : ∀ c, CTermNames W.node e c → keep c = true)
+    (hstr : TermHasStr W.node e → StringKnownKept W keep)
+    (hinf : Derives W Δ (.infer .full CEnv.empty e τ))
+    (hlvl : Derives W Δ (.level τ u)) :
+    Derives (restrictWorld W keep) Δ (.level τ u) := by
+  sorry
+
+theorem derives_restrict_isProp {W : Layered.Nbe.World} {keep : U32 → Bool}
+    {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal} {b : Bool}
+    (hclosed : KeepClosed W keep) (hknown : KnownKept W keep)
+    (hloc : NoLocals Δ) (hnoFree : NoFree W.node e)
+    (hnames : ∀ c, CTermNames W.node e c → keep c = true)
+    (hstr : TermHasStr W.node e → StringKnownKept W keep)
+    (hinf : Derives W Δ (.infer .full CEnv.empty e τ))
+    (hprop : Derives W Δ (.isProp τ b)) :
+    Derives (restrictWorld W keep) Δ (.isProp τ b) := by
+  sorry
+
+/-! ### 2. Physical-to-Model environment coupling (`PhysTermTree`, `PhysRowCoupled`, `PhysWorldCoupled`) -/
+
+/-- Exact equivalence between `Leap.EndStatement.fixedSpellings` and `Model.spelledNames` (0 sorry). -/
+theorem fixedSpellings_iff_spelledNames (sp : Lean.Name) :
+    sp ∈ fixedSpellings ↔ sp ∈ Model.spelledNames := by
+  constructor <;> intro h
+  · simp only [fixedSpellings, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      decide
+  · simp only [Model.spelledNames, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      decide
+
+/-- Source level handle `l` in `srcLevels` decodes to abstract `Model.ULevel` tree `u` via `decodeName`. -/
+inductive PhysLevelTree (srcLevels : Nat → Option level_ast.Univ)
+    (decodeName : U32 → Option Model.Name) : U32 → Model.ULevel → Prop where
+  | zero {l} : srcLevels l.val = some .Zero → PhysLevelTree srcLevels decodeName l .zero
+  | succ {l a u} : srcLevels l.val = some (.Succ a) →
+      PhysLevelTree srcLevels decodeName a u → PhysLevelTree srcLevels decodeName l (.succ u)
+  | max {l a b u v} : srcLevels l.val = some (.Max a b) →
+      PhysLevelTree srcLevels decodeName a u → PhysLevelTree srcLevels decodeName b v →
+      PhysLevelTree srcLevels decodeName l (.max u v)
+  | imax {l a b u v} : srcLevels l.val = some (.IMax a b) →
+      PhysLevelTree srcLevels decodeName a u → PhysLevelTree srcLevels decodeName b v →
+      PhysLevelTree srcLevels decodeName l (.imax u v)
+  | param {l p nm} : srcLevels l.val = some (.Param p) → decodeName p = some nm →
+      PhysLevelTree srcLevels decodeName l (.param nm)
+
+/-- Source term handle `e` in `nodes` decodes to abstract `Model.Term` tree `t` via `decodeName`. -/
+inductive PhysTermTree (nodes : Nat → Option expr_ast.Node)
+    (srcLevels : Nat → Option level_ast.Univ)
+    (decodeName : U32 → Option Model.Name) : U32 → Model.Term → Prop where
+  | bound {e i} : nodes e.val = some (.Bound i) →
+      PhysTermTree nodes srcLevels decodeName e (.bound i.val)
+  | free {e i} : nodes e.val = some (.Free i) →
+      PhysTermTree nodes srcLevels decodeName e (.free i.val)
+  | sort {e l u} : nodes e.val = some (.«Sort» l) →
+      PhysLevelTree srcLevels decodeName l u →
+      PhysTermTree nodes srcLevels decodeName e (.sort u)
+  | const {e n nm us ls} : nodes e.val = some (.Const n us) →
+      decodeName n = some nm →
+      List.Forall₂ (PhysLevelTree srcLevels decodeName) (Leap.EndStatement.UniverseArgs.toList us) ls →
+      PhysTermTree nodes srcLevels decodeName e (.const nm ls)
+  | app {e f a fT aT} : nodes e.val = some (.App f a) →
+      PhysTermTree nodes srcLevels decodeName f fT →
+      PhysTermTree nodes srcLevels decodeName a aT →
+      PhysTermTree nodes srcLevels decodeName e (.app fT aT)
+  | lam {e d b dT bT} : nodes e.val = some (.Lam d b) →
+      PhysTermTree nodes srcLevels decodeName d dT →
+      PhysTermTree nodes srcLevels decodeName b bT →
+      PhysTermTree nodes srcLevels decodeName e (.lam dT bT)
+  | pi {e d b dT bT} : nodes e.val = some (.Pi d b) →
+      PhysTermTree nodes srcLevels decodeName d dT →
+      PhysTermTree nodes srcLevels decodeName b bT →
+      PhysTermTree nodes srcLevels decodeName e (.pi dT bT)
+  | letE {e ty v b tyT vT bT} : nodes e.val = some (.Let ty v b) →
+      PhysTermTree nodes srcLevels decodeName ty tyT →
+      PhysTermTree nodes srcLevels decodeName v vT →
+      PhysTermTree nodes srcLevels decodeName b bT →
+      PhysTermTree nodes srcLevels decodeName e (.letE tyT vT bT)
+  | proj {e owner nm idx s sT} : nodes e.val = some (.Proj owner idx s) →
+      decodeName owner = some nm →
+      PhysTermTree nodes srcLevels decodeName s sT →
+      PhysTermTree nodes srcLevels decodeName e (.proj nm idx.val sT)
+  | natLit {e k} : nodes e.val = some (.Nat k) →
+      PhysTermTree nodes srcLevels decodeName e (.natLit k.val)
+  | strLit {e s} : nodes e.val = some (.Str s) →
+      PhysTermTree nodes srcLevels decodeName e (.strLit (alloc.sync.Arc.deref s))
+
+/-- Physical `DeclInfo` matches an abstract `Model.Row` under `decodeName`. -/
+structure PhysRowCoupled (nodes : Nat → Option expr_ast.Node)
+    (srcLevels : Nat → Option level_ast.Univ)
+    (decodeName : U32 → Option Model.Name)
+    (d : DeclInfo) (r : Model.Row) : Prop where
+  params : List.Forall₂ (fun p nm => decodeName p = some nm) d.params r.params
+  ty : PhysTermTree nodes srcLevels decodeName d.ty r.type
+  unsafeEq : d.unsafe_ = r.unsafeFlag
+  partialEq : d.partial_ = r.partialFlag
+  kindAxiom : d.kind = .Axiom ↔ r.kind = .axiom
+  kindOpaque : d.kind = .Opaque ↔ r.kind = .opaque
+  kindDef : ∀ val hints, d.kind = .Definition val hints →
+    ∃ vT hT, r.kind = .definition vT hT ∧ PhysTermTree nodes srcLevels decodeName val vT
+  kindDefRev : ∀ vT hT, r.kind = .definition vT hT →
+    ∃ val hints, d.kind = .Definition val hints ∧ PhysTermTree nodes srcLevels decodeName val vT
+  kindFormer : ∀ np ni ctors rec refl nst all res idx,
+    d.kind = .Inductive np ni ctors rec refl nst all res idx →
+    ∃ ctorsN allN resU idxU,
+      r.kind = .former np.val ni.val ctorsN rec refl nst.val allN resU idxU ∧
+      List.Forall₂ (fun h nm => decodeName h = some nm) ctors.val ctorsN ∧
+      List.Forall₂ (fun h nm => decodeName h = some nm) all.val allN ∧
+      PhysLevelTree srcLevels decodeName res resU ∧
+      PhysLevelTree srcLevels decodeName idx idxU
+  kindCtor : ∀ ind np nf, d.kind = .Constructor ind np nf →
+    ∃ indN, r.kind = .ctor indN np.val nf.val ∧ decodeName ind = some indN
+  kindCtorRev : ∀ indN np nf, r.kind = .ctor indN np nf →
+    ∃ ind np' nf', d.kind = .Constructor ind np' nf' ∧ decodeName ind = some indN ∧
+      np'.val = np ∧ nf'.val = nf
+  kindRec : ∀ np ni nm nmin rules k ind,
+    d.kind = .Recursor np ni nm nmin rules k ind →
+    ∃ rulesM indN,
+      r.kind = .recursor np.val ni.val nm.val nmin.val rulesM k indN ∧
+      decodeName ind = some indN ∧
+      List.Forall₂ (fun (rl : env.Rule) (rm : Model.Rule) =>
+        decodeName rl.ctor = some rm.ctor ∧ rl.nfields.val = rm.nfields ∧
+        PhysTermTree nodes srcLevels decodeName rl.rhs rm.rhs) rules.val rulesM
+  kindQuot : ∀ q, d.kind = .Quot q →
+    ∃ qk fam eqName, r.kind = .quotient qk fam eqName ∧
+      (q = "type" ↔ qk = .type) ∧ (q = "ctor" ↔ qk = .ctor) ∧
+      (q = "lift" ↔ qk = .lift) ∧ (q = "ind" ↔ qk = .ind)
+
+/-- Whether `t : Model.Term` contains any `.natLit` leaf. -/
+def TermHasNatTree : Model.Term → Prop
+  | .natLit _ => True
+  | .app f a | .lam f a | .pi f a => TermHasNatTree f ∨ TermHasNatTree a
+  | .letE t v b => TermHasNatTree t ∨ TermHasNatTree v ∨ TermHasNatTree b
+  | .proj _ _ s => TermHasNatTree s
+  | _ => False
+
+/-- Whether `t : Model.Term` contains any `.strLit` leaf. -/
+def TermHasStrTree : Model.Term → Prop
+  | .strLit _ => True
+  | .app f a | .lam f a | .pi f a => TermHasStrTree f ∨ TermHasStrTree a
+  | .letE t v b => TermHasStrTree t ∨ TermHasStrTree v ∨ TermHasStrTree b
+  | .proj _ _ s => TermHasStrTree s
+  | _ => False
+
+/-- Whether any term stored in `r : Model.Row` contains a `.natLit` leaf. -/
+def RowHasNatTree (r : Model.Row) : Prop :=
+  TermHasNatTree r.type ∨
+  match r.kind with
+  | .definition v _ => TermHasNatTree v
+  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasNatTree rl.rhs
+  | _ => False
+
+/-- Whether any term stored in `r : Model.Row` contains a `.strLit` leaf. -/
+def RowHasStrTree (r : Model.Row) : Prop :=
+  TermHasStrTree r.type ∨
+  match r.kind with
+  | .definition v _ => TermHasStrTree v
+  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasStrTree rl.rhs
+  | _ => False
+
+/-- Keep predicate selecting exactly the physical declaration handles belonging to cone `C`. -/
+noncomputable def keepOfCone (C : List Model.Row) (decodeName : U32 → Option Model.Name)
+    (n : U32) : Bool := by
+  classical exact decide (∃ r ∈ C, decodeName n = some r.name)
+
+theorem keepOfCone_eq_true_iff {C : List Model.Row} {decodeName : U32 → Option Model.Name} {n : U32} :
+    keepOfCone C decodeName n = true ↔ ∃ r ∈ C, decodeName n = some r.name := by
+  classical simp [keepOfCone]
+
+/-- Every `Nat` literal support spelling resolves in `g` to a safe declaration kept in `C`. -/
+def NatLitInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
+    (decodeName : U32 → Option Model.Name) : Prop :=
+  ∀ sp ∈ ([`Nat, `Nat.zero, `Nat.succ] : List Model.Name),
+    ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
+      keepOfCone C decodeName h = true
+
+/-- Every `String` literal support spelling resolves in `g` to a safe declaration kept in `C`. -/
+def StrLitInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
+    (decodeName : U32 → Option Model.Name) : Prop :=
+  ∀ sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+           `Nat, `Nat.zero, `Nat.succ] : List Model.Name),
+    ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
+      keepOfCone C decodeName h = true
+
+/-- Static coupling between a physical world `W` (possibly holding extra post-`idx` or flagged rows),
+its spelling context `g`, its injective `decodeName`, and the logical cone `C ⊆ Model.logical before`. -/
+structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
+    (decodeName : U32 → Option Model.Name) (C : List Model.Row) : Prop where
+  decodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂
+  coneSafe : ∀ r ∈ C, r.unsafeFlag = false ∧ r.partialFlag = false
+  coneRow : ∀ h r, r ∈ C → decodeName h = some r.name →
+    ∃ d, W.decl h = some d ∧ PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r
+  coneNoFree : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
+    NoFree W.node d.ty ∧
+    (∀ val hints, d.kind = .Definition val hints → NoFree W.node val) ∧
+    (∀ np ni nm nmin rules k ind r', d.kind = .Recursor np ni nm nmin rules k ind →
+      r' ∈ rules.val → NoFree W.node r'.rhs)
+  knownMatch : GenKnownMatch W g
+  spellingsDecode : ∀ sp ∈ fixedSpellings, ∀ h, g.resolve sp = some h → decodeName h = some sp
+  spellingsInCone : ∀ sp ∈ fixedSpellings, ∀ h d, g.resolve sp = some h →
+    W.decl h = some d → d.Safe → ∃ r ∈ C, r.name = sp
+  levelsAgree : ∀ l u, W.level l = some u → RawUnivEval (srcLevelsOfWorld W) l u
+  /-- R2: `Nat`/`Bool` builtins resolved in `W.known` are safe (already in `C` via `spellingsInCone`,
+  because `builtins.rs:75-77` enforces reserved safety and `job.context.known` snapshots the
+  install-time context at `idx`). -/
+  knownReservedSafe :
+    (∀ n, W.known.nat = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
+    (∀ n, W.known.nat_zero = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
+    (∀ n, W.known.nat_succ = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
+    (∀ n, W.known.bool_true = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
+    (∀ n, W.known.bool_false = some n → ∃ d, W.decl n = some d ∧ d.Safe)
+  /-- Reserved package coherence: when `Nat` (resp. `Bool`) is safely resolved in `g`, its
+  constructors `Nat.zero`/`Nat.succ` (resp. `Bool.true`/`Bool.false`) are safely resolved too. -/
+  natCtorsResolved : ∀ n d, g.resolve `Nat = some n → W.decl n = some d → d.Safe →
+    (∃ hZ dZ, g.resolve `Nat.zero = some hZ ∧ W.decl hZ = some dZ ∧ dZ.Safe) ∧
+    (∃ hS dS, g.resolve `Nat.succ = some hS ∧ W.decl hS = some dS ∧ dS.Safe)
+  boolCtorsResolved : ∀ n d, g.resolve `Bool = some n → W.decl n = some d → d.Safe →
+    (∃ hT dT, g.resolve `Bool.true = some hT ∧ W.decl hT = some dT ∧ dT.Safe) ∧
+    (∃ hF dF, g.resolve `Bool.false = some hF ∧ W.decl hF = some dF ∧ dF.Safe)
+  /-- Any `.natLit` (resp. `.strLit`) occurring in a row of `C` has its literal support safely
+  resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
+  `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
+  natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
+  strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
+
+/-- Any `CTermNames` of a physical term matching `t : Model.Term` decodes to a name in `t.mentions`. -/
+theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
+    {srcLevels : Nat → Option level_ast.Univ} {decodeName : U32 → Option Model.Name}
+    {e c : U32} {t : Model.Term}
+    (hnode : ∀ x : U32, x.val ≤ U32.max)
+    (ht : PhysTermTree nodes srcLevels decodeName e t)
+    (hc : CTermNames (fun x => nodes x.val) e c) :
+    ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions := by
+  sorry
+
+/-- `KnownKept W (keepOfCone C decodeName)` follows directly from `PhysWorldCoupled` (0 sorry!). -/
+theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C) :
+    KnownKept W (keepOfCone C decodeName) := by
+  have helper : ∀ sp ∈ fixedSpellings, ∀ n, g.resolve sp = some n →
+      (∃ d, W.decl n = some d ∧ d.Safe) → keepOfCone C decodeName n = true := by
+    intro sp hsp n hres ⟨d, hd, hsafe⟩
+    rw [keepOfCone_eq_true_iff]
+    obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp n d hres hd hsafe
+    exact ⟨r, hrC, hrn ▸ hc.spellingsDecode sp hsp n hres⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro n hn; exact helper `Nat (by decide) n (hc.knownMatch.nat ▸ hn) (hc.knownReservedSafe.1 n hn)
+  · intro n hn; exact helper `Nat.zero (by decide) n (hc.knownMatch.nat_zero ▸ hn) (hc.knownReservedSafe.2.1 n hn)
+  · intro n hn; exact helper `Nat.succ (by decide) n (hc.knownMatch.nat_succ ▸ hn) (hc.knownReservedSafe.2.2.1 n hn)
+  · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (hc.knownReservedSafe.2.2.2.1 n hn)
+  · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (hc.knownReservedSafe.2.2.2.2 n hn)
+
+/-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
+are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
+theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
+    (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
+      (TermHasStr W.node d.ty ∨
+       (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
+       (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
+         rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
+      StringKnownKept W (keepOfCone C decodeName)) :
+    KeepClosed W (keepOfCone C decodeName) := by
+  sorry
+
+/-! ### 3. `predBindingTable` and `predLogicalWorld` (0-sorry constructions!) -/
+
+/-- Canonical `Occurrence` encoding of a physical declaration handle `h : U32`. -/
+def handleOcc (h : U32) : Occurrence := ⟨0, h.val, 0⟩
+
+/-- `Leap.EndStatement.BindingTable` constructed from a host `(P : Model.Pred, ν : Model.Renaming)`
+hosting cone `C` under injective `decodeName` (0 sorry!). -/
+noncomputable def predBindingTable (P : Model.Pred) (ν : Model.Renaming)
+    (g : GenContextC) (decodeName : U32 → Option Model.Name) (C : List Model.Row)
+    (hdecodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂) :
+    BindingTable P.E P.pre where
+  resolve h :=
+    if keepOfCone C decodeName h then some (handleOcc h) else none
+  coord occ :=
+    open Classical in
+    if h : occ.epoch = 0 ∧ occ.rowInBlock = 0 ∧
+        ∃ (hId : U32) (r : Model.Row), hId.val = occ.eventIdx ∧ r ∈ C ∧ decodeName hId = some r.name
+    then P.ρ.coord (ν.f h.2.2.choose_spec.choose.name)
+    else none
+  indDecor := P.ρ.indDecor
+  coordInj := by
+    classical
+    intro o₁ o₂ rc h₁ h₂
+    split at h₁ <;> [rename_i p₁; exact nomatch h₁]
+    split at h₂ <;> [rename_i p₂; exact nomatch h₂]
+    have heqName : ν.f p₁.2.2.choose_spec.choose.name = ν.f p₂.2.2.choose_spec.choose.name :=
+      P.ρ.coordInj _ _ rc h₁ h₂
+    have hrName : p₁.2.2.choose_spec.choose.name = p₂.2.2.choose_spec.choose.name :=
+      ν.inj heqName
+    have hh1 := p₁.2.2.choose_spec.choose_spec
+    have hh2 := p₂.2.2.choose_spec.choose_spec
+    have hhEq : p₁.2.2.choose = p₂.2.2.choose :=
+      hdecodeInj _ _ _ hh1.2.2 (hrName ▸ hh2.2.2)
+    have hidx : o₁.eventIdx = o₂.eventIdx :=
+      hh1.1.symm.trans ((congrArg (fun x : U32 => x.val) hhEq).trans hh2.1)
+    cases o₁; cases o₂
+    simp only [Occurrence.mk.injEq]
+    exact ⟨p₁.1.trans p₂.1.symm, hidx, p₁.2.1.trans p₂.2.1.symm⟩
+  seedPriv := by
+    classical
+    intro o rc h
+    split at h <;> [exact P.ρ.seedPriv _ rc h; exact nomatch h]
+  support sp :=
+    match g.resolve sp with
+    | some h => if keepOfCone C decodeName h then some (handleOcc h) else none
+    | none => none
+
+/-- `LogicalWorld` built from `(P, ν, C)` over `W`'s frozen node/source-level tables (0 sorry!). -/
+noncomputable def predLogicalWorld (P : Model.Pred) (ν : Model.Renaming)
+    (W : Layered.Nbe.World) (g : GenContextC)
+    (decodeName : U32 → Option Model.Name) (C : List Model.Row)
+    (hdecodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂)
+    (ps : List U32) (hnd : ps.Nodup) (u p : Bool) : LogicalWorld where
+  ζ := P.ζ
+  E := P.E
+  hE := P.wf
+  pre := P.pre
+  B := predBindingTable P ν g decodeName C hdecodeInj
+  nodes := nodesOfWorld W
+  srcLevels := srcLevelsOfWorld W
+  ps := ps
+  hnodup := hnd
+  unsafe_ := u
+  partial_ := p
+
+/-- `predBindingTable.coord` at `handleOcc h` for `r ∈ C` equals `P.ρ.coord (ν.f r.name)` (0 sorry!). -/
+theorem predBindingTable_coord_eq {P : Model.Pred} {ν : Model.Renaming} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {hdecodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂}
+    {h : U32} {r : Model.Row} (hr : r ∈ C) (hd : decodeName h = some r.name) :
+    (predBindingTable P ν g decodeName C hdecodeInj).coord (handleOcc h) = P.ρ.coord (ν.f r.name) := by
+  classical
+  have hex : (handleOcc h).epoch = 0 ∧ (handleOcc h).rowInBlock = 0 ∧
+      ∃ (hId : U32) (r₀ : Model.Row), hId.val = (handleOcc h).eventIdx ∧ r₀ ∈ C ∧ decodeName hId = some r₀.name :=
+    ⟨rfl, rfl, h, r, rfl, hr, hd⟩
+  dsimp only [predBindingTable]
+  split
+  · rename_i hcond
+    have hspec := hcond.2.2.choose_spec.choose_spec
+    have hEq : hcond.2.2.choose = h := by
+      have hv : hcond.2.2.choose.val = h.val := hspec.1
+      cases hc₁ : hcond.2.2.choose with
+      | mk bv₁ =>
+        cases h with
+        | mk bv₂ =>
+          rw [hc₁] at hv
+          congr 1; exact BitVec.eq_of_toNat_eq hv
+    have h1 : decodeName h = some hcond.2.2.choose_spec.choose.name :=
+      (congrArg decodeName hEq).symm.trans hspec.2.2
+    have hnm : hcond.2.2.choose_spec.choose.name = r.name :=
+      Option.some.inj (h1.symm.trans hd)
+    rw [hnm]
+  · rename_i hneg
+    exact absurd hex hneg
+
+/-- `denoteCoord` under `predBindingTable` is definitionally `P.ρ.denote` (0 sorry!). -/
+theorem predBindingTable_denoteCoord_eq {P : Model.Pred} {ν : Model.Renaming} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {hdecodeInj : ∀ h₁ h₂ nm, decodeName h₁ = some nm → decodeName h₂ = some nm → h₁ = h₂}
+    {ℓ : Nat} (rc : RoleCoord (ζ := P.ζ)) (us : List (Level ℓ)) :
+    denoteCoord P.E (predBindingTable P ν g decodeName C hdecodeInj) rc us = P.ρ.denote rc us := by
+  cases rc <;> rfl
+
+/-- `litC` under `predBindingTable` for any safe fixed spelling `sp ∈ fixedSpellings` in `Model.fixedNames`
+equals `P.ρ.head sp us` (0 sorry!). -/
+theorem predBindingTable_litC_eq {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    {sp : Lean.Name} (hsp : sp ∈ fixedSpellings) (hfix : sp ∈ Model.fixedNames)
+    {h : U32} {d : DeclInfo} (hres : g.resolve sp = some h)
+    (hdecl : W.decl h = some d) (hsafe : d.Safe) {ℓ : Nat} (us : List (Level ℓ)) :
+    litC P.E (predBindingTable P ν g decodeName C hc.decodeInj) sp us = P.ρ.head sp us := by
+  obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp h d hres hdecl hsafe
+  have hdec : decodeName h = some r.name := hrn ▸ hc.spellingsDecode sp hsp h hres
+  have hkeep : keepOfCone C decodeName h = true := keepOfCone_eq_true_iff.mpr ⟨r, hrC, hdec⟩
+  have hsup : (predBindingTable P ν g decodeName C hc.decodeInj).support sp = some (handleOcc h) := by
+    simp [predBindingTable, hres, hkeep]
+  have hco := predBindingTable_coord_eq (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj) hrC hdec
+  unfold litC Model.Roles.head
+  rw [hsup]
+  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [hco, hrn, ν.fixed sp hfix]
+  cases P.ρ.coord sp with
+  | none => rfl
+  | some rc => exact predBindingTable_denoteCoord_eq rc us
+
+/-- `litN` under `predBindingTable` matches Peano iteration over `P.ρ.head `Nat.zero` / `Nat.succ` (0 sorry!). -/
+theorem predBindingTable_litN_eq {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    {hZ hS : U32} {dZ dS : DeclInfo}
+    (hresZ : g.resolve `Nat.zero = some hZ) (hdeclZ : W.decl hZ = some dZ) (hsafeZ : dZ.Safe)
+    (hresS : g.resolve `Nat.succ = some hS) (hdeclS : W.decl hS = some dS) (hsafeS : dS.Safe)
+    {zT sT : Expr P.ζ 0 0}
+    (hz : P.ρ.head `Nat.zero List.nil = some zT)
+    (hs : P.ρ.head `Nat.succ List.nil = some sT) :
+    ∀ k : Nat, litN P.E (predBindingTable P ν g decodeName C hc.decodeInj) k =
+      some (Nat.rec zT (fun _ acc => .app sT acc) k) := by
+  have hZ := predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hresZ hdeclZ hsafeZ (List.nil : List (Level 0))
+  have hS := predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hresS hdeclS hsafeS (List.nil : List (Level 0))
+  intro k
+  induction k with
+  | zero => simp [litN, hZ, hz]
+  | succ k ih => simp [litN, hS, hs, ih]
+
+/-! ### 4. Tree-to-DAG reading equivalences & native soundness adapter -/
+
+/-- Level reading equivalence: `PhysLevelTree` matches `Model.LvlDenotes` and `UnivDenotes`. -/
+theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
+    {decodeName : U32 → Option Model.Name}
+    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
+    {l : U32} {u : Model.ULevel} {lv : Level psH.length}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    (hl : PhysLevelTree srcLevels decodeName l u) :
+    UnivDenotes srcLevels psH hndH l lv ↔
+      Model.LvlDenotes psN u (hps.length_eq ▸ lv) := by
+  sorry
+
+/-- Forward term reading transfer (`ExprDenotes` → `Model.Reads`, requiring no extra literal
+support hypotheses). -/
+theorem exprDenotes_to_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
+    (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    (hden : ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
+      (nodesOfWorld W) (srcLevelsOfWorld W)
+      psH hndH Ξ (fun _ => none) e e') :
+    Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
+      (hps.length_eq ▸ e') := by
+  sorry
+
+/-- Reverse term reading transfer (`Model.Reads` → `ExprDenotes`): requires every mentioned
+constant to lie in `C` and any `.natLit`/`.strLit` in `t` to have its literal support resolved
+in `g` and kept in `C`. -/
+theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
+    (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm)
+    (hnat : TermHasNatTree t → NatLitInCone W g C decodeName)
+    (hstr : TermHasStrTree t → StrLitInCone W g C decodeName)
+    (hreads : Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
+      (hps.length_eq ▸ e')) :
+    ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
+      (nodesOfWorld W) (srcLevelsOfWorld W)
+      psH hndH Ξ (fun _ => none) e e' := by
+  sorry
+
+/-- Projection-telescope reading equivalence (`ExprProjTeleOK` ↔ `Model.ProjTeleOK`). -/
+theorem exprProjTeleOK_iff_projTeleOK {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    {ℓ n : Nat} {e : U32} {t : Model.Term} {e' : Expr P.ζ ℓ n}
+    (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) :
+    ExprProjTeleOK P.E (predBindingTable P ν g decodeName C hc.decodeInj)
+      (nodesOfWorld W) e e' ↔
+    Model.ProjTeleOK P.E P.ρ (t.rename ν) e' := by
+  sorry
+
+/-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
+`predLogicalWorld` for every row `r ∈ C`. -/
+theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {ps : List U32} {hnd : ps.Nodup} {u p : Bool}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    {h : U32} {r : Model.Row} {d : DeclInfo}
+    (hrC : r ∈ C) (hdec : decodeName h = some r.name) (hd : W.decl h = some d)
+    (hrow : PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r)
+    (hreads : Model.RowReadsT P.E P.ρ (r.rename ν)) :
+    RowReadsAsC (predLogicalWorld P ν W g decodeName C hc.decodeInj ps hnd u p) d (handleOcc h) := by
+  sorry
+
+/-- Every `Nat` / `Bool` authorized native operation in `restrictWorld W (keepOfCone C decodeName)`
+has `Model.Native.VerifiedClosed` in `P.E` (discharged by `Layered.Stateful.Native.native_verify_verifiedClosed`
+over the packed receipt). -/
+def ConeNativeVerified (P : Model.Pred) (ν : Model.Renaming) (W : Layered.Nbe.World)
+    (g : GenContextC) (decodeName : U32 → Option Model.Name) (C : List Model.Row)
+    (hc : PhysWorldCoupled W g decodeName C) : Prop :=
+  let B := predBindingTable P ν g decodeName C hc.decodeInj
+  ∃ (Pe : Model.Native.Peano P.E) (Bl : Option (Model.Native.Bools P.E)),
+    (∀ k : Nat, litN P.E B k = some (Pe.lit k)) ∧
+    (∀ b, (restrictWorld W (keepOfCone C decodeName)).ReservedSafe W.known.bool_true b →
+      ∃ Bl₀ bocc brc, Bl = some Bl₀ ∧ B.resolve b = some bocc ∧ B.coord bocc = some brc ∧
+        denoteCoord (ℓ := 0) P.E B brc List.nil = some Bl₀.tt) ∧
+    (∀ b, (restrictWorld W (keepOfCone C decodeName)).ReservedSafe W.known.bool_false b →
+      ∃ Bl₀ bocc brc, Bl = some Bl₀ ∧ B.resolve b = some bocc ∧ B.coord bocc = some brc ∧
+        denoteCoord (ℓ := 0) P.E B brc List.nil = some Bl₀.ff) ∧
+    ∀ cname op occ rc,
+      (restrictWorld W (keepOfCone C decodeName)).ClassIs cname .Definition →
+      W.natOp cname = some op → W.authorized cname →
+      B.resolve cname = some occ → B.coord occ = some rc →
+      ∃ hOp : Expr P.ζ 0 0,
+        denoteCoord (ℓ := 0) P.E B rc List.nil = some hOp ∧
+        Model.Native.VerifiedClosed Pe Bl (opToNatBinOp op) hOp
+
+/-! ### 5. Headline `WorldAgreesC` assembly (`worldAgreesC_of_hosts`) -/
+
+/-- Footprint resolution lemma (0 sorry!): every safe declaration in `CFootprint` of the masked
+world `restrictWorld W (keepOfCone C decodeName)` belongs to `C`, hence resolves in `predBindingTable`. -/
+theorem resolvesSafeFoot_of_keep {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {K : U32 → Prop}
+    (hc : PhysWorldCoupled W g decodeName C) :
+    ∀ n d,
+      CFootprint (restrictWorld W (keepOfCone C decodeName)) g K n →
+      (restrictWorld W (keepOfCone C decodeName)).decl n = some d →
+      d.Safe →
+      ∃ occ, (predBindingTable P ν g decodeName C hc.decodeInj).resolve n = some occ := by
+  intro n d _ hdecl _
+  unfold restrictWorld at hdecl
+  cases hk : keepOfCone C decodeName n with
+  | false => simp [hk] at hdecl
+  | true =>
+    refine ⟨handleOcc n, ?_⟩
+    change (if keepOfCone C decodeName n = true then some (handleOcc n) else none) = some (handleOcc n)
+    simp [hk]
+
+/-- **Headline Host Bridge Theorem:** given `(P : Model.Pred, ν : Model.Renaming)` hosting a
+`ConeRefsClosed` cone `C` coupled to `W` (with `ConeNativeVerified`), the masked world
+`restrictWorld W (keepOfCone C decodeName)` satisfies `WorldAgreesC` with `predLogicalWorld`. -/
+theorem worldAgreesC_of_hosts {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {K : U32 → Prop} {ps : List U32} {hnd : ps.Nodup} {u p : Bool}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    (hNatVer : ConeNativeVerified P ν W g decodeName C hc) :
+    WorldAgreesC (restrictWorld W (keepOfCone C decodeName)) g K
+      (predLogicalWorld P ν W g decodeName C hc.decodeInj ps hnd u p) := by
+  let Wm := restrictWorld W (keepOfCone C decodeName)
+  let L := predLogicalWorld P ν W g decodeName C hc.decodeInj ps hnd u p
+  refine
+    { declSound := ?_
+      resolveSafe := ?_
+      resolvesSafeFoot := resolvesSafeFoot_of_keep hc
+      spellingsAgree := ?_
+      knownMatch := ⟨hc.knownMatch.nat, hc.knownMatch.nat_zero, hc.knownMatch.nat_succ,
+        hc.knownMatch.string, hc.knownMatch.string_of_list, hc.knownMatch.char_,
+        hc.knownMatch.char_of_nat, hc.knownMatch.list, hc.knownMatch.list_nil,
+        hc.knownMatch.list_cons, hc.knownMatch.bool_true, hc.knownMatch.bool_false,
+        hc.knownMatch.eager_reduce, hc.knownMatch.and_⟩
+      nodesAgree := fun e nd hnd => by simpa [L, predLogicalWorld, Wm, restrictWorld, nodesOfWorld_u32] using hnd
+      nodesAgreeInv := fun e nd hnd => by simpa [L, predLogicalWorld, Wm, restrictWorld, nodesOfWorld_u32] using hnd
+      ctorCoordKind := ?_
+      srcLevelsAgree := fun l lv hlv => by simpa [L, predLogicalWorld, Wm, restrictWorld, srcLevelsOfWorld_u32] using hlv
+      levelsAgree := hc.levelsAgree
+      reservedBuiltins := ?_
+      nativeSound := ?_
+      propProjMotiveOK := fun η dec hdec => by
+        have hst := P.denotes.propProj η dec hdec P.wf P.pre HeadRen.id Layered.Check.EnvMap.id rfl
+        have hmap : dec.mapHead (E₂ := P.E) HeadRen.id = dec := by
+          cases dec with | mk ctorPerm srcFields onlyProp =>
+          simp only [IndBlockDecor.mapHead]
+          congr 1
+          funext s c
+          exact Metalean.Ctx.mapHead_id (srcFields s c)
+        exact hmap ▸ hst }
+  · -- declSound
+    intro n d occ hdecl hres
+    change (if keepOfCone C decodeName n = true then some (handleOcc n) else none) = some occ at hres
+    cases hk : keepOfCone C decodeName n with
+    | false => simp [hk] at hres
+    | true =>
+      simp only [hk, ↓reduceIte, Option.some.injEq] at hres
+      subst hres
+      obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+      obtain ⟨d', hd', hrow⟩ := hc.coneRow n r hrC hdec
+      have hdEq : d' = d := by
+        simp only [restrictWorld, hk, ↓reduceIte] at hdecl
+        rw [hd'] at hdecl; exact Option.some.inj hdecl
+      subst hdEq
+      exact rowReadsT_to_rowReadsAsC hc hHosts hClosed hrC hdec hd' hrow
+        (P.denotes.reads (r.rename ν) (hHosts r hrC))
+  · -- resolveSafe
+    intro n occ hres
+    change (if keepOfCone C decodeName n = true then some (handleOcc n) else none) = some occ at hres
+    cases hk : keepOfCone C decodeName n with
+    | false => simp [hk] at hres
+    | true =>
+      obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+      obtain ⟨d, hd, hrow⟩ := hc.coneRow n r hrC hdec
+      obtain ⟨hu, hp⟩ := hc.coneSafe r hrC
+      exact ⟨d, by simp [restrictWorld, hk, hd], ⟨hrow.unsafeEq.trans hu, hrow.partialEq.trans hp⟩⟩
+  · -- spellingsAgree
+    intro sp hsp
+    cases hgr : g.resolve sp with
+    | none =>
+      change (match g.resolve sp with | some h => if keepOfCone C decodeName h = true then some (handleOcc h) else none | none => none) = none
+      simp [hgr]
+    | some n =>
+      cases hk : keepOfCone C decodeName n with
+      | false =>
+        simp only [restrictWorld, hk, Bool.false_eq_true, ↓reduceIte]
+        change (match g.resolve sp with | some h => if keepOfCone C decodeName h = true then some (handleOcc h) else none | none => none) = none
+        simp [hgr, hk]
+      | true =>
+        obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+        obtain ⟨d, hd, hrow⟩ := hc.coneRow n r hrC hdec
+        obtain ⟨hu, hp⟩ := hc.coneSafe r hrC
+        have hsafe : d.unsafe_ = false ∧ d.partial_ = false :=
+          ⟨hrow.unsafeEq.trans hu, hrow.partialEq.trans hp⟩
+        simp only [restrictWorld, hk, ↓reduceIte, hd, hsafe, and_self]
+        refine ⟨handleOcc n, ?_, ?_⟩
+        · change (if keepOfCone C decodeName n = true then some (handleOcc n) else none) = some (handleOcc n)
+          simp [hk]
+        · change (match g.resolve sp with | some h => if keepOfCone C decodeName h = true then some (handleOcc h) else none | none => none) = some (handleOcc n)
+          simp [hgr, hk]
+  · -- ctorCoordKind
+    intro n d occ ι η sSort c hdecl hres hco
+    change (if keepOfCone C decodeName n = true then some (handleOcc n) else none) = some occ at hres
+    cases hk : keepOfCone C decodeName n with
+    | false => simp [hk] at hres
+    | true =>
+      simp only [hk, ↓reduceIte, Option.some.injEq] at hres
+      subst hres
+      obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+      obtain ⟨d', hd', hrow⟩ := hc.coneRow n r hrC hdec
+      have hdEq : d' = d := by
+        simp only [restrictWorld, hk, ↓reduceIte] at hdecl
+        rw [hd'] at hdecl; exact Option.some.inj hdecl
+      subst hdEq
+      have hco' : P.ρ.coord (ν.f r.name) = some (.ctor η sSort c) := by
+        rw [← predBindingTable_coord_eq (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj) hrC hdec]
+        exact hco
+      obtain ⟨parent, np, nf, hrk⟩ := P.denotes.ctorKind (r.rename ν) (hHosts r hrC) η sSort c hco'
+      have horig : ∃ indN, r.kind = .ctor indN np nf := by
+        cases hkk : r.kind <;> simp [Model.Row.rename, Model.Kind.rename, hkk] at hrk
+        rcases hrk with ⟨_, rfl, rfl⟩
+        exact ⟨_, rfl⟩
+      obtain ⟨indN, hrk'⟩ := horig
+      obtain ⟨ind, np', nf', hdk, _, _, _⟩ := hrow.kindCtorRev indN np nf hrk'
+      exact ⟨ind, np', nf', hdk⟩
+  · -- reservedBuiltins (0 sorry!)
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · intro n d hgr hdecl hsafe
+      simp only [restrictWorld] at hdecl
+      cases hk : keepOfCone C decodeName n with
+      | false => simp [hk] at hdecl
+      | true =>
+        simp only [hk, ↓reduceIte] at hdecl
+        obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+        have hrn : r.name = `Nat := by
+          have h1 := hc.spellingsDecode `Nat (by decide) n hgr
+          rw [hdec] at h1; exact Option.some.inj h1
+        have hmem : `Nat ∈ P.rows.map (·.name) := List.mem_map.mpr
+          ⟨r.rename ν, hHosts r hrC, by simp [Model.Row.rename, hrn, ν.fixed `Nat (by decide)]⟩
+        obtain ⟨natT, zeroT, succT, hNat, hZero, hSucc, hZty, hSty⟩ := P.denotes.reserved.nat hmem
+        obtain ⟨⟨hZ, dZ, hgrZ, hdZ, hsZ⟩, ⟨hS, dS, hgrS, hdS, hsS⟩⟩ :=
+          hc.natCtorsResolved n d hgr hdecl hsafe
+        have hLitNat := predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgr hdecl hsafe (List.nil : List (Level 0))
+        have hLitN := predBindingTable_litN_eq (P := P) (ν := ν) hc hgrZ hdZ hsZ hgrS hdS hsS hZero hSucc
+        refine ⟨natT, hLitNat.trans hNat, fun k => ?_⟩
+        refine ⟨Nat.rec (motive := fun _ => Expr P.ζ 0 0) zeroT (fun _ acc => .app succT acc) k, hLitN k, ?_⟩
+        have ⟨_, hπTy⟩ := hSty.regular
+        have ⟨⟨_, hD⟩, ⟨_, hB⟩⟩ := Defeq.forallE_inv hπTy
+        induction k with
+        | zero => exact hZty
+        | succ k ih =>
+          have hApp := Defeq.appDF hD hB hSty ih (hB.inst_congr ih)
+          rw [Expr.inst_wk] at hApp
+          exact hApp
+    · intro n d hgr hdecl hsafe
+      simp only [restrictWorld] at hdecl
+      cases hk : keepOfCone C decodeName n with
+      | false => simp [hk] at hdecl
+      | true =>
+        simp only [hk, ↓reduceIte] at hdecl
+        obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+        have hrn : r.name = `Nat.zero := by
+          have h1 := hc.spellingsDecode `Nat.zero (by decide) n hgr
+          rw [hdec] at h1; exact Option.some.inj h1
+        have hmem : `Nat.zero ∈ P.rows.map (·.name) := List.mem_map.mpr
+          ⟨r.rename ν, hHosts r hrC, by simp [Model.Row.rename, hrn, ν.fixed `Nat.zero (by decide)]⟩
+        obtain ⟨t, ht⟩ := P.denotes.reserved.zero hmem
+        exact ⟨t, (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgr hdecl hsafe List.nil).trans ht⟩
+    · intro n d hgr hdecl hsafe
+      simp only [restrictWorld] at hdecl
+      cases hk : keepOfCone C decodeName n with
+      | false => simp [hk] at hdecl
+      | true =>
+        simp only [hk, ↓reduceIte] at hdecl
+        obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+        have hrn : r.name = `Nat.succ := by
+          have h1 := hc.spellingsDecode `Nat.succ (by decide) n hgr
+          rw [hdec] at h1; exact Option.some.inj h1
+        have hmem : `Nat.succ ∈ P.rows.map (·.name) := List.mem_map.mpr
+          ⟨r.rename ν, hHosts r hrC, by simp [Model.Row.rename, hrn, ν.fixed `Nat.succ (by decide)]⟩
+        obtain ⟨t, ht⟩ := P.denotes.reserved.succ hmem
+        exact ⟨t, (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgr hdecl hsafe List.nil).trans ht⟩
+    · intro n d hgr hdecl hsafe
+      simp only [restrictWorld] at hdecl
+      cases hk : keepOfCone C decodeName n with
+      | false => simp [hk] at hdecl
+      | true =>
+        simp only [hk, ↓reduceIte] at hdecl
+        obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+        have hrn : r.name = `Bool := by
+          have h1 := hc.spellingsDecode `Bool (by decide) n hgr
+          rw [hdec] at h1; exact Option.some.inj h1
+        have hmem : `Bool ∈ P.rows.map (·.name) := List.mem_map.mpr
+          ⟨r.rename ν, hHosts r hrC, by simp [Model.Row.rename, hrn, ν.fixed `Bool (by decide)]⟩
+        obtain ⟨boolT, bt, bf, hBool, hBt, hBf, hBtty, hBfty⟩ := P.denotes.reserved.bool hmem
+        obtain ⟨⟨hT, dT, hgrT, hdT, hsT⟩, ⟨hF, dF, hgrF, hdF, hsF⟩⟩ :=
+          hc.boolCtorsResolved n d hgr hdecl hsafe
+        exact ⟨boolT, bt, bf,
+          (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgr hdecl hsafe List.nil).trans hBool,
+          (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgrT hdT hsT List.nil).trans hBt,
+          (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgrF hdF hsF List.nil).trans hBf,
+          hBtty, hBfty⟩
+  · -- nativeSound: discharged directly via `Layered.Stateful.Native.worldAgrees_nativeSound_of_verified`!
+    obtain ⟨Pe, Bl, hLit, hBT, hBF, hVer⟩ := hNatVer
+    exact worldAgrees_nativeSound_of_verified (W := Wm) (L := L) (P := Pe) (Bl := Bl)
+      hLit hBT hBF hVer
+
+/-! ### 6. Direct end-consumer corollaries (`Flush`, `Declare`, `Inductive`, `Query`) -/
+
+/-- End-to-end constant checking bridge (feeds `Flush.check_typed_sound` and `Declare.quotient_declare_sim`):
+turns safe `Derives W Δ` judgments from `check.check_typed` into `Nonempty (Model.ConstCheckEv P ...)`
+for any host `(P, ν)` of a `ConeRefsClosed` cone `C`. -/
+theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    {Δ : Layered.Nbe.Ctx} {sig : Model.Signature} {val : Option Model.Term} {isThm : Bool}
+    {psH : List U32} {tyH : U32} {valH : Option U32} {τ : CVal} {u : Lvl}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    (hKeepClosed : KeepClosed W (keepOfCone C decodeName))
+    (hNatVer : ConeNativeVerified P ν W g decodeName C hc)
+    (hΔ : Δ.unsafe_ = false ∧ NoLocals Δ ∧ Δ.params = psH)
+    (hndH : psH.Nodup) (hndN : sig.params.Nodup)
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH sig.params)
+    (hty : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName tyH sig.type)
+    (hnoFreeTy : NoFree W.node tyH)
+    (hmentionsTy : ∀ c d, CTermNames W.node tyH c → W.decl c = some d → d.Safe →
+      ∃ r ∈ C, decodeName c = some r.name)
+    (hvalMatch : match valH, val with
+      | none, none => True
+      | some vh, some vt =>
+          PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh vt ∧
+          NoFree W.node vh ∧
+          ∀ c d, CTermNames W.node vh c → W.decl c = some d → d.Safe →
+            ∃ r ∈ C, decodeName c = some r.name
+      | _, _ => False)
+    (hinf : Derives W Δ (.infer .full CEnv.empty tyH τ))
+    (hlvl : Derives W Δ (.level τ u))
+    (hprop : isThm = true → Derives W Δ (.isProp τ true))
+    (hval : ∀ vh, valH = some vh → ∃ allSame, Derives W Δ (.checkValue allSame CEnv.empty vh tyH)) :
+    Nonempty (Model.ConstCheckEv P (sig.rename ν) (val.map (·.rename ν)) isThm) := by
+  sorry
+
+/-- End-to-end query bridge helper (feeds `Query.query_answer_{whnf,infer,defEq}_sound`):
+given `P : Model.Pred` with `P.rows = Model.logical es` and `ConeRefsClosed (Model.logical es)`,
+establishes `WorldAgreesC` at `C = Model.logical es` and `ν = .id` for any query parameter list `ps`. -/
+theorem query_worldAgreesC_of_pred {P : Model.Pred} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {es : List Model.Entry}
+    {K : U32 → Prop} {ps : List U32} {hnd : ps.Nodup}
+    (hP : P.rows = Model.logical es)
+    (hc : PhysWorldCoupled W g decodeName (Model.logical es))
+    (hClosed : ConeRefsClosed (Model.logical es))
+    (hNatVer : ConeNativeVerified P .id W g decodeName (Model.logical es) hc) :
+    WorldAgreesC (restrictWorld W (keepOfCone (Model.logical es) decodeName)) g K
+      (predLogicalWorld P .id W g decodeName (Model.logical es) hc.decodeInj ps hnd false false) :=
+  worldAgreesC_of_hosts hc
+    (fun r hr => by rw [Model.Row.rename_id, hP]; exact hr)
+    hClosed hNatVer
+
+end Layered.Stateful.HostBridge

@@ -936,8 +936,100 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
   · rw [he_def]
     exact rowsOf_rename (sp := (ownEntriesW[i]'hiW).spelled) hrowsW hcone hrecE hfresh hSafeRes hquot
   · rw [he_def]
-    refine checks_rename hchkW hrecE ?_
-    exact cone_rename_subset (fun n hn => (hW.spelledVisible idxW _ he n hn).1) hcone hsibs
+    refine checks_rename hchkW hrecE
+      (cone_rename_subset (fun n hn => (hW.spelledVisible idxW _ he n hn).1) hcone hsibs) ?_
+    have hndPre : ((allRows pre).map (·.name)).Nodup := by
+      rw [hpreEq, allRows, List.flatMap_append, List.map_append, List.nodup_append]
+      refine ⟨?_, ?_, ?_⟩
+      · have hndR := KM.allRows_names_nodup hR
+        rwa [← allRows_flushed] at hndR
+      · have hsub : List.Sublist (((new.take i).map (·.toEntry)).flatMap (·.rows))
+            (new.flatMap (·.rows)) := by
+          rw [List.flatMap_map]
+          exact (List.take_sublist i new).flatMap (·.rows)
+        exact hnewNames.sublist (hsub.map (·.name))
+      · intro a ha b hb hab
+        subst hab
+        simp only [List.flatMap_map, List.mem_map, List.mem_flatMap] at hb
+        obtain ⟨r', ⟨eN, heN, hr'⟩, rfl⟩ := hb
+        have heN' : eN ∈ new := List.mem_of_mem_take heN
+        obtain ⟨me, hmeO, rfl⟩ := List.mem_map.mp heN'
+        obtain ⟨rW, hrW, rfl⟩ := List.mem_map.mp hr'
+        exact (own_row_freshName hSec hReal hφ rW (hOwnRow me hmeO rW hrW)).2.1 ha
+    have hrowEq : ∀ {x y : Row}, x ∈ allRows pre → y ∈ allRows pre → x.name = y.name → x = y := by
+      intro x y hx hy hn
+      suffices H : ∀ {L : List Row}, (L.map (·.name)).Nodup → x ∈ L → y ∈ L → x = y from
+        H hndPre hx hy
+      intro L hndL hxL hyL
+      induction L with
+      | nil => cases hxL
+      | cons a L ih =>
+        obtain ⟨hnot, hnd'⟩ := List.nodup_cons.mp hndL
+        rcases List.mem_cons.mp hxL with rfl | hxL' <;> rcases List.mem_cons.mp hyL with rfl | hyL'
+        · rfl
+        · exact absurd (List.mem_map.mpr ⟨y, hyL', hn.symm⟩) hnot
+        · exact absurd (List.mem_map.mpr ⟨x, hxL', hn⟩) hnot
+        · exact ih hnd' hxL' hyL'
+    intro r hr n hn ⟨r', hr'Cone, hr'Name⟩
+    have hrL : r ∈ logical (kW.toK.entries.take idxW) := (cone_sublist _ _ _ _).subset hr
+    obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp (List.mem_filter.mp hrL).1
+    obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
+    obtain ⟨hmemN, hvisN⟩ := hW.depsVisible j me hj n
+      (List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, hre', hn⟩))
+    obtain ⟨me_n, hme_n, j_n, hj_n, hjn_lt, r_n, hr_n, hr_n_name⟩ :
+        ∃ me_n ∈ kW.entries, ∃ j_n, kW.entries[j_n]? = some me_n ∧ j_n < idxW ∧
+          ∃ r_n ∈ me_n.rows, r_n.name = n := by
+      rcases hmemN with hmemN | hmemN
+      · obtain ⟨r_n, hr_nA, hr_n_name⟩ := List.mem_map.mp hmemN
+        obtain ⟨e_n, he_n, hr_n⟩ := List.mem_flatMap.mp hr_nA
+        obtain ⟨me_n, hme_n, j_n, hj_n, hj_n_lt, rfl⟩ := mem_toK_take he_n
+        exact ⟨me_n, hme_n, j_n, hj_n, Nat.lt_trans hj_n_lt hji, r_n, hr_n, hr_n_name⟩
+      · obtain ⟨r_n, hr_n, hr_n_name⟩ := List.mem_map.mp hmemN
+        exact ⟨me, hme, j, hj, hji, r_n, hr_n, hr_n_name⟩
+    obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp
+      (hW.ownedPrefix idxW _ he (by rw [hown]; rfl) j hji me hj)
+    obtain ⟨ow_n, how_n⟩ := Option.isSome_iff_exists.mp
+      (hW.ownedPrefix idxW _ he (by rw [hown]; rfl) j_n hjn_lt me_n hj_n)
+    have hownR : kW.ownerOf r.name = some ow := by
+      rw [KM.ownerOf_of_mem hW hme hre', how]
+    have hownRn : kW.ownerOf n = some ow_n := by
+      rw [← hr_n_name, KM.ownerOf_of_mem hW hme_n hr_n, how_n]
+    have hclR : ow ∈ closureOfAt kW M_W.index :=
+      VisibleAt_some_iff.mp (cone_in_closure hW he hown r hr) ow hownR
+    have hclRn : ow_n ∈ closureOf kW M_W :=
+      (hclosW ow_n).mp (closureOfAt_trans hW hclR
+        (VisibleAt_some_iff.mp (how ▸ hvisN) ow_n hownRn))
+    have hrnPre : r_n.rename φ ∈ allRows pre := by
+      rcases List.mem_cons.mp hclRn with rfl | hcl'
+      · have hmeT : me_n ∈ (kW.entries.take idxW).filter (·.owner == some M_W.index) :=
+          List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr
+            ⟨j_n, by rw [List.getElem?_take_of_lt hjn_lt]; exact hj_n⟩, by simp [how_n]⟩
+        rw [hpre] at hmeT
+        have hnew : me_n.renameForImport φ M_R.index ∈ new.take i := by
+          rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+            simp [new, List.map_take]]
+          exact List.mem_map_of_mem hmeT
+        rw [hpreEq]
+        exact List.mem_flatMap.mpr ⟨(me_n.renameForImport φ M_R.index).toEntry,
+          List.mem_append_right _ (List.mem_map_of_mem hnew), List.mem_map_of_mem hr_n⟩
+      · have hAll := (import_strict_closure_visible hW hR hCertW hCertR hSec hRefs hReal hφ
+          me_n hme_n ow_n how_n hcl' r_n hr_n).1
+        rw [hpreEq, allRows, List.flatMap_append]
+        exact List.mem_append_left _ hAll
+    have hr'L : r' ∈ logical pre := (cone_sublist _ _ _ _).subset hr'Cone
+    obtain ⟨hr'A, hr'Safe⟩ := List.mem_filter.mp hr'L
+    have heqRow : r_n.rename φ = r' :=
+      hrowEq hrnPre hr'A (by simp [Row.rename, hr_n_name, hr'Name])
+    have hrnSafe : (!r_n.unsafeFlag && !r_n.partialFlag) = true := by
+      have h' : (!(r_n.rename φ).unsafeFlag && !(r_n.rename φ).partialFlag) = true :=
+        heqRow ▸ hr'Safe
+      simpa [Row.rename] using h'
+    have hrnLog : r_n ∈ logical (kW.toK.entries.take idxW) := by
+      refine List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨me_n.toEntry, ?_, hr_n⟩, hrnSafe⟩
+      refine List.mem_iff_getElem?.mpr ⟨j_n, ?_⟩
+      rw [List.getElem?_take_of_lt hjn_lt]
+      exact KM.toK_getElem? hj_n
+    exact ⟨r_n, cone_closed_refs hr (hr_n_name ▸ hn) hrnLog, hr_n_name⟩
   · intro np types hd hsafe
     rw [he_def] at hd ⊢
     cases hdw : (ownEntriesW[i]'hiW).decl <;> simp [MEntry.renameForImport, Decl.rename, hdw] at hd

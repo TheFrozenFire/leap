@@ -165,10 +165,10 @@ theorem verifier_decides_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered
     {l : native.Logic} {Lh : LogicHeads L.E} {rel : native.Relation} {d op : U32}
     {relE : ∀ {n}, Expr L.ζ 0 n → Expr L.ζ 0 n → Expr L.ζ 0 n} {dH opH : Expr L.ζ 0 0}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl) (hL : LogicMatch v g K₀ L l Lh)
-    (hrel : ∀ {v' w' ps Γ a b i aE bE}, VExt v v' → VState G Δ v' →
+    (hrel : ∀ {G₀ : Ghost} {v' w' ps Γ a b i aE bE}, VExt v v' → VState G₀ Δ v' →
       VRead L v' g K₀ ps Γ a aE → VRead L v' g K₀ ps Γ b bE →
       native.Verifier.relation v' rel a b = Result.ok (i, w') →
-      VState G Δ w' ∧ VExt v' w' ∧ VRead L w' g K₀ ps Γ i (relE aE bE))
+      VState G₀ Δ w' ∧ VExt v' w' ∧ VRead L w' g K₀ ps Γ i (relE aE bE))
     (hfootD : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ d)
     (hfootOp : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hheadD : DenotesHead L d 0 dH) (hheadOp : DenotesHead L op 0 opH)
@@ -262,7 +262,7 @@ theorem verifier_fuel_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : La
     ∃ G', VState G' Δ w ∧ VExt v w ∧ FuelSchC P Fh := by
   sorry
 
-/-- `Verifier.fuel_entry_schemas` (`native.rs:1030-1085`) checks the 5 entry schemas of `RecSchC`. -/
+/-- `Verifier.fuel_entry_schemas` (`native.rs:1030-1058`) checks the 3 entry unfold/branch-type schemas. -/
 theorem verifier_fuel_entry_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
@@ -280,7 +280,18 @@ theorem verifier_fuel_entry_schemas_sound {v w : native.Verifier} {G : Ghost} {�
         (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) ∧
       ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (P.L 1) (Model.Native.v 1))) P.N)
         (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1))
-        (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) ∧
+        (Fh.onZero P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) := by
+  sorry
+
+/-- `Verifier.fuel_entry_branch_schemas` (`native.rs:1061-1086`) checks the 2 entry branch-beta schemas. -/
+theorem verifier_fuel_entry_branch_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hL : LogicMatch v g K₀ L l Lh) (hF : FuelMatch v g K₀ L f Fh) (hR : RecMatch v g K₀ L r Rh)
+    (hcall : native.Verifier.fuel_entry_branch_schemas v f l r = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧
       ClosedCheck L.E (tele3 P.N P.N (Fh.leApp (P.L 1) (Model.Native.v 1))) P.N
         (.app (Fh.onPositive P Rh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
         (Rh.goApp (Model.Native.v 1) (Model.Native.v 2) (P.S (Model.Native.v 0)) (Model.Native.v 0)
@@ -290,7 +301,7 @@ theorem verifier_fuel_entry_schemas_sound {v w : native.Verifier} {G : Ghost} {�
         (Rh.baseApp P (Model.Native.v 0)) := by
   sorry
 
-/-- `Verifier.fuel_step_schemas` (`native.rs:1087-1159`) checks the 7 step schemas of `RecSchC`. -/
+/-- `Verifier.fuel_step_schemas` (`native.rs:1089-1116`) checks the 3 step unfold/branch-type schemas. -/
 theorem verifier_fuel_step_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
@@ -310,7 +321,19 @@ theorem verifier_fuel_step_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ
         (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4)) ∧
       ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (Model.Native.v 0) (Model.Native.v 1))) P.N)
         (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1))
-        (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) ∧
+        (Fh.onShort P Lh Rh (Model.Native.v 0) (Model.Native.v 1)) := by
+  sorry
+
+/-- `Verifier.fuel_step_branch_schemas` (`native.rs:1119-1159`) checks the 4 step branch-beta and
+`go`/`step` congruence schemas. -/
+theorem verifier_fuel_step_branch_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
+    {r : native.Recursion} {Rh : RecHeads L.E}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hL : LogicMatch v g K₀ L l Lh) (hF : FuelMatch v g K₀ L f Fh) (hR : RecMatch v g K₀ L r Rh)
+    (hcall : native.Verifier.fuel_step_branch_schemas v f l r = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧
       ClosedCheck L.E ((Fh.stepTele P).snoc (Fh.leApp (Model.Native.v 0) (Model.Native.v 3))) P.N
         (.app (Fh.onFits P Rh (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2) (Model.Native.v 3) (Model.Native.v 4))
           (Model.Native.v 5))
@@ -328,7 +351,7 @@ theorem verifier_fuel_step_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ
       ClosedCheck L.E (tele1 P.N) P.N (Rh.stepApp P (Model.Native.v 0)) (Rh.stepApp P (Model.Native.v 0)) := by
   sorry
 
-/-- `Verifier.fuel_recursion` (`native.rs:1163-1180`) produces `FuelSchC`, `DiteSchC`, `DecSchC`,
+/-- `Verifier.fuel_recursion` (`native.rs:1163-1172`) produces `FuelSchC`, `DiteSchC`, `DecSchC`,
 and `RecSchC` with `"Nat.sub"` and `"Nat.ble"` extracted from `c`. -/
 theorem verifier_fuel_recursion_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -348,9 +371,9 @@ theorem verifier_fuel_recursion_sound {v w : native.Verifier} {G : Ghost} {Δ : 
       RecSchC P Lh Fh ⟨hGo, hEntry, r.division⟩ := by
   sorry
 
-/-- `Verifier.mod_branch_schemas` + `Verifier.mod_unfold_schemas` (`native.rs:1196-1255`) yield
-`ModSchC P Lh Fh hMod hCore`. -/
-theorem verifier_mod_schemas_sound {v v1 w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+/-- `Verifier.mod_unfold_schemas` (`native.rs:1196-1216`) checks `zeroUnfold`, `succUnfold`,
+and `diteCongr` of `ModSchC`. -/
+theorem verifier_mod_unfold_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
     {core1 op : U32} {hCore hOp : Expr L.ζ 0 0}
@@ -359,12 +382,44 @@ theorem verifier_mod_schemas_sound {v v1 w : native.Verifier} {G : Ghost} {Δ : 
     (hfootCore : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ core1)
     (hfootOp : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hheadCore : DenotesHead L core1 0 hCore) (hheadOp : DenotesHead L op 0 hOp)
-    (hbr : native.Verifier.mod_branch_schemas v f l core1 = Result.ok (some (), v1))
-    (hunf : native.Verifier.mod_unfold_schemas v1 f l core1 op = Result.ok (some (), w)) :
-    ∃ G', VState G' Δ w ∧ VExt v w ∧ ModSchC P Lh Fh hOp hCore := by
+    (hunf : native.Verifier.mod_unfold_schemas v f l core1 op = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧
+      ClosedCheck L.E (tele1 P.N) P.N (ap₂ (Model.Native.w hOp) P.Z (Model.Native.v 0)) P.Z ∧
+      ClosedCheck L.E (tele2 P.N P.N) P.N (ap₂ (Model.Native.w hOp) (P.S (Model.Native.v 0)) (Model.Native.v 1))
+        (ModHeads.modBranch P Lh Fh hCore (P.S (Model.Native.v 0)) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) P.N
+        (ModHeads.modBranch P Lh Fh hCore (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modBranch P Lh Fh hCore (Model.Native.v 0) (Model.Native.v 1)) := by
   sorry
 
-/-- `Verifier.modulo` (`native.rs:1256-1269`) produces all `VerifiedClosed.mod` schema premises. -/
+/-- `Verifier.mod_branch_schemas` (`native.rs:1219-1253`) checks `onTrueType`, `onFalseType`,
+`onTrueBeta`, and `onFalseBeta` of `ModSchC`. -/
+theorem verifier_mod_branch_schemas_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {l : native.Logic} {Lh : LogicHeads L.E} {f : native.Fuel} {Fh : FuelHeads L.E}
+    {core1 : U32} {hCore : Expr L.ζ 0 0}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hL : LogicMatch v g K₀ L l Lh) (hF : FuelMatch v g K₀ L f Fh)
+    (hfootCore : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ core1)
+    (hheadCore : DenotesHead L core1 0 hCore)
+    (hbr : native.Verifier.mod_branch_schemas v f l core1 = Result.ok (some (), w)) :
+    ∃ G', VState G' Δ w ∧ VExt v w ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Fh.leApp (Model.Native.v 1) (Model.Native.v 0)) P.N)
+        (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele2 P.N P.N) (arrow (Lh.not (Fh.leApp (Model.Native.v 1) (Model.Native.v 0))) P.N)
+        (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1))
+        (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Fh.leApp (Model.Native.v 1) (Model.Native.v 0))) P.N
+        (.app (ModHeads.modFits Fh hCore (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (ap₂ (Model.Native.w hCore) (Model.Native.v 0) (Model.Native.v 1)) ∧
+      ClosedCheck L.E (tele3 P.N P.N (Lh.not (Fh.leApp (Model.Native.v 1) (Model.Native.v 0)))) P.N
+        (.app (ModHeads.modShort Lh Fh (Model.Native.v 0) (Model.Native.v 1)) (Model.Native.v 2))
+        (Model.Native.v 0) := by
+  sorry
+
+/-- `Verifier.modulo` (`native.rs:1256-1266`) combines `fuel_recursion`, `congruence`,
+`mod_unfold_schemas`, and `mod_branch_schemas` into all `VerifiedClosed.mod` premises. -/
 theorem verifier_modulo_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {op : U32} {c : native.Closure} {hOp : Expr L.ζ 0 0}

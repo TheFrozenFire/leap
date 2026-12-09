@@ -96,19 +96,24 @@ theorem Hosts.comp {P : Pred} {ν φ : Renaming} {C C' : List Row}
 /-! ### Lemma M2 (`checks_rename`, §2.4) -/
 
 /-- **Lemma M2 (`checks_rename`).** Host-parametric `Checks` is preserved under any recursor-stable
-`Renaming` `φ` sending the declaration's cone into the target cone.
-Proof idea: given `(P, ν)` with `Hosts P ν (cone sp before' ...)` and
-`RecStable ν (rs.map (·.rename φ))`, apply `hchk` at `(P, ν.comp φ)` using `Hosts.comp` and
-`RecStable.comp`, then rewrite with `Decl.rename_comp` and `Row.rename_comp` (note `List.map_map`). -/
+`Renaming` `φ` sending the declaration's cone into the target cone and pulling referenced row names
+back from the target cone. -/
 theorem checks_rename {sp : List Name} {before before' : List Entry}
     {d : Decl} {rs : List Row} {φ : Renaming}
     (hchk : Checks sp before d rs)
     (hrec : RecStable φ rs)
     (hcone : ∀ r ∈ cone sp before d rs,
-      r.rename φ ∈ cone sp before' (d.rename φ) (rs.map (·.rename φ))) :
+      r.rename φ ∈ cone sp before' (d.rename φ) (rs.map (·.rename φ)))
+    (hrefBack : ∀ r ∈ cone sp before d rs, ∀ n ∈ r.refs,
+      (∃ r' ∈ cone sp before' (d.rename φ) (rs.map (·.rename φ)), r'.name = φ.f n) →
+      ∃ r' ∈ cone sp before d rs, r'.name = n) :
     Checks sp before' (d.rename φ) (rs.map (·.rename φ)) := by
-  intro P ν hhost hrecν
-  have hP := hchk P (ν.comp φ) (Hosts.comp hhost hcone) (RecStable.comp hrec hrecν)
+  intro hcl' P ν hhost hrecν
+  have hcl : RowRefsClosed (cone sp before d rs) := fun r hr n hn => by
+    have hn' : φ.f n ∈ (r.rename φ).refs := by
+      rw [Row.refs_rename]; exact List.mem_map_of_mem hn
+    exact hrefBack r hr n hn (hcl' _ (hcone r hr) _ hn')
+  have hP := hchk hcl P (ν.comp φ) (Hosts.comp hhost hcone) (RecStable.comp hrec hrecν)
   have h₂ : (rs.map (·.rename φ)).map (·.rename ν) = rs.map (·.rename (ν.comp φ)) := by
     rw [List.map_map]
     exact List.map_congr_left fun r _ => Row.rename_comp ν φ r
