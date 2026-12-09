@@ -43,7 +43,7 @@ theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.
     (hnm : ev0.names = ev.names) (hnmap : ev0.name_map = ev.name_map) (hnk : ev0.name_keys = ev.name_keys)
     (hni : ev0.name_intern = ev.name_intern)
     (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      core.clone.CloneU32 m1 d.name d = ok m2) :
+      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1 d.name d = ok m2) :
     EnvRows (back m2) (Function.update rows d.name (some d)) ∧ (back m2).names = ev.names ∧
       (back m2).name_map = ev.name_map ∧ (back m2).name_keys = ev.name_keys ∧
       (back m2).name_intern = ev.name_intern := by

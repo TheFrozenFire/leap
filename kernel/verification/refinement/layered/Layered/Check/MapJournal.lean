@@ -17,7 +17,7 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
-variable {K V : Type} [DecidableEq K]
+variable {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
 
 /-! ### Overlay states -/
 
@@ -265,7 +265,7 @@ theorem map_begin_spec {m m' : storage.Map K V} (h : storage.Map.begin H E SH m 
 /-- `Map::insert` (`storage.rs:482-496`) inside a transaction writes the key to the overlay, clears its
 tombstone and records the key's earlier overlay value and tombstone. -/
 theorem map_insert_spec (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {v : V} {u : storage.MapUndo K V}
-    (hu : m.undo = some u) (h : storage.Map.insert H E SH C m k v = ok m') :
+    (hu : m.undo = some u) (h : storage.Map.insert H E SH C P m k v = ok m') :
     overlay m' = (Function.update (overlay m).1 k (some v), Function.update (overlay m).2 k false) ∧
       m'.flat = m.flat ∧ ∃ es, m'.undo = some { u with entries := es } ∧
         es.val = u.entries.val ++ [(k, (overlay m).1 k, (overlay m).2 k)] := by
@@ -367,7 +367,7 @@ theorem map_rollback_spec (hK : LawfulKey E C) {m m' : storage.Map K V} {u : sto
 omit [DecidableEq K] in
 /-- `Map::insert` outside a transaction leaves it outside one, and never writes the flat base. -/
 theorem map_insert_undo_none {m m' : storage.Map K V} {k : K} {v : V} (hu : m.undo = none)
-    (h : storage.Map.insert H E SH C m k v = ok m') : m'.undo = none ∧ m'.flat = m.flat := by
+    (h : storage.Map.insert H E SH C P m k v = ok m') : m'.undo = none ∧ m'.flat = m.flat := by
   sorry
 
 end
@@ -502,7 +502,7 @@ theorem journaled_begin {m m' : storage.Map K V} {snaps : List (MapSnap K V)} (h
 
 /-- `Map::insert` keeps the states the open checkpoints restore. -/
 theorem journaled_insert (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {v : V}
-    {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.insert H E SH C m k v = ok m') :
+    {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.insert H E SH C P m k v = ok m') :
     Journaled m' snaps ∧ m'.flat = m.flat := by
   sorry
 
@@ -567,7 +567,7 @@ theorem journaled_rollback (hK : LawfulKey E C) {m m' : storage.Map K V} {snaps 
 theorem map_get_snap (H1 : core.hash.Hash K) (E1 : core.cmp.Eq K) (S1 : storage.StableHash K)
     {B : core.borrow.Borrow K K} (hB : ∀ x, B.borrow x = ok x) (hE1 : LawfulEq E1) {m m' : storage.Map K V}
     (ho : overlay m' = overlay m) (hf : m'.flat = m.flat) (q : K) :
-    storage.Map.get H E SH H1 E1 S1 B m' q = storage.Map.get H E SH H1 E1 S1 B m q := by
+    storage.Map.get H E SH H1 E1 S1 B P m' q = storage.Map.get H E SH H1 E1 S1 B P m q := by
   sorry
 
 end
@@ -585,12 +585,12 @@ variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (SH : storage.StableHash K) 
 write nothing, and filling a vacant entry inside a transaction is a `Map::insert`. -/
 theorem map_entry_journaled (CV : core.clone.Clone V) (hK : LawfulKey E C) {m : storage.Map K V} {k : K}
     {e : storage.Entry K V} {back : storage.Entry K V → storage.Map K V} {snaps : List (MapSnap K V)}
-    (hj : Journaled m snaps) (he : storage.Map.entry H E SH C CV m k = ok (e, back)) :
+    (hj : Journaled m snaps) (he : storage.Map.entry H E SH C CV P m k = ok (e, back)) :
     (∀ t e', e = .Occupied t → Journaled (back e') snaps ∧ (back e').flat = m.flat) ∧
     (∀ ve kk ve1 wkb, e = .Vacant ve →
       storage.VacantEntry.with_key H E SH C ve = ok ((kk, ve1), wkb) →
       (Journaled (back (.Vacant (wkb ve1))) snaps ∧ (back (.Vacant (wkb ve1))).flat = m.flat) ∧
-      ∀ v ve2, storage.VacantEntry.insert H E SH C ve1 v = ok ve2 →
+      ∀ v ve2, storage.VacantEntry.insert H E SH C P ve1 v = ok ve2 →
         Journaled (back (.Vacant (wkb ve2))) snaps ∧ (back (.Vacant (wkb ve2))).flat = m.flat) := by
   sorry
 
@@ -610,7 +610,7 @@ variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (SH : storage.StableHash K) 
 /-- `Map::remove` (`storage.rs:497-517`) keeps the states the open checkpoints restore: inside a
 transaction it records the key's earlier overlay value and tombstone. -/
 theorem journaled_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b : Bool}
-    {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.remove H E SH C m k = ok (b, m')) :
+    {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.remove H E SH C P m k = ok (b, m')) :
     Journaled m' snaps ∧ m'.flat = m.flat := by
   sorry
 
@@ -623,19 +623,19 @@ variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (SH : storage.StableHash K) 
 
 /-- `Map::get` reads the local overlay, then the tombstones of a flat map, then its flat base. -/
 theorem map_get_overlay (hE : LawfulEq E) (m : storage.Map K V) (q : K) :
-    storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) m q =
+    storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m q =
       match fmLook m.«local».contents q with
       | some v => ok (some v)
       | none => if m.flat.isNone then ok none else if setMem m.removed q then ok none
-        else storage.Map.get_base H E SH H E SH (core.borrow.Borrow.Blanket K) m q := by
+        else storage.Map.get_base H E SH H E SH (core.borrow.Borrow.Blanket K) P m q := by
   sorry
 
 /-- A lookup after `Map::remove` (`storage.rs:497-517`) finds nothing at the removed key and the earlier
 lookup elsewhere. -/
 theorem map_get_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b : Bool}
-    (h : storage.Map.remove H E SH C m k = ok (b, m')) (q : K) :
-    storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) m' q =
-      if q = k then ok none else storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) m q := by
+    (h : storage.Map.remove H E SH C P m k = ok (b, m')) (q : K) :
+    storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m' q =
+      if q = k then ok none else storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m q := by
   sorry
 
 end

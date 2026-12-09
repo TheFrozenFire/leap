@@ -133,12 +133,12 @@ remaining position `j` is the bound variable `depth - 1 - j`. -/
 private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     {e : U32} {np : Usize} {depth : U32}
     {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {f : U32} {args : small_args.Arguments} {n : U32} {us : expr_ast.universe_args.UniverseArgs}
-    {s : scope_backend.Storage} {sl : Slice U32} (hw : TermStoreWF t.scope)
+    {f : U32} {args : small_args.Arguments} {n : U32} {empty : Bool}
+    {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32} (hw : TermStoreWF t.scope)
     (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      inductive.uniform_loop it t ev e np depth seen f args n us s sl = ok r → r = .Ok () →
+      inductive.uniform_loop it t ev e np depth seen f args n empty s n1 empty1 levelsMatch sl = ok r → r = .Ok () →
       it.iter.slice = sl → it.count.val = it.iter.i →
       ∀ j (hj : j < sl.val.length), it.iter.i ≤ j → j < depth.val ∧
         ∃ b : U32, b.val = depth.val - 1 - j ∧ termCell t.scope (sl.val[j]).val = some (.Bound b) := by
