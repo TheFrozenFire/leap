@@ -595,4 +595,135 @@ theorem former_all_unique (hprov : P.Provenance) {r₁ r₂ : Row} (hr₁ : r₁
 
 end Siblings
 
+/-! ### The installing step of a container, read from `P` -/
+
+section InstalledTemplate
+
+variable {P}
+
+/-- The installing step's type names carry the block's sort coordinates in `P`. -/
+theorem installed_type_coords {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+    (s : Fin ι.nsorts) :
+    ∃ h : s.val < i.b.types.length, P.ρ.coord ((i.b.types[s.val]'h).sig.name) = some (.ind η s) := by
+  rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
+  refine ⟨s.isLt, ?_⟩
+  have h := roles.coord_mono _ _ (blockRoles_coord_former P₀ b syn bev layout s)
+  simpa [RoleCoord.map] using h
+
+/-- A sibling list carrying the sort coordinates of an installed block is its type names. -/
+theorem installed_sibs {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+    {sibs : List Name} (hlen : sibs.length = ι.nsorts)
+    (hco : ∀ j : Fin ι.nsorts, P.ρ.coord (sibs[j.val]'(by rw [hlen]; exact j.isLt)) = some (.ind η j)) :
+    sibs = i.b.types.map (·.sig.name) := by
+  have hlen' : i.b.types.length = ι.nsorts := by
+    rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩; rfl
+  apply List.ext_getElem (by rw [hlen, List.length_map, hlen'])
+  intro k hk₁ hk₂
+  obtain ⟨h, hc⟩ := installed_type_coords i ⟨k, by omega⟩
+  rw [List.getElem_map]
+  exact P.ρ.coordInj _ _ _ (hco ⟨k, by omega⟩) hc
+
+/-- The zero check's pinned template rows at an installed container are the installing step's:
+the same parameter count, universe names and seeds. -/
+theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η)
+    {sibs : List Name} (hsibs : sibs = i.b.types.map (·.sig.name)) {nst : Nat}
+    {tSeeds : List (List (DExpr SessionHead))} {tParams : Nat} {tLevels : List Name}
+    (hlen : tSeeds.length = sibs.length)
+    (hpin : ∀ s : Fin sibs.length,
+      ∃ rf ∈ P.rows, rf.name = sibs[s] ∧ rf.params = tLevels ∧
+        rf.unsafeFlag = false ∧ rf.partialFlag = false ∧
+        ∃ ni cs rec refl res idx,
+          rf.kind = .former tParams ni cs rec refl nst sibs res idx ∧
+          List.Forall₂ (fun (cn : Name) (seed : DExpr SessionHead) =>
+            ∃ rc ∈ P.rows, rc.name = cn ∧ rc.params = tLevels ∧
+              rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+              ∃ nf, rc.kind = .ctor sibs[s] tParams nf ∧
+              (OpenTerm.toClosedDExpr rc.type.toOpen).bind (DExpr.peelPis tParams) = some seed)
+            cs (tSeeds[s.val]'(by omega))) :
+    tParams = i.b.params ∧ tLevels = i.syn.universes ∧ tSeeds = i.syn.seeds := by
+  have hnd := P.denotes.nodup
+  have hlay := i.layout
+  have hsub := i.rows_sub
+  have hne : i.b.types ≠ [] := hlay.1
+  have hall := hlay.2.1
+  have hformRs := hlay.2.2.2.2.2.2.2.2.2.2.1
+  have hctorRs := hlay.2.2.2.2.2.2.2.2.2.2.2.1
+  have hseedsF := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hslen : sibs.length = i.b.types.length := by rw [hsibs, List.length_map]
+  -- the pinned former at sort `s` is the installing step's former row
+  have hformer : ∀ s : Fin sibs.length, ∃ rf ∈ P.rows, rf.params = tLevels ∧
+      ∃ ni cs rec refl res idx, rf.kind = .former tParams ni cs rec refl nst sibs res idx ∧
+      ∃ (r : Row), r ∈ P.rows ∧ rf = r ∧
+        SigEq (i.b.types[s.val]'(by omega)).sig r ∧ ∃ idxL,
+          r.kind = .former i.b.params (i.b.types[s.val]'(by omega)).indices
+            ((i.b.types[s.val]'(by omega)).ctors.map (·.sig.name)) i.syn.recursive i.syn.reflexive
+            i.syn.registry.length (i.b.types.map (·.sig.name)) i.syn.resultLevel idxL := by
+    intro s
+    obtain ⟨rf, hrf, hrfn, hrfp, _, _, ni, cs, rec, refl, res, idx, hrfk, _⟩ := hpin s
+    obtain ⟨r, hr, hsig, idxL, _, hrk⟩ := hformRs ⟨s.val, by omega⟩
+    have hrP : r ∈ P.rows := hsub r (List.mem_append_right _ (List.mem_of_getElem? hr))
+    have hnm : rf.name = r.name := by
+      rw [hrfn, ← hsig.1]; simp [hsibs]
+    exact ⟨rf, hrf, hrfp, ni, cs, rec, refl, res, idx, hrfk, r, hrP,
+      row_eq_of_name_eq_nodup hnd hrf hrP hnm, hsig, idxL, hrk⟩
+  have h0 : 0 < sibs.length := by rw [hslen]; exact List.length_pos_of_ne_nil hne
+  obtain ⟨rf₀, _, hrfp₀, ni₀, cs₀, rec₀, refl₀, res₀, idx₀, hrfk₀, r₀, _, rfl, hsig₀, idxL₀, hrk₀⟩ :=
+    hformer ⟨0, h0⟩
+  rw [hrfk₀] at hrk₀
+  simp only [Kind.former.injEq] at hrk₀
+  have hP : tParams = i.b.params := hrk₀.1
+  have hL : tLevels = i.syn.universes := by
+    rw [← hrfp₀, ← hsig₀.2.1]
+    exact (hall _ (List.getElem_mem _)).2.1
+  refine ⟨hP, hL, ?_⟩
+  subst hP hL
+  apply List.ext_getElem (by rw [hlen, hslen, ← hseedsF.length_eq])
+  intro s hs₁ hs₂
+  have hsS : s < sibs.length := by omega
+  obtain ⟨rf, _, _, ni, cs, rec, refl, res, idx, hrfk, r, _, rfl, hsig, idxL, hrk⟩ := hformer ⟨s, hsS⟩
+  rw [hrfk] at hrk
+  simp only [Kind.former.injEq] at hrk
+  obtain ⟨-, -, hcs, -⟩ := hrk
+  obtain ⟨rf', _, _, _, _, _, ni', cs', rec', refl', res', idx', hrfk', hF⟩ := hpin ⟨s, hsS⟩
+  have hrr : rf' = rf := by
+    apply row_eq_of_name_eq_nodup hnd ‹rf' ∈ P.rows› ‹rf ∈ P.rows›
+    rw [‹rf'.name = sibs[s]›]
+    rw [← hsig.1]; simp [hsibs]
+  subst hrr
+  rw [hrfk] at hrfk'
+  simp only [Kind.former.injEq] at hrfk'
+  obtain ⟨-, -, hcs', -⟩ := hrfk'
+  subst hcs'
+  have hIS := List.forall₂_iff_get.mp hseedsF
+  have hIS' := forall₂_getElem hseedsF s (by omega) hs₂
+  apply List.ext_getElem (by rw [← hF.length_eq, ← hIS'.length_eq, hcs, List.length_map])
+  intro k hk₁ hk₂
+  have hkc : k < (i.b.types[s]'(by omega)).ctors.length := by rw [hIS'.length_eq]; exact hk₂
+  obtain ⟨rc, hrc, hrcn, _, _, _, nf, _, hseed⟩ :=
+    forall₂_getElem hF k (by rw [hF.length_eq]; exact hk₁) hk₁
+  have hseedI := forall₂_getElem hIS' k hkc hk₂
+  obtain ⟨⟨t, c⟩, hmem, hcsig, hck⟩ : ∃ ic ∈ i.b.types.flatMap (fun t => t.ctors.map (t, ·)),
+      SigEq ic.2.sig rc ∧ ic.2 = (i.b.types[s]'(by omega)).ctors[k]'hkc := by
+    have hcmem : ((i.b.types[s]'(by omega)), (i.b.types[s]'(by omega)).ctors[k]'hkc) ∈
+        i.b.types.flatMap (fun t => t.ctors.map (t, ·)) := by
+      simp only [List.mem_flatMap, List.mem_map]
+      exact ⟨_, List.getElem_mem _, _, List.getElem_mem _, rfl⟩
+    obtain ⟨rc', hrc', hsig', _⟩ := forall₂_mem_left hctorRs hcmem
+    have hrc'P : rc' ∈ P.rows := hsub rc' (List.mem_append_right _
+      (List.mem_of_mem_drop (List.mem_of_mem_take hrc')))
+    have hrcn' : rc.name = ((i.b.types[s]'(by omega)).ctors[k]'hkc).sig.name := by
+      rw [hrcn]; simp [hcs]
+    have : rc' = rc := by
+      apply row_eq_of_name_eq_nodup hnd hrc'P hrc
+      rw [← hsig'.1, hrcn']
+    subst this
+    exact ⟨_, hcmem, hsig', rfl⟩
+  simp only at hck
+  subst hck
+  rw [← hcsig.2.2] at hseed
+  rw [hseed] at hseedI
+  exact Option.some.inj hseedI
+
+end InstalledTemplate
+
 end Model
