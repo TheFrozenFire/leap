@@ -1,6 +1,7 @@
 module
 
 public import Model.Inductive.FieldExchange
+public import Model.Inductive.Hosts
 
 /-!
 # Exported facts about a block's rows (milestone 1c §1.2)
@@ -531,5 +532,101 @@ theorem reservedOK_rename {rows₁ rows₂ : List Row} {r : Row}
          simp [Kind.rename, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22])
 
 end ReservedRename
+
+/-! ### `BlockRows.rename` -/
+
+theorem BlockRows.rename {sp : List Name} {before before' : List Entry}
+    {flagged flagged' : List Name} {b : BlockDecl} {rs : List Row} {φ : Renaming}
+    (hrows : BlockRows (logical before) flagged b rs)
+    (hcone : ∀ r ∈ cone sp before (.inductive b.params b.types) rs, r.rename φ ∈ logical before')
+    (hrec : RecStable φ rs)
+    (hfresh : BlockFresh (logical before') flagged' (rs.map (·.rename φ))) :
+    BlockRows (logical before') flagged' (b.rename φ) (rs.map (·.rename φ)) := by
+  have hkinds := hrows.kinds
+  obtain ⟨_, hres, hl⟩ := hrows
+  refine ⟨hfresh, fun r' hr' => ?_, ?_⟩
+  · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+    exact reservedOK_rename φ (hkinds r hr) (hres r hr)
+  · simp only [BlockDecl.isUnsafe_rename]
+    by_cases hu : b.isUnsafe = true
+    · simp only [hu, ↓reduceIte] at hl ⊢
+      exact blockUnsafeLayout_hosts hl φ hrec
+    · simp only [hu, Bool.false_eq_true, ↓reduceIte] at hl ⊢
+      obtain ⟨syn, hlay⟩ := hl
+      exact ⟨_, blockLayoutPos_rows_rename hlay hcone hrec⟩
+
+/-! ### The zero check's trigger -/
+
+section ZeroTrigger
+
+theorem row_eq_of_name_eq_nodup {rows : List Row} (hnd : (rows.map (·.name)).Nodup)
+    {r₁ r₂ : Row} (h₁ : r₁ ∈ rows) (h₂ : r₂ ∈ rows) (hnm : r₁.name = r₂.name) : r₁ = r₂ := by
+  induction rows with
+  | nil => cases h₁
+  | cons r rest ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp h₁ with rfl | h₁'
+    · rcases List.mem_cons.mp h₂ with rfl | h₂'
+      · rfl
+      · exact absurd (List.mem_map.mpr ⟨r₂, h₂', hnm.symm⟩) hnd.1
+    · rcases List.mem_cons.mp h₂ with rfl | h₂'
+      · exact absurd (List.mem_map.mpr ⟨r₁, h₁', hnm⟩) hnd.1
+      · exact ih hnd.2 h₁' h₂'
+
+open Classical in
+/-- The generic form of `zeroCheckNestedOK_iff_trig`, for any body `B` of the check. -/
+theorem zeroCheck_trigger_iff {rows₀ : List Row} {reg : Registry} (T₁ T₂ : Prop)
+    (B : (gp : GroupPartition rows₀ reg) → (Fin gp.ngroups → Nat) → Prop)
+    (hnd : (rows₀.map (·.name)).Nodup) (hgp : Nonempty (GroupPartition rows₀ reg)) :
+    (∃ (gp : GroupPartition rows₀ reg) (pos : Fin gp.ngroups → Nat),
+        (T₁ ∧ T₂ ∧ ∃ g, gp.groupNested g > 0) → B gp pos) ↔
+      ((T₁ ∧ T₂ ∧ ∃ a : Fin reg.length, ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧
+          ∃ np ni cs rec refl nst all res idx,
+            r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0) →
+        ∃ (gp : GroupPartition rows₀ reg) (pos : Fin gp.ngroups → Nat), B gp pos) := by
+  constructor
+  · rintro ⟨gp, pos, h⟩ ⟨hT₁, hT₂, a, r, hr, hnm, np, ni, cs, rec, refl, nst, all, res, idx, hk, hpos⟩
+    refine ⟨gp, pos, h ⟨hT₁, hT₂, gp.groupOf a, ?_⟩⟩
+    obtain ⟨r', hr', hnm', -, -, np', ni', cs', rec', refl', res', idx', hk', -, -⟩ := gp.entriesOK a
+    have hrr : r = r' := row_eq_of_name_eq_nodup hnd hr hr' (hnm.trans hnm'.symm)
+    subst hrr
+    rw [hk] at hk'
+    simp only [Kind.former.injEq] at hk'
+    rw [← hk'.2.2.2.2.2.1]
+    exact hpos
+  · intro h
+    by_cases htrig : T₁ ∧ T₂ ∧ ∃ a : Fin reg.length, ∃ r ∈ rows₀, r.name = reg[a].key.containerOcc ∧
+        ∃ np ni cs rec refl nst all res idx,
+          r.kind = .former np ni cs rec refl nst all res idx ∧ nst > 0
+    · obtain ⟨gp, pos, hB⟩ := h htrig
+      exact ⟨gp, pos, fun _ => hB⟩
+    · obtain ⟨gp⟩ := hgp
+      let gp' : GroupPartition rows₀ reg :=
+        { gp with
+          groupNested := fun g => if ∃ a, gp.groupOf a = g then gp.groupNested g else 0
+          entriesOK := fun a => by
+            have hex : ∃ a', gp.groupOf a' = gp.groupOf a := ⟨a, rfl⟩
+            simp only [hex, ↓reduceIte]
+            exact gp.entriesOK a }
+      refine ⟨gp', fun _ => 0, fun ⟨hT₁, hT₂, g, hg⟩ => absurd ?_ htrig⟩
+      have hex : ∃ a, gp.groupOf a = g := by
+        by_contra hne
+        simp only [gp', hne, ↓reduceIte] at hg
+        exact absurd hg (Nat.lt_irrefl 0)
+      have hg' : gp.groupNested g > 0 := by
+        simpa only [gp', hex, ↓reduceIte] using hg
+      obtain ⟨a, rfl⟩ := hex
+      obtain ⟨r, hr, hnm, -, -, np, ni, cs, rec, refl, res, idx, hk, -, -⟩ := gp.entriesOK a
+      exact ⟨hT₁, hT₂, a, r, hr, hnm, np, ni, cs, rec, refl, _, _, res, idx, hk, hg'⟩
+
+/-- The zero check with its positive trigger (read through the `GroupPartition`) is the check with
+the trigger read from `rows₀`, when the row names are distinct and a partition exists. -/
+theorem zeroCheckNestedOK_iff_trig {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    (hnd : (rows₀.map (·.name)).Nodup) (hgp : Nonempty (GroupPartition rows₀ syn.registry)) :
+    ZeroCheckNestedOK rows₀ b syn ↔ ZeroCheckNestedOKTrig rows₀ b syn := by
+  unfold ZeroCheckNestedOK ZeroCheckNestedOKTrig
+  exact zeroCheck_trigger_iff _ _ _ hnd hgp
+
+end ZeroTrigger
 
 end Model

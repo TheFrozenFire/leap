@@ -1914,11 +1914,6 @@ theorem avoidsPriv_of_abstract {priv : Nat → Name} :
     | name _ => exact ⟨h.1, ihs h.2⟩
     | priv _ => exact ihs h
 
-def OpenTerm.peelPis : Nat → OpenTerm → Option OpenTerm
-  | 0, t => some t
-  | n + 1, .pi _ b => OpenTerm.peelPis n b
-  | _ + 1, _ => none
-
 theorem openTerm_peelPis_abstract :
     ∀ (n : Nat) (t : OpenTerm) (x d : Nat),
       OpenTerm.peelPis n (t.abstract x d) = (OpenTerm.peelPis n t).map (·.abstract x (d + n))
@@ -1946,29 +1941,6 @@ theorem openTerm_peelPis_bindRaw_avoidsPriv {priv : Nat → Name} :
     refine ⟨body'.abstract p.1 (0 + bs.length), ?_, fun h => hav (avoidsPriv_of_abstract h)⟩
     change OpenTerm.peelPis bs.length ((OpenTermH.bindRaw false bs body).abstract p.1 0) = _
     rw [openTerm_peelPis_abstract bs.length _ p.1 0, hpeel]; rfl
-
-theorem openTerm_peelPis_of_toClosedDExpr :
-    ∀ (n : Nat) {t : OpenTerm} {d bodyD : DExpr SessionHead},
-      OpenTerm.toClosedDExpr t = some d →
-      DExpr.peelPis n d = some bodyD →
-      ∃ b, OpenTerm.peelPis n t = some b ∧ OpenTerm.toClosedDExpr b = some bodyD
-  | 0, _, _, _, h1, h2 => by
-    simp only [DExpr.peelPis, Option.some.injEq] at h2; subst h2
-    exact ⟨_, rfl, h1⟩
-  | n + 1, .pi _ b, _, _, h1, h2 => by
-    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h1
-    obtain ⟨_, _, dB, hdB, rfl⟩ := h1
-    simp only [DExpr.peelPis] at h2
-    exact openTerm_peelPis_of_toClosedDExpr n hdB h2
-  | _ + 1, .bound _, _, _, h1, h2 | _ + 1, .free _, _, _, h1, h2
-  | _ + 1, .sort _, _, _, h1, h2 | _ + 1, .const _ _, _, _, h1, h2
-  | _ + 1, .app _ _, _, _, h1, h2 | _ + 1, .lam _ _, _, _, h1, h2
-  | _ + 1, .letE _ _ _, _, _, h1, h2 | _ + 1, .proj _ _ _, _, _, h1, h2
-  | _ + 1, .natLit _, _, _, h1, h2 | _ + 1, .strLit _, _, _, h1, h2 => by
-    simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h1
-    first
-    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := h1; cases h2)
-    | (obtain ⟨_, _, _, _, rfl⟩ := h1)
 
 theorem avoidsPriv_of_peelPis_bindRaw {priv : Nat → Name}
     (bs : List OpenBinderT) (body : OpenTerm) {d0 body0 : DExpr SessionHead}
