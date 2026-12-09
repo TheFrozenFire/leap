@@ -14,9 +14,11 @@
 //! (`synthPending` while unifying): those read and filled the declaration's own cache, whose answers Lean reuses
 //! for later goals equal up to binder names, binder names included, which an answer replayed elsewhere would skip.
 //!
-//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
-//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
-//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
+//! The key assumes the instances, unification hints and reducibility statuses the answers were found under. A change
+//! to the instances or the hints clears every answer, as it drops stock's persistent tier (`Environment.synthCache`).
+//! A change to a constant's reducibility keeps the answers stored before that constant was added, which no search could
+//! have observed, as stock keeps an entry whose logged declaration changes are all about later declarations
+//! (`Environment.checkDeclChangeLog`); any other change to the reducibility statuses clears them.
 use super::Meta;
 use super::synth::Cached;
 use crate::expr::{BI, E, Expr};
