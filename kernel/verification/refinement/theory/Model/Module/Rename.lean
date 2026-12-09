@@ -527,13 +527,7 @@ private theorem blockFresh_of_freshName_rename {before' : List Entry} {rs : List
     · rintro ⟨x, hx, rest⟩
       exact hf.2.2 ⟨x, (List.mem_filter.mp hx).1, rest⟩
 
-/-- Inductive arm of Lemma M3 (`rowsOf_rename`), factored cleanly so `Model/Inductive.lean` stays
-untouched while 1c is in flight.
-NOTE (1c merge open item, per Fable & Astra): against `origin/kernel-metatheory`'s stub
-`BlockRows := False`, this proof is `False.elim`. When 1c merges, replacing the stub proof requires
-generalizing 1c's `blockLayoutPos_hosts` (`origin/model-m1c` `Model/Inductive/Hosts.lean:5748`) from
-a `Pred` host `P.rows` to an arbitrary row list `rows' : List Row` (covering unchecked entries),
-from which `BlockRows` equivariance follows directly using `hcone`, `hrec`, and `hfresh`. -/
+/-- Inductive arm of Lemma M3 (`rowsOf_rename`), delegating to `BlockRows.rename`. -/
 theorem blockRows_rename {sp : List Name} {before before' : List Entry}
     {b : BlockDecl} {rs : List Row} {φ : Renaming}
     (hrows : BlockRows (logical before) (flaggedNames before) b rs)

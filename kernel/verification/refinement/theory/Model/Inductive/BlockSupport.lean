@@ -53,17 +53,12 @@ theorem backed_of_matched
     (htgt : ((nestedCtorValid hlay bev hprov (famIdx (.inr a₁))
       ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
         hSk.nctors_eq.symm)).ordChild fd his).target = .inr a')
-    {tCt bCt tDom bDom : DExpr SessionHead}
+    {tCt tDom bDom : DExpr SessionHead}
     (htC : (i.syn.outss[i.b.types.length + a₁.val]?.bind (·[c₁.val]?)) = some tCt)
-    (_hbC : (syn.outss[b.types.length + (famIdx (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt)
     (htD : DExpr.piDomainAt tCt
       (wr bev (famIdx (.inr a₁))
         ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
           hSk.nctors_eq.symm) fd).val = some tDom)
-    (_hbD : DExpr.piDomainAt bCt
-      (wr bev (famIdx (.inr a₁))
-        ((c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
-          hSk.nctors_eq.symm) fd).val = some bDom)
     (hm : matchedHead P b syn gp (gp.groupOf k₀) F.famAux tDom bDom = some (.priv a'.val)) :
     NestedOrdEdgeBacked (nestedStates P b syn bev) (nestedStates P b syn bev k₀) famIdx a₁ c₁
       hSk
@@ -196,9 +191,9 @@ theorem zero_rank_nested (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     fun k₀ => sibEntry_self P b syn bev hprov hlay gp k₀, ?_⟩
   exact zero_rank_nested_of P b syn bev hprov hlay gp pos inst Fam famIdx
     (fun _ _ => rfl) (fun _ _ => rfl) hstate
-    (fun k₀ a₁ c₁ fd his a' htgt _ _ _ _ htC hbC htD hbD hm =>
+    (fun k₀ a₁ c₁ fd his a' htgt _ _ _ _ htC _ htD _ hm =>
       backed_of_matched P b syn bev hprov hlay gp pos k₀ (inst k₀) (Fam k₀) (famIdx k₀)
-        (fun _ => rfl) (fun _ => rfl) a₁ c₁ (hstate k₀ (.inr a₁)) fd his a' htgt htC hbC htD hbD hm)
+        (fun _ => rfl) (fun _ => rfl) a₁ c₁ (hstate k₀ (.inr a₁)) fd his a' htgt htC htD hm)
     (fun k₀ a₁ c₁ r_k _ _ _ _ htC hbC htD hbD hm =>
       recBacked_of_matched P b syn bev hprov hlay gp pos k₀ (inst k₀) (Fam k₀) (famIdx k₀)
         (fun _ => rfl) (fun _ => rfl) a₁ c₁ (hstate k₀ (.inr a₁)) r_k htC hbC htD hbD hm)
