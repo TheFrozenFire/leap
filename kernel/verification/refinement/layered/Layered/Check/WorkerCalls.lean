@@ -15,16 +15,15 @@ abbrev WorkerVerdict := core.result.Result Unit (error_ast.Error error.Diagnosti
 theorem terms_checkpoint_ne {a b : term.TermsCheckpoint} {r : Bool}
     (h : core.cmp.PartialEq.ne.trait_default
       term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint a b = ok r) :
-    r = decide (a ≠ b) := by
+    (r = true ↔ a ≠ b) := by
   obtain ⟨⟨p, e, l, w, n, s⟩, v⟩ := a
   obtain ⟨⟨p', e', l', w', n', s'⟩, v'⟩ := b
   simp only [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint,
     term.TermsCheckpoint.Insts.CoreCmpPartialEqTermsCheckpoint.eq,
     scope_backend.StorageCheckpoint.Insts.CoreCmpPartialEqStorageCheckpoint.eq] at h
   by_cases hp : p = p' <;> by_cases he : e = e' <;> by_cases hl : l = l' <;>
     by_cases hw : w = w' <;> by_cases hn : n = n' <;> by_cases hs : s = s' <;>
-    by_cases hv : v = v' <;> simp_all [bind_ok] <;> exact (Result.ok_injective h).symm
+    by_cases hv : v = v' <;> simp_all [bind_ok]
 
 /-- Signature validation returns its verdict with the terms selected by the checkpoint test. -/
 theorem validate_signature_calls {t ev ctx decl r out}
@@ -38,15 +37,15 @@ theorem validate_signature_calls {t ev ctx decl r out}
   obtain ⟨⟨verdict, checked⟩, hv, run⟩ := bind_eq_ok run
   obtain ⟨mark, hm, run⟩ := bind_eq_ok run
   obtain ⟨b, hne, run⟩ := bind_eq_ok run
-  subst (terms_checkpoint_ne hne)
+  have cmp := terms_checkpoint_ne hne
   split at run
   · rename_i h
     obtain ⟨rewound, hr, run⟩ := bind_eq_ok run
     cases Result.ok_injective run
-    exact ⟨base, checked, mark, hb, hv, hm, .inr ⟨of_decide_eq_true h, hr⟩⟩
+    exact ⟨base, checked, mark, hb, hv, hm, .inr ⟨cmp.1 h, hr⟩⟩
   · rename_i h
     cases Result.ok_injective run
-    exact ⟨base, _, mark, hb, hv, hm, .inl ⟨by simpa using h, rfl⟩⟩
+    exact ⟨base, _, mark, hb, hv, hm, .inl ⟨Classical.byContradiction fun ne => h (cmp.2 ne), rfl⟩⟩
 
 /-- A job selects the store of its context and checks its declaration. -/
 theorem worker_job_calls {t ev store job out}

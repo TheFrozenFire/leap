@@ -53,9 +53,14 @@ theorem flush_success_binds {inp inp' : parse.Input}
     | Err _ => simp [bind_ok] at hand
     | Ok u =>
       cases u
-      obtain ⟨r2, hcall, hand⟩ := bind_eq_ok hand
-      simp only [bind_ok, ↓reduceIte] at hand
-      cases Result.ok_injective hand
+      obtain ⟨⟨r2, b2⟩, hm, hand⟩ := bind_eq_ok hand
+      simp only at hm
+      obtain ⟨r3, hcall, hm⟩ := bind_eq_ok hm
+      cases Result.ok_injective hm
+      have hr2 : r2 = .Ok () := by simpa using hand
+      subst hr2
+      unfold parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+        at hcall
       exact ⟨htfFalse, bb, sb, hbb, hsb, hchk, hcall⟩
 
 end Layered.Check

@@ -30,14 +30,14 @@ theorem check_one_checkpoint {t t' ev s s' job base b b'}
     | Keep =>
       obtain ⟨actual, checkpoint, run⟩ := bind_eq_ok run
       obtain ⟨ne, cmp, run⟩ := bind_eq_ok run
-      subst (terms_checkpoint_ne cmp)
+      have cmp := terms_checkpoint_ne cmp
       split at run
       · obtain ⟨_, clear_, run⟩ := bind_eq_ok run
         obtain ⟨_, rewind, run⟩ := bind_eq_ok run
         cases Result.ok_injective run
         exact .inr ⟨rewind, .inr clear_⟩
       · rename_i h
-        have eq : actual = base := by simpa using h
+        have eq : actual = base := Classical.byContradiction fun ne => h (cmp.2 ne)
         cases Result.ok_injective run
         exact .inl ⟨rfl, rfl, eq ▸ checkpoint⟩
     | Clear =>
