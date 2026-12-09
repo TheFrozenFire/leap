@@ -70,28 +70,44 @@ def SubstEquiv {ζ : Sigs} (E : Env ζ) {ℓ k n : Nat} (Γ : Ctx ζ ℓ 0 n)
 Proof idea: induction on `hΓ`. -/
 theorem ctxEquiv_refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     (hΓ : E[Γ] ⊢ ok) : CtxEquiv E Γ Γ := by
-  sorry
+  induction hΓ with
+  | nil => exact .nil
+  | snoc _ ht ih =>
+    obtain ⟨u, hty⟩ := ht
+    exact .snoc ih (.ofDefEq hty)
 
 /-- Transport of `TypeEq` across contexts whose `Defeq` judgments translate.
 Proof idea: `Relation.TransGen.trans_induction_on`. -/
 theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h12 : ∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t)
     {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
-  sorry
+  induction h using Relation.TransGen.trans_induction_on with
+  | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-- Weakening `TypeEq` across `Ctx.snoc`.
 Proof idea: `Relation.TransGen.trans_induction_on` + `Defeq.wk`. -/
 theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
     E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
-  sorry
+  induction h using Relation.TransGen.trans_induction_on with
+  | single d =>
+    obtain ⟨u, d⟩ := d
+    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-- Pointwise type equivalence of `Ctx.get` across `CtxEquiv`.
 Proof idea: induction on `h` with `Fin.lastCases` and `typeEq_wk_snoc`. -/
 theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h : CtxEquiv E Γ₁ Γ₂) :
     ∀ v : Var n, E[Γ₁] ⊢ Γ₁.get v ≡ Γ₂.get v typ := by
-  sorry
+  induction h with
+  | nil => intro v; exact v.elim0
+  | snoc hprev ht ih =>
+    intro v
+    cases v using Fin.lastCases with
+    | last => simpa [Ctx.get] using typeEq_wk_snoc _ ht
+    | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using typeEq_wk_snoc _ (ih w)
 
 /-- Mutual transport of `Defeq` and `CtxWF` in both directions across `CtxEquiv`.
 Proof idea: induction on `h`; in the `snoc` step, apply `Defeq.snocConv` and `typeEq_map_ctx`. -/
@@ -101,21 +117,92 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
     (∀ {e₁ e₂ t}, E[Γ₂] ⊢ e₁ ≡ e₂ : t → E[Γ₁] ⊢ e₁ ≡ e₂ : t) ∧
     (E[Γ₁] ⊢ ok → E[Γ₂] ⊢ ok) ∧
     (E[Γ₂] ⊢ ok → E[Γ₁] ⊢ ok) := by
-  sorry
+  induction h with
+  | nil => exact ⟨id, id, id, id⟩
+  | @snoc n Γ₁ Γ₂ t₁ t₂ hprev ht ih =>
+    obtain ⟨h12, h21, hwf12, hwf21⟩ := ih
+    have ht_in_2 : E[Γ₂] ⊢ t₁ ≡ t₂ typ := typeEq_map_ctx h12 ht
+    have hwf_snoc12 : E[Γ₁.snoc t₁] ⊢ ok → E[Γ₂.snoc t₂] ⊢ ok := by
+      intro hok; cases hok with | snoc hok1 _ => exact .snoc (hwf12 hok1) ht_in_2.right
+    have hwf_snoc21 : E[Γ₂.snoc t₂] ⊢ ok → E[Γ₁.snoc t₁] ⊢ ok := by
+      intro hok; cases hok with | snoc hok2 _ => exact .snoc (hwf21 hok2) ht.left
+    have h12_snoc : ∀ {e₁ e₂ t}, E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t := by
+      intro e₁ e₂ t hd
+      have h1 : E[Γ₁.snoc t₂] ⊢ e₁ ≡ e₂ : t := Defeq.snocConvTy ht hd
+      have hsub : E[Γ₂.snoc t₂] ⊢ (Subst.id : Subst ζ ℓ (n + 1) (n + 1)) ⊣ Γ₁.snoc t₂ := by
+        intro v
+        cases v using Fin.lastCases with
+        | last =>
+          have ⟨u, ht₂⟩ := ht_in_2.right
+          have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+          have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
+            simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
+          change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
+          rw [Expr.subst_id]; simpa [Ctx.get] using hvar
+        | cast w =>
+          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
+          have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
+          have ⟨u, hw2⟩ := hget2.right
+          have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+          have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
+            simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
+          have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
+          change E[Γ₂.snoc t₂] ⊢ .var w.castSucc : ((Γ₁.snoc t₂).get w.castSucc).subst Subst.id
+          rw [Expr.subst_id]; simpa [Ctx.get, hne] using hconv.conv hvar
+      simpa [Expr.subst_id] using h1.substitution hsub
+    have h21_snoc : ∀ {e₁ e₂ t}, E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t → E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t := by
+      intro e₁ e₂ t hd
+      have h1 : E[Γ₂.snoc t₁] ⊢ e₁ ≡ e₂ : t := Defeq.snocConvTy ht_in_2.symm hd
+      have hsub : E[Γ₁.snoc t₁] ⊢ (Subst.id : Subst ζ ℓ (n + 1) (n + 1)) ⊣ Γ₂.snoc t₁ := by
+        intro v
+        cases v using Fin.lastCases with
+        | last =>
+          have ⟨u, ht₁⟩ := ht.left
+          have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+          have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
+            simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
+          change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
+          rw [Expr.subst_id]; simpa [Ctx.get] using hvar
+        | cast w =>
+          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
+          have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
+          have ⟨u, hw1⟩ := hget.left
+          have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+          have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
+            simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
+          have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
+          change E[Γ₁.snoc t₁] ⊢ .var w.castSucc : ((Γ₂.snoc t₁).get w.castSucc).subst Subst.id
+          rw [Expr.subst_id]; simpa [Ctx.get, hne] using hconv.conv hvar
+      simpa [Expr.subst_id] using h1.substitution hsub
+    exact ⟨h12_snoc, h21_snoc, hwf_snoc12, hwf_snoc21⟩
 
 /-- Symmetry of `SubstEquiv`.
 Proof idea: pointwise `Or.imp Eq.symm (Exists.imp fun _ => Defeq.symm)`. -/
 theorem substEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ ℓ 0 n}
     {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) :
     SubstEquiv E Γ σ₂ σ₁ := by
-  sorry
+  intro v
+  rcases h v with heq | ⟨T, hd⟩
+  · exact .inl heq.symm
+  · exact .inr ⟨T, hd.symm⟩
 
 /-- Lifting `SubstEquiv` across a binder `D`.
 Proof idea: `Fin.lastCases`; `.last` is `rfl`, `.cast j` weakens `h j` via `Defeq.wk`. -/
 theorem substEquiv_lift {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ ℓ 0 n}
     {D : Expr ζ ℓ n} {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) :
     SubstEquiv E (Γ.snoc D) σ₁.lift σ₂.lift := by
-  sorry
+  intro v
+  cases v using Fin.lastCases with
+  | last => exact .inl (by simp [Subst.lift])
+  | cast w =>
+    simp only [Subst.lift_castSucc]
+    rcases h w with heq | ⟨T, hd⟩
+    · exact .inl (congrArg Expr.wk heq)
+    · exact .inr ⟨T.wk, Defeq.wk D hd⟩
 
 /-- Extending `SubstEquiv` across a `let`-binding `v₁ ≡ v₂ : T`.
 Proof idea: `Fin.lastCases`; `.last` uses `hv`, `.cast j` uses `h j`. -/
@@ -123,14 +210,36 @@ theorem substEquiv_extend {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ 
     {σ₁ σ₂ : Subst ζ ℓ k n} {v₁ v₂ T : Expr ζ ℓ n}
     (hσ : SubstEquiv E Γ σ₁ σ₂) (hv : E[Γ] ⊢ v₁ ≡ v₂ : T) :
     SubstEquiv E Γ (σ₁.extend v₁) (σ₂.extend v₂) := by
-  sorry
+  intro i
+  cases i using Fin.lastCases with
+  | last =>
+    simp only [Subst.extend_last]
+    exact .inr ⟨T, hv⟩
+  | cast j =>
+    simp only [Subst.extend_castSucc]
+    exact hσ j
 
 /-- Composing a lifted substitution with `Expr.inst` equals `Subst.extend`.
 Proof idea: `Expr.subst_comp` + `Fin.lastCases` on variables. -/
 theorem subst_lift_inst {ζ : Sigs} {ℓ k n : Nat} (e : Expr ζ ℓ (k + 1))
     (σ : Subst ζ ℓ k n) (v : Expr ζ ℓ n) :
     (e.subst σ.lift).inst v = e.subst (σ.extend v) := by
-  sorry
+  change (e.subst σ.lift).subst (Subst.id.extend v) = _
+  rw [Expr.subst_subst]
+  congr 1
+  funext w
+  cases w using Fin.lastCases with
+  | last => simp [Subst.comp, Subst.lift, Subst.extend]
+  | cast w =>
+    have hw : (w.castSucc : Fin (k + 1)).val < k := w.isLt
+    simp only [Subst.comp, Subst.lift, hw, ↓reduceDIte, Expr.wk, Expr.wkFrom_subst,
+      Subst.extend_castSucc]
+    have hsub : (fun x : Var n => (Subst.id.extend v) (Ren.wkFrom n x)) = Subst.id := by
+      funext x
+      have hx : Ren.wkFrom n x = x.castSucc := by ext; simp [Ren.wkFrom, show x.val < n by omega]
+      rw [hx, Subst.extend_castSucc]
+    rw [hsub, Expr.subst_id]
+    rfl
 
 /-- Congruence of typed application.
 Proof idea: `Defeq.forallE_inv hf.regular` + `Defeq.appDF` + `Defeq.inst_congr`. -/
@@ -138,7 +247,9 @@ theorem app_typed_congr {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 
     {f₁ f₂ a₁ a₂ D : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)}
     (hf : E[Γ] ⊢ f₁ ≡ f₂ : .forallE D B) (ha : E[Γ] ⊢ a₁ ≡ a₂ : D) :
     E[Γ] ⊢ .app f₁ a₁ ≡ .app f₂ a₂ : B.inst a₁ := by
-  sorry
+  have ⟨_, hπTy⟩ := hf.regular
+  have ⟨⟨_, hD⟩, ⟨_, hB⟩⟩ := Defeq.forallE_inv hπTy
+  exact Defeq.appDF hD hB hf ha (hB.inst_congr ha)
 
 /-- Typing inversion for `canonicalProjTerm`: extracts parameter typings and major-premise typing.
 Proof idea: unfold `canonicalProjTerm`/`derivedProjTerm`, apply `Defeq.recr_inv`,
@@ -155,7 +266,21 @@ theorem canonicalProjTerm_typing_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     (ht : E[Γ] ⊢ canonicalProjTerm E η ηU s c hi ls v ps fieldIdx maj : T) :
     (∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p) ∧
     (E[Γ] ⊢ maj : .ind η s ls ps hi.elim) := by
-  sorry
+  unfold Metalean.Checker.Value.canonicalProjTerm Metalean.Checker.Value.derivedProjTerm at ht
+  obtain ⟨ps₁, _, _, is₁, maj₁, _, hps, _, _, _, hmaj, _, _⟩ := Defeq.recr_inv ht
+  have hps_r : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p := by
+    intro p
+    have hpe := (hps p).right
+    have hptEq := (hE.inductiveWF η).paramType_congr p hps
+    exact hptEq.conv hpe
+  have hindEq : E[Γ] ⊢ .ind η s ls ps₁ is₁ ≡ .ind η s ls ps hi.elim :
+      .sort (E.get η).block.level{ls} :=
+    Defeq.indDF hps (fun i => hi.elim i)
+  have hmaj_r : E[Γ] ⊢ maj : .ind η s ls ps hi.elim := by
+    have hsortEq : (E.get η).block.sortType η (.inl s) ls ps₁ is₁ = .ind η s ls ps₁ is₁ := rfl
+    rw [hsortEq] at hmaj
+    exact Defeq.defeqDF hindEq hmaj.right
+  exact ⟨hps_r, hmaj_r⟩
 
 /-- Generalized reading coherence for `Statement.Reads` across equivalent local telescopes and
 equivalent substitutions (parallels `ModuleTheory.exprDenotes_unique_defeq_gen` directly on `Term`).
