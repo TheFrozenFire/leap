@@ -14391,7 +14391,24 @@ noncomputable def nestedStateValid₀ (P : Pred) (b : BlockDecl) (syn : BlockSyn
   levelOk      := fun _ => nestedStates_levelOk P b syn bev a
   ctors        := fun c => nestedCtorValid hlay bev hprov a c
 
+/-! ### §11 The ordinal renaming at `.noRec` -/
+
+/-- `ordToDefAuxRen` is a `.noRec` substitution from the collapsed ordinary context into the
+container's ordinary-field context in `P.E.snoc (.inductive (blockOf ...))`. -/
+theorem ordCtx_ren_wf_noRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
+    (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (k : Nat) (hk : k ≤ ((bev.entry a).J.ctors (bev.entry a).sort c).nfields) :
+    (P.E.snoc (.inductive (blockOf P b syn bev)))[
+        (NestedState.ofAux (E₀ := P.E) (blockOf P b syn bev) a).ctorOrdCtx c k hk] ⊢[.noRec]
+      (fun v => .var (ordToDefAuxRen hlay bev hprov a c k hk v)) ⊣
+      (ordCtx P (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a)))
+        (ordCut bev a c k hk) (ordCut_le_nf bev a c k hk)).map
+        (Sigs.Prefix.step (sig := .inductive (blockSig P b syn bev)) .refl) := by
+  intro v
+  have hw := primMap_defeq P b syn bev (unfoldDefAux_defeq hlay (ordCtx_ren_wf hlay bev hprov a c k hk v))
+  rw [defAuxOrdCtx_to_ctorOrdCtx, Ctx.get_map, primMap_unfoldDefAux_subst_base_cv] at hw
+  rw [Ctx.get_map]
+  exact hw
+
 end Model
-
-
-
