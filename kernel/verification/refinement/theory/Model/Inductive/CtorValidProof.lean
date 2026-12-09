@@ -10159,7 +10159,7 @@ private theorem teleTake_eq_ctxTake_cv {ζ : Sigs} {ℓ a n : Nat} (Φ : Ctx ζ 
     rw [teleTake_succ Φ ⟨g', hg⟩, ih (Nat.le_of_succ_le hg), teleAt_eq_ctxProj_cv]
     rfl
 
-private theorem ordCtx_eq_of_ordBefore_eq_cv (P : Pred) {ℓ₀ p r : Nat}
+theorem ordCtx_eq_of_ordBefore_eq_cv (P : Pred) {ℓ₀ p r : Nat}
     {fe : FormerEv P.E ℓ₀ (p + r)} {j : Fin (p + r)} (ev : CtorEv fe j)
     {m₁ m₂ : Nat} (h₁ : m₁ ≤ ev.nf) (h₂ : m₂ ≤ ev.nf)
     (heq : ev.ordBefore m₁ = ev.ordBefore m₂) :
@@ -14390,6 +14390,12 @@ noncomputable def nestedStateValid₀ (P : Pred) (b : BlockDecl) (syn : BlockSyn
   levelRel     := fun _ => nestedStates_levelRel P b syn bev a
   levelOk      := fun _ => nestedStates_levelOk P b syn bev a
   ctors        := fun c => nestedCtorValid hlay bev hprov a c
+
+theorem nestedStateValid₀_ctors (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (hprov : P.Provenance)
+    (a : Fin syn.registry.length)
+    (c : Fin ((nestedStates P b syn bev a).sig.nctors (nestedStates P b syn bev a).sort)) :
+    (nestedStateValid₀ P b syn bev hlay hprov a).ctors c = nestedCtorValid hlay bev hprov a c := rfl
 
 /-! ### §11 The ordinal renaming at `.noRec` -/
 
