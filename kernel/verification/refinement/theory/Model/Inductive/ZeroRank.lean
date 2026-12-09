@@ -1096,4 +1096,121 @@ theorem OpenTermH.mentionsHd_of_peeledHead {Hd : Type} {hd : Hd} :
   | .bound _, h | .free _, h | .sort _, h | .lam _ _, h | .letE _ _ _, h | .proj _ _ _, h
   | .natLit _, h | .strLit _, h => by cases h
 
+/-! ### 10. The matched head at a field -/
+
+section MatchedHeadSec
+
+theorem peeledHead_of_spine_const {e : OpenTerm} {hd : SessionHead} {ls : List ULevel}
+    (h : e.spine.1 = .const hd ls) : e.peeledHead = some hd := by
+  cases e with
+  | app f a => change (OpenTermH.app f a).spineHead = _; unfold OpenTermH.spineHead; rw [h]
+  | const c ls' => change (OpenTermH.const c ls').spineHead = _; unfold OpenTermH.spineHead; rw [h]
+  | _ => simp [OpenTermH.spine] at h
+
+/-- The constructor body of a member in `outss` is the peeled expanded root, in both layout cases. -/
+theorem outss_ctor_spec {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos rows₀ b syn rs) (j : Fin (memberCountT b syn.registry))
+    (c : Fin (ctorsOfT syn.outss j.val)) :
+    ∃ r body, OpenTerm.toClosedDExpr (syn.expandedRoot j c) = some r ∧
+      DExpr.peelPis b.params r = some body ∧ (syn.outss[j.val]?).bind (·[c.val]?) = some body := by
+  have hspec := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j c
+  by_cases hne : syn.registry = []
+  · have h1 := hspec.1 hne
+    have hrq := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    have hout : syn.outss = syn.seeds := replaceQueueAt_noalloc hrq rfl hne
+    have hseedsF := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    obtain ⟨cd, hcd, hroot⟩ := Option.map_eq_some_iff.mp h1
+    obtain ⟨t, ht, hct⟩ := Option.bind_eq_some_iff.mp hcd
+    obtain ⟨hjt, rfl⟩ := List.getElem?_eq_some_iff.mp ht
+    obtain ⟨hct', rfl⟩ := List.getElem?_eq_some_iff.mp hct
+    have hjs : j.val < syn.seeds.length := by rw [← hseedsF.length_eq]; exact hjt
+    have hF := forall₂_getElem hseedsF j.val hjt hjs
+    have hcs : c.val < (syn.seeds[j.val]'hjs).length := by rw [← hF.length_eq]; exact hct'
+    have hseed := forall₂_getElem hF c.val hct' hcs
+    obtain ⟨r, hr, hpeel⟩ := Option.bind_eq_some_iff.mp hseed
+    refine ⟨r, _, by rw [← hroot]; exact hr, hpeel, ?_⟩
+    have h2 : (syn.outss[j.val]?).bind (·[c.val]?) = (syn.seeds[j.val]?).bind (·[c.val]?) :=
+      congrArg (fun L : List (List (DExpr SessionHead)) => (L[j.val]?).bind (·[c.val]?)) hout
+    rw [h2, List.getElem?_eq_getElem hjs]
+    simp only [Option.bind_some, List.getElem?_eq_getElem hcs]
+  · exact hspec.2 hne
+
+/-- The `g`-th field domain of a member's constructor body in `outss` has the peeled head of the
+opened field. -/
+theorem outss_dom_peeledHead {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos rows₀ b syn rs) (j : Fin (memberCountT b syn.registry))
+    (c : Fin (ctorsOfT syn.outss j.val)) (g : Fin (syn.fields j c).length) :
+    ∃ body dom, (syn.outss[j.val]?).bind (·[c.val]?) = some body ∧
+      DExpr.piDomainAt body g.val = some dom ∧ DExpr.peeledHead dom = ((syn.fields j c)[g]).2.peeledHead := by
+  obtain ⟨r, body, hr, hpeel, hbody⟩ := outss_ctor_spec hlay j c
+  obtain ⟨hpm, hroot, _, _, _, _, _, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j c
+  have hPlen : (syn.ctorParams j c).length = b.params := by
+    have := congrArg List.length hpm
+    simp only [List.length_map] at this
+    rw [this]; exact hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hbs : (syn.ctorParams j c ++ syn.fields j c)[b.params + g.val]'(by
+      simp only [List.length_append, hPlen]; exact Nat.add_lt_add_left g.isLt _) = (syn.fields j c)[g] := by
+    rw [List.getElem_append_right (by omega)]
+    simp [hPlen]
+  obtain ⟨D, hD, hDh⟩ := OpenTermH.piDomAt_bindRaw_peeledHead (syn.ctorParams j c ++ syn.fields j c)
+    (syn.ret j c) (b.params + g.val) (by simp only [List.length_append, hPlen]; exact Nat.add_lt_add_left g.isLt _)
+  rw [OpenTermH.bindRaw_append, ← hroot] at hD
+  obtain ⟨D', hD', hDD'⟩ := toClosedDExpr_piDomAt _ hr hD
+  rw [DExpr.piDomainAt_peelPis _ _ hpeel] at hD'
+  refine ⟨body, D', hbody, hD', ?_⟩
+  rw [toClosedDExpr_peeledHead hDD', hDh, hbs]
+
+/-- At a recursive exit to entry `t`, the matched head is `none` or `.priv t`. -/
+theorem matchedHead_of_recExit {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    {e : Fin syn.registry.length}
+    {c : Fin (ctorsOfT syn.outss (Fin.natAdd b.types.length e : Fin (memberCountT b syn.registry)).val)}
+    {g : Fin (syn.fields (Fin.natAdd b.types.length e) c).length}
+    {t : Fin syn.registry.length} {idx : List OpenTerm}
+    (hex : syn.exits (Fin.natAdd b.types.length e) c g = .recursive (.inr t) idx)
+    (gp : GroupPartition P.rows syn.registry) (grp : Fin gp.ngroups) {n : Nat}
+    (famAux : Fin n → Fin syn.registry.length) (tDom : DExpr SessionHead) {bCt bDom : DExpr SessionHead}
+    (hbC : (syn.outss[b.types.length + e.val]?.bind (·[c.val]?)) = some bCt)
+    (hbD : DExpr.piDomainAt bCt g.val = some bDom) :
+    matchedHead P b syn gp grp famAux tDom bDom = none ∨
+      matchedHead P b syn gp grp famAux tDom bDom = some (.priv t.val) := by
+  obtain ⟨body, dom, hbody, hdom, hpeel⟩ := outss_dom_peeledHead hlay (Fin.natAdd b.types.length e) c g
+  have hbb : body = bCt := Option.some.inj (hbody.symm.trans hbC)
+  subst hbb
+  have hdd : dom = bDom := Option.some.inj (hdom.symm.trans hbD)
+  subst hdd
+  obtain ⟨hfw, hexit, _, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    (Fin.natAdd b.types.length e) c g
+  rw [hex] at hexit
+  obtain ⟨hd, hmem, hsp, _, _⟩ := hexit
+  have hhd : hd = .priv t.val := by
+    have hnlt : ¬ b.types.length + t.val < b.types.length := by omega
+    simp only [memberHeadT, hnlt, ↓reduceDIte, Nat.add_sub_cancel_left, t.isLt, ↓reduceIte,
+      Option.some.injEq] at hmem
+    exact hmem.symm
+  have htail : (syn.tails (Fin.natAdd b.types.length e) c g).peeledHead = some (.priv t.val) :=
+    peeledHead_of_spine_const (by rw [hsp, hhd])
+  have key : ∀ x, DExpr.peeledHead dom = some (.priv x) → x = t.val := by
+    intro x hx
+    rw [hpeel] at hx
+    have h1 := fieldWalk_peeledHead hfw (fun _ h => by cases h) hx
+    rw [htail] at h1
+    injection h1 with h1
+    injection h1 with h1
+    exact h1.symm
+  unfold matchedHead
+  split
+  · rename_i a'' _ hb
+    rw [key a'' hb]
+    split
+    · exact Or.inr rfl
+    · exact Or.inl rfl
+  · rename_i a'' _ hb
+    rw [key a'' hb]
+    split
+    · exact Or.inr rfl
+    · exact Or.inl rfl
+  · exact Or.inl rfl
+
+end MatchedHeadSec
+
 end Model

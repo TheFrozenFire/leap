@@ -9464,6 +9464,22 @@ theorem entry_absParams_noPriv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
       ¬ p.Mentions (fun hd => ∃ a, hd = .priv a) (fun _ _ => False) :=
   (blockLayoutPos_reg_mentions_primary hlay a).1
 
+/-- The installing step's walk at the written position of an ordinary field exits ordinarily. -/
+theorem installed_wr_exit_ord {P : Pred} {b : BlockDecl} {syn : BlockSyn b} (bev : BlockEv P b syn)
+    (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (fd : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields)
+    (inst : Installed P (bev.entry a).η) :
+    let s_K : Fin inst.b.types.length := (bev.entry a).sort.cast (congrArg IndSig.nsorts inst.sig_eq.symm)
+    let c_K : Fin (inst.b.types[s_K]).ctors.length := c.cast (installed_nctors_eq inst (bev.entry a).sort)
+    let c_K_out : Fin (ctorsOfT inst.syn.outss s_K.val) := c_K.cast (inst.bev.dims_prim_ctors s_K)
+    ∃ (hgK : (wr bev a c fd).val <
+        (inst.syn.fields (Fin.castAdd inst.syn.registry.length s_K) c_K_out).length),
+      inst.syn.exits (Fin.castAdd inst.syn.registry.length s_K) c_K_out ⟨(wr bev a c fd).val, hgK⟩ =
+        .ordinary := by
+  obtain ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩ := inst
+  exact installed_wr_exit_ord_aux sig_eq head_eqK rolesK (bev.entryDecor a) (bev.entryDecor_eq a)
+    (bev.entry a).sort c fd
+
 /-- Every private head is a constant below `n`, and no projection has a private owner. -/
 def PrivBelow (n : Nat) : OpenTerm → Prop
   | .const (.priv a) _ => a < n
