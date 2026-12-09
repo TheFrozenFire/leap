@@ -49,7 +49,7 @@ The reviewers decide technical questions jointly: each derives independently, th
 
 - **For Gregor:** the forward `Chars::next` model (flag 2a-11). The reviewers approve it as generic std trust mirroring `next_back`. 2a and W3 hold the patch until he answers.
 - **`refuse_in_cores` gate:** the reviewers converged on a zero-exemption rule: a syntactic transitive constant closure that skips only theorem values, plus three local restructurings. W3 implements it, and both reviewers sign it after re-checking.
-- **M3 Inductive, Declare and Flush statements (wave 1):** Astra signed Flush and Inductive §2.9. Fable's review of Declare and Inductive §3 is pending.
+- **M3 Inductive, Declare and Flush statements (wave 1):** design-signed by both at `1a18329a35`. The Lean text is signed once the files elaborate. Next for wave 1: the cursor bridge to `declareReply` in `StepSim.lean`, plus its next piece from 2a's backlog.
 - **Writer chain row 16:** `WriterDecodes` covers only the empty registry, while `write_bootstrap` always passes a non-empty one. The non-empty registry encoder and the extending branch need an owner.
 - **2b:** the push spec (`free_variable`, `same_packed` hint hits, `Storage::node`), then `Layered/Terms/*` onto the new store API.
 - **W3:** `Host/Generated` bodies via the call-stack machine (lemmas proved by the 1c prover), and the gate fix.
