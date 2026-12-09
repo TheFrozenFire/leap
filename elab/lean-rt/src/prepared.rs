@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 use crate::interp::{Host, Kind, Rt};
 use crate::ir::*;
-use crate::native::{decode_name_obj, encode_name};
+use crate::native::encode_name;
 use crate::prog::*;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -383,7 +383,7 @@ impl<H: Host> Rt<H> {
             return f;
         }
         let (ns, ne) = file.names[k as usize];
-        let n = decode_name_obj(&file.raw[ns as usize..ne as usize]);
+        let n = crate::native::decode_name_obj(&file.raw[ns as usize..ne as usize]);
         let f = match self.find_name(n.borrow()) {
             Some(f) => f,
             None => self.fun_id_of(n.borrow()),

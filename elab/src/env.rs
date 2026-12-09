@@ -219,84 +219,12 @@ pub struct Store {
     pub pool: MapPool,
     /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
     /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
-    pub fvar_alias: FVarAliases,
-}
-
-static FVAR_ALIAS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-#[inline]
-fn next_fvar_alias_gen() -> u64 {
-    FVAR_ALIAS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Alias table from replacement free-variable IDs to their canonical root IDs,
-/// maintaining the set and insertion order of aliased roots incrementally in O(1).
-#[derive(Clone)]
-pub struct FVarAliases {
-    map: rustc_hash::FxHashMap<u32, u32>,
-    roots: rustc_hash::FxHashSet<u32>,
-    roots_order: Vec<u32>,
-    reset_gen: u64,
-}
-
-impl Default for FVarAliases {
-    fn default() -> Self {
-        Self {
-            map: Default::default(),
-            roots: Default::default(),
-            roots_order: Vec::new(),
-            reset_gen: next_fvar_alias_gen(),
-        }
-    }
-}
-
-impl FVarAliases {
-    #[inline]
-    pub fn is_empty(&self) -> bool { self.map.is_empty() }
-    #[inline]
-    pub fn len(&self) -> usize { self.map.len() }
-    #[inline]
-    pub fn get(&self, x: &u32) -> Option<&u32> { self.map.get(x) }
-    #[inline]
-    pub fn root(&self, x: u32) -> u32 { self.map.get(&x).copied().unwrap_or(x) }
-    #[inline]
-    pub fn contains_root(&self, r: u32) -> bool { self.roots.contains(&r) }
-    #[inline]
-    pub fn roots_order(&self) -> &[u32] { &self.roots_order }
-    #[inline]
-    pub fn reset_gen(&self) -> u64 { self.reset_gen }
-    #[inline]
-    pub fn bump_reset_gen(&mut self) { self.reset_gen = next_fvar_alias_gen(); }
-
-    #[inline]
-    pub fn insert(&mut self, id: u32, root: u32) -> Option<u32> {
-        let root = self.root(root);
-        if self.roots.insert(root) {
-            self.roots_order.push(root);
-        }
-        self.map.insert(id, root)
-    }
-
-    pub fn clear(&mut self) {
-        self.map.clear();
-        self.roots.clear();
-        self.roots_order.clear();
-        self.reset_gen = next_fvar_alias_gen();
-    }
-
-    pub fn clear_reuse(&mut self) {
-        crate::shared::clear_map(&mut self.map);
-        crate::shared::clear_set(&mut self.roots);
-        crate::shared::clear_vec(&mut self.roots_order);
-        self.reset_gen = next_fvar_alias_gen();
-    }
-
-    pub fn clone_from_aliases(&mut self, other: &Self) {
-        self.map.clone_from(&other.map);
-        self.roots.clone_from(&other.roots);
-        self.roots_order.clone_from(&other.roots_order);
-        self.reset_gen = next_fvar_alias_gen();
-    }
+    pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
+    /// Roots that currently have at least one alias, mapped to a lower bound on `Expr.0` for any node containing
+    /// that root or any of its aliases.
+    pub aliased_roots: rustc_hash::FxHashMap<u32, u32>,
+    /// Monotonic version incremented whenever `fvar_alias` changes.
+    pub fvar_alias_ver: u64,
 }
 
 impl Store {
@@ -319,6 +247,36 @@ impl Store {
         x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
     }
 
+    /// Record that `alias` stands for `root` and maintain `aliased_roots`.
+    pub fn add_fvar_alias(&mut self, alias: u32, root: u32) {
+        self.fvar_alias.insert(alias, root);
+        let next = self.ex.next_local_id();
+        let e_root = self.ex.find_fvar(root).map_or(next, |e| e.0);
+        let e_alias = self.ex.find_fvar(alias).map_or(next, |e| e.0);
+        let lo = e_root.min(e_alias);
+        self.aliased_roots.entry(root).and_modify(|m| *m = (*m).min(lo)).or_insert(lo);
+        self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
+    }
+    /// Clear all free-variable aliases and their root bounds.
+    pub fn clear_fvar_aliases(&mut self) {
+        if !self.fvar_alias.is_empty() {
+            crate::shared::clear_map(&mut self.fvar_alias);
+            crate::shared::clear_map(&mut self.aliased_roots);
+            self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
+        }
+    }
+    /// A lower bound on `Expr.0` for any node structurally containing `x` or an alias of `x`.
+    /// Returns `u32::MAX` when no existing node can contain `x` (or any alias of it).
+    #[inline]
+    pub fn fvar_lower_bound(&self, x: u32) -> u32 {
+        if !self.fvar_alias.is_empty() {
+            let root = self.fvar_root(x);
+            if let Some(&lo) = self.aliased_roots.get(&root) {
+                return lo;
+            }
+        }
+        self.ex.find_fvar(x).map_or(u32::MAX, |e| e.0)
+    }
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
@@ -331,7 +289,7 @@ impl Store {
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
         let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
-        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
+        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }
     }
 }
 
@@ -348,34 +306,40 @@ impl MapPool {
         c
     }
     pub fn give(&mut self, c: Box<TCache>) {
-        self.free.push(c);
+        if c.slots.len() <= 1 << TCACHE_KEEP_BITS {
+            self.free.push(c);
+        }
     }
 }
 
-const TCACHE_BITS: u32 = 16;
-/// The bits of a new traversal cache, which grows fourfold up to [`TCACHE_BITS`] once one traversal took more entries
-/// than it has slots, so that a pool of caches for small traversals keeps to a few pages.
+/// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
+/// memory afterwards.
+const TCACHE_KEEP_BITS: u32 = 14;
+/// The bits of a new traversal cache, as large as most traversals need, so that it seldom grows; it grows fourfold.
 const TCACHE_MIN_BITS: u32 = 10;
 
-/// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
+/// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
-/// entries, and a collision replaces the old entry.
+/// entries. The memo is exact: it keeps every entry of the current traversal, so that what a traversal visits, and
+/// the units it counts, depend on the term alone, not on term numbering or earlier traversals (ideas/heartbeats.md,
+/// rule 6). It grows when a key's probe runs past [`TCACHE_PROBE`] slots.
 pub struct TCache {
     slots: Box<[(u64, u32, u32)]>,
     shift: u32,
-    puts: usize,
     generation: u32,
     /// Level lists already substituted in this traversal (universe instantiation).
     pub lists: Vec<(u32, u32)>,
 }
 
+/// The slots a key's probe may take before the cache grows.
+const TCACHE_PROBE: usize = 8;
+
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, puts: 0, generation: 0, lists: Vec::new() })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
         self.lists.clear();
-        self.puts = 0;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));
@@ -390,22 +354,77 @@ impl TCache {
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
         crate::units::unit(crate::units::Path::Traverse);
         let key = (e.0 as u64) | (off as u64) << 32;
-        let (k, v, g) = self.slots[self.slot(key)];
-        (g == self.generation && k == key).then_some(Expr(v))
+        let i = self.slot(key);
+        let (k, v, g) = self.slots[i];
+        if g != self.generation {
+            return None;
+        }
+        if k == key {
+            return Some(Expr(v));
+        }
+        self.get_after(i, key)
+    }
+    /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
+    #[inline(never)]
+    fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
+        let mask = self.slots.len() - 1;
+        for _ in 1..TCACHE_PROBE {
+            i = (i + 1) & mask;
+            let (k, v, g) = self.slots[i];
+            if g != self.generation {
+                return None;
+            }
+            if k == key {
+                return Some(Expr(v));
+            }
+        }
+        None
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
-        self.puts += 1;
-        if self.puts > self.slots.len() && self.shift > 64 - TCACHE_BITS {
-            // Entries of the current traversal are dropped: a cache only.
-            let bits = (64 - self.shift + 2).min(TCACHE_BITS);
-            self.slots = vec![(0, 0, 0); 1 << bits].into_boxed_slice();
-            self.shift = 64 - bits;
-            self.puts = 0;
-        }
         let key = (e.0 as u64) | (off as u64) << 32;
-        let slot = self.slot(key);
-        self.slots[slot] = (key, r.0, self.generation);
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, r.0, self.generation);
+        } else {
+            self.put_after(i, key, r.0);
+        }
+    }
+    /// [`TCache::put`] past a first slot that holds another key: the next free slot within the probe's reach, else
+    /// the cache grows.
+    #[inline(never)]
+    fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
+        let mask = self.slots.len() - 1;
+        for _ in 1..TCACHE_PROBE {
+            i = (i + 1) & mask;
+            let (k, _, g) = self.slots[i];
+            if g != self.generation || k == key {
+                self.slots[i] = (key, v, self.generation);
+                return;
+            }
+        }
+        self.grow();
+        let i = self.slot(key);
+        let (k, _, g) = self.slots[i];
+        if g != self.generation || k == key {
+            self.slots[i] = (key, v, self.generation);
+        } else {
+            self.put_after(i, key, v);
+        }
+    }
+    #[inline(never)]
+    fn grow(&mut self) {
+        let bits = 64 - self.shift + 2;
+        let old = std::mem::replace(&mut self.slots, vec![(0, 0, 0); 1 << bits].into_boxed_slice());
+        self.shift = 64 - bits;
+        let generation = self.generation;
+        self.generation = 1;
+        for (k, v, g) in old.iter().copied() {
+            if g == generation {
+                self.put(Expr(k as u32), (k >> 32) as u32, Expr(v));
+            }
+        }
     }
 }
 
@@ -513,11 +532,11 @@ impl ImportedConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         match &self.lazy {
             Some(l) => {
                 let meta = l[i];
-                mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)
+                mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st, lane_memos)
             }
             None => read_const::<true>(&mut R(self.bytes, self.starts[i])),
         }
@@ -525,7 +544,7 @@ impl ImportedConstants {
 
     #[inline]
     fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st)))
+        self.decoded[i].get_or_init(|| Box::new(self.decode_value(i, mapped, st, None)))
     }
 
     #[inline]
@@ -546,24 +565,56 @@ pub(crate) struct Walk {
     steps: std::rc::Rc<[(Name, u32, u32)]>,
 }
 
-struct MappedSlice {
-    mmap: memmap2::Mmap,
-    prefix: usize,
-    len: usize,
+const ZYGOTE_CONST_BASE: usize = 0x5c00_0000_0000;
+const ZYGOTE_CONST_CAP: usize = 16 << 30;
+
+fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
+    if crate::build::recovery::in_lane()
+        || !crate::elab::lean_meta::is_multi_module_build()
+        || std::env::var_os("LEAP_NO_REGION_PACK").is_some()
+    {
+        return None;
+    }
+    static ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::RegionArena, ()>>> = OnceLock::new();
+    let mu = ARENA.get_or_init(|| {
+        let dir = crate::elab::lean_meta::cache_dir().join("region-packs");
+        std::sync::Mutex::new(lean_rt::region::RegionArena::open_bytes(&dir, ZYGOTE_CONST_BASE, ZYGOTE_CONST_CAP).map_err(|_| ()))
+    });
+    let mut guard = mu.lock().ok()?;
+    let Ok(arena) = guard.as_mut() else { return None };
+    arena.append_bytes(file, offset, len).ok().flatten()
+}
+
+enum MappedSlice {
+    Mmap { mmap: memmap2::Mmap, prefix: usize, len: usize },
+    Arena(&'static [u8]),
 }
 
 impl MappedSlice {
     #[inline]
     fn data(&self) -> &[u8] {
-        &self.mmap[self.prefix..self.prefix + self.len]
+        match self {
+            Self::Mmap { mmap, prefix, len } => &mmap[*prefix..*prefix + *len],
+            Self::Arena(bytes) => bytes,
+        }
+    }
+
+    fn release_pages(&self) {
+        match self {
+            Self::Mmap { mmap, .. } => { let _ = crate::expr::release_mmap_pages(mmap); }
+            Self::Arena(bytes) => lean_rt::region::release_arena_slice(bytes),
+        }
     }
 }
 
 fn map_const_slice(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<MappedSlice> {
     assert!(len > 0, "empty constants section");
+    if let Some(bytes) = zygote_const_append(file, offset, len) {
+        return Ok(MappedSlice::Arena(bytes));
+    }
     let (mmap, prefix) = crate::artifact::map_immutable_range(file, offset, len)?;
     let _ = mmap.advise(memmap2::Advice::Random);
-    Ok(MappedSlice { mmap, prefix, len })
+    Ok(MappedSlice::Mmap { mmap, prefix, len })
 }
 
 enum MappedBacking {
@@ -603,6 +654,8 @@ pub(crate) fn artifact_hash(id: u32) -> crate::artifact::Hash {
 }
 
 /// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
+type LaneMemos = std::cell::RefCell<rustc_hash::FxHashMap<u32, Box<crate::build::const_section::DecodeMemo>>>;
+
 pub struct MappedModule {
     backing: MappedBacking,
     /// The hash naming the artifact the section is part of.
@@ -659,7 +712,7 @@ impl MappedModule {
             MappedBacking::Deferred { slice, .. } => slice.get(),
         };
         if let Some(s) = slice {
-            let _ = crate::expr::release_mmap_pages(&s.mmap);
+            s.release_pages();
         }
     }
 
@@ -686,55 +739,72 @@ impl MappedModule {
         self.artifact_id
     }
 
-    /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
-    /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
-    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store) -> (Const, Option<u32>) {
-        let sec = self.section();
+    #[inline]
+    fn with_memo<R>(
+        &self,
+        mod_idx: u32,
+        lane_memos: Option<&LaneMemos>,
+        f: impl FnOnce(&mut crate::build::const_section::DecodeMemo) -> R,
+    ) -> R {
+        if let Some(map) = lane_memos {
+            let mut map = map.borrow_mut();
+            let memo = map.entry(mod_idx).or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+            return f(memo);
+        }
         let mut guard = self.memo.borrow_mut();
         let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
+        f(memo)
+    }
+
+    /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
+    /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
+    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, Option<u32>) {
+        let sec = self.section();
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_const_shell(const_idx as usize, Some(mod_idx), typed, &mut sink, memo)
+        })
     }
 
     /// Constant `const_idx` without decoding its type or definition/opaque value, returning their artifact node ids.
-    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store) -> (Const, u32, Option<u32>) {
+    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, u32, Option<u32>) {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_lazy_shell(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_lazy_shell(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        })
     }
 
-    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
+    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
+        })
     }
 
-    fn decode_expr(&self, node_idx: u32, st: &Store) -> Expr {
+    fn decode_expr(&self, mod_idx: u32, node_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Expr {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_expr(node_idx, &mut sink, memo)
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_expr(node_idx, &mut sink, memo)
+        })
     }
 
-    fn decode_wf(&self, wf_idx: u32, module: u32, st: &Store) -> WfEqnInfo {
+    fn decode_wf(&self, mod_idx: u32, wf_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> WfEqnInfo {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_wf(wf_idx as usize, module, &mut sink, memo).1
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_wf(wf_idx as usize, module, &mut sink, memo).1
+        })
     }
 
-    fn decode_structural(&self, struct_idx: u32, module: u32, st: &Store) -> StructuralEqnInfo {
+    fn decode_structural(&self, mod_idx: u32, struct_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> StructuralEqnInfo {
         let sec = self.section();
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        let mut sink = crate::build::const_section::SharedStoreSink { st };
-        sec.decode_structural(struct_idx as usize, module, &mut sink, memo).1
+        self.with_memo(mod_idx, lane_memos, |memo| {
+            let mut sink = crate::build::const_section::SharedStoreSink { st };
+            sec.decode_structural(struct_idx as usize, module, &mut sink, memo).1
+        })
     }
 }
 
@@ -890,10 +960,10 @@ impl LocalConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
         let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-        mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+        mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, lane_memos)
     }
 
     #[inline]
@@ -910,7 +980,7 @@ impl LocalConstants {
     fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
         let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
+        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, None))).as_ref()
     }
 
     fn iter<'a>(&'a self, mapped: &'a [Rc<MappedModule>], st: &'a Store) -> impl Iterator<Item = &'a Const> {
@@ -1115,6 +1185,7 @@ pub struct Env {
     pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
     /// Per-lane side caches enabled after `fork()` so lazy decodes never CoW inherited zygote slot arrays.
     lane_decoded: Option<LaneSlotCache<Const>>,
+    lane_memos: Option<LaneMemos>,
     lane_wf: Option<LaneCache<Name, WfEqnInfo>>,
     lane_structural: Option<LaneCache<Name, StructuralEqnInfo>>,
     revisions: MapVec<ConstantRevision>,
@@ -1156,17 +1227,15 @@ impl Env {
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
         Env { imported: Arc::default(), consts: consts.into_iter().collect(), mapped: Vec::new(), index, index_base,
             wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
-            structural_lazy: Default::default(), lane_decoded: None, lane_wf: None, lane_structural: None,
+            structural_lazy: Default::default(), lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None,
             revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
             kernel_only: Default::default() }
     }
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
-        for m in &self.mapped {
-            if let Some(memo) = m.memo.borrow_mut().as_mut() { memo.freeze_for_lane(); }
-        }
         self.lane_decoded = Some(LaneSlotCache::with_len(self.len()));
+        self.lane_memos = Some(Default::default());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
     }
@@ -1182,7 +1251,7 @@ impl Env {
     }
 
     pub(crate) fn decode_mapped_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
-        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, self.lane_memos.as_ref())
     }
 
     pub(crate) fn push_lazy_wf(&mut self, name: Name, mapped_mod: u32, wf_idx: u32, module: u32) {
@@ -1203,11 +1272,11 @@ impl Env {
         }
         if let Some(lane) = &self.lane_wf {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(idx, module, st)));
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(m, idx, module, st, self.lane_memos.as_ref())));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_wf(idx, module, st))
+            Box::new(self.mapped[m as usize].decode_wf(m, idx, module, st, None))
         }))
     }
 
@@ -1221,11 +1290,11 @@ impl Env {
         }
         if let Some(lane) = &self.lane_structural {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(idx, module, st)));
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(m, idx, module, st, self.lane_memos.as_ref())));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_structural(idx, module, st))
+            Box::new(self.mapped[m as usize].decode_structural(m, idx, module, st, None))
         }))
     }
 
@@ -1275,7 +1344,7 @@ impl Env {
     #[cold]
     #[inline(never)]
     pub(crate) fn decode_lazy_expr(&self, st: &Store, mod_idx: u32, node_idx: u32) -> Expr {
-        self.mapped[mod_idx as usize].decode_expr(node_idx, st)
+        self.mapped[mod_idx as usize].decode_expr(mod_idx, node_idx, st, self.lane_memos.as_ref())
     }
 
     /// The value of `c`, decoding a lazy theorem proof on demand if needed.
@@ -1298,6 +1367,10 @@ impl Env {
 
     pub(crate) fn has_kernel_only(&self) -> bool {
         !self.kernel_only.is_empty()
+    }
+    #[inline(always)]
+    pub(crate) fn kernel_only_len(&self) -> usize {
+        self.kernel_only.len()
     }
 
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
@@ -1373,7 +1446,7 @@ impl Env {
     #[inline(never)]
     fn decode_imported_at(&self, st: &Store, i: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st));
+            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st, self.lane_memos.as_ref()));
         }
         self.imported.get_with(i, &self.mapped, st)
     }
@@ -1381,7 +1454,7 @@ impl Env {
     #[inline(never)]
     fn decode_local_at(&self, st: &Store, i: usize, local: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st));
+            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st, self.lane_memos.as_ref()));
         }
         self.consts.at(local, &self.mapped, st)
     }
@@ -1555,16 +1628,16 @@ impl Env {
     /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and
     /// kept nowhere ([`crate::build::const_section::ConstSection::decode_const_shell`]).
     pub(crate) fn decode_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, false, st)
+        self.mapped[m as usize].decode_const_shell(m, row, false, st, self.lane_memos.as_ref())
     }
     /// [`Env::decode_shell`] returning both the undecoded type's artifact node and the optional value node.
     pub(crate) fn decode_lazy_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, u32, Option<u32>) {
-        self.mapped[m as usize].decode_lazy_shell(m, row, st)
+        self.mapped[m as usize].decode_lazy_shell(m, row, st, self.lane_memos.as_ref())
     }
     /// [`Env::decode_shell`] with the type decoded (into `st`'s persistent segment): only the value left to its node.
     #[allow(dead_code)]
     pub(crate) fn decode_typed_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, true, st)
+        self.mapped[m as usize].decode_const_shell(m, row, true, st, self.lane_memos.as_ref())
     }
     /// Constant `i`'s kind ([`Kind::tag`]): its decoded form's, else its artifact record's, which it does not decode.
     pub(crate) fn kind_tag(&self, st: &Store, i: usize) -> u8 {
@@ -1851,7 +1924,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
-    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }, consts)
 }
 
 /// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
@@ -2248,9 +2321,9 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     let env = Env { imported, consts: LocalConstants::default(),
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
-        structural_lazy, lane_decoded: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
+        structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
-    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
+    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 }, env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).

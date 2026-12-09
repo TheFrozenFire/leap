@@ -7,7 +7,7 @@ use num_traits::ToPrimitive;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
-pub type Args = SmallVec<[Expr; 8]>;
+pub type Args = SmallVec<[Expr; 16]>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BetaMode {
@@ -43,19 +43,25 @@ impl Store {
     /// Whether `e` structurally contains the free variable `x`, without following metavariable assignments.
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
-        let target = self.fvar(x);
-        let lower_bound = if self.fvar_alias.is_empty() { target.0 } else { 0 };
+        let lower_bound = self.fvar_lower_bound(x);
         // Free variables cannot be persisted. A local node precedes every local node containing it.
         if e.0 < lower_bound { return false; }
+        let target = self.ex.find_fvar(x);
+        if target == Some(e) { return true; }
         let mut seen = self.pool.take();
         let mut todo = vec![e];
         let mut found = false;
         while let Some(e) = todo.pop() {
-            if e.0 < lower_bound || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
-            if e == target { found = true; break; }
+            if e.0 < lower_bound || !self.ex.has_fvar(e) { continue; }
+            if target == Some(e) { found = true; break; }
+            let node = self.ex.node(e);
+            if node.tag == T_FVAR {
+                if self.same_fvar(x, node.a) { found = true; break; }
+                continue;
+            }
+            if seen.get(e, 0).is_some() { continue; }
             seen.put(e, 0, e);
             match self.get(e) {
-                E::FVar(y) if self.same_fvar(x, y) => { found = true; break; }
                 E::App(f, a) => todo.extend([a, f]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
                 E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
@@ -306,7 +312,8 @@ impl Store {
         self.expr_equal(a, b, false)
     }
 
-    /// Compare the Lean expressions, including binder names and annotations when requested.
+    /// Compare the Lean expressions, including binder names and annotations when requested. Each pair of nodes it visits
+    /// is a unit.
     pub(crate) fn expr_equal(&self, a: Expr, b: Expr, binders: bool) -> bool {
         if a == b {
             return true;
@@ -315,7 +322,11 @@ impl Store {
         let mut seen = FxHashSet::default();
         todo.push((a, b));
         while let Some((a, b)) = todo.pop() {
-            if a == b || !seen.insert((a, b)) {
+            if a == b {
+                continue;
+            }
+            crate::units::unit(crate::units::Path::Eqv);
+            if !seen.insert((a, b)) {
                 continue;
             }
             match (self.get(a), self.get(b)) {
@@ -365,10 +376,10 @@ impl Store {
             return (e, Args::new());
         };
         // Walk towards the head and fill the inline arguments from the end.
-        let mut inline = [Expr(0); 8];
-        inline[7] = arg;
+        let mut inline = [Expr(0); 16];
+        inline[15] = arg;
         e = fun;
-        let mut begin = 7;
+        let mut begin = 15;
         loop {
             let Some((fun, arg)) = self.ex.app_children(e) else {
                 return (e, Args::from_slice(&inline[begin..]));
@@ -380,7 +391,7 @@ impl Store {
         }
         let (head, rem) = self.ex.app_head(e);
         let rem = rem as usize;
-        let mut out = Args::from_elem(Expr(0), rem + 8);
+        let mut out = Args::from_elem(Expr(0), rem + 16);
         out[rem..].copy_from_slice(&inline);
         let mut idx = rem;
         while idx > 0 {
@@ -657,52 +668,58 @@ impl Store {
         if xs.is_empty() || !self.ex.has_fvar(e) {
             return e;
         }
+        let lower_bound = xs.iter().map(|&x| self.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
+        if e.0 < lower_bound {
+            return e;
+        }
         let mut cache = self.pool.take();
-        let r = self.abs_go(e, 0, xs, &mut cache);
+        let r = self.abs_go(e, 0, xs, lower_bound, &mut cache);
         self.pool.give(cache);
         r
     }
     #[inline(always)]
-    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
-        if !self.ex.has_fvar(e) {
+    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut TCache) -> Expr {
+        if e.0 < lower_bound || !self.ex.has_fvar(e) {
             return e;
         }
-        self.abs_open(e, off, xs, cache)
+        self.abs_open(e, off, xs, lower_bound, cache)
     }
 
     #[inline(never)]
-    fn abs_open(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
+    fn abs_open(&mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut TCache) -> Expr {
+        let mut node = self.ex.node(e);
+        if node.tag == T_FVAR {
+            return match self.fvar_pos(xs, node.a) {
+                Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
+                None => e,
+            };
+        }
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let mut node = self.ex.node(e);
         let r = match node.tag & 0xff {
-            1 => match self.fvar_pos(xs, node.a) {
-                Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
-                None => e,
-            },
             T_APP => {
-                let f2 = self.abs_go(Expr(node.a), off, xs, cache).0;
-                let a2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                let f2 = self.abs_go(Expr(node.a), off, xs, lower_bound, cache).0;
+                let a2 = self.abs_go(Expr(node.b), off, xs, lower_bound, cache).0;
                 if f2 == node.a && a2 == node.b { e } else { self.ex.intern(&self.lv, Node { tag: T_APP, a: f2, b: a2, c: 0, d: 0 }) }
             }
             T_LAM | T_PI => {
-                let t2 = self.abs_go(Expr(node.b), off, xs, cache).0;
-                let b2 = self.abs_go(Expr(node.c), off + 1, xs, cache).0;
+                let t2 = self.abs_go(Expr(node.b), off, xs, lower_bound, cache).0;
+                let b2 = self.abs_go(Expr(node.c), off + 1, xs, lower_bound, cache).0;
                 if t2 == node.b && b2 == node.c { e } else { node.b = t2; node.c = b2; self.ex.intern(&self.lv, node) }
             }
             T_LET => {
-                let t2 = self.abs_go(Expr(node.b), off, xs, cache).0;
-                let v2 = self.abs_go(Expr(node.c), off, xs, cache).0;
-                let b2 = self.abs_go(Expr(node.d), off + 1, xs, cache).0;
+                let t2 = self.abs_go(Expr(node.b), off, xs, lower_bound, cache).0;
+                let v2 = self.abs_go(Expr(node.c), off, xs, lower_bound, cache).0;
+                let b2 = self.abs_go(Expr(node.d), off + 1, xs, lower_bound, cache).0;
                 if t2 == node.b && v2 == node.c && b2 == node.d { e } else { node.b = t2; node.c = v2; node.d = b2; self.ex.intern(&self.lv, node) }
             }
             T_PROJ => {
-                let x2 = self.abs_go(Expr(node.c), off, xs, cache).0;
+                let x2 = self.abs_go(Expr(node.c), off, xs, lower_bound, cache).0;
                 if x2 == node.c { e } else { node.c = x2; self.ex.intern(&self.lv, node) }
             }
             T_MDATA => {
-                let x2 = self.abs_go(Expr(node.b), off, xs, cache).0;
+                let x2 = self.abs_go(Expr(node.b), off, xs, lower_bound, cache).0;
                 if x2 == node.b { e } else { node.b = x2; self.ex.intern(&self.lv, node) }
             }
             _ => e,
@@ -722,29 +739,42 @@ impl Store {
         if locals.is_empty() || !self.has_fvar(e) {
             return e;
         }
+        let lower_bound = locals.keys().map(|&r| self.fvar_lower_bound(r)).min().unwrap_or(u32::MAX);
+        if e.0 < lower_bound {
+            return e;
+        }
         let mut cache = self.pool.take();
-        let result = self.remap_fvars_in(e, locals, 0, &mut cache);
+        let result = self.remap_fvars_in(e, locals, 0, lower_bound, &mut cache);
         self.pool.give(cache);
         result
     }
 
     #[inline(always)]
-    pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
-        if !self.ex.has_fvar(e) {
+    pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, lower_bound: u32, cache: &mut TCache) -> Expr {
+        if e.0 < lower_bound || !self.ex.has_fvar(e) {
             return e;
         }
-        self.remap_fvars_open(e, locals, context, cache)
+        self.remap_fvars_open(e, locals, context, lower_bound, cache)
     }
 
-    fn remap_fvars_open(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
+    fn remap_fvars_open(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, lower_bound: u32, cache: &mut TCache) -> Expr {
+        let node = self.ex.node(e);
+        if node.tag == T_FVAR {
+            let mapped = locals.get(&self.fvar_root(node.a)).copied().unwrap_or(node.a);
+            return if mapped == node.a {
+                e
+            } else {
+                let mut updated = node;
+                updated.a = mapped;
+                self.ex.intern(&self.lv, updated)
+            };
+        }
         if let Some(result) = cache.get(e, context) {
             return result;
         }
-        let node = self.ex.node(e);
         let mut updated = node;
-        let mut visit = |child| self.remap_fvars_in(Expr(child), locals, context, cache).0;
+        let mut visit = |child| self.remap_fvars_in(Expr(child), locals, context, lower_bound, cache).0;
         match node.tag & 0xff {
-            T_FVAR => updated.a = locals.get(&self.fvar_root(node.a)).copied().unwrap_or(node.a),
             T_APP => {
                 updated.a = visit(node.a);
                 updated.b = visit(node.b);
@@ -844,16 +874,16 @@ impl Store {
 
     #[inline(never)]
     fn ilp_open(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
+        let mut node = self.ex.node(e);
+        if node.tag & 0xff == 3 {
+            let l = Level(node.a);
+            let l2 = self.lv.instantiate(l, ps, us);
+            return if l2 == l { e } else { node.a = l2.0; self.ex.intern(&self.lv, node) };
+        }
         if let Some(r) = cache.get(e, 0) {
             return r;
         }
-        let mut node = self.ex.node(e);
         let r = match node.tag & 0xff {
-            3 => {
-                let l = Level(node.a);
-                let l2 = self.lv.instantiate(l, ps, us);
-                if l2 == l { e } else { node.a = l2.0; self.ex.intern(&self.lv, node) }
-            }
             4 => {
                 let ls = Levels(node.b);
                 let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
@@ -912,7 +942,7 @@ impl Store {
     /// `instantiate_rev_lparams`, with `lists` the level lists already instantiated by `ps := us`, kept by the
     /// caller across calls with the same `ps` and `us`.
     pub fn instantiate_rev_lparams_with(&mut self, e: Expr, subst: &[Expr], ps: &[Name], us: &[Level], lists: &mut Vec<(u32, u32)>) -> Expr {
-        if ps.is_empty() {
+        if ps.is_empty() || !self.ex.has_lparam(e) {
             return self.instantiate_rev(e, subst);
         }
         let mut cache = self.pool.take();
@@ -932,44 +962,44 @@ impl Store {
 
     #[inline(never)]
     fn irl_open(&mut self, e: Expr, off: u32, subst: &[Expr], ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
+        let mut node = self.ex.node(e);
+        if node.tag & 0xff == T_BVAR {
+            let n = subst.len() as u32;
+            let j = node.a - off;
+            return if j < n {
+                let v = subst[(n - 1 - j) as usize];
+                self.lift_loose(v, 0, off)
+            } else {
+                self.bvar(node.a - n)
+            };
+        }
         if let Some(r) = cache.get(e, off | 1 << 31) {
             return r;
         }
-        let mut node = self.ex.node(e);
         let r = match node.tag & 0xff {
-            T_BVAR => {
-                let n = subst.len() as u32;
-                let j = node.a - off;
-                if j < n {
-                    let v = subst[(n - 1 - j) as usize];
-                    self.lift_loose(v, 0, off)
-                } else {
-                    self.bvar(node.a - n)
-                }
-            }
             T_APP => {
                 let f2 = self.irl_go(Expr(node.a), off, subst, ps, us, cache).0;
                 let a2 = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
-                self.ex.intern(&self.lv, Node { tag: T_APP, a: f2, b: a2, c: 0, d: 0 })
+                if f2 == node.a && a2 == node.b { e } else { self.ex.intern(&self.lv, Node { tag: T_APP, a: f2, b: a2, c: 0, d: 0 }) }
             }
             T_LAM | T_PI => {
-                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
-                node.c = self.irl_go(Expr(node.c), off + 1, subst, ps, us, cache).0;
-                self.ex.intern(&self.lv, node)
+                let t2 = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                let b2 = self.irl_go(Expr(node.c), off + 1, subst, ps, us, cache).0;
+                if t2 == node.b && b2 == node.c { e } else { node.b = t2; node.c = b2; self.ex.intern(&self.lv, node) }
             }
             T_LET => {
-                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
-                node.c = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
-                node.d = self.irl_go(Expr(node.d), off + 1, subst, ps, us, cache).0;
-                self.ex.intern(&self.lv, node)
+                let t2 = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                let v2 = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
+                let b2 = self.irl_go(Expr(node.d), off + 1, subst, ps, us, cache).0;
+                if t2 == node.b && v2 == node.c && b2 == node.d { e } else { node.b = t2; node.c = v2; node.d = b2; self.ex.intern(&self.lv, node) }
             }
             T_PROJ => {
-                node.c = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
-                self.ex.intern(&self.lv, node)
+                let x2 = self.irl_go(Expr(node.c), off, subst, ps, us, cache).0;
+                if x2 == node.c { e } else { node.c = x2; self.ex.intern(&self.lv, node) }
             }
             T_MDATA => {
-                node.b = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
-                self.ex.intern(&self.lv, node)
+                let x2 = self.irl_go(Expr(node.b), off, subst, ps, us, cache).0;
+                if x2 == node.b { e } else { node.b = x2; self.ex.intern(&self.lv, node) }
             }
             _ => e,
         };
@@ -1112,7 +1142,7 @@ mod tests {
 
     fn store() -> Store {
         let base = Base::default();
-        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0 };
         st.set_checkpoint();
         st
     }

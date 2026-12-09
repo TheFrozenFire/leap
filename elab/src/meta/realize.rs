@@ -293,6 +293,9 @@ impl Meta {
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
         self.caches.clear();
+        self.syntactic.clear();
+        self.closed_let_to_have.clear();
+        self.clear_config_stash();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
         self.synth.cache.clear();
@@ -410,7 +413,9 @@ impl Meta {
             (from, to)
         });
         // The fork shares the parent's variables, so their aliases too.
-        inner.st.fvar_alias.clone_from_aliases(&self.st.fvar_alias);
+        inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
+        inner.st.aliased_roots.clone_from(&self.st.aliased_roots);
+        inner.st.fvar_alias_ver = self.st.fvar_alias_ver;
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -439,7 +444,8 @@ impl Meta {
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
-        inner.hb.counted = inner.st.ex.made_nodes();
+        inner.hb.units = self.hb.units;
+        inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
         inner.xcache = env.xcache.environment();
@@ -465,13 +471,15 @@ impl Meta {
         inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
         // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
-        inner.st.fvar_alias.clear_reuse();
+        inner.st.clear_fvar_aliases();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
-        self.hb.counted = self.st.ex.made_nodes();
+        self.hb.units = inner.hb.units;
+        self.hb.remainder = inner.hb.remainder;
         self.realization_stores.push(inner.st);
         if self.realization_memos.len() < 2 {
             self.realization_memos.push(super::RealizationMemos {
                 imv_memo: inner.imv_memo,
+                imv_done: inner.imv_done,
                 assign_epoch: inner.assign_epoch,
                 undo_epoch: inner.undo_epoch,
                 whnf_memo: inner.whnf_memo,
@@ -486,8 +494,8 @@ impl Meta {
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
         shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
-        a.st.fvar_alias.bump_reset_gen();
-        b.st.fvar_alias.bump_reset_gen();
+        std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
+        std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
     }
 }
 
@@ -709,21 +717,23 @@ mod tests {
         let crate::expr::E::MVar(mv_id) = m.st.get(mv) else { panic!("expected mvar") };
         let env = m.realization_environment(false);
         let mut inner = m.fork_realization(&env);
-        let imv_ptr = inner.imv_memo.as_ptr();
-        let whnf_ptr = inner.whnf_memo.slots.as_ptr();
-        let infer_ptr = inner.infer_memo.slots.as_ptr();
-        // Populate imv_memo in first realization.
+        // Populate memos in first realization so their lazily allocated buffers exist before recycling.
         let r1 = inner.instantiate_mvars(mv);
         assert_eq!(r1, mv);
+        inner.whnf_memo.put(0, (0, 0));
+        inner.infer_memo.put(0, (0, 0));
+        let imv_ptr = inner.imv_memo.slots_ptr();
+        let whnf_ptr = inner.whnf_memo.slots_ptr();
+        let infer_ptr = inner.infer_memo.slots_ptr();
         m.restore_realization(inner);
         assert_eq!(m.realization_memos.len(), 1);
         // Assign mv before second realization; recycled imv_memo must not return stale uninstantiated mv.
         m.assign(mv_id, prop);
         let env2 = m.realization_environment(false);
         let mut inner2 = m.fork_realization(&env2);
-        assert_eq!(inner2.imv_memo.as_ptr(), imv_ptr);
-        assert_eq!(inner2.whnf_memo.slots.as_ptr(), whnf_ptr);
-        assert_eq!(inner2.infer_memo.slots.as_ptr(), infer_ptr);
+        assert_eq!(inner2.imv_memo.slots_ptr(), imv_ptr);
+        assert_eq!(inner2.whnf_memo.slots_ptr(), whnf_ptr);
+        assert_eq!(inner2.infer_memo.slots_ptr(), infer_ptr);
         assert_eq!(inner2.instantiate_mvars(mv), prop);
         m.restore_realization(inner2);
     }

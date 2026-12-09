@@ -583,10 +583,15 @@ pub(super) fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<lean::Leve
 /// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
 /// metavariable.
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: E) -> R<bool> {
-    if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+    let native = if let Some((k, _)) = root.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        Some(crate::expr::Expr((k >> 32) as u32))
+    } else {
+        super::super::lazy_value::type_term(&mut rt.host, root.erase())
+    };
+    if let Some(root_expr) = native {
         let st = rt.elab().m.st_ref();
         let mut seen = FxHashSet::default();
-        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![crate::expr::Expr((k >> 32) as u32)];
+        let mut todo: smallvec::SmallVec<[crate::expr::Expr; 32]> = smallvec::smallvec![root_expr];
         while let Some(e) = todo.pop() {
             if !seen.insert(e) { continue; }
             match st.get(e) {
@@ -730,7 +735,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
     if xe != ye {
         let (h_ref, p_ref) = if xe { (rx, ry) } else { (ry, rx) };
         if let Some((kh, dh)) = h_ref.external_word() && kh & 0xff == super::super::handles::K_EXPR {
-            let th = rt.host.hs.slot_tag(dh);
+            let th = super::super::handles::handle_tag(kh);
             let tp = p_ref.obj_tag();
             if th != tp { return Ok(false); }
             let eh = crate::expr::Expr((kh >> 32) as u32);
@@ -762,8 +767,8 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         && kx & 0xff == super::super::handles::K_EXPR
         && ky & 0xff == super::super::handles::K_EXPR
     {
-        let tx = rt.host.hs.slot_tag(dx);
-        let ty = rt.host.hs.slot_tag(dy);
+        let tx = super::super::handles::handle_tag(kx);
+        let ty = super::super::handles::handle_tag(ky);
         if tx != ty { return Ok(false); }
         let (ex, ey) = (crate::expr::Expr((kx >> 32) as u32), crate::expr::Expr((ky >> 32) as u32));
         if tx <= CONST || tx == 9 {

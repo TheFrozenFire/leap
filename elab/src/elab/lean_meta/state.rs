@@ -1330,7 +1330,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
             rt.host.hs.add_fvar_alt(key, old, x);
             let st = rt.elab().m.st();
             let root = st.fvar_root(old);
-            st.fvar_alias.insert(x, root);
+            st.add_fvar_alias(x, root);
         }
         rt.host.hs.set_fvar_decl(x, d.erase());
         c = rt.elab().m.lctx();

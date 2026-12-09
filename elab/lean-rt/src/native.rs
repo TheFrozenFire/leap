@@ -28,6 +28,7 @@ pub use abi::*;
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
 
+
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
 /// (`path` without extension, as [`crate::images::Module::path`]).
 pub fn image_hash(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
@@ -308,11 +309,11 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
         } else {
             let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
             if l.kind == 0 {
-                mk_cached_string(s) as u64
+                cached_string(s).addr() as u64
             } else {
-                let o = alloc_mpz(s.parse().expect("a numeral"));
-                mark_persistent(o);
-                o as u64
+                let o = Obj::big_int(s.parse().expect("a numeral"));
+                o.mark_persistent();
+                o.into_raw() as u64
             }
         };
     }
@@ -337,11 +338,11 @@ impl<H: Host> Rt<H> {
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         let mut found = Vec::new();
         for (i, &d) in modules.iter().enumerate() {
-            let name = decode_name_obj(d.name());
-            match source(name.borrow()) {
+            let name = decode_name(d.name());
+            match source(name) {
                 Some(ModuleSource::Image(im)) if Some(&im.hash) == d.image_hash() => found.push((d, Some(im), i)),
                 Some(ModuleSource::Declarations) => found.push((d, None, i)),
-                _ => loaded.stale.push(crate::name::to_string(name.borrow())),
+                _ => loaded.stale.push(crate::name::to_string(name)),
             }
         }
         let library = self.native.as_ref().unwrap().libraries.len();
@@ -356,8 +357,7 @@ impl<H: Host> Rt<H> {
                 let n = fd.native();
                 let Some(im) = &im else {
                     // A module compiled from its declarations: its functions by name, now or when they are added.
-                    let name = decode_name_obj(fd.name().expect("a function's name"));
-                    let f = self.fun_id_of(name.borrow());
+                    let f = self.fun_id_encoded(fd.name().expect("a function's name"));
                     let fun = &self.fns[f as usize];
                     if fun.head.is_some() && matches!(fun.kind, Kind::Ir) && !fun.host {
                         self.set_native(f, n, fd.nparams > 0);
@@ -517,6 +517,25 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// Look up a function by [`encode_name`]'s bytes without allocating a temporary `Name`.
+    pub(crate) fn find_encoded(&self, bytes: &[u8]) -> Option<u32> {
+        let mut lean_hash = 1723u64;
+        for c in encoded_components(bytes).0 {
+            let k = match c {
+                crate::name::Comp::Str(s) => crate::name::string_hash(s.as_bytes()),
+                crate::name::Comp::Num(n) => n,
+            };
+            lean_hash = crate::name::mix_hash(lean_hash, k);
+        }
+        let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
+        self.find_hashed(hash, |candidate| encoded_is(bytes, candidate))
+    }
+
+    /// Look up or register a function by [`encode_name`]'s bytes without allocating counted objects.
+    pub(crate) fn fun_id_encoded(&mut self, bytes: &[u8]) -> u32 {
+        self.find_encoded(bytes).unwrap_or_else(|| self.fun_id_of(decode_name(bytes)))
+    }
+
     /// Cache the constant value `v` of the slot at `slot`'s function.
     pub(crate) fn cache_constant(&mut self, slot: usize, v: u64) {
         let (m, i) = self.slot_at(slot);
@@ -538,7 +557,7 @@ impl<H: Host> Rt<H> {
             if !checked.insert((name, rule)) {
                 continue;
             }
-            let Some(f) = self.find_name(decode_name_obj(name).borrow()) else { continue };
+            let Some(f) = self.find_encoded(name) else { continue };
             // A host form: the function must be one the interpreter runs the same form for.
             if let Some(form) = rule.strip_prefix(b"H:") {
                 if self.builtin(f).map(|b| format!("{b:?}")).as_deref().map(str::as_bytes) != Some(form) {

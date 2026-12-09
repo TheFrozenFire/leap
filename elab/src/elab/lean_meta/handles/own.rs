@@ -216,6 +216,26 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            let mut has_child = false;
+            for &field in fields.iter() {
+                if !field.is_scalar() {
+                    let fa = field.addr();
+                    if !images.contains(fa) && !persistent.contains(fa) {
+                        has_child = true;
+                        break;
+                    }
+                }
+            }
+            if !has_child {
+                if o.same(root) || rc != 1 {
+                    if o.is_persistent() {
+                        persistent.insert(addr);
+                    } else {
+                        self.nodes.insert(Root::of(o));
+                    }
+                }
+                continue;
+            }
             if o.same(root) || rc != 1 {
                 let mut has_child = false;
                 for &field in fields {
@@ -240,8 +260,11 @@ impl Published {
                 self.open.push(true);
             }
             for &field in fields.iter().rev() {
-                if !field.is_scalar() && !images.contains(field.addr()) {
-                    pending.push(field);
+                if !field.is_scalar() {
+                    let fa = field.addr();
+                    if !images.contains(fa) && !persistent.contains(fa) {
+                        pending.push(field);
+                    }
                 }
             }
         }
@@ -302,37 +325,65 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if prior.is_scalar() {
-                if o.same(root) || rc != 1 {
-                    let mut has_child = false;
-                    for &field in fields {
-                        if !field.is_scalar() && !images.contains(field.addr()) {
+                let mut has_child = false;
+                for &field in fields {
+                    if !field.is_scalar() {
+                        let fa = field.addr();
+                        if !images.contains(fa) && !persistent.contains(fa) {
                             has_child = true;
                             break;
                         }
                     }
-                    if !has_child {
-                        if o.same(root) {
-                            if rc == 0 {
-                                persistent.insert(addr);
-                            } else {
-                                self.nodes.insert(Root::of(o));
-                            }
+                }
+                if !has_child {
+                    if o.same(root) || rc != 1 {
+                        if rc == 0 {
+                            persistent.insert(addr);
+                        } else {
+                            self.nodes.insert(Root::of(o));
                         }
-                        continue;
                     }
+                    continue;
+                }
+                if o.same(root) || rc != 1 {
                     if !self.path.push(addr) { return false; }
                     pending.push((Ref::scalar(0), o));
                     self.open.push(true);
                 }
                 for &field in fields.iter().rev() {
-                    if !field.is_scalar() && !images.contains(field.addr()) {
-                        pending.push((field, Ref::scalar(0)));
+                    if !field.is_scalar() {
+                        let fa = field.addr();
+                        if !images.contains(fa) && !persistent.contains(fa) {
+                            pending.push((field, Ref::scalar(0)));
+                        }
                     }
                 }
                 continue;
             }
             let prior_fields = prior.children_slice();
             if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
+                continue;
+            }
+            let mut has_child = false;
+            for (index, &field) in fields.iter().enumerate() {
+                if field.is_scalar() || field.same(prior) { continue; }
+                let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
+                if field.same(old) { continue; }
+                if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
+                let fa = field.addr();
+                if !images.contains(fa) && !persistent.contains(fa) {
+                    has_child = true;
+                    break;
+                }
+            }
+            if !has_child {
+                if o.same(root) || rc != 1 {
+                    if rc == 0 {
+                        persistent.insert(addr);
+                    } else {
+                        self.nodes.insert(Root::of(o));
+                    }
+                }
                 continue;
             }
             if o.same(root) || rc != 1 {
@@ -347,14 +398,17 @@ impl Published {
                 let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
                 if field.same(old) { continue; }
                 if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }
-                let next_prior = if !old.is_scalar() {
-                    old
-                } else if same_tag {
-                    prior
-                } else {
-                    Ref::scalar(0)
-                };
-                pending.push((field, next_prior));
+                let fa = field.addr();
+                if !images.contains(fa) && !persistent.contains(fa) {
+                    let next_prior = if !old.is_scalar() {
+                        old
+                    } else if same_tag {
+                        prior
+                    } else {
+                        Ref::scalar(0)
+                    };
+                    pending.push((field, next_prior));
+                }
             }
         }
         root_ok
@@ -402,7 +456,7 @@ impl Published {
 
 enum Shape {
     Plain,
-    Native { function: u32, scalar: Option<u64> },
+    Native { kind: usize, tag: usize, data: u64, scalar: Option<u64> },
     Compound,
     /// A cell, with whether it has a value and a function.
     Cell { value: bool, fun: bool },
@@ -523,6 +577,15 @@ impl Objects {
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
     /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
+    /// Certify an already-immutable compound value (such as the `PersistentEnvExtensionState` wrapper around
+    /// immutable `OrderedEntries` and an already-published payload) so subsequent `copy_delta` calls see
+    /// `known_prior == true` and diff only the changed subtree instead of walking the full graph.
+    pub(crate) fn certify_published(&mut self, o: Ref<'_>) {
+        if !o.is_scalar() && !o.is_persistent() {
+            self.published.retain(o);
+        }
+    }
+
     pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
         self.copy_graph::<_, true>(rt, root, previous)
     }
@@ -707,8 +770,14 @@ impl Objects {
                             for i in 0..n { owned.push(proj(rt, o, i)?); }
                             let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
                                 .then(|| sproj(rt, o, n, 8)).transpose()?;
-                            let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
-                            (Shape::Native { function, scalar }, Children::Owned(owned))
+                            let data = if kind == K_EXPR {
+                                expr_data(rt, o)?
+                            } else if t != 0 {
+                                level_data(rt, o)?
+                            } else {
+                                0
+                            };
+                            (Shape::Native { kind, tag: t, data, scalar }, Children::Owned(owned))
                         }
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
@@ -813,16 +882,36 @@ impl Objects {
                         }
                         shell.finish()
                     }
-                    Shape::Native { function, scalar } => {
-                        use lean_rt::typed::Value;
-                        let mut args: smallvec::SmallVec<[Value; 5]> = smallvec::SmallVec::with_capacity(child_slice.len() + usize::from(scalar.is_some()));
-                        for &child in child_slice {
-                            args.push(Value::Obj(out_obj(child, &values)));
+                    Shape::Native { kind, tag, data, scalar } => {
+                        use lean_rt::views as lean;
+                        let child_typed = |i: usize| out_obj(child_slice[i], &values);
+                        if kind == K_EXPR {
+                            match tag {
+                                tags::BVAR => Obj::<lean::Expr>::bvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::FVAR => Obj::<lean::Expr>::fvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::MVAR => Obj::<lean::Expr>::mvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::SORT => Obj::<lean::Expr>::sort_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::CONST => Obj::<lean::Expr>::const_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::APP => Obj::<lean::Expr>::app_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::LAM => Obj::<lean::Expr>::lam_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, scalar.unwrap_or(0) as u8).erase(),
+                                tags::FORALL => Obj::<lean::Expr>::forall_e_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, scalar.unwrap_or(0) as u8).erase(),
+                                tags::LET => Obj::<lean::Expr>::let_e_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?, child_typed(3).downcast().or_else(trap)?, scalar.unwrap_or(0) != 0).erase(),
+                                tags::LIT => Obj::<lean::Expr>::lit_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                tags::MDATA => Obj::<lean::Expr>::mdata_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                tags::PROJ => Obj::<lean::Expr>::proj_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?, child_typed(2).downcast().or_else(trap)?).erase(),
+                                _ => unreachable!("unknown Expr tag"),
+                            }
+                        } else {
+                            match tag {
+                                0 => Obj::<lean::Level>::zero_impl().erase(),
+                                1 => Obj::<lean::Level>::succ_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                2 => Obj::<lean::Level>::max_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                3 => Obj::<lean::Level>::imax_impl(data, child_typed(0).downcast().or_else(trap)?, child_typed(1).downcast().or_else(trap)?).erase(),
+                                4 => Obj::<lean::Level>::param_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                5 => Obj::<lean::Level>::mvar_impl(data, child_typed(0).downcast().or_else(trap)?).erase(),
+                                _ => unreachable!("unknown Level tag"),
+                            }
                         }
-                        if let Some(s) = scalar {
-                            args.push(Value::Scalar(s));
-                        }
-                        rt.call_ir_values_iter(function, args.into_iter())?
                     }
                     Shape::Cell { value, fun } => {
                         let mut idx = 0;

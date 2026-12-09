@@ -108,43 +108,46 @@ const RET: u32 = 4;
 const INLINE: usize = 12;
 /// Supply a saturated closure's captures and new arguments, transferring its owned captures.
 #[inline(always)]
-unsafe fn with_closure_args<T>(c: O, append: impl FnOnce(*mut u64), k: impl FnOnce(&[u64]) -> T) -> T {
-    unsafe {
-        let (arity, fixed) = (closure_arity(c), closure_fixed(c));
-        let mut local = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
-        let mut heap = Vec::<std::mem::MaybeUninit<u64>>::new();
-        let values = if arity <= INLINE { local.as_mut_ptr() } else {
-            heap.reserve_exact(arity);
-            heap.as_mut_ptr()
-        };
-        let unique = is_exclusive(c);
-        for i in 0..fixed {
-            let value = *closure_args(c).add(i);
-            if !unique { inc_n(value, 1); }
-            values.add(i).write(std::mem::MaybeUninit::new(value as u64));
-        }
-        append(values.add(fixed).cast());
-        if unique { free_cell(c); } else { drop(Obj::from_word(c as u64)); }
-        k(std::slice::from_raw_parts(values.cast::<u64>(), arity))
+fn with_closure_args<T>(c: Obj, append: impl FnOnce(&mut [u64]), k: impl FnOnce(&[u64]) -> T) -> T {
+    let (_, arity, fixed) = c.borrow().closure_info().expect("a closure");
+    if arity <= INLINE {
+        let mut local = [0u64; INLINE];
+        c.take_closure_captures(&mut local[..fixed]);
+        append(&mut local[fixed..arity]);
+        k(&local[..arity])
+    } else {
+        let mut heap = vec![0u64; arity];
+        c.take_closure_captures(&mut heap[..fixed]);
+        append(&mut heap[fixed..arity]);
+        k(&heap)
     }
 }
 /// `k` of the values of arguments `a`, variables of the frame at `fp`.
+///
+/// # Safety
+/// Every index in `a` must lie within the live frame at `fp`.
 #[inline(always)]
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
         let mut b = [0u64; INLINE];
+        // SAFETY: caller guarantees every index in `a` is within the frame at `fp`, and `a.len() <= INLINE`.
         unsafe { copy_args(b.as_mut_ptr(), fp, a); }
         k(&b[..a.len()])
     } else {
+        // SAFETY: caller guarantees every index in `a` is within the frame at `fp`.
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
         k(&v)
     }
 }
 
 /// Write the values of arguments `a` (variables of the frame at `fp`) to the first variables of the frame at `nfp`.
+///
+/// # Safety
+/// `nfp` must be valid for `a.len()` writes and every index in `a` must lie within the live frame at `fp`.
 #[cfg_attr(feature = "rc-check", allow(dead_code))]
 #[inline(always)]
 unsafe fn copy_args(nfp: *mut u64, fp: *mut u64, a: &[u32]) {
+    // SAFETY: caller guarantees `nfp` has room for `a.len()` words and every index in `a` is valid in `fp`.
     unsafe {
         macro_rules! cp {
             ($($i:literal)*) => {{ $(*nfp.add($i) = val(fp, *a.get_unchecked($i));)* }};
@@ -168,19 +171,11 @@ unsafe fn copy_args(nfp: *mut u64, fp: *mut u64, a: &[u32]) {
     }
 }
 
-/// Transfer frame variables into a constructor's object fields.
-#[inline(always)]
-unsafe fn copy_fields(o: O, fp: *mut u64, a: &[u32]) {
-    #[cfg(not(feature = "rc-check"))]
-    unsafe { copy_args(ctor_objs(o).cast(), fp, a); }
-    #[cfg(feature = "rc-check")]
-    for (i, &x) in a.iter().enumerate() {
-        unsafe { ctor_set(o, i, std::ptr::with_exposed_provenance_mut(val(fp, x) as usize)); }
-    }
-}
-
+/// # Safety
+/// `a` must be a valid variable index in the live frame at `fp`.
 #[inline(always)]
 unsafe fn val(fp: *mut u64, a: u32) -> u64 {
+    // SAFETY: caller guarantees `a` is within the live frame at `fp`.
     unsafe { *fp.add(a as usize) }
 }
 
@@ -196,6 +191,7 @@ pub(crate) struct Stack {
 impl Stack {
     pub(crate) fn new() -> Stack {
         let cap = 1usize << 27;
+        // SAFETY: anonymous private no-reserve mapping of `cap * 8` bytes; checked against `MAP_FAILED` below.
         let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) };
         assert!(base != libc::MAP_FAILED, "reserving the interpreter's stack");
         Stack { base: base as *mut u64, top: 0, cap }
@@ -208,6 +204,7 @@ impl Stack {
     pub(crate) fn release(&mut self) {
         self.top = 0;
         if !self.base.is_null() {
+            // SAFETY: `self.base..self.base + self.cap * 8` is our exclusive `mmap` reservation with no live frames (`top == 0`).
             unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
         }
     }
@@ -217,6 +214,7 @@ impl Stack {
         if self.top + n as usize > self.cap {
             crate::segv::stack_overflow();
         }
+        // SAFETY: `self.top + n <= self.cap` within the `mmap` reservation at `self.base`.
         let fp = unsafe { self.base.add(self.top) };
         self.top += n as usize;
         Ok(fp)
@@ -224,8 +222,11 @@ impl Stack {
     /// A frame for body `p` after `extra` words, its erased-argument variable set.
     #[inline(always)]
     fn frame(&mut self, p: &Prog, extra: u32) -> R<*mut u64> {
-        let fp = unsafe { self.push(p.nvars + extra)?.add(extra as usize) };
+        let base = self.push(p.nvars + extra)?;
+        // SAFETY: `push` reserved `extra + p.nvars` words starting at `base`; `fp` skips the `extra` return words.
+        let fp = unsafe { base.add(extra as usize) };
         if p.erased {
+            // SAFETY: `p.erased` guarantees `p.nvars >= 1` and slot `p.nvars - 1` is the erased variable.
             unsafe { *fp.add(p.nvars as usize - 1) = bx(0) as u64 };
         }
         Ok(fp)
@@ -240,6 +241,7 @@ impl Stack {
 impl Drop for Stack {
     fn drop(&mut self) {
         if !self.base.is_null() {
+            // SAFETY: `self.base..self.base + self.cap * 8` was mapped by `Stack::new` and is unmapped once on drop.
             unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
         }
     }
@@ -654,6 +656,15 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
+    /// Constant initialization begins (ideas/heartbeats.md, rules 5 and 6): the host saves its heartbeat state
+    /// alongside the runtime's until [`Host::constant_init_end`].
+    fn constant_init_begin(_: &mut Rt<Self>) {}
+    /// Constant initialization ends: restore the heartbeat state saved by [`Host::constant_init_begin`].
+    fn constant_init_end(_: &mut Rt<Self>) {}
+    /// Current heartbeat count, flushing any host-side work units (`IO.getNumHeartbeats`).
+    fn heartbeats(_: &mut Rt<Self>) -> u64 { crate::obj::heartbeats() }
+    /// Set the heartbeat count and synchronize any host-side work-unit bookmark (`IO.setNumHeartbeats`).
+    fn set_heartbeats(_: &mut Rt<Self>, n: u64) { crate::obj::set_heartbeats(n); }
     /// The `IO` result `r` a primitive returns to Lean code, as the host has it: the host may make it an error the
     /// primitive's native code left to raise.
     #[inline(always)]
@@ -1029,11 +1040,13 @@ impl<H: Host> Rt<H> {
                 Entry::Const(value) => {
                     let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
                     if head.ret.is_obj() && value & 1 == 0 {
+                        // SAFETY: `Entry::Const` for an object return type holds a persistent live Lean object.
                         assert!(unsafe { Ref::from_word(value) }.is_persistent(), "an initialized constant must be persistent");
                     }
                     InitializedValue::Persistent(value)
                 }
                 Entry::ConstShared(value) => {
+                    // SAFETY: `Entry::ConstShared` holds a shared thread-safe Lean object with a permanent reference.
                     assert!(unsafe { Ref::from_word(value) }.is_mt(), "a shared initialized constant must be thread-safe");
                     InitializedValue::Shared(value)
                 }
@@ -1209,6 +1222,7 @@ impl<H: Host> Rt<H> {
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if !p.borrow && p.ty.is_obj() {
+                    // SAFETY: parameter `p` is owned by the callee `f` and released after an `Own::Borrow` call.
                     drop(unsafe { Obj::from_word(a) });
                 }
             }
@@ -1244,7 +1258,8 @@ impl<H: Host> Rt<H> {
         if !given && let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
-                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
+                    // SAFETY: `a` is a live object argument borrowed by the caller and retained for the fallback call.
+                    unsafe { Ref::from_word(a) }.retain_n(1);
                 }
             }
         }
@@ -1354,6 +1369,7 @@ impl<H: Host> Rt<H> {
                 self.call_metered_native_primitive(f, pf, args)
             };
             while owned != 0 {
+                // SAFETY: `owned` marks parameters passed owned to an `Own::Borrow` primitive.
                 drop(unsafe { Obj::from_word(args[owned.trailing_zeros() as usize]) });
                 owned &= owned - 1;
             }
@@ -1395,11 +1411,9 @@ impl<H: Host> Rt<H> {
                 self.arity(g).ok_or_else(|| Trap(format!("partial application of {} without a declaration", self.name_of(g))))?
             }
         };
-        unsafe {
-            let c = alloc_closure(g as usize, arity as u16, args.len() as u16);
-            std::ptr::copy_nonoverlapping(args.as_ptr(), closure_args(c).cast(), args.len());
-            Ok(c as u64)
-        }
+        // SAFETY: `args` holds owned Lean object words transferred into the new closure.
+        let c = Obj::closure_from_fn(g, arity as u16, args.len() as u16, |i| unsafe { Obj::from_word(args[i]) });
+        Ok(c.into_raw() as u64)
     }
 
     /// The id of the function named `name`, registering the name if it is new: the runtime keeps it for good, so it
@@ -1419,6 +1433,7 @@ impl<H: Host> Rt<H> {
         let ext = self.fns[f as usize].head.as_ref()?.ext.clone()?;
         ext.iter().find_map(|sym| {
             let sym = std::ffi::CString::new(sym.as_str()).ok()?;
+            // SAFETY: `sym` is a valid NUL-terminated C string passed to `dlsym(RTLD_DEFAULT, ...)`.
             let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym.as_ptr()) };
             (!p.is_null()).then_some(p as usize)
         })
@@ -1439,6 +1454,7 @@ impl<H: Host> Rt<H> {
             (passed, head.ret)
         };
         let current = crate::capi::Current::enter(self as *mut Self as *mut (), apply_from_c::<H>, call_export_from_c::<H>);
+        // SAFETY: `p` was resolved from `@[extern]` via `dlsym` and `passed` matches its non-erased word arguments.
         let r = unsafe { crate::capi::call_c(p, &passed) };
         current.leave()?;
         let r = r.ok_or_else(|| Trap(format!("C extern {} with {} arguments", self.fns[f as usize].name.to_string(), passed.len())))?;
@@ -1535,6 +1551,13 @@ impl<H: Host> Rt<H> {
         if let Some(c) = self.fns[f as usize].code {
             return c;
         }
+        // Preparing an IR function body on first call (decoding literals / interning names) is runtime setup, not
+        // command work (ideas/heartbeats.md, rule 6): restore the heartbeat counter on every exit from the slow path.
+        struct RestoreBeats(u64);
+        impl Drop for RestoreBeats {
+            fn drop(&mut self) { crate::obj::set_heartbeats(self.0); }
+        }
+        let _restore_beats = RestoreBeats(crate::obj::heartbeats());
         if self.check_ownership {
             self.check_function(f);
         }
@@ -1731,7 +1754,8 @@ impl<H: Host> Rt<H> {
         if let Some(h) = self.fns[f as usize].head.as_ref() {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.ty.is_obj() && !p.borrow {
-                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
+                    // SAFETY: `a` is a live object argument borrowed by the caller and retained for `f`.
+                    unsafe { Ref::from_word(a) }.retain_n(1);
                 }
             }
         }
@@ -1830,6 +1854,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Prim(_, mut owned) = self.entry[f as usize] {
                         while owned != 0 {
                             let i = owned.trailing_zeros() as usize;
+                            // SAFETY: `owned` marks parameters passed owned to an `Own::Borrow` primitive.
                             if let Some(&a) = args.get(i) { drop(unsafe { Obj::from_word(a) }); }
                             owned &= owned - 1;
                         }
@@ -1858,7 +1883,8 @@ impl<H: Host> Rt<H> {
                         for ((pe, &a), pi) in relevant.zip(&i.params) {
                             if pe.ty.is_obj() {
                                 if pe.borrow && !pi.borrow {
-                                    inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
+                                    // SAFETY: `a` is a live borrowed object argument retained for the callee's owned parameter.
+                                    unsafe { Ref::from_word(a) }.retain_n(1);
                                 } else if !pe.borrow && pi.borrow {
                                     after.push(a);
                                 }
@@ -1870,6 +1896,7 @@ impl<H: Host> Rt<H> {
                 }
                 let r = self.call(imp, &passed);
                 for a in after {
+                    // SAFETY: `a` was received owned by the extern and borrowed by `imp`, so it is released here.
                     drop(unsafe { Obj::from_word(a) });
                 }
                 r
@@ -1887,7 +1914,8 @@ impl<H: Host> Rt<H> {
                     let Some((rp, &a)) = it.next() else { return trap("reduced-arity variant with more arguments") };
                     if rp.ty.is_obj() {
                         if rp.borrow && !p.borrow {
-                            inc_n(std::ptr::with_exposed_provenance_mut(a as usize), 1);
+                            // SAFETY: `a` is a live borrowed object argument retained for the full-arity callee's owned parameter.
+                            unsafe { Ref::from_word(a) }.retain_n(1);
                         } else if !rp.borrow && p.borrow {
                             after.push(a);
                         }
@@ -1896,6 +1924,7 @@ impl<H: Host> Rt<H> {
                 }
                 let r = self.call(full, &all);
                 for a in after {
+                    // SAFETY: `a` was received owned by the reduced variant and borrowed by `full`, so it is released here.
                     drop(unsafe { Obj::from_word(a) });
                 }
                 r
@@ -1965,6 +1994,7 @@ impl<H: Host> Rt<H> {
         let base = self.frames.len();
         let fp = self.stack.frame(code, 0)?;
         for (i, &a) in args.iter().enumerate() {
+            // SAFETY: `args.len() <= code.nvars` and `fp` is the newly pushed frame of `code.nvars` words.
             unsafe { *fp.add(i) = a };
         }
         self.frames.push(f);
@@ -2070,9 +2100,11 @@ impl<H: Host> Rt<H> {
         // Stock computes a module's constants when it initializes the module, at import: the computation is the
         // import's, and no command counts it, whichever first needs the constant in this process (ideas/heartbeats.md,
         // rules 5 and 6).
+        H::constant_init_begin(self);
         let beats = crate::obj::heartbeats();
         let r = self.compute_constant(f);
         crate::obj::set_heartbeats(beats);
+        H::constant_init_end(self);
         r
     }
 
@@ -2139,11 +2171,13 @@ impl<H: Host> Rt<H> {
     #[inline(always)]
     fn invoke(&mut self, g: u32, fp: *mut u64, a: &[u32]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
+        // SAFETY: `g` is a registered function id in `self.entry`.
         match unsafe { *self.entry.get_unchecked(g as usize) } {
             Entry::Ir(p) if !self.trace => {
                 if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                 let nfp = self.stack.frame(p, 0)?;
                 for (i, &y) in a.iter().enumerate() {
+                    // SAFETY: `a.len() <= p.nvars` and every index `y` lies within caller frame `fp`.
                     unsafe { *nfp.add(i) = val(fp, y) };
                 }
                 let base = self.frames.len();
@@ -2154,6 +2188,7 @@ impl<H: Host> Rt<H> {
                 return r;
             }
             Entry::Prim(pf, owned) if !self.trace && self.profile.is_none() => {
+                // SAFETY: every index in `a` lies within `fp`; `owned` marks owned arguments of an `Own::Borrow` primitive.
                 return unsafe {
                     with_vals(fp, a, |vs| {
                         self.frames.push(g);
@@ -2172,10 +2207,12 @@ impl<H: Host> Rt<H> {
                 };
             }
             Entry::Native(n) if !self.trace => {
+                // SAFETY: every index in `a` lies within `fp`.
                 return unsafe { with_vals(fp, a, |vs| self.call_native(n, vs)) };
             }
             _ => {}
         }
+        // SAFETY: every index in `a` lies within `fp`.
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
@@ -2269,19 +2306,20 @@ impl<H: Host> Rt<H> {
     }
 
     #[inline(always)]
-    unsafe fn proj_obj(&mut self, o: O, i: u32) -> R<O> {
-        unsafe {
-            if tag(o) == EXTERNAL {
-                Ok(std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr()))
-            } else {
-                Ok(*ctor_objs(o).add(i as usize))
-            }
+    fn proj_ref<'a>(&mut self, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
+        if let Some(fields) = o.ctor_fields() {
+            Ok(fields[i])
+        } else {
+            H::ext_proj(self, o, i)
         }
     }
 
     #[cfg(not(feature = "rc-check"))]
     #[inline(always)]
+    /// # Safety
+    /// Words in `a` must hold valid live Lean object values (owned or borrowed as required by `bi`).
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
+        // SAFETY: caller guarantees `a` holds valid live Lean values matching `bi`'s ABI.
         unsafe {
             Ok(match bi {
                 Bi::ExprApp => Some(self.expr_app(Obj::from_word(a[0]), Obj::from_word(a[1]))?.into_raw() as u64),
@@ -2314,21 +2352,40 @@ impl<H: Host> Rt<H> {
         // Argument list `n` from `a` of the side array.
         macro_rules! sl {
             ($a:expr, $n:expr) => {{
+                // SAFETY: `flatten` emits `(a, n)` slices within `p.args`.
                 #[allow(unused_unsafe)]
                 let s = unsafe { std::slice::from_raw_parts(args.add($a as usize), $n as usize) };
                 s
             }};
         }
-        macro_rules! rd {
+        macro_rules! fval {
             ($x:expr) => {{
+                // SAFETY: `flatten` allocates `p.nvars` frame slots at `fp` covering every variable index `$x`.
                 #[allow(unused_unsafe)]
-                let o: O = unsafe { std::ptr::with_exposed_provenance_mut(*fp.add($x as usize) as usize) };
+                let v: u64 = unsafe { *fp.add($x as usize) };
+                v
+            }};
+        }
+        macro_rules! ref_at {
+            ($x:expr) => {{
+                // SAFETY: variable `$x` in `fp` holds a live Lean value for this instruction.
+                #[allow(unused_unsafe)]
+                let r: Ref<'_> = unsafe { Ref::from_word(*fp.add($x as usize)) };
+                r
+            }};
+        }
+        macro_rules! obj_at {
+            ($x:expr) => {{
+                // SAFETY: variable `$x` in `fp` holds an owned Lean value consumed (or exclusively mutated) by this instruction.
+                #[allow(unused_unsafe)]
+                let o: Obj = unsafe { Obj::from_word(*fp.add($x as usize)) };
                 o
             }};
         }
         macro_rules! wr {
             ($x:expr, $v:expr) => {{
                 let v = $v;
+                // SAFETY: `flatten` allocates `p.nvars` frame slots at `fp` covering variable index `$x`.
                 #[allow(unused_unsafe)]
                 unsafe {
                     *fp.add($x as usize) = v
@@ -2338,8 +2395,21 @@ impl<H: Host> Rt<H> {
         let mut pc = ops;
         macro_rules! jump {
             ($to:expr) => {{
+                // SAFETY: `flatten` emits jump targets within `p.ops`.
                 let target = unsafe { ops.add($to as usize) };
                 pc = target;
+            }};
+        }
+        macro_rules! table_at {
+            ($idx:expr) => {{
+                // SAFETY: `flatten` sizes each branch table in `p.tables` for every index read here.
+                unsafe { *tables.add($idx) }
+            }};
+        }
+        macro_rules! entry_of {
+            ($g:expr) => {{
+                // SAFETY: function ids emitted by `flatten` are registered in `self.entry`.
+                unsafe { *self.entry.get_unchecked($g as usize) }
             }};
         }
         macro_rules! return_value {
@@ -2347,8 +2417,11 @@ impl<H: Host> Rt<H> {
                 let v = $value;
                 if depth == 0 { return Ok(v); }
                 depth -= 1;
-                let r = unsafe { fp.sub(RET as usize) };
-                let (q, cfp, next, x) = unsafe { (&*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2) as *const Op, *r.add(3) as u32) };
+                // SAFETY: every non-root frame in this loop has `RET` saved return words immediately below `fp`.
+                let (r, q, cfp, next, x) = unsafe {
+                    let r = fp.sub(RET as usize);
+                    (r, &*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2) as *const Op, *r.add(3) as u32)
+                };
                 self.stack.pop(r);
                 self.frames.pop();
                 (p, fp) = (q, cfp);
@@ -2364,15 +2437,15 @@ impl<H: Host> Rt<H> {
                 // continues in this loop, as `Fap`'s, the closure consumed as `apply` consumes it.
                 #[cfg(not(feature = "rc-check"))]
                 {
-                    let cl = rd!(c);
-                    if !self.trace && !is_scalar(cl) && unsafe { tag(cl) } == CLOSURE {
-                        let (g, arity, fixed) = unsafe { (closure_fun(cl) as u32, closure_arity(cl), closure_fixed(cl)) };
+                    if !self.trace && let Some((g, arity, fixed)) = ref_at!(c).closure_info() {
                         if fixed + n as usize == arity
-                            && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                            && let Entry::Ir(q) = entry_of!(g)
                         {
                             if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
+                            let co = obj_at!(c);
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
+                                // SAFETY: `sl!(a, n)` indices lie in `fp`; `nfp` has room for `arity == fixed + n` arguments.
                                 unsafe { with_vals(fp, sl!(a, n), |values| {
                                     self.stack.pop(fp);
                                     let nfp = self.stack.frame(q, 0)?;
@@ -2380,30 +2453,18 @@ impl<H: Host> Rt<H> {
                                     Ok::<_, Trap>(nfp)
                                 }) }?
                             } else { self.stack.frame(q, RET)? };
-                            unsafe {
-                                let unique = is_exclusive(cl);
-                                for i in 0..fixed {
-                                    let v = *closure_args(cl).add(i);
-                                    if !unique {
-                                        inc_n(v, 1);
-                                    }
-                                    *nfp.add(i) = v as u64;
-                                }
-                                if unique {
-                                    free_cell(cl);
-                                } else {
-                                    drop(Obj::from_word(cl as u64));
-                                }
-                                if !tail {
-                                    for (i, &y) in sl!(a, n).iter().enumerate() {
-                                        *nfp.add(fixed + i) = val(fp, y);
-                                    }
-                                }
+                            // SAFETY: `nfp` has room for `fixed` captured arguments at `0..fixed`.
+                            let cap_dst = unsafe { std::slice::from_raw_parts_mut(nfp, fixed) };
+                            co.take_closure_captures(cap_dst);
+                            if !tail {
+                                // SAFETY: `nfp.add(fixed)` has room for `n` new arguments; `sl!(a, n)` indices lie in `fp`.
+                                unsafe { copy_args(nfp.add(fixed), fp, sl!(a, n)); }
                             }
                             if tail {
                                 *self.frames.last_mut().expect("IR tail caller") = g;
                             } else {
                                 self.frames.push(g);
+                                // SAFETY: `self.stack.frame(q, RET)` reserved `RET` return words below `nfp`.
                                 unsafe {
                                     let r = nfp.sub(RET as usize);
                                     *r = p as *const Prog as u64;
@@ -2419,29 +2480,36 @@ impl<H: Host> Rt<H> {
                             continue;
                         }
                         if fixed + n as usize == arity {
-                            let result = unsafe { with_closure_args(cl,
-                                |values| copy_args(values, fp, sl!(a, n)),
-                                |values| self.call_applied(g, values)) }?;
+                            let result = with_closure_args(
+                                obj_at!(c),
+                                // SAFETY: `dst.len() == n` and `sl!(a, n)` indices lie in `fp`.
+                                |dst| unsafe { copy_args(dst.as_mut_ptr(), fp, sl!(a, n)) },
+                                |values| self.call_applied(g, values),
+                            )?;
                             if tail { return_value!(result); } else { wr!(x, result); }
                             continue;
                         }
                     }
                 }
-                let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
-                if tail { return_value!(r as u64); } else { wr!(x, r as u64); }
+                // SAFETY: `sl!(a, n)` indices lie in `fp` and hold owned Lean values transferred to `apply_words`.
+                let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply_words(obj_at!(c), vs)) }?;
+                if tail { return_value!(r.into_raw() as u64); } else { wr!(x, r.into_raw() as u64); }
             }};
         }
         loop {
+            // SAFETY: `pc` points to a valid `Op` inside `p.ops` (programs end with a terminator).
             let op = unsafe { &*pc };
+            // SAFETY: advancing past the fetched `Op` stays within or at the end of `p.ops`.
             pc = unsafe { pc.add(1) };
             match *op {
                 Op::Tail { f: g, a, n, .. } => {
                     #[cfg(not(feature = "rc-check"))]
-                    if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                    if let Entry::Ir(q) = entry_of!(g)
                         && !self.trace
                     {
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         // Arguments can overlap the replacement frame. Its return words remain below fp.
+                        // SAFETY: `sl!(a, n)` indices lie in `fp`; `nfp` has room for `q.np == n` arguments.
                         let nfp = unsafe { with_vals(fp, sl!(a, n), |values| {
                             self.stack.pop(fp);
                             let nfp = self.stack.frame(q, 0)?;
@@ -2459,13 +2527,15 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Fap { x, f: g, a, n } => {
                     #[cfg(not(feature = "rc-check"))]
-                    if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
+                    if let Entry::Ir(q) = entry_of!(g)
                         && !self.trace
                     {
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         let nfp = self.stack.frame(q, RET)?;
+                        // SAFETY: `nfp` has room for `n` parameters and `sl!(a, n)` indices lie in `fp`.
                         unsafe { copy_args(nfp, fp, sl!(a, n)) };
                         self.frames.push(g);
+                        // SAFETY: `self.stack.frame(q, RET)` reserved `RET` return words below `nfp`.
                         unsafe {
                             let r = nfp.sub(RET as usize);
                             *r = p as *const Prog as u64;
@@ -2479,129 +2549,122 @@ impl<H: Host> Rt<H> {
                         pc = ops;
                         continue;
                     }
-                    match unsafe { *self.entry.get_unchecked(g as usize) } {
+                    match entry_of!(g) {
                         Entry::Const(v) => { wr!(x, v); continue; }
-                        Entry::ConstShared(v) => { inc_n(std::ptr::with_exposed_provenance_mut(v as usize), 1); wr!(x, v); continue; }
+                        Entry::ConstShared(v) => {
+                            // SAFETY: `v` is a permanent shared constant object.
+                            unsafe { Ref::from_word(v) }.retain_n(1);
+                            wr!(x, v);
+                            continue;
+                        }
                         _ => {}
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
                 }
                 Op::Constant { x, f: g } => {
-                    let value = match unsafe { *self.entry.get_unchecked(g as usize) } {
+                    let value = match entry_of!(g) {
                         Entry::Const(value) => value,
-                        Entry::ConstShared(value) => { inc_n(std::ptr::with_exposed_provenance_mut(value as usize), 1); value },
+                        Entry::ConstShared(value) => {
+                            // SAFETY: `value` is a permanent shared constant object.
+                            unsafe { Ref::from_word(value) }.retain_n(1);
+                            value
+                        }
                         _ => self.invoke(g, fp, &[])?,
                     };
                     wr!(x, value);
                 }
                 Op::Proj { x, i, y } => {
-                    let v = unsafe { self.proj_obj(rd!(y), i)? } as u64;
+                    let v = self.proj_ref(ref_at!(y), i as usize)?.addr() as u64;
                     wr!(x, v);
                 }
                 Op::ProjPair { first: [x, i, y], second: [next, j, z] } => {
-                    let value = unsafe { self.proj_obj(rd!(y), i)? } as u64;
+                    let value = self.proj_ref(ref_at!(y), i as usize)?.addr() as u64;
                     wr!(x, value);
-                    let value = unsafe { self.proj_obj(rd!(z), j)? } as u64;
+                    let value = self.proj_ref(ref_at!(z), j as usize)?.addr() as u64;
                     wr!(next, value);
                 }
-                Op::Inc { x, n } => inc_n(rd!(x), n),
-                Op::Dec { x } => drop(unsafe { Obj::from_word(val(fp, x)) }),
+                Op::Inc { x, n } => ref_at!(x).retain_n(n),
+                Op::Dec { x } => drop(obj_at!(x)),
                 Op::Incs { a, n } => {
                     for p in sl!(a, 2 * n).chunks_exact(2) {
-                        inc_n(rd!(p[0]), p[1]);
+                        ref_at!(p[0]).retain_n(p[1]);
                     }
                 }
                 Op::Decs { a, n } => {
                     for &y in sl!(a, n) {
-                        drop(unsafe { Obj::from_word(val(fp, y)) });
+                        drop(obj_at!(y));
                     }
                 }
                 Op::ProjInc { x, i, y, n } => {
-                    let v = unsafe { self.proj_obj(rd!(y), i)? };
-                    inc_n(v, n);
-                    wr!(x, v as u64);
+                    let v = self.proj_ref(ref_at!(y), i as usize)?;
+                    v.retain_n(n);
+                    wr!(x, v.addr() as u64);
                 }
                 Op::TakeProj { x, i, y, n } => {
-                    let o = rd!(y);
-                    let v = unsafe {
-                        let external = tag(o) == EXTERNAL;
-                        let v = if external {
-                            std::ptr::with_exposed_provenance_mut(H::ext_proj(self, Ref::from_word(o as u64), i as usize)?.addr())
-                        } else {
-                            let v = *ctor_objs(o).add(i as usize);
-                            if is_exclusive(o) {
-                                ctor_set(o, i as usize, bx(0));
-                                inc_n(v, n - 1);
-                                drop(Obj::from_word(o as u64));
-                                wr!(x, v as u64);
-                                continue;
-                            }
-                            v
-                        };
-                        inc_n(v, n);
-                        drop(Obj::from_word(o as u64));
-                        v
-                    };
-                    wr!(x, v as u64);
-                }
-                Op::Case { y, t, len } => {
-                    let v = unsafe { *fp.add(y as usize) };
-                    let o: O = std::ptr::with_exposed_provenance_mut(v as usize);
-                    let tg = if is_scalar(o) {
-                        unbx(o)
-                    } else {
-                        unsafe {
-                            let tg = tag(o);
-                            if tg == EXTERNAL { H::ext_tag(self, Ref::from_word(v))? } else { tg as usize }
+                    let v = match obj_at!(y).take_ctor_field(i as usize, n) {
+                        Ok(v) => v.into_raw() as u64,
+                        Err(o) => {
+                            let v = H::ext_proj(self, o.borrow(), i as usize)?;
+                            v.retain_n(n);
+                            let word = v.addr() as u64;
+                            drop(o);
+                            word
                         }
                     };
-                    let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
+                    wr!(x, v);
+                }
+                Op::Case { y, t, len } => {
+                    let r = ref_at!(y);
+                    let tg = match r.header() {
+                        None => r.unbox(),
+                        Some(h) if h.tag == EXTERNAL => H::ext_tag(self, r)?,
+                        Some(h) => h.tag as usize,
+                    };
+                    let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
                     if e == 0 {
-                        return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(self.current())));
+                        return trap(format!("no alternative for tag {tg} of x_{y} = {:x} in {}", r.addr(), self.name_of(self.current())));
                     }
                     pc = e as *const Op;
                 }
                 Op::CaseU { y, t, len } => {
-                    let tg = unsafe { *fp.add(y as usize) } as usize;
-                    let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
+                    let tg = fval!(y) as usize;
+                    let e = if tg < len as usize { table_at!(t as usize + tg) } else { table_at!((t + len) as usize) };
                     if e == 0 {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(self.current())));
                     }
                     pc = e as *const Op;
                 }
                 Op::Ret { y } => {
-                    return_value!(unsafe { val(fp, y) });
+                    return_value!(fval!(y));
                 }
                 Op::ValRet { v } => {
                     return_value!(v);
                 }
                 Op::CtorRet { cidx, size, scalar, a } => {
-                    let o = unsafe { alloc_ctor(cidx as u8, size as usize, scalar as usize) };
-                    unsafe { copy_fields(o, fp, sl!(a, size)); }
-                    return_value!(o as u64);
+                    let o = Obj::ctor_of(cidx as u8, sl!(a, size).iter().map(|&y| obj_at!(y)), scalar as usize);
+                    return_value!(o.into_raw() as u64);
                 }
-                Op::Ctor { x, cidx, size, scalar, a } => unsafe {
-                    let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
-                    copy_fields(o, fp, sl!(a, size));
-                    wr!(x, o as u64);
-                },
+                Op::Ctor { x, cidx, size, scalar, a } => {
+                    let o = Obj::ctor_of(cidx as u8, sl!(a, size).iter().map(|&y| obj_at!(y)), scalar as usize);
+                    wr!(x, o.into_raw() as u64);
+                }
                 Op::Val { x, v } => wr!(x, v),
                 Op::Jump { to } => jump!(to),
                 Op::MoveJump { to, x, y } => {
-                    wr!(x, unsafe { val(fp, y) });
+                    wr!(x, fval!(y));
                     jump!(to);
                 }
                 Op::Jmp { to, a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
-                        wr!(pair[0], unsafe { val(fp, pair[1]) });
+                        wr!(pair[0], fval!(pair[1]));
                     }
                     jump!(to);
                 }
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let r = unsafe { Ref::from_word(rd!(reference) as u64) };
+                        let r = ref_at!(reference);
                         let value = r.read_ref_cell(take).into_raw();
                         if take && (r.is_shared_cell() || r.cell_context() == crate::obj::ESCAPED_CONTEXT) {
                             self.taken.insert(r.addr(), value as usize);
@@ -2617,7 +2680,7 @@ impl<H: Host> Rt<H> {
                 Op::RefWrite { x, reference, value, swap, a, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let (r, v) = unsafe { (Ref::from_word(val(fp, reference)), Obj::from_word(val(fp, value))) };
+                        let (r, v) = (ref_at!(reference), obj_at!(value));
                         if swap {
                             let old = crate::prims::sys::swap_ref(self, r, v)?;
                             wr!(x, old.into_raw() as u64);
@@ -2635,9 +2698,9 @@ impl<H: Host> Rt<H> {
                 Op::ArrayGet { x, erased, array, index, owned, usize, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
-                        let index = unsafe { val(fp, index) };
+                        let index = fval!(index);
                         let index = if usize { index as usize } else { (index >> 1) as usize };
-                        let value = unsafe { Ref::from_word(rd!(array) as u64) }.array_get(index);
+                        let value = ref_at!(array).array_get(index);
                         let word = if owned { value.to_owned().into_raw() as u64 } else { value.addr() as u64 };
                         wr!(x, word);
                         continue;
@@ -2655,7 +2718,7 @@ impl<H: Host> Rt<H> {
                     if inline {
                         let mut v = [0u64; INLINE_ARGS];
                         for (d, &y) in v.iter_mut().zip(sl!(a, n)) {
-                            *d = unsafe { val(fp, y) };
+                            *d = fval!(y);
                         }
                         if let Some(r) = eval_bi_obj(bi, &v) {
                             wr!(x, r);
@@ -2669,7 +2732,8 @@ impl<H: Host> Rt<H> {
                     #[cfg(feature = "rc-check")]
                     let _ = bi;
                     #[cfg(not(feature = "rc-check"))]
-                    if inline && let Some(r) = unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } {
+                    // SAFETY: frame variables `y` and `z` hold live Lean values matching `bi`'s ABI.
+                    if inline && let Some(r) = unsafe { self.eval_bi2(bi, [fval!(y), fval!(z)])? } {
                         wr!(x, r);
                         continue;
                     }
@@ -2679,7 +2743,8 @@ impl<H: Host> Rt<H> {
                 }
                 Op::BiCase { x, bi, y, z, f: g, t } => {
                     #[cfg(not(feature = "rc-check"))]
-                    let value = if inline { unsafe { self.eval_bi2(bi, [val(fp, y), val(fp, z)])? } } else { None };
+                    // SAFETY: frame variables `y` and `z` hold live Lean values matching `bi`'s ABI.
+                    let value = if inline { unsafe { self.eval_bi2(bi, [fval!(y), fval!(z)])? } } else { None };
                     #[cfg(feature = "rc-check")]
                     let value = None;
                     let value = match value {
@@ -2690,54 +2755,34 @@ impl<H: Host> Rt<H> {
                         }
                     };
                     wr!(x, value);
-                    let next = if value <= 1 { unsafe { *tables.add(t as usize + value as usize) } } else { 0 };
+                    let next = if value <= 1 { table_at!(t as usize + value as usize) } else { 0 };
                     if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
                     pc = next as *const Op;
                 }
                 Op::TailSelf { a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
-                        wr!(pair[0], unsafe { val(fp, pair[1]) });
+                        wr!(pair[0], fval!(pair[1]));
                     }
                     pc = ops;
                 }
-                Op::Reset { x, n, y } => unsafe {
-                    let o = rd!(y);
-                    watch(o, "reset");
-                    if is_exclusive(o) {
-                        let fields = ctor_objs(o);
-                        for i in 0..n as usize {
-                            drop(Obj::from_word(*fields.add(i) as u64));
-                        }
-                        wr!(x, o as u64);
-                    } else {
-                        drop(Obj::from_word(o as u64));
-                        wr!(x, bx(0) as u64);
-                    }
-                },
-                Op::Reuse { x, y, cidx, size, scalar, upd, a } => unsafe {
-                    let mut o = rd!(y);
-                    if is_scalar(o) {
-                        o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
-                    } else if upd {
-                        (*o).tag = cidx as u8;
-                    }
-                    copy_fields(o, fp, sl!(a, size));
-                    wr!(x, o as u64);
-                },
-                Op::UProj { x, i, y } => wr!(x, unsafe { *((rd!(y) as *mut u8).add(8 + 8 * i as usize) as *const u64) }),
+                Op::Reset { x, n, y } => {
+                    wr!(x, obj_at!(y).reset_ctor(n as usize).into_raw() as u64);
+                }
+                Op::Reuse { x, y, cidx, size, scalar, upd, a } => {
+                    let o = obj_at!(y).reuse_ctor_of(cidx as u8, scalar as usize, upd, sl!(a, size).iter().map(|&z| obj_at!(z)));
+                    wr!(x, o.into_raw() as u64);
+                }
+                Op::UProj { x, i, y } => wr!(x, ref_at!(y).scalar_field::<u64>(i as usize, 0)),
                 Op::SProj { x, n, off, y, sc } => {
-                    let o = rd!(y);
-                    let v = unsafe {
-                        if tag(o) == EXTERNAL {
-                            H::ext_sproj(self, Ref::from_word(o as u64), n as usize, off as usize)?
-                        } else {
-                            let q = ctor_scalar(o, n as usize, off as usize);
-                            match sc {
-                                Sc::U8 => *q as u64,
-                                Sc::U16 => *(q as *const u16) as u64,
-                                Sc::U32 | Sc::Float32 => *(q as *const u32) as u64,
-                                _ => *(q as *const u64),
-                            }
+                    let r = ref_at!(y);
+                    let v = if r.is_external() {
+                        H::ext_sproj(self, r, n as usize, off as usize)?
+                    } else {
+                        match sc {
+                            Sc::U8 => r.scalar_field::<u8>(n as usize, off as usize) as u64,
+                            Sc::U16 => r.scalar_field::<u16>(n as usize, off as usize) as u64,
+                            Sc::U32 | Sc::Float32 => r.scalar_field::<u32>(n as usize, off as usize) as u64,
+                            _ => r.scalar_field::<u64>(n as usize, off as usize),
                         }
                     };
                     wr!(x, v);
@@ -2751,47 +2796,46 @@ impl<H: Host> Rt<H> {
                             self.arity(g).ok_or_else(|| Trap(format!("partial application of {} without a declaration", self.name_of(g))))?
                         }
                     };
-                    unsafe {
-                        let c = alloc_closure(g as usize, arity as u16, n as u16);
-                        copy_args(closure_args(c).cast(), fp, sl!(a, n));
-                        wr!(x, c as u64);
-                    }
+                    let fields = sl!(a, n);
+                    let c = Obj::closure_from_fn(g, arity as u16, n as u16, |i| obj_at!(fields[i]));
+                    wr!(x, c.into_raw() as u64);
                 }
                 Op::Ap { x, c, a, n } => apply_closure!(false, x, c, a, n),
                 Op::TailAp { x, c, a, n } => apply_closure!(true, x, c, a, n),
-                Op::Box { x, y, sc } => wr!(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
-                Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, rd!(y))),
+                Op::Box { x, y, sc } => wr!(x, box_sc(sc, fval!(y))),
+                Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, ref_at!(y))),
                 Op::ValPair { x, y, first, second } => { wr!(x, first); wr!(y, second); }
-                Op::IsShared { x, y } => wr!(x, unsafe { is_shared(rd!(y)) } as u64),
+                Op::IsShared { x, y } => wr!(x, ref_at!(y).is_shared() as u64),
                 Op::SharedCase { x, y, t } => {
-                    let value = unsafe { is_shared(rd!(y)) } as u64;
+                    let value = ref_at!(y).is_shared() as u64;
                     wr!(x, value);
-                    let next = unsafe { *tables.add(t as usize + value as usize) };
+                    let next = table_at!(t as usize + value as usize);
                     if next == 0 { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
                     pc = next as *const Op;
                 }
-                Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, std::ptr::with_exposed_provenance_mut(val(fp, y) as usize)) },
-                Op::SetTag { x, c } => unsafe { (*rd!(x)).tag = c as u8 },
-                Op::USet { x, i, y } => unsafe {
-                    *((rd!(x) as *mut u8).add(8 + 8 * i as usize) as *mut u64) = *fp.add(y as usize);
-                },
-                Op::SSet { x, n, off, y, sc } => unsafe {
-                    let q = ctor_scalar(rd!(x), n as usize, off as usize);
-                    let v = *fp.add(y as usize);
+                Op::Set { x, i, y } => {
+                    let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
+                    o.set_field_unowned(i as usize, obj_at!(y));
+                }
+                Op::SetTag { x, c } => {
+                    let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
+                    o.set_tag(c as u8);
+                }
+                Op::USet { x, i, y } => {
+                    let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
+                    o.set_usize_field(i as usize, fval!(y) as usize);
+                }
+                Op::SSet { x, n, off, y, sc } => {
+                    let mut o = std::mem::ManuallyDrop::new(obj_at!(x));
+                    let v = fval!(y);
                     match sc {
-                        Sc::U8 => *q = v as u8,
-                        Sc::U16 => *(q as *mut u16) = v as u16,
-                        Sc::U32 | Sc::Float32 => *(q as *mut u32) = v as u32,
-                        _ => *(q as *mut u64) = v,
-                    }
-                },
-                Op::Del { x } => {
-                    // `lean_del_object`: the cell of an unshared object, nothing for a scalar.
-                    let o = rd!(x);
-                    if !is_scalar(o) {
-                        unsafe { free_cell(o) }
+                        Sc::U8 => o.set_scalar_field(n as usize, off as usize, v as u8),
+                        Sc::U16 => o.set_scalar_field(n as usize, off as usize, v as u16),
+                        Sc::U32 | Sc::Float32 => o.set_scalar_field(n as usize, off as usize, v as u32),
+                        _ => o.set_scalar_field(n as usize, off as usize, v),
                     }
                 }
+                Op::Del { x } => obj_at!(x).del(),
                 Op::Unreachable => return trap(format!("unreachable code in {}", self.name_of(self.current()))),
             }
         }
@@ -2802,6 +2846,7 @@ impl<H: Host> Rt<H> {
     fn call_applied(&mut self, f: u32, args: &[u64]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
         if !self.trace && self.profile.is_none() {
+            // SAFETY: `f` is a registered function id in `self.entry`.
             match unsafe { *self.entry.get_unchecked(f as usize) } {
                 Entry::Ir(code) => {
                     let metered = self.meter_switch(1);
@@ -2817,6 +2862,7 @@ impl<H: Host> Rt<H> {
                     self.meter_switch(metered);
                     self.unwind_frames(base, result.is_err());
                     while owned != 0 {
+                        // SAFETY: owned argument bit from `resolve_primitive_entry` for an `Own::Borrow` primitive.
                         drop(unsafe { Obj::from_word(args[owned.trailing_zeros() as usize]) });
                         owned &= owned - 1;
                     }
@@ -2829,83 +2875,85 @@ impl<H: Host> Rt<H> {
         self.call(f, args)
     }
 
-    /// `lean_apply_n`: apply closure `c` (consumed) to owned arguments. A scalar `c` is an erased proof, which applied
-    /// to anything is itself.
-    pub fn apply(&mut self, c: O, args: &[O]) -> R<O> {
-        unsafe {
-            if is_scalar(c) {
-                for &a in args { drop(Obj::from_word(a as u64)); }
-                return Ok(c);
-            }
-            if tag(c) != CLOSURE {
-                return trap("application of a value that is not a closure");
-            }
-            let arity = closure_arity(c);
-            let fixed = closure_fixed(c);
-            let fun = closure_fun(c) as u32;
-            let n = args.len();
-            let unique = is_exclusive(c);
-            if fixed + n < arity {
-                let r = alloc_closure(fun as usize, arity as u16, (fixed + n) as u16);
-                for i in 0..fixed {
-                    let a = *closure_args(c).add(i);
-                    if !unique { inc_n(a, 1); }
-                    *closure_args(r).add(i) = a;
-                }
-                for (i, a) in args.iter().enumerate() {
-                    *closure_args(r).add(fixed + i) = *a;
-                }
-                if unique { free_cell(c); } else { drop(Obj::from_word(c as u64)); }
-                return Ok(r);
-            }
-            let take = arity - fixed;
-            if fixed == 0 {
-                drop(Obj::from_word(c as u64));
-                let values = std::slice::from_raw_parts(args.as_ptr() as *const u64, take);
-                let r: O = std::ptr::with_exposed_provenance_mut(self.call_applied(fun, values)? as usize);
-                return if take < n { self.apply(r, &args[take..]) } else { Ok(r) };
-            }
-            let r: O = std::ptr::with_exposed_provenance_mut(with_closure_args(c,
-                |values| std::ptr::copy_nonoverlapping(args.as_ptr().cast::<u64>(), values, take),
-                |values| self.call_applied(fun, values))? as usize);
-            if take < n { self.apply(r, &args[take..]) } else { Ok(r) }
+    /// Apply closure `c` (consumed) to owned arguments `args`.
+    pub fn apply_objs(&mut self, c: Obj, args: impl IntoIterator<Item = Obj>) -> R<Obj> {
+        let words: smallvec::SmallVec<[u64; 4]> = args.into_iter().map(|o| o.into_raw() as u64).collect();
+        // SAFETY: every word in `words` is an owned `Obj` transferred from `args`.
+        unsafe { self.apply_words(c, &words) }
+    }
+
+    /// `lean_apply_n`: apply closure `c` (consumed) to owned argument words `args`. A scalar `c` is an erased proof,
+    /// which applied to anything is itself.
+    ///
+    /// # Safety
+    /// Every word in `args` must be an owned Lean object value (boxed scalar or live heap object) transferred to this call.
+    pub(crate) unsafe fn apply_words(&mut self, c: Obj, args: &[u64]) -> R<Obj> {
+        if c.borrow().is_scalar() {
+            // SAFETY: caller transferred ownership of every word in `args`.
+            for &a in args { drop(unsafe { Obj::from_word(a) }); }
+            return Ok(c);
+        }
+        let Some((fun, arity, fixed)) = c.borrow().closure_info() else {
+            return trap("application of a value that is not a closure");
+        };
+        let n = args.len();
+        if fixed + n < arity {
+            // SAFETY: caller transferred ownership of every word in `args`.
+            return Ok(c.extend_closure(args.iter().map(|&a| unsafe { Obj::from_word(a) })));
+        }
+        let take = arity - fixed;
+        let result = if fixed == 0 {
+            drop(c);
+            self.call_applied(fun, &args[..take])?
+        } else {
+            with_closure_args(
+                c,
+                |dst| dst.copy_from_slice(&args[..take]),
+                |values| self.call_applied(fun, values),
+            )?
+        };
+        // SAFETY: `call_applied` returns an owned Lean value.
+        let r = unsafe { Obj::from_word(result) };
+        if take < n {
+            // SAFETY: remaining `args[take..]` are owned Lean values from the caller.
+            unsafe { self.apply_words(r, &args[take..]) }
+        } else {
+            Ok(r)
         }
     }
 }
 
 pub fn box_scalar(ty: &Ty, v: u64) -> O {
-    box_sc(sc(ty), v)
+    std::ptr::with_exposed_provenance_mut(box_sc(sc(ty), v) as usize)
 }
 
 /// `box` of a scalar of width `sc`.
 #[inline(always)]
-pub fn box_sc(sc: Sc, v: u64) -> O {
+pub fn box_sc(sc: Sc, v: u64) -> u64 {
     match sc {
-        Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize),
+        Sc::U8 | Sc::U16 | Sc::U32 => bx(v as usize) as u64,
         Sc::U64 | Sc::USize | Sc::Float => {
             let mut o = Obj::ctor::<0>(0, [], 8);
             o.set_scalar_field(0, 0, v);
-            o.into_raw()
+            o.into_raw() as u64
         }
         Sc::Float32 => {
             let mut o = Obj::ctor::<0>(0, [], 4);
             o.set_scalar_field(0, 0, v as u32);
-            o.into_raw()
+            o.into_raw() as u64
         }
-        Sc::Obj => std::ptr::with_exposed_provenance_mut(v as usize),
+        Sc::Obj => v,
     }
 }
 
 /// `unbox` to a scalar of width `sc`.
 #[inline(always)]
-pub fn unbox_sc(sc: Sc, o: O) -> u64 {
-    unsafe {
-        match sc {
-            Sc::U8 | Sc::U16 | Sc::U32 => unbx(o) as u64,
-            Sc::U64 | Sc::USize | Sc::Float => *(ctor_scalar(o, 0, 0) as *const u64),
-            Sc::Float32 => *(ctor_scalar(o, 0, 0) as *const u32) as u64,
-            Sc::Obj => o as u64,
-        }
+pub fn unbox_sc(sc: Sc, o: Ref<'_>) -> u64 {
+    match sc {
+        Sc::U8 | Sc::U16 | Sc::U32 => o.unbox() as u64,
+        Sc::U64 | Sc::USize | Sc::Float => o.scalar_field::<u64>(0, 0),
+        Sc::Float32 => o.scalar_field::<u32>(0, 0) as u64,
+        Sc::Obj => o.addr() as u64,
     }
 }
 
@@ -2923,6 +2971,7 @@ impl<H: Host> Rt<H> {
     /// and let any other take its default action ([`crate::segv`]); `self` must stay in place.
     pub fn install_segv_handler(&self) {
         fn names<H: Host>(p: *const ()) -> String {
+            // SAFETY: `p` is the pinned `&Rt<H>` registered with `crate::segv::install` on this thread.
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
         }
@@ -2947,10 +2996,12 @@ mod tests {
     }
 
     fn obj_word(w: u64) -> Obj {
+        // SAFETY: test helper wrapping an owned Lean value word returned by `Rt::call`.
         unsafe { Obj::from_word(w) }
     }
 
     fn ref_word<'a>(w: u64) -> Ref<'a> {
+        // SAFETY: test helper borrowing a live Lean value word.
         unsafe { Ref::from_word(w) }
     }
 
@@ -2966,12 +3017,15 @@ mod tests {
             let rt = Rt::new(TestHost);
             rt.install_segv_handler();
             match scenario.as_str() {
+                // SAFETY: isolated child process intentionally triggering a null-dereference SIGSEGV to test the handler.
                 "null" => unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u64>(), 1) },
+                // SAFETY: isolated child process sending SIGSEGV to itself to test signal dispatch.
                 "kill" => unsafe { libc::kill(libc::getpid(), libc::SIGSEGV); },
                 "overflow" => { deep(0); }
                 "fiber guard" => {
                     let stack = crate::tasks::fiber::Stack::new();
                     crate::segv::run_on(Some(stack.guard()));
+                    // SAFETY: isolated child process intentionally faulting on the fiber stack guard page.
                     unsafe { std::ptr::write_volatile((stack.guard().1 - 8) as *mut u64, 1) };
                 }
                 s => panic!("no scenario {s}"),
@@ -3160,6 +3214,7 @@ mod tests {
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut owner = Rt::new(TestHost);
         let promise = crate::tasks::new_promise(&mut owner);
+        // SAFETY: pending promise task carries no thread-local host handles and is marked shared by `PublishedObj::new`.
         let task = unsafe { PublishedObj::new(promise.borrow().task().to_owned()) };
         let (ready, waiting) = channel();
         let worker = std::thread::spawn(move || {
@@ -3177,6 +3232,7 @@ mod tests {
 
         let promise = crate::tasks::new_promise(&mut owner);
         let task = promise.borrow().task().to_owned();
+        // SAFETY: promise carries no thread-local host handles and is marked shared by `PublishedObj::new`.
         let promise = unsafe { PublishedObj::new(promise) };
         let worker = std::thread::spawn(move || {
             let mut foreign = Rt::new(TestHost);
@@ -3530,9 +3586,8 @@ mod tests {
                     let (old, value) = (Obj::string("old"), Obj::string("new"));
                     let (old_addr, value_addr) = (old.borrow().addr(), value.borrow().addr());
                     let cell = Obj::new_cell_in(REF, old.clone(), Obj::scalar(0), context);
-                    let cell_raw: O = std::ptr::with_exposed_provenance_mut(cell.borrow().addr());
                     if persistent {
-                        unsafe { (*cell_raw).rc.store(0, std::sync::atomic::Ordering::Relaxed); }
+                        cell.borrow().header().unwrap().rc.store(0, std::sync::atomic::Ordering::Relaxed);
                         if !fail {
                             old.mark_mt();
                             drop(cell.borrow().read_ref_cell(true));
@@ -3544,7 +3599,7 @@ mod tests {
                     assert_eq!(rt.host.calls, usize::from(escaped));
                     assert_eq!(cell.borrow().cell_value_addr(), if escaped && fail { old_addr } else { value_addr });
                     assert_eq!(cell.borrow().cell_context(), if escaped && !persistent { ESCAPED_CONTEXT } else { context });
-                    if persistent { unsafe { (*cell_raw).rc.store(1, std::sync::atomic::Ordering::Relaxed); } }
+                    if persistent { cell.borrow().header().unwrap().rc.store(1, std::sync::atomic::Ordering::Relaxed); }
                     drop(cell);
                     assert!(old.borrow().is_sole_reference() && value.borrow().is_sole_reference());
                     drop((old, value));
@@ -4472,13 +4527,7 @@ mod tests {
                     for _ in 0..2 {
                         let values: Vec<Obj> = (0..fixed + count).map(|i| Obj::string(&format!("value {i}"))).collect();
                         let closure = if count == 0 {
-                            unsafe {
-                                let c = alloc_closure(target as usize, fixed as u16, fixed as u16);
-                                for (i, v) in values[..fixed as usize].iter().enumerate() {
-                                    *closure_args(c).add(i) = v.clone().into_raw();
-                                }
-                                Obj::from_word(c as u64)
-                            }
+                            Obj::closure_from_fn(target, fixed as u16, fixed as u16, |i| values[i].clone())
                         } else {
                             Obj::closure_of(target, (fixed + count) as usize, values[..fixed as usize].to_vec())
                         };
@@ -5205,22 +5254,93 @@ mod tests {
         assert!(rt.fns[f as usize].head.is_some());
     }
 
+    #[test]
+    fn tail_apply_closure_survives_frame_overwrite() {
+        struct DummyHost;
+        impl Host for DummyHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let mut rt = Rt::new(DummyHost);
+        // Target IR function: `target(a, b) = b` (2 object parameters, arity 2).
+        let target_name = Obj::<crate::views::Name>::of_str("Test.tailApTarget").persist();
+        let target = rt.fun_id_of(target_name);
+        rt.fns[target as usize].head = Some(DeclHead::new(
+            target_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: false, ty: Ty::Object }],
+            Ty::Object,
+            None,
+        ).into());
+        let target_code = Code {
+            params: vec![0, 1],
+            nvars: 2,
+            body: Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) },
+            jps: vec![],
+        };
+        let target_prog = Box::leak(Box::new(flatten(target, target_code, &|_| None)));
+        rt.fns[target as usize].kind = Kind::Ir;
+        rt.fns[target as usize].code = Some(target_prog);
+        rt.entry[target as usize] = Entry::Ir(target_prog);
+
+        // Caller IR function: `caller(x, c) = c x` (closure `c` lives in slot 1, which `target`'s 2nd arg overwrites).
+        let caller_name = Obj::<crate::views::Name>::of_str("Test.tailApCaller").persist();
+        let caller = rt.fun_id_of(caller_name);
+        rt.fns[caller as usize].head = Some(DeclHead::new(
+            caller_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: false, ty: Ty::Object }],
+            Ty::Object,
+            None,
+        ).into());
+        let caller_code = Code {
+            params: vec![0, 1],
+            nvars: 3,
+            body: Block {
+                instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Ap(1, vec![Arg::Var(0)]))],
+                term: Box::new(Term::Ret(Arg::Var(2))),
+            },
+            jps: vec![],
+        };
+        let caller_prog = Box::leak(Box::new(flatten(caller, caller_code, &|_| None)));
+        rt.fns[caller as usize].kind = Kind::Ir;
+        rt.fns[caller as usize].code = Some(caller_prog);
+        rt.entry[caller as usize] = Entry::Ir(caller_prog);
+
+        let closure = Obj::closure_of(target, 2, vec![Obj::scalar(11)]);
+        let arg = Obj::scalar(42);
+        let out = rt.call(caller, &[arg.into_raw() as u64, closure.into_raw() as u64]).unwrap();
+        assert_eq!(out, Obj::scalar(42).into_raw() as u64);
+    }
+
 }
 
 /// `lean_apply_n` from C code that this runtime called ([`Rt::call_foreign`]): `c` and `args` owned.
+///
+/// # Safety
+/// `rt` must point to the active `Rt<H>`, and `c` and every element of `args` must be owned Lean values.
 unsafe fn apply_from_c<H: Host>(rt: *mut (), c: O, args: &[O]) -> R<O> {
-    unsafe { (*(rt as *mut Rt<H>)).apply(c, args) }
+    // SAFETY: caller guarantees `rt`, `c`, and `args` satisfy the C ABI ownership contract; `O` and `u64` share layout.
+    unsafe {
+        let words = std::slice::from_raw_parts(args.as_ptr() as *const u64, args.len());
+        (*(rt as *mut Rt<H>)).apply_words(Obj::from_word(c as u64), words).map(Obj::into_raw)
+    }
 }
 
 /// Call, for C code, the declaration named by `name` (`native::encode_name`'s bytes): an `@[export]` one, whose C
 /// definition passes the C caller's arguments as the declaration's parameters take them.
+///
+/// # Safety
+/// `rt` must point to the active `Rt<H>`, `name` must point to an encoded name buffer, and `args` must match the target's ABI.
 unsafe fn call_export_from_c<H: Host>(rt: *mut (), name: *const u8, args: &[u64]) -> R<u64> {
+    // SAFETY: caller guarantees `rt` points to the active `Rt<H>`.
     let rt = unsafe { &mut *(rt as *mut Rt<H>) };
     // SAFETY: the caller's: C code passes the encoding of a name.
-    let n = crate::native::decode_name_obj(unsafe { crate::native::encoded_at(name) });
-    let Some(f) = rt.find_name(n.borrow()) else {
-        let what = crate::name::to_string(n.borrow());
+    let bytes = unsafe { crate::native::encoded_at(name) };
+    let Some(f) = rt.find_encoded(bytes) else {
+        let what = crate::name::to_string(crate::native::decode_name(bytes));
         return trap(format!("C code called {what}, an `@[export]` declaration of no module this process imported"));
     };
     rt.call(f, args)
 }
+

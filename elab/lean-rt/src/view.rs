@@ -70,7 +70,8 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub(crate) unsafe fn obj_field<F>(self, cidx: u8, size: usize, i: usize) -> Ref<'a, F> {
         checked(self.erase(), cidx, size);
-        unsafe { Ref::from_word(*ctor_objs(std::ptr::with_exposed_provenance_mut(self.addr())).add(i) as u64).cast() }
+        // SAFETY: caller guarantees `self` is a constructor of `cidx` with `i < size` object fields of type `F`.
+        unsafe { self.erase().ctor_field_unchecked(i).cast() }
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
@@ -678,8 +679,11 @@ pub const CORE: &[Layout] = &[
 fn layouts() -> &'static rustc_hash::FxHashMap<u64, &'static Layout> {
     static TABLE: std::sync::OnceLock<rustc_hash::FxHashMap<u64, &'static Layout>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| CORE.iter().chain(crate::views::LAYOUTS).map(|l| {
-        let name = Obj::<crate::views::Name>::of_str(l.name);
-        (crate::name::hash(name.borrow()), l)
+        let mut h = 1723u64;
+        for part in l.name.split('.') {
+            h = crate::name::mix_hash(h, crate::name::string_hash(part.as_bytes()));
+        }
+        (h, l)
     }).collect())
 }
 

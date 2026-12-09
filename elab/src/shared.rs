@@ -52,11 +52,19 @@ impl<T, A> FromIterator<A> for Shared<T> where T: FromIterator<A> {
     fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self { T::from_iter(iter).into() }
 }
 
-/// A flat immutable prefix and a persistent append tail for declaration-time environment snapshots.
+const APPEND_CHUNK_SHIFT: usize = 10;
+const APPEND_CHUNK_LEN: usize = 1 << APPEND_CHUNK_SHIFT;
+const APPEND_CHUNK_MASK: usize = APPEND_CHUNK_LEN - 1;
+
+/// A flat immutable prefix plus fixed-size 1024-element copy-on-write chunks and an open tail for O(1) indexing and
+/// O(1) declaration-time environment snapshots without RRB tree traversal.
 #[derive(Clone)]
 pub struct AppendVec<T: Clone> {
     base: Shared<Vec<T>>,
-    tail: im::Vector<T>,
+    /// Frozen full chunks of exactly `APPEND_CHUNK_LEN` elements each.
+    chunks: Shared<Vec<Shared<Vec<T>>>>,
+    /// Open tail with `tail.len() < APPEND_CHUNK_LEN`.
+    tail: Shared<Vec<T>>,
 }
 
 impl<T: Clone> Default for AppendVec<T> {
@@ -64,42 +72,120 @@ impl<T: Clone> Default for AppendVec<T> {
 }
 
 impl<T: Clone> From<Vec<T>> for AppendVec<T> {
-    fn from(base: Vec<T>) -> Self { Self { base: base.into(), tail: im::Vector::new() } }
+    fn from(base: Vec<T>) -> Self {
+        Self { base: base.into(), chunks: Vec::new().into(), tail: Vec::new().into() }
+    }
 }
 impl<T: Clone> AppendVec<T> {
-    pub fn len(&self) -> usize { self.base.len() + self.tail.len() }
-    pub fn is_empty(&self) -> bool { self.base.is_empty() && self.tail.is_empty() }
-    pub fn get(&self, i: usize) -> Option<&T> {
-        if i < self.base.len() { self.base.get(i) } else { self.tail.get(i - self.base.len()) }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.base.len() + (self.chunks.len() << APPEND_CHUNK_SHIFT) + self.tail.len()
     }
-    pub fn push(&mut self, value: T) { self.tail.push_back(value); }
-    pub fn iter(&self) -> impl Iterator<Item = &T> { self.base.iter().chain(self.tail.iter()) }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> { self.base.iter_mut().chain(self.tail.iter_mut()) }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.base.is_empty() && self.chunks.is_empty() && self.tail.is_empty()
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        let b = self.base.len();
+        if i < b {
+            return self.base.get(i);
+        }
+        let j = i - b;
+        let c = j >> APPEND_CHUNK_SHIFT;
+        let n = self.chunks.len();
+        if c < n {
+            self.chunks[c].get(j & APPEND_CHUNK_MASK)
+        } else if c == n {
+            self.tail.get(j & APPEND_CHUNK_MASK)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn push(&mut self, value: T) {
+        self.tail.push(value);
+        if self.tail.len() == APPEND_CHUNK_LEN {
+            let full = std::mem::take(&mut self.tail);
+            self.chunks.push(full);
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.base.iter().chain(self.chunks.iter().flat_map(|c| c.iter())).chain(self.tail.iter())
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.base.iter_mut().chain(self.chunks.iter_mut().flat_map(|c| c.iter_mut())).chain(self.tail.iter_mut())
+    }
     pub fn pop(&mut self) -> Option<T> {
-        if self.tail.is_empty() { self.base.pop() } else { self.tail.pop_back() }
+        if let Some(v) = self.tail.pop() {
+            return Some(v);
+        }
+        if let Some(mut last) = self.chunks.pop() {
+            let v = last.pop();
+            self.tail = last;
+            return v;
+        }
+        self.base.pop()
     }
     pub fn truncate(&mut self, len: usize) {
         if len >= self.len() { return; }
-        if len < self.base.len() {
+        let b = self.base.len();
+        if len < b {
             self.base.truncate(len);
+            self.chunks.clear();
+            self.tail.clear();
+        } else if len == b {
+            self.chunks.clear();
             self.tail.clear();
         } else {
-            self.tail.truncate(len - self.base.len());
+            let rem = len - b;
+            let full = rem >> APPEND_CHUNK_SHIFT;
+            let tail_len = rem & APPEND_CHUNK_MASK;
+            if full < self.chunks.len() {
+                if tail_len == 0 {
+                    self.chunks.truncate(full);
+                    self.tail.clear();
+                } else {
+                    let mut new_tail = self.chunks[full].clone();
+                    new_tail.truncate(tail_len);
+                    self.chunks.truncate(full);
+                    self.tail = new_tail;
+                }
+            } else {
+                self.tail.truncate(tail_len);
+            }
         }
     }
 }
 impl<T: Clone> std::ops::Index<usize> for AppendVec<T> {
     type Output = T;
+    #[inline]
     fn index(&self, i: usize) -> &T { self.get(i).expect("environment vector index") }
 }
 impl<T: Clone> std::ops::IndexMut<usize> for AppendVec<T> {
+    #[inline]
     fn index_mut(&mut self, i: usize) -> &mut T {
-        if i < self.base.len() { &mut self.base[i] } else { &mut self.tail[i - self.base.len()] }
+        let b = self.base.len();
+        if i < b {
+            return &mut self.base[i];
+        }
+        let j = i - b;
+        let c = j >> APPEND_CHUNK_SHIFT;
+        if c < self.chunks.len() {
+            &mut self.chunks[c][j & APPEND_CHUNK_MASK]
+        } else {
+            &mut self.tail[j & APPEND_CHUNK_MASK]
+        }
     }
 }
 impl<T: Clone + serde::Serialize> serde::Serialize for AppendVec<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.base.iter().chain(self.tail.iter()))
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len()))?;
+        for item in self.iter() {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
     }
 }
 impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for AppendVec<T> {
@@ -631,6 +717,35 @@ mod tests {
         assert_eq!(map.get(&1), Some(&"lane1"));
         assert_eq!(map.get(&2), Some(&"z2"));
         assert_eq!(map.get(&3), Some(&"lane3"));
+    }
+
+    #[test]
+    fn append_vec_chunk_boundaries_preserve_snapshots() {
+        let mut v = AppendVec::from(vec![0u32, 1, 2]);
+        for x in 3..2500u32 {
+            v.push(x);
+        }
+        let snap = v.clone();
+        assert_eq!(v.len(), 2500);
+        assert_eq!(v.get(2500), None);
+        assert_eq!(v.get(3500), None);
+        for i in 0..2500usize {
+            assert_eq!(v[i], i as u32);
+        }
+        v[1027] = 9999;
+        assert_eq!(v[1027], 9999);
+        assert_eq!(snap[1027], 1027);
+        v.truncate(1027);
+        assert_eq!(v.len(), 1027);
+        assert_eq!(v.pop(), Some(1026));
+        assert_eq!(v.len(), 1026);
+        v.truncate(3);
+        assert!(Rc::ptr_eq(&v.base.0, &snap.base.0));
+        assert_eq!(snap.len(), 2500);
+        assert_eq!(snap.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
+        let encoded = bincode::serialize(&snap).expect("bincode serialize AppendVec");
+        let decoded: AppendVec<u32> = bincode::deserialize(&encoded).expect("bincode deserialize AppendVec");
+        assert_eq!(decoded.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
     }
 }
 

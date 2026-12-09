@@ -197,8 +197,8 @@ fn current<H: Host>(rt: &mut Rt<H>) -> usize {
 fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context) {
     std::mem::swap(&mut rt.stack, &mut ctx.stack);
     std::mem::swap(&mut rt.frames, &mut ctx.frames);
-    let beats = crate::obj::heartbeats();
-    crate::obj::set_heartbeats(ctx.beats);
+    let beats = H::heartbeats(rt);
+    H::set_heartbeats(rt, ctx.beats);
     ctx.beats = beats;
     let streams = rt.io.take_streams();
     rt.io.set_streams(std::mem::replace(&mut ctx.streams, streams));

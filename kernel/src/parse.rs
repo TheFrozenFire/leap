@@ -339,7 +339,7 @@ impl StreamMemo {
         let wa = ia >> 6;
         let wb = ib >> 6;
         let slice = self.deps_ok.as_mut_slice();
-        if we < slice.len() && wa <= we && wb <= we {
+        if wa <= we && wb <= we {
             let bit = ((slice[wa] >> (ia & 63)) & (slice[wb] >> (ib & 63)) & 1) << (ie & 63);
             slice[we] |= bit;
         }
@@ -444,91 +444,205 @@ enum FastStep {
     Reject,
 }
 
-/// Incremental canonical decimal ASCII buffer for the next expected dense expression
-/// index (`self.exprs.len()`), with a trailing `}` at `buf[20]` so `app`/`forallE`
-/// match `<id>}` inline via fixed-width word loads without SWAR integer parsing or `bcmp`.
+/// Incremental canonical decimal ASCII matcher for the next expected dense
+/// expression index (`self.exprs.len()`). For up to 14 digits (`n < 10^14`,
+/// where `<digits>}\n` fits in 16 bytes), the expected bytes, byte masks, and
+/// increment steps live in explicit `u64` pairs (avoiding 8-byte-store to
+/// 16-byte-XMM-load store-to-load forwarding stalls) with one branchless path
+/// across every digit width. Larger indices and < 16-byte block tails use cold
+/// helpers.
+#[derive(Clone, Copy)]
 struct DecimalCounter {
-    buf: [u8; 28],
-    start: usize,
+    /// Canonical `<digits>}\n` bytes packed little-endian across `(lo, hi)`.
+    expected_lo: u64,
+    expected_hi: u64,
+    /// Low `len` bytes set to `0xff` (`len = digits + 2`, in `3..=16`).
+    mask_lo: u64,
+    mask_hi: u64,
+    /// `1` in the last ASCII digit's byte lane (in `step_lo` for 1..=8 digits, `step_hi` for 9..=14).
+    step_lo: u64,
+    step_hi: u64,
+    value: usize,
+    /// Byte length of `<digits>}\n` (`3..=16` when `value < 10^14`, else `0`).
+    len: u8,
+    /// Last decimal digit (`0..=9`).
+    last_digit: u8,
 }
 
 impl DecimalCounter {
-    fn new(mut n: usize) -> Self {
-        let mut buf = [b'0'; 28];
-        buf[20] = b'}';
-        let mut start = 20;
-        if n == 0 {
-            start = 19;
+    #[inline(always)]
+    fn new(n: usize) -> Self {
+        Self::encode(n)
+    }
+    #[cold]
+    #[inline(never)]
+    fn encode(n: usize) -> Self {
+        let mut tmp = [0u8; 20];
+        let mut v = n;
+        let mut pos = 20;
+        if v == 0 {
+            pos = 19;
+            tmp[19] = b'0';
         } else {
-            while n > 0 {
-                start -= 1;
-                buf[start] = b'0' + (n % 10) as u8;
-                n /= 10;
+            while v > 0 {
+                pos -= 1;
+                tmp[pos] = b'0' + (v % 10) as u8;
+                v /= 10;
             }
         }
-        Self { buf, start }
-    }
-    #[inline(always)]
-    fn match_bytes(&self, c: &mut Exact<'_>, end: usize) -> Option<()> {
-        let len = end - self.start;
-        let rest = c.remaining();
-        if rest.len() >= 16 && len <= 16 {
-            let exp_slice = &self.buf[self.start..end];
-            if len >= 8 {
-                let lo = u64::from_le_bytes(rest[..8].try_into().unwrap())
-                    ^ u64::from_le_bytes(exp_slice[..8].try_into().unwrap());
-                let hi = u64::from_le_bytes(rest[len - 8..len].try_into().unwrap())
-                    ^ u64::from_le_bytes(exp_slice[len - 8..len].try_into().unwrap());
-                if (lo | hi) == 0 {
-                    c.advance(len);
-                    return Some(());
-                }
-                return None;
+        let digits = 20 - pos;
+        let last_digit = (n % 10) as u8;
+        if digits <= 14 {
+            let mut buf = [0u8; 16];
+            buf[..digits].copy_from_slice(&tmp[pos..20]);
+            buf[digits] = b'}';
+            buf[digits + 1] = b'\n';
+            let len = (digits + 2) as u8;
+            let expected_lo = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            let expected_hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+            let mask = !0u128 >> (128 - 8 * usize::from(len));
+            let mask_lo = mask as u64;
+            let mask_hi = (mask >> 64) as u64;
+            let step = 1u128 << (8 * (digits - 1));
+            let step_lo = step as u64;
+            let step_hi = (step >> 64) as u64;
+            Self {
+                expected_lo,
+                expected_hi,
+                mask_lo,
+                mask_hi,
+                step_lo,
+                step_hi,
+                value: n,
+                len,
+                last_digit,
             }
-            let mask = !0u64 >> (64 - 8 * len);
-            let exp = u64::from_le_bytes(self.buf[self.start..self.start + 8].try_into().unwrap());
-            let got = u64::from_le_bytes(rest[..8].try_into().unwrap());
-            if ((got ^ exp) & mask) == 0 {
-                c.advance(len);
+        } else {
+            Self {
+                expected_lo: 0,
+                expected_hi: 0,
+                mask_lo: 0,
+                mask_hi: 0,
+                step_lo: 0,
+                step_hi: 0,
+                value: n,
+                len: 0,
+                last_digit,
+            }
+        }
+    }
+    /// Match `<digits>}\n` (`Some(true)`) or `<digits>}` at end-of-block (`Some(false)`).
+    #[inline(always)]
+    fn match_with_brace_eol(&self, c: &mut Exact<'_>) -> Option<bool> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            if (((lo ^ self.expected_lo) & self.mask_lo) | ((hi ^ self.expected_hi) & self.mask_hi)) == 0 {
+                c.advance(usize::from(self.len));
+                return Some(true);
+            }
+            return None;
+        }
+        let (next, more) = match_with_brace_eol_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(more)
+    }
+    /// Match `<digits>` (without trailing brace or newline, as in `lam`).
+    #[inline(always)]
+    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
+        let rest = c.remaining();
+        if rest.len() >= 16 && self.len != 0 {
+            let lo = u64::from_le_bytes(rest[..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(rest[8..16].try_into().unwrap());
+            let dmask_lo = (self.mask_lo >> 16) | (self.mask_hi << 48);
+            let dmask_hi = self.mask_hi >> 16;
+            if (((lo ^ self.expected_lo) & dmask_lo) | ((hi ^ self.expected_hi) & dmask_hi)) == 0 {
+                c.advance(usize::from(self.len) - 2);
                 return Some(());
             }
             return None;
         }
-        c.literal(&self.buf[self.start..end])
-    }
-    #[inline(always)]
-    fn match_digits(&self, c: &mut Exact<'_>) -> Option<()> {
-        self.match_bytes(c, 20)
-    }
-    #[inline(always)]
-    fn match_with_brace(&self, c: &mut Exact<'_>) -> Option<()> {
-        self.match_bytes(c, 21)
+        let next = match_digits_cold(self.value, rest)?;
+        *c = Exact::new(next);
+        Some(())
     }
     #[inline(always)]
     fn bump(&mut self) {
-        if self.buf[19] < b'9' {
-            self.buf[19] += 1;
+        self.value += 1;
+        if self.last_digit < 9 && self.len != 0 {
+            self.last_digit += 1;
+            self.expected_lo = self.expected_lo.wrapping_add(self.step_lo);
+            self.expected_hi = self.expected_hi.wrapping_add(self.step_hi);
+        } else if self.len != 0 {
+            let (lo, hi) = carry_ascii_pair(self.expected_lo, self.expected_hi, self.len);
+            if lo != 0 {
+                self.expected_lo = lo;
+                self.expected_hi = hi;
+                self.last_digit = 0;
+            } else {
+                *self = Self::encode(self.value);
+            }
         } else {
-            self.bump_carry();
+            *self = Self::encode(self.value);
         }
     }
-    #[cold]
-    #[inline(never)]
-    fn bump_carry(&mut self) {
-        let mut i = 19;
-        loop {
-            if self.buf[i] < b'9' {
-                self.buf[i] += 1;
-                return;
-            }
-            self.buf[i] = b'0';
-            if i == self.start {
-                self.start -= 1;
-                self.buf[self.start] = b'1';
-                return;
-            }
-            i -= 1;
+}
+
+/// Carry-propagate a `<digits>}\n` ASCII pair `(lo, hi)` in registers; returns
+/// `(0, 0)` only when all digits wrap (e.g. `99 -> 100`) so the caller re-encodes.
+#[cold]
+#[inline(never)]
+fn carry_ascii_pair(lo: u64, hi: u64, len: u8) -> (u64, u64) {
+    let digits = usize::from(len) - 2;
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&lo.to_le_bytes());
+    buf[8..16].copy_from_slice(&hi.to_le_bytes());
+    let mut i = digits - 1;
+    loop {
+        if buf[i] < b'9' {
+            buf[i] += 1;
+            return (
+                u64::from_le_bytes(buf[..8].try_into().unwrap()),
+                u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+            );
         }
+        buf[i] = b'0';
+        if i == 0 {
+            return (0, 0);
+        }
+        i -= 1;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn match_digits_cold(value: usize, rest: &[u8]) -> Option<&[u8]> {
+    let mut buf = [0u8; 20];
+    let mut v = value;
+    let mut pos = 20;
+    if v == 0 {
+        pos = 19;
+        buf[19] = b'0';
+    } else {
+        while v > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    rest.strip_prefix(&buf[pos..20])
+}
+
+#[cold]
+#[inline(never)]
+fn match_with_brace_eol_cold(value: usize, rest: &[u8]) -> Option<(&[u8], bool)> {
+    let rest = match_digits_cold(value, rest)?;
+    let rest = rest.strip_prefix(b"}")?;
+    match rest.first() {
+        Some(b'\n') => Some((&rest[1..], true)),
+        None => Some((rest, false)),
+        Some(_) => None,
     }
 }
 
@@ -757,6 +871,8 @@ impl Input {
         self.level_masks = NodeMemo::default();
         self.param_mask_table = Vec::new();
         self.param_mask_ids = FxHashMap::default();
+        self.expr_param_ok = NodeMemo::default();
+        self.stream_memo.param_ok = Vec::new();
         self.t.clear_hints();
         self.env.drop_intern_for_checking();
     }
@@ -800,6 +916,7 @@ impl Input {
         if monotonic_deps && let Some(size) = size {
             let nodes = usize::try_from(size / 54).unwrap_or(0);
             self.stream_memo.deps_ok.reserve(nodes / 64 + 1);
+            self.stream_memo.param_ok.reserve(nodes);
         }
         let read_result = crate::ingest::blocks(input, |bytes| {
             let mut rest = bytes;
@@ -848,7 +965,7 @@ impl Input {
                 if drop_ingest {
                     self.release_ingest_tables();
                 }
-                self.check_queued_with_order(STORE_BYTES, monotonic_deps)?;
+                self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), monotonic_deps)?;
             }
             return Err(late_err);
         }
@@ -955,9 +1072,11 @@ impl Input {
         name_buf: &mut String,
     ) -> bool {
         let mut bytes = *rest;
+        let mut lines = *line_no;
         let exprs_dense = self.exprs.sparse.is_empty();
+        let recording_deps = self.recording_deps;
         let mut next_ie = DecimalCounter::new(self.exprs.len());
-        if self.recording_deps {
+        if recording_deps {
             let max_new = bytes.len() / 16 + 1;
             let need_word = (self.t.node_len() + max_new) >> 6;
             if need_word >= self.stream_memo.deps_ok.len() {
@@ -967,15 +1086,16 @@ impl Input {
         loop {
             let mut c = Exact::new(bytes);
             match if exprs_dense {
-                self.fast_compound(&mut c, &next_ie)
+                self.fast_compound(&mut c, &next_ie, recording_deps)
             } else {
                 FastStep::TryOther
             } {
                 FastStep::Committed(more) => {
-                    *line_no += 1;
+                    lines += 1;
                     next_ie.bump();
                     bytes = c.remaining();
                     if !more {
+                        *line_no = lines;
                         *rest = bytes;
                         return true;
                     }
@@ -983,21 +1103,24 @@ impl Input {
                 FastStep::TryOther => {
                     let prev_len = self.exprs.len();
                     if let Some((next, more)) = self.fast_line_other(bytes, use_hints, track_all_displays, name_buf) {
-                        *line_no += 1;
+                        lines += 1;
                         if self.exprs.len() != prev_len {
                             next_ie.bump();
                         }
                         bytes = next;
                         if !more {
+                            *line_no = lines;
                             *rest = bytes;
                             return true;
                         }
                     } else {
+                        *line_no = lines;
                         *rest = bytes;
                         return false;
                     }
                 }
                 FastStep::Reject => {
+                    *line_no = lines;
                     *rest = bytes;
                     return false;
                 }
@@ -1010,7 +1133,7 @@ impl Input {
         let mut c = Exact::new(rest);
         let step = if self.exprs.sparse.is_empty() {
             let next_ie = DecimalCounter::new(self.exprs.len());
-            self.fast_compound(&mut c, &next_ie)
+            self.fast_compound(&mut c, &next_ie, self.recording_deps)
         } else {
             FastStep::TryOther
         };
@@ -1028,7 +1151,12 @@ impl Input {
     /// make up ~94% of an export. Caller ensures `self.exprs.sparse.is_empty()`
     /// and `next_ie` encodes `self.exprs.len()`.
     #[inline(always)]
-    fn fast_compound(&mut self, c: &mut Exact<'_>, next_ie: &DecimalCounter) -> FastStep {
+    fn fast_compound(
+        &mut self,
+        c: &mut Exact<'_>,
+        next_ie: &DecimalCounter,
+        recording_deps: bool,
+    ) -> FastStep {
         match c.peek(2) {
             Some(b'a') => {
                 if c.literal(b"{\"app\":{\"arg\":").is_none() {
@@ -1042,14 +1170,11 @@ impl Input {
                 if c.literal(b"},\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if next_ie.match_with_brace(c).is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
                 let Some(a) = self.exprs.next(raw_a) else { return FastStep::Reject; };
                 let Some(f) = self.exprs.next(raw_f) else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::App(f, a));
-                if self.recording_deps {
+                let e = self.t.import_app(f, a);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, f, a);
                 }
                 self.exprs.push_fresh(e);
@@ -1065,12 +1190,9 @@ impl Input {
                 if c.literal(b",\"ie\":").is_none() {
                     return FastStep::Reject;
                 }
-                if next_ie.match_with_brace(c).is_none() {
-                    return FastStep::Reject;
-                }
-                let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::Pi(d, b));
-                if self.recording_deps {
+                let Some(more) = next_ie.match_with_brace_eol(c) else { return FastStep::Reject; };
+                let e = self.t.import_pi(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -1094,8 +1216,8 @@ impl Input {
                     return FastStep::Reject;
                 }
                 let Some(more) = c.end_of_line() else { return FastStep::Reject; };
-                let e = self.t.import_compound(Node::Lam(d, b));
-                if self.recording_deps {
+                let e = self.t.import_lam(d, b);
+                if recording_deps {
                     self.stream_memo.propagate_pair(e, d, b);
                 }
                 self.exprs.push_fresh(e);
@@ -1230,12 +1352,11 @@ impl Input {
                 let more = c.end_of_line()?;
                 self.exprs.fresh(id)?;
                 let n = self.visible_constant(n);
-                let us = match heap {
-                    Some(v) => v.into(),
-                    None if count == 0 => crate::expr_ast::UniverseArgs::new(Vec::new()),
-                    None => stack[..count].to_vec().into(),
+                let us_slice: &[Level] = match &heap {
+                    Some(v) => v.as_slice(),
+                    None => &stack[..count],
                 };
-                let e = self.t.import_node_with_hints(Node::Const(n, us), use_hints);
+                let e = self.t.import_const_with_hints(n, us_slice, use_hints);
                 if self.recording_deps && self.env.contains_decl(n) {
                     self.stream_memo.set_deps_ok(e);
                 }
@@ -1746,12 +1867,18 @@ impl Input {
     }
 
     fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
+        if !self.t.polymorphic_at(root) {
+            return true;
+        }
         let mut decl_mask = 0u128;
         for &p in params {
             let Some(bit) = self.level_param_bit(p) else {
                 return crate::inductive::params_within(&self.t, root, params);
             };
             decl_mask |= bit;
+        }
+        if self.param_mask_table.is_empty() {
+            self.param_mask_table.push(0);
         }
         let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
             id
@@ -1763,6 +1890,7 @@ impl Input {
         } else {
             return crate::inductive::params_within(&self.t, root, params);
         };
+        debug_assert!(mask_id != 0);
         let flat = self.recording_deps;
         let nodes_len = self.t.node_len();
         if flat {
@@ -1770,13 +1898,17 @@ impl Input {
                 self.stream_memo.param_ok.resize(nodes_len, 0);
             }
             let root_id = self.stream_memo.param_ok[root as usize];
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         } else {
             self.expr_param_ok.cover(nodes_len);
             let root_id = self.expr_param_ok.get(root as usize);
-            if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            if root_id != 0
+                && (root_id == mask_id || (self.param_mask_table[root_id as usize] & !decl_mask) == 0)
+            {
                 return true;
             }
         }
@@ -1785,20 +1917,40 @@ impl Input {
         let mut ok = true;
         let mut overflow = false;
         let view = self.t.unfrozen_view();
-        let mask_table = &self.param_mask_table;
+        let mut last_prev: u16 = 0;
+        let mut last_inter_id: u16 = mask_id;
+        let mut last_leaf_mask: u128 = decl_mask;
+        let mut last_leaf_id: u16 = mask_id;
         if flat {
             let param_ok = &mut self.stream_memo.param_ok;
             'walk: while let Some(mut e) = self.param_todo.pop() {
                 loop {
                     let idx = e as usize;
-                    if !view.polymorphic_at(e) {
-                        break;
-                    }
                     let prev = param_ok[idx];
-                    if prev != 0 && (mask_table[prev as usize] & !decl_mask) == 0 {
+                    if prev != 0
+                        && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+                    {
                         break;
                     }
-                    param_ok[idx] = mask_id;
+                    // When `e` already passed under `prev`, passing under `decl_mask`
+                    // proves `used(e) ⊆ prev ∩ decl_mask`, shrinking the cached bound
+                    // monotonically so shared subtrees stop ping-ponging across decls.
+                    let store_id = if prev == 0 {
+                        mask_id
+                    } else if prev == last_prev {
+                        last_inter_id
+                    } else {
+                        let inter = self.param_mask_table[prev as usize] & decl_mask;
+                        let id = if inter != 0 {
+                            intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                        } else {
+                            mask_id
+                        };
+                        last_prev = prev;
+                        last_inter_id = id;
+                        id
+                    };
+                    param_ok[idx] = store_id;
                     match view.view_node(e) {
                         crate::term::NodeView::Sort(l) => {
                             let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1810,11 +1962,22 @@ impl Input {
                                 ok = false;
                                 break 'walk;
                             }
+                            if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                                let leaf_id = if lm == last_leaf_mask {
+                                    last_leaf_id
+                                } else {
+                                    let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                                    last_leaf_mask = lm;
+                                    last_leaf_id = id;
+                                    id
+                                };
+                                param_ok[idx] = leaf_id;
+                            }
                             break;
                         }
                         crate::term::NodeView::Const(_, empty) => {
                             if !empty {
-                                let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                                let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                                     check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                                 });
                                 if levels_overflow {
@@ -1824,6 +1987,17 @@ impl Input {
                                 if !levels_ok {
                                     ok = false;
                                     break 'walk;
+                                }
+                                if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                                    let leaf_id = if const_mask == last_leaf_mask {
+                                        last_leaf_id
+                                    } else {
+                                        let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                        last_leaf_mask = const_mask;
+                                        last_leaf_id = id;
+                                        id
+                                    };
+                                    param_ok[idx] = leaf_id;
                                 }
                             }
                             break;
@@ -1875,14 +2049,28 @@ impl Input {
         }
         while let Some(e) = self.param_todo.pop() {
             let idx = e as usize;
-            if !view.polymorphic_at(e) {
-                continue;
-            }
             let prev = self.expr_param_ok.get(idx);
-            if prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0 {
+            if prev != 0
+                && (prev == mask_id || (self.param_mask_table[prev as usize] & !decl_mask) == 0)
+            {
                 continue;
             }
-            self.expr_param_ok.replace(idx, mask_id);
+            let store_id = if prev == 0 {
+                mask_id
+            } else if prev == last_prev {
+                last_inter_id
+            } else {
+                let inter = self.param_mask_table[prev as usize] & decl_mask;
+                let id = if inter != 0 {
+                    intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, inter, mask_id)
+                } else {
+                    mask_id
+                };
+                last_prev = prev;
+                last_inter_id = id;
+                id
+            };
+            self.expr_param_ok.replace(idx, store_id);
             match view.view_node(e) {
                 crate::term::NodeView::Sort(l) => {
                     let lm = level_mask_of(&self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, l);
@@ -1894,10 +2082,21 @@ impl Input {
                         ok = false;
                         break;
                     }
+                    if lm != 0 && lm != self.param_mask_table[store_id as usize] {
+                        let leaf_id = if lm == last_leaf_mask {
+                            last_leaf_id
+                        } else {
+                            let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, lm, store_id);
+                            last_leaf_mask = lm;
+                            last_leaf_id = id;
+                            id
+                        };
+                        self.expr_param_ok.replace(idx, leaf_id);
+                    }
                 }
                 crate::term::NodeView::Const(_, empty) => {
                     if !empty {
-                        let (levels_ok, levels_overflow) = view.with_const_universe_args(e, |us| {
+                        let (levels_ok, levels_overflow, const_mask) = view.with_const_universe_args(e, |us| {
                             check_level_masks(us, &self.t.u.levels, &mut self.level_masks, &mut self.level_param_ids, decl_mask)
                         });
                         if levels_overflow {
@@ -1907,6 +2106,17 @@ impl Input {
                         if !levels_ok {
                             ok = false;
                             break;
+                        }
+                        if const_mask != 0 && const_mask != self.param_mask_table[store_id as usize] {
+                            let leaf_id = if const_mask == last_leaf_mask {
+                                last_leaf_id
+                            } else {
+                                let id = intern_param_mask(&mut self.param_mask_table, &mut self.param_mask_ids, const_mask, store_id);
+                                last_leaf_mask = const_mask;
+                                last_leaf_id = id;
+                                id
+                            };
+                            self.expr_param_ok.replace(idx, leaf_id);
                         }
                     }
                 }
@@ -2385,7 +2595,10 @@ impl Input {
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.pooled_store();
-        let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
+        let mut progress = Progress {
+            at: 0,
+            budget: CheckingBudget::new(batch.store_base, batch.store_max),
+        };
         let state = RecheckState { terms, store, batch, seen, before, base };
         let found = match catch_worker(state, &mut progress, recheck_run) {
             Ok((found, store)) => {
@@ -2500,7 +2713,7 @@ impl Input {
     }
     fn flush_with_order(&mut self, use_ns_lex: bool) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.check_queued_with_order(STORE_BYTES, use_ns_lex).and_then(|()| self.clique_complete());
+        let result = self.check_queued_with_order((STORE_BASE_BYTES, STORE_BYTES), use_ns_lex).and_then(|()| self.clique_complete());
         self.transaction_result(result)
     }
     /// Every mutual definition block that was begun has all its members.
@@ -2517,9 +2730,9 @@ impl Input {
     /// every term and environment lease is retired before returning.
     #[cfg(test)]
     fn check_queued(&mut self, store_budget: usize) -> Result<()> {
-        self.check_queued_with_order(store_budget, false)
+        self.check_queued_with_order((store_budget, store_budget), false)
     }
-    fn check_queued_with_order(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<()> {
+    fn check_queued_with_order(&mut self, store_budget: (usize, usize), use_ns_lex: bool) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
@@ -2529,7 +2742,7 @@ impl Input {
         })
     }
     /// Dispatch the queued jobs as a stack-local batch (`check_queued`).
-    fn dispatch_batch(&mut self, store_budget: usize, use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
+    fn dispatch_batch(&mut self, (store_base, store_max): (usize, usize), use_ns_lex: bool) -> Result<(Vec<Dispatched>, Batch)> {
         self.t.freeze();
         // Schedule declarations for worker Store cache locality: stable lexicographical
         // namespace order on the monotonic one-shot path (O(n log n) over job names, zero
@@ -2557,7 +2770,8 @@ impl Input {
             env,
             order: order.clone(),
             reordered,
-            store_budget,
+            store_base,
+            store_max,
             snapshot,
         };
         let env = &batch.env;
@@ -2567,7 +2781,7 @@ impl Input {
             // Nobody to share the schedule with: one pass over it.
             self.dispatch(1, |_, terms, store| {
                 let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, (store_base, store_max))
             })
         } else {
             // Partition the reordered schedule into contiguous ranges, one per
@@ -2585,7 +2799,7 @@ impl Input {
             );
             self.dispatch(workers, |worker_id, terms, store| {
                 let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget)
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, (store_base, store_max))
             })
         };
         let dispatched = match dispatched {
@@ -2684,9 +2898,13 @@ impl Input {
 
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub(crate) const STACK_BYTES: usize = 1 << 30;
-/// Size of the entries at which a worker starts its value store afresh: large
-/// enough that little is recomputed, small enough to bound each worker's memory.
+/// Upper bound of a worker's adaptive live-entry store budget.
 const STORE_BYTES: usize = 216 << 20;
+/// Base live-entry store budget for typical declarations, sized to keep per-worker
+/// hash tables and value arenas cache- and dTLB-resident.
+const STORE_BASE_BYTES: usize = 4 << 20;
+/// Consecutive small declarations before an elevated adaptive budget halves back toward `STORE_BASE_BYTES`.
+const DECAY_STREAK: u32 = 4;
 /// Minimum batch size to reorder for worker store locality.
 const REORDER_MIN_JOBS: usize = 256;
 /// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
@@ -2707,29 +2925,51 @@ struct Batch {
     /// The schedule: the original index of each position.
     order: std::sync::Arc<Vec<usize>>,
     reordered: bool,
-    store_budget: usize,
+    store_base: usize,
+    store_max: usize,
 }
 
 /// Overflow sentinel bit in a 128-bit universe-parameter mask (`0..127` are parameter bits).
 const LEVEL_MASK_OVERFLOW: u128 = 1u128 << 127;
 
-/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
-/// (then the first is `true`): the outcome of the first level that decides.
+#[inline]
+fn intern_param_mask(
+    table: &mut Vec<u128>,
+    ids: &mut FxHashMap<u128, u16>,
+    mask: u128,
+    fallback: u16,
+) -> u16 {
+    if let Some(&id) = ids.get(&mask) {
+        id
+    } else if table.len() < 65_536 {
+        let id = table.len() as u16;
+        table.push(mask);
+        ids.insert(mask, id);
+        id
+    } else {
+        fallback
+    }
+}
+
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, whether one of their masks overflowed
+/// (then the first is `true`), and the union of their parameter masks when all pass.
 fn check_level_masks(
     us: &[Level], levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option<u128>>, ids: &mut FxHashMap<Name, u8>, decl_mask: u128,
-) -> (bool, bool) {
+) -> (bool, bool, u128) {
+    let mut combined = 0u128;
     let mut i = 0;
     while i < us.len() {
         let lm = level_mask_of(levels, masks, ids, us[i]);
         if lm & LEVEL_MASK_OVERFLOW != 0 {
-            return (true, true);
+            return (true, true, 0);
         }
         if lm & !decl_mask != 0 {
-            return (false, false);
+            return (false, false, 0);
         }
+        combined |= lm;
         i += 1;
     }
-    (true, false)
+    (true, false, combined)
 }
 
 /// The bit of universe parameter `name` in a level mask, given in the order parameters are first asked for: `None`
@@ -3002,9 +3242,62 @@ fn cover(covered: &mut Coverage, position: usize) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StoreAction {
+    Keep,
+    Clear,
+    Release,
+}
+
 struct CheckingBudget {
+    base: usize,
+    max: usize,
     bytes: usize,
+    small_streak: u32,
     large_release: bool,
+}
+
+impl CheckingBudget {
+    fn new(base: usize, max: usize) -> Self {
+        Self {
+            base,
+            max: max.max(base),
+            bytes: base,
+            small_streak: 0,
+            large_release: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn fixed(bytes: usize) -> Self {
+        Self::new(bytes, bytes)
+    }
+
+    fn decide(&mut self, live_before: usize, live_size: usize, cap_size: usize) -> StoreAction {
+        let delta = live_size.saturating_sub(live_before);
+        let doubled = delta.saturating_mul(2);
+        if doubled > self.bytes {
+            self.bytes = doubled.min(self.max);
+            self.small_streak = 0;
+        } else if delta > self.base / 2 {
+            self.small_streak = 0;
+        } else {
+            self.small_streak = self.small_streak.saturating_add(1);
+            if self.bytes > self.base && self.small_streak >= DECAY_STREAK {
+                self.bytes = (self.bytes / 2).max(self.base);
+                self.small_streak = 0;
+            }
+        }
+        let oversized = cap_size > self.bytes.saturating_mul(3);
+        self.large_release |= oversized;
+        if oversized {
+            StoreAction::Release
+        } else if live_size > self.bytes {
+            StoreAction::Clear
+        } else {
+            StoreAction::Keep
+        }
+    }
 }
 
 struct Job {
@@ -3188,10 +3481,10 @@ fn worker_entry(
     jobs: &[Job],
     order: &[usize],
     ranges: impl Ranges,
-    store_budget: usize,
+    (store_base, store_max): (usize, usize),
 ) -> (Outcome, bool) {
     let base = terms.checkpoint();
-    let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: store_budget, large_release: false } };
+    let mut progress = Progress { at: 0, budget: CheckingBudget::new(store_base, store_max) };
     let state = WorkerState { terms, store, ranges, env, jobs, order, base };
     match catch_worker(state, &mut progress, worker_run) {
         Ok((r, store, covered)) => ((r, store, progress.budget.large_release, false, covered), true),
@@ -3239,26 +3532,30 @@ fn check_one(
     base: crate::term::TermsCheckpoint,
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
+    let live_before = store.live_size();
     let (mut t, mut store, r) = check_job(t, env, store, job);
     let cap_size = store.size();
     let live_size = store.live_size();
-    // Each check starts within budget. Above three budgets of allocated capacity,
-    // release the buffers rather than keeping an oversized reusable store.
-    let oversized = cap_size > budget.bytes.saturating_mul(3);
-    budget.large_release |= oversized;
+    let action = budget.decide(live_before, live_size, cap_size);
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
         return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
-    // Release allocations when capacity exceeds the hard cap; otherwise clear live
-    // entries in place when live bytes exceed the soft budget or terms rose above base,
-    // so warm tables are reused without munmap/rehash churn or per-job reset thrashing.
-    if oversized {
-        store.release_values();
-        t.rewind(base);
-    } else if live_size > budget.bytes || t.checkpoint() != base {
-        store.clear();
-        t.rewind(base);
+    match action {
+        StoreAction::Release => {
+            store.release_values();
+            t.rewind(base);
+        }
+        StoreAction::Clear => {
+            store.clear();
+            t.rewind(base);
+        }
+        StoreAction::Keep => {
+            if t.checkpoint() != base {
+                store.clear();
+                t.rewind(base);
+            }
+        }
     }
     (t, store, Ok(()))
 }
@@ -3508,6 +3805,62 @@ mod tests {
             .declare(Declaration::Axiom { signature: Signature { name: bad_walk, params: vec![params[0]], ty: sorts[129] }, unsafe_: false })
             .is_err());
         input.rollback(cp).unwrap();
+    }
+
+    #[test]
+    fn params_within_fast_shrinks_shared_masks_and_rolls_back_on_error() {
+        for flat in [false, true] {
+            let mut input = input_with(1);
+            input.recording_deps = flat;
+            let u = input.env.name("u");
+            let v = input.env.name("v");
+            let w = input.env.name("w");
+            let lu = input.t.level(Univ::Param(u));
+            let su = input.t.node(Node::Sort(lu));
+            let prop = input.t.node(Node::Sort(0));
+            let shared = input.t.node(Node::Pi(su, prop));
+
+            // Check under [u, v]: `su` records exact `{u}`, `shared` records `{u, v}`.
+            assert!(input.params_within_fast(shared, &[u, v]));
+            let read_mask = |inp: &Input, e: Expr| {
+                let id = if flat {
+                    inp.stream_memo.param_ok.get(e as usize).copied().unwrap_or(0)
+                } else if (e as usize) < inp.expr_param_ok.len() {
+                    inp.expr_param_ok.get(e as usize)
+                } else {
+                    0
+                };
+                inp.param_mask_table[id as usize]
+            };
+            let bu = 1u128 << input.level_param_ids[&u];
+            let bv = 1u128 << input.level_param_ids[&v];
+            assert_eq!(read_mask(&input, su), bu);
+            assert_eq!(read_mask(&input, shared), bu | bv);
+
+            // Check under [u, w]: intersection shrinks `shared` to exact `{u}`.
+            assert!(input.params_within_fast(shared, &[u, w]));
+            assert_eq!(read_mask(&input, shared), bu);
+
+            // Disjoint failing check under [v] must return false and clear speculative marks.
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert_eq!(read_mask(&input, shared), 0);
+            assert_eq!(read_mask(&input, su), 0);
+
+            // Subsequent check under [u] passes and caches `{u}`, while empty params still rejects.
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(read_mask(&input, shared), bu);
+            assert!(!input.params_within_fast(shared, &[]));
+            assert_eq!(read_mask(&input, shared), 0);
+
+            // After `release_ingest_tables` empties `param_mask_table` and the param memos,
+            // `params_within_fast` must re-seed sentinel slot 0 and still reject disallowed
+            // universe parameters.
+            input.release_ingest_tables();
+            assert!(!input.params_within_fast(shared, &[v]));
+            assert!(!input.params_within_fast(shared, &[]));
+            assert!(input.params_within_fast(shared, &[u]));
+            assert_eq!(input.param_mask_table[0], 0);
+        }
     }
 
     /// The axiom `name : ty`.
@@ -3840,7 +4193,7 @@ mod tests {
         input.t.freeze();
         let job = &input.jobs[0];
         // Ample, and `check_one`'s `2 * bytes` does not overflow.
-        let unlimited = || CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let unlimited = || CheckingBudget::fixed(usize::MAX / 2);
         let (t, at_base) = input.t.fork_leased();
         let base = t.checkpoint();
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut unlimited());
@@ -3880,7 +4233,7 @@ mod tests {
         let (t, lease) = input.t.fork_leased();
         let base = t.checkpoint();
         // Measure the store live & capacity sizes of one check with an ample budget.
-        let mut ample = CheckingBudget { bytes: usize::MAX / 2, large_release: false };
+        let mut ample = CheckingBudget::fixed(usize::MAX / 2);
         let (t, store, r) = check_one(t, &input.env, Store::default(), job, base, &mut ample);
         r.unwrap();
         let one_check_cap = store.size();
@@ -3888,7 +4241,7 @@ mod tests {
         assert!(one_check_cap > Store::default().size());
         assert!(one_check_live > Store::default().live_size());
         // Soft reset keeps capacity when `cap <= 3 * budget`, while `Store::clear` drops `live_size` back to default.
-        let mut soft = CheckingBudget { bytes: one_check_cap / 2, large_release: false };
+        let mut soft = CheckingBudget::fixed(one_check_cap / 2);
         let (t, mut store, r) = check_one(t, &input.env, store, job, base, &mut soft);
         r.unwrap();
         assert!(!soft.large_release, "soft budget below 3x capacity should not set large_release");
@@ -3900,18 +4253,52 @@ mod tests {
         store = Store::default();
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut ample);
         r.unwrap();
-        let mut hard = CheckingBudget { bytes: one_check_cap / 4, large_release: false };
+        let mut hard = CheckingBudget::fixed(one_check_cap / 4);
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut hard);
         r.unwrap();
         assert!(hard.large_release, "capacity above 3x budget must set large_release");
         assert_eq!(store.size(), Store::default().size(), "hard reset must drop capacity");
         // A subsequent check within budget keeps its populated store instead of resetting on every job.
-        let mut room = CheckingBudget { bytes: one_check_cap * 2, large_release: false };
+        let mut room = CheckingBudget::fixed(one_check_cap * 2);
         let (t, store, r) = check_one(t, &input.env, store, job, base, &mut room);
         r.unwrap();
         assert!(store.live_size() > Store::default().live_size(), "next check within budget must keep its store");
         drop(t);
         input.t.retire(lease);
+    }
+
+    #[test]
+    fn adaptive_budget_scales_for_heavy_cluster_and_decays_after_small_jobs() {
+        let base = 4 << 20;
+        let max = 216 << 20;
+        let mut b = CheckingBudget::new(base, max);
+        // Heavy job lifts budget to 2x delta (capped at max) and keeps the store.
+        assert_eq!(b.decide(0, 100 << 20, 160 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        assert!(!b.large_release);
+        // Subsequent moderate sibling jobs (> base/2) keep the elevated budget warm.
+        assert_eq!(b.decide(100 << 20, 124 << 20, 200 << 20), StoreAction::Keep);
+        assert_eq!(b.bytes, 200 << 20);
+        // Crossing the elevated soft budget triggers in-place Clear (not Release).
+        assert_eq!(b.decide(180 << 20, 210 << 20, 350 << 20), StoreAction::Clear);
+        assert!(!b.large_release);
+        // Very heavy job saturates at `max` without overflowing and clears in place below 3*max.
+        assert_eq!(b.decide(0, 308 << 20, 522 << 20), StoreAction::Clear);
+        assert_eq!(b.bytes, max);
+        assert!(!b.large_release);
+        // After consecutive small jobs, the elevated budget decays back down and releases oversized capacity.
+        let mut released = false;
+        for _ in 0..32 {
+            if b.decide(0, 1 << 16, 522 << 20) == StoreAction::Release {
+                released = true;
+                break;
+            }
+        }
+        assert!(released);
+        assert!(b.large_release);
+        // Saturating arithmetic handles extreme inputs without overflow.
+        let mut huge = CheckingBudget::new(usize::MAX, usize::MAX);
+        assert_eq!(huge.decide(0, usize::MAX, usize::MAX), StoreAction::Keep);
     }
 
     /// Declare identity functions `names` on `Prop`, those marked `false` at
@@ -4056,7 +4443,7 @@ mod tests {
         let order = [0, 1, 2];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, (STORE_BYTES, STORE_BYTES));
         drop(env);
         input.env.retire_snapshot(env_lease);
         drop(base);
@@ -4102,7 +4489,7 @@ mod tests {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES };
+        let batch = Batch { snapshot, jobs, env, order, reordered: false, store_base: STORE_BYTES, store_max: STORE_BYTES };
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -4189,7 +4576,7 @@ mod tests {
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, (STORE_BYTES, STORE_BYTES),
         );
         drop(env);
         input.env.retire_snapshot(env_lease);
@@ -4301,7 +4688,8 @@ mod tests {
             jobs: std::sync::Arc::new(jobs),
             env,
             reordered: true,
-            store_budget: STORE_BYTES,
+            store_base: STORE_BYTES,
+            store_max: STORE_BYTES,
         };
         let seen = vec![false; batch.jobs.len()];
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
@@ -5663,22 +6051,42 @@ mod redeclaration_tests {
 
     #[test]
     fn decimal_counter_and_has_duplicates_match_exact_semantics() {
-        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11),
-        // short-slice fallback (< 16 bytes), and prefix/mismatch rejection.
-        for start in [0usize, 8, 98, 9_999_998, 99_999_998, 999_999_998] {
+        // Test DecimalCounter across digit-width carries (1->2, 7->8, 8->9, 10->11, 14->15),
+        // short-slice fallback (< 16 bytes), EOF without newline, and trailing-byte rejection.
+        for start in [
+            0usize,
+            8,
+            98,
+            9_999_998,
+            99_999_998,
+            999_999_998,
+            99_999_999_999_998,
+            usize::MAX - 2,
+        ] {
             let mut dc = DecimalCounter::new(start);
             for offset in 0..5 {
-                let n = start + offset;
-                let with_brace = format!("{n}}}padding_bytes_012345");
-                let mut c = Exact::new(with_brace.as_bytes());
-                assert!(dc.match_with_brace(&mut c).is_some());
+                let Some(n) = start.checked_add(offset) else { break };
+                let with_eol = format!("{n}}}\npadding_bytes_012345");
+                let mut c = Exact::new(with_eol.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut c), Some(true));
                 assert_eq!(c.remaining(), b"padding_bytes_012345");
 
-                // Short trailing slice (< 16 bytes) hits the fallback path.
+                // End-of-block without trailing newline (hits cold fallback for <= 14 digits).
                 let short = format!("{n}}}");
                 let mut cs = Exact::new(short.as_bytes());
-                assert!(dc.match_with_brace(&mut cs).is_some());
+                assert_eq!(dc.match_with_brace_eol(&mut cs), Some(false));
                 assert_eq!(cs.remaining(), b"");
+
+                // Trailing newline at end of block (< 16 bytes for small n).
+                let short_nl = format!("{n}}}\n");
+                let mut csn = Exact::new(short_nl.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut csn), Some(true));
+                assert_eq!(csn.remaining(), b"");
+
+                // Trailing garbage before newline must fail.
+                let trailing_space = format!("{n}}} \npadding_bytes_012345");
+                let mut ct = Exact::new(trailing_space.as_bytes());
+                assert_eq!(dc.match_with_brace_eol(&mut ct), None);
 
                 // Digits-only match followed by comma (as in `lam`).
                 let lam = format!("{n},\"lam\":padding_012345");
@@ -5686,15 +6094,16 @@ mod redeclaration_tests {
                 assert!(dc.match_digits(&mut cl).is_some());
                 assert!(cl.remaining().starts_with(b",\"lam\":"));
 
-                // Wrong trailing digit or prefix-only match must fail `match_with_brace`.
-                let wrong = format!("{}0}}padding_012345", n);
+                // Wrong trailing digit or prefix-only match must fail `match_with_brace_eol`.
+                let wrong = format!("{}0}}\npadding_bytes_012345", n);
                 let mut cw = Exact::new(wrong.as_bytes());
-                assert!(dc.match_with_brace(&mut cw).is_none());
-                let other = format!("{}}}padding_012345", n + 1);
-                let mut co = Exact::new(other.as_bytes());
-                assert!(dc.match_with_brace(&mut co).is_none());
-
-                dc.bump();
+                assert_eq!(dc.match_with_brace_eol(&mut cw), None);
+                if let Some(next_n) = n.checked_add(1) {
+                    let other = format!("{next_n}}}\npadding_bytes_012345");
+                    let mut co = Exact::new(other.as_bytes());
+                    assert_eq!(dc.match_with_brace_eol(&mut co), None);
+                    dc.bump();
+                }
             }
         }
 

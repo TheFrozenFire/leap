@@ -408,15 +408,33 @@ pub struct RegionArena {
 }
 
 impl RegionArena {
-    pub fn open(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
+    fn open_inner(dir: &std::path::Path, base: usize, cap: usize, register_immutable: bool) -> Result<Self, Error> {
         std::fs::create_dir_all(dir)?;
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = dir.join(format!(".zygote-pack-{}-{id}.tmp", std::process::id()));
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
         let _ = std::fs::remove_file(&path);
-        let begin = map_pack_readonly(&file, base, cap)?;
+        let begin = map_file_range(&file, 0, cap, base, true)?;
+        if register_immutable {
+            crate::obj::register_immutable_range(begin, cap);
+        }
         Ok(Self { file, base: begin, cap, cursor: 0 })
+    }
+
+    pub fn open(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
+        Self::open_inner(dir, base, cap, true)
+    }
+
+    /// Open a growing read-only byte arena (not registered as Lean immutable object memory), for packing
+    /// immutable constant sections into a single VMA.
+    pub fn open_bytes(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
+        Self::open_inner(dir, base, cap, false)
+    }
+
+    /// The populated range of this read-only `MAP_SHARED` file arena, if non-empty.
+    pub fn used_range(&self) -> Option<RegionRange> {
+        (self.cursor > 0).then_some(RegionRange { begin: self.base, size: self.cursor })
     }
 
     pub fn append_section(&mut self, src: &File, offset: usize, len: usize, content: &[u8; 32]) -> Result<Option<Region>, Error> {
@@ -434,6 +452,29 @@ impl RegionArena {
         self.cursor += aligned;
         Ok(packed_region(target_base, len, root_rel, content))
     }
+
+    /// Append raw immutable bytes from `src[offset..offset+len]` into the arena and return a process-lifetime read-only slice.
+    pub fn append_bytes(&mut self, src: &File, offset: usize, len: usize) -> Result<Option<&'static [u8]>, Error> {
+        let aligned = len.next_multiple_of(4096);
+        if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {
+            return Ok(None);
+        }
+        let mut buf = vec![0u8; len];
+        src.read_exact_at(&mut buf, offset as u64)?;
+        let target_base = self.base + self.cursor;
+        self.file.write_all_at(&buf, self.cursor as u64)?;
+        self.cursor += aligned;
+        // SAFETY: `target_base..target_base+len` lies within our process-lifetime read-only `MAP_SHARED` file mapping
+        // and was just populated via `write_all_at`.
+        Ok(Some(unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance(target_base), len) }))
+    }
+}
+
+/// Release clean pages of a page-aligned arena slice back to the OS (`MADV_DONTNEED`).
+pub fn release_arena_slice(bytes: &[u8]) {
+    let aligned = bytes.len().next_multiple_of(4096);
+    if aligned == 0 { return; }
+    RegionRange { begin: bytes.as_ptr() as usize, size: aligned }.release_pages();
 }
 
 fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, fingerprint: [u8; 32], deps: &[Region]) -> Result<Region, Error> {
@@ -1512,21 +1553,23 @@ mod tests {
         assert!(refused.is_err());
         let mut name_of = |f: usize| { assert_eq!(f, 7); name.borrow().erase() };
         // Mapped elsewhere than its base, so that the closure's fields are relocated too.
-        let blocker = unsafe { libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0) };
-        Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
-        drop(closure);
-        let image = read(&path, &[]).unwrap();
-        assert_ne!(image.begin, image.base);
-        assert_eq!(closures(&image), vec![image.root]);
-        let c = image.root().closure().expect("a closure");
-        assert_eq!((c.arity(), c.fixed()), (3, 2));
-        let fn_name = unsafe { Ref::from_word(closure_fun(image.root) as u64).downcast::<crate::views::Name>().unwrap() };
-        assert!(crate::name::eq(fn_name, name.borrow()));
-        assert_eq!(c.arg(0).unwrap().str(), "captured");
-        assert_eq!(c.arg(1).unwrap().unbox(), 5);
-        unmap(image);
-        unsafe { libc::munmap(blocker, 1 << 16); }
+        unsafe {
+            let blocker = libc::mmap(0x5a5a_4000_0000 as *mut libc::c_void, 1 << 16, libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
+            Compactor::new(0x5a5a_4000_0000, Vec::new()).save(&path, closure.borrow(), &mut |_| unreachable!(), Some(&mut name_of)).unwrap();
+            drop(closure);
+            let image = read(&path, &[]).unwrap();
+            assert_ne!(image.begin, image.base);
+            assert_eq!(closures(&image), vec![image.root]);
+            let c = image.root().closure().expect("a closure");
+            assert_eq!((c.arity(), c.fixed()), (3, 2));
+            let fn_name = Ref::from_word(closure_fun(image.root) as u64).downcast::<crate::views::Name>().unwrap();
+            assert!(crate::name::eq(fn_name, name.borrow()));
+            assert_eq!(c.arg(0).unwrap().str(), "captured");
+            assert_eq!(c.arg(1).unwrap().unbox(), 5);
+            unmap(image);
+            libc::munmap(blocker, 1 << 16);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1561,11 +1604,19 @@ mod tests {
         assert_eq!(a_reg.root().field(0).str(), "hello packed");
         assert_eq!(a_reg.root().field(1).str(), "world");
 
+        // Test RegionArena::open_bytes + append_bytes + release_arena_slice
+        let mut byte_arena = RegionArena::open_bytes(&dir, 0x5a5f_0000_0000, 1 << 24).unwrap();
+        let slice = byte_arena.append_bytes(&imm_f, 0, imm_len).unwrap().expect("arena bytes");
+        assert_eq!(slice.len(), imm_len);
+        assert_eq!(&slice[..5], b"olean");
+        release_arena_slice(slice);
+
         unsafe {
             crate::obj::unregister_immutable_range(mapped_base, imm_bytes.len());
             libc::munmap(mapped_base as *mut libc::c_void, imm_bytes.len());
             crate::obj::unregister_immutable_range(0x5a5e_0000_0000, 1 << 24);
             libc::munmap(0x5a5e_0000_0000 as *mut libc::c_void, 1 << 24);
+            libc::munmap(0x5a5f_0000_0000 as *mut libc::c_void, 1 << 24);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

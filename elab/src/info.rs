@@ -599,7 +599,7 @@ pub struct SimpSet {
     unfold: im::Vector<UnfoldEntry>,
     /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order, with the module
     /// that registered them.
-    unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
+    pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
 }
 
 /// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed

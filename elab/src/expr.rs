@@ -724,6 +724,20 @@ impl PublishedExpressions {
     }
 }
 
+/// 32-byte inline-key entry for non-`App` interning front cache.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FrontEntry {
+    tag_a: u64,
+    b_c: u64,
+    d: u32,
+    res: u32,
+    epoch: u32,
+    _pad: u32,
+}
+
+const FRONT_MIN_BITS: u32 = 8;
+
 pub struct Exprs {
     base_nodes: std::sync::Arc<BaseNodes>,
     base_info: &'static [Info],
@@ -745,11 +759,9 @@ pub struct Exprs {
     /// In a lane, the index of the terms the zygote had persisted when it forked the lane: read, never written, so
     /// the lane does not copy its pages ([`Exprs::layer_for_lane`]).
     zygote_index: Option<PersistedIndex>,
-    /// Direct-mapped cache in front of both tables: the last node interned per hash slot, as its id plus one (0 for
-    /// none). It starts at `1 << CACHE_MIN_BITS` slots and grows fourfold, emptied, each time interning missed it more
-    /// often than it has slots, up to `1 << FRONT_BITS`: a short-lived store (a realization's, a kernel request's)
-    /// zeroes a few pages, not a table sized for a module's terms.
-    front: Box<[[u32; 2]]>,
+    /// Direct-mapped inline-key cache in front of both tables for non-`App` nodes: zero `StoredNode`/`BaseNodes`
+    /// reads on hit. Starts at `1 << FRONT_MIN_BITS` entries (8 KiB) and grows fourfold up to `1 << FRONT_BITS` (256 KiB).
+    front: Box<[FrontEntry]>,
     /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
     front_shift: u32,
     front_misses: usize,
@@ -777,15 +789,11 @@ pub struct Exprs {
     owned: Vec<u64>,
     /// The words of `owned` with a bit set, to clear.
     owned_words: Vec<u32>,
-    /// The current declaration's first uses of persisted terms it did not make.
-    first_uses: usize,
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
     /// Whether `local` may contain a closed term (made before `persist_closed` or before the checkpoint).
     local_has_closed: bool,
-    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
-    closed_made: usize,
 }
 
 impl Exprs {
@@ -816,8 +824,8 @@ impl Exprs {
             app_front_gen: 1,
             pindex: std::cell::RefCell::new(PersistedIndex::new(0)),
             zygote_index: None,
-            front: vec![[0; 2]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
-            front_shift: 32 - CACHE_MIN_BITS,
+            front: vec![FrontEntry::default(); 1 << FRONT_MIN_BITS].into_boxed_slice(),
+            front_shift: 32 - FRONT_MIN_BITS,
             front_misses: 0,
             front_gen: 1,
             inst1: vec![[0; 4]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
@@ -832,10 +840,8 @@ impl Exprs {
             checkpoint: (0, 0, 0, 0),
             owned: Vec::new(),
             owned_words: Vec::new(),
-            first_uses: 0,
             closed_persisted: false,
             local_has_closed: false,
-            closed_made: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -862,14 +868,6 @@ impl Exprs {
             n.application()
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).application()
-        }
-    }
-    #[inline(always)]
-    fn same_term_packed(&self, e: Expr, tag_a: u64, b_c: u64, d: u32) -> bool {
-        if let Some(b) = self.base_nodes.get(e.0 as usize) {
-            b.same_packed(tag_a, b_c, d)
-        } else {
-            self.nodes.at((e.0 - self.base_len) as usize).same_packed(tag_a, b_c, d)
         }
     }
     #[inline(always)]
@@ -1027,11 +1025,6 @@ impl Exprs {
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
-    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
-    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
-    pub fn made_len(&self) -> usize {
-        self.nodes.len() + self.closed_made
-    }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
@@ -1169,6 +1162,25 @@ impl Exprs {
         }
     }
 
+    /// Look up a free variable node without interning it (free variables are always local).
+    #[inline]
+    pub fn find_fvar(&self, id: u32) -> Option<Expr> {
+        let n = Node::of(E::FVar(id));
+        let (tag_a, b_c) = (u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32));
+        let h = hash_packed(tag_a, b_c, n.d);
+        let entry = self.front[(h >> self.front_shift) as usize];
+        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == n.d {
+            return Some(Expr(entry.res));
+        }
+        self.local.find(h, &n, self.nodes.local()).ok().map(|idx| Expr(self.base_len + idx))
+    }
+
+    /// The id the next local node would receive.
+    #[inline]
+    pub fn next_local_id(&self) -> u32 {
+        self.base_len + self.nodes.len() as u32
+    }
+
     #[inline(always)]
     fn clear_app_front(&mut self) {
         self.app_front_misses = 0;
@@ -1181,7 +1193,7 @@ impl Exprs {
 
     #[inline(never)]
     fn grow_app_front(&mut self) {
-        const APP_FRONT_MAX_BUCKET_BITS: u32 = 15;
+        const APP_FRONT_MAX_BUCKET_BITS: u32 = 14;
         let bits = (32 - self.app_front_shift + 2).min(APP_FRONT_MAX_BUCKET_BITS);
         self.app_front = vec![[[0; 4]; 2]; 1 << bits].into_boxed_slice();
         self.app_front_shift = 32 - bits;
@@ -1205,7 +1217,7 @@ impl Exprs {
         }
         let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
         self.app_front_misses += 1;
-        if self.app_front_misses > self.app_front.len() * 2 && self.app_front.len() < (1 << 15) {
+        if self.app_front_misses > self.app_front.len() * 2 && self.app_front.len() < (1 << 14) {
             self.grow_app_front();
         }
         let slot = (h >> self.app_front_shift) as usize;
@@ -1260,12 +1272,12 @@ impl Exprs {
     #[inline]
     fn intern_regs(&mut self, lv: &LevelStore, tag_a: u64, b_c: u64, d: u32) -> Expr {
         let h = hash_packed(tag_a, b_c, d);
-        let [fv, fg] = self.front[(h >> self.front_shift) as usize];
+        let entry = self.front[(h >> self.front_shift) as usize];
         // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
         // and decoding an imported constant does not fill it), so a persisted term found there is the declaration's
         // already (`note_persisted_use`).
-        if fg == self.front_gen && self.same_term_packed(Expr(fv), tag_a, b_c, d) {
-            return Expr(fv);
+        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == d {
+            return Expr(entry.res);
         }
         let n = Node { tag: tag_a as u32, a: (tag_a >> 32) as u32, b: b_c as u32, c: (b_c >> 32) as u32, d };
         let e = self.intern_slow(lv, n, h);
@@ -1273,7 +1285,7 @@ impl Exprs {
         if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
             self.grow_front();
         }
-        self.front[(h >> self.front_shift) as usize] = [e.0, self.front_gen];
+        self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d, res: e.0, epoch: self.front_gen, _pad: 0 };
         e
     }
 
@@ -1297,7 +1309,6 @@ impl Exprs {
     #[inline(always)]
     fn note_persisted_use(&mut self, idx: usize) {
         if !self.own(idx) {
-            self.first_uses += 1;
             crate::units::unit(crate::units::Path::Store);
         }
     }
@@ -1310,18 +1321,12 @@ impl Exprs {
         }
     }
 
-    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
-    /// not make.
-    pub fn made_nodes(&self) -> usize {
-        self.made_len() + self.first_uses
-    }
-
     #[inline(always)]
     fn clear_front(&mut self) {
         self.front_misses = 0;
         self.front_gen = self.front_gen.wrapping_add(1);
         if self.front_gen == 0 {
-            self.front.fill([0; 2]);
+            self.front.fill(FrontEntry::default());
             self.front_gen = 1;
         }
     }
@@ -1329,7 +1334,7 @@ impl Exprs {
     #[inline(never)]
     fn grow_front(&mut self) {
         let bits = (32 - self.front_shift + 2).min(FRONT_BITS);
-        self.front = vec![[0; 2]; 1 << bits].into_boxed_slice();
+        self.front = vec![FrontEntry::default(); 1 << bits].into_boxed_slice();
         self.front_shift = 32 - bits;
         self.front_misses = 0;
         self.front_gen = 1;
@@ -1461,7 +1466,6 @@ impl Exprs {
                 Expr(self.base_len + idx)
             }
             Insert::PersistedApp(slot) => {
-                self.closed_made += 1;
                 let plen = self.nodes.plen();
                 assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let (f, a) = (Expr(n.a), Expr(n.b));
@@ -1490,7 +1494,6 @@ impl Exprs {
                 Expr(self.base_len + idx)
             }
             Insert::Persisted(slot) => {
-                self.closed_made += 1;
                 let plen = self.nodes.plen();
                 assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
                 let properties = self.compute_properties(lv, &n);
@@ -1580,11 +1583,14 @@ impl Exprs {
         self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
-        self.front[(h >> self.front_shift) as usize] = [e.0, self.front_gen];
         if n.tag == T_APP {
             let b = &mut self.app_front[(h >> self.app_front_shift) as usize];
             if b[0][0] == n.a && b[0][1] == n.b { b[0][3] = 0; }
             if b[1][0] == n.a && b[1][1] == n.b { b[1][3] = 0; }
+        } else {
+            let tag_a = u64::from(n.tag) | (u64::from(n.a) << 32);
+            let b_c = u64::from(n.b) | (u64::from(n.c) << 32);
+            self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d: n.d, res: e.0, epoch: self.front_gen, _pad: 0 };
         }
         Some(e)
     }
@@ -1648,7 +1654,7 @@ impl Exprs {
     }
     /// The id of the first persisted term.
     #[inline]
-    fn persist_start(&self) -> u32 {
+    pub(crate) fn persist_start(&self) -> u32 {
         self.base_len + LOCAL_CAP as u32
     }
     /// Intern the exact index. Wide indices share the natural literal pool.
@@ -1728,7 +1734,6 @@ impl Exprs {
     pub fn set_checkpoint(&mut self) {
         self.clear_front();
         self.clear_app_front();
-        self.closed_made = 0;
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
         self.local_has_closed = self.checkpoint.0 > 0;
     }
@@ -1737,17 +1742,17 @@ impl Exprs {
         for w in self.owned_words.drain(..) {
             self.owned[w as usize] = 0;
         }
-        self.first_uses = 0;
-        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
         self.local_has_closed = n > 0;
         self.nodes.truncate(n);
         self.properties.truncate(n);
         self.local_hashes.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
-        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
+        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 14);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, self.local_hashes.iter().copied());
+        if self.local.len != 0 || cap != self.local.slots.len() {
+            self.local.rebuild(cap, self.local_hashes.iter().copied());
+        }
         self.clear_front();
         self.clear_app_front();
         // It grows when one declaration's instantiations outnumber its slots.
@@ -1786,7 +1791,7 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
     }).collect()
 }
 
-const FRONT_BITS: u32 = 16;
+const FRONT_BITS: u32 = 13;
 /// The bits of a new store's front and `inst1` caches.
 const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.

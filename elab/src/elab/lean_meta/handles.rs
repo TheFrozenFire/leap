@@ -32,11 +32,17 @@ pub const K_EXPR: usize = 1;
 pub const K_LEVEL: usize = 2;
 pub const K_DEAD: usize = 99;
 
-/// A handle's external kind word: its kind (`K_EXPR`, `K_LEVEL`) in the low byte, the handle table that made it
-/// ([`Handles::owner`]) in the next, and its store id in the high half, so that any thread reads which term a handle
-/// stands for without the table that made it.
-fn handle_word(kind: usize, owner: u8, id: u32) -> usize {
-    kind | (owner as usize) << 8 | (id as usize) << 32
+/// A handle's external kind word: its kind (`K_EXPR`, `K_LEVEL`) in byte 0, the handle table that made it
+/// ([`Handles::owner`]) in byte 1, its Lean constructor tag in byte 2, and its store id in the high half, so that
+/// any thread reads its kind, tag, and store id without touching the handle table.
+fn handle_word(kind: usize, owner: u8, tag: u8, id: u32) -> usize {
+    kind | (owner as usize) << 8 | (tag as usize) << 16 | (id as usize) << 32
+}
+
+/// The constructor tag packed in byte 2 of a `K_EXPR` or `K_LEVEL` handle's external kind word.
+#[inline(always)]
+pub(super) fn handle_tag(k_full: usize) -> usize {
+    (k_full >> 16) & 0xff
 }
 
 /// Where a handle's term lives: a slot of the current declaration's or a shared one.
@@ -170,7 +176,7 @@ pub struct Handles {
     images: ImageRanges,
     /// Recent applications of two engine terms, each with the slot of its result's handle in the local or lasting
     /// table. Clear these rows before removing or replacing those handles.
-    applications: Option<Box<[Application; 256]>>,
+    applications: FxHashMap<(u32, u32), usize>,
     /// The slots of handles by store id: lasting terms', the declaration's terms' (with [`LOCAL`] set). A lasting id
     /// whose term two handles persisted to has the newer one's.
     lasting: FxHashMap<u32, usize>,
@@ -247,20 +253,6 @@ pub struct Handles {
     pub level_data_fn: u32,
 }
 
-#[derive(Clone, Copy)]
-struct Application {
-    fun: u32,
-    arg: u32,
-    persisted: usize,
-    result: usize,
-}
-
-impl Default for Application {
-    fn default() -> Self {
-        Self { fun: 0, arg: 0, persisted: 0, result: usize::MAX }
-    }
-}
-
 #[derive(Clone, Default)]
 struct Aliases {
     exprs: FxHashMap<u32, u32>,
@@ -309,8 +301,8 @@ impl Handles {
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
-        self.applications = None;
-        other.applications = None;
+        self.applications.clear();
+        other.applications.clear();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
@@ -430,7 +422,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
         // Drop host tables that may hold references to local handles before retiring them.
@@ -569,7 +561,7 @@ impl Handles {
         }
     }
     fn collect_unused(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).filter(|&&d| d & LOCAL != 0).map(|&d| d & !LOCAL)
             .filter(|&i| self.local_handle(i).is_some_and(|(_, entry)| entry.is_unused())).collect();
@@ -628,7 +620,7 @@ impl Handles {
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
-        self.applications = None;
+        self.applications.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         self.release_retired();
         // The declaration's ids of terms made lasting (`make_lasting`) still find their handles.
@@ -692,7 +684,7 @@ impl Handles {
     /// Index lasting slot `slot`, the handle of `id`.
     fn cache_lasting(&mut self, kind: usize, id: u32, slot: usize) {
         if kind == K_EXPR {
-            if self.lasting.insert(id, slot).is_some() { self.applications = None; }
+            if self.lasting.insert(id, slot).is_some() { self.applications.clear(); }
         } else {
             self.lasting_lv.insert(id, slot);
         }
@@ -835,9 +827,9 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             let l = retain_lmvars(h, Level(id), &mut retained);
             h.elab_held().m.st().lv.persist(l).expect("the persistent segment is full").0
         };
-        h.hs.applications = None;
+        h.hs.applications.clear();
         // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
-        let word = handle_word(k, h.hs.owner, id);
+        let word = handle_word(k, h.hs.owner, t, id);
         let slot = h.hs.new_slot(true, id, t as usize,
             |hs, slot| hs.local_entries[i].take().expect("a live handle's slot").move_to(word, slot));
         h.hs.free_slots.push(i);
@@ -984,7 +976,7 @@ pub(super) fn uncounted<T>(f: impl FnOnce() -> T) -> T {
 
 /// The slot of a new handle, which its slot keeps.
 fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) -> usize {
-    let word = handle_word(kind, h.owner, id);
+    let word = handle_word(kind, h.owner, t as u8, id);
     let d = h.new_slot(lasting, id, t, |_, d| uncounted(|| ExternalEntry::new(word, d, t)));
     if lasting { h.cache_lasting(kind, id, d); }
     else if kind == K_EXPR { h.local.insert(id, d); }
@@ -1175,16 +1167,10 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
         }
         if fk == K_EXPR && ak == K_EXPR {
             let (f_id, a_id) = ((fk_full >> 32) as u32, (ak_full >> 32) as u32);
-            let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
-            // Persisting a local application can change the result of interning the same pair.
-            let persisted = rt.elab().m.st_ref().ex.persisted_len();
-            let d = if let Some(rows) = rt.host.hs.applications.as_deref()
-                && let row = rows[i]
-                && row.result != usize::MAX && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
-            {
-                row.result
+            let d = if let Some(&result) = rt.host.hs.applications.get(&(f_id, a_id)) {
+                result
             } else {
-                app_miss(rt, f_id, a_id, i, persisted)
+                app_miss(rt, f_id, a_id)
             };
             let out = rt.host.hs.handle(d).to_owned();
             drop((f, a));
@@ -1195,21 +1181,24 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
 }
 
 #[inline(never)]
-fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32, i: usize, persisted: usize) -> usize {
+fn app_miss<C: Core>(rt: &mut Rt<MetaHost<C>>, f_id: u32, a_id: u32) -> usize {
     let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
     let d = term_slot(&mut rt.host, value);
-    let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
-    rows[i] = Application { fun: f_id, arg: a_id, persisted, result: d };
+    if rt.host.hs.applications.len() >= 16384 {
+        rt.host.hs.applications.clear();
+    }
+    rt.host.hs.applications.insert((f_id, a_id), d);
     d
 }
 
 /// `case` on a handle.
 #[inline]
+#[inline]
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
-    let Some((k_full, d)) = o.external_word() else { return Ok(o.tag() as usize) };
+    let Some((k_full, _)) = o.external_word() else { return Ok(o.tag() as usize) };
     let k = k_full & 0xff;
     if k == K_EXPR || k == K_LEVEL {
-        return Ok(rt.host.hs.slot(d).tag as usize);
+        return Ok(handle_tag(k_full));
     }
     if k == super::lazy_value::K_LAZY_EXPR {
         if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
@@ -1428,7 +1417,21 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
 }
 
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
+#[inline]
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
+    let Some((k_full, _)) = o.external_word() else {
+        return Ok(o.scalar_field::<u64>(o.num_objs(), 0) & (u64::MAX << 40));
+    };
+    if k_full & 0xff == K_EXPR {
+        let info = rt.elab().m.st_ref().ex.properties(Expr((k_full >> 32) as u32));
+        return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
+    }
+    expr_flags_other(rt, o)
+}
+
+#[cold]
+#[inline(never)]
+fn expr_flags_other<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
         let info = rt.elab().m.st_ref().ex.properties(e);
         return Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44);
@@ -1445,7 +1448,20 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
 }
 
 /// The loose bound variable range, read from the representation that already holds the expression.
+#[inline]
 pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
+    let Some((k_full, _)) = o.external_word() else {
+        return Ok((o.scalar_field::<u64>(o.num_objs(), 0) >> 44) as u32);
+    };
+    if k_full & 0xff == K_EXPR {
+        return Ok(rt.elab().m.st_ref().ex.properties(Expr((k_full >> 32) as u32)).lbr());
+    }
+    expr_range_other(rt, o)
+}
+
+#[cold]
+#[inline(never)]
+fn expr_range_other<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
     if let Some(e) = super::lazy_value::type_term(&mut rt.host, o) {
         return Ok(rt.elab().m.st_ref().ex.properties(e).lbr());
     }
@@ -1643,7 +1659,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
     if let Some(&v) = h.hs.expr_data_cache.get(&root.0) {
         return Ok(Some(v));
     }
-    if h.hs.expr_data_cache.len() >= 16384 {
+    if h.hs.expr_data_cache.len() >= 65536 {
         h.hs.expr_data_cache.clear();
     }
     let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
@@ -1682,6 +1698,11 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                 }
                 E::Const(n, ls) => {
                     let nh = native_name_hash(h, n);
+                    if ls == Levels(0) {
+                        let hash = mix_hash(5, mix_hash(nh, 7)) as u32 as u64;
+                        h.hs.expr_data_cache.insert(e.0, hash);
+                        continue;
+                    }
                     let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
                     let mut hash = 7u64;
                     let mut flags = 0u64;

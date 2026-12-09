@@ -204,12 +204,30 @@ impl Terms {
             .import(n, &self.u.levels, use_hints)
             .expect("expression import exhausted its representation or used an invalid child")
     }
+    pub(crate) fn import_const_with_hints(&mut self, name: Name, us: &[Level], use_hints: bool) -> Expr {
+        self.scope
+            .import_const(name, us, &self.u.levels, use_hints)
+            .expect("expression import exhausted its representation or used an invalid child")
+    }
     /// Append an imported application or binder whose children are stored,
     /// with the metadata `import_node` computes for it. Unlike leaves, such
     /// nodes are not shared with equal ones.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn import_compound(&mut self, n: Node) -> Expr {
         self.scope.import_compound(n)
+    }
+    #[inline(always)]
+    pub(crate) fn import_app(&mut self, f: Expr, a: Expr) -> Expr {
+        self.scope.import_binary(crate::scope_backend::PackedKind::App, f, a, false)
+    }
+    #[inline(always)]
+    pub(crate) fn import_pi(&mut self, d: Expr, b: Expr) -> Expr {
+        self.scope.import_binary(crate::scope_backend::PackedKind::Pi, d, b, true)
+    }
+    #[inline(always)]
+    pub(crate) fn import_lam(&mut self, d: Expr, b: Expr) -> Expr {
+        self.scope.import_binary(crate::scope_backend::PackedKind::Lam, d, b, true)
     }
     /// Make room for `n` more nodes.
     pub(crate) fn reserve(&mut self, n: usize) {
