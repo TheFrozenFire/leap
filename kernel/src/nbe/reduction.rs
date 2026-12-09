@@ -74,7 +74,7 @@ pub(super) struct ReductionCheckpoint {
     types: FxHashMap<V, V>,
     checked: Table<V>,
     props: FxHashMap<V, bool>,
-    closed: Vec<Option<bool>>,
+    closed: Vec<[Option<bool>; 2]>,
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
     incongruent: [Table<()>; 2],

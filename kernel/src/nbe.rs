@@ -227,6 +227,13 @@ enum Head {
     Const(Name, List, Class),
 }
 
+/// The two notions of a value's closedness (`Engine::closed`, `Engine::closed_used`).
+#[derive(Clone, Copy)]
+enum Closedness {
+    Whole,
+    Used,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Val {
     /// A head and a contiguous argument spine (index into `Store::spines`, 0 for empty).
@@ -600,8 +607,8 @@ pub(crate) struct Store {
     types: FxHashMap<V, V>,
     checked: Table<V>,
     props: FxHashMap<V, bool>,
-    /// Closedness of immutable value graphs, computed only when queried.
-    closed: Vec<Option<bool>>,
+    /// `closed` and `closed_used` of each value, by `Closedness`, computed only when queried.
+    closed: Vec<[Option<bool>; 2]>,
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
@@ -4008,7 +4015,7 @@ impl<'a> Engine<'a> {
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
-                if !self.closed(pred) {
+                if !self.closed_used(pred) {
                     return Ok(None);
                 }
                 v = self.whnf(pred)?;
@@ -4178,7 +4185,7 @@ impl<'a> Engine<'a> {
                 let args = self.view().args(sp);
                 (args[0], args[1])
             };
-            if !(self.closed(a0) && self.closed(a1)) {
+            if !(self.closed_used(a0) && self.closed_used(a1)) {
                 self.charge_probe()?;
                 return self.guarded(|en| {
                     let Some(h) = en.definition(n, levels)? else {
@@ -4223,34 +4230,44 @@ impl<'a> Engine<'a> {
         self.apply_spine(h, sp).map(Some)
     }
 
-    /// Whether an immutable value graph contains no bound variable.
+    /// Whether an immutable value graph contains no bound variable, a closure's whole environment included.
     fn closed(&mut self, root: V) -> bool {
-        if let Some(&Some(closed)) = self.s.closed.get(root.0 as usize) {
-            return closed;
-        }
-        self.s.closed.resize(self.s.vals.len(), None);
-        self.closed_loop(root)
+        self.closedness(root, Closedness::Whole)
     }
 
-    /// Computes dependencies before committing a closed value; stored values only reference earlier values.
-    fn closed_loop(&mut self, root: V) -> bool {
+    /// Whether an immutable value graph uses no bound variable: of a closure's environment, only the values at its
+    /// terms' variables count. Conversion's lazy delta step and the numeral reading of native arithmetic (`delta_step`,
+    /// `nat_from_whnf`) take it, as Lean's lazy delta tests a term's free variables: a closure that captures a variable
+    /// it never uses does not keep a closed computation from being one.
+    fn closed_used(&mut self, root: V) -> bool {
+        self.closedness(root, Closedness::Used)
+    }
+
+    /// `closed` or `closed_used`, memoized per value. Computes dependencies before committing a closed value; stored
+    /// values only reference earlier values.
+    fn closedness(&mut self, root: V, notion: Closedness) -> bool {
+        let k = notion as usize;
+        if let Some(Some(closed)) = self.s.closed.get(root.0 as usize).map(|c| c[k]) {
+            return closed;
+        }
+        self.s.closed.resize(self.s.vals.len(), [None; 2]);
         let mut todo = vec![(root, false)];
         while let Some((v, done)) = todo.pop() {
-            if let Some(closed) = self.s.closed[v.0 as usize] {
+            if let Some(closed) = self.s.closed[v.0 as usize][k] {
                 if !closed {
-                    self.s.closed[root.0 as usize] = Some(false);
+                    self.s.closed[root.0 as usize][k] = Some(false);
                     return false;
                 }
                 continue;
             }
             if done {
-                self.s.closed[v.0 as usize] = Some(true);
+                self.s.closed[v.0 as usize][k] = Some(true);
                 continue;
             }
             match self.view().val(v) {
                 Val::Neutral(Head::Var(..), _) => {
-                    self.s.closed[v.0 as usize] = Some(false);
-                    self.s.closed[root.0 as usize] = Some(false);
+                    self.s.closed[v.0 as usize][k] = Some(false);
+                    self.s.closed[root.0 as usize][k] = Some(false);
                     return false;
                 }
                 Val::Neutral(head, sp) => {
@@ -4262,15 +4279,23 @@ impl<'a> Engine<'a> {
                 }
                 Val::Lam(domain, env, body) | Val::Pi(domain, env, body) => {
                     todo.push((v, true));
-                    let used = self.view().mask(domain) | (self.view().mask(body) >> 1);
-                    self.view().push_used_env_values(env, used, &mut todo);
+                    match notion {
+                        Closedness::Whole => self.view().push_env_values(env, &mut todo),
+                        Closedness::Used => {
+                            let used = self.view().mask(domain) | (self.view().mask(body) >> 1);
+                            self.view().push_used_env_values(env, used, &mut todo);
+                        }
+                    }
                 }
                 Val::LamType(domain, env, body) => {
                     todo.push((v, true));
                     todo.push((domain, false));
-                    self.view().push_used_env_values(env, self.view().mask(body) >> 1, &mut todo);
+                    match notion {
+                        Closedness::Whole => self.view().push_env_values(env, &mut todo),
+                        Closedness::Used => self.view().push_used_env_values(env, self.view().mask(body) >> 1, &mut todo),
+                    }
                 }
-                _ => self.s.closed[v.0 as usize] = Some(true),
+                _ => self.s.closed[v.0 as usize][k] = Some(true),
             }
         }
         true
@@ -7512,11 +7537,12 @@ mod tests {
         let open_app = engine.neutral_apply(head, variable);
         let mixed = engine.push(Val::LamType(closed_lambda, open_env, captured));
         assert!(!engine.closed(mixed));
-        assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
+        assert_eq!(engine.s.closed[closed_lambda.0 as usize][Closedness::Whole as usize], Some(true));
         for _ in 0..2 {
             assert!(engine.closed(numeral));
             assert!(engine.closed(closed_lambda));
-            assert!(engine.closed(unused_capture));
+            assert!(!engine.closed(unused_capture));
+            assert!(engine.closed_used(unused_capture));
             assert!(!engine.closed(variable));
             assert!(!engine.closed(open_lambda));
             assert!(!engine.closed(open_domain));
