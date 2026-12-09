@@ -307,11 +307,10 @@ structure RowsDenote {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
       ∃ fam eqName, r.kind = .quotient .ind fam eqName ∧ ρ.coord fam = some (.quotTy η))
   quotOne : ∀ r₁ ∈ rows, ∀ r₂ ∈ rows, ∀ qk fam eq₁ eq₂,
     r₁.kind = .quotient qk fam eq₁ → r₂.kind = .quotient qk fam eq₂ → r₁.name = r₂.name
-  quotEq : ∀ r ∈ rows, ∀ fam eqName (ηQ : Head ζ .quot) (ηEq : Head ζ (.inductive Eq.sig)),
+  quotEq : ∀ r ∈ rows, ∀ fam eqName (ηQ : Head ζ .quot),
     r.kind = .quotient .type fam eqName →
     ρ.coord r.name = some (.quotTy ηQ) →
-    ρ.coord eqName = some (.ind ηEq ⟨0, by decide⟩) →
-    (E.get ηQ).eqHead = ηEq
+    ρ.coord eqName = some (.ind (E.get ηQ).eqHead ⟨0, by decide⟩)
   canonicalEq : ∀ eqName, HasCanonicalEqAt eqName rows →
     ∃ ηEq : Head ζ (.inductive Eq.sig),
       ρ.coord eqName = some (.ind ηEq ⟨0, by decide⟩) ∧ (E.get ηEq).block = Eq.block
@@ -321,6 +320,19 @@ structure RowsDenote {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     ∃ r ∈ rows, r.kind = .axiom ∧ ρ.coord r.name = some (.const .axiom ℓ η) ∧
       ∃ (hnd : r.params.Nodup) (hlen : r.params.length = ℓ),
         Reads E .all ρ r.params hnd .nil (fun _ => none) r.type (hlen.symm ▸ (E.get η).constType)
+
+theorem RowsDenote.quotEq_head {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Roles E pre} {rows : List Row} (h : RowsDenote E ρ rows)
+    {r : Row} (hr : r ∈ rows) {fam eqName : Name} {ηQ : Head ζ .quot}
+    {ηEq : Head ζ (.inductive Eq.sig)}
+    (hk : r.kind = .quotient .type fam eqName)
+    (hcoQ : ρ.coord r.name = some (.quotTy ηQ))
+    (hcoEq : ρ.coord eqName = some (.ind ηEq ⟨0, by decide⟩)) :
+    (E.get ηQ).eqHead = ηEq := by
+  have h1 := h.quotEq r hr fam eqName ηQ hk hcoQ
+  rw [hcoEq] at h1
+  cases h1
+  rfl
 
 /-- A well-formed environment that the rows denote, with model support at every entry. -/
 structure Pred where

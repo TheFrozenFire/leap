@@ -167,7 +167,7 @@ theorem RawTermDenotes.child_raw {nodes : Nat → Option expr_ast.Node} {e c : U
 
 /-- A node below a root that decodes in a smaller arena, in a larger one, is below it in the smaller one and
 decodes there. -/
-theorem nodeBelow_back {nb na : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends nb na) {root : U32}
+private theorem nodeBelow_back {nb na : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends nb na) {root : U32}
     {raw : RawTerm} (hr : RawTermDenotes (arenaCell nb) root raw) {e : U32}
     (h : NodeBelow (arenaCell na) root e) :
     NodeBelow (arenaCell nb) root e ∧ ∃ re, RawTermDenotes (arenaCell nb) e re := by

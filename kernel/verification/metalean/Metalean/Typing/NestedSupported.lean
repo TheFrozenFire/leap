@@ -156,6 +156,290 @@ def Expr.SelfUniform {ζ₀ : Sigs} {ι : IndSig} :
   | _, hn, .forallE t b => t.SelfUniform hn ∧ b.SelfUniform (by omega)
   | _, hn, .letE t v b => t.SelfUniform hn ∧ v.SelfUniform hn ∧ b.SelfUniform (by omega)
 
+theorem Expr.SelfUniform.wkFrom {ζ₀ : Sigs} {ι : IndSig} {cut : Nat}
+    {n : Nat} {hn : ι.nparams ≤ n} (hcut : ι.nparams ≤ cut) (hcutn : cut ≤ n)
+    {e : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n}
+    (h : e.SelfUniform hn) :
+    (e.wkFrom cut).SelfUniform (Nat.le_succ_of_le hn) := by
+  induction e generalizing cut with
+  | var v => trivial
+  | sort _ => trivial
+  | const _ _ => trivial
+  | ind η s ls ps is ihp ihi =>
+    rw [Expr.wkFrom_ind]
+    cases η with
+    | here =>
+      refine ⟨⟨h.1.1, fun p => ?_⟩, fun i => ihi i hcut hcutn (h.2 i)⟩
+      dsimp only
+      rw [h.1.2 p, Expr.wkFrom_var, ite_eq_left (by dsimp only; omega)]
+      rfl
+    | there _ =>
+      exact ⟨fun p => ihp p hcut hcutn (h.1 p), fun i => ihi i hcut hcutn (h.2 i)⟩
+  | ctor η s c ls ps fds rfs ihp ihf ihr =>
+    cases η with
+    | here => exact False.elim h.1
+    | there _ =>
+      exact ⟨trivial, fun p => ihp p hcut hcutn (h.2.1 p),
+        fun f => ihf f hcut hcutn (h.2.2.1 f), fun r => ihr r hcut hcutn (h.2.2.2 r)⟩
+  | recr η s ls v ps ms mins is maj ihp ihm ihmin ihi ihmaj =>
+    cases η with
+    | here => exact False.elim h.1
+    | there _ =>
+      exact ⟨trivial, fun p => ihp p hcut hcutn (h.2.1 p),
+        fun t => ihm t hcut hcutn (h.2.2.1 t), fun t c => ihmin t c hcut hcutn (h.2.2.2.1 t c),
+        fun i => ihi i hcut hcutn (h.2.2.2.2.1 i), ihmaj hcut hcutn h.2.2.2.2.2⟩
+  | quot _ _ α r ihα ihr =>
+    exact ⟨ihα hcut hcutn h.1, ihr hcut hcutn h.2⟩
+  | quotMk _ _ α r a ihα ihr iha =>
+    exact ⟨ihα hcut hcutn h.1, ihr hcut hcutn h.2.1, iha hcut hcutn h.2.2⟩
+  | quotLift _ _ _ α r β f h' a ihα ihr ihβ ihf ihh iha =>
+    exact ⟨ihα hcut hcutn h.1, ihr hcut hcutn h.2.1, ihβ hcut hcutn h.2.2.1,
+      ihf hcut hcutn h.2.2.2.1, ihh hcut hcutn h.2.2.2.2.1, iha hcut hcutn h.2.2.2.2.2⟩
+  | quotInd _ _ α r β f a ihα ihr ihβ ihf iha =>
+    exact ⟨ihα hcut hcutn h.1, ihr hcut hcutn h.2.1, ihβ hcut hcutn h.2.2.1,
+      ihf hcut hcutn h.2.2.2.1, iha hcut hcutn h.2.2.2.2⟩
+  | app f a ihf iha =>
+    exact ⟨ihf hcut hcutn h.1, iha hcut hcutn h.2⟩
+  | lam t b iht ihb =>
+    rw [Expr.wkFrom_lam hcutn]
+    exact ⟨iht hcut hcutn h.1, ihb (hn := by omega) hcut (by omega) h.2⟩
+  | forallE t b iht ihb =>
+    rw [Expr.wkFrom_forallE hcutn]
+    exact ⟨iht hcut hcutn h.1, ihb (hn := by omega) hcut (by omega) h.2⟩
+  | letE t v b iht ihv ihb =>
+    change (t.wkFrom cut).SelfUniform _ ∧ (v.wkFrom cut).SelfUniform _ ∧
+      (b.rename (Ren.wkFrom cut).lift).SelfUniform _
+    rw [Ren.wkFrom_lift cut hcutn]
+    exact ⟨iht hcut hcutn h.1, ihv hcut hcutn h.2.1, ihb (hn := by omega) hcut (by omega) h.2.2⟩
+
+/-- `Expr.SelfUniformNoRec E₀ I hn Γ e`: `e` in scope `n ≥ ι.nparams` over `Γ` is semantically
+invariant between `midAtoms` and `candAtoms` at fixed `(ls, vps)` — closed under:
+1. any syntactically `Expr.SelfUniform` expression (including all `.ind .here` with uniform
+   levels/params and all predecessor constants/inductives),
+2. `DefeqNoRec` conversion in `E₀.snoc (.inductive I)` over `Γ`,
+3. structural term constructors (`app`, `lam`, `forallE`, `letE`, predecessor `.ind`/`.ctor`/`.recr`/`.quot*`),
+4. 1-constructor, 0-index predecessor structure projections (`.recr (.there η₀)` whose unique
+   constructor minor returns a single field variable `caseOrdinary f` or `caseRecursive r`,
+   requiring `SelfUniformNoRec` on the major premise `maj` only — NOT on `ps`, `ms`, or `mins`). -/
+inductive Expr.SelfUniformNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) :
+    {n : Nat} → (hn : ι.nparams ≤ n) →
+    Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 n →
+    Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n → Prop where
+  | of_selfUniform {n : Nat} {hn : ι.nparams ≤ n}
+      {Γ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 n}
+      {e : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n} :
+      e.SelfUniform hn → Expr.SelfUniformNoRec E₀ I hn Γ e
+  | defeq {n : Nat} {hn : ι.nparams ≤ n}
+      {Γ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 n}
+      {e₁ e₂ T : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n} :
+      DefeqNoRec E₀ I Γ e₁ e₂ T →
+      Expr.SelfUniformNoRec E₀ I hn Γ e₂ →
+      Expr.SelfUniformNoRec E₀ I hn Γ e₁
+  | app {n : Nat} {hn : ι.nparams ≤ n} {Γ f a} :
+      Expr.SelfUniformNoRec E₀ I hn Γ f →
+      Expr.SelfUniformNoRec E₀ I hn Γ a →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.app f a)
+  | lam {n : Nat} {hn : ι.nparams ≤ n} {Γ t b} :
+      Expr.SelfUniformNoRec E₀ I hn Γ t →
+      Expr.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc t) b →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.lam t b)
+  | forallE {n : Nat} {hn : ι.nparams ≤ n} {Γ t b} :
+      Expr.SelfUniformNoRec E₀ I hn Γ t →
+      Expr.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc t) b →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.forallE t b)
+  | letE {n : Nat} {hn : ι.nparams ≤ n} {Γ t v b} :
+      Expr.SelfUniformNoRec E₀ I hn Γ (b.inst v) →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.letE t v b)
+  | ind_here {n : Nat} {hn : ι.nparams ≤ n} {Γ} (s : Fin ι.nsorts)
+      (is : Fin (ι.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n) :
+      (∀ i, Expr.SelfUniformNoRec E₀ I hn Γ (is i)) →
+      Expr.SelfUniformNoRec E₀ I hn Γ
+        (.ind .here s Level.param (fun p => .var ⟨p.val, by omega⟩) is)
+  | ind_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} {ι₀ : IndSig}
+      (η₀ : Head ζ₀ (.inductive ι₀)) (s : Fin ι₀.nsorts)
+      (ls : Fin ι₀.nlevels → Level ι.nlevels)
+      (ps : Fin ι₀.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n)
+      (is : Fin (ι₀.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n) :
+      (∀ p, Expr.SelfUniformNoRec E₀ I hn Γ (ps p)) →
+      (∀ i, Expr.SelfUniformNoRec E₀ I hn Γ (is i)) →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.ind (.there η₀) s ls ps is)
+  | ctor_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} {ι₀ : IndSig}
+      (η₀ : Head ζ₀ (.inductive ι₀)) (s : Fin ι₀.nsorts) (c : Fin (ι₀.nctors s))
+      (ls : Fin ι₀.nlevels → Level ι.nlevels) (ps fds rfs) :
+      (∀ p, Expr.SelfUniformNoRec E₀ I hn Γ (ps p)) →
+      (∀ f, Expr.SelfUniformNoRec E₀ I hn Γ (fds f)) →
+      (∀ r, Expr.SelfUniformNoRec E₀ I hn Γ (rfs r)) →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.ctor (.there η₀) s c ls ps fds rfs)
+  | recr_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} {ι₀ : IndSig}
+      (η₀ : Head ζ₀ (.inductive ι₀)) (s : ι₀.SortIdx)
+      (ls : Fin ι₀.nlevels → Level ι.nlevels) (v : Level ι.nlevels) (ps ms mins is maj) :
+      (∀ p, Expr.SelfUniformNoRec E₀ I hn Γ (ps p)) →
+      (∀ t, Expr.SelfUniformNoRec E₀ I hn Γ (ms t)) →
+      (∀ t c, Expr.SelfUniformNoRec E₀ I hn Γ (mins t c)) →
+      (∀ i, Expr.SelfUniformNoRec E₀ I hn Γ (is i)) →
+      Expr.SelfUniformNoRec E₀ I hn Γ maj →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.recr (.there η₀) s ls v ps ms mins is maj)
+  | quot_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} (η₀ : Head ζ₀ .quot) (l α r) :
+      Expr.SelfUniformNoRec E₀ I hn Γ α →
+      Expr.SelfUniformNoRec E₀ I hn Γ r →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.quot (.there η₀) l α r)
+  | quotMk_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} (η₀ : Head ζ₀ .quot) (l α r a) :
+      Expr.SelfUniformNoRec E₀ I hn Γ α →
+      Expr.SelfUniformNoRec E₀ I hn Γ r →
+      Expr.SelfUniformNoRec E₀ I hn Γ a →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.quotMk (.there η₀) l α r a)
+  | quotLift_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} (η₀ : Head ζ₀ .quot) (l₁ l₂ α r β f h a) :
+      Expr.SelfUniformNoRec E₀ I hn Γ α →
+      Expr.SelfUniformNoRec E₀ I hn Γ r →
+      Expr.SelfUniformNoRec E₀ I hn Γ β →
+      Expr.SelfUniformNoRec E₀ I hn Γ f →
+      Expr.SelfUniformNoRec E₀ I hn Γ h →
+      Expr.SelfUniformNoRec E₀ I hn Γ a →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.quotLift (.there η₀) l₁ l₂ α r β f h a)
+  | quotInd_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} (η₀ : Head ζ₀ .quot) (l α r β f a) :
+      Expr.SelfUniformNoRec E₀ I hn Γ α →
+      Expr.SelfUniformNoRec E₀ I hn Γ r →
+      Expr.SelfUniformNoRec E₀ I hn Γ β →
+      Expr.SelfUniformNoRec E₀ I hn Γ f →
+      Expr.SelfUniformNoRec E₀ I hn Γ a →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.quotInd (.there η₀) l α r β f a)
+  /-- 1-constructor, 0-index predecessor structure projection (`canonicalProjTerm`-shape):
+  only `maj` needs `SelfUniformNoRec`; `ps`, `ms`, `mins` are unconstrained apart from typing
+  and the unique constructor branch returning a single field variable. -/
+  | proj_there {n : Nat} {hn : ι.nparams ≤ n} {Γ} {ι₀ : IndSig}
+      (η₀ : Head ζ₀ (.inductive ι₀)) (s₀ : Fin ι₀.nsorts) (c₀ : Fin (ι₀.nctors s₀))
+      (hc₀ : ∀ c' : Fin (ι₀.nctors s₀), c' = c₀)
+      (hi : IsEmpty (Fin (ι₀.nindices s₀)))
+      (ls₀ : Fin ι₀.nlevels → Level ι.nlevels) (v : Level ι.nlevels)
+      (ps ms mins maj T : _)
+      (fieldIdx : Fin (ι₀.ctors s₀ c₀).nfields ⊕ Fin (ι₀.ctors s₀ c₀).nrecFields) :
+      (∀ ν, v.eval ν = 0 ∨ ((E₀.get η₀).block.level{ls₀}).eval ν ≠ 0) →
+      DefeqNoRec E₀ I Γ maj maj (.ind (.there η₀) s₀ ls₀ ps hi.elim) →
+      DefeqNoRec E₀ I Γ (.recr (.there η₀) (.inl s₀) ls₀ v ps ms mins hi.elim maj)
+        (.recr (.there η₀) (.inl s₀) ls₀ v ps ms mins hi.elim maj) T →
+      DefeqNoRec E₀ I Γ T T (.sort v) →
+      mins (.inl s₀) c₀ =
+        Ctx.lam
+          (match fieldIdx with
+           | .inl f => (ι₀.ctors s₀ c₀).caseOrdinary f
+           | .inr r => (ι₀.ctors s₀ c₀).caseRecursive r)
+          (((E₀.snoc (.inductive I)).get (.there η₀)).block.caseTele (.there η₀) ls₀ ps ms s₀ c₀) →
+      Expr.SelfUniformNoRec E₀ I hn Γ maj →
+      Expr.SelfUniformNoRec E₀ I hn Γ (.recr (.there η₀) (.inl s₀) ls₀ v ps ms mins hi.elim maj)
+
+private theorem Expr.SelfUniformNoRec.wkFrom {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {cut n : Nat} {hn : ι.nparams ≤ n} (hcut : ι.nparams ≤ cut) (hcutn : cut ≤ n)
+    (Γ₀ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 cut)
+    (Δ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels cut n)
+    (A : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels cut)
+    {e : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n}
+    (h : e.SelfUniformNoRec E₀ I hn (Γ₀ ++ Δ)) :
+    (e.wkFrom cut).SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Ctx.insert Γ₀ A Δ) := by
+  generalize hΓ : Γ₀ ++ Δ = Γ at h
+  induction h generalizing cut Γ₀ A with
+  | of_selfUniform hu => exact .of_selfUniform (hu.wkFrom hcut hcutn)
+  | defeq hdef _ ih =>
+    subst hΓ
+    exact .defeq (hdef.wkFrom Γ₀ Δ A) (ih hcut hcutn Γ₀ Δ A rfl)
+  | app _ _ ihf iha => exact .app (ihf hcut hcutn Γ₀ Δ A hΓ) (iha hcut hcutn Γ₀ Δ A hΓ)
+  | @lam n' hn' Γ' t b _ _ iht ihb =>
+    subst hΓ
+    rw [Expr.wkFrom_lam hcutn]
+    exact .lam (iht hcut hcutn Γ₀ Δ A rfl)
+      (ihb hcut (by omega) Γ₀ (Δ.snoc t) A rfl)
+  | @forallE n' hn' Γ' t b _ _ iht ihb =>
+    subst hΓ
+    rw [Expr.wkFrom_forallE hcutn]
+    exact .forallE (iht hcut hcutn Γ₀ Δ A rfl)
+      (ihb hcut (by omega) Γ₀ (Δ.snoc t) A rfl)
+  | @letE n' hn' Γ' t v b _ ih =>
+    subst hΓ
+    refine .letE ?_
+    have heq : (b.rename (Ren.wkFrom cut).lift).inst (v.wkFrom cut) = (b.inst v).wkFrom cut := by
+      simp only [Expr.inst, Expr.wkFrom, Expr.rename_subst, Expr.subst_rename]
+      congr 1; funext x
+      cases x using Fin.lastCases with
+      | last => simp [Subst.precomp, Subst.rename, Subst.extend, Ren.lift]
+      | cast y => simp [Subst.precomp, Subst.rename, Subst.extend, Subst.id, Ren.lift]
+    change Expr.SelfUniformNoRec E₀ I _ _ ((b.rename (Ren.wkFrom cut).lift).inst (v.wkFrom cut))
+    rw [heq]
+    exact ih hcut hcutn Γ₀ Δ A rfl
+  | @ind_here n' hn' Γ' s is _ ih =>
+    rw [Expr.wkFrom_ind]
+    have hps : (fun p : Fin ι.nparams => (Expr.var (ζ := ζ₀.snoc (.inductive ι)) (ℓ := ι.nlevels) (n := n') ⟨p.val, by omega⟩).wkFrom cut) =
+        fun p : Fin ι.nparams => Expr.var ⟨p.val, by omega⟩ := by
+      funext p; rw [Expr.wkFrom_var, ite_eq_left (by dsimp only; omega)]; rfl
+    rw [hps]
+    exact .ind_here s _ (fun i => ih i hcut hcutn Γ₀ Δ A hΓ)
+  | ind_there η₀ s ls ps is _ _ ihp ihi =>
+    rw [Expr.wkFrom_ind]
+    exact .ind_there η₀ s ls _ _ (fun p => ihp p hcut hcutn Γ₀ Δ A hΓ) (fun i => ihi i hcut hcutn Γ₀ Δ A hΓ)
+  | ctor_there η₀ s c ls ps fds rfs _ _ _ ihp ihf ihr =>
+    exact .ctor_there η₀ s c ls _ _ _ (fun p => ihp p hcut hcutn Γ₀ Δ A hΓ)
+      (fun f => ihf f hcut hcutn Γ₀ Δ A hΓ) (fun r => ihr r hcut hcutn Γ₀ Δ A hΓ)
+  | recr_there η₀ s ls v ps ms mins is maj _ _ _ _ _ ihp ihm ihmin ihi ihmaj =>
+    exact .recr_there η₀ s ls v _ _ _ _ _ (fun p => ihp p hcut hcutn Γ₀ Δ A hΓ)
+      (fun t => ihm t hcut hcutn Γ₀ Δ A hΓ) (fun t c => ihmin t c hcut hcutn Γ₀ Δ A hΓ)
+      (fun i => ihi i hcut hcutn Γ₀ Δ A hΓ) (ihmaj hcut hcutn Γ₀ Δ A hΓ)
+  | quot_there η₀ l α r _ _ ihα ihr =>
+    exact .quot_there η₀ l _ _ (ihα hcut hcutn Γ₀ Δ A hΓ) (ihr hcut hcutn Γ₀ Δ A hΓ)
+  | quotMk_there η₀ l α r a _ _ _ ihα ihr iha =>
+    exact .quotMk_there η₀ l _ _ _ (ihα hcut hcutn Γ₀ Δ A hΓ) (ihr hcut hcutn Γ₀ Δ A hΓ) (iha hcut hcutn Γ₀ Δ A hΓ)
+  | quotLift_there η₀ l₁ l₂ α r β f h' a _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact .quotLift_there η₀ l₁ l₂ _ _ _ _ _ _ (ihα hcut hcutn Γ₀ Δ A hΓ) (ihr hcut hcutn Γ₀ Δ A hΓ)
+      (ihβ hcut hcutn Γ₀ Δ A hΓ) (ihf hcut hcutn Γ₀ Δ A hΓ) (ihh hcut hcutn Γ₀ Δ A hΓ) (iha hcut hcutn Γ₀ Δ A hΓ)
+  | quotInd_there η₀ l α r β f a _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    exact .quotInd_there η₀ l _ _ _ _ _ (ihα hcut hcutn Γ₀ Δ A hΓ) (ihr hcut hcutn Γ₀ Δ A hΓ)
+      (ihβ hcut hcutn Γ₀ Δ A hΓ) (ihf hcut hcutn Γ₀ Δ A hΓ) (iha hcut hcutn Γ₀ Δ A hΓ)
+  | @proj_there n' hn' Γ' ι₀ η₀ s₀ c₀ hc₀ hi ls₀ v ps ms mins maj T fieldIdx hlv hmaj hrec hT hmin _ ihmaj =>
+    subst hΓ
+    have hhi : (fun i => (hi.elim i : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n').wkFrom cut) = hi.elim :=
+      funext fun i => hi.elim i
+    have hmaj' := hmaj.wkFrom Γ₀ Δ A
+    rw [Expr.wkFrom_ind, hhi] at hmaj'
+    have hrec' := hrec.wkFrom Γ₀ Δ A
+    change DefeqNoRec E₀ I (Ctx.insert Γ₀ A Δ)
+      (.recr (.there η₀) (.inl s₀) ls₀ v (fun p => (ps p).wkFrom cut) (fun t => (ms t).wkFrom cut)
+        (fun t c => (mins t c).wkFrom cut) (fun i => (hi.elim i : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n').wkFrom cut) (maj.wkFrom cut))
+      (.recr (.there η₀) (.inl s₀) ls₀ v (fun p => (ps p).wkFrom cut) (fun t => (ms t).wkFrom cut)
+        (fun t c => (mins t c).wkFrom cut) (fun i => (hi.elim i : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n').wkFrom cut) (maj.wkFrom cut))
+      (T.wkFrom cut) at hrec'
+    rw [hhi] at hrec'
+    have hT' := hT.wkFrom Γ₀ Δ A
+    rw [Expr.wkFrom_sort] at hT'
+    have hmin' : (mins (.inl s₀) c₀).wkFrom cut =
+        Ctx.lam
+          (match fieldIdx with
+           | .inl f => CtorSig.caseOrdinary _ f
+           | .inr r => CtorSig.caseRecursive _ r)
+          (((E₀.snoc (.inductive I)).get (.there η₀)).block.caseTele (.there η₀) ls₀
+            (fun p => (ps p).wkFrom cut) (fun t => (ms t).wkFrom cut) s₀ c₀) := by
+      rw [hmin, Expr.wkFrom_eq_subst, Ctx.lam_subst₃, Inductive.caseTele_subst]
+      have hps' : (fun p => (ps p).subst (Subst.wkFrom cut)) = fun p => (ps p).wkFrom cut := by
+        funext p; exact (Expr.wkFrom_eq_subst cut (ps p)).symm
+      have hms' : (fun t => (ms t).subst (Subst.wkFrom cut)) = fun t => (ms t).wkFrom cut := by
+        funext t; exact (Expr.wkFrom_eq_subst cut (ms t)).symm
+      rw [hps', hms']
+      cases fieldIdx with
+      | inl f => exact congrArg (Ctx.lam · _) ((ι₀.ctors s₀ c₀).caseOrdinary_subst (Subst.wkFrom cut) f)
+      | inr r => exact congrArg (Ctx.lam · _) ((ι₀.ctors s₀ c₀).caseRecursive_subst (Subst.wkFrom cut) r)
+    change Expr.SelfUniformNoRec E₀ I _ _
+      (.recr (.there η₀) (.inl s₀) ls₀ v (fun p => (ps p).wkFrom cut) (fun t => (ms t).wkFrom cut)
+        (fun t c => (mins t c).wkFrom cut) (fun i => (hi.elim i : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n').wkFrom cut) (maj.wkFrom cut))
+    rw [hhi]
+    exact .proj_there η₀ s₀ c₀ hc₀ hi ls₀ v (fun p => (ps p).wkFrom cut) (fun t => (ms t).wkFrom cut)
+      (fun t c => (mins t c).wkFrom cut) (maj.wkFrom cut) (T.wkFrom cut) fieldIdx
+      hlv hmaj' hrec' hT' hmin' (ihmaj hcut hcutn Γ₀ Δ A rfl)
+
+theorem Expr.SelfUniformNoRec.wk {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {n : Nat} {hn : ι.nparams ≤ n}
+    {Γ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 n}
+    (A : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n)
+    {e : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n}
+    (h : e.SelfUniformNoRec E₀ I hn Γ) :
+    e.wk.SelfUniformNoRec E₀ I (Nat.le_succ_of_le hn) (Γ.snoc A) :=
+  h.wkFrom hn le_rfl Γ .nil A
+
 /-! ## Telescope prefix (`Ctx.take`) -/
 
 /-- First `k` binders of a telescope `Δ` of length `d` (`k ≤ d`). -/
@@ -711,8 +995,14 @@ structure NestedCtorValid {nStates : Nat} (S : Fin nStates → NestedState E₀ 
         (st.substParams₂ (((((E₀.get st.head).block.ctors st.sort c).recursive r).indices i).instSelf st.head))
         (r₀.map (.step .refl))
         T
-  recTarget : ∀ r : Fin (st.sig.ctors st.sort c).nrecFields,
-    ∃ k' : Fin nStates, NestedRecTargetMatches S st c r k'
+  recTargetIdx : Fin (st.sig.ctors st.sort c).nrecFields → Fin nStates
+  recTargetMatch : ∀ r, NestedRecTargetMatches S st c r (recTargetIdx r)
+
+theorem NestedCtorValid.recTarget {nStates : Nat} {S : Fin nStates → NestedState E₀ I}
+    {st : NestedState E₀ I} {c : Fin (st.sig.nctors st.sort)}
+    (h : NestedCtorValid S st c) (r : Fin (st.sig.ctors st.sort c).nrecFields) :
+    ∃ k', NestedRecTargetMatches S st c r k' :=
+  ⟨_, h.recTargetMatch r⟩
 
 /-- Positive-presentation certificate for one container state `st` in `S`. -/
 structure NestedStateValid {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
@@ -748,7 +1038,7 @@ structure Inductive.NestedSupported (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) 
       ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl)
   primAuxParamsUniform : ∀ s c r (a : Fin ι.nnested),
     (ι.ctors s c).recursiveTarget r = .inr a →
-    ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl
+    ∀ q, ((I.auxSorts a).params q).SelfUniformNoRec E₀ I le_rfl (I.params.map (.step .refl))
   graph : ∃ (nStates : Nat) (S : Fin nStates → NestedState E₀ I)
       (auxIdx : Fin ι.nnested → Fin nStates)
       (_ : ∀ k, NestedStateValid (E₀ := E₀) (I := I) S (S k)),
@@ -848,7 +1138,8 @@ field position, target state (up to `StateEqNoRec`), arity, and `TeleEqNoRec` /
 `NestedTarget.IdxEqNoRec` agreement between `pf` and `st₀`'s substituted `ihTele f` /
 `ihIndices f`. -/
 def NestedOrdEdgeBacked {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
-    (st₀ : NestedState E₀ I) (a₁ : Fin st₀.sig.nnested) (c₁ : Fin (st₀.sig.auxNctors a₁))
+    (st₀ : NestedState E₀ I) (fam : st₀.sig.SortIdx → Fin nStates)
+    (a₁ : Fin st₀.sig.nnested) (c₁ : Fin (st₀.sig.auxNctors a₁))
     {st : NestedState E₀ I} (hSk : StateEqNoRec E₀ I st (st₀.fam (.inr a₁)))
     {isChild : Fin (st.sig.ctors st.sort
         ((c₁.cast ((E₀.get st₀.head).block.auxSorts a₁).nctors_eq.symm).cast hSk.nctors_eq.symm)).nfields → Bool}
@@ -864,7 +1155,7 @@ def NestedOrdEdgeBacked {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
   let Γ_F := st₀.auxFieldCtx a₁ c₁
   ∃ (f : Fin (st₀.sig.auxCtors a₁ c₁).nIhs),
     ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val = fd.val ∧
-    StateEqNoRec E₀ I (S k') (st₀.fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f)) ∧
+    k' = fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f) ∧
     ∃ (harity : pf.arity = (st₀.sig.auxCtors a₁ c₁).ihArity f),
       let hbase : ι.nparams + fd.val ≤ nF := by
         have hlt := fd.isLt
@@ -888,11 +1179,12 @@ def NestedOrdEdgeBacked {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
           (fun i => st₀.substParams₃ ((ac₁.ihIndices f (i.cast hidxEq)).instSelf st₀.head))
 
 /-- A native recursive-field edge `(st₀.fam (.inr a₁), r, k')` is backed by an `(M8)` IH slot `f`
-of `st₀` at `(a₁, c₁)`, with matching field position, target state (up to `StateEqNoRec`), arity,
+of `st₀` at `(a₁, c₁)`, with matching field position, target state (`k' = fam (ihTarget f)`), arity,
 and `TeleEqNoRec` / `NestedTarget.IdxEqNoRec` agreement between `r` (instantiated at
 `st₀.fam (.inr a₁)`) and `st₀`'s substituted `ihTele f` / `ihIndices f`. -/
 def NestedRecEdgeBacked {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
-    (st₀ : NestedState E₀ I) (a₁ : Fin st₀.sig.nnested) (c₁ : Fin (st₀.sig.auxNctors a₁))
+    (st₀ : NestedState E₀ I) (fam : st₀.sig.SortIdx → Fin nStates)
+    (a₁ : Fin st₀.sig.nnested) (c₁ : Fin (st₀.sig.auxNctors a₁))
     (r : Fin ((st₀.fam (.inr a₁)).sig.ctors (st₀.fam (.inr a₁)).sort
         (c₁.cast ((E₀.get st₀.head).block.auxSorts a₁).nctors_eq.symm)).nrecFields)
     (k' : Fin nStates) : Prop :=
@@ -907,7 +1199,7 @@ def NestedRecEdgeBacked {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
   let rfd := (((E₀.get st.head).block.ctors st.sort c').recursive r)
   ∃ (f : Fin (st₀.sig.auxCtors a₁ c₁).nIhs),
     ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val = (st₀.sig.auxCtors a₁ c₁).ctorNfields + r.val ∧
-    StateEqNoRec E₀ I (S k') (st₀.fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f)) ∧
+    k' = fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f) ∧
     ∃ (harity : (st.sig.ctors st.sort c').recursiveArity r = (st₀.sig.auxCtors a₁ c₁).ihArity f),
       let hbase : ι.nparams + nOrd ≤ nF := by
         have heq := (aux₁.ctorArity_eq c₁).1
@@ -987,7 +1279,7 @@ def NestedIhChild {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
     let rfd := ((E₀.get st.head).block.ctors st.sort c').recursive r
     (∃ a' : Fin ι.nnested,
       (ι.auxCtors a c).ihTarget f = .inr a' ∧
-      NestedRecTargetMatches S st c' r (auxIdx a')) ∧
+      hc.recTargetIdx (r.cast ((haux a).nrecFields_eq c_k).symm) = auxIdx a') ∧
     ∃ (harity : (st.sig.ctors st.sort c').recursiveArity r = (ι.auxCtors a c).ihArity f),
       let hbase : ι.nparams + (st.sig.ctors st.sort c').nfields ≤ nF := by
         have heq := (aux.ctorArity_eq c).1
@@ -1003,6 +1295,37 @@ def NestedIhChild {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
           (fun i => (st.substParams₂ ((rfd.indices (i.cast hidxR)).instSelf st.head)).rename
             (wkInsertCastRen hbase harity))
           (fun i => ac.ihIndices f (i.cast hidxIh))
+
+/-- Rank condition at one container state `k₀` for a family map `famIdx` and ranking function `rank`. -/
+def NestedRankAt {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
+    (hvalid : ∀ k, NestedStateValid₀ (E₀ := E₀) (I := I) S (S k))
+    (famIdx : (k₀ : Fin nStates) → (S k₀).sig.SortIdx → Fin nStates) (rank : Fin nStates → Nat)
+    (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t)) (k₀ : Fin nStates) : Prop :=
+  (∀ (s₁ : Fin (S k₀).sig.nsorts) (c : Fin ((S k₀).sig.nctors s₁)),
+     let k := famIdx k₀ (.inl s₁)
+     let hSk := hstate k₀ (.inl s₁)
+     let c_k : Fin ((S k).sig.nctors (S k).sort) := c.cast hSk.nctors_eq.symm
+     let hc := (hvalid k).ctors c_k
+     (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+        hc.recTargetIdx r_k =
+          famIdx k₀ (((S k₀).sig.ctors s₁ c).recursiveTarget (r_k.cast (hSk.nrecFields_eq c_k)))) ∧
+     (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates),
+        (hc.ordChild fd his).target = .inr k' → rank k' < rank k₀)) ∧
+  (∀ (a₁ : Fin (S k₀).sig.nnested) (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
+     let k := famIdx k₀ (.inr a₁)
+     let hSk := hstate k₀ (.inr a₁)
+     let aux₁ := (E₀.get (S k₀).head).block.auxSorts a₁
+     let c' := c₁.cast aux₁.nctors_eq.symm
+     let c_k : Fin ((S k).sig.nctors (S k).sort) := c'.cast hSk.nctors_eq.symm
+     let hc := (hvalid k).ctors c_k
+     (∀ fd (his : hc.isChild fd = true) (k' : Fin nStates)
+        (htgt : (hc.ordChild fd his).target = .inr k'),
+        NestedOrdEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨
+        rank k' < rank k₀) ∧
+     (∀ r_k : Fin ((S k).sig.ctors (S k).sort c_k).nrecFields,
+        NestedRecEdgeBacked S (S k₀) (famIdx k₀) a₁ c₁ (r_k.cast (hSk.nrecFields_eq c_k))
+            (hc.recTargetIdx r_k) ∨
+        rank (hc.recTargetIdx r_k) < rank k₀))
 
 /-- Zero-level structural witnesses for a nested inductive block `I` over `E₀`,
 required in `Inductive.NestedSupported₀` whenever `∃ ls, I.level{ls}.eval ![] = 0`. -/
@@ -1023,43 +1346,13 @@ structure NestedZeroGraph {nStates : Nat} (S : Fin nStates → NestedState E₀ 
         (.inr k')
         (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl))
         (fun i => (pf.indices (i.cast (congrArg (NestedTarget.nindices S) htgt.symm))).map (.step .refl))
-  /-- Distinct states in `S` are not `StateEqNoRec`-equivalent. -/
-  injective : ∀ k₁ k₂ : Fin nStates, StateEqNoRec E₀ I (S k₁) (S k₂) → k₁ = k₂
-  /-- Ranking function for strong induction on container instances: every unbacked edge
+  /-- Family map and ranking function for strong induction on container instances: every unbacked edge
   strictly decreases `rank`. -/
-  rank : ∃ rank : Fin nStates → Nat,
-    ∀ (k₀ : Fin nStates),
-      -- Primary family members `StateEqNoRec E₀ I (S k) ((S k₀).fam (.inl s₁))`: all native
-      -- recursive edges are automatically backed by `S k₀` at `.inl s₁`; every ordinary child
-      -- edge decreases `rank`.
-      (∀ (s₁ : Fin (S k₀).sig.nsorts) (k : Fin nStates)
-         (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inl s₁)))
-         (c : Fin ((S k₀).sig.nctors s₁)),
-         let c_k : Fin ((S k).sig.nctors (S k).sort) := c.cast hSk.nctors_eq.symm
-         let hc := (hvalid k).ctors c_k
-         ∀ (fd : Fin ((S k).sig.ctors (S k).sort c_k).nfields) (his : hc.isChild fd = true)
-           (k' : Fin nStates), (hc.ordChild fd his).target = .inr k' →
-           rank k' < rank k₀) ∧
-      -- Auxiliary family members `StateEqNoRec E₀ I (S k) ((S k₀).fam (.inr a₁))`: every
-      -- ordinary-child or native-recursive edge is either backed by an `(M8)` slot of `S k₀`
-      -- at `(a₁, c₁)`, or decreases `rank`.
-      (∀ (a₁ : Fin (S k₀).sig.nnested) (k : Fin nStates)
-         (hSk : StateEqNoRec E₀ I (S k) ((S k₀).fam (.inr a₁)))
-         (c₁ : Fin ((S k₀).sig.auxNctors a₁)),
-         let aux₁ := (E₀.get (S k₀).head).block.auxSorts a₁
-         let c' := c₁.cast aux₁.nctors_eq.symm
-         let c_k : Fin ((S k).sig.nctors (S k).sort) := c'.cast hSk.nctors_eq.symm
-         let hc := (hvalid k).ctors c_k
-         (∀ (fd : Fin ((S k).sig.ctors (S k).sort c_k).nfields)
-            (his : hc.isChild fd = true) (k' : Fin nStates)
-            (htgt : (hc.ordChild fd his).target = .inr k'),
-            NestedOrdEdgeBacked S (S k₀) a₁ c₁ hSk (hc.ordChild fd his) k' htgt ∨
-            rank k' < rank k₀) ∧
-         (∀ (r : Fin ((S k₀).fam (.inr a₁) |>.sig.ctors ((S k₀).fam (.inr a₁)).sort c').nrecFields)
-            (k' : Fin nStates),
-            NestedRecTargetMatches S ((S k₀).fam (.inr a₁)) c' r k' →
-            NestedRecEdgeBacked S (S k₀) a₁ c₁ r k' ∨
-            rank k' < rank k₀))
+  rank : ∃ (famIdx : (k₀ : Fin nStates) → (S k₀).sig.SortIdx → Fin nStates)
+      (rank : Fin nStates → Nat)
+      (hstate : ∀ k₀ t, StateEqNoRec E₀ I (S (famIdx k₀ t)) ((S k₀).fam t)),
+    (∀ k₀, famIdx k₀ (.inl (S k₀).sort) = k₀) ∧
+    ∀ k₀ : Fin nStates, NestedRankAt S hvalid famIdx rank hstate k₀
   /-- Every `(M8)` IH slot of the new block `I` matches a child or native recursive field
   of its auxiliary container state. -/
   ihChild : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs),
@@ -1077,7 +1370,7 @@ structure Inductive.NestedSupported₀ (E₀ : Env ζ₀) (I : Inductive ζ₀ �
       ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl)
   primAuxParamsUniform : ∀ s c r (a : Fin ι.nnested),
     (ι.ctors s c).recursiveTarget r = .inr a →
-    ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl
+    ∀ q, ((I.auxSorts a).params q).SelfUniformNoRec E₀ I le_rfl (I.params.map (.step .refl))
   graph : ∃ (nStates : Nat) (S : Fin nStates → NestedState E₀ I)
       (auxIdx : Fin ι.nnested → Fin nStates)
       (hvalid : ∀ k, NestedStateValid₀ (E₀ := E₀) (I := I) S (S k))
@@ -1137,7 +1430,7 @@ theorem nestedSupported₀_of_positive_states
         ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl))
     (hprimAuxUniform : ∀ s c r (a : Fin ι.nnested),
       (ι.ctors s c).recursiveTarget r = .inr a →
-      ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl)
+      ∀ q, ((I.auxSorts a).params q).SelfUniformNoRec E₀ I le_rfl (I.params.map (.step .refl)))
     {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
     (auxIdx : Fin ι.nnested → Fin nStates)
     (hvalid : ∀ k, Nonempty (NestedStateValid₀ (E₀ := E₀) (I := I) S (S k)))

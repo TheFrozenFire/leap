@@ -586,7 +586,7 @@ def RefsInstalled (k : KM) (M : ModuleArg) (σ : ASection) : Prop :=
 `M.index` in `k` instantiate `σ` with their own names and `depRowOf k σ`. -/
 def SectionOf (k : KM) (M : ModuleArg) (σ : ASection) : Prop :=
   let ownEntries := k.entries.filter (·.owner == some M.index)
-  let ownRows := ownEntries.flatMap (·.rows)
+  let ownRows := ownEntries.flatMap (·.wireRows)
   let ownFn : Nat → Name := fun i => (ownRows[i]?.map (·.name)).getD .anonymous
   RefsInstalled k M σ ∧
   RefsInBounds k σ ∧
@@ -606,7 +606,7 @@ def Realized (k : KM) (M : ModuleArg) (σ : ASection) (ν : Nat → Name) (new :
   (∀ i, i < σ.rowCount → FreshName k.toK.entries (ν i)) ∧
   FixedPreserving σ ν ∧
   RecSuffixPreserving σ ν ∧
-  new.flatMap (·.rows) = σ.inst ν (depRowOf k σ) ∧
+  new.flatMap (·.wireRows) = σ.inst ν (depRowOf k σ) ∧
   σ.blocks.map (·.length) = new.map (·.rows.length) ∧
   (∀ e ∈ new, e.checked = true ∧ e.owner = some M.index ∧ e.imported = true) ∧
   (∀ i e, new[i]? = some e → ∀ r ∈ e.rows, ∀ qk fam eqName,

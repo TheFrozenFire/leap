@@ -1,5 +1,11 @@
-import Metalean.Checker.Value.NoRecSound
-import Metalean.Checker.Value.PartialHead
+module
+
+public import Metalean.Checker.Value.NoRecSound
+public import Metalean.Checker.Value.PartialHead
+import Metalean.Typing.Map
+import Metalean.Typing.InstLevel
+
+@[expose] public section
 
 /-!
 # Family-Only Axiom World → `DefeqNoRec` Bridge (`FamAxBridge`)
@@ -2919,7 +2925,7 @@ theorem famAuxTerm_instL {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : In
   simp only [Ctx.map_instL, Ctx.instL_instL]
   rfl
 
-private theorem auxParams_here_var {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+theorem auxParams_here_var {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
     {ℓ n : Nat} (a : Fin ι.nnested) (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
     (q : Fin (I.auxSorts a).containerSig.nparams) :

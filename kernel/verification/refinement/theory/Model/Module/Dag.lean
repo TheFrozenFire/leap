@@ -144,7 +144,7 @@ def ArtCert (secOfHash : Digest → Option ASection) (k : KM) (idx : ModIdx) (ts
       ∃ ridx rart, ridx ∈ closureReach k.artifacts art.direct ∧
         k.artifactOf ridx = some rart ∧ rart.name = p.1 ∧ rart.hash = p.2) ∧
     RefsInBounds k σ ∧
-    ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) =
+    ((k.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows) =
       σ.inst (fun i => (art.rows[i]?).getD .anonymous) (depRowOf k σ) ∧
     σ.blocks.map (·.length) = ((k.entries.take ts).filter (·.owner == some idx)).map (·.rows.length) ∧
     art.rows.length = σ.rowCount ∧
@@ -271,7 +271,7 @@ theorem ArtifactsCertified.of_flushed {secOfHash : Digest → Option ASection} {
       ((k.entries.take ts).filter (·.owner == some idx)).map (fun e => { e with checked := true }) := by
     simp [KM.flushed, ← List.map_take, List.filter_map, Function.comp_def]
   refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
-  · change ((k.flushed.entries.take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change ((k.flushed.entries.take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [hf, List.flatMap_map]
     exact h7
   · change σ.blocks.map (·.length) = ((k.flushed.entries.take ts).filter (·.owner == some idx)).map
@@ -287,7 +287,7 @@ theorem ArtifactsCertified.of_append_entry {secOfHash : Digest → Option ASecti
   have hts : ts ≤ k.entries.length := hinv.artifactsMono.2 _ hp
   have ht : (k.entries ++ [e]).take ts = k.entries.take ts := List.take_append_of_le_length hts
   refine ⟨σ, h1, h2, h3, h4, h5, h6, ?_, ?_, h9, h10⟩
-  · change (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [ht]
     exact h7
   · change σ.blocks.map (·.length) = (((k.entries ++ [e]).take ts).filter (·.owner == some idx)).map
@@ -365,7 +365,7 @@ theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} 
     refine ⟨refName, refHash, idx', art', hs, ?_, hi⟩
     rw [show refName = (refName, refHash).1 from rfl, hbyName _ (List.mem_of_getElem? hs)]
     exact hby
-  · change (((k.entries.take mk.len).take ts).filter (·.owner == some idx)).flatMap (·.rows) = _
+  · change (((k.entries.take mk.len).take ts).filter (·.owner == some idx)).flatMap (·.wireRows) = _
     rw [htake, hdep]
     exact h7
   · change σ.blocks.map (·.length) = (((k.entries.take mk.len).take ts).filter
@@ -419,7 +419,7 @@ theorem ArtifactsCertified.of_commitModule {secOfHash : Digest → Option ASecti
     have hrowsEq : (fun i : Nat => (((rowNamesOf (k.flushed.entries.filter
         (·.owner == some M.index)))[i]?).getD (Lean.Name.anonymous : Name))) =
         (fun i : Nat => ((((k.flushed.entries.filter (·.owner == some M.index)).flatMap
-          (·.rows))[i]?).map (fun r : Row => r.name)).getD (Lean.Name.anonymous : Name)) := by
+          (·.wireRows))[i]?).map (fun r : Row => r.name)).getD (Lean.Name.anonymous : Name)) := by
       funext i
       simp [rowNamesOf, List.getElem?_map]
     refine ⟨σ, hreg, hrefs.1.symm, ?_, hrefs.2.2.2.2.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -631,6 +631,23 @@ structure DagSite where
   step : Nat
   deriving DecidableEq, Repr
 
+/-- Lexicographic order on `DagSite`: `(r₁, s₁) < (r₂, s₂)` iff `r₁ < r₂ ∨ (r₁ = r₂ ∧ s₁ < s₂)`. -/
+def DagSite.lt (a b : DagSite) : Prop :=
+  a.run < b.run ∨ (a.run = b.run ∧ a.step < b.step)
+
+/-- `DagSite.lt` is well-founded (enabling strong induction over acyclic families).
+Proof idea: inverse image of `Prod.Lex Nat.lt Nat.lt` under `fun s => (s.run, s.step)`. -/
+theorem DagSite.lt_wf : WellFounded DagSite.lt := by
+  refine Subrelation.wf
+    (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun s : DagSite => (s.run, s.step))) ?_
+    (InvImage.wf _ (WellFounded.prod_lex Nat.lt_wfRel.wf Nat.lt_wfRel.wf))
+  intro a b hab
+  exact Prod.lex_def.mpr hab
+
+/-- Each run's steps increase in `DagSite.lt`. -/
+theorem DagSite.lt_step (r s : Nat) : DagSite.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
+  Or.inr ⟨rfl, Nat.lt_succ_self s⟩
+
 /-- One transition in a multi-process `KM` DAG, with sites ordered by `lt`: either a local `KM.Step`
 (non-import), a certified module import referencing an earlier site's emitted bytes, a bootstrap
 load referencing an earlier site's quiescent snapshot, or a thaw referencing an earlier site's
@@ -732,7 +749,7 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
 
 /-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
 for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition` along a
-well-founded site order `lt` in which each run's steps increase (such as `InvImage (· < ·) rank`), either
+well-founded site order `lt` in which each run's steps increase (`DagSite.lt` is one), either
 `emitted` contains an explicit BLAKE3 collision, or every state at every site satisfies `KM.Inv`
 (and hence `Model.Sound (stateAt s).toK`) and `ArtifactsCertified (secOfHashFrom blake3 emitted)`.
 Proof idea: excluded middle on `NoHashCollision blake3 emitted`; in the collision-free branch,
