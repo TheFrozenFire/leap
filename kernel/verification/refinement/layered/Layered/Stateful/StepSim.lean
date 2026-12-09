@@ -573,18 +573,35 @@ theorem stepGraph_sim {st : HostState} {ev : CallEvent}
 
 /-! ### 4. Concurrent `ExecToConcurrent` → `BodyEq` seams & trace simulation -/
 
-/-- Pure arms: for all 9 pure `Call` arms (`newInput`, `strName`, `numName`, `level`, `node`,
-`inspect`, `viewOp`, `releaseMem`, `takeRelease`), `armEquation` uses `Implementation.lift`, so
-`BodyEq` reduces directly to `SourceEq` (and hence `StepGraph` via `stepGraph_iff_retained`). -/
+/-- A lifted core returns exactly the source result. -/
+theorem liftCore_ok {α : Type} {f : Result α} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    {x : α} (h : Leap.Host.liftCore f q = .ok (x, rest)) : f = .ok x := by
+  obtain ⟨v, hv, heq⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective heq
+  exact hv
+
+/-- Pure arms: for the 8 `Call` arms whose `armEquation` is `Implementation.lift` (`strName`,
+`numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`), `BodyEq` reduces
+directly to `SourceEq` (and hence `StepGraph` via `stepGraph_iff_retained`). As a seam for the real
+call this is sound only where the lifted source reaches no host-answered primitive: for M2–M5
+(unpacked inputs, where the packed-base `Pages.get` branch is dead), and not for arms that reach
+`Arc.get_mut` (`level`, `node`, `releaseMem`) or for mapped inputs. -/
 theorem bodyEq_pure_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
     {q : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hpure : match ev.call with
-      | .newInput _ | .strName .. | .numName .. | .level .. | .node ..
+      | .strName .. | .numName .. | .level .. | .node ..
       | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
       | _ => False)
     (hbody : BodyEq ev w q) :
     SourceEq ev w := by
-  sorry
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  cases c with
+  | strName =>
+    obtain ⟨⟨inp, inp'⟩, _⟩ := w; exact liftCore_ok hbody
+  | numName | level | node | viewOp | releaseMem | takeRelease =>
+    obtain ⟨inp, inp'⟩ := w; exact liftCore_ok hbody
+  | inspect => exact liftCore_ok hbody
+  | _ => exact hpure.elim
 
 /-! #### Seam A: Concurrent checkpoint draw tracking (`Host.CheckpointLog` / `Host.Checkpoint`) -/
 
