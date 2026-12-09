@@ -495,6 +495,365 @@ theorem utf8_toUTF8 (s : String) : utf8 s.toUTF8.toList = some s := by
   rfl
 
 
+/-- A level the arena marks closed is closed in a projection whose levels are the arena's. -/
+theorem levelClosed_of_arena {levels : verified_arena.Arena level_ast.Univ} {Vl : Array (LevelView Nat)}
+    (hbelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell levels i = some u → i < arenaLen levels)
+    (hrows : (arenaList levels).map (·.map levelView) = Vl.toList.map some) {l : U32}
+    (h : Layered.Terms.LevelClosedA (arenaCell levels) l) : LevelClosed Vl l.val := by
+  have hget : ∀ (i : Nat) (u : level_ast.Univ), arenaCell levels i = some u →
+      Vl[i]? = some (levelView u) := by
+    intro i u hu
+    have hi : i < arenaLen levels := hbelow i u hu
+    have e := congrArg (fun l => l[i]?) hrows
+    simp only [arenaList, List.getElem?_map, List.getElem?_range hi, Option.map_some, hu,
+      Array.getElem?_toList] at e
+    cases hv : Vl[i]? with
+    | none => rw [hv] at e; cases e
+    | some v => rw [hv] at e; cases Option.some.inj e; rfl
+  induction h with
+  | zero hz => exact .zero (by rw [hget _ _ hz]; rfl)
+  | succ hs _ ih => exact .succ (by rw [hget _ _ hs]; rfl) ih
+  | max hm _ _ iha ihb => exact .max (by rw [hget _ _ hm]; rfl) iha ihb
+  | imax hm _ _ iha ihb => exact .imax (by rw [hget _ _ hm]; rfl) iha ihb
+
+/-- Two strictly increasing lists with the same elements are equal. -/
+theorem eq_of_strictMono_mem : ∀ {l₁ l₂ : List Nat}, l₁.Pairwise (· < ·) → l₂.Pairwise (· < ·) →
+    (∀ x, x ∈ l₁ ↔ x ∈ l₂) → l₁ = l₂
+  | [], [], _, _, _ => rfl
+  | [], b :: _, _, _, hm => absurd ((hm b).mpr (by simp)) (by simp)
+  | a :: _, [], _, _, hm => absurd ((hm a).mp (by simp)) (by simp)
+  | a :: l₁, b :: l₂, h₁, h₂, hm => by
+    rw [List.pairwise_cons] at h₁ h₂
+    have hab : a = b := by
+      rcases List.mem_cons.mp ((hm a).mp (by simp)) with h | h
+      · exact h
+      rcases List.mem_cons.mp ((hm b).mpr (by simp)) with h' | h'
+      · exact h'.symm
+      have := h₂.1 a h; have := h₁.1 b h'; omega
+    subst hab
+    congr 1
+    refine eq_of_strictMono_mem h₁.2 h₂.2 fun x => ⟨fun hx => ?_, fun hx => ?_⟩
+    · rcases List.mem_cons.mp ((hm x).mp (List.mem_cons_of_mem _ hx)) with h | h
+      · have := h₁.1 x hx; omega
+      · exact h
+    · rcases List.mem_cons.mp ((hm x).mpr (List.mem_cons_of_mem _ hx)) with h | h
+      · have := h₂.1 x hx; omega
+      · exact h
+
+/-- `EncodeBootstrapRegistrySpec`'s conclusion for one encoder run, over the level range bound and the
+`declK` premise on `V`. -/
+theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hkl : SortUnstableByKeyLaw)
+    {input : parse.Input} {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
+    {reg : alloc.vec.Vec U8} (hv : BootstrapViewsOK input sections)
+    (hbelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u →
+      i < arenaLen input.t.u.levels)
+    (henc : parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain =
+      Result.ok (.Ok reg))
+    {declCount : Nat}
+    (hds : ∃ ds : List U32, ds.Nodup ∧ ds.length = declCount ∧
+        ∀ k : U32, k ∈ ds ↔ ∃ d, lookupDeclInMap input.env.decls k = Result.ok (some d)) :
+    ∃ R : RegistryProjection,
+      decodeRegistry (u8ListToUInt8 reg.val) declCount (arenaLen input.env.names) = some R ∧
+      BootstrapRegistryOf input sections toolchain R ∧
+      ∀ V : ImageProjection,
+        WriterRowsWith input (some R) V.rows →
+        V.decls.toList.Pairwise (fun a b => a.name < b.name) →
+        (∀ row ∈ V.decls, row.name < 2 ^ 32) →
+        (∀ row ∈ V.decls, (declK row).isSome) →
+        RegistryOwnership V R ∧ RegistryLevelsClosed V R := by
+  obtain ⟨ids, triples, modules, hreg, hidsL, hmodL, htriM, htriN, htriS, hidsB, htriB, htriE, hsec⟩ :=
+    hlayout input sections toolchain reg hkl hv henc
+  have hm := hv.modulesOK
+  simp only at hm
+  choose inst nmStr tbl nms lvs tms rws hlk hdv het hdec hcnt hdn hlc using hm
+  -- The layout spec's section data are the chosen views
+  have hsec' : ∀ ord (hord : ord < sections.val.length),
+      ids[ord]? = some ⟨(sections.val[ord]'hord).1.val, u8ListToUInt8 (sections.val[ord]'hord).2.val,
+        provenanceByte (inst ord hord).provenance⟩ ∧
+      modules[ord]? = some (encModule (nmStr ord hord).toUTF8.toList
+        ((inst ord hord).direct.val.map (·.val)) (u8ListToUInt8 (tbl ord hord).val)) ∧
+      (nmStr ord hord).toUTF8.toList.length < 2 ^ 32 ∧ (inst ord hord).direct.val.length < 2 ^ 32 := by
+    intro ord hord
+    obtain ⟨i', s', t', hl', hd', ht', hid, hmo, hsl, hdl⟩ := hsec ord hord
+    rw [hlk ord hord] at hl'
+    cases Option.some.inj (Result.ok_injective hl')
+    rw [hdv ord hord] at hd'
+    cases Option.some.inj hd'
+    rw [het ord hord] at ht'
+    cases Result.ok_injective ht'
+    exact ⟨hid, hmo, hsl, hdl⟩
+  -- Owner triples are the declaration rows of the sections
+  have hru : ∀ (c : Usize) (r : Nat), r < c.val → ∃ ru : Usize, ru.val = r := fun c r hr =>
+    ⟨Usize.ofNatCore r (by have := c.hBounds; omega), by simp [Usize.ofNatCore]⟩
+  have hOT : ∀ t, OwnerTriple input sections t ↔ ∃ (hord : t.2.1 < sections.val.length)
+      (hr : t.2.2 < (rws t.2.1 hord).length), ((rws t.2.1 hord)[t.2.2]'hr).name = t.1 := by
+    intro t
+    constructor
+    · rintro ⟨hord, i', c, nm, hl, hc, hlt, hdecl, hnm⟩
+      rw [hlk t.2.1 hord] at hl
+      cases Option.some.inj (Result.ok_injective hl)
+      obtain ⟨cnt, hcnt', hcv⟩ := hcnt t.2.1 hord
+      rw [hcnt'] at hc
+      cases Result.ok_injective hc
+      have hr : t.2.2 < (rws t.2.1 hord).length := by omega
+      obtain ⟨ru, hruv⟩ := hru _ t.2.2 hlt
+      obtain ⟨k, hk, hkv⟩ := hdn t.2.1 hord t.2.2 hr ru hruv
+      rw [hdecl ru hruv] at hk
+      cases Option.some.inj (Result.ok_injective hk)
+      exact ⟨hord, hr, by rw [← hkv, hnm]⟩
+    · rintro ⟨hord, hr, hname⟩
+      obtain ⟨cnt, hcnt', hcv⟩ := hcnt t.2.1 hord
+      obtain ⟨ru, hruv⟩ := hru cnt t.2.2 (by omega)
+      obtain ⟨k, hk, hkv⟩ := hdn t.2.1 hord t.2.2 hr ru hruv
+      refine ⟨hord, inst t.2.1 hord, cnt, k, hlk t.2.1 hord, hcnt', by omega, fun ix hix => ?_, by rw [hkv, hname]⟩
+      have : ix = ru := UScalar.eq_of_val_eq (hix.trans hruv.symm)
+      rw [this]; exact hk
+  have hdecDet : ∀ ord (hord : ord < sections.val.length) (i' : parse.artifact.Installed) (t' : Slice U8)
+      ns ls ts rs,
+      lookupArtifactInMap input.views.artifacts (sections.val[ord]'hord).1 = Result.ok (some i') →
+      storage.packed.MappedArtifactRows.encoded_tables i'.rows = Result.ok t' →
+      decodeArtifactTables (arenaLen input.env.names) (u8ListToUInt8 t'.val) = some (ns, ls, ts, rs) →
+      rs = rws ord hord := by
+    intro ord hord i' t' ns ls ts rs hl ht hd
+    rw [hlk ord hord] at hl
+    cases Option.some.inj (Result.ok_injective hl)
+    rw [het ord hord] at ht
+    cases Result.ok_injective ht
+    rw [hdec ord hord] at hd
+    cases hd
+    rfl
+  -- Owner names are the declared keys, once each
+  have hNameMem : ∀ m, m ∈ triples.map (·.1) ↔ ∃ (k : U32) (d : env.Decl),
+      lookupDeclInMap input.env.decls k = Result.ok (some d) ∧ k.val = m := by
+    intro m
+    constructor
+    · intro hm
+      obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hm
+      obtain ⟨hord, hr, hname⟩ := (hOT t).mp ((htriM t).mp ht)
+      obtain ⟨k, d, hk, hl⟩ := hv.ownersDeclared t.2.1 hord (inst t.2.1 hord) (tbl t.2.1 hord)
+        (nms t.2.1 hord) (lvs t.2.1 hord) (tms t.2.1 hord) (rws t.2.1 hord) (hlk _ _) (het _ _) (hdec _ _)
+        _ (List.getElem_mem hr)
+      exact ⟨k, d, hl, by rw [hk, hname]⟩
+    · rintro ⟨k, d, hl, rfl⟩
+      obtain ⟨ord, hord, i', t', ns, ls, ts, rs, r, hr, hl', ht', hd', hname⟩ := hv.ownersComplete k d hl
+      have hrs := hdecDet ord hord i' t' ns ls ts rs hl' ht' hd'
+      subst hrs
+      exact List.mem_map.mpr ⟨(k.val, ord, r), (htriM _).mpr ((hOT _).mpr ⟨hord, hr, hname⟩), rfl⟩
+  have hNamesNodup : (triples.map (·.1)).Nodup := by
+    refine List.Nodup.map_on (fun x hx y hy hxy => ?_) htriN
+    obtain ⟨ho1, hr1, hn1⟩ := (hOT x).mp ((htriM x).mp hx)
+    obtain ⟨ho2, hr2, hn2⟩ := (hOT y).mp ((htriM y).mp hy)
+    obtain ⟨heo, her⟩ := hv.ownersUnique x.2.1 y.2.1 ho1 ho2 (inst _ ho1) (inst _ ho2) (tbl _ ho1)
+      (tbl _ ho2) _ _ _ _ _ _ (rws _ ho1) (rws _ ho2) x.2.2 y.2.2 hr1 hr2 (hlk _ _) (hlk _ _) (het _ _)
+      (het _ _) (hdec _ _) (hdec _ _) (by rw [hn1, hn2, hxy])
+    obtain ⟨a, b, c⟩ := x
+    obtain ⟨a', b', c'⟩ := y
+    simp only at heo her hxy
+    subst heo her hxy
+    rfl
+  obtain ⟨ds, hdsN, hdsL, hdsM⟩ := hds
+  have hcount : triples.length = declCount := by
+    have hperm : (triples.map (·.1)).Perm (ds.map (·.val)) := by
+      rw [List.perm_ext_iff_of_nodup hNamesNodup
+        (List.Nodup.map (fun a b h => UScalar.eq_of_val_eq h) hdsN)]
+      intro m
+      rw [hNameMem m]
+      constructor
+      · rintro ⟨k, d, hl, rfl⟩
+        exact List.mem_map.mpr ⟨k, (hdsM k).mpr ⟨d, hl⟩, rfl⟩
+      · intro hm
+        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hm
+        obtain ⟨d, hl⟩ := (hdsM k).mp hk
+        exact ⟨k, d, hl, rfl⟩
+    have := hperm.length_eq
+    simp only [List.length_map] at this
+    rw [this, hdsL]
+  -- The registry's per-section lists
+  obtain ⟨names, hnamesD⟩ : ∃ l : List (List UInt8),
+      l = List.ofFn (n := sections.val.length) fun i => (nmStr i i.2).toUTF8.toList := ⟨_, rfl⟩
+  obtain ⟨directs, hdirsD⟩ : ∃ l : List (List Nat),
+      l = List.ofFn (n := sections.val.length) fun i => (inst i i.2).direct.val.map (·.val) := ⟨_, rfl⟩
+  obtain ⟨tables, htabsD⟩ : ∃ l : List (List UInt8),
+      l = List.ofFn (n := sections.val.length) fun i => u8ListToUInt8 (tbl i i.2).val := ⟨_, rfl⟩
+  obtain ⟨mods, hmodsD⟩ : ∃ l : List BootModule,
+      l = List.ofFn (n := sections.val.length) fun i => BootModule.mk (nmStr i i.2)
+        ((inst i i.2).direct.val.map (·.val)) (nms i i.2) (lvs i i.2) (tms i i.2) (rws i i.2) := ⟨_, rfl⟩
+  have hnamesL : names.length = sections.val.length := by rw [hnamesD]; simp
+  have hdirsL : directs.length = sections.val.length := by rw [hdirsD]; simp
+  have htabsL : tables.length = sections.val.length := by rw [htabsD]; simp
+  have hmodsL : mods.length = sections.val.length := by rw [hmodsD]; simp
+  have hnamesG : ∀ k (hk : k < names.length), names[k] = (nmStr k (by omega)).toUTF8.toList := by
+    intro k hk; subst hnamesD; simp [List.getElem_ofFn]
+  have hdirsG : ∀ k (hk : k < directs.length),
+      directs[k] = (inst k (by omega)).direct.val.map (·.val) := by
+    intro k hk; subst hdirsD; simp [List.getElem_ofFn]
+  have htabsG : ∀ k (hk : k < tables.length), tables[k] = u8ListToUInt8 (tbl k (by omega)).val := by
+    intro k hk; subst htabsD; simp [List.getElem_ofFn]
+  have hmodsG : ∀ k (hk : k < mods.length), mods[k] = BootModule.mk (nmStr k (by omega))
+      ((inst k (by omega)).direct.val.map (·.val)) (nms k (by omega)) (lvs k (by omega))
+      (tms k (by omega)) (rws k (by omega)) := by
+    intro k hk; subst hmodsD; simp [List.getElem_ofFn]
+  have hmodEq : modules = ((List.range ids.length).filterMap fun k => do
+      let n ← names[k]?; let d ← directs[k]?; let t ← tables[k]?
+      pure (encBlob n ++ encU32Table d ++ t)) := by
+    have hfm : ((List.range ids.length).filterMap fun k => do
+          let n ← names[k]?; let d ← directs[k]?; let t ← tables[k]?
+          pure (encBlob n ++ encU32Table d ++ t)) =
+        (List.range ids.length).map fun k =>
+          encBlob (names.getD k List.nil) ++ encU32Table (directs.getD k List.nil) ++ tables.getD k List.nil := by
+      rw [← List.filterMap_eq_map]
+      apply List.filterMap_congr
+      intro k hk
+      have hk' := List.mem_range.mp hk
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show k < names.length by omega),
+        List.getElem?_eq_getElem (show k < directs.length by omega),
+        List.getElem?_eq_getElem (show k < tables.length by omega)]
+    rw [hfm]
+    apply List.ext_getElem?
+    intro k
+    by_cases hk : k < sections.val.length
+    · rw [(hsec' k hk).2.1, List.getElem?_map, List.getElem?_range (by omega), Option.map_some,
+        List.getD_eq_getElem (hn := by omega), List.getD_eq_getElem (hn := by omega),
+        List.getD_eq_getElem (hn := by omega), hnamesG, hdirsG, htabsG]
+      rfl
+    · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by simp; omega)]
+  -- Decoding the layout
+  have htc : (u8ListToUInt8 toolchain.val).length = 32 := by
+    simp [u8ListToUInt8, toolchain.property]
+  have hidsOK : ∀ i ∈ ids, i.digest.length = 32 ∧ i.provenance ≤ 2 ∧ i.module < 2 ^ 32 := by
+    intro i hi
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
+    have hk' : k < sections.val.length := by omega
+    have e : ids[k] = ⟨(sections.val[k]'hk').1.val, u8ListToUInt8 (sections.val[k]'hk').2.val,
+        provenanceByte (inst k hk').provenance⟩ :=
+      Option.some.inj ((List.getElem?_eq_getElem hk).symm.trans (hsec' k hk').1)
+    rw [e]
+    refine ⟨by simp [u8ListToUInt8, (sections.val[k]'hk').2.property], ?_, ?_⟩
+    · cases (inst k hk').provenance <;> simp [provenanceByte]
+    · have := (sections.val[k]'hk').1.hBounds; simpa using this
+  have hdecR := decodeRegistry_bootLayout (u8ListToUInt8 toolchain.val) ids
+    (triples.map fun t => (t.2.1, t.2.2)) names directs tables mods declCount (arenaLen input.env.names)
+    htc hidsOK
+    ⟨by simp [hcount], fun p hp => by obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hp; exact htriE t ht⟩
+    ⟨by omega, by omega, by omega, by omega⟩
+    (fun k hk => by
+      have hk' : k < sections.val.length := by omega
+      refine ⟨by omega, by omega, by omega, ?_, ?_, ?_, ?_⟩
+      · rw [hnamesG, hmodsG]; exact utf8_toUTF8 _
+      · rw [hdirsG, hmodsG]
+      · rw [hdirsG]; intro x hx
+        obtain ⟨y, -, rfl⟩ := List.mem_map.mp hx
+        have := y.hBounds; simpa using this
+      · rw [htabsG, hmodsG]; exact hdec k hk')
+    ⟨by omega, by omega, fun nm hnm => by
+        obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hnm
+        rw [hnamesG]; exact (hsec' k (by omega)).2.2.1,
+      fun d hd => by
+        obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hd
+        rw [hdirsG, List.length_map]; exact (hsec' k (by omega)).2.2.2⟩
+  refine ⟨⟨u8ListToUInt8 toolchain.val, ids, triples.map fun t => (t.2.1, t.2.2), mods⟩,
+    by rw [hreg, hmodEq]; exact hdecR, ⟨rfl, hidsL, hmodsL, fun ord hord => ?_⟩, ?_⟩
+  · exact ⟨inst ord hord, nmStr ord hord, tbl ord hord, nms ord hord, lvs ord hord, tms ord hord,
+      rws ord hord, hlk ord hord, hdv ord hord, het ord hord, hdec ord hord, (hsec' ord hord).1,
+      by rw [List.getElem?_eq_getElem (show ord < mods.length by omega), hmodsG]⟩
+  intro V hrows hasc hbnd hsome
+  have hVdecls : ∀ k : U32, observe (lookupDeclInMap input.env.decls k) =
+      match V.decls.find? (·.name = k.val) with
+      | some row => match declK row with | some d => .present d | none => .nonreturn
+      | none => .absent := hrows.decls
+  -- `V`'s names are the declared keys
+  have hVmem : ∀ m, m ∈ V.decls.toList.map (·.name) ↔ ∃ (k : U32) (d : env.Decl),
+      lookupDeclInMap input.env.decls k = Result.ok (some d) ∧ k.val = m := by
+    intro m
+    constructor
+    · intro hm
+      obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hm
+      have hrowA : row ∈ V.decls := Array.mem_toList_iff.mp hrow
+      obtain ⟨k, hkv⟩ : ∃ k : U32, k.val = row.name :=
+        ⟨U32.ofNatCore row.name (hbnd row hrowA), by simp [U32.ofNatCore]⟩
+      have hk := hVdecls k
+      cases hf : V.decls.find? (·.name = k.val) with
+      | none =>
+        exact absurd (Array.find?_eq_none.mp hf row hrowA) (by simp [hkv])
+      | some row' =>
+        have hrow'mem := Array.mem_of_find?_eq_some hf
+        obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp (hsome row' hrow'mem)
+        rw [hf] at hk
+        simp only [hd] at hk
+        exact ⟨k, d, observe_present.mp hk, hkv⟩
+    · rintro ⟨k, d, hl, rfl⟩
+      have hk := hVdecls k
+      rw [observe_present.mpr hl] at hk
+      cases hf : V.decls.find? (·.name = k.val) with
+      | none => rw [hf] at hk; cases hk
+      | some row =>
+        have hn : row.name = k.val := by simpa using Array.find?_some hf
+        exact List.mem_map.mpr ⟨row, Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hf), hn⟩
+  have hVnodup : (V.decls.toList.map (·.name)).Nodup :=
+    (List.pairwise_map.mpr hasc).imp (fun h => Nat.ne_of_lt h)
+  have hLV : triples.map (·.1) = V.decls.toList.map (·.name) := by
+    have hperm : (triples.map (·.1)).Perm (V.decls.toList.map (·.name)) := by
+      rw [List.perm_ext_iff_of_nodup hNamesNodup hVnodup]
+      intro m; rw [hNameMem, hVmem]
+    refine eq_of_strictMono_mem (((List.pairwise_map.mpr htriS).and hNamesNodup).imp
+      fun h => Nat.lt_of_le_of_ne h.1 h.2) (List.pairwise_map.mpr hasc) (fun m => hperm.mem_iff)
+  have hlenTV : triples.length = V.decls.size := by
+    have := congrArg List.length hLV
+    simpa using this
+  refine ⟨⟨by simp [hlenTV], ?_, ?_⟩, ?_⟩
+  · rintro o r n ⟨m, row, hm, hrow, hname⟩
+    have ho : o < sections.val.length := by
+      have := (List.getElem?_eq_some_iff.mp hm).1; simp only at this; omega
+    have hmo : m = mods[o]'(by omega) := by
+      have := (List.getElem?_eq_some_iff.mp hm).2; exact this.symm
+    rw [hmo, hmodsG] at hrow
+    obtain ⟨hr, hrow⟩ := List.getElem?_eq_some_iff.mp hrow
+    have hOTt : OwnerTriple input sections (n, o, r) :=
+      (hOT _).mpr ⟨ho, hr, by rw [hrow]; exact hname⟩
+    obtain ⟨i, hi, hti⟩ := List.getElem_of_mem ((htriM _).mpr hOTt)
+    refine ⟨i, ?_, ?_⟩
+    · have hfeq : V.decls.findIdx? (·.name = n) =
+          V.decls.toList.findIdx? (fun r => decide (r.name = n)) := by cases V.decls; simp
+      rw [recordOf, hfeq, List.findIdx?_eq_some_iff_getElem]
+      have hiV : i < V.decls.toList.length := by simp [← hlenTV]; exact hi
+      have hni : (V.decls.toList[i]'hiV).name = n := by
+        have := congrArg (fun l => l[i]?) hLV
+        simp only [List.getElem?_map, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiV,
+          Option.map_some, Option.some.injEq] at this
+        rw [← this, hti]
+      refine ⟨hiV, by simpa using hni, fun j hj => ?_⟩
+      have hjV : j < V.decls.toList.length := by omega
+      intro hjn
+      have hjn' : (V.decls.toList[j]'hjV).name = n := by simpa using hjn
+      have hnd := List.nodup_iff_injective_get.mp hVnodup
+      have : (⟨j, by simpa using hjV⟩ : Fin (V.decls.toList.map (·.name)).length) = ⟨i, by simpa using hiV⟩ :=
+        hnd (by simp only [List.get_eq_getElem, List.getElem_map]; rw [hjn', hni])
+      simp at this; omega
+    · simp only [List.getElem?_map, List.getElem?_eq_getElem hi, hti, Option.map_some]
+  · intro i hi
+    have hiT : i < triples.length := by omega
+    have hiV : i < V.decls.toList.length := by simpa using hi
+    obtain ⟨hord, hr, hname⟩ := (hOT _).mp ((htriM _).mp (List.getElem_mem hiT))
+    have hni : (V.decls.toList[i]'hiV).name = (triples[i]'hiT).1 := by
+      have := congrArg (fun l => l[i]?) hLV
+      simp only [List.getElem?_map, List.getElem?_eq_getElem hiT, List.getElem?_eq_getElem hiV,
+        Option.map_some, Option.some.injEq] at this
+      exact this.symm
+    refine ⟨(triples[i]'hiT).2.1, (triples[i]'hiT).2.2, V.decls[i], ?_, by simp, ?_⟩
+    · simp only [List.getElem?_map, List.getElem?_eq_getElem hiT, Option.map_some]
+    · refine ⟨mods[(triples[i]'hiT).2.1]'(by omega), (rws _ hord)[(triples[i]'hiT).2.2]'hr,
+        List.getElem?_eq_getElem (show (triples[i]'hiT).2.1 < mods.length by omega), ?_, ?_⟩
+      · rw [hmodsG]; exact List.getElem?_eq_getElem hr
+      · rw [hname]; simpa using hni.symm
+  · intro m hm e he he0
+    obtain ⟨o, ho, rfl⟩ := List.getElem_of_mem hm
+    have ho' : o < mods.length := ho
+    change e ∈ (mods[o]'ho').levels at he
+    rw [hmodsG] at he
+    obtain ⟨l, hl, hcl⟩ := hlc o (by omega) e he he0
+    rw [← hl]
+    exact levelClosed_of_arena hbelow hrows.levels hcl
+
 /-! ### 4. Assembly -/
 
 /-- `EncodeBootstrapRegistrySpec` from the layout spec and the decoder round trip; the owner order
@@ -502,6 +861,7 @@ is the declaration order of `V` (`WriterRowsWith`, ascending `V.decls`), which g
 `RegistryOwnership`, and the levels of the decoded tables are `V`'s closed levels. -/
 theorem encode_bootstrap_registry_of_parts (hlayout : EncodeBootstrapLayoutSpec) :
     EncodeBootstrapRegistrySpec := by
-  sorry
+  intro hkl input sections toolchain reg hv henc declCount hds
+  exact encode_bootstrap_registry_core hlayout hkl hv hv.levelsBelow henc hds
 
 end Layered.Check
