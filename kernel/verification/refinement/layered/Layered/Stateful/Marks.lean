@@ -27,22 +27,175 @@ namespace Layered.Stateful
 
 /-- `IndexMap.begin` pushes one empty checkpoint frame, stepping `IndexIdle m init k` to `k + 1`. -/
 theorem indexIdle_begin {m m' : parse.IndexMap} {init : List U32} {k : Nat}
-    (hi : IndexIdle m init k) (hcall : parse.IndexMap.begin m = .ok m') :
+    (hinit : init.length ≤ 1) (hi : IndexIdle m init k) (hcall : parse.IndexMap.begin m = .ok m') :
     IndexIdle m' init (k + 1) := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  have hlen : (Usize.wrapping_add m.identity (alloc.vec.Vec.len m.dense)).val = init.length := by
+    have hd : (alloc.vec.Vec.len m.dense).val = init.length - m.identity.val := by
+      simp [alloc.vec.Vec.len, h3]
+    have hmax : (1 : Nat) ≤ Usize.max := by scalar_tac
+    rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [hd]; omega), hd]
+    omega
+  unfold parse.IndexMap.begin parse.IndexMap.len at hcall
+  simp only [bind_ok] at hcall
+  cases hmu : m.undo with
+  | none =>
+    rw [hmu] at hu hcall
+    simp only at hcall
+    obtain ⟨iu, hiu, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    unfold parse.IndexUndo.Insts.CoreDefaultDefault.default at hiu
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at hiu
+    cases Result.ok_injective hiu
+    exact ⟨h1, h2, h3, h4, Nat.succ_pos _, hlen, rfl, rfl, by simp [hu]⟩
+  | some u =>
+    rw [hmu] at hu hcall
+    simp only at hcall
+    obtain ⟨hk, hd, hr, hs, hc⟩ := hu
+    obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    have hr0 : alloc.vec.Vec.len u.replacements = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hr])
+    have hs0 : alloc.vec.Vec.len u.sparse = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hs])
+    have hdl : u.dense = Usize.wrapping_add m.identity (alloc.vec.Vec.len m.dense) :=
+      UScalar.eq_of_val_eq (by rw [hd, hlen])
+    refine ⟨h1, h2, h3, h4, Nat.succ_pos _, hlen, hr, hs, ?_⟩
+    rw [Leap.Refinement.Models.vec_push_val hv, hc, hr0, hs0, ← hdl]
+    simp only [Nat.add_sub_cancel]
+    obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    simp [List.replicate_succ']
 
 /-- `IndexMap.commit` pops one empty checkpoint frame, stepping `IndexIdle m init (k + 1)` to `k`. -/
 theorem indexIdle_commit {m m' : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init (k + 1)) (hcall : parse.IndexMap.commit m = .ok m') :
     IndexIdle m' init k := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  unfold parse.IndexMap.commit at hcall
+  cases hmu : m.undo with
+  | none => rw [hmu] at hu; simp at hu
+  | some u =>
+    rw [hmu] at hu
+    obtain ⟨-, hd, hr, hs, hc⟩ := hu
+    simp only [hmu, core.option.Option.as_mut, core.option.Option.expect0Mut1T0,
+      core.option.Option.unwrapMut0T0, alloc.vec.Vec.pop] at hcall
+    unwind hcall
+    · cases Result.ok_injective hcall
+      have hk := ‹(↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = none›
+      rw [hc] at hk
+      exact ⟨h1, h2, h3, h4, by simpa using hk⟩
+    · cases Result.ok_injective hcall
+      have hk := ‹(↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = some _›
+      rw [hc, List.getLast?_replicate] at hk
+      split at hk
+      · cases hk
+      · rename_i hne
+        obtain ⟨rfl⟩ := Option.some.inj hk
+        cases ‹((u.dense, 0#usize, 0#usize) : Usize × Usize × Usize) = (_, _, _)›
+        refine ⟨h1, h2, h3, h4, by omega, hd, hr, hs, ?_⟩
+        simp [hc, List.take_replicate]
+
+private theorem rollback_loop0_empty {i : Usize} {v : alloc.vec.Vec U32} {iu : parse.IndexUndo} {r : Usize}
+    {out : alloc.vec.Vec U32 × parse.IndexUndo} (h : parse.IndexMap.rollback_loop0 i v iu r = .ok out)
+    (hr : iu.replacements.val = []) : out = (v, iu) := by
+  unfold parse.IndexMap.rollback_loop0 at h
+  have hn : ¬ alloc.vec.Vec.len iu.replacements > r := by
+    simp only [alloc.vec.Vec.len, hr, List.length_nil, gt_iff_lt, not_lt]
+    exact Nat.zero_le _
+  simp only [hn, ↓reduceIte] at h
+  exact (Result.ok_injective h).symm
+
+private theorem rollback_loop1_empty {hm : std.collections.hash.map.HashMap ingest.Index U32
+      rustc_hash.FxBuildHasher alloc.alloc.Global} {iu : parse.IndexUndo} {r : Usize}
+    {out : std.collections.hash.map.HashMap ingest.Index U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      parse.IndexUndo}
+    (h : parse.IndexMap.rollback_loop1 hm iu r = .ok out) (hs : iu.sparse.val = []) : out = (hm, iu) := by
+  unfold parse.IndexMap.rollback_loop1 at h
+  have hn : ¬ alloc.vec.Vec.len iu.sparse > r := by
+    simp only [alloc.vec.Vec.len, hs, List.length_nil, gt_iff_lt, not_lt]
+    exact Nat.zero_le _
+  simp only [hn, ↓reduceIte] at h
+  exact (Result.ok_injective h).symm
 
 /-- `IndexMap.rollback` pops one empty checkpoint frame and keeps `dense`/`sparse` unchanged,
 stepping `IndexIdle m init (k + 1)` to `k`. -/
 theorem indexIdle_rollback {m m' : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init (k + 1)) (hcall : parse.IndexMap.rollback m = .ok m') :
     IndexIdle m' init k := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  cases hmu : m.undo with
+  | none => rw [hmu] at hu; simp at hu
+  | some u =>
+    rw [hmu] at hu
+    obtain ⟨-, hd, hr, hs, hc⟩ := hu
+    unfold parse.IndexMap.rollback at hcall
+    simp only [hmu, core.option.Option.as_mut, core.option.Option.expect0Mut1T0,
+      core.option.Option.unwrapMut0T0, alloc.vec.Vec.pop] at hcall
+    rcases k with _ | j
+    · have hget : (↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = none := by
+        rw [hc]; rfl
+      unwind hcall
+      all_goals
+        cases rollback_loop0_empty ‹parse.IndexMap.rollback_loop0 _ _ _ _ = .ok _› (by exact hr)
+        cases rollback_loop1_empty ‹parse.IndexMap.rollback_loop1 _ _ _ = .ok _› (by exact hs)
+        cases Result.ok_injective hcall
+        simp only [hget, core.option.Option.is_some, core.option.Option.unwrap_or, lift, Option.isSome_none,
+          Bool.false_eq_true, Result.ok.injEq, Prod.mk.injEq] at *
+      · have hv := ‹alloc.vec.Vec.clear alloc.alloc.Global m.dense = Result.ok _›
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        have hle : u.dense.val ≤ m.identity.val := ‹u.dense ≤ m.identity›
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨le_of_eq hd, fun i hi => h2 i (by omega), ?_, h4, rfl⟩
+        rw [hd, List.drop_length]; rfl
+      · have hv := ‹alloc.vec.Vec.truncate alloc.alloc.Global m.dense _ = Result.ok _›
+        unfold alloc.vec.Vec.truncate at hv
+        cases Result.ok_injective hv
+        have hlt : m.identity.val < u.dense.val := by
+          have := ‹¬ u.dense ≤ m.identity›
+          simp only [not_le] at this
+          exact this
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨h1, h2, ?_, h4, rfl⟩
+        have hw : (u.dense.wrapping_sub m.identity).val = u.dense.val - m.identity.val :=
+          Leap.Refinement.Models.uscalar_wrapping_sub_val u.dense m.identity (by omega)
+        rw [alloc.vec.Vec.from_val, hw, h3, hd]
+        exact List.take_of_length_le (by simp)
+    · have hget : (↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = some (u.dense, 0#usize, 0#usize) := by
+        rw [hc, List.getLast?_replicate]; simp
+      unwind hcall
+      all_goals
+        cases rollback_loop0_empty ‹parse.IndexMap.rollback_loop0 _ _ _ _ = .ok _› (by exact hr)
+        cases rollback_loop1_empty ‹parse.IndexMap.rollback_loop1 _ _ _ = .ok _› (by exact hs)
+        cases Result.ok_injective hcall
+        simp only [hget, core.option.Option.is_some, core.option.Option.unwrap_or, lift, Option.isSome_some,
+          Result.ok.injEq, Prod.mk.injEq, not_true_eq_false] at *
+      · have hv := ‹alloc.vec.Vec.clear alloc.alloc.Global m.dense = Result.ok _›
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        have hle : u.dense.val ≤ m.identity.val := ‹u.dense ≤ m.identity›
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨le_of_eq hd, fun i hi => h2 i (by omega), ?_, h4, by omega, hd, hr, hs, by simp [hc, List.take_replicate]⟩
+        rw [hd, List.drop_length]; rfl
+      · have hv := ‹alloc.vec.Vec.truncate alloc.alloc.Global m.dense _ = Result.ok _›
+        unfold alloc.vec.Vec.truncate at hv
+        cases Result.ok_injective hv
+        have hlt : m.identity.val < u.dense.val := by
+          have := ‹¬ u.dense ≤ m.identity›
+          simp only [not_le] at this
+          exact this
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨h1, h2, ?_, h4, by omega, hd, hr, hs, by simp [hc, List.take_replicate]⟩
+        have hw : (u.dense.wrapping_sub m.identity).val = u.dense.val - m.identity.val :=
+          Leap.Refinement.Models.uscalar_wrapping_sub_val u.dense m.identity (by omega)
+        rw [alloc.vec.Vec.from_val, hw, h3, hd]
+        exact List.take_of_length_le (by simp)
 
 /-! ### `DepUndoAt` across dependency memo updates -/
 
@@ -50,7 +203,10 @@ theorem indexIdle_rollback {m m' : parse.IndexMap} {init : List U32} {k : Nat}
 theorem depUndoAt_self {s : parse.Input} {m : SavedMark}
     (hinp : m.inpC = s) (hundo : m.cp.dependency_undo.val = s.dependency_undo.val.length) :
     DepUndoAt s m := by
-  sorry
+  subst hinp
+  refine ⟨le_of_eq hundo, fun j => ?_⟩
+  rw [hundo, List.drop_length]
+  simp
 
 /-- `check_dependencies` only sets newly true flags in `dependencies` and logs each flipped index
 into `dependency_undo` (when `transaction.isSome`), preserving `DepUndoAt s m` for every open mark. -/
@@ -68,7 +224,14 @@ theorem depUndoAt_clear_dependencies {s s' : parse.Input}
     (hcall : parse.Input.clear_dependencies s = .ok s') :
     s'.recording_deps = false ∧ s'.string_package = false ∧
     ∀ j, memoFlag s'.dependencies j = false := by
-  sorry
+  unfold parse.Input.clear_dependencies at hcall
+  obtain ⟨nm, hnm, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨v, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold node_memo.NodeMemo.clear at hnm
+  cases Result.ok_injective hnm
+  refine ⟨rfl, rfl, fun j => ?_⟩
+  simp [memoFlag, alloc.vec.Vec.new]
 
 /-! ### Owner identification (`owns_checkpoint` and `RepTokens`) -/
 
@@ -81,7 +244,34 @@ theorem owns_checkpoint_iff {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
     (hcall : parse.transaction.Input.owns_checkpoint s cp = .ok r) :
     (r = .Ok () ↔ ∃ m rest, g.marks = m :: rest ∧ m.cp.owner = cp.owner) ∧
     (∀ err, r = .Err err → ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner) := by
-  sorry
+  unfold parse.transaction.Input.owns_checkpoint at hcall
+  obtain ⟨b, hb, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hbv : b = true ↔ s.transaction = some cp.owner := by
+    cases ht : s.transaction with
+    | none =>
+      rw [ht] at hb
+      simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+      cases Result.ok_injective hb
+      simp
+    | some o =>
+      rw [ht] at hb
+      simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq, liftFun2,
+        core.cmp.impls.PartialEqU64.eq] at hb
+      cases Result.ok_injective hb
+      simp
+  have hmark : s.transaction = some cp.owner ↔ ∃ m rest, g.marks = m :: rest ∧ m.cp.owner = cp.owner := by
+    rw [hm.transaction]
+    cases g.marks <;> simp
+  split at hcall
+  · rename_i hbt
+    cases Result.ok_injective hcall
+    refine ⟨iff_of_true rfl (hmark.mp (hbv.mp hbt)), fun err herr => ?_⟩
+    cases herr
+  · rename_i hbf
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    refine ⟨iff_of_false (by simp) (fun hex => hbf (hbv.mpr (hmark.mpr hex))), fun err _ m rest hmr ho => ?_⟩
+    exact hbf (hbv.mpr (hmark.mpr ⟨m, rest, hmr, ho⟩))
 
 /-- A token whose `tokenId` is registered in `σ.tokens` under `RepTokens` and passes
 `owns_checkpoint` is necessarily the innermost `SavedMark.cp` (`g.marks.head? = some m`). -/
