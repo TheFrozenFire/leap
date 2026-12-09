@@ -605,9 +605,42 @@ theorem CellMetaOK.mono {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
 private theorem u8_ext {x y : U8} (h : x.bv = y.bv) : x = y := by
   cases x; cases y; cases h; rfl
 
+/-- A flags byte packs a free bound below 128 above a one-bit flag. -/
+theorem pack_toNat (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).toNat = 2 * x.toNat + c.toNat := by
+  change ((x <<< 1) ||| c).toNat = _
+  rw [BitVec.toNat_or, BitVec.toNat_shiftLeft,
+    Nat.mod_eq_of_lt (show x.toNat <<< 1 < 2 ^ 8 by rw [Nat.shiftLeft_eq]; omega),
+    ← Nat.shiftLeft_add_eq_or_of_lt (i := 1) (show c.toNat < 2 ^ 1 by omega), Nat.shiftLeft_eq]
+  omega
+
+theorem pack_shr (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).ushiftRight 1 = x := by
+  apply BitVec.eq_of_toNat_eq
+  change (((x.shiftLeft 1) ||| c) >>> 1).toNat = _
+  rw [BitVec.toNat_ushiftRight, pack_toNat x c hx hc, Nat.shiftRight_eq_div_pow]
+  omega
+
+theorem pack_low (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    (((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8 := by
+  have h1 : (1#8 : BitVec 8).toNat = 1 := rfl
+  have h0 : (0#8 : BitVec 8).toNat = 0 := rfl
+  constructor
+  · intro h
+    have := congrArg BitVec.toNat h
+    rw [BitVec.toNat_and, pack_toNat x c hx hc, h1, h0, Nat.and_one_is_mod] at this
+    exact BitVec.eq_of_toNat_eq (by rw [h0]; omega)
+  · intro h
+    subst h
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_and, pack_toNat x 0#8 hx (by rw [h0]; omega), h1, h0, Nat.and_one_is_mod]
+    omega
+
 private theorem flag_bits (x c : BitVec 8) (hx : x < 127) (hc : c = 0#8 ∨ c = 1#8) :
     ((x.shiftLeft 1) ||| c).ushiftRight 1 = x ∧ ((((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8) := by
-  bv_decide
+  have hx' : x.toNat < 128 := by rw [BitVec.lt_def] at hx; simp at hx; omega
+  have hc' : c.toNat < 2 := by rcases hc with rfl | rfl <;> decide
+  exact ⟨pack_shr x c hx' hc', pack_low x c hx' hc'⟩
 
 /-- `PackedNode::pack_flags`: the inline free bound is the free bound below `FREE_SAT` and
 saturates at or above it; the low bit is the polymorphism flag. -/

@@ -251,19 +251,33 @@ theorem CellMetaOK.inline_mask {L : verified_arena.Arena level_ast.Univ} {s : sc
 private theorem u8_ext' {x y : U8} (h : x.bv = y.bv) : x = y := by
   cases x; cases y; cases h; rfl
 
+private theorem low_bit_lt (f : BitVec 8) : (f &&& 1#8).toNat < 2 := by
+  rw [BitVec.toNat_and, show (1#8 : BitVec 8).toNat = 1 from rfl, Nat.and_one_is_mod]
+  omega
+
 private theorem flag_bits_inline (x f : BitVec 8) (hx : x < 127) :
     ((x.shiftLeft 1 ||| (f &&& 1#8)).ushiftRight 1 = x) ∧
       (((x.shiftLeft 1 ||| (f &&& 1#8)) &&& 1#8) = 0#8 → (f &&& 1#8) = 0#8) := by
-  bv_decide
+  have hx' : x.toNat < 128 := by rw [BitVec.lt_def] at hx; simp at hx; omega
+  exact ⟨pack_shr x _ hx' (low_bit_lt f), (pack_low x _ hx' (low_bit_lt f)).mp⟩
 
 private theorem flag_bits_sat (f : BitVec 8) :
     (((127#8).shiftLeft 1 ||| (f &&& 1#8)).ushiftRight 1 = 127#8) ∧
-      ((((127#8).shiftLeft 1 ||| (f &&& 1#8)) &&& 1#8) = 0#8 → (f &&& 1#8) = 0#8) := by
-  bv_decide
+      ((((127#8).shiftLeft 1 ||| (f &&& 1#8)) &&& 1#8) = 0#8 → (f &&& 1#8) = 0#8) :=
+  ⟨pack_shr 127#8 _ (by decide) (low_bit_lt f), (pack_low 127#8 _ (by decide) (low_bit_lt f)).mp⟩
 
 private theorem or_low_bits (f1 f2 : BitVec 8) (h : ((f1 ||| f2) &&& 1#8) = 0#8) :
     (f1 &&& 1#8) = 0#8 ∧ (f2 &&& 1#8) = 0#8 := by
-  bv_decide
+  have h1 : (1#8 : BitVec 8).toNat = 1 := rfl
+  have h0 : (0#8 : BitVec 8).toNat = 0 := rfl
+  have := congrArg BitVec.toNat h
+  rw [BitVec.toNat_and, BitVec.toNat_or, h1, h0, Nat.and_one_is_mod,
+    show (2 : Nat) = 2 ^ 1 from rfl, Nat.or_mod_two_pow] at this
+  have ha : f1.toNat % 2 ^ 1 = 0 := Nat.eq_zero_of_le_zero (this ▸ Nat.left_le_or)
+  have hb : f2.toNat % 2 ^ 1 = 0 := Nat.eq_zero_of_le_zero (this ▸ Nat.right_le_or)
+  refine ⟨BitVec.eq_of_toNat_eq ?_, BitVec.eq_of_toNat_eq ?_⟩
+  · rw [BitVec.toNat_and, h1, h0, Nat.and_one_is_mod]; simpa using ha
+  · rw [BitVec.toNat_and, h1, h0, Nat.and_one_is_mod]; simpa using hb
 
 theorem flags_inline {x f : U8} (hx : x.val < 127) :
     UScalar.wrapping_shr_UScalar (UScalar.wrapping_shl_UScalar x scope_backend.FREE_SHIFT ||| (f &&& 1#u8))
