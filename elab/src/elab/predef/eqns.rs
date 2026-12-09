@@ -140,6 +140,8 @@ impl<C: Core> Elab<C> {
                     if let Some(c) = self.m.find(n).cloned() {
                         self.warn_if_realization_uses_sorry(&c)?;
                     }
+                    self.note_realized(n);
+                    self.replayed.push(n);
                 }
             }
             self.realized_on_branch(name, start);
@@ -610,6 +612,8 @@ impl<C: Core> Elab<C> {
                         if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
                             self.warn_if_realization_uses_sorry(&c)?;
                         }
+                        self.note_realized(n);
+                        self.replayed.push(n);
                     }
                 }
             }

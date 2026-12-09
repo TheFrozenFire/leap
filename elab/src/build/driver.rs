@@ -727,7 +727,7 @@ fn build_with(
         crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
     // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
-    let mut installed = if stripe.is_some() && lane.is_some() { Vec::new() } else { held.present.clone() };
+    let mut installed = if recovery::in_lane() { Vec::new() } else { held.present.clone() };
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = if stripe.is_some() && lane.is_some() { Vec::new() } else { order.clone() }.into_iter();
     // The module this process built last: a lane's process leaves what it learned under its name.
@@ -756,9 +756,10 @@ fn build_with(
             if failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-                installed[k] = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
+                let restored = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
+                if let Some(slot) = installed.get_mut(k) { *slot = restored; }
                 recovery.leave();
-                if installed[k] {
+                if restored {
                     trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);
                     continue;
                 }

@@ -556,7 +556,7 @@ impl Meta {
         let mut post_ho: SmallVec<[usize; 8]> = SmallVec::new();
         for (i, info) in fi.iter().enumerate() {
             let (x, y) = (a1[i], a2[i]);
-            if x == y && !self.st.has_mvar(x) {
+            if x == y && !self.st.has_mvar(x) && !self.trace_enabled(super::trace::Class::IsDefEq) {
                 continue;
             }
             if info.dep_ho_out || info.ho_out {
