@@ -27,7 +27,7 @@ namespace Leap.Host.Transfer
 /-- Fast-path `entry` insertion matching `storage.rs:619-628` (`flat = none ∧ undo = none`).
 Once `c34cd01426` lands, `storage.Map.insert_if_absent` unfolds to this expression on the fast
 path and directly to `contains_key` + `insert` otherwise. -/
-def mapLocalEntryInsertIfAbsent {K V : Type _} [DecidableEq K]
+def mapLocalEntryInsertIfAbsent {K V : Type _}
     (hHash : core.hash.Hash K) (hEq : core.cmp.Eq K)
     (m : storage.Map K V) (key : K) (value : V) :
     Result (Bool × storage.Map K V) := do
@@ -36,31 +36,81 @@ def mapLocalEntryInsertIfAbsent {K V : Type _} [DecidableEq K]
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m.local key
   match e with
   | .Occupied o =>
-    ok (false, { m with «local» := back (.Occupied o) })
+    Result.ok (false, { m with «local» := back (.Occupied o) })
   | .Vacant v =>
     let (v', insBack) ← std.collections.hash.map.VacantEntry.insert v value
-    ok (true, { m with «local» := back (.Vacant (insBack v')) })
+    Result.ok (true, { m with «local» := back (.Vacant (insBack v')) })
+
+open Classical in
+/-- Writing back the value a lookup found leaves a finite map unchanged (its keys are unique). -/
+theorem updateValue_found {K V : Type _} (m : KernelModel.FiniteMap K V) (k : K)
+    {p : K × V} (h : m.entries.find? (fun q => decide (q.1 = k)) = some p) :
+    KernelModel.updateValue m p.1 p.2 = m := by
+  obtain ⟨es, hu⟩ := m
+  have hp : p ∈ es := List.mem_of_find?_eq_some h
+  simp only [KernelModel.updateValue, KernelModel.FiniteMap.mk.injEq]
+  conv_rhs => rw [← List.map_id es]
+  refine List.map_congr_left fun q hq => ?_
+  by_cases hk : q.1 = p.1
+  · have := List.inj_on_of_nodup_map hu hq hp hk
+    subst this
+    simp
+  · simp [hk]
 
 /-- Core branch-confluence lemma (provable now on `model-wave2`): on any `storage.Map K V` with
-`flat = none` and `undo = none` (and lawful `Eq`/`Borrow`/`Clone` on `K`), `entry`-based
+`flat = none` and `undo = none` (and lawful `Eq` and identity `Borrow` on `K`), `entry`-based
 `insert_if_absent` agrees identically with `contains_key` followed by `insert`. -/
 theorem map_entry_insert_if_absent_eq_contains_insert
-    {K V : Type _} [DecidableEq K]
+    {K V : Type _}
     (hHash : core.hash.Hash K) (hEq : core.cmp.Eq K)
     (hSH : storage.StableHash K) (hClone : core.clone.Clone K)
     (hBorrow : core.borrow.Borrow K K)
-    (hEqRefl : ∀ k₁ k₂, hEq.partialEqInst.eq k₁ k₂ = ok (decide (k₁ = k₂)))
-    (hBorrowId : ∀ k, hBorrow.borrow k = ok k)
-    (hCloneId : ∀ k, hClone.clone k = ok k)
+    (hE : KernelModel.EqSpec hEq)
+    (hBorrowId : ∀ k, hBorrow.borrow k = Result.ok k)
     (m : storage.Map K V) (hflat : m.flat = none) (hundo : m.undo = none)
     (key : K) (value : V) :
     mapLocalEntryInsertIfAbsent hHash hEq m key value = (do
       let present ← storage.Map.contains_key hHash hEq hSH hHash hEq hSH hBorrow m key
-      if present then ok (false, m)
+      if present then Result.ok (false, m)
       else
         let m' ← storage.Map.insert hHash hEq hSH hClone m key value
-        ok (true, m')) := by
-  sorry
+        Result.ok (true, m')) := by
+  classical
+  have hS : ∀ es : List (K × V), KernelModel.FiniteMap.search hBorrow hEq key es =
+      Result.ok (es.find? (fun p => p.1 = key)) :=
+    fun es => KernelModel.search_spec hBorrow hEq id ⟨hBorrowId, hE⟩ key es
+  have hI : ∀ es : List (K × V), KernelModel.FiniteMap.search ⟨fun k => Result.ok k⟩ hEq key es =
+      Result.ok (es.find? (fun p => p.1 = key)) :=
+    fun es => KernelModel.search_spec _ hEq id ⟨fun _ => rfl, hE⟩ key es
+  obtain ⟨flat, ⟨⟨es, hu⟩, hb⟩, removed, len, undo⟩ := m
+  simp only at hflat hundo
+  subst hflat hundo
+  cases hf : es.find? (fun p => decide (p.1 = key)) with
+  | some p =>
+    simp [mapLocalEntryInsertIfAbsent, std.collections.hash.map.HashMap.entry, hI, hf,
+      storage.Map.contains_key, storage.Map.get, std.collections.hash.map.HashMap.get, hS,
+      updateValue_found ⟨es, hu⟩ key hf]
+  | none =>
+    have hput : (({ entries := es, unique := hu } : KernelModel.FiniteMap K V).put key
+        value).entries.length = es.length + 1 := by
+      simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase, List.length_cons]
+      rw [List.filter_eq_self.mpr]
+      intro q hq
+      have := List.find?_eq_none.mp hf q hq
+      simpa using this
+    by_cases hlen : es.length < Usize.max
+    · have h2 : (({ entries := es, unique := hu } : KernelModel.FiniteMap K V).put key
+          value).entries.length ≤ Usize.max := by omega
+      simp [mapLocalEntryInsertIfAbsent, std.collections.hash.map.HashMap.entry, hI, hf, hlen, h2,
+        storage.Map.contains_key, storage.Map.get, std.collections.hash.map.HashMap.get, hS,
+        storage.Map.insert, std.collections.hash.map.HashMap.insert, KernelModel.withContents,
+        std.collections.hash.map.VacantEntry.insert]
+    have h2 : ¬ (({ entries := es, unique := hu } : KernelModel.FiniteMap K V).put key
+        value).entries.length ≤ Usize.max := by omega
+    simp [mapLocalEntryInsertIfAbsent, std.collections.hash.map.HashMap.entry, hI, hf, hlen, h2,
+      storage.Map.contains_key, storage.Map.get, std.collections.hash.map.HashMap.get, hS,
+      storage.Map.insert, std.collections.hash.map.HashMap.insert, KernelModel.withContents,
+      std.collections.hash.map.VacantEntry.insert]
 
 /-- `[c34cd01426]` One-lemma branch-confluence transfer for `env.Environment.insert_arc`
 (`env.rs:809`, 89 callers): both the `some` (`Map::insert_if_absent`) and `none` (`contains_key` +
