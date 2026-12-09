@@ -154,6 +154,56 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
   intro q out rest h hq
   exact (returns out).2 (key start q out rest h hq)
 
+/-- A body implementation transfers to the source it implements. -/
+def Transfers {α : Type} {original : Result α} (b : BodyImplementation original) : Prop :=
+  HasTransfer b.implementation.core original
+
+/-- The casts `derive_host_body` inserts at a split keep a transfer once the two sources agree. -/
+theorem Transfers.mpr {α : Type} {o o' : Result α} (e : o = o')
+    (H : BodyImplementation o = BodyImplementation o') {b : BodyImplementation o'}
+    (hb : Transfers b) : Transfers (H.mpr b) := by
+  subst e
+  exact hb
+
+theorem Transfers.lift {α : Type} (source : Result α) :
+    Transfers (BodyImplementation.lift source) :=
+  hasTransfer_lift source
+
+theorem Transfers.bind {α β : Type} {first : Result α} {next : α → Result β}
+    {f : BodyImplementation first} {g : ∀ a, BodyImplementation (next a)}
+    (hf : Transfers f) (hg : ∀ a, Transfers (g a)) : Transfers (f.bind g) :=
+  hasTransfer_bind f g hf hg
+
+theorem Transfers.exclusive (harc : ArcGetMutIsModel) (k : OpeningArc)
+    (arc : alloc.sync.Arc k.Value) : Transfers (exclusiveBody k arc) :=
+  exclusiveBody_transfer harc k arc
+
+/-- A `match` on a sum, as `derive_host_body` compiles it, transfers when each case does. -/
+theorem Transfers.sum_cases {A B α : Type} {o : Result α} (x : A ⊕ B)
+    (l : ∀ val, x = .inl val → BodyImplementation o) (r : ∀ val, x = .inr val → BodyImplementation o)
+    (hl : ∀ val h, Transfers (l val h)) (hr : ∀ val h, Transfers (r val h)) :
+    Transfers (Sum.casesOn (motive := fun t => x = t → BodyImplementation o) x l r rfl) := by
+  cases x with
+  | inl val => exact hl val rfl
+  | inr val => exact hr val rfl
+
+/-- One step of a transfer proof over a derived body: a lift, an `.exclusive` site, a known callee
+(`closing`), a bind, a split's cast (whose source equation `using` proves), a sum match, or a split. -/
+syntax "transfer_step " term (" using " tacticSeq)? (" closing " tacticSeq)? : tactic
+
+macro_rules
+  | `(tactic| transfer_step $harc $[using $t]? $[closing $c]?) => do
+    let mut alts : Array (Lean.TSyntax `tactic) := #[]
+    alts := alts.push (← `(tactic| exact Transfers.lift _))
+    alts := alts.push (← `(tactic| exact Transfers.exclusive $harc _ _))
+    if let some c := c then alts := alts.push (← `(tactic| ($c)))
+    alts := alts.push (← `(tactic| refine Transfers.bind ?_ (fun _ => ?_)))
+    if let some t := t then alts := alts.push (← `(tactic| refine Transfers.mpr (by $t) _ ?_))
+    alts := alts.push (← `(tactic|
+      (refine Transfers.sum_cases _ _ _ (fun _ h => ?_) (fun _ h => ?_) <;> subst h <;> dsimp only)))
+    alts := alts.push (← `(tactic| split))
+    `(tactic| first $[| $alts:tactic]*)
+
 /-- Pure `.exclusive`-only callers already wired in `Host/Generated.lean`
 (`verified_exclusive.arc_exclusive_mut` via `exclusiveBody .levelInterner`). -/
 theorem levelInsertBody_transfer (harc : ArcGetMutIsModel)
@@ -163,7 +213,10 @@ theorem levelInsertBody_transfer (harc : ArcGetMutIsModel)
       (verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
         level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
         level_ast.Univ.Insts.CoreCloneClone self key val) := by
-  sorry
+  change Transfers (levelInsertBody self key val)
+  unfold levelInsertBody
+  simp only [id]
+  repeat transfer_step harc using simp_all [verified_interner.Interner.insert]
 
 theorem levelInternBody_transfer (harc : ArcGetMutIsModel)
     (levels : verified_arena.Arena level_ast.Univ)
@@ -171,37 +224,58 @@ theorem levelInternBody_transfer (harc : ArcGetMutIsModel)
     (u : level_ast.Univ) :
     HasTransfer (levelInternBody levels map u).implementation.core
       (verified_level_store.intern levels map u) := by
-  sorry
+  change Transfers (levelInternBody levels map u)
+  unfold levelInternBody
+  simp only [id]
+  repeat transfer_step harc using simp_all closing exact levelInsertBody_transfer harc _ _ _
 
 theorem universeLevelBody_transfer (harc : ArcGetMutIsModel)
     (self : term.Universes) (u : level_ast.Univ) :
     HasTransfer (universeLevelBody self u).implementation.core
       (term.Universes.level self u) := by
-  sorry
+  change Transfers (universeLevelBody self u)
+  unfold universeLevelBody
+  simp only [id]
+  repeat transfer_step harc closing exact levelInternBody_transfer harc _ _ _
 
 theorem universeDefaultBody_transfer (harc : ArcGetMutIsModel) :
     HasTransfer universeDefaultBody.implementation.core
       term.Universes.Insts.CoreDefaultDefault.default := by
-  sorry
+  change Transfers (universeDefaultBody)
+  unfold universeDefaultBody
+  simp only [id]
+  repeat transfer_step harc closing exact universeLevelBody_transfer harc _ _
 
 theorem termsDefaultBody_transfer (harc : ArcGetMutIsModel) :
     HasTransfer termsDefaultBody.implementation.core
       term.Terms.Insts.CoreDefaultDefault.default := by
-  sorry
+  change Transfers (termsDefaultBody)
+  unfold termsDefaultBody
+  simp only [id]
+  repeat transfer_step harc closing exact universeDefaultBody_transfer harc
 
 theorem termsNewBody_transfer (harc : ArcGetMutIsModel) :
     HasTransfer termsNewBody.implementation.core term.Terms.new := by
-  sorry
+  change Transfers (termsNewBody)
+  unfold termsNewBody
+  simp only [id]
+  repeat transfer_step harc closing exact termsDefaultBody_transfer harc
 
 theorem storeDefaultBody_transfer (harc : ArcGetMutIsModel) :
     HasTransfer storeDefaultBody.implementation.core
       nbe.Store.Insts.CoreDefaultDefault.default := by
-  sorry
+  change Transfers (storeDefaultBody)
+  unfold storeDefaultBody
+  simp only [id]
+  repeat transfer_step harc closing exact universeDefaultBody_transfer harc
 
 theorem inputNewBody_transfer (harc : ArcGetMutIsModel)
     (threads : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner) :
     HasTransfer (inputNewBody threads).implementation.core
       (parse.Input.new threads) := by
-  sorry
+  change Transfers (inputNewBody threads)
+  unfold inputNewBody
+  simp only [id]
+  repeat transfer_step harc closing first | exact termsNewBody_transfer harc | exact storeDefaultBody_transfer harc
 
 end Leap.Host.Transfer
