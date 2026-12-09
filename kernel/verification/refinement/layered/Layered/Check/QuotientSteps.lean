@@ -77,7 +77,7 @@ theorem constant_scope {t t' : term.Terms} {n i : U32} {us : Slice U32}
 /-- A term store with decoded handles `rs` and local-variable handles `vs`. -/
 structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
     (rs : List (U32 × RawTerm)) (vs : List (U32 × (U32 × RawTerm))) : Prop where
-  Result.ok : StoreOK t.u.levels t.scope
+  ok : StoreOK t.u.levels t.scope
   raws : ∀ p ∈ rs, RawTermDenotes (termCell t.scope) p.1 p.2
   vars : ∀ p ∈ vs, VarOK t.scope locals p.1 p.2
   ext : TermArenasExtend t0.scope t.scope
