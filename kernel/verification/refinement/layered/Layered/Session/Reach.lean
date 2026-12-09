@@ -11,12 +11,12 @@ import LeapRefinement.Session.Invariant
 /-!
 # What a reachable prefix carries
 
-`SessionReach` adds to the skeleton's `SessionInv` one `InputReach` per live input: the physical core, the open frames with their saved checkpoint inputs, and on an unpoisoned input the readiness of its cut and queue: the settled cut's well-formedness and closure, the job records in their three queue segments with their stored contexts and joined certificates, the dispatched batch's snapshot, the inline receipts of quotients and blocks, and the verdict provenance of the pooled stores.
+`SessionReach` adds to the skeleton's `SessionInv` one `InputReach` per live input: the physical core, the open frames with their saved checkpoint inputs, and on an unpoisoned input the readiness of its cut and queue: the settled cut's well-formedness and closure, the job records in their two queue segments (joined, waiting) with their stored contexts and joined certificates, the inline receipts of quotients and blocks, and the verdict provenance of the pooled stores.
 -/
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Check Layered.Nbe Layered.Nbe.Physical Layered.Terms Leap.Refinement.Levels
 
 namespace Layered.Session
@@ -143,9 +143,8 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   core : InputCore s.inpC s.rowsC (below + 1)
   cut : CutReach s.fr.cut List.nil s.inpC
   live : EnvOK s.inpC.t s.inpC.env synthetic.Context.LIVE s.rowsC
-  idle : s.inpC.jobs.val = [] ∧ s.inpC.pending.val = [] ∧ s.inpC.pending_batch = none ∧
-    s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
-  phys : EntryPhys s.inpC ∧ s.inpC.defer_submit = false
+  idle : s.inpC.jobs.val = [] ∧ s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
+  phys : EntryPhys s.inpC
   owner : s.inpC.transaction = some s.cp.owner
   terms : term.Terms.checkpoint s.inpC.t = Result.ok s.cp.terms
   names : s.cp.names.val = arenaLen s.inpC.env.names
@@ -228,65 +227,11 @@ structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) :
   ready : Ready (v (H.appendSubmitted (Q.take j.idx))) j.capture j.Wp j.g
     (DeclInputNames j.Wp j.job.decl j.job.value)
 
-/-- The returned dispatch that created the pending batch, kept as the call itself. -/
-structure DispatchGhost where
-  pre : parse.Input
-  post : parse.Input
-  budget : Usize
-  pb : parse.PendingBatch
-
-/-- A store a worker of the dispatched batch returns, read at the input after the dispatch: the store the worker was
-handed (a pooled store of the dispatch input or a fresh seed of its base verdicts, both eligible there), or a store a
-job of the batch left, holding keyed receipts and the values of that job's static world. -/
-def ReturnedStore (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) (s : nbe.Store) : Prop :=
-  StorePoolEntryOK b.pre rows₀ s ∨
-  ∃ job ∈ b.pb.jobs.val, s.generation = some job.context.generation ∧ s.verdict_known = job.context.known ∧
-    HolderOK b.post.t b.pb.env s.verdict_known s.native ∧
-    ∃ G, StoreInv (staticWorld b.post.t b.pb.env job.context job.context.known) G s b.pb.env ∧
-      ∀ lid, G.locals s.context.val lid = none
-
-/-- What each worker of the dispatched batch returns when its handle is joined successfully: an eligible store, and a
-certificate at the input after the dispatch for every job the worker covered. This is a statement about the value
-`Handle::wait` yields, which rests on the host law that a joined handle returns its closure's result (the pool law of
-the returned workers, `ReturnedWorkersAt`), the same law `flush_workers` uses. The batch's environment `b.pb.env`, over
-which a returned store is read, and the input's after the dispatch, over which the certificates are read, agree on the
-declaration map, the name map and the name cells (`submit_jobs_ok`), so at a job's dead context their static worlds
-coincide (`staticWorld_congr_env_cells`). -/
-def DispatchResults (b : DispatchGhost) (rows₀ : U32 → Option env.Decl) : Prop :=
-  ∀ d ∈ b.post.pending.val, ∀ s lr pan cov,
-    d.handle.wait = Result.ok (.Ok (.Ok (), s, lr, pan, cov)) →
-    ReturnedStore b rows₀ s ∧ ∀ r ∈ cov.val, ∀ p : Nat, r.1.val ≤ p → p < r.2.val →
-      ∃ idx job, b.pb.order.val[p]? = some idx ∧ b.pb.jobs.val[idx.val]? = some job ∧
-        DeclDerivesCert (staticWorld b.post.t b.post.env job.context job.context.known) job.decl job.value job.theorem
-
-structure BatchReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) (b : DispatchGhost)
-    (mid : List JobSlot) : Prop where
-  call : parse.Input.submit_jobs b.pre b.budget = Result.ok (.Ok (), b.post)
-  origin : DeclsClosed b.post.t b.pb.env
-  display : FlushNameTablesOK b.pb.env
-  batch : b.post.pending_batch = some b.pb ∧ inp.pending_batch = some b.pb ∧ inp.pending = b.post.pending
-  jobs : b.pb.jobs.val = mid.map (·.job)
-  entry : ∃ rows₀ k₀, InputCore b.pre rows₀ k₀ ∧
-    (∀ s ∈ mid, JobOf H Q b.pre rows₀ s) ∧
-    (∀ st ∈ b.pre.stores.val, StorePoolEntryOK b.pre rows₀ st) ∧
-    (∀ st ∈ inp.stores.val, StorePoolEntryOK b.pre rows₀ st) ∧
-    DispatchResults b rows₀
-  /-- Since the dispatch the input only grew. -/
-  terms : TermsPrefix b.post.t inp.t
-  names : NamesPrefix b.post.env inp.env
-  kept : MapKeeps b.post inp
-  /-- The stores handed to the batch's workers, at the dispatch terms and snapshot. -/
-  verdicts : ∀ s ∈ b.pre.stores.val, HolderOK b.post.t b.pb.env s.verdict_known s.native
-  /-- The stores still in the owner's pool, at the same dispatch terms and snapshot. -/
-  poolAtBatch : ∀ s ∈ inp.stores.val, HolderOK b.post.t b.pb.env s.verdict_known s.native
-
 structure ReachData where
   rows : U32 → Option env.Decl
   frames : List SavedFrame
   joined : List JoinedJob
-  mid : List JobSlot
   last : List JobSlot
-  batch : Option DispatchGhost
 
 def jobRecords (Q : List SubmittedRecord) : List (Nat × SubmittedRecord) :=
   (Q.zipIdx.filter fun (q, _) => q.isJob).map fun (q, i) => (i, q)
@@ -296,42 +241,31 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
   live : EnvOK inp.t inp.env synthetic.Context.LIVE d.rows
   phys : EntryPhys inp
   literals : LiteralAdmission inp
-  defer : inp.defer_submit = false
   cached : CachedContextOK inp
-  /-- The job records of the queue, in order, are the joined jobs, then the pending batch's, then the waiting ones. -/
-  slots : (d.joined.map (·.toJobSlot) ++ d.mid ++ d.last).map (fun s => (s.idx, s.q)) = jobRecords ij.Q
-  jobOf : ∀ s ∈ d.joined.map (·.toJobSlot) ++ d.mid ++ d.last, JobOf ij.H ij.Q inp d.rows s
+  built : ContextBuilt inp
+  /-- The job records of the queue, in order, are the joined jobs, then the waiting ones. -/
+  slots : (d.joined.map (·.toJobSlot) ++ d.last).map (fun s => (s.idx, s.q)) = jobRecords ij.Q
+  jobOf : ∀ s ∈ d.joined.map (·.toJobSlot) ++ d.last, JobOf ij.H ij.Q inp d.rows s
   joined : ∀ j ∈ d.joined, JoinedOK ij.H ij.Q j
   waiting : inp.jobs.val = d.last.map (·.job)
-  batch : match d.batch with
-    | none => inp.pending_batch = none ∧ inp.pending.val = [] ∧ d.mid = []
-    | some b => BatchReach ij.H ij.Q inp b d.mid
-  /-- Contexts of one generation are one context, among the unjoined jobs and the cached context. -/
-  gens : ∀ s ∈ d.mid ++ d.last, ∀ s' ∈ d.mid ++ d.last,
+  /-- Contexts of one generation are one context, among the waiting jobs and the cached context. -/
+  gens : ∀ s ∈ d.last, ∀ s' ∈ d.last,
     s.job.context.generation = s'.job.context.generation → s.job.context = s'.job.context
-  gensCached : ∀ s ∈ d.mid ++ d.last, s.job.context.generation = inp.context.generation → s.job.context = inp.context
+  gensCached : ∀ s ∈ d.last, s.job.context.generation = inp.context.generation → s.job.context = inp.context
   /-- Inline receipts, each at its own record. -/
   quot : ∀ pre q tail sig kq, ij.Q = pre ++ q :: tail → (qv q).submitted = .quotient sig kq →
     QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
   block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
     (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
   pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s
-  checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2
+  checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2
   /-- The base verdicts a pool seed starts from are keyed receipts. Within the session calls only `Input::new`
   writes them, empty; a thawed input carries the verdicts recorded at its freeze. -/
   baseHolder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
 
-/-- Even on poison, a later owned rollback may join this physical batch and import its error. -/
-def FinishReady (inp : parse.Input) : Prop :=
-  (inp.pending_batch = none ∧ inp.pending.val = []) ∨
-    ∃ (H₀ : HistoryCut) (Q₀ : List SubmittedRecord) (mid₀ : List JobSlot) (b : DispatchGhost),
-      BatchReach H₀ Q₀ inp b mid₀
-
 structure InputReach (fullInd : Bool) (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) :
     Prop where
   core : InputCore inp d.rows d.frames.length
-  finish : FinishReady inp
   frames : d.frames.map (·.fr) = ij.frames
   frame : ∀ i s, d.frames[i]? = some s → FrameReach p ij.iid (d.frames.length - 1 - i) s
   transaction : inp.transaction = d.frames.head?.map (fun s => s.cp.owner)
@@ -340,7 +274,7 @@ structure InputReach (fullInd : Bool) (p : RustPrefix) (ij : InputJournal) (inp 
   chain : (d.frames.reverse.map (·.inpC.t) ++ [inp.t]).Pairwise TermsPrefix
   depUndo : ∀ s ∈ d.frames, DepUndoOK inp s
   ready : inp.transaction_failed = false → InputReady fullInd ij inp d
-  failed : inp.transaction_failed = true → d.joined = [] ∧ d.mid = [] ∧ d.last = [] ∧ d.batch = none
+  failed : inp.transaction_failed = true → d.joined = [] ∧ d.last = []
 
 structure SessionReach (fullInd : Bool) (p : RustPrefix) : Prop where
   inv : SessionInv p
